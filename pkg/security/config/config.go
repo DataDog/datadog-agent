@@ -1469,7 +1469,7 @@ func parseEventTypeDurations(cfg pkgconfigmodel.Config, prefix string) (map[mode
 func parseHashAlgorithmStringSlice(algorithms []string) []model.HashAlgorithm {
 	var output []model.HashAlgorithm
 	for _, hashAlgorithm := range algorithms {
-		for i := model.HashAlgorithm(0); i < model.MaxHashAlgorithm; i++ {
+		for i := range model.MaxHashAlgorithm {
 			if i.String() == hashAlgorithm {
 				output = append(output, i)
 				break

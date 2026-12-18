@@ -275,7 +275,7 @@ func startReplacedDaemon(_ *aws.Environment, host *remote.Host) (pulumi.Resource
 // mapsExecutable reports whether maps, the content of /proc/<pid>/maps, maps
 // the file at path with execute permission.
 func mapsExecutable(maps, path string) bool {
-	for _, line := range strings.Split(maps, "\n") {
+	for line := range strings.SplitSeq(maps, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 6 && strings.Contains(fields[1], "x") && strings.HasSuffix(line, " "+path) {
 			return true
@@ -667,45 +667,81 @@ func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 // container, so a drop-in of its unit sets both to scan another root.
 const hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
 
-// TestZZHostRootEmpty checks that a host scan of an empty root, as a /host
-// whose mount failed, fails, so that the inventory of the host stays as it was.
+// TestZZHostRootEmpty checks that a host scan of an empty root fails, keeping
+// the inventory of the host, and that a flare notes the wait for a host SBOM.
 func (s *hostInstallUsageSuite) TestZZHostRootEmpty() {
-	s.hostRootFails("/srv/sbom-empty", "0755", "holds no os-release file")
+	const root = "/srv/sbom-empty"
+	hostname, stopped := s.restartOnHostRoot(root, "sudo install -d -m 0755 "+root)
+	if !s.hostScansFail(hostname, root, "holds no os-release file", stopped) {
+		return
+	}
+	s.assertFlareBeforeFirstSBOM(root, stopped)
 }
 
 // TestZZHostRootUnreadable checks that a host scan of a root the Agent cannot
-// read fails, so that the inventory of the host stays as it was.
+// read fails, and that a flare keeps the host SBOM sent before the failed scan.
 func (s *hostInstallUsageSuite) TestZZHostRootUnreadable() {
-	s.hostRootFails("/srv/sbom-closed", "0700", "permission denied")
+	const root = "/srv/sbom-closed"
+	hostname, stopped := s.restartOnHostRoot(root, fmt.Sprintf(`sudo install -d -m 0755 %[1]s %[1]s/etc %[1]s/var/lib/dpkg
+sudo cp /etc/os-release %[1]s/etc/
+sudo cp /var/lib/dpkg/status %[1]s/var/lib/dpkg/`, root))
+	if !s.EventuallyWithTf(func(c *assert.CollectT) {
+		agg := fetchSBOMs(c, s.Fakeintake)
+		scanned := false
+		for _, id := range agg.GetNames() {
+			for _, p := range agg.GetPayloadsByName(id) {
+				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(stopped) || p.Status != sbom.SBOMStatus_SUCCESS || p.GetCyclonedx() == nil {
+					continue
+				}
+				assert.Equalf(c, hostname, id, "the Agent changed hostnames as a container")
+				scanned = true
+			}
+		}
+		assert.Truef(c, scanned, "no host SBOM of %s since the restart yet", root)
+	}, 6*time.Minute, 15*time.Second, "the host scan of %s never went out in full", root) {
+		return
+	}
+	// A scan can start in the second of the chmod, so the cutoff is the next.
+	closed := time.Unix(s.hostInt("sudo chmod 0700 "+root+" && date +%s")+1, 0)
+	if !s.hostScansFail(hostname, root, "permission denied", closed) {
+		return
+	}
+	s.assertFlareKeepsSBOMAfterFailure(root)
 }
 
-// hostRootFails checks that host scans fail with want under HOST_ROOT=root,
-// a new directory of mode, then restores the Agent. TestZZ callers run last.
-func (s *hostInstallUsageSuite) hostRootFails(root, mode, want string) {
+// restartOnHostRoot restarts the Agent on HOST_ROOT=root, which the shell
+// lines of setup make, until the test ends. It returns the hostname, and the
+// time on the host clock while the Agent is stopped. TestZZ callers run last.
+func (s *hostInstallUsageSuite) restartOnHostRoot(root, setup string) (hostname string, stopped time.Time) {
 	host := s.Env().RemoteHost
 	// The hostname comes last: the command first warns when the Agent, which
 	// the test before restarted, is still starting.
 	out := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
-	hostname := out[strings.LastIndexByte(out, '\n')+1:]
+	hostname = out[strings.LastIndexByte(out, '\n')+1:]
 	s.T().Cleanup(func() {
 		host.MustExecute("sudo rm -rf " + root + " " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
 	})
 	host.MustExecute(fmt.Sprintf(`set -e
-sudo install -d -m %[4]s %[1]s
+%[4]s
 sudo mkdir -p %[2]s
 printf '[Service]\nEnvironment=DOCKER_DD_AGENT=true\nEnvironment=HOST_ROOT=%[1]s\n' | sudo tee %[3]s >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDropIn, mode))
+sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDropIn, setup))
 	// The SBOMs carry the time of their scan, on the clock of the host.
-	stopped := time.Unix(s.hostInt("date +%s"), 0)
+	stopped = time.Unix(s.hostInt("date +%s"), 0)
 	host.MustExecute("sudo systemctl start datadog-agent")
+	return hostname, stopped
+}
 
-	s.EventuallyWithTf(func(c *assert.CollectT) {
+// hostScansFail checks that the host scans of root at since or later fail, the
+// first with an error naming root and want, and reports whether they did.
+func (s *hostInstallUsageSuite) hostScansFail(hostname, root, want string, since time.Time) bool {
+	return s.EventuallyWithTf(func(c *assert.CollectT) {
 		agg := fetchSBOMs(c, s.Fakeintake)
 		var failed []string
 		for _, id := range agg.GetNames() {
 			for _, p := range agg.GetPayloadsByName(id) {
-				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(stopped) {
+				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(since) {
 					continue
 				}
 				if !assert.Equalf(c, sbom.SBOMStatus_FAILED, p.Status, "the host SBOM of %s scanned at %s went out as %s", id, p.GetGeneratedAt().AsTime(), p.Status) {
@@ -715,7 +751,7 @@ sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDrop
 				failed = append(failed, p.GetError())
 			}
 		}
-		require.NotEmptyf(c, failed, "no failed host SBOM since the restart yet")
+		require.NotEmptyf(c, failed, "no failed host SBOM of %s since %s yet", root, since)
 		assert.Contains(c, failed[0], root)
 		assert.Contains(c, failed[0], want)
 	}, 5*time.Minute, 15*time.Second, "the host scan of %s never failed", root)

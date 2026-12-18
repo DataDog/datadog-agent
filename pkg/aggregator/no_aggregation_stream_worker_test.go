@@ -191,9 +191,9 @@ func TestNoAggStreamWorkerSerieFieldsAreAccountedFor(t *testing.T) {
 		accountedFor[name] = struct{}{}
 	}
 
-	serieType := reflect.TypeOf(metrics.Serie{})
-	for i := 0; i < serieType.NumField(); i++ {
-		name := serieType.Field(i).Name
+	serieType := reflect.TypeFor[metrics.Serie]()
+	for field := range serieType.Fields() {
+		name := field.Name
 		if _, ok := accountedFor[name]; !ok {
 			t.Errorf("metrics.Serie has a new field %q: decide whether the no-aggregation pipeline "+
 				"must copy it from the MetricSample, then add it to the copied or unset list here", name)

@@ -388,7 +388,7 @@ func TestSafeReadHeaderBytesLimitsSize(t *testing.T) {
 // reads 2 wire slots per logical element).
 func buildNestedArrayAnyValue(depth int) []byte {
 	var b []byte
-	for i := 0; i < depth; i++ {
+	for range depth {
 		b = msgp.AppendUint32(b, 6)      // arrayValue type
 		b = msgp.AppendArrayHeader(b, 2) // numElements=2 -> one nested AnyValue
 	}

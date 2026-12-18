@@ -42,8 +42,18 @@ cc_library(
         "-DSQLITE_ENABLE_MATH_FUNCTIONS",
         "-DSQLITE_THREADSAFE=1",
         "-O2",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-pthread"],
+    }),
     includes = ["."],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            "-lm",
+            "-pthread",
+        ],
+    }),
     linkstatic = True,
     visibility = ["//visibility:public"],
 )

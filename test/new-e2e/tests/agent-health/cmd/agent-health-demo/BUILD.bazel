@@ -25,5 +25,6 @@ go_binary(
     name = "agent-health-demo",
     data = ["@pulumi//:home"],
     embed = [":agent-health-demo_lib"],
+    tags = ["go_link:enormous"],
     visibility = ["//visibility:public"],
 )

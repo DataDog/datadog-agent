@@ -10,7 +10,7 @@ use crate::config::{self, ConfigLoader, InvalidConfigEntry, ProcessDefinition};
 use crate::grpc;
 use crate::ordering;
 use crate::platform;
-use crate::process::{ExitEvent, ManagedProcess, ProcessOrigin};
+use crate::process::{ExitEvent, ManagedProcess, ProcessOrigin, ReloadGateEval};
 use crate::shutdown;
 use crate::state::ProcessState;
 use crate::uuid_gen::UuidGenerator;
@@ -351,7 +351,8 @@ impl ProcessManager {
                 Ok(())
             }
             Err(e) => {
-                // A stop that refused the spawn is not a start failure.
+                // A stop that refused the spawn, or interrupted a bounded read during it, is not a
+                // start failure.
                 if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
                     warn!("[{}] critical process failed to start", proc.name());
                     self.request_supervisor_exit(proc.name(), SPAWN_FAILURE_EXIT_CODE);
@@ -387,21 +388,27 @@ impl ProcessManager {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
+    /// Runs until a stop request. On Windows that request comes only from the handlers
+    /// `service::run_as_service` installs (SCM stop, console Ctrl+C), so a caller that does not
+    /// go through it must notify `platform::shutdown_notify` itself or use
+    /// [`ProcessManager::run_with_shutdown`].
     pub async fn run(&self) -> Result<i32> {
         self.run_with_shutdown(platform::shutdown_signal()).await
     }
 
-    /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
-    /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
-    /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
-    /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
-    /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
-    /// earlier run also ends this one. When staging cleanup is requested, the normal shutdown path
-    /// first waits, within one shared 5 second budget, for the launched process groups to empty,
-    /// and then removes the startup staging directory. It keeps the directory when the eligibility
-    /// check refuses it, when a group still has members, or when the budget runs out. The
-    /// pre-startup early return launched nothing, so it only attempts the removal, within the same
-    /// 5 seconds.
+    /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] to keep
+    /// a stop request that arrives while the catalog loads. On Windows that holds because the
+    /// console and service control handlers are installed before the runtime exists. The stop
+    /// flag is process-wide and never cleared, so a stop recorded by an earlier run also ends
+    /// this one. Once a stop is requested, the start pass for create and reload skips spawning.
+    /// During startup the flag itself ends the run. After startup only `shutdown` ends it, although
+    /// the default `platform::shutdown_signal()` also resolves once the flag is set. A caller that
+    /// passes its own future must watch for signals itself. When staging cleanup is requested, the
+    /// normal shutdown path first waits, within one shared 5 second budget, for the launched
+    /// process groups to empty, and then removes the startup staging directory. It keeps the
+    /// directory when the eligibility check refuses it, when a group still has members, or when
+    /// the budget runs out. The pre-startup early return launched nothing, so it only attempts the
+    /// removal, within the same 5 seconds.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         self.run_with_shutdown_inner(shutdown, true).await
     }
@@ -430,7 +437,7 @@ impl ProcessManager {
         let grpc_handle = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
 
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(256);
-        let (restart_tx, mut restart_rx) = mpsc::channel::<String>(256);
+        let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(256);
         let stopped_in_startup = self.start_until(&exit_tx, &mut shutdown).await;
         if stopped_in_startup {
             info!("stop requested during startup, not starting the remaining processes");
@@ -445,8 +452,8 @@ impl ProcessManager {
                 Some(event) = exit_rx.recv() => {
                     self.handle_exit(event, &restart_tx).await;
                 }
-                Some(name) = restart_rx.recv() => {
-                    self.complete_restart(&name, &exit_tx).await;
+                Some((name, generation)) = restart_rx.recv() => {
+                    self.complete_restart(&name, generation, &exit_tx).await;
                 }
                 Some(cmd) = cmd_rx.recv() => {
                     match cmd {
@@ -552,7 +559,11 @@ impl ProcessManager {
         }
     }
 
-    pub(crate) async fn handle_exit(&self, event: ExitEvent, restart_tx: &mpsc::Sender<String>) {
+    pub(crate) async fn handle_exit(
+        &self,
+        event: ExitEvent,
+        restart_tx: &mpsc::Sender<(String, u64)>,
+    ) {
         // The exit watcher sends this event only after the child is reaped, so its group can be
         // pruned here. Pruning before the early returns also covers a late exit after a stop
         // gave up at FORCE_KILL_TIMEOUT.
@@ -594,29 +605,52 @@ impl ProcessManager {
             self.request_supervisor_exit(proc.name(), exit_code_of(&event.status));
             return;
         }
-        if let Some(delay) = proc.handle_restart() {
+        if let Some((delay, generation)) = proc.handle_restart() {
             let tx = restart_tx.clone();
             let name = event.name.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
-                let _ = tx.send(name).await;
+                let _ = tx.send((name, generation)).await;
             });
         }
     }
 
-    pub(crate) async fn complete_restart(&self, name: &str, exit_tx: &mpsc::Sender<ExitEvent>) {
+    pub(crate) async fn complete_restart(
+        &self,
+        name: &str,
+        generation: u64,
+        exit_tx: &mpsc::Sender<ExitEvent>,
+    ) {
         let mut procs = self.processes.write().await;
         let Some(proc) = procs.iter_mut().find(|p| p.name() == name) else {
             warn!("restart for unknown process '{name}'");
+            return;
+        };
+        let Some(exit) = proc.take_fired_restart(generation) else {
+            debug!("[{name}] restart timer superseded or cancelled, not restarting");
             return;
         };
         if proc.is_running() {
             info!("[{name}] already running, skipping queued restart");
             return;
         }
+        if self.is_shutting_down() || crate::stop::is_requested() {
+            debug!("[{name}] stop requested, skipping queued restart");
+            return;
+        }
+        // A reload during the backoff can change the policy that queued this restart.
+        if proc.policy_restarts(exit) != Some(true) {
+            info!("[{name}] restart policy no longer restarts this exit, not restarting");
+            return;
+        }
         // `handle_restart` decided at exit time; the gate can close during the
         // backoff delay, so re-check it here.
         let holds = proc.evaluate_respawn();
+        // A stop during the gate read makes `holds` nonempty. That is not a closed gate.
+        if crate::stop::is_requested() {
+            debug!("[{name}] stop requested, skipping queued restart");
+            return;
+        }
         if !holds.is_empty() {
             info!("[{name}] restart skipped: start conditions not met");
             proc.mark_restart_blocked_already_accounted();
@@ -743,6 +777,14 @@ impl ProcessManager {
             let proc = &mut procs[idx];
 
             if !proc.is_running() {
+                // A stop cancels a restart queued after an exit.
+                if proc.cancel_pending_restart() {
+                    info!("[{}] queued restart cancelled by stop", proc.name());
+                    return Ok(StopResult {
+                        uuid: proc.uuid().to_owned(),
+                        state: proc.state(),
+                    });
+                }
                 return Err(Status::failed_precondition(format!(
                     "process '{}' is not running",
                     proc.name()
@@ -781,19 +823,22 @@ impl ProcessManager {
         &self,
         exit_tx: &mpsc::Sender<ExitEvent>,
     ) -> Result<ReloadResult, Status> {
-        let catalog = match self.config_loader.try_load() {
-            Ok(catalog) => catalog,
-            Err(e) => {
-                if crate::stop::is_stop_refusal(&e) {
-                    info!(
-                        "config reload refused during shutdown, keeping the current catalog: {e:#}"
-                    );
-                } else {
-                    warn!("config reload refused, keeping the current catalog: {e:#}");
-                }
-                return Err(Status::unavailable(format!("config reload refused: {e:#}")));
+        // A catalog that could not be read keeps the current processes, not an empty catalog.
+        let catalog = self.config_loader.try_load().map_err(|err| {
+            // A read cut short by a stop is the daemon shutting down, not a refusal.
+            if crate::stop::is_requested() {
+                info!("config reload stopped by shutdown, keeping the current processes: {err:#}");
+                return Status::unavailable("daemon is shutting down");
             }
-        };
+            let message = format!("config reload refused, keeping the current processes: {err:#}");
+            warn!("{message}");
+            let mut status = Status::unavailable(message);
+            status.metadata_mut().insert(
+                dd_procmgr_client::RELOAD_REFUSED_METADATA_KEY,
+                tonic::metadata::MetadataValue::from_static("1"),
+            );
+            status
+        })?;
         let valid_order: Vec<String> = catalog.processes.iter().map(|pd| pd.name.clone()).collect();
         let invalid_order: Vec<String> = catalog.invalid.iter().map(|e| e.name.clone()).collect();
         let mut valid: std::collections::HashMap<String, config::ProcessConfig> = catalog
@@ -823,9 +868,9 @@ impl ProcessManager {
             // shutdown.
             if crate::stop::is_requested() {
                 info!(
-                    "config reload refused during shutdown, keeping the current catalog: stop requested"
+                    "config reload stopped by shutdown, keeping the current processes: stop requested"
                 );
-                return Err(Status::unavailable("config reload refused: stop requested"));
+                return Err(Status::unavailable("daemon is shutting down"));
             }
             let mut i = 0;
             while i < procs.len() {
@@ -1047,7 +1092,17 @@ impl ProcessManager {
             };
             proc.finish_stop();
             self.prune_launched_groups();
+            // A stop during the gate read makes `holds` nonempty. Neither that nor the
+            // skipped read is a closed gate, so the row is left without a restart decision.
+            if crate::stop::is_requested() {
+                debug!("[{name}] stop requested, not restarting after reload");
+                continue;
+            }
             let holds = proc.evaluate_respawn();
+            if crate::stop::is_requested() {
+                debug!("[{name}] stop requested, not restarting after reload");
+                continue;
+            }
             if !holds.is_empty() {
                 info!("[{name}] not restarting after reload: start conditions not met");
                 proc.mark_restart_blocked_already_accounted();
@@ -1077,7 +1132,7 @@ impl ProcessManager {
         // members stay out. `Skipped` recovers when its hold opens; bare
         // `Created` without conditions does not (never blocked). Terminal
         // rows recover only when `restart_blocked_by_conditions` (not state
-        // alone): `may_respawn` ignores `auto_start`. Burst is re-checked
+        // alone): `evaluate_respawn` ignores `auto_start`. Burst is re-checked
         // only for exit-time skips.
         {
             let candidates: HashSet<&str> = unchanged
@@ -1144,39 +1199,48 @@ impl ProcessManager {
                 decided.insert(idx);
             }
             for &idx in order.iter() {
+                if decided.contains(&idx) {
+                    continue;
+                }
                 let proc = &mut procs[idx];
                 if !candidates.contains(proc.name()) {
                     continue;
                 }
-                let eligible = match proc.state() {
-                    ProcessState::Created if proc.has_start_conditions() => {
-                        let holds = proc.evaluate_start_pass();
-                        let spawn = holds.is_empty();
-                        if !spawn {
-                            proc.record_start_hold(holds, &[]);
-                            decided.insert(idx);
-                        }
-                        spawn
-                    }
-                    ProcessState::Skipped => proc.start_pass_would_spawn(),
-                    ProcessState::Exited
-                    | ProcessState::Crashed
-                    | ProcessState::Failed
-                    | ProcessState::Stopped => {
-                        proc.restart_blocked_by_conditions()
-                            && proc.may_respawn()
-                            && !proc.recovered_restart_exceeds_burst()
-                    }
-                    _ => false,
+                let Some(eval) = proc.reload_gate_eval() else {
+                    continue;
                 };
-                if !eligible {
+                // Stop before evaluating so shutdown does not start another gate read.
+                // The row stays decided so finalization does not read it either.
+                if crate::stop::is_requested() {
+                    debug!(
+                        "[{}] stop requested, not re-evaluating start conditions after reload",
+                        proc.name()
+                    );
+                    decided.insert(idx);
+                    continue;
+                }
+                let holds = match eval {
+                    // Same decision as the start pass, so a `Skipped` row logs its holds like
+                    // other recovery candidates. A stalled read is reported, not silenced.
+                    ReloadGateEval::StartPass => proc.evaluate_start_pass(),
+                    ReloadGateEval::Respawn => proc.evaluate_respawn(),
+                };
+                // A stop during the read makes `holds` nonempty. Do not store that as a
+                // closed gate, and do not start.
+                if crate::stop::is_requested() {
+                    debug!(
+                        "[{}] stop requested, not starting after reload",
+                        proc.name()
+                    );
+                    decided.insert(idx);
+                    continue;
+                }
+                if !holds.is_empty() || proc.recovered_restart_exceeds_burst() {
+                    proc.record_start_hold(holds, &[]);
+                    decided.insert(idx);
                     continue;
                 }
                 let name = proc.name().to_owned();
-                if crate::stop::is_requested() {
-                    debug!("[{name}] stop requested, not starting after reload");
-                    continue;
-                }
                 info!("[{name}] start conditions now met after reload, starting");
                 // After burst check; before `spawn` (clears the skip reason).
                 proc.record_recovered_restart();
@@ -1187,6 +1251,9 @@ impl ProcessManager {
                         warn!("[{name}] failed to start after gate re-eval: {e:#}");
                     }
                 }
+                // Decided even when a stop refused the spawn, so finalization does not
+                // re-read this row's gates during shutdown.
+                decided.insert(idx);
             }
             finalize_start_holds(&mut procs, &order, &decided);
         }
@@ -1223,8 +1290,11 @@ impl ProcessManager {
         shutdown::shutdown_ordered(&mut procs, &order, &dependents).await;
     }
 
-    /// Spawns each selected process whose gate allows it. Returns `None` when a stop interrupts
-    /// before a process, after its gate read, or after its spawn.
+    /// Evaluates each selected process's start gate and spawns it unless a hold applies. Returns
+    /// `None` if `shutdown` resolves first or, when `interruptible`, the process-wide stop flag
+    /// is set. It is polled before each process and again after the gate read, and after each
+    /// spawn. Gate reads and path checks run under `stop::bounded`. A spawn is skipped once a stop
+    /// is requested, even when not `interruptible`.
     async fn run_start_pass<F: Future<Output = ()>>(
         &self,
         procs: &mut [ManagedProcess],
@@ -1248,10 +1318,13 @@ impl ProcessManager {
             if stop_requested(shutdown, interruptible).await {
                 return None;
             }
-            if holds.is_empty() {
-                if crate::stop::is_requested() {
-                    debug!("[{}] stop requested, not spawning", proc.name());
-                } else if let Err(e) = self.spawn_process(proc, exit_tx) {
+            // Without `interruptible` the shutdown future is not polled, so the stop flag is the
+            // only signal. A stop during the read leaves `holds` nonempty, and that is not a closed
+            // gate, so nothing is recorded or spawned.
+            if crate::stop::is_requested() {
+                debug!("[{}] stop requested, not spawning", proc.name());
+            } else if holds.is_empty() {
+                if let Err(e) = self.spawn_process(proc, exit_tx) {
                     if crate::stop::is_stop_refusal(&e) {
                         debug!("[{}] spawn refused during shutdown: {e:#}", proc.name());
                     } else {
@@ -1411,6 +1484,10 @@ fn finalize_start_holds(procs: &mut [ManagedProcess], order: &[usize], decided: 
     for (idx, proc) in procs.iter_mut().enumerate() {
         if decided.contains(&idx) {
             continue;
+        }
+        // Shutdown must not start more gate reads. Rows keep the labels they have.
+        if crate::stop::is_requested() {
+            return;
         }
         let cycle = !in_order.contains(&idx);
         let extra: &[&str] = if cycle {
@@ -1682,13 +1759,297 @@ mod tests {
             assert!(procs[0].is_running());
         }
 
-        mgr.complete_restart("svc", &exit_tx).await;
+        // No restart timer was queued, so no generation is live and the call is a no-op.
+        mgr.complete_restart("svc", 0, &exit_tx).await;
 
         let procs = mgr.processes().await;
         assert_eq!(procs.len(), 1);
         assert!(procs[0].is_running());
 
         test_helpers::cleanup_process(procs[0].pid().unwrap());
+        Ok(())
+    }
+
+    fn restarting_def(name: &str) -> ProcessDefinition {
+        let mut def = sleep_def(name);
+        def.config.restart = config::RestartPolicy::Always;
+        def.config.restart_sec = Some(0.0);
+        def
+    }
+
+    #[tokio::test]
+    async fn test_stop_during_restart_backoff_cancels_the_restart() -> anyhow::Result<()> {
+        let mgr = ProcessManager::new(loader(vec![restarting_def("svc")]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut first = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+        let stopped = mgr
+            .handle_stop("svc")
+            .await
+            .expect("a stop during the restart backoff must be accepted");
+        assert_eq!(stopped.state, ProcessState::Failed);
+        let err = mgr
+            .handle_stop("svc")
+            .await
+            .expect_err("the second stop has no restart left to cancel");
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+
+        let (name, generation) = next_restart(&mut first).await;
+        assert_eq!(name, "svc");
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            !mgr.processes().await[0].is_running(),
+            "the cancelled restart must not respawn the process"
+        );
+        assert_eq!(mgr.processes().await[0].state(), ProcessState::Failed);
+
+        // An operator start is a spawn, which ends the cancellation. A later crash must be
+        // restarted normally, so the earlier cancel cannot swallow it.
+        mgr.handle_start("svc", &exit_tx).await?;
+        assert!(mgr.processes().await[0].is_running());
+        let mut second = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+        let (name, generation) = next_restart(&mut second).await;
+        assert_eq!(name, "svc");
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            mgr.processes().await[0].is_running(),
+            "a crash after the cancelled restart must be restarted"
+        );
+        cleanup_first_process(&mgr).await;
+        Ok(())
+    }
+
+    /// Only the newest restart timer is live: one queued before a manual start is stale, and a
+    /// stop cancels the newest one without letting an older timer consume the cancellation.
+    #[tokio::test]
+    async fn test_only_the_newest_restart_timer_is_live() -> anyhow::Result<()> {
+        let mgr = ProcessManager::new(loader(vec![restarting_def("svc")]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut first = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+        mgr.handle_start("svc", &exit_tx).await?;
+        let mut second = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+        let (name, generation) = next_restart(&mut first).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            !mgr.processes().await[0].is_running(),
+            "the timer queued before the start must be stale"
+        );
+        let (name, generation) = next_restart(&mut second).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            mgr.processes().await[0].is_running(),
+            "the newer restart fires on its own timer"
+        );
+
+        let mut third = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+        mgr.handle_start("svc", &exit_tx).await?;
+        let mut fourth = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+        mgr.handle_stop("svc")
+            .await
+            .expect("a stop during the restart backoff must be accepted");
+        for (label, timer) in [("stale", &mut third), ("cancelled", &mut fourth)] {
+            let (name, generation) = next_restart(timer).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
+            assert!(
+                !mgr.processes().await[0].is_running(),
+                "the {label} restart must not respawn the process after a stop"
+            );
+        }
+        Ok(())
+    }
+
+    /// A stop of the running process after a manual start leaves the earlier timer stale.
+    #[tokio::test]
+    async fn test_stop_of_running_process_makes_earlier_timer_stale() -> anyhow::Result<()> {
+        let mgr = ProcessManager::new(loader(vec![restarting_def("svc")]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut first = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+        mgr.handle_start("svc", &exit_tx).await?;
+        assert!(mgr.processes().await[0].is_running());
+        mgr.handle_stop("svc").await?;
+
+        let (name, generation) = next_restart(&mut first).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            !mgr.processes().await[0].is_running(),
+            "the timer from before the start must not respawn after the stop"
+        );
+        Ok(())
+    }
+
+    /// A process removed by a reload and added back under the same name must not be respawned
+    /// by the timer its predecessor queued. Generations come from a process-wide counter, so no
+    /// timer of the removed process can match a restart the re-added one queues.
+    #[tokio::test]
+    async fn test_removed_then_readded_process_ignores_its_predecessors_timer() -> anyhow::Result<()>
+    {
+        let config_loader = Arc::new(MutableConfigLoader::new(vec![restarting_def("svc")]));
+        let mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut old_timer = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+        // Removed while it is backing off, then added back under the same name.
+        config_loader.set(vec![]);
+        mgr.handle_reload_config(&exit_tx).await?;
+        assert!(mgr.processes().await.is_empty());
+        config_loader.set(vec![restarting_def("svc")]);
+        mgr.handle_reload_config(&exit_tx).await?;
+        assert!(mgr.processes().await[0].is_running());
+
+        // The re-added process crashes too, so it queues a timer of its own.
+        let mut new_timer = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+        let (name, generation) = next_restart(&mut old_timer).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            !mgr.processes().await[0].is_running(),
+            "the timer of the removed process must not respawn the re-added one"
+        );
+
+        let (name, generation) = next_restart(&mut new_timer).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            mgr.processes().await[0].is_running(),
+            "the re-added process must restart on its own timer"
+        );
+        cleanup_first_process(&mgr).await;
+        Ok(())
+    }
+
+    /// Reloads `svc` while it backs off from a failed exit, then fires the restart queued before
+    /// the reload. Returns whether that restart respawned the process.
+    async fn restart_after_reload_to(def: ProcessDefinition) -> anyhow::Result<bool> {
+        let config_loader = Arc::new(MutableConfigLoader::new(vec![restarting_def("svc")]));
+        let mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut timer = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+        config_loader.set(vec![def]);
+        mgr.handle_reload_config(&exit_tx).await?;
+        assert!(!mgr.processes().await[0].is_running());
+
+        let (name, generation) = next_restart(&mut timer).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        let respawned = mgr.processes().await[0].is_running();
+        if respawned {
+            cleanup_first_process(&mgr).await;
+        }
+        Ok(respawned)
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_restart_never_keeps_the_queued_restart_from_respawning()
+    -> anyhow::Result<()> {
+        let mut never = restarting_def("svc");
+        never.config.restart = config::RestartPolicy::Never;
+        let logs = test_helpers::capture_logs();
+        assert!(
+            !restart_after_reload_to(never).await?,
+            "a restart queued before the reload must follow the new `restart: never`"
+        );
+        let skips: Vec<String> = logs
+            .at(log::Level::Info)
+            .into_iter()
+            .filter(|message| message.contains("restart policy no longer restarts this exit"))
+            .collect();
+        assert_eq!(skips.len(), 1, "the skip must be logged at info: {skips:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_keeps_the_restart_policy_keeps_the_queued_restart() -> anyhow::Result<()>
+    {
+        let mut changed = restarting_def("svc");
+        changed
+            .config
+            .env
+            .insert("RELOADED".to_string(), "1".to_string());
+        assert!(
+            restart_after_reload_to(changed).await?,
+            "a reload that still restarts the exit must not drop the queued restart"
+        );
+        Ok(())
+    }
+
+    /// A failed manual start during a restart backoff keeps the queued restart, so it still
+    /// brings the process back. A stop after the failed start cancels that restart.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_failed_manual_start_keeps_the_queued_restart_until_a_stop() -> anyhow::Result<()>
+    {
+        for stop_after_failed_start in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let script = dir.path().join("svc.sh");
+            config_gate::write_late_binary(&script);
+            let mut def = restarting_def("svc");
+            def.config.command = script.display().to_string();
+            def.config.args = vec![];
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            mgr.start(&exit_tx).await;
+            let mut restart_rx = exit_with(&mgr, "svc", test_helpers::exit_status(1)).await;
+
+            // The binary is gone, so the operator's start cannot spawn.
+            std::fs::remove_file(&script)?;
+            assert!(mgr.handle_start("svc", &exit_tx).await.is_err());
+            assert_eq!(mgr.processes().await[0].state(), ProcessState::Failed);
+            if stop_after_failed_start {
+                mgr.handle_stop("svc")
+                    .await
+                    .expect("the stop cancels the restart that is still queued");
+            }
+
+            // The binary is back before the queued restart fires.
+            config_gate::write_late_binary(&script);
+            let (name, generation) = next_restart(&mut restart_rx).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
+            assert_eq!(
+                mgr.processes().await[0].is_running(),
+                !stop_after_failed_start,
+                "the restart queued before the failed start fires unless a stop cancelled it"
+            );
+            if !stop_after_failed_start {
+                cleanup_first_process(&mgr).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// The queued restart is checked against the exit that queued it, not against the `Failed`
+    /// state a failed manual start leaves behind.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_failed_manual_start_keeps_an_on_success_restart() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("svc.sh");
+        config_gate::write_late_binary(&script);
+        let mut def = restarting_def("svc");
+        def.config.restart = config::RestartPolicy::OnSuccess;
+        def.config.command = script.display().to_string();
+        def.config.args = vec![];
+        let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let mut restart_rx = exit_with(&mgr, "svc", test_helpers::exit_status(0)).await;
+
+        std::fs::remove_file(&script)?;
+        assert!(mgr.handle_start("svc", &exit_tx).await.is_err());
+        assert_eq!(mgr.processes().await[0].state(), ProcessState::Failed);
+
+        config_gate::write_late_binary(&script);
+        let (name, generation) = next_restart(&mut restart_rx).await;
+        mgr.complete_restart(&name, generation, &exit_tx).await;
+        assert!(
+            mgr.processes().await[0].is_running(),
+            "the restart queued by a clean exit must fire after a failed manual start"
+        );
+        cleanup_first_process(&mgr).await;
         Ok(())
     }
 
@@ -1713,8 +2074,8 @@ mod tests {
         mgr: &ProcessManager,
         name: &str,
         status: std::process::ExitStatus,
-    ) -> mpsc::Receiver<String> {
-        let (restart_tx, restart_rx) = mpsc::channel::<String>(8);
+    ) -> mpsc::Receiver<(String, u64)> {
+        let (restart_tx, restart_rx) = mpsc::channel::<(String, u64)>(8);
         let pid = mgr
             .processes()
             .await
@@ -1735,7 +2096,14 @@ mod tests {
         restart_rx
     }
 
-    async fn assert_nothing_queued(restart_rx: &mut mpsc::Receiver<String>) {
+    async fn next_restart(restart_rx: &mut mpsc::Receiver<(String, u64)>) -> (String, u64) {
+        restart_rx
+            .recv()
+            .await
+            .expect("a restart timer should have been queued")
+    }
+
+    async fn assert_nothing_queued(restart_rx: &mut mpsc::Receiver<(String, u64)>) {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(
             restart_rx.try_recv().is_err(),
@@ -1799,7 +2167,7 @@ mod tests {
 
         assert_eq!(mgr.supervisor_exit_code(), None);
         assert_eq!(
-            restart_rx.recv().await.as_deref(),
+            restart_rx.recv().await.map(|(name, _)| name).as_deref(),
             Some("aux"),
             "the restart policy still applies to a non-critical process"
         );
@@ -1852,6 +2220,29 @@ mod tests {
         assert_eq!(result.state, ProcessState::Stopped);
         assert_eq!(mgr.supervisor_exit_code(), Some(0));
         Ok(())
+    }
+
+    struct FlakyCatalog {
+        inner: Arc<MutableConfigLoader>,
+        fail: std::sync::atomic::AtomicBool,
+    }
+
+    impl ConfigLoader for FlakyCatalog {
+        fn load(&self) -> LoadedCatalog {
+            self.inner.load()
+        }
+        fn try_load(&self) -> anyhow::Result<LoadedCatalog> {
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("catalog read stalled");
+            }
+            Ok(self.inner.load())
+        }
+        fn source(&self) -> &str {
+            self.inner.source()
+        }
+        fn location(&self) -> String {
+            self.inner.location()
+        }
     }
 
     /// A loader whose reload read fails, as an unreadable config directory does.
@@ -1944,15 +2335,51 @@ mod tests {
             .expect("a stop before the commit must refuse the reload");
         drop(stop);
 
-        assert_eq!(status.code(), tonic::Code::Unavailable);
-        assert!(
-            status.message().contains("stop requested"),
-            "{}",
-            status.message()
-        );
+        assert_shutting_down(&status);
         let processes = mgr.processes().await;
         assert_eq!(processes.len(), 1, "the catalog must be kept");
         assert_eq!(processes[0].state(), ProcessState::Running);
+        drop(processes);
+        cleanup_first_process(&mgr).await;
+    }
+
+    /// A reload ended by shutdown is not a refusal, so the client must not report it as one.
+    fn assert_shutting_down(status: &Status) {
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert_eq!(status.message(), "daemon is shutting down");
+        assert!(
+            !status
+                .metadata()
+                .contains_key(dd_procmgr_client::RELOAD_REFUSED_METADATA_KEY),
+            "a reload ended by shutdown must not be marked as refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_failing_during_shutdown_is_not_a_refused_reload() {
+        let inner = Arc::new(MutableConfigLoader::new(vec![sleep_def("keep")]));
+        let loader = Arc::new(FlakyCatalog {
+            inner: inner.clone(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        let mgr = ProcessManager::new(loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+
+        inner.set(vec![]);
+        loader.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let stop = crate::stop::testing::force_stop();
+        let status = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a failed read must not apply the reload");
+        drop(stop);
+
+        assert_shutting_down(&status);
+        let processes = mgr.processes().await;
+        assert_eq!(processes.len(), 1, "the current set must be kept");
+        assert!(processes[0].is_running());
         drop(processes);
         cleanup_first_process(&mgr).await;
     }
@@ -2002,6 +2429,53 @@ mod tests {
             "{}",
             status.message()
         );
+    }
+
+    #[tokio::test]
+    async fn test_reload_with_a_stalled_catalog_keeps_the_current_set() -> anyhow::Result<()> {
+        let inner = Arc::new(MutableConfigLoader::new(vec![sleep_def("keep")]));
+        let loader = Arc::new(FlakyCatalog {
+            inner: inner.clone(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        let mgr = ProcessManager::new(loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+
+        inner.set(vec![]);
+        loader.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let err = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a stalled read must refuse the reload");
+        assert_eq!(err.code(), tonic::Code::Unavailable);
+        assert!(
+            err.metadata()
+                .contains_key(dd_procmgr_client::RELOAD_REFUSED_METADATA_KEY),
+            "a refusal must be marked, to tell it from a transport failure"
+        );
+        let procs = mgr.processes().await;
+        assert_eq!(procs.len(), 1, "the current set must be kept");
+        assert!(
+            procs[0].is_running(),
+            "the kept process must still be running"
+        );
+        // The reload and shutdown below take the write lock.
+        drop(procs);
+
+        // Once the catalog reads again, the reload applies it.
+        loader
+            .fail
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let result = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .expect("the reload must apply once the read recovers");
+        assert!(result.removed.contains(&"keep".to_string()));
+
+        mgr.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
@@ -3350,7 +3824,7 @@ mod tests {
         /// `Failed`, not `Crashed`. The gate accounting under test is the same
         /// for both, and keeping the synthetic status decoupled from how the
         /// child actually died is what makes the result identical on Windows.
-        async fn crash(mgr: &ProcessManager, name: &str, restart_tx: &mpsc::Sender<String>) {
+        async fn crash(mgr: &ProcessManager, name: &str, restart_tx: &mpsc::Sender<(String, u64)>) {
             let pid = mgr.processes().await[0]
                 .pid()
                 .expect("process should be running");
@@ -3393,6 +3867,71 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn test_reload_holds_stalled_gate_then_starts_once_it_answers() -> anyhow::Result<()>
+        {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let stalled = crate::stop::testing::stall(std::path::Path::new(&yaml));
+            let mgr = ProcessManager::new(
+                loader(vec![gated_sleep_def("gated-svc", &yaml)]),
+                uuid_gen(),
+            );
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            mgr.start(&exit_tx).await;
+            {
+                let procs = mgr.processes().await;
+                assert!(
+                    !procs[0].is_running(),
+                    "a gate file that stalls must hold the auto-start"
+                );
+                assert_eq!(procs[0].state(), ProcessState::Skipped);
+                assert_eq!(
+                    procs[0].skip_reasons(),
+                    &[ManagedProcess::SKIP_REASON_CONFIG_GATE.to_string()]
+                );
+            }
+
+            mgr.handle_reload_config(&exit_tx).await?;
+            assert!(
+                !mgr.processes().await[0].is_running(),
+                "a reload while the gate file still stalls must keep the hold"
+            );
+
+            drop(stalled);
+            mgr.handle_reload_config(&exit_tx).await?;
+            assert!(
+                mgr.processes().await[0].is_running(),
+                "a reload after the gate file answers must start the process"
+            );
+            cleanup_first_process(&mgr).await;
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn test_explicit_start_bypasses_stalled_gate() -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let path = std::path::Path::new(&yaml);
+            let _stalled = crate::stop::testing::stall(path);
+            let mgr = ProcessManager::new(
+                loader(vec![gated_sleep_def("gated-svc", &yaml)]),
+                uuid_gen(),
+            );
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            mgr.start(&exit_tx).await;
+            assert!(!mgr.processes().await[0].is_running());
+
+            mgr.handle_start("gated-svc", &exit_tx).await?;
+
+            assert!(
+                mgr.processes().await[0].is_running(),
+                "an explicit start bypasses the gate"
+            );
+            cleanup_first_process(&mgr).await;
+            Ok(())
+        }
+
+        #[tokio::test]
         async fn test_auto_start_skips_when_config_gate_closed() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), false);
@@ -3426,30 +3965,22 @@ mod tests {
         async fn test_on_failure_restart_skips_when_config_gate_closes() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let mgr = ProcessManager::new(
-                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
-                uuid_gen(),
-            );
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
 
-            mgr.start(&exit_tx).await;
-            let pid = {
-                let procs = mgr.processes().await;
-                assert!(procs[0].is_running());
-                procs[0].pid().unwrap()
-            };
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
+            mgr.start(&exit_tx).await;
+            assert!(mgr.processes().await[0].is_running());
+
+            // The gate is open when the exit is handled, so the restart is queued.
+            crash(&mgr, "gated-svc", &restart_tx).await;
             // The gate closes between the exit and the queued restart firing.
             write_agent_yaml(dir.path(), false);
-            {
-                let mut procs = mgr.processes.write().await;
-                let (cmd, args) = test_helpers::false_cmd();
-                let status = std::process::Command::new(cmd).args(args).status()?;
-                procs[0].set_last_status(status);
-            }
-            test_helpers::cleanup_process(pid);
-
-            mgr.complete_restart("gated-svc", &exit_tx).await;
+            let (name, generation) = next_restart(&mut restart_rx).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
             assert!(
                 !mgr.processes().await[0].is_running(),
                 "on-failure restart should skip when the config gate is closed"
@@ -3583,12 +4114,13 @@ mod tests {
         async fn test_reload_restarts_process_stranded_at_exit() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
+            let path = std::path::Path::new(&yaml);
             let mgr = ProcessManager::new(
                 loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
                 uuid_gen(),
             );
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, mut restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
             assert!(mgr.processes().await[0].is_running());
@@ -3606,6 +4138,18 @@ mod tests {
                 mgr.processes().await[0].restart_count(),
                 0,
                 "a skipped restart must not consume burst budget"
+            );
+
+            let before = crate::stop::testing::reads_of(path);
+            mgr.handle_reload_config(&exit_tx).await?;
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                1,
+                "the reload decision and the recorded labels must come from one evaluation"
+            );
+            assert_eq!(
+                mgr.processes().await[0].skip_reasons(),
+                &[ManagedProcess::SKIP_REASON_CONFIG_GATE.to_string()]
             );
 
             write_agent_yaml(dir.path(), true);
@@ -3627,6 +4171,43 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn test_reload_restarts_process_stalled_at_exit() -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let mgr = ProcessManager::new(
+                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
+                uuid_gen(),
+            );
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
+
+            mgr.start(&exit_tx).await;
+            assert!(mgr.processes().await[0].is_running());
+
+            let stalled = crate::stop::testing::stall(std::path::Path::new(&yaml));
+            crash(&mgr, "gated-svc", &restart_tx).await;
+            assert!(
+                restart_rx.try_recv().is_err(),
+                "a gate file that stalls at exit must not queue a restart"
+            );
+            assert_stranded_by_gate(&mgr, ProcessState::Failed).await;
+            assert_eq!(
+                mgr.processes().await[0].skip_reasons(),
+                &[ManagedProcess::SKIP_REASON_CONFIG_GATE.to_string()]
+            );
+
+            drop(stalled);
+            mgr.handle_reload_config(&exit_tx).await?;
+            assert!(
+                mgr.processes().await[0].is_running(),
+                "a reload after the gate file answers must restart the process"
+            );
+
+            cleanup_first_process(&mgr).await;
+            Ok(())
+        }
+
+        #[tokio::test]
         async fn test_reload_refreshes_skip_reasons_on_stranded_process() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
@@ -3637,7 +4218,7 @@ mod tests {
                 )]));
             let mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, mut restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
             write_agent_yaml(dir.path(), false);
@@ -3677,12 +4258,11 @@ mod tests {
         async fn test_reload_restarts_process_stranded_during_backoff() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let mgr = ProcessManager::new(
-                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
-                uuid_gen(),
-            );
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, mut restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
 
@@ -3696,7 +4276,8 @@ mod tests {
                 "the exit-time decision recorded this restart"
             );
             write_agent_yaml(dir.path(), false);
-            mgr.complete_restart("gated-svc", &exit_tx).await;
+            let (name, generation) = next_restart(&mut restart_rx).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
             assert_stranded_by_gate(&mgr, ProcessState::Failed).await;
 
             write_agent_yaml(dir.path(), true);
@@ -3728,11 +4309,12 @@ mod tests {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
             let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
             def.config.start_limit_burst = Some(1);
             def.config.start_limit_interval_sec = Some(3600);
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, mut restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
 
@@ -3743,7 +4325,8 @@ mod tests {
                 "this crash is the one restart the burst allows, so it is recorded"
             );
             write_agent_yaml(dir.path(), false);
-            mgr.complete_restart("gated-svc", &exit_tx).await;
+            let (name, generation) = next_restart(&mut restart_rx).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
             assert_stranded_by_gate(&mgr, ProcessState::Failed).await;
 
             write_agent_yaml(dir.path(), true);
@@ -3768,6 +4351,7 @@ mod tests {
         async fn test_reload_restarts_process_stranded_by_its_own_reload() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
+            let path = std::path::Path::new(&yaml);
             let config_loader = Arc::new(MutableConfigLoader::new(vec![gated_sleep_def(
                 "gated-svc",
                 &yaml,
@@ -3786,9 +4370,19 @@ mod tests {
                 &yaml,
                 test_helpers::ALT_TEST_SLEEP_SECS,
             )]);
+            let before = crate::stop::testing::reads_of(path);
             let result = mgr.handle_reload_config(&exit_tx).await?;
             assert!(result.modified.contains(&"gated-svc".to_string()));
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                1,
+                "a row held earlier in the reload must not be evaluated again by recovery"
+            );
             assert_stranded_by_gate(&mgr, ProcessState::Stopped).await;
+            assert_eq!(
+                mgr.processes().await[0].skip_reasons(),
+                &[ManagedProcess::SKIP_REASON_CONFIG_GATE.to_string()]
+            );
 
             write_agent_yaml(dir.path(), true);
             mgr.handle_reload_config(&exit_tx).await?;
@@ -3811,7 +4405,7 @@ mod tests {
             def.config.auto_start = false;
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, _restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
             assert_eq!(mgr.processes().await[0].state(), ProcessState::Skipped);
@@ -3831,7 +4425,7 @@ mod tests {
 
             assert!(
                 mgr.processes().await[0].is_running(),
-                "recovery must use may_respawn, so auto_start=false cannot strand a process an operator started"
+                "recovery must use evaluate_respawn, so auto_start=false cannot strand a process an operator started"
             );
 
             cleanup_first_process(&mgr).await;
@@ -3858,7 +4452,7 @@ mod tests {
                 uuid_gen(),
             );
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, _restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
             let pid = mgr.processes().await[0].pid().unwrap();
@@ -3890,7 +4484,7 @@ mod tests {
             def.config.start_limit_interval_sec = Some(3600);
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, _restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             // The gate stays open throughout: the burst limit is the only
             // reason the second crash does not restart.
@@ -3921,11 +4515,47 @@ mod tests {
         /// retrying the spawn is visible as a `Running` process. Asserting
         /// only that the process is not running would pass either way: a
         /// retried bad spawn lands back in `Failed`.
-        fn write_late_binary(path: &std::path::Path) {
+        pub(super) fn write_late_binary(path: &std::path::Path) {
             use std::os::unix::fs::PermissionsExt;
             let (cmd, args) = test_helpers::sleep_cmd(test_helpers::TEST_SLEEP_SECS);
             std::fs::write(path, format!("#!/bin/sh\nexec {cmd} {}\n", args.join(" "))).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        /// A stop after the backoff hold has been recorded has nothing to cancel, so it is
+        /// refused, and the reload that opens the gate still recovers the process.
+        #[tokio::test]
+        async fn test_stop_after_backoff_hold_is_refused_and_reload_still_recovers()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
+
+            mgr.start(&exit_tx).await;
+            crash(&mgr, "gated-svc", &restart_tx).await;
+            write_agent_yaml(dir.path(), false);
+            let (name, generation) = next_restart(&mut restart_rx).await;
+            mgr.complete_restart(&name, generation, &exit_tx).await;
+            assert_stranded_by_gate(&mgr, ProcessState::Failed).await;
+
+            let err = mgr
+                .handle_stop("gated-svc")
+                .await
+                .expect_err("the hold left no queued restart to cancel");
+            assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+
+            write_agent_yaml(dir.path(), true);
+            mgr.handle_reload_config(&exit_tx).await?;
+            assert!(
+                mgr.processes().await[0].is_running(),
+                "reload must still recover a process the closed gate stranded"
+            );
+            cleanup_first_process(&mgr).await;
+            Ok(())
         }
 
         /// The gate check runs before the burst limit, so a crash behind a closed
@@ -3941,7 +4571,7 @@ mod tests {
             def.config.start_limit_interval_sec = Some(3600);
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, _restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             // One crash with the gate open spends the whole budget.
             mgr.start(&exit_tx).await;
@@ -3956,12 +4586,21 @@ mod tests {
             assert_stranded_by_gate(&mgr, ProcessState::Failed).await;
 
             write_agent_yaml(dir.path(), true);
+            let path = std::path::Path::new(&yaml);
+            let before = crate::stop::testing::reads_of(path);
             mgr.handle_reload_config(&exit_tx).await?;
 
+            let procs = mgr.processes().await;
             assert!(
-                !mgr.processes().await[0].is_running(),
+                !procs[0].is_running(),
                 "recovery must not hand back a restart the burst limit already refused"
             );
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                1,
+                "the burst refusal must be recorded from the evaluation that preceded it"
+            );
+            assert!(procs[0].skip_reasons().is_empty());
             Ok(())
         }
 
@@ -3994,6 +4633,183 @@ mod tests {
             );
             Ok(())
         }
+
+        #[tokio::test]
+        async fn test_reload_under_stop_does_not_read_gates_or_clobber_labels() -> anyhow::Result<()>
+        {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), false);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("gated", &yaml);
+            // The path condition is open, so the config gate is the label under test. It is also
+            // a read that an unguarded evaluation would make under the stop.
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+            mgr.start(&exit_tx).await;
+            {
+                let procs = mgr.processes().await;
+                assert_eq!(procs[0].state(), ProcessState::Skipped);
+                assert_eq!(procs[0].skip_reasons(), &["config_gate"]);
+            }
+
+            // The gate opens on disk, so a re-evaluation would clear the label. The first check is
+            // the commit check, which passes. The second is the recovery loop's check before it
+            // evaluates the row, so the stop lands exactly there.
+            write_agent_yaml(dir.path(), true);
+            let _stop = crate::stop::testing::stop_after(1);
+            let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
+            let before = crate::stop::testing::reads_of(path);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
+            mgr.handle_reload_config(&exit_tx).await?;
+
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                0,
+                "reload that a stop reaches must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "reload that a stop reaches must not read path conditions"
+            );
+            let procs = mgr.processes().await;
+            assert_eq!(procs[0].state(), ProcessState::Skipped);
+            assert_eq!(procs[0].skip_reasons(), &["config_gate"]);
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn test_finalize_start_holds_under_stop_keeps_labels_without_reading()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), false);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("gated", &yaml);
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+            mgr.start(&exit_tx).await;
+            write_agent_yaml(dir.path(), true);
+
+            let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
+            let before = crate::stop::testing::reads_of(path);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
+            let _stop = crate::stop::testing::force_stop();
+            {
+                let mut procs = mgr.processes.write().await;
+                finalize_start_holds(&mut procs, &[0], &HashSet::new());
+            }
+
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                0,
+                "finalization during shutdown must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "finalization during shutdown must not read path conditions"
+            );
+            let procs = mgr.processes().await;
+            assert_eq!(procs[0].state(), ProcessState::Skipped);
+            assert_eq!(procs[0].skip_reasons(), &["config_gate"]);
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn test_complete_restart_under_stop_does_not_read_gates_or_mark_blocked()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            def.config.restart_sec = Some(0.0);
+            // Open path condition, so an unguarded restart reaches the path read.
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
+
+            mgr.start(&exit_tx).await;
+            crash(&mgr, "crasher", &restart_tx).await;
+            // The restart is sent after its backoff delay, so wait for the timer.
+            let (_, generation) = restart_rx
+                .recv()
+                .await
+                .expect("the crash must queue a restart");
+
+            let _stop = crate::stop::testing::force_stop();
+            let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
+            let before = crate::stop::testing::reads_of(path);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
+            mgr.complete_restart("crasher", generation, &exit_tx).await;
+
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                0,
+                "queued restart during shutdown must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "queued restart during shutdown must not read path conditions"
+            );
+            let procs = mgr.processes().await;
+            assert!(!procs[0].is_running());
+            assert!(!procs[0].restart_blocked_by_conditions());
+            assert!(procs[0].skip_reasons().is_empty());
+            Ok(())
+        }
+
+        /// A stop that lands during the gate read of a queued restart makes the
+        /// read come back interrupted. That is not a closed gate, so the row must
+        /// not be marked blocked by a condition.
+        #[tokio::test]
+        async fn test_complete_restart_stop_during_gate_read_is_not_a_closed_gate()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            def.config.restart_sec = Some(0.0);
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
+
+            mgr.start(&exit_tx).await;
+            crash(&mgr, "crasher", &restart_tx).await;
+            let (_, generation) = next_restart(&mut restart_rx).await;
+
+            // The first check passes, and the stop lands on the gate read.
+            let _stop = crate::stop::testing::stop_after(1);
+            let before = crate::stop::testing::reads_of(&gate);
+            mgr.complete_restart("crasher", generation, &exit_tx).await;
+            assert_eq!(
+                crate::stop::testing::reads_of(&gate) - before,
+                1,
+                "the stop must land on the gate read"
+            );
+
+            let procs = mgr.processes().await;
+            assert!(!procs[0].is_running());
+            assert!(
+                !procs[0].restart_blocked_by_conditions(),
+                "a read interrupted by a stop must not block the queued restart"
+            );
+            assert!(procs[0].skip_reasons().is_empty());
+            Ok(())
+        }
     }
 
     /// A child's exit drops its group from the ledger when the exit is handled, not at the next
@@ -4017,7 +4833,7 @@ mod tests {
             "the launch should record the child's group"
         );
 
-        let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+        let (restart_tx, _restart_rx) = mpsc::channel::<(String, u64)>(8);
         mgr.handle_exit(event, &restart_tx).await;
         assert!(
             !mgr.launched_groups.recorded().contains(&pid),
