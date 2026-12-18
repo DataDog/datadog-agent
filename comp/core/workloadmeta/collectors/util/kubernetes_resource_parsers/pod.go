@@ -9,6 +9,7 @@ package kubernetesresourceparsers
 
 import (
 	"regexp"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -157,10 +158,10 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := p.parseCoreContainers(pod.Spec.Containers)
+	containersList := p.parseCoreContainers(pod.Spec.Containers, pod.Status.ContainerStatuses)
 	var initContainersList []workloadmeta.OrchestratorContainer
 	if len(pod.Spec.InitContainers) > 0 {
-		initContainersList = p.parseCoreContainers(pod.Spec.InitContainers)
+		initContainersList = p.parseCoreContainers(pod.Spec.InitContainers, pod.Status.InitContainerStatuses)
 	}
 
 	conditions := ResizeConditionsFromPodConditions(pod.Status.Conditions)
@@ -195,24 +196,49 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 }
 
-func (p podParser) parseCoreContainers(containers []corev1.Container) []workloadmeta.OrchestratorContainer {
+func (p podParser) parseCoreContainers(containers []corev1.Container, statuses []corev1.ContainerStatus) []workloadmeta.OrchestratorContainer {
 	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
 	for i := range containers {
 		c := &containers[i]
-		container := OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy)
+		finishedAt, lastTerminatedReason := lastTerminatedFrom(statuses, c.Name)
+		container := NewOrchestratorContainer(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy, finishedAt, lastTerminatedReason)
 		p.options.SetGPURequests(&container, c.Resources)
 		list = append(list, container)
 	}
 	return list
 }
 
-// OrchestratorContainerFromSpec builds the workloadmeta view of a pod spec container. It takes
-// the fields one by one so that both corev1.Container and lighter container types can use it.
-func OrchestratorContainerFromSpec(
+// lastTerminatedFrom returns when the previous instance of the container called name terminated, and why,
+// from the last termination state of its [corev1.ContainerStatus] in statuses.
+// Both are zero when the container has no status or never terminated.
+func lastTerminatedFrom(statuses []corev1.ContainerStatus, name string) (finishedAt time.Time, reason string) {
+	i := slices.IndexFunc(statuses, func(s corev1.ContainerStatus) bool { return s.Name == name })
+	if i < 0 {
+		return time.Time{}, ""
+	}
+	if t := statuses[i].LastTerminationState.Terminated; t != nil {
+		return t.FinishedAt.Time, t.Reason
+	}
+	return time.Time{}, ""
+}
+
+// restartsOnResize reports whether a resize of CPU or memory restarts a container with the resize policy.
+func restartsOnResize(policy workloadmeta.ContainerResizePolicy) bool {
+	return policy.CPURestartPolicy == string(corev1.RestartContainer) || policy.MemoryRestartPolicy == string(corev1.RestartContainer)
+}
+
+// NewOrchestratorContainer builds the workloadmeta view of a pod container. It takes the fields one by one
+// so that both [corev1.Container] and lighter container types can use it.
+// lastTerminatedFinishedAt and lastTerminatedReason come from the last termination state of the [corev1.ContainerStatus]
+// of the container, and are zero when it never terminated. They are recorded only for a container that restarts
+// when it is resized.
+func NewOrchestratorContainer(
 	name, image string,
 	resources corev1.ResourceRequirements,
 	resizePolicy []corev1.ContainerResizePolicy,
 	restartPolicy *corev1.ContainerRestartPolicy,
+	lastTerminatedFinishedAt time.Time,
+	lastTerminatedReason string,
 ) workloadmeta.OrchestratorContainer {
 	containerImage, _ := workloadmeta.NewContainerImage("", image)
 	c := workloadmeta.OrchestratorContainer{
@@ -234,6 +260,10 @@ func OrchestratorContainerFromSpec(
 	}
 	if restartPolicy != nil {
 		c.RestartPolicy = string(*restartPolicy)
+	}
+	if restartsOnResize(c.ResizePolicy) {
+		c.LastTerminatedFinishedAt = lastTerminatedFinishedAt
+		c.LastTerminatedReason = lastTerminatedReason
 	}
 	return c
 }
