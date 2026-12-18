@@ -53,6 +53,9 @@ const (
 	// Kubernetes action related
 	KubernetesAllowedCustomResources = "private_action_runner.kubernetes_allowed_custom_resources"
 
+	// Managed scripts
+	ManagedScriptsMaxCacheSizeMiB = "private_action_runner.managed_scripts.max_cache_size_mib"
+
 	// Restricted Shell
 	RestrictedShellAllowedPaths             = "private_action_runner.restricted_shell.allowed_paths"
 	RestrictedShellAllowedCommands          = "private_action_runner.restricted_shell.allowed_commands"

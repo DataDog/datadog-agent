@@ -113,6 +113,24 @@ func ValidateAllowedMetricTypes(raw []string) error {
 	return err
 }
 
+// canonicalNames returns the allowed metric type names in canonical
+// ValidMetricTypeNames order, or nil when f allows all metric types.
+func (f metricTypeFilter) canonicalNames() []string {
+	if f == 0 {
+		return nil
+	}
+	names := make([]string, 0, int(metrics.NumMetricTypes)+1)
+	if f.isTypeAllowed(observerdef.UnknownType) {
+		names = append(names, "Unknown")
+	}
+	for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		if f.isTypeAllowed(mt) {
+			names = append(names, mt.String())
+		}
+	}
+	return names
+}
+
 // parseAllowedMetricTypes validates and compiles a list of metric type names into a bitmask.
 // An empty slice produces a zero filter that allows all metric types.
 func parseAllowedMetricTypes(raw []string) (metricTypeFilter, error) {

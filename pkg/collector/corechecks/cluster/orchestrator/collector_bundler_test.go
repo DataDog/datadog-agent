@@ -549,7 +549,7 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			}
 			collectorDiscovery := &discovery.DiscoveryCollector{}
 			collectorDiscovery.SetCache(cache)
-			cb := CollectorBundle{collectorDiscovery: collectorDiscovery}
+			cb := CollectorBundle{collectorDiscovery: collectorDiscovery, inventory: inventory.NewCollectorInventory(cfg, nil, nil)}
 			for _, config := range newBuiltinCRDConfigs() {
 				if config.group != registry.GAIEAPIGroup {
 					continue
@@ -726,7 +726,7 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 			"datadoghq.com/v1alpha2/datadogagents":   false,
 		}
 
-		isForbidden := func(gvr schema.GroupVersionResource) bool {
+		isForbidden := func(gvr schema.GroupVersionResource, _ bool) bool {
 			key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
 			return permissionMap[key]
 		}
@@ -748,7 +748,7 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 
 	// Test case 2: No collectors have permissions
 	t.Run("No collectors have permissions", func(t *testing.T) {
-		isForbidden := func(_ schema.GroupVersionResource) bool {
+		isForbidden := func(_ schema.GroupVersionResource, _ bool) bool {
 			return true // All resources are forbidden
 		}
 
@@ -766,7 +766,7 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 			"datadoghq.com/v1alpha2/datadogagents":   false,
 		}
 
-		isForbidden := func(gvr schema.GroupVersionResource) bool {
+		isForbidden := func(gvr schema.GroupVersionResource, _ bool) bool {
 			key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
 			return permissionMap[key]
 		}
@@ -787,7 +787,7 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 
 	// Test case 4: Empty input
 	t.Run("Empty input", func(t *testing.T) {
-		isForbidden := func(_ schema.GroupVersionResource) bool {
+		isForbidden := func(_ schema.GroupVersionResource, _ bool) bool {
 			return true // All resources are forbidden (doesn't matter for empty input)
 		}
 		result := filterCRCollectorsByPermission([]k8s.Collector{}, isForbidden)
@@ -1265,7 +1265,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 			Config: &orchcfg.OrchestratorConfig{},
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 		},
 		startedInformers: map[cache.Store]struct{}{},
@@ -1484,7 +1484,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				Config: &orchcfg.OrchestratorConfig{},
 				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 					APIClient:                   apiClient,
-					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 				},
 			},
 			startedInformers: map[cache.Store]struct{}{},
@@ -1678,7 +1678,7 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 		}
 		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})

@@ -90,9 +90,9 @@ type CollectorBundle struct {
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	runCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			Tagger:                      chk.tagger,
 			APIClient:                   chk.apiClient,
 			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Namespace:                   chk.instance.Namespace,
 		},
 		ClusterID:    chk.clusterID,
 		Config:       chk.orchestratorConfig,
@@ -245,7 +245,7 @@ func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bo
 
 			return
 		}
-		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion)
+		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion, cb.inventory)
 	} else {
 		collector, err = cb.collectorDiscovery.VerifyForInventory(resource, groupVersion, cb.inventory)
 	}
@@ -732,7 +732,7 @@ func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtin
 	crCollectors := make([]k8s.Collector, 0, 10)
 	crs := cb.collectorDiscovery.List(builtinCustomResource.group, version, builtinCustomResource.kind)
 	for _, c := range crs {
-		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion)
+		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion, cb.inventory)
 		if err != nil {
 			log.Infof("Unsupported built-in CR collector: %s/%s: %s", c.GroupVersion, c.Kind, err)
 			continue
@@ -780,17 +780,22 @@ func (cb *CollectorBundle) companionCollectors() []k8s.Collector {
 	return companions
 }
 
-// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource
-func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource) bool {
-	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).List(context.Background(), metav1.ListOptions{Limit: 1})
+// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource, in the
+// configured namespace unless the resource is cluster-scoped.
+func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource, clusterScoped bool) bool {
+	namespace := cb.runCfg.Namespace
+	if clusterScoped {
+		namespace = metav1.NamespaceAll
+	}
+	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).Namespace(namespace).List(context.Background(), metav1.ListOptions{Limit: 1})
 	return errors.IsForbidden(err)
 }
 
 // filterCRCollectorsByPermission filters collectors based on permissions, keeping only those with sufficient access.
-func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource) bool) []k8s.Collector {
+func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource, clusterScoped bool) bool) []k8s.Collector {
 	filteredCollectors := make([]k8s.Collector, 0, len(crCollectors))
 	for _, c := range crCollectors {
-		if isForbidden(c.GVR()) {
+		if isForbidden(c.GVR(), c.ClusterScoped()) {
 			log.Infof("Skipping built-in collector due to insufficient permissions: %s", c.GVR().String())
 			continue
 		}

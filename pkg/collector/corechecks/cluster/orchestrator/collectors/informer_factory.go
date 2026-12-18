@@ -17,11 +17,12 @@ import (
 
 // OrchestratorInformerFactory contains all informer factories used by the orchestration check
 type OrchestratorInformerFactory struct {
-	InformerFactory              informers.SharedInformerFactory
-	UnassignedPodInformerFactory informers.SharedInformerFactory
-	DynamicInformerFactory       dynamicinformer.DynamicSharedInformerFactory
-	CRDInformerFactory           externalversions.SharedInformerFactory
-	VPAInformerFactory           vpai.SharedInformerFactory
+	InformerFactory               informers.SharedInformerFactory
+	UnassignedPodInformerFactory  informers.SharedInformerFactory
+	DynamicInformerFactory        dynamicinformer.DynamicSharedInformerFactory
+	ClusterDynamicInformerFactory dynamicinformer.DynamicSharedInformerFactory
+	CRDInformerFactory            externalversions.SharedInformerFactory
+	VPAInformerFactory            vpai.SharedInformerFactory
 	// HelmReleaseConfigMapInformerFactory only watches the ConfigMaps Helm uses to store releases.
 	HelmReleaseConfigMapInformerFactory informers.SharedInformerFactory
 	// ConfigMapMetadataInformerFactory watches ConfigMap metadata. It excludes Helm releases when they are collected
