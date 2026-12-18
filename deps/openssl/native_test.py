@@ -41,9 +41,8 @@ class OpenSSLTest(unittest.TestCase):
             self.assertNotIn("sandbox", text, header.name)
 
         if not windows:
-            config = prefix / "ssl" / "openssl.cnf"
-            self.assertTrue(config.is_file(), "ssl/openssl.cnf")
-            env = {**os.environ, "OPENSSL_CONF": str(config)}
+            self.assertTrue((prefix / "ssl" / "openssl.cnf").is_file(), "ssl/openssl.cnf")
+            env = {k: v for k, v in os.environ.items() if k != "OPENSSL_CONF"}
             with tempfile.TemporaryDirectory() as tmpdir:
                 subprocess.check_call(
                     [

@@ -183,6 +183,7 @@ def _win_resource_impl(ctx):
     env = {}
     if tool.basename.endswith(".exe"):
         env, cc = _cc_env(ctx)
+
         # --use-temp-file bypasses popen()/cmd.exe under --incompatible_strict_action_env.
         args.add("--use-temp-file")
         args.add("--target=pe-x86-64")
@@ -245,6 +246,7 @@ def _win_import_lib_impl(ctx):
     env = {}
     if tool.basename.endswith(".exe"):
         env, cc = _cc_env(ctx)
+
         # Keep dlltool temp files isolated per output under Windows --strategy=standalone.
         args.add("--deterministic-libraries")
         args.add("--as", tool.dirname + "/as.exe")
@@ -350,6 +352,7 @@ def native_openssl(name):
     """
     if SOURCE_VERSION != VERSION:
         fail("Regenerate the OpenSSL source lists with deps/openssl/overlay/update.py for " + VERSION)
+
     # Exec-configured tool aliases so Windows hosts use WinLibs directly and Unix cross-builds use //:llvm.
     native.alias(
         name = "_windres_tool",
