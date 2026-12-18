@@ -764,13 +764,13 @@ properties:
               per_image_tag:
                 node_type: setting
                 type: boolean
-                default: true
+                default: false
                 description: |
-                  When true (default), an activity is new for an image tag
-                  when this image tag didn't have it yet, even if another
-                  image tag of the same image did: each image tag of an image
-                  reports its own anomalies. When false, an activity is new
-                  only when no image tag of the image had it.
+                  When true, an activity is new for an image tag when this
+                  image tag didn't have it yet, even if another image tag of
+                  the same image did: each image tag of an image reports its
+                  own anomalies. When false (default), an activity is new only
+                  when no image tag of the image had it.
           clear_local_profiles_on_start:
             node_type: setting
             type: boolean

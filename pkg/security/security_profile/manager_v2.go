@@ -1378,8 +1378,9 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		return
 	}
 	// A new activity is always eligible, a known one once the cooldown of its node has expired for the image tag
-	// the event was inserted with. By default, an activity is new when its image tag didn't have it yet, so that
-	// each image tag reports its own anomalies.
+	// the event was inserted with. By default, an activity is new when no image tag of the image had it; with
+	// anomaly_detection.per_image_tag, when its image tag didn't have it yet, so that each image tag reports its own
+	// anomalies.
 	newActivity := inserted
 	if m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag {
 		newActivity = newForImageTag

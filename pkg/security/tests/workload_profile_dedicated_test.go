@@ -697,17 +697,17 @@ func TestWorkloadProfileDedicatedMatchedRules(t *testing.T) {
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedImageTags)
 
 // TestWorkloadProfileDedicatedImageTags checks, for each event type, that the tags of an image share one profile and
-// that, by default, each tag has its own new activities: the first time a tag does an activity that another tag
-// learned, it is an anomaly for it, and the next time it is not.
+// that, with anomaly_detection.per_image_tag, each tag has its own new activities: the first time a tag does an
+// activity that another tag learned, it is an anomaly for it, and the next time it is not.
 func TestWorkloadProfileDedicatedImageTags(t *testing.T) {
 	testWorkloadProfileImageTags(t, false)
 }
 
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedImageTagsPerImageName)
 
-// TestWorkloadProfileDedicatedImageTagsPerImageName checks, for each event type, that with
-// anomaly_detection.per_image_tag turned off, what one tag of an image learned is known to the others: it is never
-// an anomaly for them.
+// TestWorkloadProfileDedicatedImageTagsPerImageName checks, for each event type, that by default (without
+// anomaly_detection.per_image_tag), what one tag of an image learned is known to the others: it is never an anomaly
+// for them.
 func TestWorkloadProfileDedicatedImageTagsPerImageName(t *testing.T) {
 	testWorkloadProfileImageTags(t, true)
 }
@@ -717,7 +717,7 @@ func testWorkloadProfileImageTags(t *testing.T, perImageName bool) {
 
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
-	opts.anomalyDetectionPerImageName = perImageName
+	opts.anomalyDetectionPerImageTag = !perImageName
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)

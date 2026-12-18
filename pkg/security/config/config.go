@@ -571,7 +571,7 @@ type RuntimeSecurityConfig struct {
 
 	// description: SecurityProfileV2AnomalyDetectionPerImageTag, when true, makes an activity new for an image tag when this image tag didn't have it yet, even if another image tag of the same image did. When false, an activity is new only when no image tag of the image had it.
 	// visibility: private
-	// default_value: true
+	// default_value: false
 	SecurityProfileV2AnomalyDetectionPerImageTag bool
 
 	// description: SecurityProfileV2ProfileReportingDelayTimeBased, when true, delays a v2 profile's reporting of out-of-profile events by SecurityProfileV2ProfileReportingDelayDuration after the profile is created instead of waiting for the first persistence.
