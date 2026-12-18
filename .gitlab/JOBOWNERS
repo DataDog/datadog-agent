@@ -52,7 +52,6 @@ nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-int
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
-secret_generic_connector-build*      @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
