@@ -225,6 +225,12 @@ status and emit flare data
 
 Package remoteflags provides the Remote Flags component for dynamic feature flag management.
 
+### [comp/core/resolvedenv](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/resolvedenv)
+
+Package resolvedenv returns the values that the Agent resolves from its configuration, with a fallback to
+environment discovery, such as the hostname, the cluster name, and the detected features. Remote agents read these
+values through the GetResolvedEnvironment RPC, so that they use the same values as the Agent.
+
 ### [comp/core/schema](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/schema)
 
 *Datadog Team*: fleet-automation

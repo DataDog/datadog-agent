@@ -22,6 +22,7 @@ import (
 	configstreamServer "github.com/DataDog/datadog-agent/comp/core/configstream/server"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	resolvedenv "github.com/DataDog/datadog-agent/comp/core/resolvedenv/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerProto "github.com/DataDog/datadog-agent/comp/core/tagger/proto"
 	taggerserver "github.com/DataDog/datadog-agent/comp/core/tagger/server"
@@ -63,6 +64,7 @@ type serverSecure struct {
 	configComp           config.Component
 	configStreamServer   *configstreamServer.Server
 	healthPlatformStore  healthplatformstore.Component
+	resolvedEnv          resolvedenv.Component
 }
 
 // remoteAgentServer implements the dedicated RemoteAgent gRPC service, which owns the remote agent lifecycle
@@ -369,6 +371,16 @@ func (s *serverSecure) AutodiscoveryStreamConfig(_ *emptypb.Empty, out pb.AgentS
 func (s *serverSecure) GetHostTags(ctx context.Context, _ *pb.HostTagRequest) (*pb.HostTagReply, error) {
 	tags := hosttags.Get(ctx, true, s.configComp, true)
 	return &pb.HostTagReply{System: tags.System, GoogleCloudPlatform: tags.GoogleCloudPlatform}, nil
+}
+
+// GetResolvedEnvironment returns the values that the Agent resolves from its configuration, with a fallback to
+// environment discovery.
+func (s *serverSecure) GetResolvedEnvironment(ctx context.Context, _ *pb.ResolvedEnvironmentRequest) (*pb.ResolvedEnvironment, error) {
+	env, err := s.resolvedEnv.Get(ctx)
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	return env, nil
 }
 
 func (s *serverSecure) StreamConfigEvents(in *pb.ConfigStreamRequest, out pb.AgentSecure_StreamConfigEventsServer) error {

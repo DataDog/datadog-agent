@@ -144,6 +144,7 @@ const (
 	AgentSecure_RefreshRemoteAgent_FullMethodName                      = "/datadog.api.v1.AgentSecure/RefreshRemoteAgent"
 	AgentSecure_AutodiscoveryStreamConfig_FullMethodName               = "/datadog.api.v1.AgentSecure/AutodiscoveryStreamConfig"
 	AgentSecure_GetHostTags_FullMethodName                             = "/datadog.api.v1.AgentSecure/GetHostTags"
+	AgentSecure_GetResolvedEnvironment_FullMethodName                  = "/datadog.api.v1.AgentSecure/GetResolvedEnvironment"
 	AgentSecure_StreamConfigEvents_FullMethodName                      = "/datadog.api.v1.AgentSecure/StreamConfigEvents"
 	AgentSecure_WorkloadFilterEvaluate_FullMethodName                  = "/datadog.api.v1.AgentSecure/WorkloadFilterEvaluate"
 	AgentSecure_StreamKubeMetadata_FullMethodName                      = "/datadog.api.v1.AgentSecure/StreamKubeMetadata"
@@ -183,6 +184,9 @@ type AgentSecureClient interface {
 	AutodiscoveryStreamConfig(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AutodiscoveryStreamResponse], error)
 	// Get the host tags
 	GetHostTags(ctx context.Context, in *HostTagRequest, opts ...grpc.CallOption) (*HostTagReply, error)
+	// Gets the values that the Agent resolves from its configuration, with a fallback to environment discovery,
+	// such as the hostname, the cluster name, and the detected features.
+	GetResolvedEnvironment(ctx context.Context, in *ResolvedEnvironmentRequest, opts ...grpc.CallOption) (*ResolvedEnvironment, error)
 	// Streams config events to the remote agent.
 	StreamConfigEvents(ctx context.Context, in *ConfigStreamRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConfigEvent], error)
 	// Evaluates a workloadfilter rule on behalf of remote agents.
@@ -409,6 +413,16 @@ func (c *agentSecureClient) GetHostTags(ctx context.Context, in *HostTagRequest,
 	return out, nil
 }
 
+func (c *agentSecureClient) GetResolvedEnvironment(ctx context.Context, in *ResolvedEnvironmentRequest, opts ...grpc.CallOption) (*ResolvedEnvironment, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolvedEnvironment)
+	err := c.cc.Invoke(ctx, AgentSecure_GetResolvedEnvironment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentSecureClient) StreamConfigEvents(ctx context.Context, in *ConfigStreamRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConfigEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &AgentSecure_ServiceDesc.Streams[4], AgentSecure_StreamConfigEvents_FullMethodName, cOpts...)
@@ -509,6 +523,9 @@ type AgentSecureServer interface {
 	AutodiscoveryStreamConfig(*emptypb.Empty, grpc.ServerStreamingServer[AutodiscoveryStreamResponse]) error
 	// Get the host tags
 	GetHostTags(context.Context, *HostTagRequest) (*HostTagReply, error)
+	// Gets the values that the Agent resolves from its configuration, with a fallback to environment discovery,
+	// such as the hostname, the cluster name, and the detected features.
+	GetResolvedEnvironment(context.Context, *ResolvedEnvironmentRequest) (*ResolvedEnvironment, error)
 	// Streams config events to the remote agent.
 	StreamConfigEvents(*ConfigStreamRequest, grpc.ServerStreamingServer[ConfigEvent]) error
 	// Evaluates a workloadfilter rule on behalf of remote agents.
@@ -592,6 +609,9 @@ func (UnimplementedAgentSecureServer) AutodiscoveryStreamConfig(*emptypb.Empty, 
 }
 func (UnimplementedAgentSecureServer) GetHostTags(context.Context, *HostTagRequest) (*HostTagReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetHostTags not implemented")
+}
+func (UnimplementedAgentSecureServer) GetResolvedEnvironment(context.Context, *ResolvedEnvironmentRequest) (*ResolvedEnvironment, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetResolvedEnvironment not implemented")
 }
 func (UnimplementedAgentSecureServer) StreamConfigEvents(*ConfigStreamRequest, grpc.ServerStreamingServer[ConfigEvent]) error {
 	return status.Error(codes.Unimplemented, "method StreamConfigEvents not implemented")
@@ -885,6 +905,24 @@ func _AgentSecure_GetHostTags_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentSecure_GetResolvedEnvironment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolvedEnvironmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentSecureServer).GetResolvedEnvironment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentSecure_GetResolvedEnvironment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentSecureServer).GetResolvedEnvironment(ctx, req.(*ResolvedEnvironmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentSecure_StreamConfigEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ConfigStreamRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1015,6 +1053,10 @@ var AgentSecure_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetHostTags",
 			Handler:    _AgentSecure_GetHostTags_Handler,
+		},
+		{
+			MethodName: "GetResolvedEnvironment",
+			Handler:    _AgentSecure_GetResolvedEnvironment_Handler,
 		},
 		{
 			MethodName: "WorkloadFilterEvaluate",

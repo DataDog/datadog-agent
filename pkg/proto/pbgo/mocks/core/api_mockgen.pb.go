@@ -356,6 +356,26 @@ func (mr *MockAgentSecureClientMockRecorder) GetHostTags(ctx, in any, opts ...an
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetHostTags", reflect.TypeOf((*MockAgentSecureClient)(nil).GetHostTags), varargs...)
 }
 
+// GetResolvedEnvironment mocks base method.
+func (m *MockAgentSecureClient) GetResolvedEnvironment(ctx context.Context, in *core.ResolvedEnvironmentRequest, opts ...grpc.CallOption) (*core.ResolvedEnvironment, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetResolvedEnvironment", varargs...)
+	ret0, _ := ret[0].(*core.ResolvedEnvironment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetResolvedEnvironment indicates an expected call of GetResolvedEnvironment.
+func (mr *MockAgentSecureClientMockRecorder) GetResolvedEnvironment(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetResolvedEnvironment", reflect.TypeOf((*MockAgentSecureClient)(nil).GetResolvedEnvironment), varargs...)
+}
+
 // RefreshRemoteAgent mocks base method.
 func (m *MockAgentSecureClient) RefreshRemoteAgent(ctx context.Context, in *core.RefreshRemoteAgentRequest, opts ...grpc.CallOption) (*core.RefreshRemoteAgentResponse, error) {
 	m.ctrl.T.Helper()
@@ -751,6 +771,21 @@ func (m *MockAgentSecureServer) GetHostTags(arg0 context.Context, arg1 *core.Hos
 func (mr *MockAgentSecureServerMockRecorder) GetHostTags(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetHostTags", reflect.TypeOf((*MockAgentSecureServer)(nil).GetHostTags), arg0, arg1)
+}
+
+// GetResolvedEnvironment mocks base method.
+func (m *MockAgentSecureServer) GetResolvedEnvironment(arg0 context.Context, arg1 *core.ResolvedEnvironmentRequest) (*core.ResolvedEnvironment, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetResolvedEnvironment", arg0, arg1)
+	ret0, _ := ret[0].(*core.ResolvedEnvironment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetResolvedEnvironment indicates an expected call of GetResolvedEnvironment.
+func (mr *MockAgentSecureServerMockRecorder) GetResolvedEnvironment(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetResolvedEnvironment", reflect.TypeOf((*MockAgentSecureServer)(nil).GetResolvedEnvironment), arg0, arg1)
 }
 
 // RefreshRemoteAgent mocks base method.
