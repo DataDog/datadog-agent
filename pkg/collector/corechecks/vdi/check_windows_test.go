@@ -185,6 +185,27 @@ func TestDCVUnusableInventorySuppressesEnrichment(t *testing.T) {
 	}
 }
 
+func TestDCVSignedOutConsoleReportsZeroSessions(t *testing.T) {
+	now := time.Now().UTC()
+	check := testCheck()
+	check.now = func() time.Time { return now }
+	check.inventoryClient = fakeAVDInventory{response: model.InventoryResponse{
+		CollectedAt: now.Add(-time.Second),
+		Providers: map[string]model.ProviderInventory{model.ProviderAWSWorkSpaces: {
+			SourceStatus: model.SourceStatus{Status: model.StatusOK},
+		}},
+	}}
+	s := mocksender.NewMockSender(t, "vdi-dcv-test")
+
+	enrichment := check.readDCVInventory(s)
+	require.NotNil(t, enrichment)
+	base := check.baseTags()
+	s.On("ServiceCheck", "vdi.session_enrichment.health", servicecheck.ServiceCheckOK, "", base, "").Return().Once()
+	s.On("Gauge", "vdi.session.count", 0.0, "", base).Return().Once()
+	check.submitDCVCoverage(s, enrichment)
+	s.AssertExpectations(t)
+}
+
 func TestDCVCoverageAndConnectionMetrics(t *testing.T) {
 	now := time.Now().UTC()
 	collectedAt := now.Add(-2 * time.Second)

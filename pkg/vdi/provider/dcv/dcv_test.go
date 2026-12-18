@@ -145,6 +145,28 @@ func TestCollectReportsUnavailableConnections(t *testing.T) {
 	require.Equal(t, "could not collect DCV connections", result.Error)
 }
 
+func TestCollectSignedOutConsoleHasNoSession(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{
+		"list-sessions":                   []byte("Session: 'console' (owner:SYSTEM type:console)\n"),
+		"list-connections|console|--json": []byte(`[]`),
+	}}
+	signedOut := windowsConsole("", time.Unix(100, 0))
+	signedOut.Sessions[0].LogonAt = nil
+	result := Collect(context.Background(), runner, func() vdimodel.WindowsInventory { return signedOut })
+	require.Equal(t, vdimodel.StatusOK, result.Status)
+	require.Empty(t, result.Sessions)
+
+	// A sign-in during collection leaves the console user unverified.
+	reads := []vdimodel.WindowsInventory{signedOut, windowsConsole("desktop-user", time.Unix(100, 0))}
+	result = Collect(context.Background(), runner, func() vdimodel.WindowsInventory {
+		read := reads[0]
+		reads = reads[1:]
+		return read
+	})
+	require.Equal(t, vdimodel.StatusPartial, result.Status)
+	require.Equal(t, "could not verify the Windows console user", result.Error)
+}
+
 func TestCollectEmptyDCVNeedsAnEmptyWindowsConsole(t *testing.T) {
 	runner := &fakeRunner{responses: map[string][]byte{"list-sessions": nil}}
 	collect := func(windows vdimodel.WindowsInventory) vdimodel.ProviderInventory {

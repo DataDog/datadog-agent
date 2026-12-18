@@ -90,11 +90,17 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 		result.Status = vdimodel.StatusPartial
 		result.Error = "could not collect DCV connections"
 	}
-	after := consoleSession(readWindows())
+	windowsAfter := readWindows()
+	after := consoleSession(windowsAfter)
 	if ctx.Err() != nil {
 		return vdimodel.ProviderInventory{SourceStatus: vdimodel.SourceStatus{
 			Status: vdimodel.StatusError, Error: "DCV collection exceeded its time limit",
 		}}
+	}
+	// The DCV console session outlives Windows logons. After a sign-out it has
+	// no user session, which two complete WTS enumerations can show.
+	if HasNoConsoleUser(windowsBefore) && HasNoConsoleUser(windowsAfter) {
+		return vdimodel.ProviderInventory{SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusOK}}
 	}
 	if before == nil || after == nil || before.WindowsSessionID != after.WindowsSessionID ||
 		before.User != after.User || before.Domain != after.Domain || !before.LogonAt.Equal(*after.LogonAt) {
