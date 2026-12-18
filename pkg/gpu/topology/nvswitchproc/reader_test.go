@@ -3,12 +3,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+//go:build linux
+
 package nvswitchproc
 
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -123,9 +124,6 @@ func TestReadAtPlatforms(t *testing.T) {
 }
 
 func TestReadAtUnreadableInformation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("os.Chmod 0000 does not revoke read permission on Windows")
-	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file mode 0000")
 	}
