@@ -66,7 +66,7 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 	require.NoError(t, os.Unsetenv("FUNCTIONS_WORKER_RUNTIME"))
 	t.Setenv("WEBSITE_STACK", "")
 	t.Setenv("WEBSITE_NODE_DEFAULT_VERSION", "")
-	t.Setenv("WEBSITE_SLOT_NAME", "Production")
+	t.Setenv("DD_AAS_SLOT_NAME", "production")
 	for _, tc := range []struct {
 		name       string
 		aas        bool
@@ -149,6 +149,7 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 						"flavor":                "serverless-extension",
 						"report_reason":         "startup",
 						"resource_id":           "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app",
+						"parent_resource_id":    "",
 						"resource_name":         "My-App",
 						"workload_type":         "azure_app_service",
 						"region":                "East US",

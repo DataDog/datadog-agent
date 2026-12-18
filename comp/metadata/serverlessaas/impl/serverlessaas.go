@@ -7,7 +7,6 @@
 package serverlessaasimpl
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	serverlessaasdef "github.com/DataDog/datadog-agent/comp/metadata/serverlessaas/def"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
+	"github.com/DataDog/datadog-agent/pkg/util/azureserverless"
 )
 
 const (
@@ -76,7 +76,7 @@ func NewComponent(deps Requires) Provides {
 	c.payload.SetFirstRunDelay(0)
 	c.payload.Enabled = c.payload.Enabled && deps.Config.GetBool("serverless.aas_extension_metadata_enabled")
 	if c.payload.Enabled {
-		c.fields = buildFields()
+		c.fields = buildFields(deps.Log)
 	}
 
 	return Provides{
@@ -122,17 +122,21 @@ func (s submissionRecordingSerializer) SendMetadata(payload marshaler.JSONMarsha
 }
 
 // buildFields returns nil when the resource ID is unavailable, preventing submission.
-func buildFields() map[string]interface{} {
-	metadata := readAppServiceMetadata()
-	resourceID := canonicalResourceID(metadata.resourceID)
-	if resourceID == "" {
+func buildFields(logger log.Component) map[string]interface{} {
+	slot, err := azureserverless.Slot()
+	if err != nil {
+		logger.Warnf("Error getting the Azure App Service slot: %v", err)
+	}
+	metadata := readAppServiceMetadata(slot)
+	if metadata.resourceID == "" {
 		return nil
 	}
 
 	return map[string]interface{}{
 		"flavor":                aasMetadataFlavor,
 		"report_reason":         reportReasonStartup,
-		"resource_id":           resourceID,
+		"resource_id":           metadata.resourceID,
+		"parent_resource_id":    metadata.parentResourceID,
 		"resource_name":         metadata.siteName,
 		"workload_type":         workloadType(),
 		"region":                os.Getenv("REGION_NAME"),
@@ -157,6 +161,7 @@ func workloadType() string {
 
 type appServiceMetadata struct {
 	resourceID       string
+	parentResourceID string
 	siteName         string
 	subscriptionID   string
 	resourceGroup    string
@@ -165,7 +170,8 @@ type appServiceMetadata struct {
 }
 
 // Read environment values directly to avoid pulling traceutil's protobuf dependencies into dogstatsd.
-func readAppServiceMetadata() appServiceMetadata {
+// A slot other than the production slot has the lowercase site ID as its parent.
+func readAppServiceMetadata(slot string) appServiceMetadata {
 	siteName := os.Getenv("WEBSITE_SITE_NAME")
 	resourceGroup := os.Getenv("WEBSITE_RESOURCE_GROUP")
 	ownerName := os.Getenv("WEBSITE_OWNER_NAME")
@@ -174,18 +180,14 @@ func readAppServiceMetadata() appServiceMetadata {
 		subscriptionID = parts[0]
 	}
 
-	resourceID := ""
-	if subscriptionID != "" && resourceGroup != "" && siteName != "" {
-		resourceID = fmt.Sprintf(
-			"/subscriptions/%s/resourcegroups/%s/providers/microsoft.web/sites/%s",
-			subscriptionID,
-			resourceGroup,
-			siteName,
-		)
+	parentResourceID := ""
+	if slot != "" && slot != azureserverless.ProductionSlot {
+		parentResourceID = strings.ToLower(azureserverless.ResourceID(subscriptionID, resourceGroup, siteName, ""))
 	}
 
 	return appServiceMetadata{
-		resourceID:       resourceID,
+		resourceID:       strings.ToLower(azureserverless.ResourceID(subscriptionID, resourceGroup, siteName, slot)),
+		parentResourceID: parentResourceID,
 		siteName:         siteName,
 		subscriptionID:   subscriptionID,
 		resourceGroup:    resourceGroup,
@@ -214,17 +216,4 @@ func firstNonEmptyEnv(names ...string) string {
 		}
 	}
 	return ""
-}
-
-func canonicalResourceID(baseResourceID string) string {
-	resourceID := strings.ToLower(baseResourceID)
-	if resourceID == "" {
-		return ""
-	}
-
-	slot := strings.TrimSpace(os.Getenv("WEBSITE_SLOT_NAME"))
-	if slot != "" && !strings.EqualFold(slot, "production") {
-		resourceID += "/slots/" + strings.ToLower(slot)
-	}
-	return resourceID
 }
