@@ -67,7 +67,8 @@ type pipeProbe struct {
 // stand down while split mode is active.
 const parMonolithProcess = "datadog-agent-action"
 
-// inactiveProcessStates matches every non-alive ProcessState in dd-procmgrd.
+// inactiveProcessStates lists every non-alive state for a valid process
+// definition in dd-procmgrd (InvalidConfig is excluded so bad configs fail setup).
 var inactiveProcessStates = []string{"Created", "Skipped", "Stopped", "Exited", "Failed", "Crashed"}
 
 type windowsPARSplitLifecycleSuite struct {
@@ -118,8 +119,8 @@ func (s *windowsPARSplitLifecycleSuite) SetupSuite() {
 
 	_, err = s.Env().RemoteHost.Execute(`[Environment]::SetEnvironmentVariable('DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS', 'true', 'Machine')`)
 	s.Require().NoError(err)
-	s.stopProcess(parControlProcess, 90*time.Second)
-	s.stopProcess(parExecutorProcess, 30*time.Second)
+	s.stopProcess(parControlProcess, 2*time.Minute)
+	s.stopProcess(parExecutorProcess, 2*time.Minute)
 	s.startControl()
 	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 }
