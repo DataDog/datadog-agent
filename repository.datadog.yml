@@ -4,7 +4,9 @@ kind: mergequeue
 enable: true
 merge_method: squash
 workflow_type: speculative_parallel_impact
-speculative_max_depth: 5
+# Temporarily raised from 5 to 8 to clear a merge queue backlog now that macOS
+# jobs no longer run in MQ pipelines. Lower it back to 5 if it overloads CI.
+speculative_max_depth: 8
 wait_for_check_timeout_in_minutes: 360
 gitlab_jobs_retry_enable: true
 gitlab_check_enable: true
