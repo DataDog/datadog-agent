@@ -397,10 +397,8 @@ func (suite *AuditorTestSuite) TestFlushRegistryWithConcurrentUpdates() {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for updater := 0; updater < 3; updater++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for updater := range 3 {
+		wg.Go(func() {
 			for i := 0; ; i++ {
 				select {
 				case <-stop:
@@ -417,9 +415,9 @@ func (suite *AuditorTestSuite) TestFlushRegistryWithConcurrentUpdates() {
 					suite.a.KeepAlive(identifier)
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		suite.Require().NoError(suite.a.flushRegistry())
 	}
 	close(stop)

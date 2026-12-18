@@ -12,6 +12,8 @@ package metrics
 type Distribution interface {
 	// GetName returns the name of the metric for filtering.
 	GetName() string
+	// GetSource returns how the metric made it into the Agent, for filtering.
+	GetSource() MetricSource
 	// WriteTo is called by the serializer to serialize the sketch.
 	//
 	// May be invoked multiple times on the same value.

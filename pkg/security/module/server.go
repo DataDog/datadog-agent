@@ -214,9 +214,10 @@ type SBOMAPIServer struct {
 
 // sbomReplayer hands a stream that opens the current report of every SBOM,
 // pushing each report and then flushing it to the stream, as the SBOM
-// resolver does.
+// resolver does. The reports are current once Ready closes.
 type sbomReplayer interface {
 	Replay(push func(*sbompkg.ScanResult), flush func() error) error
+	Ready() <-chan struct{}
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -503,11 +504,9 @@ func (a *APIServer) Start(ctx context.Context) {
 		})
 		go a.securityAgentAPIClient.SendActivityDumps(ctx, a.activityDumps)
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		a.start(ctx)
-	}()
+	})
 }
 
 // GetConfig returns config of the runtime security module required by the security agent

@@ -18,6 +18,9 @@ constants_repo(
 http_archive(
     name = "openssl",
     build_file = "//deps/openssl:openssl.BUILD.bazel",
+    files = {
+        "datadog-aix.conf": "//deps/openssl:datadog-aix.conf",
+    },
     patch_strip = 1,
     patches = [
         "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"testing"
 
@@ -649,9 +650,7 @@ func TestObfuscateSQLSpanDBAttributes(t *testing.T) {
 		}
 		t.Run(tt.name+"/v0", func(t *testing.T) {
 			meta := make(map[string]string, len(tt.meta))
-			for k, v := range tt.meta {
-				meta[k] = v
-			}
+			maps.Copy(meta, tt.meta)
 			span := &pb.Span{Type: tt.spanType, Resource: tt.resource, Meta: meta}
 			agnt.ObfuscateSpan(span)
 			assertSpan(t, &obfuscateSpanV0{span: span})

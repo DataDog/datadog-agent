@@ -441,7 +441,7 @@ var (
 	// Tags: -
 	MetricCGroupResolverFallbackSucceed = newRuntimeMetric(".cgroup_resolver.fallback_succeed")
 	// MetricCGroupResolverFallbackFailed is the name of the metric used to report the number of failed fallbacks
-	// Tags: -
+	// Tags: reason ('stat_failed', 'not_found', 'no_mountpoint', 'empty_cgroup_id', 'unknown')
 	MetricCGroupResolverFallbackFailed = newRuntimeMetric(".cgroup_resolver.fallback_failed")
 	// MetricCGroupResolverRemainingPids is the name of the metric used to report when a cgroup being delete still has pids
 	// Tags: -
@@ -717,9 +717,13 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshHits = newRuntimeMetric(".security_profile_v2.sample_refresh.hits")
 
-	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted)
+	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
+	// or an open of the Agent's scanners that profiles skip)
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
+	// MetricSecurityProfileV2AgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
+	// Tags: -
+	MetricSecurityProfileV2AgentOpensSkipped = newRuntimeMetric(".security_profile_v2.agent_opens_skipped")
 
 	// Path pattern metrics
 

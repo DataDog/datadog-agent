@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -436,15 +437,6 @@ func (e *engine) registerHandle(h *handle) {
 	e.handlesMu.Unlock()
 }
 
-func (e *engine) flushFilteredMetrics() {
-	e.handlesMu.Lock()
-	defer e.handlesMu.Unlock()
-
-	for _, h := range e.handles {
-		h.flushFilteredMetrics()
-	}
-}
-
 // sourceTagForIngest returns "observer_source:<source>" with memoisation so
 // IngestLog / IngestMetric don't allocate a fresh string per ingest. The
 // source set is small and bounded; a copy-on-write map indexed via an
@@ -478,9 +470,7 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 		old := e.sourceTagCache.Load()
 		newMap := make(map[string]cachedSourceTag, 4)
 		if old != nil {
-			for k, v := range *old {
-				newMap[k] = v
-			}
+			maps.Copy(newMap, *old)
 		}
 		newMap[source] = tag
 		if e.sourceTagCache.CompareAndSwap(old, &newMap) {
@@ -1804,12 +1794,12 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			}
 			for j := range p.registrations {
 				inner := &p.registrations[j]
-				if stable, ok := inner.detector.(*StablePipeline); ok {
+				if gated, ok := inner.detector.(gatedPipelineDetector); ok {
 					t.recordGatedDetections(
 						inner.detector.Name(),
 						inner.kind.String(),
 						relativeChangeGateName,
-						stable.drainGatedRejections(),
+						gated.drainGatedRejections(),
 					)
 				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
@@ -1832,7 +1822,10 @@ func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
 		return
 	}
 	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
-	scoped, unscoped := scopedScorer.drainAnomalyCounts()
+	scoped, host, workload, ignored, unscoped := scopedScorer.drainDetailedAnomalyCounts()
 	t.recordScopedScorerAnomalies("scoped", scoped)
+	t.recordScopedScorerAnomalies("host", host)
+	t.recordScopedScorerAnomalies("workload", workload)
+	t.recordScopedScorerAnomalies("ignored", ignored)
 	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

@@ -344,8 +344,8 @@ SSH in and inspect the agent directly.
 ### Supporting Dev Mode with `bazel test`
 
 `bazel test` recreates `TEST_TMPDIR`, its default `HOME`, before each attempt,
-and `home.SetTestEnv` puts the Pulumi backend in `HOME` and the stack
-workspaces in `TEST_TMPDIR`.
+and `home.Prepare` puts the Pulumi backend in `HOME` and the stack workspaces
+in `TEST_TMPDIR`.
 
 Moving to `bazel test` would therefore need:
 1. forwarding the caller's `HOME`, for the Pulumi backend in `~/.pulumi`,
@@ -431,14 +431,13 @@ set — read through the runner parameter store like any other `E2E_*` value, no
 CI wiring (`.gitlab-ci.yml`): the `.on_e2e_main_release_or_rc` rule — inherited
 by every e2e job through its team rule (`.on_<team>_or_e2e_changes`) — sets
 `E2E_FAKEINTAKE_IMAGE_OVERRIDE` to the PR-built `v<sha>` image on a fakeintake
-*server* change (`.fakeintake_server_paths`). So such a PR runs the **whole**
+*image* change (`.fakeintake_image_paths`). So such a PR runs the **whole**
 e2e suite against the PR's image (including mixed PRs), and no e2e job can miss
 the override. `.needs_new_e2e_template` gains optional needs on `publish_fakeintake`
-(PR `v<sha>`) and `publish_fakeintake_pinned` (main pinned tag) so e2e waits for
+(PR `v<sha>`) and `publish_fakeintake_pinned` (pinned tag) so e2e waits for
 the image to exist. Plain `.on_fakeintake_changes` is for non-consuming
-build/publish/version-check jobs only. See `test/fakeintake/AGENTS.md`
-§ "Image version pinning" for the full workflow (bumping VERSION, the
-strictly-increasing CI check, publish jobs).
+build/publish jobs only. See `test/fakeintake/AGENTS.md`
+§ "Image version pinning" for the full workflow (generating VERSION, publish jobs).
 
 ## Key files
 

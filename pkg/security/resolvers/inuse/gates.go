@@ -37,10 +37,14 @@ var codeSuffixes = []string{
 var sharedLibrary = regexp.MustCompile(`\.so(\.[0-9][0-9A-Za-z_]*)*$`)
 
 // HoldsCode reports whether file can hold code that a process runs: an
-// executable, a shared library, a kernel module or a module of an interpreter.
+// executable, a shared library, a kernel module or a module of an interpreter,
+// all regular files, as the mode of the event tells when it names a kind.
 // Files under /etc hold configuration, the shell snippets of profile.d that
 // every login sources included.
 func HoldsCode(file *model.FileEvent) bool {
+	if kind := file.Mode & syscall.S_IFMT; kind != 0 && kind != syscall.S_IFREG {
+		return false
+	}
 	if strings.HasPrefix(file.PathnameStr, "/etc/") {
 		return false
 	}

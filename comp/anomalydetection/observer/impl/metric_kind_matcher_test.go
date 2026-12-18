@@ -310,7 +310,7 @@ func TestMetricKindMatcher_AssignedKindTransitions(t *testing.T) {
 					observerdef.MetricKindMatcherConfig{MinPoints: 3, MaxPoints: 4},
 					func(_ []observerdef.Point, _ *matcherWorkspace) observerdef.MetricKind { return predicted },
 				)
-				for i := 0; i < 3; i++ {
+				for i := range 3 {
 					points := makeSyntheticPoints(int64(i+1), 1, []float64{10, 10, 10})
 					tr, changed := m.Observe(1, current, points, int64(i+3))
 					wantChange := current != predicted && (current == observerdef.UNSET || i == 2)
@@ -869,7 +869,7 @@ func BenchmarkMetricKindMatcher(b *testing.B) {
 						for shape := range windows {
 							rng := rand.New(rand.NewSource(int64(window*10 + shape)))
 							windows[shape] = make([]observerdef.Point, window+1)
-							for j := 0; j < window; j++ {
+							for j := range window {
 								value := 1000.0 + float64(j%2)
 								if shape == 1 {
 									value = 100 + float64(j)
@@ -909,7 +909,7 @@ func BenchmarkMetricKindMatcher(b *testing.B) {
 								b.StopTimer()
 								now += int64(advance + 1)
 								for _, points := range windows {
-									for j := 0; j < window; j++ {
+									for j := range window {
 										points[j].Timestamp = now - int64(window-j-1)
 									}
 								}

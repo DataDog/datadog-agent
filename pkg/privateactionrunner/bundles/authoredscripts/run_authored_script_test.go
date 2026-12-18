@@ -16,15 +16,12 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -118,7 +115,7 @@ func TestRunAuthoredScriptUsesInjectedArtifactResolver(t *testing.T) {
 		SHA256:  testActionDigest,
 	}
 	materializer := &runTestMaterializer{}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          runTestCatalog{descriptor: descriptor},
@@ -131,9 +128,9 @@ func TestRunAuthoredScriptUsesInjectedArtifactResolver(t *testing.T) {
 		Inputs:   map[string]interface{}{"message": "hello"},
 	}
 
-	first, err := handler.Run(context.Background(), task, nil)
+	first, err := handler.Run(t.Context(), task, nil)
 	require.NoError(t, err)
-	second, err := handler.Run(context.Background(), task, nil)
+	second, err := handler.Run(t.Context(), task, nil)
 	require.NoError(t, err)
 
 	require.IsType(t, &RunAuthoredScriptOutputs{}, first)
@@ -158,7 +155,7 @@ func TestRunAuthoredScriptUsesExecutionFQNForPackageIdentity(t *testing.T) {
 		URL:     "oci://registry.example.test/authored-script@sha256:" + testActionDigest,
 		SHA256:  testActionDigest,
 	}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), &runTestMaterializer{})
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), &runTestMaterializer{}, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          runTestCatalog{key: executionFQN, descriptor: descriptor},
@@ -172,7 +169,7 @@ func TestRunAuthoredScriptUsesExecutionFQNForPackageIdentity(t *testing.T) {
 		Inputs:       map[string]interface{}{"message": "hello"},
 	}
 
-	output, err := handler.Run(context.Background(), task, nil)
+	output, err := handler.Run(t.Context(), task, nil)
 	require.NoError(t, err)
 	require.IsType(t, &RunAuthoredScriptOutputs{}, output)
 	assert.Equal(t, "hello", output.(*RunAuthoredScriptOutputs).Stdout)
@@ -181,13 +178,13 @@ func TestRunAuthoredScriptUsesExecutionFQNForPackageIdentity(t *testing.T) {
 func TestRunAuthoredScriptValidation(t *testing.T) {
 	t.Run("nil handler", func(t *testing.T) {
 		var handler *RunAuthoredScriptHandler
-		_, err := handler.Run(context.Background(), nil, nil)
+		_, err := handler.Run(t.Context(), nil, nil)
 		require.ErrorContains(t, err, "handler is not configured")
 	})
 
 	t.Run("missing task", func(t *testing.T) {
 		handler := &RunAuthoredScriptHandler{catalog: runTestCatalog{}}
-		_, err := handler.Run(context.Background(), nil, nil)
+		_, err := handler.Run(t.Context(), nil, nil)
 		require.ErrorContains(t, err, "task is required")
 	})
 
@@ -198,7 +195,7 @@ func TestRunAuthoredScriptValidation(t *testing.T) {
 		task := &types.Task{}
 		task.Data.Attributes = &types.Attributes{BundleID: "com.datadoghq.authoredscripts", Name: "test"}
 
-		_, err := handler.Run(context.Background(), task, nil)
+		_, err := handler.Run(t.Context(), task, nil)
 		require.ErrorIs(t, err, authoredscriptssupport.ErrPackageNotConfigured)
 		require.ErrorContains(t, err, "could not look up authored-script package")
 	})
@@ -211,7 +208,7 @@ func TestRunAuthoredScriptValidation(t *testing.T) {
 		task := &types.Task{}
 		task.Data.Attributes = &types.Attributes{BundleID: "com.datadoghq.authoredscripts", Name: "test"}
 
-		_, err := handler.Run(context.Background(), task, nil)
+		_, err := handler.Run(t.Context(), task, nil)
 		require.ErrorIs(t, err, expectedErr)
 		require.ErrorContains(t, err, "waiting for authored-script catalog")
 	})
@@ -225,7 +222,7 @@ func TestRunAuthoredScriptValidation(t *testing.T) {
 		task := &types.Task{}
 		task.Data.Attributes = &types.Attributes{BundleID: "com.datadoghq.authoredscripts", Name: "test"}
 
-		_, err := handler.Run(context.Background(), task, nil)
+		_, err := handler.Run(t.Context(), task, nil)
 		require.ErrorIs(t, err, expectedErr)
 	})
 }
@@ -265,7 +262,7 @@ func TestRunAuthoredScriptAuditReporting(t *testing.T) {
 				FQN: testActionFQN, Package: testActionFQN, Version: "1.2.3",
 				URL: "oci://registry.example.test/script@sha256:" + testActionDigest, SHA256: testActionDigest,
 			}
-			resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), &runTestMaterializer{fail: tc.processFailure})
+			resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), &runTestMaterializer{fail: tc.processFailure}, 0)
 			require.NoError(t, err)
 			handler := &RunAuthoredScriptHandler{catalog: runTestCatalog{descriptor: descriptor, readyErr: tc.catalogErr}, artifactResolver: resolver}
 			if tc.cleanupFailure {
@@ -282,18 +279,14 @@ func TestRunAuthoredScriptAuditReporting(t *testing.T) {
 			task := &types.Task{}
 			task.Data.Attributes = &types.Attributes{BundleID: "com.datadoghq.public", Name: "test", ExecutionFQN: descriptor.FQN, Inputs: map[string]interface{}{"message": "secret-input"}}
 			logger := &auditLogger{}
-			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(context.Background(), logger))
-			start := time.Now()
-			output, err := handler.Run(ctx, task, nil)
+			output, err := handler.Run(log.ContextWithLogger(t.Context(), logger), task, nil)
 			if tc.stage == "" {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
 				require.Nil(t, output)
 			}
-			require.Empty(t, logger.entries, "the handler only contributes metadata")
-			observability.ReportExecutionCompleted(&statsd.NoOpClient{}, task.Data.Attributes.Client, task.GetFQN(), task.Data.ID, start, err, logger, details)
-			require.Len(t, logger.entries, 1)
+			require.Len(t, logger.entries, 1, "the handler reports one audit record directly")
 			fields := logger.entries[0]
 			require.Equal(t, "authored_script", fields["execution_kind"])
 			require.Equal(t, descriptor.FQN, fields["execution_fqn"])
@@ -327,7 +320,7 @@ const (
 func runStructuredTestTask(t *testing.T, materializer *runTestMaterializer, message string) (interface{}, error) {
 	t.Helper()
 	handler, task := newStructuredTestHandler(t, materializer, message)
-	return handler.Run(context.Background(), task, nil)
+	return handler.Run(t.Context(), task, nil)
 }
 
 func newStructuredTestHandler(t *testing.T, materializer *runTestMaterializer, message string) (*RunAuthoredScriptHandler, *types.Task) {
@@ -339,7 +332,7 @@ func newStructuredTestHandler(t *testing.T, materializer *runTestMaterializer, m
 		URL:     "oci://registry.example.test/authored-script@sha256:" + testActionDigest,
 		SHA256:  testActionDigest,
 	}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          runTestCatalog{descriptor: descriptor},
@@ -391,15 +384,12 @@ func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			handler, task := newStructuredTestHandler(t, &runTestMaterializer{manifestFields: jsonOutputFields}, tt.stdout)
 			logger := &auditLogger{}
-			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(context.Background(), logger))
-			start := time.Now()
-			output, err := handler.Run(ctx, task, nil)
+			output, err := handler.Run(log.ContextWithLogger(t.Context(), logger), task, nil)
 
 			require.Error(t, err)
 			assert.Nil(t, output)
 			assert.Contains(t, err.Error(), tt.errSubstr)
 			assert.NotContains(t, err.Error(), secret)
-			observability.ReportExecutionCompleted(&statsd.NoOpClient{}, task.Data.Attributes.Client, task.GetFQN(), task.Data.ID, start, err, logger, details)
 			require.Len(t, logger.entries, 1)
 			assert.Equal(t, "output_parsing", logger.entries[0]["failure_stage"])
 			assert.Equal(t, 0, logger.entries[0]["exit_code"])
@@ -427,3 +417,6 @@ func TestRunAuthoredScriptLegacyOutputWithoutOutputFormat(t *testing.T) {
 		})
 	}
 }
+
+// The executor must keep authored-script errors, which include stderr, out of its log.
+var _ types.WithSensitiveErrors = (*RunAuthoredScriptHandler)(nil)

@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    On Windows, the Agent flare now includes ``datadog-apm.reg``, an export of
+    the ``HKLM\Software\Datadog-APM`` registry key. It holds the APM injection
+    skip lists, including the processes that crash recovery stopped injecting
+    into. The file is only added when the key exists.
