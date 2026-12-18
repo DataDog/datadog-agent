@@ -151,7 +151,9 @@ func (b *materializedLogCountBucketizer) observe(
 		}
 	}
 
-	state.values[bucketEnd] += metric.Value
+	if metric.Value != 0 {
+		state.values[bucketEnd] += metric.Value
+	}
 
 	lastEnd := bucketEnd
 	activeThrough := timestamp + b.config.IdleTTLSeconds

@@ -16,6 +16,12 @@ func FormatAnomaly(a Anomaly) (title, description string) {
 		return fallbackAnomalyTitle(a, source), ""
 	}
 
+	if a.DetectorName == "log_failure:scanmw" {
+		return "Application error rate increased: " + a.Source.DisplayName(),
+			fmt.Sprintf("%s increased (pre_median=%.4f, post_median=%.4f, p=%.2e, effect=%.2f, %.1f MADs)",
+				a.Source.DisplayName(), debug.BaselineMedian, debug.CurrentValue, debug.PValue, debug.EffectSize, debug.DeviationSigma)
+	}
+
 	switch a.DetectorAlgorithm() {
 	case "log_failure":
 		// Every error-count series shares one name; the scope is in host and tags.

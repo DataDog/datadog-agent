@@ -5839,17 +5839,44 @@ properties:
                 type: boolean
                 default: false
                 description: |
-                  Detect repeated application errors without statistical warmup: three or more ERROR-level
-                  logs across two five-second intervals within thirty seconds, per host, service and environment.
-                  While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
-                  Does not activate Observer by itself.
+                  Detect upward changepoints in per-service application error counts (log.errors.count)
+                  using a dedicated increase-only ScanMW detector over zero-compressed five-second buckets,
+                  scoped per host, service and environment. While enabled, logs that declare ERROR or higher
+                  are admitted below an input's min_severity, and active services maintain zero-filled error
+                  history from incoming metrics and logs. Does not activate Observer by itself.
               failure_weight:
                 node_type: setting
                 type: number
-                default: 3
+                default: 0
                 description: |
-                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default lets
-                  sustained repeated errors reach High on their own. 0 gives the ordinary contribution; maximum 6.
+                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default (0)
+                  treats error-rate changepoints as ordinary ScanMW contributors so a single noisy service
+                  does not solo-escalate the scorer; maximum 6.
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+                description: Minimum number of five-second error-count buckets required before scanning.
+              max_points:
+                node_type: setting
+                type: integer
+                default: 120
+                description: Maximum number of five-second error-count buckets scanned per check.
+              min_segment:
+                node_type: setting
+                type: integer
+                default: 12
+                description: Minimum number of five-second buckets on each side of a ScanMW split.
+              min_relative_change:
+                node_type: setting
+                type: number
+                default: 0.05
+                description: Minimum relative increase between before and after bucket medians. Zero disables the gate.
+              min_delta:
+                node_type: setting
+                type: number
+                default: 1
+                description: Minimum absolute increase in median errors per five-second bucket required to emit.
           log_pattern_extractor:
             node_type: section
             type: object

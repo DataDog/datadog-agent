@@ -274,6 +274,11 @@ type engine struct {
 	// don't add a mutex to the hot path.
 	sourceTagCache atomic.Pointer[map[string]cachedSourceTag]
 
+	// errorCountHeartbeats throttles active-service zero heartbeats to at most
+	// one per five-second bucket per canonical (host, service, env) scope.
+	// Single-goroutine access from the engine run loop.
+	errorCountHeartbeats map[errorCountScopeKey]int64
+
 	// baseline is accessed only from the engine run goroutine.
 	baseline *baselineController
 
@@ -497,6 +502,11 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	}
 	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
+	if e.errorCounts != nil {
+		if service, env := extractErrorCountScopeFromComposite(m.tags); service != "" {
+			e.recordErrorCountHeartbeat(m.host, service, env, m.timestamp)
+		}
+	}
 	// Track points that arrive after their timestamp was already analyzed.
 	// These points are in storage but were invisible to detectors at analysis time.
 	if m.timestamp <= e.lastAnalyzedDataTime {
@@ -510,6 +520,67 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	return e.scheduler.onObservation(m.timestamp, e.schedulerState())
 }
 
+// IngestErrorCountHeartbeat records a zero-count liveness heartbeat for a
+// below-minimum log dropped by handle admission, advancing data time and
+// scheduler state identically to a non-error log ingested during replay.
+func (e *engine) IngestErrorCountHeartbeat(host, service, env string, timestamp int64) []advanceRequest {
+	e.recordErrorCountHeartbeat(host, service, env, timestamp)
+	e.trackLatestDataTime(timestamp)
+	return e.scheduler.onObservation(timestamp, e.schedulerState())
+}
+
+// recordErrorCountHeartbeat keeps an active (host, service, env) scope's
+// log.errors.count series alive with zero-compressed buckets so statistical
+// changepoint detectors have baseline history before the first error arrives.
+func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp int64) {
+	if e.errorCounts == nil || !e.isMetricTypeAllowed(metrics.CountType) {
+		return
+	}
+	bucket := timestamp / defaultLogCountBucketSeconds
+	key := errorCountScopeKey{host: host, service: service, env: env}
+	if e.errorCountHeartbeats == nil {
+		e.errorCountHeartbeats = make(map[errorCountScopeKey]int64)
+	}
+	if last, ok := e.errorCountHeartbeats[key]; ok && last >= bucket {
+		return
+	}
+	if _, exists := e.errorCountHeartbeats[key]; !exists && len(e.errorCountHeartbeats) >= errorCountMaxPendingSeries {
+		pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
+		for k, last := range e.errorCountHeartbeats {
+			if last < pruneBefore {
+				delete(e.errorCountHeartbeats, k)
+			}
+		}
+	}
+	tags := errorCountScopeTags(service, env)
+	contextKey := e.contextKeyForLogComposite(logErrorCountMetric, host, tags)
+	seriesKey := storageKeyForContextKey(LogErrorCountExtractorName, contextKey)
+	if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
+		if _, muted := e.baseline.mutedHashes[seriesKey]; muted {
+			return
+		}
+	}
+	if !e.errorCounts.hasErrorCountCapacity(seriesKey, timestamp, false) {
+		return
+	}
+	zeroMetric := observerdef.MetricOutput{
+		Name:       logErrorCountMetric,
+		Value:      0,
+		Tags:       tags,
+		MetricType: metrics.CountType,
+		HasContext: true,
+		Context: observerdef.MetricContext{
+			Source:  LogErrorCountExtractorName,
+			Service: service,
+		},
+	}
+	if e.errorCounts.observe(LogErrorCountExtractorName, zeroMetric, host, timestamp, tags, seriesKey) {
+		if _, exists := e.errorCountHeartbeats[key]; exists || len(e.errorCountHeartbeats) < errorCountMaxPendingSeries {
+			e.errorCountHeartbeats[key] = bucket
+		}
+	}
+}
+
 // IngestLog processes a log observation: runs extractors to produce virtual metrics,
 // notifies log observers, and consults the scheduler policy to determine whether
 // detectors should advance. Returns advance requests that the caller should execute.
@@ -517,6 +588,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	sourceTag := e.sourceTagForIngest(source)
 	var group TagGroupByKey
 	var groupReady bool
+	var errorCountObserved bool
 	for _, extractor := range e.extractors {
 		var out observerdef.LogMetricsExtractorOutput
 		if grouped, ok := extractor.(groupedLogExtractor); ok {
@@ -534,7 +606,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 				continue
 			}
 			tags := m.Tags
-			if !tags.Find(func(tag string) bool { return tag == sourceTag.value }) {
+			if extractor.Name() != LogErrorCountExtractorName && !tags.Find(func(tag string) bool { return tag == sourceTag.value }) {
 				sourceTags, _ := sourceTag.tags.UnsafeGet()
 				tags = tagset.CombineCompositeTagsAndSlice(tags, sourceTags)
 			}
@@ -543,7 +615,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 				host = l.hostname
 			}
 			contextKey := e.contextKeyForLogComposite(m.Name, host, tags)
-			if l.service != "" && !hasExactServiceTag(tags, l.service) {
+			if extractor.Name() != LogErrorCountExtractorName && l.service != "" && !hasExactServiceTag(tags, l.service) {
 				contextKey ^= fnv64aString(l.service)
 			}
 			seriesKey := storageKeyForContextKey(extractor.Name(), contextKey)
@@ -555,8 +627,9 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 			timestamp := l.timestampMs / 1000
 			buckets := e.logCounts
 			if extractor.Name() == LogErrorCountExtractorName {
+				errorCountObserved = true
 				buckets = e.errorCounts
-				if buckets != nil && !buckets.hasErrorCountCapacity(seriesKey, timestamp) {
+				if buckets != nil && !buckets.hasErrorCountCapacity(seriesKey, timestamp, true) {
 					if e.onErrorCountCapacityHit != nil {
 						e.onErrorCountCapacityHit()
 					}
@@ -580,10 +653,14 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 			}
 		}
 	}
+	dataTimeSec := l.timestampMs / 1000
+	if e.errorCounts != nil && !errorCountObserved {
+		service, env := extractErrorCountScopeFromSlice(l.service, l.tags)
+		e.recordErrorCountHeartbeat(l.hostname, service, env, dataTimeSec)
+	}
 	for _, lo := range e.logObservers {
 		lo.ProcessLog(l)
 	}
-	dataTimeSec := l.timestampMs / 1000
 	e.trackLatestDataTime(dataTimeSec)
 	return e.scheduler.onObservation(dataTimeSec, e.schedulerState())
 }
@@ -1399,6 +1476,7 @@ func (e *engine) SetExtractors(extractors []observerdef.LogMetricsExtractor) err
 	}
 	e.extractors = extractors
 	e.errorCounts = errorCountBucketizer(extractors)
+	clear(e.errorCountHeartbeats)
 	return nil
 }
 
@@ -1439,6 +1517,7 @@ func (e *engine) Reset() {
 			buckets.reset()
 		}
 	}
+	clear(e.errorCountHeartbeats)
 	e.resetPipelineKinds()
 
 	if e.baseline != nil {

@@ -71,7 +71,10 @@ Registered in `impl/component_catalog.go`. Enabled by default unless noted:
 | Correlator | `anomaly_scorer` | off |
 
 `log_failure` sees container application logs only when `logs.containers.enabled`
-is true.
+is true. It wraps a dedicated increase-only `ScanMWDetector` (`log_failure:scanmw`)
+over always-alive, zero-compressed five-second `log.errors.count` buckets scoped
+per `(host, service, env)` (maintained by metric and log heartbeats). Default
+`failure_weight: 0` scores detections as ordinary `ScanMW` contributors.
 
 Toggle detectors/correlators/extractors via `anomaly_detection.detectors.<name>.enabled` in datadog.yaml.
 

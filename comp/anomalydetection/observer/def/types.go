@@ -789,6 +789,7 @@ type StorageReader interface {
 
 // DetectionFilter is borrowed: never mutate or retain it; telemetry is excluded.
 type DetectionFilter struct {
+	Namespace         string              // optional namespace inclusion; empty selects all non-excluded namespaces
 	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets

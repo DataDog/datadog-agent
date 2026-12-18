@@ -23,44 +23,85 @@ const LogErrorCountExtractorName = "log_error_count_extractor"
 const logErrorCountMetric = "log.errors.count"
 
 // LogErrorCountExtractor counts accepted error-or-higher logs across patterns.
-// Only errors contribute: log_failure counts error intervals and has no use for
-// zero history, so a scope that never errors creates no series or pending state.
-// The engine sums contributions into completed five-second intervals.
+// Combined with active-service heartbeats from observed logs and metrics, each
+// active (host, service, env) scope maintains a continuous zero-compressed
+// five-second error-count series for statistical changepoint detection.
 type LogErrorCountExtractor struct{}
 
 // Name returns the extractor's storage namespace and catalog identifier.
 func (*LogErrorCountExtractor) Name() string { return LogErrorCountExtractorName }
 
+// errorCountScopeKey identifies one canonical (host, service, env) error-count
+// scope for heartbeat throttling.
+type errorCountScopeKey struct {
+	host    string
+	service string
+	env     string
+}
+
+const errorCountMaxPendingSeries = 256
+
+func extractErrorCountScopeFromSlice(originService string, tags []string) (service, env string) {
+	service = originService
+	for _, tag := range tags {
+		if service == "" {
+			if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+				service = value
+				continue
+			}
+		}
+		if env == "" {
+			if value, ok := strings.CutPrefix(tag, "env:"); ok && value != "" {
+				env = value
+			}
+		}
+	}
+	return service, env
+}
+
+func extractErrorCountScopeFromComposite(tags tagset.CompositeTags) (service, env string) {
+	tags.ForEach(func(tag string) {
+		if service == "" {
+			if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+				service = value
+				return
+			}
+		}
+		if env == "" {
+			if value, ok := strings.CutPrefix(tag, "env:"); ok && value != "" {
+				env = value
+			}
+		}
+	})
+	return service, env
+}
+
+func errorCountScopeTags(service, env string) tagset.CompositeTags {
+	if service == "" && env == "" {
+		return tagset.CompositeTags{}
+	}
+	tags := make([]string, 0, 2)
+	if service != "" {
+		tags = append(tags, "service:"+service)
+	}
+	if env != "" {
+		tags = append(tags, "env:"+env)
+	}
+	return tagset.CompositeTagsFromSlice(tags)
+}
+
 // ProcessLog resolves service from GetService (falling back to service: tags),
-// sets MetricContext.Service, and preserves only matching service and env tags.
+// sets MetricContext.Service, and preserves canonical service and env tags.
 func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
 	severity, known := applicationLogSeverity(log)
 	if !known || logsfilter.BucketForStatus(severity) < logsfilter.ErrorPriority {
 		return observerdef.LogMetricsExtractorOutput{}
 	}
-	originService := log.GetService()
-	tags := make([]string, 0, 2)
-	var tagService string
-	for _, tag := range log.Tags() {
-		if value, ok := strings.CutPrefix(tag, "service:"); ok {
-			if tagService == "" {
-				tagService = value
-			}
-			if originService == "" || originService == value {
-				tags = append(tags, tag)
-			}
-		} else if strings.HasPrefix(tag, "env:") {
-			tags = append(tags, tag)
-		}
-	}
-	service := originService
-	if service == "" {
-		service = tagService
-	}
+	service, env := extractErrorCountScopeFromSlice(log.GetService(), log.Tags())
 	return observerdef.LogMetricsExtractorOutput{Metrics: []observerdef.MetricOutput{{
 		Name:       logErrorCountMetric,
 		Value:      1,
-		Tags:       tagset.CompositeTagsFromSlice(tags),
+		Tags:       errorCountScopeTags(service, env),
 		MetricType: metrics.CountType,
 		HasContext: true,
 		Context: observerdef.MetricContext{
@@ -71,14 +112,16 @@ func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.L
 }
 
 // errorCountBucketizer is separate from pattern bucketization: error counts
-// must be summed even when optional pattern time buckets are disabled, and
-// must never inherit their speculative idle-zero TTL.
+// are always summed into fixed five-second buckets and keep active services
+// populated with zero-compressed intervals up to the idle TTL even when
+// optional pattern time buckets are disabled.
 func errorCountBucketizer(extractors []observerdef.LogMetricsExtractor) *materializedLogCountBucketizer {
 	if !hasLogErrorCountExtractor(extractors) {
 		return nil
 	}
 	return newMaterializedLogCountBucketizer(LogCountBucketConfig{
 		BucketSeconds:    defaultLogCountBucketSeconds,
+		IdleTTLSeconds:   defaultLogCountIdleTTLSeconds,
 		RetentionSeconds: defaultLogCountRetentionSeconds,
 	})
 }
@@ -176,12 +219,38 @@ func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, buc
 
 // hasErrorCountCapacity bounds pending state even if ingestion does not advance
 // data time. Shared storage separately bounds retained series and detector state.
-func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64, timestamp int64) bool {
-	const maxPendingSeries = 256
+func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64, timestamp int64, nonzero bool) bool {
 	const maxPendingBuckets = 2
 	state := b.series[seriesKey]
 	if state == nil {
-		return len(b.series) < maxPendingSeries
+		if len(b.series) < errorCountMaxPendingSeries {
+			return true
+		}
+		if !nonzero {
+			return false
+		}
+		// Never let quiet zero-only heartbeat series crowd out an actual error.
+		var evictKey uint64
+		var evictTime int64
+		found := false
+		for k, s := range b.series {
+			if len(s.values) > 0 {
+				continue
+			}
+			if !found || s.lastObserved < evictTime {
+				evictKey = k
+				evictTime = s.lastObserved
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+		b.deleteSeries(evictKey)
+		return true
+	}
+	if !nonzero {
+		return true
 	}
 	end := logCountBucketEnd(timestamp, state.anchor, b.config.BucketSeconds)
 	_, exists := state.values[end]
