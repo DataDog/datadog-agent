@@ -13,8 +13,9 @@ BPF_HASH_MAP(ssl_cert_info, cert_id_t, cert_item_t, 1)
 // keeps a flight alive without writing it
 BPF_HASH_MAP(ssl_cert_last_seen, cert_id_t, __u64, 1)
 
-// Kernels before 4.7 do not know about per-cpu array maps. Cert collection needs 5.4+,
-// so the placeholder array below is never used.
+// Kernels before 4.7 do not know about per-cpu array maps. Cert collection needs bounded loops
+// (5.4+, or a backport such as RHEL 8's 4.18) and raw tracepoints (4.17+), so the placeholder
+// array below is never used.
 #if defined(COMPILE_PREBUILT) || defined(COMPILE_CORE) || (defined(COMPILE_RUNTIME) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 7, 0))
 BPF_PERCPU_ARRAY_MAP(ssl_cert_scratch, ssl_cert_scratch_t, 1)
 #else

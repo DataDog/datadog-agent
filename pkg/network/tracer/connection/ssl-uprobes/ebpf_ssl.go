@@ -36,7 +36,7 @@ import (
 // ValidateSupported returns an error if TLS cert collection can't be supported
 func ValidateSupported() error {
 	if features.HaveBoundedLoops() != nil {
-		return errors.New("TLS cert collection requires bounded loops (linux 5.4+)")
+		return errors.New("TLS cert collection requires bounded loops (linux 5.4+, or a backport such as RHEL 8's 4.18)")
 	}
 
 	if features.HaveProgramType(ebpf.RawTracepoint) != nil {
