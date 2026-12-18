@@ -116,15 +116,3 @@ func (launchdAgentService) RestartStable(ctx HookContext) error {
 	}
 	return nil
 }
-
-// endExperiment removes the deadline, makes sure the supervisor runs to act on it, and waits for
-// the stable Agent.
-func endExperiment(ctx HookContext) error {
-	if err := experimentDeadline().Clear(); err != nil {
-		return fmt.Errorf("could not clear the experiment deadline: %w", err)
-	}
-	if err := ensureUnitSupervisor(ctx); err != nil {
-		return err
-	}
-	return waitForJobRunning(ctx, agentJob, unitsStopTimeout, false)
-}
