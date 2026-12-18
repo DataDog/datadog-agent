@@ -31,6 +31,9 @@ func scoreScopedFaultsFile(outputPath string, groundTruthTS int64, scenariosDir 
 	if output.ScopedOutput == nil {
 		return nil, errors.New("output file missing scoped_output (re-run testbench with --scoped-scorer)")
 	}
+	if output.ScopedOutput.Transitions == nil {
+		return nil, errors.New("output file missing scoped_output.transitions")
+	}
 
 	scenario := output.Metadata.Scenario
 	if scenario == "" || filepath.Base(scenario) != scenario || scenario == "." || scenario == ".." {
@@ -68,6 +71,7 @@ func scoreScopedFaultsFile(outputPath string, groundTruthTS int64, scenariosDir 
 	return scoring.ScoreScopedFaults(
 		input,
 		sm.baselineStart,
+		sm.baselineEnd,
 		disruptionStart,
 		sm.recovery.Start,
 		sm.recovery.End,
@@ -87,6 +91,9 @@ func scoreScopedNoFaultsFile(outputPath, scenariosDir, timeMode string) (*scorin
 	}
 	if output.ScopedOutput == nil {
 		return nil, errors.New("output file missing scoped_output (re-run testbench with --scoped-scorer)")
+	}
+	if output.ScopedOutput.Transitions == nil {
+		return nil, errors.New("output file missing scoped_output.transitions")
 	}
 	var stats struct {
 		InputMetricsCount int64 `json:"input_metrics_count"`

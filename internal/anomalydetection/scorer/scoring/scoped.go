@@ -343,7 +343,7 @@ func clipIntervalsSeconds(intervals []EffectiveInterval, windowStart, windowEnd 
 }
 
 // ScoreScopedFaults computes fixed-N effective-service F1 and elevated service-time % for a faulted scenario.
-func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldownStart, cooldownEnd int64, sigma float64, timeMode string) (*ScopedScoreResult, error) {
+func ScoreScopedFaults(input ScopedInput, baselineStart, baselineEnd, disruptionStart, cooldownStart, cooldownEnd int64, sigma float64, timeMode string) (*ScopedScoreResult, error) {
 	if sigma <= 0 || math.IsNaN(sigma) || math.IsInf(sigma, 0) {
 		return nil, fmt.Errorf("sigma must be positive, got %f", sigma)
 	}
@@ -367,8 +367,12 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 	recoveryQuietDuration := cooldownEnd - recoveryQuietStart
 
 	var baselineDuration int64
-	if baselineStart > 0 && disruptionStart > baselineStart {
-		baselineDuration = disruptionStart - baselineStart
+	effectiveBaselineEnd := baselineEnd
+	if effectiveBaselineEnd <= baselineStart {
+		effectiveBaselineEnd = disruptionStart
+	}
+	if baselineStart > 0 && effectiveBaselineEnd > baselineStart {
+		baselineDuration = effectiveBaselineEnd - baselineStart
 	}
 
 	result := &ScopedScoreResult{
@@ -460,7 +464,7 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 	var baselineOverlap, recoveryOverlap float64
 	for _, tl := range timelines {
 		if baselineDuration > 0 {
-			baselineOverlap += clipIntervalsSeconds(tl.Intervals, float64(baselineStart), float64(disruptionStart))
+			baselineOverlap += clipIntervalsSeconds(tl.Intervals, float64(baselineStart), float64(effectiveBaselineEnd))
 		}
 		recoveryOverlap += clipIntervalsSeconds(tl.Intervals, float64(recoveryQuietStart), float64(cooldownEnd))
 	}
@@ -489,8 +493,9 @@ func ScoreScopedNoFaults(input ScopedInput, episode HealthyEpisode, timeMode str
 		return nil, err
 	}
 
-	if int64(end) > input.TimelineEnd {
-		input.TimelineEnd = int64(end)
+	ceilEnd := int64(math.Ceil(end))
+	if ceilEnd > input.TimelineEnd {
+		input.TimelineEnd = ceilEnd
 	}
 	timelines := BuildEffectiveServiceTimelines(input)
 	n := len(timelines)
