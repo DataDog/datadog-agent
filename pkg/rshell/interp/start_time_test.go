@@ -66,8 +66,7 @@ func TestStartTimeUpdatesOnSubsequentRun(t *testing.T) {
 		require.NoError(t, err)
 		first := r.startTime
 
-		// Sleep to ensure the wall clock advances between runs. Windows default
-		// timer resolution is ~15 ms, so 50 ms provides a safe margin.
+		// Advance virtual time to ensure the timestamp moves between runs.
 		time.Sleep(50 * time.Millisecond)
 
 		err = r.Run(context.Background(), prog)
