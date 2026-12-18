@@ -807,7 +807,7 @@ func sanitizeAPIKeyConfig(config pkgconfigmodel.Config, key string) {
 //
 // The dataPlaneInstalled parameter reports whether the ADP binary ships next to
 // this Agent. It is normally dataPlaneBinaryInstalled and is exposed so tests
-// can exercise both branches. See defaultDataPlaneWhenNotInstalled.
+// can exercise both branches. See defaultDataPlaneWhenNotRunnable.
 func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if envLookup("DD_DATA_PLANE_FORCE_ENABLE") == "true" {
 		return
@@ -815,7 +815,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 
 	switch {
 	case goos == "linux", goos == "darwin":
-		defaultDataPlaneWhenNotInstalled(config, dataPlaneInstalled)
+		defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
 		return
 	case goos == "aix":
 		// AIX defaulted to true before every other platform and packages ADP outside
@@ -829,7 +829,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
-			defaultDataPlaneWhenNotInstalled(config, dataPlaneInstalled)
+			defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
 			return
 		}
 		if dataPlaneExplicitlyEnabled(config) {
@@ -859,22 +859,40 @@ func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
 	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv, dataPlaneBinaryInstalled)
 }
 
-// defaultDataPlaneWhenNotInstalled turns the data_plane.enabled default off when
-// the ADP binary does not ship with this Agent.
+// dataPlaneSupervisedEnvVar is set by the container launchers that start ADP
+// next to the core Agent: the s6 agent service (the image's default /init), and
+// the simple-all-in-one and procmgr-all-in-one entrypoints. It has no DD_
+// prefix, like DOCKER_DD_AGENT, because DD_ variables are reserved for config
+// settings and unknown ones are reported as warnings.
+const dataPlaneSupervisedEnvVar = "DOCKER_DD_DATA_PLANE_SUPERVISED"
+
+// defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
+// nothing will run ADP next to this core Agent.
 //
 // data_plane.enabled defaults to true, and when it is true the core Agent hands
-// DogStatsD to ADP and stops listening itself. Some installs share the core
-// Agent's binary and configuration but do not ship ADP: the IoT Agent, the
-// Heroku buildpack and the standalone DogStatsD package. Without this, a default
-// install of one of those would silently stop accepting DogStatsD traffic.
+// DogStatsD to ADP and stops listening itself. If no ADP runs, DogStatsD traffic
+// is silently dropped. That happens in two cases:
+//   - The install does not ship ADP: the IoT Agent, the Heroku buildpack and the
+//     standalone DogStatsD package share the core Agent's binary and
+//     configuration without the ADP binary.
+//   - The Agent image ships ADP, but the container runs only the core Agent:
+//     ENTRYPOINT=agent, or a custom `agent run` command. Containers therefore
+//     keep the default only when their launcher says it also starts ADP, through
+//     dataPlaneSupervisedEnvVar.
 //
 // Only the default is changed, and it is changed at SourceDefault, so that:
 //   - an explicit true from file, env, fleet policy or remote config still wins.
 //     That covers ADP running in a separate container next to the core Agent,
-//     where the binary is legitimately absent from the core Agent's filesystem.
+//     which is how Helm and the Operator deploy it.
 //   - the value still reads as a default to everything that inspects the source.
-func defaultDataPlaneWhenNotInstalled(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
-	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault || dataPlaneInstalled() {
+func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
+	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
+		return
+	}
+	// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
+	containerized := envLookup("DOCKER_DD_AGENT") != ""
+	supervised := envLookup(dataPlaneSupervisedEnvVar) == "true"
+	if dataPlaneInstalled() && (!containerized || supervised) {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)

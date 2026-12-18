@@ -10,3 +10,10 @@ upgrade:
     Installs that do not ship the ADP binary, such as the IoT Agent, the Heroku
     buildpack and the standalone DogStatsD package, keep DogStatsD in the core
     Agent unless ``data_plane.enabled`` is set explicitly.
+
+    In the Linux Agent container image, ADP is on by default with the default
+    entrypoint and with ``ENTRYPOINT=simple-all-in-one`` or
+    ``ENTRYPOINT=procmgr-all-in-one``, which start ADP next to the core Agent.
+    Containers that run only the core Agent, such as ``ENTRYPOINT=agent`` or a
+    custom ``agent run`` command, and Windows containers keep DogStatsD in the
+    core Agent unless ``data_plane.enabled`` is set explicitly.

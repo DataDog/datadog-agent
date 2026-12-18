@@ -6984,8 +6984,9 @@ properties:
         default: true
         comment: |-
           Defaults to true. The Agent still forces this to false where ADP cannot run: unsupported platforms,
-          Windows without process_manager.enabled, and installs that do not ship the ADP binary (IoT, Heroku,
-          standalone DogStatsD). See sanitizeDataPlaneConfig in pkg/config/setup.
+          Windows without process_manager.enabled, installs that do not ship the ADP binary (IoT, Heroku,
+          standalone DogStatsD), and containers whose launcher does not start ADP next to the core Agent.
+          See sanitizeDataPlaneConfig in pkg/config/setup and Dockerfiles/agent/SUPERVISION.md.
       experimental:
         node_type: section
         type: object
