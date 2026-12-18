@@ -314,7 +314,7 @@ func (s *windowsPARSplitLifecycleSuite) describeProcessState(name string) (strin
 		State string `json:"state"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &process); err != nil {
-		return "", fmt.Errorf("parsing describe output %q: %w", output, err)
+		return "", fmt.Errorf("parse dd-procmgr describe output for %s: %w", name, err)
 	}
 	return process.State, nil
 }
