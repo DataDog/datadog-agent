@@ -156,7 +156,8 @@ func TestCounterPipelineStableDetection(t *testing.T) {
 			case "bocpd":
 				cfg.BOCPD = &StableBOCPDConfig{}
 			}
-			pipeline, err := newDefaultMetricPipeline(&cfg, nil, nil, true)
+			linearOff := LinearPipelineConfig{Enabled: false}
+			pipeline, err := newDefaultMetricPipeline(&cfg, &linearOff, nil, true)
 			require.NoError(t, err)
 			require.Len(t, pipeline.registrations, 1)
 			e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})

@@ -155,9 +155,9 @@ anomaly_detection:
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 	pipeline := detectors[0].detector.(*MetricPipeline)
-	require.Len(t, pipeline.registrations, 1, "linear route must be disabled by default")
-	stable := pipeline.registrations[0].detector.(*StablePipeline)
-	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	require.Len(t, pipeline.registrations, 2, "stable and linear routes must be enabled by default")
+	stable := pipeline.registrations[pipeline.byKind[observerdef.STABLE]].detector.(*StablePipeline)
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 121}, pipeline.DetectorPointWindow())
 	require.NotNil(t, stable.gate, "absent stable config selects the default gate")
 	require.True(t, pipeline.anomalyCutoff)
 }
@@ -268,14 +268,22 @@ func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
 		wantEnabled bool
 	}{
 		{
-			name: "unknown top setting",
-			yaml: "      bogus: true\n",
-			want: `unknown linear pipeline setting "bogus"`,
+			name:        "unknown top setting",
+			yaml:        "      bogus: true\n",
+			want:        `unknown linear pipeline setting "bogus"`,
+			wantEnabled: true,
 		},
 		{
-			name: "negative min_relative_change",
-			yaml: "      min_relative_change: -0.1\n",
-			want: "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
+			name:        "unknown top setting with enabled false",
+			yaml:        "      enabled: false\n      bogus: true\n",
+			want:        `unknown linear pipeline setting "bogus"`,
+			wantEnabled: false,
+		},
+		{
+			name:        "negative min_relative_change",
+			yaml:        "      min_relative_change: -0.1\n",
+			want:        "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
+			wantEnabled: true,
 		},
 		{
 			name:        "both detectors with enabled true keeps linear active",
@@ -284,39 +292,46 @@ func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
 			wantEnabled: true,
 		},
 		{
-			name: "unknown scanmw setting",
-			yaml: "      scanmw:\n        bogus: 1\n",
-			want: `unknown linear detector setting "bogus"`,
+			name:        "unknown scanmw setting",
+			yaml:        "      scanmw:\n        bogus: 1\n",
+			want:        `unknown linear detector setting "bogus"`,
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw min_points",
-			yaml: "      scanmw:\n        min_points: 0\n",
-			want: "linear scanmw min_points must be > 0, got 0",
+			name:        "zero scanmw min_points",
+			yaml:        "      scanmw:\n        min_points: 0\n",
+			want:        "linear scanmw min_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw max_points",
-			yaml: "      scanmw:\n        max_points: 0\n",
-			want: "linear scanmw max_points must be > 0, got 0",
+			name:        "zero scanmw max_points",
+			yaml:        "      scanmw:\n        max_points: 0\n",
+			want:        "linear scanmw max_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw min_segment",
-			yaml: "      scanmw:\n        min_segment: 0\n",
-			want: "linear scanmw min_segment must be > 0, got 0",
+			name:        "zero scanmw min_segment",
+			yaml:        "      scanmw:\n        min_segment: 0\n",
+			want:        "linear scanmw min_segment must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "unknown holt setting",
-			yaml: "      holt_residual:\n        alpha: 0.1\n",
-			want: `unknown linear detector setting "alpha"`,
+			name:        "unknown holt setting",
+			yaml:        "      holt_residual:\n        alpha: 0.1\n",
+			want:        `unknown linear detector setting "alpha"`,
+			wantEnabled: true,
 		},
 		{
-			name: "zero warmup_points",
-			yaml: "      holt_residual:\n        warmup_points: 0\n",
-			want: "linear holt_residual warmup_points must be > 0, got 0",
+			name:        "zero warmup_points",
+			yaml:        "      holt_residual:\n        warmup_points: 0\n",
+			want:        "linear holt_residual warmup_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero residual_window",
-			yaml: "      holt_residual:\n        residual_window: 0\n",
-			want: "linear holt_residual residual_window must be > 0, got 0",
+			name:        "zero residual_window",
+			yaml:        "      holt_residual:\n        residual_window: 0\n",
+			want:        "linear holt_residual residual_window must be > 0, got 0",
+			wantEnabled: true,
 		},
 	}
 	for _, tc := range tests {
@@ -659,7 +674,7 @@ func TestApplyTestbenchDefaults(t *testing.T) {
 	require.NotNil(t, settings.StablePipeline)
 	require.InDelta(t, defaultStableMinRelativeChange, settings.StablePipeline.MinRelativeChange, 1e-12)
 	require.NotNil(t, settings.LinearPipeline)
-	require.False(t, settings.LinearPipeline.Enabled)
+	require.True(t, settings.LinearPipeline.Enabled)
 }
 
 func TestApplyTestbenchDefaults_PreservesExplicitConfig(t *testing.T) {

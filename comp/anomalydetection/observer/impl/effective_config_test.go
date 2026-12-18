@@ -141,6 +141,7 @@ anomaly_detection:
 		require.Nil(t, eff.StablePipeline.ScanWelch)
 		require.Nil(t, eff.StablePipeline.BOCPD)
 		defaultLinear := DefaultLinearPipelineConfig()
+		defaultLinear.ScanMW = &LinearScanMWConfig{MinPoints: 30, MaxPoints: 120, MinSegment: 12}
 		require.Equal(t, &defaultLinear, eff.LinearPipeline)
 
 		// Legacy metric detectors are omitted in metric pipeline mode, while log_failure stays.
@@ -180,6 +181,7 @@ anomaly_detection:
 		require.Nil(t, eff.StablePipeline.ScanMW)
 		require.Equal(t, &StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 25}, eff.StablePipeline.BOCPD)
 		defaultLinear := DefaultLinearPipelineConfig()
+		defaultLinear.ScanMW = &LinearScanMWConfig{MinPoints: 30, MaxPoints: 120, MinSegment: 12}
 		require.Equal(t, &defaultLinear, eff.LinearPipeline)
 	})
 

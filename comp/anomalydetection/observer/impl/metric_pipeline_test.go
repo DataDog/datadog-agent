@@ -320,14 +320,14 @@ func linearPipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
 	return p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline).detector.(*ScanMWDetector)
 }
 
-func TestDefaultMetricPipelineLinearDisabledByDefault(t *testing.T) {
+func TestDefaultMetricPipelineLinearEnabledByDefault(t *testing.T) {
 	p, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
-	require.Len(t, p.registrations, 1)
+	require.Len(t, p.registrations, 2)
 	_, hasStable := p.byKind[observer.STABLE]
 	_, hasLinear := p.byKind[observer.LINEAR]
 	require.True(t, hasStable)
-	require.False(t, hasLinear, "linear route must be disabled by default")
+	require.True(t, hasLinear, "linear route must be enabled by default")
 }
 
 func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {

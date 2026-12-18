@@ -6313,7 +6313,7 @@ properties:
               enabled:
                 node_type: setting
                 type: boolean
-                default: false
+                default: true
                 comment: Enable the LINEAR metric route in MetricPipeline.
               min_relative_change:
                 node_type: setting
