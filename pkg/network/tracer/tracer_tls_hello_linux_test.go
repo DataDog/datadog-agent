@@ -605,19 +605,23 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
-			// The same with another handshake's TLS 1.2 tags, and a continuation that walks MAX_EXTENSIONS extensions
-			// before supported_versions, so it ends without a version: it must not keep the other handshake's.
+			// The same with another handshake's TLS 1.2 tags, with a DHE prime size, and a continuation that walks
+			// MAX_EXTENSIONS extensions before supported_versions, so it ends without a version: it must not keep the
+			// other handshake's version or DHE prime size.
 			name: "ServerHello-Continuation-Extension-Limit-After-Another-Handshakes-TLS12-ServerHello",
 			run: func(t *testing.T) uint16 {
 				view, port := rawServerHelloContinuationAfterOtherHandshake(t, tr, extLimitServerHello, extLimitSplit, netebpf.TLSTags{
 					Chosen_version: tls.VersionTLS12,
 					Cipher_suite:   tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+					// 2,048 bits
+					Dhe_prime_size: 32,
 				})
 				require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the continuation kept another handshake's cipher suite")
 				require.Zero(t, view.Info.Chosen_version, "the continuation kept another handshake's version")
+				require.Zero(t, view.Info.Dhe_prime_size, "the continuation kept another handshake's DHE prime size")
 				return port
 			},
-			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, tls12CipherTag}, cipherPresent),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, tls12CipherTag, ddtls.TagTLSDHEPrimeBits + "2048"}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloExtLimitCounter},
 		},
 		{
@@ -3348,6 +3352,7 @@ func rawServerHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, hel
 	view.Info.Chosen_version = other.Chosen_version
 	view.Info.Cipher_suite = other.Cipher_suite
 	view.Info.Key_exchange_group = other.Key_exchange_group
+	view.Info.Dhe_prime_size = other.Dhe_prime_size
 	view.Info.Alert_description = other.Alert_description
 	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
 
