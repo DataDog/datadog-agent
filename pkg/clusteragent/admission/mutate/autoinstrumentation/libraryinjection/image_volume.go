@@ -10,6 +10,7 @@ package libraryinjection
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -20,8 +21,13 @@ const (
 	librarySubPath = "datadog-init/package"
 
 	// InjectLDPreloadInitContainerName is the name of the "micro" init container used by image_volume injection
-	// to copy the ld.so.preload file into the pod's /etc.
+	// to copy the ld.so.preload file and create symlinks into the pod's shared EmptyDir.
 	InjectLDPreloadInitContainerName = "datadog-apm-inject-preload"
+
+	imageVolumeInjectorMountPath = "/datadog-images/injector"
+	imageVolumeLibraryMountPath  = "/datadog-images/lib"
+	etcInjectorSubPath           = "injector"
+	etcLibsSubPath               = "libs"
 )
 
 type ImageVolumeProvider struct {
@@ -62,30 +68,40 @@ func (p *ImageVolumeProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig
 		},
 	})
 
-	// Volume mount for the injector files
-	injectorMount := corev1.VolumeMount{
+	// Mount the whole injector OCI image without SubPath (for containerd 2.1 compatibility).
+	patcher.AddVolumeMount(corev1.VolumeMount{
 		Name:      InstrumentationVolumeName,
-		MountPath: asAbsPath(injectPackageDir),
-		SubPath:   injectPackageDir,
+		MountPath: imageVolumeInjectorMountPath,
 		ReadOnly:  true,
-	}
-	patcher.AddVolumeMount(injectorMount)
+	})
 
 	etcMountInitContainer := addEtcLdSoPreloadVolumeAndMounts(patcher)
 
+	// Expose symlinks created by the init container at the expected injector path.
+	patcher.AddVolumeMount(corev1.VolumeMount{
+		Name:      EtcVolumeName,
+		MountPath: asAbsPath(injectPackageDir),
+		SubPath:   etcInjectorSubPath,
+		ReadOnly:  true,
+	})
+
 	preloadPath := asAbsPath(injectorFilePath("launcher.preload.so"))
 	dst := etcMountPath + "/" + ldSoPreloadFileName
+	injectorLinksDir := etcMountPath + "/" + etcInjectorSubPath
+	libsLinksDir := etcMountPath + "/" + etcLibsSubPath
 
-	// Init container writes /etc/ld.so.preload with the launcher preload path.
+	// Init container writes /etc/ld.so.preload and creates symlinks into the shared EmptyDir.
 	patcher.AddInitContainer(corev1.Container{
 		Name:    InjectLDPreloadInitContainerName,
 		Image:   cfg.Package.FullRef(),
 		Command: []string{"/bin/sh", "-c", "--"},
 		Args: []string{
-			fmt.Sprintf(`echo %s > %s`, preloadPath, dst),
+			fmt.Sprintf(
+				`set -e; echo %s > %s; mkdir -p %s %s; for p in %s/*; do ln -sfn "%s$p" "%s/${p##*/}"; done`,
+				preloadPath, dst, injectorLinksDir, libsLinksDir, asAbsPath(injectPackageDir), imageVolumeInjectorMountPath, injectorLinksDir,
+			),
 		},
 		VolumeMounts: []corev1.VolumeMount{
-			injectorMount,
 			etcMountInitContainer,
 		},
 		SecurityContext: resolveInitSecurityContext(p.cfg, pod.Namespace),
@@ -114,12 +130,33 @@ func (p *ImageVolumeProvider) InjectLibrary(pod *corev1.Pod, cfg LibraryConfig) 
 		},
 	})
 
+	libImageMountPath := imageVolumeLibraryMountPath + "/" + cfg.Language
+	// Mount the whole library OCI image without SubPath (for containerd 2.1 compatibility).
 	patcher.AddVolumeMountWithTarget(corev1.VolumeMount{
 		Name:      volumeName,
-		MountPath: asAbsPath(libraryPackagesDir) + "/" + cfg.Language,
-		SubPath:   librarySubPath,
+		MountPath: libImageMountPath,
 		ReadOnly:  true,
 	}, cfg.ContainerName)
+
+	// Expose library symlinks created by the init container at /opt/datadog/apm/library.
+	patcher.AddVolumeMountWithTarget(corev1.VolumeMount{
+		Name:      EtcVolumeName,
+		MountPath: asAbsPath(libraryPackagesDir),
+		SubPath:   etcLibsSubPath,
+		ReadOnly:  true,
+	}, cfg.ContainerName)
+
+	// Append symlink creation for this library to the preload init container script.
+	libsLinksDir := etcMountPath + "/" + etcLibsSubPath
+	symlinkCmd := fmt.Sprintf(`ln -sfn %s/%s %s/%s`, libImageMountPath, librarySubPath, libsLinksDir, cfg.Language)
+	for i := range pod.Spec.InitContainers {
+		if pod.Spec.InitContainers[i].Name == InjectLDPreloadInitContainerName && len(pod.Spec.InitContainers[i].Args) > 0 {
+			if !strings.Contains(pod.Spec.InitContainers[i].Args[0], symlinkCmd) {
+				pod.Spec.InitContainers[i].Args[0] += "; " + symlinkCmd
+			}
+			break
+		}
+	}
 
 	return MutationResult{
 		Status: MutationStatusInjected,
