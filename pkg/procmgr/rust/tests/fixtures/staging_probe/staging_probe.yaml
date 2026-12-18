@@ -2,5 +2,5 @@ command: {{python}}
 args:
   - {{script}}
   - {{root}}
-  # Must match STAGING_NAME in tests/e2e/daemon.rs.
+  # Must match STAGING_NAME in tests/e2e/daemon_shutdown.rs.
   - procmgr-processes.d.probe01
