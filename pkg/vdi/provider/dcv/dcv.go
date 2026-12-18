@@ -63,14 +63,14 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 
 	if len(sessions) == 0 {
 		// No DCV session counts as no session only when both complete WTS
-		// enumerations show nobody on the console.
+		// enumerations show nobody who could be on the console.
 		windowsAfter := readWindows()
 		if windowsBefore.Status != vdimodel.StatusOK || windowsAfter.Status != vdimodel.StatusOK {
 			result.Status = vdimodel.StatusPartial
 			result.Error = "could not verify the Windows console user"
 		} else if hasConsoleUser(windowsBefore) || hasConsoleUser(windowsAfter) {
 			result.Status = vdimodel.StatusPartial
-			result.Error = "DCV has no console session while Windows has a console user"
+			result.Error = "DCV has no console session while Windows may have a console user"
 		}
 		return result
 	}
@@ -120,7 +120,8 @@ func MatchesWindowsConsole(session vdimodel.Session, inventory vdimodel.WindowsI
 }
 
 // HasNoConsoleUser reports whether a complete WTS enumeration shows nobody
-// on the console, the only case where an empty DCV list means no session.
+// who could be on the console, the only case where an empty DCV list means no
+// session.
 func HasNoConsoleUser(inventory vdimodel.WindowsInventory) bool {
 	return inventory.Status == vdimodel.StatusOK && !hasConsoleUser(inventory)
 }
@@ -136,9 +137,13 @@ func isConsole(candidate vdimodel.WindowsSession) bool {
 	return strings.EqualFold(candidate.Name, "console") && candidate.Protocol == "console" && candidate.WindowsSessionID != 0
 }
 
+// hasConsoleUser reports whether a signed-in session could hold the console.
+// WTS keeps a session whose protocol query failed with no protocol, so only a
+// known non-console protocol rules a signed-in session out.
 func hasConsoleUser(inventory vdimodel.WindowsInventory) bool {
 	for _, candidate := range inventory.Sessions {
-		if isConsole(candidate) && candidate.User != "" {
+		if candidate.WindowsSessionID != 0 && candidate.User != "" &&
+			(candidate.Protocol == "console" || candidate.Protocol == "") {
 			return true
 		}
 	}

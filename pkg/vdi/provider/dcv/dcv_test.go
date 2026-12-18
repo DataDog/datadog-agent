@@ -153,8 +153,28 @@ func TestCollectEmptyDCVNeedsAnEmptyWindowsConsole(t *testing.T) {
 
 	signedIn := collect(windowsConsole("desktop-user", time.Unix(100, 0)))
 	require.Equal(t, vdimodel.StatusPartial, signedIn.Status)
-	require.Equal(t, "DCV has no console session while Windows has a console user", signedIn.Error)
+	require.Equal(t, "DCV has no console session while Windows may have a console user", signedIn.Error)
 	require.Empty(t, signedIn.Sessions)
+
+	// A failed WTS protocol query leaves the protocol empty. That session
+	// may be the console, so it can't confirm an empty DCV list.
+	unknownProtocol := windowsConsole("desktop-user", time.Unix(100, 0))
+	unknownProtocol.Sessions[0].Protocol = ""
+	require.Equal(t, vdimodel.StatusPartial, collect(unknownProtocol).Status)
+	require.False(t, HasNoConsoleUser(unknownProtocol))
+
+	// A console session can lose its station name, for example when it is
+	// disconnected, but it keeps its user.
+	unnamedConsole := windowsConsole("desktop-user", time.Unix(100, 0))
+	unnamedConsole.Sessions[0].Name = ""
+	require.Equal(t, vdimodel.StatusPartial, collect(unnamedConsole).Status)
+
+	// A user on a known remote protocol isn't on the console.
+	rdpOnly := windowsConsole("", time.Unix(100, 0))
+	rdpOnly.Sessions[0].LogonAt = nil
+	rdpOnly.Sessions = append(rdpOnly.Sessions, vdimodel.WindowsSession{WindowsSessionID: 3, Name: "RDP-Tcp#0", Protocol: vdimodel.ProtocolRDP, User: "remote-user"})
+	require.Equal(t, vdimodel.StatusOK, collect(rdpOnly).Status)
+	require.True(t, HasNoConsoleUser(rdpOnly))
 
 	failed := collect(vdimodel.WindowsInventory{SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusError}})
 	require.Equal(t, vdimodel.StatusPartial, failed.Status)

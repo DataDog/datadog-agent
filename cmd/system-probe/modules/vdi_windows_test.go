@@ -166,6 +166,12 @@ func TestVDIDCVSharedEmptyInventoryNeedsAnEmptyConsole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.StatusPartial, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
 
+	// WTS keeps a session whose protocol query failed, with no protocol.
+	windows = []model.WindowsSession{{WindowsSessionID: 2, Name: "Console", User: "test-user", LogonAt: &logon}}
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusPartial, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+
 	windows, windowsErr = nil, errors.New("WTS unavailable")
 	inventory, err = m.getDCVInventory(ctx)
 	require.NoError(t, err)

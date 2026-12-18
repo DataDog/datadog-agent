@@ -159,7 +159,8 @@ collection. Session and imaging metrics can then carry the Windows user,
 except `vdi.dcv.session.duration`: the DCV console session outlives Windows
 logons, so its duration is not the user's session length. An empty DCV session
 list counts as zero sessions only when both WTS enumerations succeed and show
-no console user; otherwise the snapshot is partial.
+no signed-in session that could be the console, including one whose protocol
+WTS couldn't read; otherwise the snapshot is partial.
 Connection and channel gauges use the authenticated user for the exact
 DCV connection. Cumulative counters keep stable tags so the Agent can
 compute their deltas across inventory failures. Cumulative channel and imaging
