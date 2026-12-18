@@ -786,6 +786,8 @@ impl DaemonHandle {
         self._isolated_dir.path().join("dd-procmgr.log")
     }
 
+    /// Only the Linux reaper tests read the daemon's PID.
+    #[cfg(target_os = "linux")]
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
@@ -1127,15 +1129,6 @@ impl CliOutput {
                 self.stdout
             )
         })
-    }
-
-    pub fn assert_stdout_contains(&self, pattern: &str) -> &Self {
-        assert!(
-            self.stdout.contains(pattern),
-            "stdout does not contain '{pattern}'\nstdout: {}",
-            self.stdout,
-        );
-        self
     }
 
     /// Find a table row by NAME and assert that each (column, expected) pair matches.
@@ -1888,6 +1881,7 @@ impl TestEnv {
     }
 
     /// Get the daemon's own PID.
+    #[cfg(target_os = "linux")]
     pub fn daemon_pid(&self) -> u32 {
         self.daemon().pid()
     }
@@ -1937,6 +1931,16 @@ impl TestEnv {
             .as_mut()
             .expect("daemon not started")
             .send_signal(Signal::SIGTERM);
+    }
+
+    /// Send SIGINT directly to the daemon PID, not to its process group, so child teardown runs
+    /// through the daemon's own signal handler.
+    #[cfg(unix)]
+    pub fn send_daemon_sigint(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .send_signal(Signal::SIGINT);
     }
 }
 
