@@ -47,7 +47,7 @@ func (s *testDDOptionsMSI) TestDirectOptionsAreForwardedAndSecretsRedacted() {
 
 	installErr := installer.Install(
 		WithMSILogFile(installLog),
-		WithMSIArg("MsiLogging=voicewarmup!"),
+		WithMSIVerboseLog(),
 		WithMSIArg("APIKEY="+legacyAPIKey),
 		WithMSIArg("DD_API_KEY="+directAPIKey),
 		WithMSIArg("SITE=datadoghq.eu"),
@@ -81,6 +81,7 @@ func (s *testDDOptionsMSI) TestDirectOptionsAreForwardedAndSecretsRedacted() {
 	logBytes, err := os.ReadFile(filepath.Join(installer.outputDir, installLog))
 	s.Require().NoError(err, "should collect the standard verbose MSI log")
 	msiLog := string(logBytes)
+	s.Require().Contains(msiLog, hostnameMarker, "verbose MSI logs should include a non-secret property marker")
 	for _, canary := range []string{directAPIKey, legacyAPIKey, appKeyCanary, rumTokenCanary} {
 		s.Require().NotContains(msiLog, canary, "MSI logs must redact supplied option values")
 	}
