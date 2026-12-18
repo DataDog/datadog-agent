@@ -1441,13 +1441,132 @@ func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
 	//	         └─ / sentinel.log      7.2[t100-t100]
 
 	tree := newWPTree()
-	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	_, redis, files := wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/var/log/sentinel.log", unix.O_RDONLY, wpEntrypoint, wpSentinel))
 
 	wpEvict(tree, wpAt(101), 50*time.Second)
 	require.Len(t, tree.ProcessNodes, 1)
 	assert.Nil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr), "redis-server and its files are too old")
+	assert.True(t, redis.SeenIsEmpty(), "a removed process keeps no seen element, a sample cookie that still points at it is orphaned")
+	assert.True(t, files[0].SeenIsEmpty(), "the nodes of a removed subtree keep no seen element")
 	assert.NotNil(t, wpFindProcess(tree.ProcessNodes, wpSentinel.FileEvent.PathnameStr))
+	requireWPInvariants(t, tree)
+}
+
+// A process node without any seen element, as decoded from an old profile, is evicted with its subtree when none of
+// its nodes carries a tag.
+func TestWorkloadProfile_EvictionRemovesProcessWithoutSeen(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh          7.2[t100-t100]
+	//	├─ * redis-server               7.2[t100-t100]
+	//	│  └─ / data
+	//	│     └─ / redis
+	//	│        └─ / dump.rdb          7.2[t100-t100]
+	//	└─ * /usr/bin/untagged          no seen at all     evicted
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	untagged := &ProcessNode{Process: ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/usr/bin/untagged"}}}
+	tree.ProcessNodes[0].AppendChild(untagged)
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	assert.Nil(t, wpFindProcess(tree.ProcessNodes, "/usr/bin/untagged"), "a process without any image tag is evicted")
+	assert.NotNil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr))
+	requireWPInvariants(t, tree)
+}
+
+// A process still running, in the process cache with its image and tag, is refreshed at the eviction tick with its
+// lineage, so a parent stays as long as a child runs. The activity below it still follows its own last seen.
+func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
+	// With a threshold of 50s at t1000, redis-server is in the process cache or not:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1]     kept with its running child
+	//	└─ * redis-server               7.2[t1-t1]     running: refreshed at the tick
+	//	   └─ / data                                   evicted, follows its own last seen
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t1-t1]
+
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+			cache := map[ImageProcessKey]bool{}
+			if running {
+				cache[ImageProcessKey{ImageName: "redis", ImageTag: wpTag1, Filepath: wpRedis.FileEvent.PathnameStr}] = true
+			}
+
+			tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+			if !running {
+				assert.Empty(t, tree.ProcessNodes, "nothing runs: the whole chain is too old")
+				return
+			}
+			require.Len(t, tree.ProcessNodes, 1, "the parent of a running process is kept")
+			redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+			require.NotNil(t, redis, "a running process is kept")
+			assert.Equal(t, []string{wpTag1}, wpTags(tree, &tree.ProcessNodes[0].NodeBase))
+			assert.Nil(t, wpFile(redis, "/data/redis/dump.rdb"), "the activity of a running process follows its own last seen")
+			requireWPInvariants(t, tree)
+		})
+	}
+}
+
+// The process cache is looked up on the synced tree: a running process that only got an image tag of its children
+// at the sync, as in a profile written before the chain refresh, is kept for this tag.
+func TestWorkloadProfile_EvictionRefreshesRunningProcessesOnTheSyncedTree(t *testing.T) {
+	// Only the file holds 7.4 before the tick, redis-server runs under 7.4, with a threshold of 50s at t1000:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1]               → 7.4[t1-now], above a running process
+	//	└─ * redis-server               7.2[t1-t1]               → 7.4[t1-now], gets 7.4[t1-t1] at the sync, then running
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t1-t1] 7.4[t1-t1]    evicted
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	tag2ID := tree.GetOrInsertImageTag(wpTag2)
+	wpFile(redis, "/data/redis/dump.rdb").AppendImageTagID(tag2ID, wpAt(1))
+	cache := map[ImageProcessKey]bool{{ImageName: "redis", ImageTag: wpTag2, Filepath: wpRedis.FileEvent.PathnameStr}: true}
+
+	tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+	redis = wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis, "a running process is kept")
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &tree.ProcessNodes[0].NodeBase))
+	assert.Nil(t, wpFile(redis, "/data/redis/dump.rdb"))
+	requireWPInvariants(t, tree)
+}
+
+// A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.
+func TestWorkloadProfile_EvictionKeepsActiveChains(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh                      7.2[t1-t100]   kept
+	//	└─ * redis-server                           7.2[t1-t100]   kept
+	//	   └─ * redis-check-aof                     7.2[t1-t100]   kept
+	//	      └─ / data
+	//	         └─ / redis
+	//	            └─ / part
+	//	               ├─ / dump.rdb                7.2[t100-t100]
+	//	               ├─ / old.rdb                 7.2[t1-t100]   seen again at t100: kept
+	//	               └─ / stale.rdb               7.2[t1-t1]     evicted
+
+	tree := newWPTree()
+	worker := wpProc("/usr/local/bin/redis-check-aof")
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/part/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/part/old.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/part/old.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/part/stale.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	require.Len(t, tree.ProcessNodes, 1, "the root is kept: a process below it is active")
+	check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+	require.NotNil(t, check, "the active process is kept with its ancestors")
+	assert.NotNil(t, wpFile(check, "/data/redis/part/dump.rdb"))
+	assert.NotNil(t, wpFile(check, "/data/redis/part/old.rdb"))
+	assert.Nil(t, wpFile(check, "/data/redis/part/stale.rdb"), "a nested file too old is evicted")
 	requireWPInvariants(t, tree)
 }
 
@@ -1482,7 +1601,7 @@ func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 	//	└─ ...
 	//	   └─ <node of the activity>    7.2[t1-t1] 7.4[t100-t100]   → 7.4[t100-t100]
 
-	for _, activity := range wpActivitiesExcept("directory", "file") {
+	for _, activity := range wpActivities {
 		if activity.name == "mount" {
 			continue
 		}
@@ -1506,6 +1625,45 @@ func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 			requireWPInvariants(t, tree)
 		})
 	}
+}
+
+// An intermediate node with no remaining child that has a tag loses this tag.
+func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ & AF_INET                     7.2 7.4      → 7.4
+	//	   │  ├─ > 0.0.0.0:6379             7.2[t1-t1]           evicted
+	//	   │  └─ < 10.0.1.8:6379            7.4[t100-t100]
+	//	   ├─ ? replica.redis.local         7.2[t1-t1] 7.4[t100-t100]   → 7.4
+	//	   │  ├─ A                          no seen of its own, stays with the DNS node
+	//	   │  └─ AAAA                       no seen of its own, stays with the DNS node
+	//	   ├─ / data                        7.2 7.4      → 7.4
+	//	   │  └─ / redis                    7.2 7.4      → 7.4
+	//	   │     ├─ / dump.rdb              7.2[t1-t1]           evicted
+	//	   │     └─ / appendonly.aof        7.4[t100-t100]
+	//	   └─ / tmp
+	//	      └─ / alive                    7.2[t100-t100]       keeps 7.2 on the processes
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpConnect(wpAt(100), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpDNS(wpAt(100), "replica.redis.local", 28, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpOpen(wpAt(100), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/tmp/alive", unix.O_RDONLY, wpEntrypoint, wpRedis))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Sockets, 1)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.Sockets[0].NodeBase), "the socket only has a child of %s left", wpTag2)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.DNSNames["replica.redis.local"].NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data/redis").NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data").NodeBase))
+	requireWPInvariants(t, tree)
 }
 
 // Mount nodes are never evicted by the tick.
@@ -1907,17 +2065,73 @@ func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
 	assert.Equal(t, wpNs(200), lastSeen)
 }
 
-// wpActivitiesExcept returns the activities of wpActivities, without the named ones.
-func wpActivitiesExcept(names ...string) []wpActivity {
-	skip := map[string]bool{}
-	for _, name := range names {
-		skip[name] = true
+// A network flow is a leaf: the tick evicts it once it has no image tag recent enough, even when it had none.
+func TestWorkloadProfile_EvictionRemovesOldNetworkFlows(t *testing.T) {
+	// With a threshold of 50s at t110:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ / data
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb          7.2[t100-t100]
+	//	   └─ eth0
+	//	      ├─ flow 1                 7.2[t100-t100]   kept
+	//	      ├─ flow 2                 7.2[t1-t1]       evicted
+	//	      └─ flow 3                 no seen at all   evicted
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	tagID := tree.GetImageTagID(wpTag1)
+	recent, old := &FlowNode{}, &FlowNode{}
+	recent.AppendImageTagID(tagID, wpAt(100))
+	old.AppendImageTagID(tagID, wpAt(1))
+	device := &NetworkDeviceNode{FlowNodes: map[model.FiveTuple]*FlowNode{
+		{L4Protocol: 1}: recent,
+		{L4Protocol: 2}: old,
+		{L4Protocol: 3}: {},
+	}}
+	redis.NetworkDevices = map[model.NetworkDeviceContext]*NetworkDeviceNode{{IfName: "eth0"}: device}
+
+	wpEvict(tree, wpAt(110), 50*time.Second)
+	require.NotNil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr))
+	assert.Len(t, device.FlowNodes, 1, "the old flow and the flow without any image tag should be evicted")
+	assert.Same(t, recent, device.FlowNodes[model.FiveTuple{L4Protocol: 1}])
+}
+
+// The unattributed activity is removed once it has no activity left: its seen elements are cleared, so that the
+// references that outlive it, such as the sample cookies, see it as orphaned.
+func TestWorkloadProfile_RemovedUnattributedActivityIsOrphaned(t *testing.T) {
+	//	* docker-entrypoint.sh          7.2[t100-t100]
+	//	└─ * redis-server
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t100-t100]
+	//	unattributed activity           7.2 7.4, without any activity
+	//
+	// Evicting 7.4, or a tick at t110, removes the unattributed activity and clears its seen elements.
+
+	newTree := func() (*ActivityTree, *ProcessNode) {
+		tree := newWPTree()
+		wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+		ua := &ProcessNode{NodeBase: NewNodeBase()}
+		ua.AppendImageTagID(tree.GetImageTagID(wpTag1), wpAt(100))
+		ua.AppendImageTagID(tree.GetOrInsertImageTag(wpTag2), wpAt(100))
+		tree.UnattributedActivity = ua
+		return tree, ua
 	}
-	var activities []wpActivity
-	for _, activity := range wpActivities {
-		if !skip[activity.name] {
-			activities = append(activities, activity)
-		}
-	}
-	return activities
+
+	t.Run("image-tag-eviction", func(t *testing.T) {
+		tree, ua := newTree()
+		tree.EvictImageTag(wpTag2)
+		assert.Nil(t, tree.UnattributedActivity)
+		assert.True(t, ua.SeenIsEmpty())
+	})
+
+	t.Run("eviction-tick", func(t *testing.T) {
+		tree, ua := newTree()
+		wpEvict(tree, wpAt(110), 50*time.Second)
+		assert.Nil(t, tree.UnattributedActivity)
+		assert.True(t, ua.SeenIsEmpty())
+	})
 }
