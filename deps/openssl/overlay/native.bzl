@@ -245,6 +245,7 @@ def native_openssl(name):
         _generate(platform, target)
     for unit in _RESOURCES:
         _win_resource(unit)
+
     # OpenSSL build.info lists compilation units only, not internal headers or #include'd .inc/.c fragments.
     headers = native.glob([
         "apps/**/*.h",
