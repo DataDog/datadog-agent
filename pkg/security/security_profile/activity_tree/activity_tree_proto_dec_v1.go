@@ -318,18 +318,17 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 
 	pdn := &DNSNode{
 		MatchedRules: make([]*model.MatchedRule, 0, len(dn.MatchedRules)),
-		Requests:     make([]DNSRequestNode, 0, len(dn.Requests)),
-		NodeBase:     NewNodeBase(),
+		Requests:     make([]*DNSRequestNode, 0, len(dn.Requests)),
 	}
-
-	protoDecodeNodeBase(&pdn.NodeBase, dn.NodeBase, getIDFromImageTag)
 
 	for _, rule := range dn.MatchedRules {
 		pdn.MatchedRules = append(pdn.MatchedRules, protoDecodeProtoMatchedRule(rule))
 	}
 
 	for _, req := range dn.Requests {
-		pdn.Requests = append(pdn.Requests, protoDecodeDNSInfo(req))
+		request := protoDecodeDNSInfo(req)
+		protoDecodeNodeBase(&request.NodeBase, req.NodeBase, getIDFromImageTag)
+		pdn.Requests = append(pdn.Requests, request)
 	}
 
 	return pdn
@@ -417,12 +416,13 @@ func protoDecodeIMDSNode(in *adproto.IMDSNode, getIDFromImageTag func(string) ui
 	return node
 }
 
-func protoDecodeDNSInfo(ev *adproto.DNSInfo) DNSRequestNode {
+func protoDecodeDNSInfo(ev *adproto.DNSInfo) *DNSRequestNode {
 	if ev == nil {
-		return DNSRequestNode{}
+		return &DNSRequestNode{NodeBase: NewNodeBase()}
 	}
 
-	return DNSRequestNode{
+	return &DNSRequestNode{
+		NodeBase: NewNodeBase(),
 		Question: model.DNSQuestion{
 			Name:  ev.Name,
 			Type:  uint16(ev.Type),
@@ -508,7 +508,6 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 	socketNode := &SocketNode{
 		Family: sn.Family,
 	}
-	socketNode.NodeBase = NewNodeBase()
 
 	for _, bindNode := range sn.GetBind() {
 		psn := &BindNode{

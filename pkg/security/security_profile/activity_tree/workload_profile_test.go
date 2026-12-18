@@ -17,6 +17,7 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -217,15 +218,20 @@ func wpEdges(tree *ActivityTree) []wpEdge {
 			walkFile(&pn.NodeBase, label+" file ", fn)
 		}
 		for name, dns := range pn.DNSNames {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+			dnsSeen := wpDNSSeen(dns)
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: dnsSeen, label: label + " dns " + name})
+			for _, request := range dns.Requests {
+				edges = append(edges, wpEdge{parent: dnsSeen, child: &request.NodeBase, label: fmt.Sprintf("%s dns %s request %d", label, name, request.Question.Type)})
+			}
 		}
 		for _, sock := range pn.Sockets {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
+			sockSeen := wpSocketSeen(sock)
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: sockSeen, label: label + " socket " + sock.Family})
 			for _, bind := range sock.Bind {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
+				edges = append(edges, wpEdge{parent: sockSeen, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
 			}
 			for _, connect := range sock.Connect {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
+				edges = append(edges, wpEdge{parent: sockSeen, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
 			}
 		}
 		for nr, sc := range pn.Syscalls {
@@ -272,6 +278,29 @@ func requireWPInvariants(t *testing.T, tree *ActivityTree) {
 			assert.GreaterOrEqual(t, parentLastSeen, childLastSeen, "%s: the parent's last seen for %s should be at least as recent as its child's", edge.label, tree.GetTagFromID(id))
 		})
 	}
+}
+
+// wpDNSSeen returns the seen of a DNS node, which only groups its requests and has no base node of its own: for each
+// image tag, the earliest first seen and the latest last seen of its requests.
+func wpDNSSeen(dns *DNSNode) *NodeBase {
+	seen := NewNodeBase()
+	for _, request := range dns.Requests {
+		seen.mergeSeen(&request.NodeBase)
+	}
+	return &seen
+}
+
+// wpSocketSeen returns the seen of a socket node, which only groups its bind and connect nodes and has no base node
+// of its own: for each image tag, the earliest first seen and the latest last seen of its bind and connect nodes.
+func wpSocketSeen(sock *SocketNode) *NodeBase {
+	seen := NewNodeBase()
+	for _, bind := range sock.Bind {
+		seen.mergeSeen(&bind.NodeBase)
+	}
+	for _, connect := range sock.Connect {
+		seen.mergeSeen(&connect.NodeBase)
+	}
+	return &seen
 }
 
 func wpFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
@@ -763,9 +792,9 @@ type wpActivity struct {
 //	   ├─ / data
 //	   │  └─ / redis                 directory
 //	   │     └─ / dump.rdb           file
-//	   ├─ ? replica.redis.local      dns
-//	   │  └─ A
-//	   ├─ & AF_INET                  socket
+//	   ├─ ? replica.redis.local      (groups its requests, no base node)
+//	   │  └─ A                       dns request
+//	   ├─ & AF_INET                  (groups its binds and connects, no base node)
 //	   │  ├─ > 0.0.0.0:6379          bind
 //	   │  └─ < 10.0.1.8:6379         connect
 //	   ├─ # openat                   syscall
@@ -786,14 +815,10 @@ var wpActivities = []wpActivity{
 		tree.SyncLastSeen() // a directory catches up with the last seen of its children at the sync
 		return &wpFile(pn, "/data/redis").NodeBase
 	}},
-	{"dns", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, _, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	{"dns request", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
+		require.Same(t, &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase, nodes[0], "the node of a DNS event is its request")
 		return nodes[0]
-	}},
-	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, pn, _ := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
-		tree.SyncLastSeen() // a socket catches up with the last seen of its binds and connects at the sync
-		return &pn.Sockets[0].NodeBase
 	}},
 	{"bind", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, _, nodes := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
@@ -1003,19 +1028,20 @@ func TestWorkloadProfile_InsertRefreshesChain(t *testing.T) {
 			return wpDNS(at, "replica.redis.local", 1, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.DNSNames["replica.redis.local"].NodeBase)
+			dns := check.DNSNames["replica.redis.local"]
+			return append(processChain(tree), wpDNSSeen(dns), &dns.Requests[0].NodeBase)
 		}},
 		{"bind", func(at time.Time) *model.Event {
 			return wpBind(at, "0.0.0.0", 6379, 0, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Bind[0].NodeBase)
+			return append(processChain(tree), wpSocketSeen(check.Sockets[0]), &check.Sockets[0].Bind[0].NodeBase)
 		}},
 		{"connect", func(at time.Time) *model.Event {
 			return wpConnect(at, "10.0.1.8", 6379, 0, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Connect[0].NodeBase)
+			return append(processChain(tree), wpSocketSeen(check.Sockets[0]), &check.Sockets[0].Connect[0].NodeBase)
 		}},
 		{"syscall", func(at time.Time) *model.Event {
 			return wpSyscalls(at, []model.Syscall{model.SysOpenat}, lineage...)
@@ -1593,6 +1619,47 @@ func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
 	assert.NotNil(t, wpFile(redis, "/tmp/alive"))
 }
 
+// The node of a DNS event is its request: each question type has its own last anomaly sent.
+func TestWorkloadProfile_DNSRequestIsTheNodeOfTheEvent(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ ? replica.redis.local     7.2[t1-t4]
+	//	      ├─ A                      7.2[t1-t1]
+	//	      └─ TXT                    7.2[t2-t4]   anomaly sent at t3, only on this request
+
+	tree := newWPTree()
+	_, _, a := wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	_, _, txt := wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 16, wpEntrypoint, wpRedis))
+	require.NotSame(t, a[0], txt[0], "each question type is its own node")
+	txt[0].RecordAnomalySent(wpAt(3))
+	_, sent := a[0].GetLastAnomalySent()
+	assert.False(t, sent, "an anomaly on the TXT request doesn't start the cooldown of the A request")
+	_, _, again := wpInsert(t, tree, wpTag1, wpDNS(wpAt(4), "replica.redis.local", 16, wpEntrypoint, wpRedis))
+	assert.Same(t, txt[0], again[0])
+}
+
+// A DNS request too old is evicted, a recent one of the same DNS node is kept.
+func TestWorkloadProfile_EvictionRemovesOldDNSRequests(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ ? replica.redis.local     7.2[t1-t100]
+	//	      ├─ A                      7.2[t1-t1]       evicted
+	//	      └─ AAAA                   7.2[t100-t100]
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(100), "replica.redis.local", 28, wpEntrypoint, wpRedis))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	dns := redis.DNSNames["replica.redis.local"]
+	require.NotNil(t, dns)
+	assert.Equal(t, []uint16{28}, wpRequestTypes(dns), "the A request is too old")
+}
+
 // Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
 func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 	// For each activity (see wpActivities), with a threshold of 50s at t101:
@@ -1636,9 +1703,9 @@ func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
 	//	   ├─ & AF_INET                     7.2 7.4      → 7.4
 	//	   │  ├─ > 0.0.0.0:6379             7.2[t1-t1]           evicted
 	//	   │  └─ < 10.0.1.8:6379            7.4[t100-t100]
-	//	   ├─ ? replica.redis.local         7.2[t1-t1] 7.4[t100-t100]   → 7.4
-	//	   │  ├─ A                          no seen of its own, stays with the DNS node
-	//	   │  └─ AAAA                       no seen of its own, stays with the DNS node
+	//	   ├─ ? replica.redis.local         7.2 7.4      → 7.4
+	//	   │  ├─ A                          7.2[t1-t1]           evicted
+	//	   │  └─ AAAA                       7.4[t100-t100]
 	//	   ├─ / data                        7.2 7.4      → 7.4
 	//	   │  └─ / redis                    7.2 7.4      → 7.4
 	//	   │     ├─ / dump.rdb              7.2[t1-t1]           evicted
@@ -1659,8 +1726,8 @@ func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
 	require.Len(t, redis.Sockets, 1)
-	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.Sockets[0].NodeBase), "the socket only has a child of %s left", wpTag2)
-	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.DNSNames["replica.redis.local"].NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, wpSocketSeen(redis.Sockets[0])), "the socket only has a child of %s left", wpTag2)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, wpDNSSeen(redis.DNSNames["replica.redis.local"])))
 	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data/redis").NodeBase))
 	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data").NodeBase))
 	requireWPInvariants(t, tree)
@@ -2134,4 +2201,282 @@ func TestWorkloadProfile_RemovedUnattributedActivityIsOrphaned(t *testing.T) {
 		assert.Nil(t, tree.UnattributedActivity)
 		assert.True(t, ua.SeenIsEmpty())
 	})
+}
+
+// --- Example: redis 7.2 then redis 7.4 ---
+
+// The example replays the life of the image redis in two versions, each one running in its own container, tN being
+// N seconds after wpT0:
+//
+//   - redis 7.2, from t0 to t4: docker-entrypoint.sh starts and mounts /data (t0). redis-server binds 0.0.0.0:6379 and
+//     uses CAP_NET_BIND_SERVICE (t1), reads /data/redis/dump.rdb and resolves replica.redis.local, type A (t2), reads
+//     /data/redis/appendonly.aof, resolves replica.redis.local, type AAAA, and connects to 10.0.1.8:6379 (t3), then
+//     resolves backup.redis.local, type A, connects to 10.0.2.4:6379 (in progress) and uses CAP_NET_ADMIN (t4).
+//     redis-sentinel writes /var/log/sentinel.log (t4).
+//   - redis 7.4, from t5 to t6: docker-entrypoint.sh mounts /data (t5) and only redis-sentinel runs: it binds
+//     0.0.0.0:26379 and uses CAP_NET_BIND_SERVICE (t5), writes /var/log/sentinel.log, resolves sentinel.redis.local,
+//     type A, and connects to 10.0.1.8:6379 (t6).
+//
+// The syscall monitor reports the syscalls behind these events: bind, openat, fstat, connect and write.
+//
+// The expected trees are drawn one node per line, below its parent, each node with the seen entry of each image tag it
+// holds, as tag[first seen-last seen]:
+//
+//	* process          / file or directory   ? DNS name, with its request types below
+//	& socket family    > bind                < connect
+//	# syscall          ^ capability          ~ mount (a mount is not below a process)
+
+// wpExampleEvent is one event of the example, with the image tag of its workload.
+type wpExampleEvent struct {
+	tag   string
+	event *model.Event
+}
+
+// wpExampleEvents returns the events of the example: redis 7.2 runs from t0 to t4, redis 7.4 from t5 to t6.
+func wpExampleEvents() []wpExampleEvent {
+	model.SECLConstants() // the names of the address families of the socket nodes
+	server := []model.Process{wpEntrypoint, wpRedis}
+	sentinel := []model.Process{wpEntrypoint, wpSentinel}
+	return []wpExampleEvent{
+		// redis 7.2
+		{wpTag1, wpEvent(model.ExecEventType, wpAt(0), wpEntrypoint)},
+		{wpTag1, wpMount(wpAt(0), "/data", "/", "ext4", 0, wpEntrypoint)},
+		{wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, server...)},
+		{wpTag1, wpCapability(wpAt(1), unix.CAP_NET_BIND_SERVICE, true, server...)},
+		{wpTag1, wpSyscalls(wpAt(1), []model.Syscall{model.SysBind}, server...)},
+		{wpTag1, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, server...)},
+		{wpTag1, wpDNS(wpAt(2), "replica.redis.local", 1, server...)},
+		{wpTag1, wpSyscalls(wpAt(2), []model.Syscall{model.SysOpenat, model.SysFstat}, server...)},
+		{wpTag1, wpOpen(wpAt(3), "/data/redis/appendonly.aof", unix.O_RDONLY, server...)},
+		{wpTag1, wpDNS(wpAt(3), "replica.redis.local", 28, server...)},
+		{wpTag1, wpConnect(wpAt(3), "10.0.1.8", 6379, 0, server...)},
+		{wpTag1, wpSyscalls(wpAt(3), []model.Syscall{model.SysOpenat, model.SysConnect}, server...)},
+		{wpTag1, wpDNS(wpAt(4), "backup.redis.local", 1, server...)},
+		{wpTag1, wpConnect(wpAt(4), "10.0.2.4", 6379, -int64(syscall.EINPROGRESS), server...)},
+		{wpTag1, wpSyscalls(wpAt(4), []model.Syscall{model.SysWrite, model.SysConnect}, server...)},
+		{wpTag1, wpCapability(wpAt(4), unix.CAP_NET_ADMIN, true, server...)},
+		{wpTag1, wpOpen(wpAt(4), "/var/log/sentinel.log", unix.O_WRONLY, sentinel...)},
+		{wpTag1, wpSyscalls(wpAt(4), []model.Syscall{model.SysOpenat}, sentinel...)},
+		// redis 7.4
+		{wpTag2, wpMount(wpAt(5), "/data", "/", "ext4", 0, wpEntrypoint)},
+		{wpTag2, wpBind(wpAt(5), "0.0.0.0", 26379, 0, sentinel...)},
+		{wpTag2, wpCapability(wpAt(5), unix.CAP_NET_BIND_SERVICE, true, sentinel...)},
+		{wpTag2, wpSyscalls(wpAt(5), []model.Syscall{model.SysBind}, sentinel...)},
+		{wpTag2, wpOpen(wpAt(6), "/var/log/sentinel.log", unix.O_WRONLY, sentinel...)},
+		{wpTag2, wpDNS(wpAt(6), "sentinel.redis.local", 1, sentinel...)},
+		{wpTag2, wpConnect(wpAt(6), "10.0.1.8", 6379, 0, sentinel...)},
+		{wpTag2, wpSyscalls(wpAt(6), []model.Syscall{model.SysOpenat, model.SysWrite, model.SysConnect}, sentinel...)},
+	}
+}
+
+var wpCapabilityNames = map[uint64]string{
+	unix.CAP_NET_BIND_SERVICE: "CAP_NET_BIND_SERVICE",
+	unix.CAP_NET_ADMIN:        "CAP_NET_ADMIN",
+}
+
+var wpDNSTypeNames = map[uint16]string{1: "A", 28: "AAAA"}
+
+// wpSeenLabel renders the seen entries of a node: tag[first seen-last seen].
+func wpSeenLabel(tree *ActivityTree, node *NodeBase) string {
+	var entries []string
+	node.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
+		entries = append(entries, fmt.Sprintf("%s[t%d-t%d]", tree.GetTagFromID(id), (firstSeen-wpT0.UnixNano())/int64(time.Second), (lastSeen-wpT0.UnixNano())/int64(time.Second)))
+	})
+	sort.Strings(entries)
+	return strings.Join(entries, " ")
+}
+
+// wpRenderBlock is a node of the rendering, with the lines of its subtree.
+type wpRenderBlock struct {
+	line     string
+	children []wpRenderBlock
+}
+
+func (b wpRenderBlock) write(sb *strings.Builder, depth int) {
+	sb.WriteString(strings.Repeat("  ", depth) + b.line + "\n")
+	for _, child := range b.children {
+		child.write(sb, depth+1)
+	}
+}
+
+func sortedWPBlocks(blocks []wpRenderBlock) []wpRenderBlock {
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i].line < blocks[j].line })
+	return blocks
+}
+
+func wpRenderFile(tree *ActivityTree, fn *FileNode) wpRenderBlock {
+	block := wpRenderBlock{line: "/ " + fn.Name + " " + wpSeenLabel(tree, &fn.NodeBase)}
+	for _, child := range fn.Children {
+		block.children = append(block.children, wpRenderFile(tree, child))
+	}
+	block.children = sortedWPBlocks(block.children)
+	return block
+}
+
+func wpRenderProcess(tree *ActivityTree, pn *ProcessNode) wpRenderBlock {
+	block := wpRenderBlock{line: "* " + pn.Process.FileEvent.BasenameStr + " " + wpSeenLabel(tree, &pn.NodeBase)}
+	var processes, files, dns, sockets, syscalls, capabilities []wpRenderBlock
+	for _, child := range pn.Children {
+		processes = append(processes, wpRenderProcess(tree, child))
+	}
+	for _, fn := range pn.Files {
+		files = append(files, wpRenderFile(tree, fn))
+	}
+	for name, dnsNode := range pn.DNSNames {
+		dnsBlock := wpRenderBlock{line: "? " + name + " " + wpSeenLabel(tree, wpDNSSeen(dnsNode))}
+		for i := range dnsNode.Requests {
+			dnsBlock.children = append(dnsBlock.children, wpRenderBlock{line: wpDNSRequestLine(tree, dnsNode, i)})
+		}
+		dnsBlock.children = sortedWPBlocks(dnsBlock.children)
+		dns = append(dns, dnsBlock)
+	}
+	for _, sock := range pn.Sockets {
+		sockBlock := wpRenderBlock{line: "& " + sock.Family + " " + wpSeenLabel(tree, wpSocketSeen(sock))}
+		var binds, connects []wpRenderBlock
+		for _, bind := range sock.Bind {
+			binds = append(binds, wpRenderBlock{line: fmt.Sprintf("> %s:%d %s", bind.IP, bind.Port, wpSeenLabel(tree, &bind.NodeBase))})
+		}
+		for _, connect := range sock.Connect {
+			connects = append(connects, wpRenderBlock{line: fmt.Sprintf("< %s:%d %s", connect.IP, connect.Port, wpSeenLabel(tree, &connect.NodeBase))})
+		}
+		sockBlock.children = append(sortedWPBlocks(binds), sortedWPBlocks(connects)...)
+		sockets = append(sockets, sockBlock)
+	}
+	for _, sc := range pn.Syscalls {
+		name := strings.ToLower(strings.TrimPrefix(model.Syscall(sc.Syscall).String(), "Sys"))
+		syscalls = append(syscalls, wpRenderBlock{line: "# " + name + " " + wpSeenLabel(tree, &sc.NodeBase)})
+	}
+	for _, capability := range pn.Capabilities {
+		name, ok := wpCapabilityNames[capability.Capability]
+		if !ok {
+			name = fmt.Sprintf("cap %d", capability.Capability)
+		}
+		capabilities = append(capabilities, wpRenderBlock{line: "^ " + name + " " + wpSeenLabel(tree, &capability.NodeBase)})
+	}
+	for _, group := range [][]wpRenderBlock{processes, files, dns, sockets, syscalls, capabilities} {
+		block.children = append(block.children, sortedWPBlocks(group)...)
+	}
+	return block
+}
+
+// wpRender draws the tree: one line per node, below its parent, with the seen entries of each image tag.
+func wpRender(tree *ActivityTree) string {
+	var sb strings.Builder
+	var roots []wpRenderBlock
+	for _, root := range tree.ProcessNodes {
+		roots = append(roots, wpRenderProcess(tree, root))
+	}
+	for _, block := range sortedWPBlocks(roots) {
+		block.write(&sb, 0)
+	}
+	var mounts []wpRenderBlock
+	for _, mount := range tree.Mounts {
+		mounts = append(mounts, wpRenderBlock{line: "~ " + mount.MountPoint + " " + wpSeenLabel(tree, &mount.NodeBase)})
+	}
+	for _, block := range sortedWPBlocks(mounts) {
+		block.write(&sb, 0)
+	}
+	return sb.String()
+}
+
+// The events of redis 7.2 then redis 7.4 build one security profile for the image redis, shared by both image tags:
+// every node holds one seen entry per image tag it was seen with, and the invariants hold. redis-server only ran in
+// 7.2, and the nodes below redis-sentinel hold 7.2, 7.4 or both.
+func TestWorkloadProfile_ExampleSecurityProfile(t *testing.T) {
+	tree := newWPTree()
+	for _, e := range wpExampleEvents() {
+		wpInsert(t, tree, e.tag, e.event)
+	}
+	tree.SyncLastSeen() // the tree as the eviction tick and the dumps see it
+
+	expected := `* docker-entrypoint.sh 7.2[t0-t4] 7.4[t5-t6]
+  * redis-sentinel 7.2[t4-t4] 7.4[t5-t6]
+    / var 7.2[t4-t4] 7.4[t6-t6]
+      / log 7.2[t4-t4] 7.4[t6-t6]
+        / sentinel.log 7.2[t4-t4] 7.4[t6-t6]
+    ? sentinel.redis.local 7.4[t6-t6]
+      A 7.4[t6-t6]
+    & AF_INET 7.4[t5-t6]
+      > 0.0.0.0:26379 7.4[t5-t5]
+      < 10.0.1.8:6379 7.4[t6-t6]
+    # bind 7.4[t5-t5]
+    # connect 7.4[t6-t6]
+    # openat 7.2[t4-t4] 7.4[t6-t6]
+    # write 7.4[t6-t6]
+    ^ CAP_NET_BIND_SERVICE 7.4[t5-t5]
+  * redis-server 7.2[t1-t4]
+    / data 7.2[t2-t3]
+      / redis 7.2[t2-t3]
+        / appendonly.aof 7.2[t3-t3]
+        / dump.rdb 7.2[t2-t2]
+    ? backup.redis.local 7.2[t4-t4]
+      A 7.2[t4-t4]
+    ? replica.redis.local 7.2[t2-t3]
+      A 7.2[t2-t2]
+      AAAA 7.2[t3-t3]
+    & AF_INET 7.2[t1-t4]
+      > 0.0.0.0:6379 7.2[t1-t1]
+      < 10.0.1.8:6379 7.2[t3-t3]
+      < 10.0.2.4:6379 7.2[t4-t4]
+    # bind 7.2[t1-t1]
+    # connect 7.2[t3-t4]
+    # fstat 7.2[t2-t2]
+    # openat 7.2[t2-t3]
+    # write 7.2[t4-t4]
+    ^ CAP_NET_ADMIN 7.2[t4-t4]
+    ^ CAP_NET_BIND_SERVICE 7.2[t1-t1]
+~ /data 7.2[t0-t0] 7.4[t5-t5]
+`
+	assert.Equal(t, expected, wpRender(tree))
+	requireWPInvariants(t, tree)
+}
+
+// Evicting the image tag 7.4 from the security profile of the example leaves the profile redis x 7.2: the nodes only
+// 7.4 saw are removed (sentinel.redis.local, the bind on 26379, the connect of redis-sentinel...), and the others
+// keep their 7.2 seen entry only.
+func TestWorkloadProfile_ExampleProfile(t *testing.T) {
+	tree := newWPTree()
+	for _, e := range wpExampleEvents() {
+		wpInsert(t, tree, e.tag, e.event)
+	}
+	tree.SyncLastSeen()
+	tree.EvictImageTag(wpTag2)
+
+	expected := `* docker-entrypoint.sh 7.2[t0-t4]
+  * redis-sentinel 7.2[t4-t4]
+    / var 7.2[t4-t4]
+      / log 7.2[t4-t4]
+        / sentinel.log 7.2[t4-t4]
+    # openat 7.2[t4-t4]
+  * redis-server 7.2[t1-t4]
+    / data 7.2[t2-t3]
+      / redis 7.2[t2-t3]
+        / appendonly.aof 7.2[t3-t3]
+        / dump.rdb 7.2[t2-t2]
+    ? backup.redis.local 7.2[t4-t4]
+      A 7.2[t4-t4]
+    ? replica.redis.local 7.2[t2-t3]
+      A 7.2[t2-t2]
+      AAAA 7.2[t3-t3]
+    & AF_INET 7.2[t1-t4]
+      > 0.0.0.0:6379 7.2[t1-t1]
+      < 10.0.1.8:6379 7.2[t3-t3]
+      < 10.0.2.4:6379 7.2[t4-t4]
+    # bind 7.2[t1-t1]
+    # connect 7.2[t3-t4]
+    # fstat 7.2[t2-t2]
+    # openat 7.2[t2-t3]
+    # write 7.2[t4-t4]
+    ^ CAP_NET_ADMIN 7.2[t4-t4]
+    ^ CAP_NET_BIND_SERVICE 7.2[t1-t1]
+~ /data 7.2[t0-t0]
+`
+	assert.Equal(t, expected, wpRender(tree))
+	requireWPInvariants(t, tree)
+}
+
+// wpDNSRequestLine renders the i-th request of a DNS node, keyed by its type, with its seen entries.
+func wpDNSRequestLine(tree *ActivityTree, dns *DNSNode, i int) string {
+	request := dns.Requests[i]
+	return wpDNSTypeNames[request.Question.Type] + " " + wpSeenLabel(tree, &request.NodeBase)
 }

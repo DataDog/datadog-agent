@@ -504,28 +504,30 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	DNSNames.Insert(evt.DNS.Question.Name)
 	dnsNode, ok := pn.DNSNames[evt.DNS.Question.Name]
 	if ok {
-		// update matched rules
 		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
-		stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 
 		// look for the DNS request type
-		for i := range dnsNode.Requests {
-			if dnsNode.Requests[i].Question.Type == evt.DNS.Question.Type {
-				// enrich the known question with the answers of this response, if any. This
-				// deliberately still reports "nothing new": see DNSNode.mergeDNSResponse.
-				if evt.DNS.Response != nil {
-					sizeBefore := dnsNode.size()
-					dnsNode.mergeDNSResponse(i, evt.DNS.Response)
-					stats.SizeBytes += dnsNode.size() - sizeBefore
+		for i, req := range dnsNode.Requests {
+			if req.Question.Type == evt.DNS.Question.Type {
+				if evt.DNS.Response == nil {
+					req.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+					return false, &req.NodeBase
 				}
-				return false, &dnsNode.NodeBase
+				// enrich the known question with the answers of this response. This deliberately still reports
+				// "nothing new": see DNSNode.mergeDNSResponse.
+				sizeBefore := dnsNode.size()
+				req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
+				stats.SizeBytes += dnsNode.size() - sizeBefore
+				return false, &req.NodeBase
 			}
 		}
 
+		req := newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime())
 		sizeBefore := dnsNode.size()
-		dnsNode.Requests = append(dnsNode.Requests, newDNSRequestEntry(&evt.DNS))
+		dnsNode.Requests = append(dnsNode.Requests, req)
 		stats.SizeBytes += dnsNode.size() - sizeBefore
-		return true, &dnsNode.NodeBase
+		return true, &req.NodeBase
 	}
 
 	dnsNode = NewDNSNode(&evt.DNS, evt, evt.Rules, generationType, imageTagID)
@@ -535,7 +537,7 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	pn.DNSNames[evt.DNS.Question.Name] = dnsNode
 	stats.DNSNodes++
 	stats.SizeBytes += dnsNode.size()
-	return true, &dnsNode.NodeBase
+	return true, &dnsNode.Requests[0].NodeBase
 }
 
 // InsertIMDSEvent inserts an IMDS event in a process node
@@ -592,9 +594,6 @@ func (pn *ProcessNode) InsertBindEvent(evt *model.Event, imageTagID uint64, gene
 	}
 	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Bind.AddrFamily).String(), generationType, stats, dryRun)
 	newBind, bindNodeBase := sock.InsertBindEvent(&evt.Bind, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
-	if !dryRun {
-		sock.ensureImageTag(imageTagID, evt.ResolveEventTime(), stats)
-	}
 	return newSocket || newBind, bindNodeBase
 }
 
@@ -608,9 +607,6 @@ func (pn *ProcessNode) InsertConnectEvent(evt *model.Event, imageTagID uint64, g
 	}
 	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Connect.AddrFamily).String(), generationType, stats, dryRun)
 	newConnect, connectNodeBase := sock.InsertConnectEvent(&evt.Connect, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
-	if !dryRun {
-		sock.ensureImageTag(imageTagID, evt.ResolveEventTime(), stats)
-	}
 	return newSocket || newConnect, connectNodeBase
 }
 
@@ -702,20 +698,22 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 		delta += file.syncLastSeen()
 		delta += pn.syncSeenFrom(&file.NodeBase)
 	}
+	// the DNS and socket nodes only group their requests, bind and connect nodes: the process gets their seen directly
 	for _, dns := range pn.DNSNames {
-		delta += pn.syncSeenFrom(&dns.NodeBase)
+		for _, req := range dns.Requests {
+			delta += pn.syncSeenFrom(&req.NodeBase)
+		}
 	}
 	for _, imds := range pn.IMDSEvents {
 		delta += pn.syncSeenFrom(&imds.NodeBase)
 	}
 	for _, sock := range pn.Sockets {
 		for _, bind := range sock.Bind {
-			delta += sock.syncSeenFrom(&bind.NodeBase)
+			delta += pn.syncSeenFrom(&bind.NodeBase)
 		}
 		for _, connect := range sock.Connect {
-			delta += sock.syncSeenFrom(&connect.NodeBase)
+			delta += pn.syncSeenFrom(&connect.NodeBase)
 		}
-		delta += pn.syncSeenFrom(&sock.NodeBase)
 	}
 	for _, scall := range pn.Syscalls {
 		delta += pn.syncSeenFrom(&scall.NodeBase)
@@ -757,10 +755,11 @@ func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
 		file.tagAllNodes(imageTagID, timestamp)
 	}
 	for _, dns := range pn.DNSNames {
-		dns.AppendImageTagID(imageTagID, timestamp)
+		for _, req := range dns.Requests {
+			req.AppendImageTagID(imageTagID, timestamp)
+		}
 	}
 	for _, sock := range pn.Sockets {
-		sock.AppendImageTagID(imageTagID, timestamp)
 		for _, bind := range sock.Bind {
 			bind.AppendImageTagID(imageTagID, timestamp)
 		}
@@ -812,7 +811,9 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 
 	// Evict image tag from dns nodes
 	for question, dns := range pn.DNSNames {
-		if shouldRemoveNode := dns.EvictImageTag(imageTagID); shouldRemoveNode {
+		shouldRemoveNode, dnsRemoved := dns.evictImageTag(imageTagID)
+		removed += dnsRemoved
+		if shouldRemoveNode {
 			removed += dns.size()
 			delete(pn.DNSNames, question)
 		}
@@ -895,13 +896,14 @@ func (pn *ProcessNode) clearSubtreeSeen() {
 		file.clearSubtreeSeen()
 	}
 	for _, dns := range pn.DNSNames {
-		dns.clearSeen()
+		for _, req := range dns.Requests {
+			req.clearSeen()
+		}
 	}
 	for _, imds := range pn.IMDSEvents {
 		imds.clearSeen()
 	}
 	for _, sock := range pn.Sockets {
-		sock.clearSeen()
 		for _, bind := range sock.Bind {
 			bind.clearSeen()
 		}
@@ -994,7 +996,9 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		}
 	}
 	for name, dnsNode := range pn.DNSNames {
-		if dnsNode.evictBefore(before) {
+		remove, bytes := dnsNode.evictBefore(before)
+		removed += bytes
+		if remove {
 			removed += dnsNode.size()
 			delete(pn.DNSNames, name)
 		}

@@ -364,15 +364,13 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 	}
 
 	for _, req := range dn.Requests {
-		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(&req))
+		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, tagIDToImageTag))
 	}
-
-	pdn.NodeBase = nodeBaseToProto(&dn.NodeBase, tagIDToImageTag)
 
 	return pdn
 }
 
-func dnsRequestNodeToProto(req *DNSRequestNode) *adproto.DNSInfo {
+func dnsRequestNodeToProto(req *DNSRequestNode, tagIDToImageTag func(id uint64) string) *adproto.DNSInfo {
 	if req == nil {
 		return nil
 	}
@@ -384,6 +382,7 @@ func dnsRequestNodeToProto(req *DNSRequestNode) *adproto.DNSInfo {
 		Size:     uint32(req.Question.Size),
 		Count:    uint32(req.Question.Count),
 		Response: dnsResponseToProto(req.Response),
+		NodeBase: nodeBaseToProto(&req.NodeBase, tagIDToImageTag),
 	}
 }
 
