@@ -276,6 +276,9 @@ func TestConfigMapProcessor_Process(t *testing.T) {
 	assert.Equal(t, int32(orchestrator.K8sConfigMap), manifest1.Type)
 	assert.Equal(t, "v1", manifest1.Version)
 	assert.Equal(t, "json", manifest1.ContentType)
+	for _, m := range collectorMsg.Manifests {
+		assert.True(t, m.IsMetadata, "metadata-only manifests must set IsMetadata")
+	}
 
 	// The manifest is emitted as a ConfigMap, not as PartialObjectMetadata.
 	var parsed map[string]interface{}

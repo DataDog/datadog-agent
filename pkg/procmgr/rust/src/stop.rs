@@ -4,7 +4,8 @@
 // Copyright 2026-present Datadog, Inc.
 
 //! Early stop state and deadline-bounded filesystem calls. The calls run on helper threads so the
-//! caller can observe the deadline and stop flag. Config-gate reads are not bounded here.
+//! caller can observe the deadline and stop flag. Config-gate reads and path conditions use them
+//! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
 
@@ -163,6 +164,13 @@ impl Drop for Release {
     }
 }
 
+/// Reads `path` as a string under [`bounded`]. It does no file-type check, so a FIFO or device
+/// blocks until the deadline or a stop. Callers that need a regular file must check it themselves.
+pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+    let owned = path.to_path_buf();
+    bounded(path, move || std::fs::read_to_string(owned))?
+}
+
 pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
     err.chain()
         .filter_map(|cause| cause.downcast_ref::<io::Error>())
@@ -184,6 +192,10 @@ pub(crate) fn bounded<T: Send + 'static>(
     path: &Path,
     op: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {
+    // Recorded before any check, so an attempt that a stop refuses still counts. A test can then
+    // see that code tried to read a gate, not only that a read completed.
+    #[cfg(test)]
+    testing::record_read(path);
     if forced_stop() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -545,6 +557,7 @@ pub(crate) mod testing {
 
     /// A stalled path and the gate its helper waits on. The gate opens when the [`Stall`] drops.
     static STALLED: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
 
     thread_local! {
@@ -605,23 +618,44 @@ pub(crate) mod testing {
 
     /// Stalls reads of `path` until the guard drops. The helper thread of each read that starts
     /// meanwhile waits on the gate, so it ends when the guard drops and frees its table entry.
+    /// The last guard for a path waits up to 10 s for readers of the path to leave the global
+    /// table and panics if any remain.
     #[must_use = "the stall ends when the guard drops"]
     pub(crate) struct Stall {
+        path: PathBuf,
         gate: Arc<Gate>,
     }
 
     impl Drop for Stall {
         fn drop(&mut self) {
-            STALLED
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+            let still_stalled = {
+                let mut stalled = STALLED.lock().unwrap_or_else(PoisonError::into_inner);
+                stalled.retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+                stalled.iter().any(|(p, _)| *p == self.path)
+            };
             *self
                 .gate
                 .open
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = true;
             self.gate.opened.notify_all();
+            if still_stalled {
+                return;
+            }
+            let leaked = CHANGED
+                .wait_timeout_while(lock_blocked(&BLOCKED), Duration::from_secs(10), |blocked| {
+                    blocked.reads.iter().any(|a| a.path == self.path)
+                })
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .reads
+                .iter()
+                .any(|a| a.path == self.path);
+            assert!(
+                !leaked || thread::panicking(),
+                "a stalled read of {} did not return within 10 s and is still blocked",
+                self.path.display()
+            );
         }
     }
 
@@ -634,9 +668,31 @@ pub(crate) mod testing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((path.to_path_buf(), Arc::clone(&gate)));
-        Stall { gate }
+        Stall {
+            path: path.to_path_buf(),
+            gate,
+        }
     }
 
+    /// Number of reads of `path` recorded by [`record_read`].
+    pub(crate) fn reads_of(path: &Path) -> usize {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|p| p.as_path() == path)
+            .count()
+    }
+
+    /// Records a read of `path`, on the caller's thread, before the read thread starts.
+    pub(super) fn record_read(path: &Path) {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path.to_path_buf());
+    }
+
+    /// Parks the calling thread while `path` is stalled.
     pub(super) fn park_if_stalled(path: &Path) {
         let gate = STALLED
             .lock()

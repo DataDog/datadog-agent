@@ -172,6 +172,16 @@ func TestSetConfigNetworkMonitoringKeepsSecurityProducts(t *testing.T) {
 	assert.Equal(t, config.BoolToPtr(true), s.Config.SystemProbeYAML.NetworkConfig.Enabled)
 }
 
+func TestSetConfigInstallerRegistries(t *testing.T) {
+	t.Setenv("DD_INSTALLER_REGISTRY_USERNAME", "user")
+	t.Setenv("DD_INSTALLER_REGISTRY_PASSWORD", "pass")
+
+	s := &common.Setup{}
+	setConfigInstallerRegistries(s)
+
+	assert.Equal(t, config.DatadogConfigInstallerRegistry{Username: "user", Password: "pass"}, s.Config.DatadogYAML.Installer.Registry)
+}
+
 func TestGetLibraryVersionIISRum(t *testing.T) {
 	e := &env.Env{ApmLibraries: map[env.ApmLibLanguage]env.ApmLibVersion{"iis-rum": ""}}
 	assert.Equal(t, "1", getLibraryVersion(e, common.DatadogAPMLibraryIISRumPackage))

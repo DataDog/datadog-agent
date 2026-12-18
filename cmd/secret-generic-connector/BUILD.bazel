@@ -92,6 +92,7 @@ check_for_symbols(
 dd_strip_symbols(
     name = "secret-generic-connector_stripped",
     src = ":secret-generic-connector_checked",
+    visibility = ["//Dockerfiles/secret-generic-connector:__pkg__"],
 )
 
 pkg_files(

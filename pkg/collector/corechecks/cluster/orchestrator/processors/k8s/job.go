@@ -12,7 +12,6 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 
 	batchv1 "k8s.io/api/batch/v1"
 )
@@ -26,7 +25,6 @@ func NewJobHandlers(tagger tagger.Component) *JobHandlers {
 		Extract: k8sTransformers.ExtractJob,
 		Tags:    func(m *model.Job) *[]string { return &m.Tags },
 		YAML:    func(m *model.Job) *[]byte { return &m.Yaml },
-		Scrub:   func(r *batchv1.Job, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.Job) model.MessageBody {
 			return &model.CollectorJob{
 				ClusterName:  h.ClusterName,

@@ -39,14 +39,18 @@ static __always_inline bool is_dns_port(__u16 port) {
 }
 
 // This function is meant to be used as a BPF_PROG_TYPE_SOCKET_FILTER.
-// When attached to a RAW_SOCKET, this code filters out everything but DNS traffic.
-// All structs referenced here are kernel independent as they simply map protocol headers (Ethernet, IP and UDP).
+// When attached to the DNS monitor's SOCK_DGRAM packet socket, this code filters out everything but DNS traffic.
+// On a SOCK_DGRAM socket the kernel removes the link-layer header, if the device has one, before running the
+// filter, so every packet starts at its network header: on Ethernet devices, and on raw-IP devices without a
+// link-layer header (ARPHRD_NONE, such as WireGuard or tun) alike. The network protocol therefore comes from
+// skb->protocol rather than from an Ethernet header.
+// All structs referenced here are kernel independent as they simply map protocol headers (IP, TCP and UDP).
 SEC("socket/dns_filter")
 int socket__dns_filter(struct __sk_buff* skb) {
     skb_info_t skb_info;
     conn_tuple_t tup;
     bpf_memset(&tup, 0, sizeof(conn_tuple_t));
-    if (!read_conn_tuple_skb(skb, &skb_info, &tup)) {
+    if (!read_conn_tuple_skb_l3(skb, &skb_info, &tup)) {
         return 0;
     }
 

@@ -315,6 +315,9 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	for t := range f.requeuedTransaction {
 		f.requeueTransaction(t)
 	}
+	for t := range f.highPrio {
+		f.requeueTransaction(t)
+	}
 	for t := range f.lowPrio {
 		f.requeueTransaction(t)
 	}
