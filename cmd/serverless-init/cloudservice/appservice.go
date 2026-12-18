@@ -17,6 +17,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	serverlessMetrics "github.com/DataDog/datadog-agent/pkg/serverless/metrics"
 	"github.com/DataDog/datadog-agent/pkg/trace/traceutil"
+	"github.com/DataDog/datadog-agent/pkg/util/azureserverless"
 )
 
 // AppService has helper functions for getting specific Azure Container App data
@@ -65,9 +66,16 @@ func (a *AppService) GetTags() map[string]string {
 func (a *AppService) CanCollectMetadata() bool { return true }
 
 // GetMetadata lowercases the ARM ID of a web app, in the payload only. A
-// function app keeps the ARM ID casing.
+// function app keeps the ARM ID casing. A slot other than the production slot
+// has the lowercase site ID as its parent.
 func (a *AppService) GetMetadata() serverlessdef.CloudServiceMetadata {
 	aasTags := traceutil.GetAppServicesTags()
+
+	parentResourceID := ""
+	if slot := aasTags[traceutil.AASSiteSlot]; slot != "" && slot != azureserverless.ProductionSlot {
+		siteID := azureserverless.ResourceID(aasTags[traceutil.AASSubscriptionID], aasTags[traceutil.AASResourceGroup], aasTags[traceutil.AASSiteName], "")
+		parentResourceID = strings.ToLower(siteID)
+	}
 
 	workloadType := workloadTypeAzureAppService
 	resourceID := aasTags[traceutil.AASResourceID]
@@ -80,6 +88,7 @@ func (a *AppService) GetMetadata() serverlessdef.CloudServiceMetadata {
 	return serverlessdef.CloudServiceMetadata{
 		WorkloadType:        workloadType,
 		ResourceID:          resourceID,
+		ParentResourceID:    parentResourceID,
 		ResourceName:        os.Getenv(WebsiteName),
 		Region:              os.Getenv(RegionName),
 		AzureSubscriptionID: aasTags[traceutil.AASSubscriptionID],
@@ -118,6 +127,7 @@ func (a *AppService) GetEnhancedMetricTags(tags map[string]string) EnhancedMetri
 		"region":          tagValueOrUnknown(tags["region"]),
 		"resource_group":  tagValueOrUnknown(tags["aas.resource.group"]),
 		"subscription_id": tagValueOrUnknown(tags["aas.subscription.id"]),
+		"aas.site.slot":   tagValueOrUnknown(tags["aas.site.slot"]),
 	}
 
 	usageTags := maps.Clone(baseTags)
