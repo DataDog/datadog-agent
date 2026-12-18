@@ -3,12 +3,6 @@
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   stage: deploy_packages
-  id_tokens:
-    # A job's own id_tokens replace the default ones: keep the CI identities token.
-    CI_IDENTITIES_GITLAB_ID_TOKEN:
-      aud: ci-identities
-    DDSIGN_ID_TOKEN:
-      aud: image-integrity
   rules:
     - !reference [.on_deploy]
     - !reference [.on_deploy_installer]
@@ -27,7 +21,7 @@
       PUSH_OUTPUT="$(datadog-package push "${OCI_REPO}:${VERSION}" "${OCI_TAR}")"
       printf '%s\n' "${PUSH_OUTPUT}"
       INDEX_DIGEST="$(printf '%s\n' "${PUSH_OUTPUT}" | sed -n 's/^image digest: //p' | tail -n 1)"
-      tools/ci/signing/sign_oci_package.sh "${OCI_REPO}" "${OCI_TAR}" "${INDEX_DIGEST}"
+      tools/ci/signing/extract_oci_package_refs.sh "${OCI_REPO}" "${OCI_TAR}" "${INDEX_DIGEST}" "signing/${CI_JOB_NAME}.ref"
       # This is used for E2E tests. Doesn't cost more than an additional tag to the registry.
       datadog-package push "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" "${OCI_TAR}"
       # Used for e2e tests
@@ -35,6 +29,31 @@
       datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${VERSION_NO_PIPELINE}"
       datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${CI_COMMIT_SHA}"
       datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "pipeline-${CI_PIPELINE_ID}"
+  artifacts:
+    paths:
+      - signing/
+    expire_in: 2 days
+
+# Sign pushed OCI package indexes and child manifests from docker_x64:
+# gitlab_agent_deploy runs Ubuntu 18.04 (glibc 2.27) and cannot run ddsign.
+.sign_packages_oci:
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
+  tags: ["arch:amd64", "specific:true"]
+  stage: deploy_packages
+  rules:
+    - !reference [.on_deploy]
+    - !reference [.on_installer_or_e2e_changes]
+    - !reference [.except_light_pipeline]
+    - when: on_success
+  id_tokens:
+    # A job's own id_tokens replace the default ones: keep the CI identities token.
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  script:
+    - tools/ci/signing/sign_oci_refs.sh signing
+  retry: 2
 
 deploy_agent_oci:
   extends: ".deploy_packages_oci"
@@ -43,12 +62,20 @@ deploy_agent_oci:
     OCI_PRODUCT: "datadog-agent"
     S3_PACKAGE: "agent-package"
 
+sign_agent_oci:
+  extends: ".sign_packages_oci"
+  needs: [ "deploy_agent_oci" ]
+
 deploy_installer_oci:
   extends: ".deploy_packages_oci"
   needs: [ "setup_agent_version", "installer_oci", "go_tools_deps" ]
   variables:
     OCI_PRODUCT: "datadog-installer"
     S3_PACKAGE: "installer-package"
+
+sign_installer_oci:
+  extends: ".sign_packages_oci"
+  needs: [ "deploy_installer_oci" ]
 
 deploy_ddot_oci:
   extends: ".deploy_packages_oci"
@@ -57,3 +84,6 @@ deploy_ddot_oci:
     OCI_PRODUCT: "datadog-agent-ddot"
     S3_PACKAGE: "ddot-package"
 
+sign_ddot_oci:
+  extends: ".sign_packages_oci"
+  needs: [ "deploy_ddot_oci" ]

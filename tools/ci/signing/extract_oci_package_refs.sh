@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Sign an OCI package index and every child manifest it references using the
-# immutable digests from the local OCI archive pushed by datadog-package.
+# Verify an OCI package archive's index digest against the digest pushed by
+# datadog-package and write immutable repo@sha256:... refs (index + every child
+# manifest) to an output file for the dedicated docker_x64 signing job.
 #
-# Usage: sign_oci_package.sh <repo> <oci-tar-path> <expected-index-digest>
+# Usage: extract_oci_package_refs.sh <repo> <oci-tar-path> <expected-index-digest> <output-file>
 set -euo pipefail
 
-if [[ $# -ne 3 ]]; then
-  echo "Usage: $0 <repo> <oci-tar-path> <expected-index-digest>" >&2
+if [[ $# -ne 4 ]]; then
+  echo "Usage: $0 <repo> <oci-tar-path> <expected-index-digest> <output-file>" >&2
   exit 2
 fi
 
 repo="$1"
 oci_tar="$2"
 expected_index_digest="$3"
+output_file="$4"
 
 if [[ -z "$repo" || "$repo" == *@* ]]; then
   echo "ERROR: repo must be a repository path without a digest: '$repo'" >&2
@@ -29,11 +31,12 @@ if [[ ! "$expected_index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-digests="$(
-  python3 - "$oci_tar" "$expected_index_digest" << 'PY'
+mkdir -p "$(dirname "$output_file")"
+
+python3 - "$repo" "$oci_tar" "$expected_index_digest" "$output_file" << 'PY'
 import hashlib, json, os, re, sys, tarfile
 
-oci_tar, expected_digest = sys.argv[1], sys.argv[2]
+repo, oci_tar, expected_digest, output_file = sys.argv[1:5]
 digest_re = re.compile(r"^sha256:[0-9a-f]{64}$")
 index_media_types = {
     "application/vnd.oci.image.index.v1+json",
@@ -55,8 +58,8 @@ manifests = doc.get("manifests")
 if not isinstance(manifests, list) or not manifests:
     sys.exit(f"ERROR: index.json in {oci_tar} has no child manifests")
 
-seen = set()
-children = []
+seen = {actual_digest}
+refs = [f"{repo}@{actual_digest}"]
 for entry in manifests:
     if not isinstance(entry, dict):
         sys.exit(f"ERROR: invalid manifest entry in {oci_tar}: {entry!r}")
@@ -68,15 +71,9 @@ for entry in manifests:
         sys.exit(f"ERROR: invalid child manifest digest in {oci_tar}: {d!r}")
     if d not in seen:
         seen.add(d)
-        children.append(d)
+        refs.append(f"{repo}@{d}")
 
-print(actual_digest)
-for d in children:
-    print(d)
+with open(output_file, "w", encoding="utf-8") as f:
+    for ref in refs:
+        f.write(ref + "\n")
 PY
-)"
-
-while IFS= read -r digest; do
-  [[ -n "$digest" ]] || continue
-  ddsign sign "${repo}@${digest}"
-done <<< "$digests"
