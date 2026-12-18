@@ -25,6 +25,7 @@ import (
 type DockerFakeintakeSuite struct {
 	e2e.BaseSuite[environments.DockerHost]
 	transport transport
+	adp       bool
 }
 
 // SetupSuite is called once before all tests in the suite.
@@ -35,12 +36,17 @@ func (s *DockerFakeintakeSuite) SetupSuite() {
 
 	// Pre-pull Docker image once for all tests to avoid network timeout issues during test execution
 	s.Env().RemoteHost.MustExecute("docker pull ghcr.io/datadog/apps-tracegen:" + apps.Version)
+
+	if s.adp {
+		assertADPOwnsTraceReceiver(s.T(), s.Env().RemoteHost, s.Env().Agent.ContainerName)
+		assertADPNativeTraceIntake(s.T(), s.Env().RemoteHost, s.Env().Agent.ContainerName)
+	}
 }
 
-func dockerSuiteOpts(tr transport, opts ...awsdocker.ProvisionerOption) []e2e.SuiteOption {
+func dockerSuiteOpts(tr transport, adp bool, opts ...awsdocker.ProvisionerOption) []e2e.SuiteOption {
 	options := []e2e.SuiteOption{
 		e2e.WithProvisioner(awsdocker.Provisioner(opts...)),
-		e2e.WithStackName(fmt.Sprintf("apm-docker-suite-%s", tr)),
+		e2e.WithStackName(fmt.Sprintf("apm-docker-suite-%s%s", tr, adpSuffix(adp))),
 	}
 	return options
 }
@@ -61,30 +67,38 @@ var dockerUDSAgentOptions = []func(*dockeragentparams.Params) error{
 		pulumi.String("unix:///var/run/datadog/dsd.socket")),
 }
 
-func dockerAgentOptions(tr transport) []func(*dockeragentparams.Params) error {
-	switch tr {
-	case uds:
-		return dockerUDSAgentOptions
-	case tcp:
-		return nil
+func dockerAgentOptions(tr transport, adp bool) []func(*dockeragentparams.Params) error {
+	var opts []func(*dockeragentparams.Params) error
+	if tr == uds {
+		opts = append(opts, dockerUDSAgentOptions...)
 	}
-	return nil
+	if adp {
+		opts = append(opts, adpDockerAgentOptions...)
+	}
+	return opts
 }
 
 // TestDockerFakeintakeSuiteUDS runs basic Trace Agent tests over the UDS transport
 func TestDockerFakeintakeSuiteUDS(t *testing.T) {
-	options := dockerSuiteOpts(uds, awsdocker.WithRunOptions(
-		scendocker.WithAgentOptions(dockerAgentOptions(uds)...),
-	))
-	e2e.Run(t, &DockerFakeintakeSuite{transport: uds}, options...)
+	runDockerSuite(t, uds, false)
 }
 
 // TestDockerFakeintakeSuiteTCP runs basic Trace Agent tests over the TCP transport
 func TestDockerFakeintakeSuiteTCP(t *testing.T) {
-	options := dockerSuiteOpts(tcp, awsdocker.WithRunOptions(
-		scendocker.WithAgentOptions(dockerAgentOptions(tcp)...),
+	runDockerSuite(t, tcp, false)
+}
+
+// TestDockerFakeintakeSuiteTCPADP runs the same tests over TCP with ADP's native trace intake in front of the
+// trace-agent
+func TestDockerFakeintakeSuiteTCPADP(t *testing.T) {
+	runDockerSuite(t, tcp, true)
+}
+
+func runDockerSuite(t *testing.T, tr transport, adp bool) {
+	options := dockerSuiteOpts(tr, adp, awsdocker.WithRunOptions(
+		scendocker.WithAgentOptions(dockerAgentOptions(tr, adp)...),
 	))
-	e2e.Run(t, &DockerFakeintakeSuite{transport: tcp}, options...)
+	e2e.Run(t, &DockerFakeintakeSuite{transport: tr, adp: adp}, options...)
 }
 
 func (s *DockerFakeintakeSuite) TestTraceAgentMetrics() {
@@ -206,7 +220,7 @@ func (s *DockerFakeintakeSuite) TestTPS() {
 	agentTPS := 2.
 
 	s.UpdateEnv(awsdocker.Provisioner(awsdocker.WithRunOptions(
-		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport),
+		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport, s.adp),
 			dockeragentparams.WithAgentServiceEnvVariable(
 				"DD_APM_TARGET_TPS",
 				pulumi.Float64(agentTPS)),
@@ -232,7 +246,7 @@ func (s *DockerFakeintakeSuite) TestTPS() {
 
 func (s *DockerFakeintakeSuite) TestProbabilitySampler() {
 	s.UpdateEnv(awsdocker.Provisioner(awsdocker.WithRunOptions(
-		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport),
+		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport, s.adp),
 			dockeragentparams.WithAgentServiceEnvVariable(
 				"DD_APM_PROBABILISTIC_SAMPLER_ENABLED",
 				pulumi.Bool(true)),
@@ -282,7 +296,7 @@ func (s *DockerFakeintakeSuite) TestAPMModeDefault() {
 
 func (s *DockerFakeintakeSuite) TestAPMModeEdge() {
 	s.UpdateEnv(awsdocker.Provisioner(awsdocker.WithRunOptions(
-		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport),
+		scendocker.WithAgentOptions(append(dockerAgentOptions(s.transport, s.adp),
 			dockeragentparams.WithAgentServiceEnvVariable(
 				"DD_APM_MODE",
 				pulumi.String("edge")),

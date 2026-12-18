@@ -37,6 +37,31 @@ new-e2e-apm:
   parallel:
     matrix:
       - EXTRA_PARAMS: --run TestDockerFakeintakeSuiteUDS
-      - EXTRA_PARAMS: --run TestDockerFakeintakeSuiteTCP
+      - EXTRA_PARAMS: --run "TestDockerFakeintakeSuiteTCP$"
       - EXTRA_PARAMS: --run TestVMFakeintakeSuiteUDS
-      - EXTRA_PARAMS: --run TestVMFakeintakeSuiteTCP
+      - EXTRA_PARAMS: --run "TestVMFakeintakeSuiteTCP$"
+
+# Exploratory variant of new-e2e-apm that runs the APM suites over TCP with the Agent Data Plane (ADP) in front of the
+# trace-agent and its native trace intake on (see test/new-e2e/tests/apm/adp.go). Manual-only and allowed to fail:
+# it surfaces differences between ADP's native trace handling and the trace-agent, it does not gate anything.
+new-e2e-apm-adp:
+  extends: .new_e2e_template
+  rules:
+    - !reference [.manual]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    # Upstream jobs are gated by their own rules and may not exist in every pipeline. This job is manual-only
+    # (always created), so they are optional to keep the config valid: check they are green before starting it.
+    - job: qa_agent_linux
+      optional: true
+    - job: agent_deb-x64-a7
+      optional: true
+  variables:
+    TARGETS: ./tests/apm
+    TEAM: apm-agent
+  parallel:
+    matrix:
+      - EXTRA_PARAMS: --run TestDockerFakeintakeSuiteTCPADP
+      - EXTRA_PARAMS: --run TestVMFakeintakeSuiteTCPADP
+  allow_failure: true
+  retry: !reference [.retry_only_infra_failure, retry]
