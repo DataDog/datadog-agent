@@ -437,6 +437,7 @@
 /examples/ # do not notify anyone
 
 /Dockerfiles/                            @DataDog/agent-build
+/Dockerfiles/agent/entrypoint.d/_default                                   @DataDog/agent-runtimes @DataDog/agent-build
 /Dockerfiles/agent/entrypoint.d/privateactionrunner                         @DataDog/action-platform
 /Dockerfiles/agent/entrypoint.d/procmgr-all-in-one                         @DataDog/agent-runtimes @DataDog/agent-build
 /Dockerfiles/agent/par-probe.sh                                            @DataDog/action-platform

@@ -317,6 +317,9 @@
   "new-e2e-base": [
     "TestAgentBaselineSuite"
   ],
+  "new-e2e-containers-docker": [
+    "TestDockerSuite"
+  ],
   "new-e2e-containers-ecs": [
     "TestECSSuite"
   ],
@@ -332,9 +335,6 @@
   "new-e2e-containers: [--run \"TestK8S(CEL|Legacy)FilteringSuite\"]": [
     "TestK8SCELFilteringSuite",
     "TestK8SLegacyFilteringSuite"
-  ],
-  "new-e2e-containers: [--run TestDockerSuite]": [
-    "TestDockerSuite"
   ],
   "new-e2e-containers: [--run TestKindSuite -c ddinfra:kubernetesVersion=1.19]": [
     "TestKindSuite"

@@ -1,0 +1,43 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    With its default entrypoint, the Linux Agent container now runs its
+    processes under ``dd-procmgrd`` instead of s6. Containers that replace the
+    entrypoint or command so that ``/bin/entrypoint.sh`` does not run are not
+    affected. ``S6_*`` variables, ``s6-svc``, and ``s6-svstat`` do not control
+    ``dd-procmgrd``. Use ``dd-procmgr`` instead.
+
+    If the core Agent exits, the container now exits with the Agent's exit code
+    instead of 0. Auxiliary processes (the shipped services other than the core
+    Agent, ``datadog-agent-action-executor``, and ``datadog-agent-otel``) now back
+    off up to 60 seconds while they keep exiting within 1 second of starting,
+    instead of retrying every 2 seconds. Set a container stop grace period of at
+    least 120 seconds to avoid a ``SIGKILL`` on shutdown, because processes can
+    take up to 90 seconds to stop.
+
+    In images that include ``otel-agent`` (such as ``-full``),
+    ``datadog-agent-otel`` starts even when ``otelcollector.enabled`` is false
+    and exits 0 on its own, matching s6. If
+    ``/etc/datadog-agent/otel-config.yaml`` is missing or invalid, the process
+    fails before that check and restarts every 2 seconds. Fix or restore the
+    file, or add a ``down`` file to ``/etc/services.d/otel/`` to keep the
+    process stopped.
+
+    Custom services under ``/etc/services.d/`` still start if their names are
+    valid, do not match a shipped process, and other users can read their
+    files. Their ``finish`` scripts, and scripts in ``/etc/cont-finish.d/`` and
+    ``/etc/fix-attrs.d/``, do not run. Deleting a shipped service directory or
+    editing its ``run`` file has no effect. To keep a shipped process stopped,
+    add a ``down`` file to its service directory, except for the core Agent,
+    which always starts. Start scripts in ``/etc/cont-init.d/`` with a shebang
+    to select the intended interpreter.
+
+    To keep s6 for this release, set the environment variable
+    ``ENTRYPOINT=s6-all-in-one``. s6 will be removed in a future release.
