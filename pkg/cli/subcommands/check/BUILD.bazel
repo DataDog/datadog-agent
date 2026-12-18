@@ -9,8 +9,6 @@ go_library(
         "command_no_ncm.go",
         "command_notwindows.go",
         "command_windows.go",
-        "traceroute.go",
-        "traceroute_clusteragent.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/cli/subcommands/check",
     visibility = ["//visibility:public"],
@@ -109,15 +107,7 @@ dd_agent_go_test(
         "command_test.go",
     ],
     embed = [":check"],
-    gotags_sets = [
-        [
-            "cel",
-            "clusterchecks",
-            "kubeapiserver",
-            "kubelet",
-        ],
-        ["ncm"],
-    ],
+    gotags_sets = [["ncm"]],
     deps = [
         "//comp/aggregator/demultiplexer/def",
         "//comp/collector/collector/def",

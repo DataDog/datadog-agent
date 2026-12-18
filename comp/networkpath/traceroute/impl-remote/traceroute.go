@@ -13,23 +13,30 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/hostname"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/payload"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/traceroute/config"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
 // Requires defines the dependencies for the traceroute component
 type Requires struct {
-	SysprobeConfig sysprobeconfig.Component
+	compdef.In
+
+	SysprobeConfig sysprobeconfig.Component `optional:"true"`
 	Log            log.Component
 	Hostname       hostname.Component
 }
@@ -39,10 +46,31 @@ type Provides struct {
 	Comp traceroute.Component
 }
 
+func isValidSysProbeSocket(socket string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.HasPrefix(socket, `\\.\pipe\`)
+	}
+	return filepath.IsAbs(socket)
+}
+
+func resolveSysProbeSocket(cfg sysprobeconfig.Component) string {
+	if cfg != nil {
+		if socket := cfg.GetString("system_probe_config.sysprobe_socket"); socket != "" {
+			return socket
+		}
+	}
+	for _, envVar := range []string{"DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", "DD_SYSPROBE_SOCKET"} {
+		if socket := os.Getenv(envVar); isValidSysProbeSocket(socket) {
+			return socket
+		}
+	}
+	return defaultpaths.GetDefaultSystemProbeAddress()
+}
+
 // NewComponent creates a new traceroute component
 func NewComponent(reqs Requires) (Provides, error) {
 	rt := &remoteTraceroute{
-		sysprobeClient: getSysProbeClient(reqs.SysprobeConfig.GetString("system_probe_config.sysprobe_socket")),
+		sysprobeClient: getSysProbeClient(resolveSysProbeSocket(reqs.SysprobeConfig)),
 		log:            reqs.Log,
 		hostname:       reqs.Hostname,
 	}

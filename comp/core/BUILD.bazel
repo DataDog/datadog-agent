@@ -42,12 +42,6 @@ dd_agent_go_test(
     name = "core_test",
     srcs = ["bundle_test.go"],
     embed = [":core"],
-    gotags_sets = [[
-        "cel",
-        "clusterchecks",
-        "kubeapiserver",
-        "kubelet",
-    ]],
     deps = [
         "//comp/core/pid/impl",
         "//pkg/util/fxutil",

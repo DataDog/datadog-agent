@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"runtime"
 	"testing"
 	"time"
 
@@ -19,8 +20,10 @@ import (
 
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/payload"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/traceroute/config"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
 type mockRoundTripper struct {
@@ -413,4 +416,67 @@ func TestGetTracerouteURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubSysprobeConfig struct {
+	sysprobeconfig.Component
+	socket string
+}
+
+func (s *stubSysprobeConfig) GetString(key string) string {
+	if key == "system_probe_config.sysprobe_socket" {
+		return s.socket
+	}
+	return ""
+}
+
+func TestResolveSysProbeSocket(t *testing.T) {
+	validEnv := "/env/sysprobe.sock"
+	validAlias := "/env/alias.sock"
+	validCfg := "/cfg/sysprobe.sock"
+	if runtime.GOOS == "windows" {
+		validEnv = `\\.\pipe\dd_env_sysprobe`
+		validAlias = `\\.\pipe\dd_alias_sysprobe`
+		validCfg = `\\.\pipe\dd_cfg_sysprobe`
+	}
+
+	t.Run("uses sysprobeconfig when provided", func(t *testing.T) {
+		t.Setenv("DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", validEnv)
+		t.Setenv("DD_SYSPROBE_SOCKET", validAlias)
+		require.Equal(t, validCfg, resolveSysProbeSocket(&stubSysprobeConfig{socket: validCfg}))
+	})
+
+	t.Run("falls back to DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET when sysprobeconfig is nil", func(t *testing.T) {
+		t.Setenv("DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", validEnv)
+		t.Setenv("DD_SYSPROBE_SOCKET", validAlias)
+		require.Equal(t, validEnv, resolveSysProbeSocket(nil))
+	})
+
+	t.Run("falls back to DD_SYSPROBE_SOCKET when sysprobeconfig is nil", func(t *testing.T) {
+		t.Setenv("DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", "")
+		t.Setenv("DD_SYSPROBE_SOCKET", validAlias)
+		require.Equal(t, validAlias, resolveSysProbeSocket(nil))
+	})
+
+	t.Run("ignores invalid relative env socket and falls back to default", func(t *testing.T) {
+		t.Setenv("DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", "relative/sysprobe.sock")
+		t.Setenv("DD_SYSPROBE_SOCKET", "sysprobe.sock")
+		require.Equal(t, defaultpaths.GetDefaultSystemProbeAddress(), resolveSysProbeSocket(nil))
+	})
+
+	t.Run("falls back to default socket when all are unset", func(t *testing.T) {
+		t.Setenv("DD_SYSTEM_PROBE_CONFIG_SYSPROBE_SOCKET", "")
+		t.Setenv("DD_SYSPROBE_SOCKET", "")
+		require.Equal(t, defaultpaths.GetDefaultSystemProbeAddress(), resolveSysProbeSocket(nil))
+	})
+}
+
+func TestNewComponentWithoutSysprobeConfig(t *testing.T) {
+	hostnameComponent, _ := hostnameinterface.NewMock("test-agent-hostname")
+	provides, err := NewComponent(Requires{
+		Log:      logmock.New(t),
+		Hostname: hostnameComponent,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, provides.Comp)
 }
