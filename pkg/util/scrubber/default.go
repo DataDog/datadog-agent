@@ -443,6 +443,13 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		LastUpdated:        parseVersion("7.88.0"),
 	}
 
+	imageHistoryCreatedByReplacer := Replacer{
+		Regex:       imageHistoryCreatedByLineRegex,
+		Hints:       []string{imageHistoryCreatedByPrefix},
+		ReplFunc:    scrubImageHistoryCreatedByLine,
+		LastUpdated: parseVersion("7.88.0"),
+	}
+
 	singleLineReplacers := []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
@@ -463,6 +470,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		awsSecretKeyNameSpaceReplacer,
 		awsAccessKeyIDReplacer,
 		awsSecretAccessKeyReplacer,
+		imageHistoryCreatedByReplacer,
 		apiKeyReplacerYAML,
 		apiKeyReplacer,
 		appKeyReplacerYAML,
