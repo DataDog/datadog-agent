@@ -3704,7 +3704,7 @@
         {
           "importpath": "go.temporal.io/api",
           "sha256": "f60e955e6b37eee5e7fb38264361dc69ac4502e841b67157db7b23d6f3952de9",
-          "version": "v1.64.4"
+          "version": "v1.64.5"
         },
         {
           "importpath": "go.temporal.io/sdk",
