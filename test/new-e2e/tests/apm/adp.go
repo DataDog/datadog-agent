@@ -70,8 +70,8 @@ func adpExec(host *components.RemoteHost, container, cmd string) (string, error)
 	return host.Execute(cmd)
 }
 
-// assertADPOwnsTraceReceiver fails the test unless agent-data-plane listens on TCP 8126 and the trace-agent on
-// adpTraceAgentPort. Without it, an Agent that ignores the ADP settings silently runs the trace-agent alone and the
+// assertADPOwnsTraceReceiver fails the test unless agent-data-plane listens on TCP 8126 and the trace-agent (or its
+// socket-activation loader) on adpTraceAgentPort. Without it, an Agent that ignores the ADP settings silently runs the trace-agent alone and the
 // ADP variants report a false green.
 //
 // ss shows the process as "agent-data-plan": /proc/<pid>/comm is capped at 15 characters.
@@ -88,7 +88,10 @@ func assertADPOwnsTraceReceiver(t *testing.T, host *components.RemoteHost, conta
 		if !assert.NoError(c, err, "failed listing TCP/%d listeners", adpTraceAgentPort) {
 			return
 		}
-		assert.Contains(c, out, "trace-agent", "TCP/%d should be bound by the relocated trace-agent; got: %s", adpTraceAgentPort, out)
+		// The trace-agent is socket-activated: trace-loader holds its receiver until the first connection, then
+		// execs the trace-agent with the listener.
+		assert.Regexp(c, `"(trace-loader|trace-agent)"`, out,
+			"TCP/%d should be bound by the relocated trace-agent or its loader; got: %s", adpTraceAgentPort, out)
 	}, 3*time.Minute, 5*time.Second, "timed out waiting for agent-data-plane to own the trace receiver")
 	if !ok {
 		require.FailNow(t, "agent-data-plane does not own the trace receiver", adpDiagnostics(host, container))
