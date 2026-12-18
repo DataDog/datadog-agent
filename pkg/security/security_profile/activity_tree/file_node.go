@@ -358,3 +358,11 @@ func (fn *FileNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	}
 	return false, removed
 }
+
+// eachNodeBase calls fn on the base node of the file and of every node below it.
+func (fn *FileNode) eachNodeBase(visit func(*NodeBase)) {
+	visit(&fn.NodeBase)
+	for _, child := range fn.Children {
+		child.eachNodeBase(visit)
+	}
+}

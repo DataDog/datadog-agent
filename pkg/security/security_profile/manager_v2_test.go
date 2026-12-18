@@ -72,9 +72,12 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
+	imageTagID := p.ActivityTree.GetOrInsertImageTag("v1")
 	for i := 0; i < nodeCount; i++ {
+		nodeBase := activity_tree.NewNodeBase()
+		nodeBase.AppendImageTagID(imageTagID, time.Now())
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
-			NodeBase: activity_tree.NewNodeBase(),
+			NodeBase: nodeBase,
 			Process: activity_tree.ProcessInfo{
 				FileEvent: model.FileEvent{
 					PathnameStr: "/usr/bin/proc",
@@ -330,7 +333,7 @@ func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 		p := twoVersions()
 		m := &ManagerV2{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{}}}
 		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start))
-		p.MarkVersionsSent([]string{"v1"})
+		p.MarkVersionsSent(p.VersionRefs("v1"))
 		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start))
 		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "a send that didn't carry v2 doesn't end its waiting period")
 		p.SetHasAlreadyBeenSent()
@@ -341,7 +344,10 @@ func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 		p := twoVersions()
 		p.EnsureVersion("v3", nil, 10)
 		p.Lock()
-		seen := p.SeenVersionsLocked()
+		var seen []string
+		for _, version := range p.SeenVersionsLocked() {
+			seen = append(seen, version.ImageTag)
+		}
 		p.Unlock()
 		assert.ElementsMatch(t, []string{"v1", "v2"}, seen)
 	})
@@ -765,7 +771,7 @@ func (f *fakeContainerTagger) GlobalTags(_ types.TagCardinality) ([]string, erro
 // newInsertionTestManagerV2 builds a ManagerV2 able to insert events in profiles: profiles and anomaly
 // detection are enabled, and anomalies are sent as soon as a profile starts. The returned slice collects the
 // events sent as anomalies.
-func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
+func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)
@@ -1171,7 +1177,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.NotNil(t, p)
 				assert.NotNil(t, findTestEventNode(p, eventType, "known"), "the activity should still be learned")
 
-				p.MarkVersionsSent([]string{"v1"})
+				p.MarkVersionsSent(p.VersionRefs("v1"))
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies, "an activity learned before the first persistence shouldn't trigger an anomaly")
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "new"))
@@ -1272,14 +1278,14 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
 				p := m.profiles[testSelector]
 				require.NotNil(t, p)
-				p.MarkVersionsSent([]string{"v1"})
+				p.MarkVersionsSent(p.VersionRefs("v1"))
 
 				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
 				assert.Empty(t, *anomalies, "v2 is in its waiting period, although the one of v1 is over")
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "other"))
 				assert.Len(t, *anomalies, 1, "v1 is out of its waiting period")
 
-				p.MarkVersionsSent([]string{"v2"})
+				p.MarkVersionsSent(p.VersionRefs("v2"))
 				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "known"))
 				assert.Len(t, *anomalies, 2, "out of its waiting period, v2 reports the activity it didn't have yet")
 				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))

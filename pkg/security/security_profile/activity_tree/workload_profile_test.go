@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -929,7 +930,7 @@ func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 	node.RecordWithTimestamps(2, wpAt(3), wpAt(4))
 	node.RecordAnomalySentForImageTag(1, wpAt(5))
 
-	encoded := nodeBaseToProto(&node, func(id uint64) string { return tags[id] })
+	encoded := nodeBaseToProto(&node, tagEncoding{tagName: func(id uint64) string { return tags[id] }})
 	assert.Equal(t, uint64(wpNs(5)), encoded.GetSeen()[wpTag1].GetLastAnomalySent())
 	assert.Zero(t, encoded.GetSeen()[wpTag2].GetLastAnomalySent())
 	assert.Equal(t, uint64(wpNs(5)), encoded.GetLastAnomalySent(), "the node holds the most recent one of its tags")
@@ -2661,4 +2662,102 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 		require.Error(t, err)
 		assert.False(t, tree.NewForImageTag())
 	})
+}
+
+// The dump of an image tag holds a DNS node only with requests of the image tag: the DNS node only groups its
+// requests.
+func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
+	//	* docker-entrypoint.sh                7.2 7.4
+	//	└─ * redis-server                     7.2 7.4
+	//	   ├─ ? replica.redis.local                      in the dump of 7.2 only
+	//	   │  └─ A                            7.2
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb                7.4
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.Len(t, redis.DNSNames, 1)
+
+	var dnsNodes int
+	var walk func(nodes []*adproto.ProcessActivityNode)
+	walk = func(nodes []*adproto.ProcessActivityNode) {
+		for _, node := range nodes {
+			dnsNodes += len(node.GetDnsNames())
+			walk(node.GetChildren())
+		}
+	}
+	walk(ToProtoForImageTag(tree, wpTag2))
+	assert.Zero(t, dnsNodes, "the dump of %s should hold no DNS node", wpTag2)
+	walk(ToProtoForImageTag(tree, wpTag1))
+	assert.Equal(t, 1, dnsNodes, "the dump of %s should hold its DNS node", wpTag1)
+}
+
+// A network device without any flow of the image tag carries no activity of it: it is left out of the dump of the tag,
+// as a socket without bind or connect.
+func TestWorkloadProfile_DumpSkipsNetworkDeviceWithoutFlow(t *testing.T) {
+	//	* docker-entrypoint.sh                7.2
+	//	└─ * redis-server                     7.2
+	//	   ├─ network device eth0             no flow: in no dump
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb                7.2
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	device := model.NetworkDeviceContext{IfIndex: 2, IfName: "eth0"}
+	redis.NetworkDevices = map[model.NetworkDeviceContext]*NetworkDeviceNode{device: {Context: device}}
+
+	var devices int
+	var walk func(nodes []*adproto.ProcessActivityNode)
+	walk = func(nodes []*adproto.ProcessActivityNode) {
+		for _, node := range nodes {
+			devices += len(node.GetNetworkDevices())
+			walk(node.GetChildren())
+		}
+	}
+	walk(ToProtoForImageTag(tree, wpTag1))
+	assert.Zero(t, devices, "the dump of %s should hold no network device without flow", wpTag1)
+}
+
+// The encoding of the whole tree keeps every node, even one without any seen element, as in an activity dump that
+// doesn't track image tags. Only the encoding of an image tag drops the nodes that don't hold it.
+//
+//	tree
+//	└─ * /bin/app             no seen element
+//	   └─ / etc / hosts       no seen element
+func TestWorkloadProfile_WholeTreeEncodingKeepsNodesWithoutSeen(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	file := &FileNode{NodeBase: NewNodeBase(), Name: "hosts"}
+	dir := &FileNode{NodeBase: NewNodeBase(), Name: "etc", Children: map[string]*FileNode{"hosts": file}}
+	pn := &ProcessNode{NodeBase: NewNodeBase(), Files: map[string]*FileNode{"etc": dir}}
+	pn.Process.FileEvent.PathnameStr = "/bin/app"
+	tree.ProcessNodes = append(tree.ProcessNodes, pn)
+	tree.GetOrInsertImageTag("v1")
+
+	whole := ToProto(tree)
+	require.Len(t, whole, 1, "the process is kept")
+	require.Len(t, whole[0].GetFiles(), 1, "its files are kept")
+	assert.Empty(t, ToProtoForImageTag(tree, "v1"), "the encoding of v1 drops the nodes that don't hold v1")
+}
+
+// A path-pattern merge changes the node that absorbs another one, its flags, rules and seen elements included: the
+// image tags of both nodes are edited, so that both are sent again.
+//
+//	/ log-<num>    v1      absorbs
+//	/ log-2        v2      absorbed
+func TestWorkloadProfile_MergeEditsTheAbsorbingNode(t *testing.T) {
+	now := time.Now()
+	broad := &FileNode{NodeBase: NewNodeBase(), Name: "log-<num>", IsPattern: true, Open: &OpenNode{Flags: 1}}
+	broad.AppendImageTagID(1, now)
+	narrow := &FileNode{NodeBase: NewNodeBase(), Name: "log-2", Open: &OpenNode{Flags: 2}}
+	narrow.AppendImageTagID(2, now)
+	stats := NewActivityTreeNodeStats()
+
+	broad.mergeInto(narrow, stats)
+
+	assert.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, stats.TakeEditedImageTagIDs(), "v1 holds a changed node, v2 a moved one")
 }

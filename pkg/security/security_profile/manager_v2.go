@@ -780,7 +780,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	// directories below the insert-time fan-out threshold.
 	p.Lock()
 	if p.ActivityTree != nil {
-		p.ActivityTree.FinalizePatterns()
+		p.FinalizePatternsLocked()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
 	}
 	// the versions this send carries: they end their waiting period once it reached a storage
@@ -788,7 +788,9 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	p.Unlock()
 
 	var errs error
-	persistedAny := false
+	// when the backend is configured, the profile is sent once one of its dumps reached it, whatever the local storage
+	remoteConfigured, localPersisted := false, false
+	var remoteSentVersions []profile.VersionRef
 	encoded := make(map[config.StorageFormat]*bytes.Buffer)
 	for format, requests := range m.configuredStorageRequests {
 		for _, request := range requests {
@@ -797,6 +799,24 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 			}
 			// Avoid sending a disabled profile to the backend
 			if !enabled && request.Type != config.LocalStorage {
+				continue
+			}
+
+			// The backend receives one activity dump per profile: one per image tag of the security profile
+			if request.Type == config.RemoteStorage {
+				// the periodic persistence only sends the versions edited since their last periodic dump, an
+				// on-demand flush sends them all
+				sentImageTags, err := m.persistImageTagsToRemoteStorage(p, request, markSent)
+				if errors.Is(err, storage.ErrNoActivityDumpHandler) {
+					// nothing to forward the dumps to: the backend isn't configured
+					continue
+				}
+				remoteConfigured = true
+				if err != nil {
+					errs = errors.Join(errs, err)
+				}
+				// the profile has been sent as soon as one of its image tags reached the backend
+				remoteSentVersions = append(remoteSentVersions, sentImageTags...)
 				continue
 			}
 
@@ -815,16 +835,56 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 			if err := m.persistProfileToStorage(p, request, data); err != nil {
 				errs = errors.Join(errs, err)
 			} else {
-				persistedAny = true
+				localPersisted = true
 			}
 		}
 	}
 
-	if markSent && enabled && persistedAny {
+	// with the backend configured, a version ends its waiting period once its own dump reached it
+	if remoteConfigured {
+		sentVersions = remoteSentVersions
+	}
+	persisted := len(remoteSentVersions) > 0 || (!remoteConfigured && localPersisted)
+	if markSent && enabled && persisted {
 		p.SetHasAlreadyBeenSent()
 		p.MarkVersionsSent(sentVersions)
 	}
 	return errs
+}
+
+// persistImageTagsToRemoteStorage splits the security profile into one activity dump per image tag, and forwards
+// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. A periodic
+// persistence doesn't send an image tag whose nodes didn't change since its last periodic dump reached the backend;
+// an on-demand flush sends every image tag, and doesn't count as their last dump. The security profile itself isn't
+// changed. Returns the image tags whose dump was sent.
+func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]profile.VersionRef, error) {
+	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
+	if !m.remoteStorage.HasHandler() {
+		return nil, storage.ErrNoActivityDumpHandler
+	}
+
+	dumps, errs := p.EncodeImageTagDumps(request.Format, periodic)
+	if errs != nil {
+		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
+	}
+
+	var sent []profile.VersionRef
+	for _, dump := range dumps {
+		if err := m.remoteStorage.PersistImageTag(request, p, dump); err != nil {
+			if errors.Is(err, storage.ErrNoActivityDumpHandler) {
+				return nil, err
+			}
+			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", dump.ImageTag, p.GetSelectorStr(), request.Type, err)
+			errs = errors.Join(errs, err)
+			continue
+		}
+		m.sendPersistenceMetrics(request, dump.Data.Len())
+		if periodic {
+			p.MarkImageTagDumpSent(dump)
+		}
+		sent = append(sent, dump.Version)
+	}
+	return sent, errs
 }
 
 // persistProfileToStorage persists profile data to a specific storage backend
@@ -834,8 +894,6 @@ func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.S
 	switch request.Type {
 	case config.LocalStorage:
 		storageBackend = m.localStorage
-	case config.RemoteStorage:
-		storageBackend = m.remoteStorage
 	default:
 		err := fmt.Errorf("couldn't persist [%s]: unknown storage type: %s", p.GetSelectorStr(), request.Type)
 		seclog.Errorf("%v", err)
@@ -1212,6 +1270,8 @@ func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, ev
 	for _, node := range live {
 		node.RecordAnomalySentForImageTag(imageTagID, now)
 	}
+	// the last anomaly sent is part of the dump of the version
+	p.RecordVersionEditedLocked(imageTag)
 	m.scheduleCooldownExpiry(eventType, imageTag, imageTagID, live, now)
 	return true
 }
@@ -2307,10 +2367,14 @@ func (m *ManagerV2) incrementEventWithError(event *model.Event, outcome string) 
 
 // evictUnusedNodes performs periodic eviction of non-touched nodes from all active profiles
 func (m *ManagerV2) evictUnusedNodes() {
+	m.evictUnusedNodesBefore(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout))
+}
+
+// evictUnusedNodesBefore runs one node eviction cycle that evicts the image tags last seen before evictionTime
+func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 	// Accumulate eviction run count; flushed in SendStats
 	m.evictionRuns.Inc()
 
-	evictionTime := time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout)
 	totalEvicted := 0
 
 	containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups
