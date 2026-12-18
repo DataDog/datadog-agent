@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe/pingprobe"
@@ -108,21 +109,117 @@ func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
 	assert.NotNil(t, opts.SNMP)
 }
 
-func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
+// newCredentialWaitScheduler schedules nothing yet, on the synctest clock, for a
+// range with ping and one snmp credential the agent does not have.
+func newCredentialWaitScheduler(t *testing.T) (*scheduler, *recordingScanner, *recordingReporter, *stubCredentialStore, rangeConfig) {
+	t.Helper()
 	scanner := answerAll()
-	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
-	defer s.stop()
+	s, reporter, store := newTestScheduler(t, scanner, 10)
+	s.sweeper.now = func() int64 { return time.Now().UnixMilli() }
+	s.start(t.Context())
+	t.Cleanup(s.stop)
 
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
 	cfg.Probes.Ping = &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second}
-	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
-	require.NoError(t, s.set(cfg))
+	cfg.Probes.SNMP.CredIDs = []string{"cred-late"}
+	return s, scanner, reporter, store, cfg
+}
 
-	require.Eventually(t, func() bool { return len(scanner.recorded()) == 1 }, 5*time.Second, 10*time.Millisecond)
-	opts := scanner.recorded()[0].Options
-	assert.NotNil(t, opts.Ping, "one broken probe does not stop the others")
-	assert.Nil(t, opts.SNMP)
+func lateCredential() credentials.Credential {
+	return credentials.Credential{ID: "cred-late", Name: "late", SNMPVersion: "2c", CommunityString: "public"}
+}
+
+func TestSchedulerWaitsForMissingCredentialsBeforeSweeping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, scanner, reporter, store, cfg := newCredentialWaitScheduler(t)
+		cursors := s.sweeper.cursors.(*memCursorStore)
+		previous := cursorState{RunID: "run-old", NextChunk: 1, Scanned: 64, StartedAtMs: 1, EndedAtMs: 2, ConfigDigest: "old"}
+		require.NoError(t, cursors.Save("ad-1", previous))
+
+		require.NoError(t, s.set(cfg))
+		time.Sleep(credentialWaitTimeout / 2)
+		synctest.Wait()
+
+		assert.Empty(t, scanner.recorded(), "a range with none of its snmp credentials waits for them")
+		assert.Equal(t, previous, cursors.get("ad-1"), "waiting leaves the cursor alone")
+		reporter.mu.Lock()
+		assert.Empty(t, reporter.runs, "waiting reports no run")
+		reporter.mu.Unlock()
+		require.Len(t, s.snapshot(), 1)
+		assert.Contains(t, s.snapshot()[0].issues, "waiting for the snmp credentials to reach this agent")
+
+		store.put(lateCredential())
+		time.Sleep(credentialRecheckInterval)
+		synctest.Wait()
+
+		calls := scanner.recorded()
+		require.Len(t, calls, 1, "the range sweeps once the credential arrives, without a restart")
+		assert.NotNil(t, calls[0].Options.SNMP)
+		assert.NotNil(t, calls[0].Options.Ping)
+	})
+}
+
+func TestSchedulerSweepsWithoutMissingCredentialsAfterTheTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, scanner, _, store, cfg := newCredentialWaitScheduler(t)
+
+		require.NoError(t, s.set(cfg))
+		time.Sleep(credentialWaitTimeout - time.Second)
+		synctest.Wait()
+		require.Empty(t, scanner.recorded())
+
+		time.Sleep(credentialRecheckInterval)
+		synctest.Wait()
+		calls := scanner.recorded()
+		require.Len(t, calls, 1, "a credential that never arrives does not block the range forever")
+		assert.NotNil(t, calls[0].Options.Ping, "one broken probe does not stop the others")
+		assert.Nil(t, calls[0].Options.SNMP)
+
+		time.Sleep(10 * credentialRecheckInterval)
+		synctest.Wait()
+		require.Len(t, scanner.recorded(), 1, "the range is not due again while the credential is still missing")
+
+		store.put(lateCredential())
+		time.Sleep(credentialRecheckInterval)
+		synctest.Wait()
+		calls = scanner.recorded()
+		require.Len(t, calls, 2, "a credential arriving after the fallback sweep is picked up before the next interval")
+		assert.NotNil(t, calls[1].Options.SNMP)
+	})
+}
+
+func TestSchedulerDoesNotWaitAgainAfterSweepingWithoutCredentials(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, scanner, _, _, cfg := newCredentialWaitScheduler(t)
+
+		require.NoError(t, s.set(cfg))
+		time.Sleep(credentialWaitTimeout + credentialRecheckInterval)
+		synctest.Wait()
+		require.Len(t, scanner.recorded(), 1)
+
+		s.remove(cfg.AutodiscoveryID)
+		synctest.Wait()
+		require.NoError(t, s.set(cfg))
+		time.Sleep(credentialWaitTimeout + credentialRecheckInterval)
+		synctest.Wait()
+		assert.Len(t, scanner.recorded(), 1, "a range rescheduled with the same missing credentials keeps its schedule")
+	})
+}
+
+func TestSchedulerSweepsAtOnceWhenSomeCredentialsArePresent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, scanner, _, _, cfg := newCredentialWaitScheduler(t)
+		cfg.Probes.SNMP.CredIDs = []string{"cred-late", "cred-a"}
+
+		require.NoError(t, s.set(cfg))
+		synctest.Wait()
+
+		calls := scanner.recorded()
+		require.Len(t, calls, 1, "a range with some of its credentials sweeps as before")
+		require.NotNil(t, calls[0].Options.SNMP)
+		require.Len(t, calls[0].Options.SNMP.Credentials, 1)
+		assert.Equal(t, "cred-a", calls[0].Options.SNMP.Credentials[0].ID)
+	})
 }
 
 func TestSchedulerRejectsInvalidRange(t *testing.T) {
@@ -224,7 +321,7 @@ func TestSchedulerKeepsTheCursorOfARangeBrieflyMissingAfterARestart(t *testing.T
 	s, _, _ := newTestScheduler(t, scanner, 10)
 	cursors := s.sweeper.cursors.(*memCursorStore)
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
-	opts, _ := cfg.Probes.resolve(s.opts.Credentials)
+	opts, _, _ := cfg.Probes.resolve(s.opts.Credentials)
 	require.NoError(t, cursors.Save("ad-1", cursorState{
 		RunID:        "run-completed",
 		NextChunk:    1,

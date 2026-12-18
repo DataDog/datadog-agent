@@ -8,6 +8,7 @@ package ndmdiscoveryimpl
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"runtime"
 	"sync"
 	"testing"
@@ -31,12 +32,24 @@ type stubCredentialStore struct {
 
 func (s *stubCredentialStore) Load() (map[string]credentials.Credential, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.loads++
-	s.mu.Unlock()
 	if s.err != nil {
 		return nil, s.err
 	}
 	return s.creds, nil
+}
+
+// put adds a credential without mutating a map a concurrent Load returned.
+func (s *stubCredentialStore) put(c credentials.Credential) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	creds := maps.Clone(s.creds)
+	if creds == nil {
+		creds = map[string]credentials.Credential{}
+	}
+	creds[c.ID] = c
+	s.creds = creds
 }
 
 func (s *stubCredentialStore) loadCount() int {
@@ -145,7 +158,7 @@ func TestResolveBuildsTheProbeOptionsInProbeOrder(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-2","cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	opts, dropped, _ := params.resolve(v2cStore())
 
 	assert.Empty(t, dropped)
 	require.NotNil(t, opts.Ping)
@@ -166,12 +179,13 @@ func TestResolveDropsOnlyTheProbeWhoseCredentialIsMissing(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-9"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	opts, dropped, missing := params.resolve(v2cStore())
 
 	require.NotNil(t, opts.Ping)
 	assert.Nil(t, opts.SNMP)
 	require.Len(t, dropped, 1)
 	assert.Contains(t, dropped[0], "cred-9")
+	assert.True(t, missing, "every referenced credential is absent from the agent")
 }
 
 func TestResolveProbesWithTheCredentialsThatResolve(t *testing.T) {
@@ -179,8 +193,9 @@ func TestResolveProbesWithTheCredentialsThatResolve(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-9","cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	opts, dropped, missing := params.resolve(v2cStore())
 
+	assert.False(t, missing, "one of the referenced credentials is on the agent")
 	require.NotNil(t, opts.SNMP)
 	require.Len(t, opts.SNMP.Credentials, 1)
 	assert.Equal(t, "cred-1", opts.SNMP.Credentials[0].ID)
@@ -200,7 +215,7 @@ func TestResolveCarriesTheContextEngineID(t *testing.T) {
 		},
 	}}
 
-	opts, dropped := params.resolve(store)
+	opts, dropped, _ := params.resolve(store)
 
 	require.Empty(t, dropped)
 	require.NotNil(t, opts.SNMP)
@@ -213,8 +228,9 @@ func TestResolveSurfacesALoadFailureWithoutTheCredentialMaterial(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(&stubCredentialStore{err: errors.New("the secret backend is down")})
+	opts, dropped, missing := params.resolve(&stubCredentialStore{err: errors.New("the secret backend is down")})
 
+	assert.False(t, missing, "a load failure is not a missing credential")
 	assert.True(t, opts.Empty())
 	require.Len(t, dropped, 1)
 	assert.Contains(t, dropped[0], "the secret backend is down")
@@ -230,8 +246,9 @@ func TestResolveRejectsAnInvalidCredential(t *testing.T) {
 		"cred-bad": {ID: "cred-bad", Name: "cred-bad", SNMPVersion: "9", CommunityString: "s3cret-community"},
 	}}
 
-	opts, dropped := params.resolve(store)
+	opts, dropped, missing := params.resolve(store)
 
+	assert.False(t, missing, "an invalid credential is present, not missing")
 	assert.True(t, opts.Empty())
 	require.Len(t, dropped, 1)
 	assert.Contains(t, dropped[0], "cred-bad")
