@@ -211,6 +211,16 @@ func (c Command) Register() {
 	})
 }
 
+// PinnedFile is a pinned file returned by CallContext.OpenFilePinned.
+type PinnedFile interface {
+	// Close releases the pin. It is safe to call more than once.
+	io.Closer
+	// Name is the file's real path for the pinned handle: absolute, links
+	// resolved, on-disk case, in the \\?\ form (e.g. \\?\C:\logs\app.evtx).
+	// Pass it on unchanged.
+	Name() string
+}
+
 // CallContext provides the capabilities available to builtin commands.
 // It is created by the Runner for each builtin invocation.
 type CallContext struct {
@@ -231,6 +241,16 @@ type CallContext struct {
 
 	// OpenFile opens a file within the shell's path restrictions.
 	OpenFile func(ctx context.Context, path string, flags int, mode os.FileMode) (io.ReadWriteCloser, error)
+
+	// OpenFilePinned opens the regular file at path read-only through
+	// AllowedPaths and returns a pin that blocks swaps of the validated
+	// directory entry and its parent directories (rename, delete, replace)
+	// until it is closed. It is for callers that must pass a path string to an
+	// API that re-resolves the name itself (get-winevent on Windows): pass that
+	// API the pin's Name(), the file's real path, never the caller's path,
+	// which may go through a link the pin cannot lock. Only implemented on
+	// Windows; elsewhere it returns an error. Caller must Close the result.
+	OpenFilePinned func(ctx context.Context, path string) (PinnedFile, error)
 
 	// OpenRegularFile opens an identity-verified regular file through AllowedPaths.
 	OpenRegularFile func(ctx context.Context, path string) (io.ReadCloser, error)

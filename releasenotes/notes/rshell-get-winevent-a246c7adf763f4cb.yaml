@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    Add a read-only ``get-winevent`` command to the restricted shell on Windows
+    for querying local event channels and permitted event log files. It supports
+    XPath and structured queries, bounded TSV or JSON Lines output, and local
+    channel and provider enumeration. Remote hosts and credentials are not supported.

@@ -118,6 +118,14 @@ f, err := os.Open(path)
 Using `os` constants (`os.O_RDONLY`, `os.FileMode`) and types (`*os.File` for stdin) is fine;
 only the filesystem-accessing *functions* are forbidden.
 
+When another API must reopen a user-supplied file by pathname (for example,
+Windows Event Log `EvtQuery`), use `callCtx.OpenFilePinned` instead of only
+checking the path before use. Keep the sandbox-approved, read-only pin open
+through the operation, pass its real `Name()` to the API, and recheck file
+identity after that API opens it but before emitting data. If the API takes an
+unmodifiable query containing the pathname, require the written path to match
+the pinned real path or reject it. See `get-winevent` for this pattern.
+
 #### Trusted systemd target exception
 
 Systemd-aware builtins MUST use the structured services on `callCtx.Systemd` and
