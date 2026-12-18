@@ -316,9 +316,9 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 			res.Nodes = append(res.Nodes, k)
 		}
 	}
-	// sort.Slice, not slices.SortFunc: each slices.SortFunc instantiation over a
-	// value struct adds ~14 KiB to the Cluster Agent binary. Every comparator
-	// here is a total order over distinct elements, so stability doesn't matter.
+	// sort.Slice rather than slices.SortFunc, to keep the binary small: every
+	// generic instantiation over a value struct adds code. The comparators are
+	// total orders, so stability doesn't matter.
 	sort.Slice(res.Nodes, func(i, j int) bool {
 		a, b := res.Nodes[i], res.Nodes[j]
 		return cmp.Or(cmp.Compare(a.State, b.State), cmp.Compare(a.GPUResource, b.GPUResource),

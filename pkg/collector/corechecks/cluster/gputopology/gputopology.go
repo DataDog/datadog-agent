@@ -14,9 +14,9 @@
 //
 // The check reads the Kueue Topologies and ResourceFlavors, the KAI
 // Topologies, the nodes and the pods from the Cluster Agent workloadmeta,
-// converts them into the input of
-// the engine package, which does the counting, and sends the result without a
-// host, with the cluster tags added explicitly. Only the leader sends, and only
+// converts them into the input of the engine package, which does the
+// counting, and sends the result without a host, with the cluster tags added
+// explicitly. Only the leader sends, and only
 // once every store it reads has finished its initial LIST: before that, every
 // node would look free.
 package gputopology
@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -41,7 +40,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology/engine"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
-	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -76,7 +74,6 @@ type Check struct {
 	// (orch_cluster_id), empty when unknown. A field for tests.
 	cluster func() (name, id string)
 
-	mu sync.Mutex
 	// cappedLevels are the levels whose domain.gpus series are dropped
 	// because of max_domains_per_level, so that the warning is logged once.
 	cappedLevels map[string]bool
@@ -123,10 +120,8 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		// a hand-written config.
 		return fmt.Errorf("%w: gpu_topology.enabled is off, or cluster_agent.kueue.enabled and cluster_agent.kai_scheduler.enabled are both off", check.ErrSkipCheckInstance)
 	}
-	// Without leader_election no replica is the leader and nothing is sent.
-	// The kubeapiserver workloadmeta collector already logs it once at
-	// startup ("gpu_topology requires leader_election"), so it isn't repeated
-	// here.
+	// Without leader_election nothing is sent: the kubeapiserver collector
+	// already warns about it at startup.
 
 	tolerations, err := assumedTolerations(c.cfg)
 	if err != nil {
@@ -142,12 +137,6 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 // every (KAI Topology, node pool) pair, on the leader only, once the data is
 // complete.
 func (c *Check) Run() error {
-	// Only the Cluster Agent registers the check, and its data is only in the
-	// Cluster Agent workloadmeta: this guards against any other registration.
-	if flavor.GetFlavor() != flavor.ClusterAgent {
-		return nil
-	}
-
 	// A replica that doesn't know whether it is the leader behaves as a
 	// follower. The error is the failure of the run, so it isn't logged too.
 	leader, err := c.leader()
@@ -175,8 +164,6 @@ func (c *Check) Run() error {
 // isSynced reads the gate and logs its changes.
 func (c *Check) isSynced() bool {
 	synced := c.gate != nil && c.gate.Synced()
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if synced != c.synced {
 		c.synced = synced
 		if synced {
@@ -319,8 +306,6 @@ func (c *Check) logTaintedKAIPair(result engine.Result, nodes []engine.Node) {
 		}
 	}
 	key := result.Topology.Name + "/" + result.Topology.NodeGroup
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if tainted == 0 || usable > 0 {
 		delete(c.taintedKAIPairs, key)
 		return
@@ -344,12 +329,10 @@ func (c *Check) commonTags() []string {
 
 	name, id := c.cluster()
 	if name == "" {
-		c.mu.Lock()
 		if !c.warnedNoClusterName {
 			c.warnedNoClusterName = true
 			log.Warnf("%s: the cluster name is unknown, so the metrics have no kube_cluster_name tag and topologies of the same name in different clusters can't be told apart; set cluster_name", CheckName)
 		}
-		c.mu.Unlock()
 	} else {
 		common = appendUnique(common, tags.KubeClusterName+":"+name)
 		if tagName := c.cfg.GetString("cluster_checks.cluster_tag_name"); tagName != "" && !c.cfg.GetBool("disable_cluster_name_tag_key") {
@@ -365,8 +348,6 @@ func (c *Check) commonTags() []string {
 // capLevel records whether a level has too many domains for the domain.gpus
 // series, and logs it once.
 func (c *Check) capLevel(key string, domains int, capped bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !capped {
 		delete(c.cappedLevels, key)
 		return

@@ -31,7 +31,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology/engine"
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
-	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -59,10 +58,6 @@ type env struct {
 
 func newEnv(t *testing.T, overrides map[string]interface{}) *env {
 	t.Helper()
-
-	previous := flavor.GetFlavor()
-	flavor.SetFlavor(flavor.ClusterAgent)
-	t.Cleanup(func() { flavor.SetFlavor(previous) })
 
 	cfgValues := map[string]interface{}{
 		"gpu_topology.enabled":               true,
@@ -484,14 +479,6 @@ func TestNothingIsSentBeforeTheStoresAreSynced(t *testing.T) {
 
 	e.gate.synced = true
 	assert.NotEmpty(t, e.run(t))
-}
-
-func TestNothingIsSentOutsideTheClusterAgent(t *testing.T) {
-	e := newEnv(t, nil)
-	e.exampleA()
-	flavor.SetFlavor(flavor.DefaultAgent)
-
-	assert.Empty(t, e.run(t))
 }
 
 func TestNothingIsSentWithoutATopologyAwareFlavor(t *testing.T) {
