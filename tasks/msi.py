@@ -2,9 +2,7 @@
 msi namespaced tasks
 """
 
-import ctypes
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -18,6 +16,8 @@ from gitlab.v4.objects import Project
 from invoke import task
 from invoke.exceptions import Exit, UnexpectedExit
 
+from tasks.libs.build.bazel import bazel
+from tasks.libs.build.msi_option_tables import MsiOptionTableError, validate_msi_option_tables
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
 from tasks.libs.common.utils import download_to_tempfile, running_in_ci, timed
 from tasks.libs.dependencies import get_effective_dependencies_env
@@ -243,32 +243,13 @@ def _build(
             # returned an error code, reraise exception
             raise
 
-    # Build the generated catalog as declared Bazel outputs, then stage them with
-    # the installer sources. This keeps generation reproducible and in Bazel's graph.
-    catalog_target = "//pkg/fleet/installer/cmd/msi-options-codegen:msi_option_catalog"
-    if not ctx.run(f"bazel build --remote_download_outputs=toplevel {catalog_target}", warn=True, env=env):
-        raise Exit("Could not build the MSI option catalog", code=1)
-
-    output_files = ctx.run(
-        f"bazel cquery --output=files {catalog_target}", env=env, hide=True
-    ).stdout.splitlines()
-    execution_root = ctx.run("bazel info execution_root", env=env, hide=True).stdout.strip()
-    if not execution_root:
-        raise Exit("Could not locate the Bazel execution root for the MSI option catalog", code=1)
-
-    outputs_by_name = {
-        os.path.basename(output): output if os.path.isabs(output) else os.path.join(execution_root, output)
-        for output in output_files
-    }
-    try:
-        generated_catalog = outputs_by_name["MsiOptionCatalog.cs"]
-        option_manifest = outputs_by_name["MsiOptionCatalog.json"]
-    except KeyError as e:
-        raise Exit(f"Bazel did not report the expected MSI option catalog output: {e.args[0]}", code=1) from e
-    staged_catalog = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.cs")
-    staged_manifest = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.json")
-    shutil.copy2(generated_catalog, staged_catalog)
-    shutil.copy2(option_manifest, staged_manifest)
+    # Generate the option catalog with Bazel and install it into the staged installer sources.
+    bazel(
+        "run",
+        "//pkg/fleet/installer/cmd/msi-options-codegen:install_msi_option_catalog",
+        "--",
+        f"--destdir={os.path.join(BUILD_SOURCE_DIR, 'AgentCustomActions')}",
+    )
 
     # Create NuGet.config to set packages dir
     with open(NUGET_CONFIG_FILE, 'w') as f:
@@ -345,138 +326,11 @@ def _build_msi(ctx, env, outdir, name, allowlist, option_manifest=None):
     sign_file(ctx, out_file)
 
 
-def _read_msi_property_value(msi, name):
-    """Read a Property value using the MSI API, including values beyond msilib's buffer."""
-    msi_api = ctypes.WinDLL("msi")
-    handle = ctypes.c_uint
-    msi_api.MsiOpenDatabaseW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.POINTER(handle)]
-    msi_api.MsiDatabaseOpenViewW.argtypes = [handle, ctypes.c_wchar_p, ctypes.POINTER(handle)]
-    msi_api.MsiCreateRecord.argtypes = [ctypes.c_uint]
-    msi_api.MsiCreateRecord.restype = handle
-    msi_api.MsiRecordSetStringW.argtypes = [handle, ctypes.c_uint, ctypes.c_wchar_p]
-    msi_api.MsiViewExecute.argtypes = [handle, handle]
-    msi_api.MsiViewFetch.argtypes = [handle, ctypes.POINTER(handle)]
-    msi_api.MsiRecordGetStringW.argtypes = [handle, ctypes.c_uint, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint)]
-    msi_api.MsiCloseHandle.argtypes = [handle]
-    msi_api.MsiViewClose.argtypes = [handle]
-
-    database = handle()
-    view = handle()
-    parameter = handle()
-    row = handle()
-    handles = []
-    try:
-        status = msi_api.MsiOpenDatabaseW(msi, None, ctypes.byref(database))
-        if status:
-            raise Exit(f"Could not open MSI database (Windows Installer error {status})")
-        handles.append(database)
-        query = "SELECT `Value` FROM `Property` WHERE `Property` = ?"
-        status = msi_api.MsiDatabaseOpenViewW(database, query, ctypes.byref(view))
-        if status:
-            raise Exit(f"Could not query MSI Property table (Windows Installer error {status})")
-        handles.append(view)
-        parameter = msi_api.MsiCreateRecord(1)
-        handles.append(parameter)
-        status = msi_api.MsiRecordSetStringW(parameter, 1, name)
-        if status:
-            raise Exit(f"Could not set MSI query parameter (Windows Installer error {status})")
-        status = msi_api.MsiViewExecute(view, parameter)
-        if status:
-            raise Exit(f"Could not execute MSI Property query (Windows Installer error {status})")
-        status = msi_api.MsiViewFetch(view, ctypes.byref(row))
-        if status == 259:
-            return None
-        if status:
-            raise Exit(f"Could not fetch MSI Property row (Windows Installer error {status})")
-        handles.append(row)
-        length = ctypes.c_uint(0)
-        status = msi_api.MsiRecordGetStringW(row, 1, None, ctypes.byref(length))
-        if status not in (0, 234):
-            raise Exit(f"Could not read MSI Property value (Windows Installer error {status})")
-        buffer = ctypes.create_unicode_buffer(length.value + 1)
-        buffer_length = ctypes.c_uint(length.value + 1)
-        status = msi_api.MsiRecordGetStringW(row, 1, buffer, ctypes.byref(buffer_length))
-        if status:
-            raise Exit(f"Could not read MSI Property value (Windows Installer error {status})")
-        return buffer.value
-    finally:
-        if view.value:
-            msi_api.MsiViewClose(view)
-        for item in reversed(handles):
-            if item.value if isinstance(item, ctypes.c_uint) else item:
-                msi_api.MsiCloseHandle(item)
-
-
-def _has_msi_property(db, name):
-    with MsiClosing(db.OpenView("SELECT `Property` FROM `Property` WHERE `Property` = ?")) as view:
-        record = msilib.CreateRecord(1)
-        record.SetString(1, name)
-        view.Execute(record)
-        return view.Fetch() is not None
-
-
-def _read_msi_row(db, query, key):
-    with MsiClosing(db.OpenView(query)) as view:
-        record = msilib.CreateRecord(1)
-        record.SetString(1, key)
-        view.Execute(record)
-        return view.Fetch()
-
-
-def _msi_options_handoff_actions(db):
-    """Return deferred action names whose CustomActionData reads dd_msi_options."""
-    actions = []
-    with MsiClosing(db.OpenView("SELECT `Type`, `Source`, `Target` FROM `CustomAction`")) as view:
-        view.Execute(None)
-        row = view.Fetch()
-        while row is not None:
-            action_type = row.GetInteger(1)
-            source = row.GetString(2)
-            target = row.GetString(3) or ""
-            # Type 51 is the SetProperty custom action used to populate CustomActionData;
-            # its Source is the deferred action whose data it sets.
-            if (action_type & 0x3F) == 51 and "dd_msi_options" in target:
-                if not source:
-                    raise Exit("MSI_OPTIONS CustomActionData handoff has no recipient action")
-                actions.append(source)
-            row = view.Fetch()
-    return actions
-
-
 def _validate_msi_option_tables(msi, option_manifest):
-    """Verify the compiled MSI metadata and action-data redaction against the Go catalog."""
-    with open(option_manifest, encoding="utf-8") as manifest_file:
-        options = json.load(manifest_file)
-
-    with MsiClosing(msilib.OpenDatabase(msi, msilib.MSIDBOPEN_READONLY)) as db:
-        hidden = set((_read_msi_property_value(msi, "MsiHiddenProperties") or "").split(";"))
-        secure = set((_read_msi_property_value(msi, "SecureCustomProperties") or "").split(";"))
-        for option in options:
-            name = option["Name"]
-            if name not in secure:
-                raise Exit(f"MSI option {name} is not secure across the client-to-server boundary")
-            if (name in hidden) != option["Secret"]:
-                classification = "hidden" if option["Secret"] else "not hidden"
-                raise Exit(f"MSI option {name} should be {classification} in the MSI metadata")
-            # A default value would be passed to every deferred action that references the property.
-            if _has_msi_property(db, name):
-                raise Exit(f"MSI option {name} unexpectedly has a Property-table row")
-
-        if "SITE" not in secure:
-            raise Exit("MSI site selection is not secure across the client-to-server boundary")
-        if _has_msi_property(db, "dd_msi_options"):
-            raise Exit("Deferred MSI option payload unexpectedly has a Property-table row")
-        if "dd_msi_options" not in hidden:
-            raise Exit("Deferred MSI option payload is not included in MsiHiddenProperties")
-        handoff_actions = _msi_options_handoff_actions(db)
-        if not handoff_actions:
-            raise Exit("No CustomActionData handoff references dd_msi_options")
-        for action_name in handoff_actions:
-            action = _read_msi_row(db, "SELECT `Type` FROM `CustomAction` WHERE `Action` = ?", action_name)
-            if not action:
-                raise Exit(f"MSI_OPTIONS CustomActionData recipient {action_name} is not registered")
-            if not (action.GetInteger(1) & 0x2000):
-                raise Exit(f"MSI_OPTIONS CustomActionData recipient {action_name} does not have a hidden target")
+    try:
+        validate_msi_option_tables(msi, option_manifest)
+    except MsiOptionTableError as e:
+        raise Exit(str(e), code=1) from e
 
 
 def _build_datadog_interop(ctx, env, configuration, arch, vstudio_root):

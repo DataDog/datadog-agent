@@ -69,6 +69,18 @@ py_binary(
     main = "libs/build/go_tags.py",
 )
 
+# Validates the option metadata of a built Agent MSI against the generated catalog
+# (//pkg/fleet/installer/cmd/msi-options-codegen:msi_option_catalog). `dda inv msi.build`
+# calls the same module directly until the MSI itself is built by Bazel.
+# bazel run //tasks:validate_msi_option_tables -- <agent.msi> <MsiOptionCatalog.json>
+py_binary(
+    name = "validate_msi_option_tables",
+    srcs = ["libs/build/msi_option_tables.py"],
+    main = "libs/build/msi_option_tables.py",
+    # Reads the MSI database through the Windows Installer API.
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
 py_binary(
     name = "check_renovate_bazel_coverage",
     srcs = ["renovate.py"],
