@@ -60,7 +60,12 @@ func TestJSONSentSizeMatchesEncoder(t *testing.T) {
 		for range r.Intn(5) {
 			tags = append(tags, randomString(r, r.Intn(6))+[]string{"", ":x", "pod_name:y"}[r.Intn(3)])
 		}
-		msg.Origin.SetTags(tags)
+		if split := r.Intn(len(tags) + 1); r.Intn(2) == 0 {
+			var snapshots message.TagSnapshotter
+			msg.Origin.SetTagsWithSnapshot(tags, snapshots.Get(src, nil, tags[:split]), tags[split:])
+		} else {
+			msg.Origin.SetTags(tags)
+		}
 		if r.Intn(2) == 0 {
 			msg.Hostname = randomString(r, r.Intn(8))
 		}
@@ -77,9 +82,10 @@ func BenchmarkSentSize(b *testing.B) {
 	src := sources.NewLogSource("", &config.LogsConfig{Source: "java", Service: "payments-api", Tags: []string{"team:payments"}})
 	tags := []string{"kube_namespace:payments", "pod_name:payments-api-7d9f8c6b5-x2lqp", "kube_container_name:api",
 		"image_name:registry.example.com/payments/api", "image_tag:v2.41.3", "env:prod", "version:2.41.3"}
+	var snapshots message.TagSnapshotter
 	content := []byte(`2026-12-09T10:00:00.000Z INFO [http-nio-8080-exec-7] OrderController - Processed order id=91 "user"=42 latency_ms=12`)
 	msg := message.NewMessageWithSource(content, message.StatusInfo, src, time.Now().UnixNano())
-	msg.Origin.SetTags(tags)
+	msg.Origin.SetTagsWithSnapshot(tags, snapshots.Get(src, nil, tags), nil)
 	p := New(nil, nil, nil, nil, nil, NewJSONEncoder(false), &diagnostic.NoopMessageReceiver{}, nil,
 		metrics.NewNoopPipelineMonitor("0"), "0")
 	b.ReportAllocs()

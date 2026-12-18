@@ -20,8 +20,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
-const quotaEnabledKey = "logs_config.quota_enforcement.enabled"
-
 const (
 	hostTagsPollEvery = time.Minute
 	hostnameTimeout   = 5 * time.Second
