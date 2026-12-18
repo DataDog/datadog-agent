@@ -2,15 +2,15 @@ runner: kind
 runtime_config:
   # The workload Pods must run real containers on the Node of the Node Agent, so the case does not use KWOK.
   kwok: false
-# CI can replace these images with the images of the commit. The defaults are the images that Operator 1.31.0 selects.
+# CI can replace these images with the images of the commit. The defaults are the latest release, 7.86.3, not the images that Operator 1.31.0 selects.
 # The workload in activity/ uses the Node Agent image as a plain shell image, because it is already on the Node.
 parameters:
   node_agent_image:
     type: image
-    default: "registry.datadoghq.com/agent:7.84.1"
+    default: "registry.datadoghq.com/agent:7.86.3"
   cluster_agent_image:
     type: image
-    default: "registry.datadoghq.com/cluster-agent:7.84.1"
+    default: "registry.datadoghq.com/cluster-agent:7.86.3"
 helm:
   - release_name: datadog-operator
     repository: https://helm.datadoghq.com
