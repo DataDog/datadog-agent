@@ -27,7 +27,7 @@ type testOpts struct {
 	securityProfileMaxImageTags             int
 	enableAnomalyDetection                  bool
 	anomalyDetectionEventCooldown           time.Duration
-	anomalyDetectionPerImageName            bool
+	anomalyDetectionPerImageTag             bool
 	workloadProfileStorageDir               string
 	workloadProfilePersistencePeriod        time.Duration
 	workloadProfileEventTypes               []string
