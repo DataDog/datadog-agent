@@ -120,15 +120,16 @@ func (s *worker) run() {
 			sent := false
 			for !sent {
 				for _, destSender := range reliableDestinations {
-					// Never send non-MRF payloads to MRF destinations. Skipping the
-					// destination must not mark the payload as sent: only a destination
-					// that actually accepts the payload may do that. Otherwise the
-					// worker stops waiting for the main destination while it is
-					// retrying and ends up dropping the payload once its buffer is
-					// full, instead of blocking the pipeline as it would with no MRF
-					// destination configured.
+					// Never send non-MRF payloads to MRF destinations. While failover is
+					// off, skipping must not mark the payload as sent, so the worker waits
+					// for main as it does without MRF instead of dropping the payload.
 					if destSender.destination.IsMRF() && !payload.IsMRF() {
 						log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
+						// During an active failover main may be down for good: do not hold
+						// the MRF payloads queued behind this one on main.
+						if s.config.GetBool("multi_region_failover.failover_logs") {
+							sent = true
+						}
 						continue
 					}
 

@@ -1,8 +1,10 @@
 ---
 fixes:
   - |
-    Fix the log agent dropping logs when ``multi_region_failover.enabled`` is set
-    and the main logs endpoint returns errors (for example 5xx responses or
-    timeouts) while failover is not active. The agent now retries the main
-    endpoint and pauses the pipeline instead of silently discarding logs, the
-    same behavior as when multi-region failover is not configured.
+    Agents with ``multi_region_failover.enabled`` no longer drop logs while
+    the main logs endpoint retries after errors (for example 5xx responses or
+    timeouts) and failover is not active. The Agent now applies backpressure:
+    it pauses the logs pipeline until the main endpoint recovers, the same as
+    when multi-region failover is not configured. During an active failover,
+    logs bound only for the main endpoint still do not hold up the logs sent
+    to the failover region.
