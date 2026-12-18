@@ -74,19 +74,21 @@ func newDNSParser(layerType gopacket.LayerType, cfg *config.Config) *dnsParser {
 	dnsPayload := &layers.DNS{}
 	queryTypes := getRecordedQueryTypes(cfg)
 
-	var linkLayer gopacket.DecodingLayer
-	if layerType == layers.LayerTypeLoopback {
-		linkLayer = &layers.Loopback{}
-	} else {
-		linkLayer = &layers.Ethernet{}
-	}
 	stack := []gopacket.DecodingLayer{
-		linkLayer,
 		ipv4Payload,
 		ipv6Payload,
 		udpPayload,
 		tcpPayload,
 		dnsPayload,
+	}
+	// Packets that start at their network header (IPv4 or IPv6) need no
+	// link-layer decoder.
+	switch layerType {
+	case layers.LayerTypeIPv4, layers.LayerTypeIPv6:
+	case layers.LayerTypeLoopback:
+		stack = append(stack, &layers.Loopback{})
+	default:
+		stack = append(stack, &layers.Ethernet{})
 	}
 
 	qtypelist := make([]string, len(queryTypes))

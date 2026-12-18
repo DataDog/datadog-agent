@@ -20,6 +20,7 @@ var allowedpathsAllowedSymbols = []string{
 	"bytes.Buffer",                       // 🟢 in-memory byte buffer; collects sandbox warnings for deferred output.
 	"context.Context",                    // 🟢 context type used to signal cancellation; no I/O or side effects.
 	"errors.As",                          // 🟢 error type assertion; pure function, no I/O.
+	"errors.AsType",                      // 🟢 generic error type assertion; pure function, no I/O.
 	"errors.Is",                          // 🟢 error comparison; pure function, no I/O.
 	"errors.New",                         // 🟢 creates a simple error value; pure function, no I/O.
 	"fmt.Errorf",                         // 🟢 formatted error creation; pure function, no I/O.
@@ -75,6 +76,7 @@ var allowedpathsAllowedSymbols = []string{
 	"path/filepath.Rel",                  // 🟢 returns relative path; pure path computation.
 	"path/filepath.Separator",            // 🟢 OS path separator constant; pure constant.
 	"path/filepath.VolumeName",           // 🟢 extracts a Windows drive or UNC prefix before raw stat operand component traversal; pure function.
+	"slices.Contains",                    // 🟢 checks whether a slice contains a value; pure function, no I/O.
 	"slices.SortFunc",                    // 🟢 sorts a slice with a comparison function; pure function, no I/O.
 	"sync.Once",                          // 🟢 ensures one-time execution; used to close file descriptors at most once.
 	"strings.Compare",                    // 🟢 compares two strings lexicographically; pure function, no I/O.

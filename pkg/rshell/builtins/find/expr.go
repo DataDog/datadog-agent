@@ -540,7 +540,7 @@ func (p *parser) parsePermPredicate() (*expr, error) {
 // copy-bits (g=u, o=g, etc.), and conditional execute (X).
 func parseSymbolicMode(s string) (uint64, error) {
 	var mode uint64
-	for _, clause := range strings.Split(s, ",") {
+	for clause := range strings.SplitSeq(s, ",") {
 		if len(clause) == 0 {
 			return 0, errors.New("empty clause")
 		}

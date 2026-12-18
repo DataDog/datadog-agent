@@ -358,10 +358,7 @@ func (e *ArgsEnvsEvent) UnmarshalBinary(data []byte) (int, error) {
 	}
 
 	e.ID = binary.NativeEndian.Uint64(data[0:8])
-	e.Size = binary.NativeEndian.Uint32(data[8:12])
-	if e.Size > sharedconsts.MaxArgEnvSize {
-		e.Size = sharedconsts.MaxArgEnvSize
-	}
+	e.Size = min(binary.NativeEndian.Uint32(data[8:12]), sharedconsts.MaxArgEnvSize)
 
 	argsEnvSize := int(e.Size)
 	data = data[12:]
@@ -886,7 +883,7 @@ func parseHelpers(helpers []uint64) []uint32 {
 	}
 	rep := make([]uint32, 0, popcnt)
 
-	for i := 0; i < 192; i++ {
+	for i := range 192 {
 		add := false
 		if i < 64 {
 			if helpers[0]&(1<<i) == (1 << i) {
@@ -1095,7 +1092,7 @@ func (adlc *ActivityDumpLoadConfig) EventUnmarshalBinary(data []byte) (int, erro
 	}
 
 	eventMask := binary.NativeEndian.Uint64(data[0:8])
-	for i := uint64(0); i < 64; i++ {
+	for i := range uint64(64) {
 		if eventMask&(1<<i) == (1 << i) {
 			adlc.TracedEventTypes = append(adlc.TracedEventTypes, EventType(i)+FirstDiscarderEventType)
 		}
@@ -1457,7 +1454,7 @@ func (e *SyscallsEvent) UnmarshalBinary(data []byte) (int, error) {
 
 	for i, b := range data[8:72] {
 		// compute the ID of the syscall
-		for j := 0; j < 8; j++ {
+		for j := range 8 {
 			if b&(1<<j) > 0 {
 				e.Syscalls = append(e.Syscalls, Syscall(i*8+j))
 			}

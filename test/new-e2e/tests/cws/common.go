@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/xeipuuv/gojsonschema"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DataDog/datadog-agent/pkg/security/secl/schemas"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
@@ -87,7 +87,7 @@ func (a *agentSuite) Test02Selftests() {
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_open", "missing selftest result")
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_chmod", "missing selftest result")
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_chown", "missing selftest result")
-			validateEventSchema(c, &event.Event, "self_test_schema.json")
+			validateEventSchema(c, &event.Event, "self_test.schema.json")
 		})
 	}, 4*time.Minute, 10*time.Second)
 }
@@ -379,9 +379,9 @@ func validateEventSchema(t assert.TestingT, e *api.Event, schemaFileName string)
 		return
 	}
 
-	fs := os.DirFS("../../../../pkg/security/secl")
+	// the schemas are embedded: the tests may not run from the source tree, as with bazel run
 	documentLoader := gojsonschema.NewBytesLoader(b)
-	schemaLoader := gojsonschema.NewReferenceLoaderFileSystem("file:///schemas/"+schemaFileName, http.FS(fs))
+	schemaLoader := gojsonschema.NewReferenceLoaderFileSystem("file:///"+schemaFileName, http.FS(schemas.AssetFS))
 	result, err := gojsonschema.Validate(schemaLoader, documentLoader)
 	if !assert.NoError(t, err) {
 		return

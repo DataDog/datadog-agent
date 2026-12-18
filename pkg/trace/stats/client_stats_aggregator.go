@@ -196,8 +196,9 @@ func (a *ClientStatsAggregator) add(now time.Time, p *pb.ClientStatsPayload) {
 	}()
 
 	// populate container tags data on the payload
-	a.setVersionDataFromContainerTags(p)
-	a.addPeerK8sScope(p)
+	cTags := containerTagsLookup{lookup: a.conf.ContainerTags, containerID: p.ContainerID}
+	a.setVersionDataFromContainerTags(p, &cTags)
+	a.addPeerK8sScope(p, &cTags)
 	p.ProcessTagsHash = processTagsHash(p.ProcessTags)
 	// compute the PayloadAggregationKey, common for all buckets within the payload
 	payloadAggKey := newPayloadAggregationKey(p.Env, p.Hostname, p.Version, p.ContainerID, p.GitCommitSha, p.ImageTag, p.Lang, p.ProcessTagsHash, p.Service)
@@ -237,38 +238,67 @@ func (a *ClientStatsAggregator) flushPayloads(p []*pb.ClientStatsPayload) {
 	})
 }
 
-func (a *ClientStatsAggregator) setVersionDataFromContainerTags(p *pb.ClientStatsPayload) {
+// containerTagsLookup looks up the container tags of a payload at most once: the
+// version data and the peer.k8s.* tags may both need them.
+type containerTagsLookup struct {
+	lookup      func(containerID string) ([]string, error)
+	containerID string
+
+	done bool
+	tags []string
+	err  error
+}
+
+// get returns the container tags, looking them up on the first call. It returns no
+// tags and no error when the payload has no container ID.
+func (l *containerTagsLookup) get() ([]string, error) {
+	if !l.done {
+		l.done = true
+		if l.containerID != "" && l.lookup != nil {
+			l.tags, l.err = l.lookup(l.containerID)
+		}
+	}
+	return l.tags, l.err
+}
+
+// setVersionDataFromContainerTags fills the image tag, git commit SHA and version of p
+// that are empty from the tags of the container that sent p.
+func (a *ClientStatsAggregator) setVersionDataFromContainerTags(p *pb.ClientStatsPayload, cTags *containerTagsLookup) {
 	// No need to go any further if we already have the information in the payload.
 	if p.ImageTag != "" && p.GitCommitSha != "" && p.Version != "" {
 		return
 	}
-	if p.ContainerID != "" {
-		cTags, err := a.conf.ContainerTags(p.ContainerID)
-		if err != nil {
-			log.Errorf("Client stats aggregator is unable to resolve container ID (%s) to container tags: %v", p.ContainerID, err)
-		} else {
-			gitCommitSha, imageTag, appVersion := version.GetVersionDataFromContainerTags(cTags)
-			// Only override if the payload's original values were empty strings.
-			if p.ImageTag == "" {
-				p.ImageTag = imageTag
-			}
-			if p.GitCommitSha == "" {
-				p.GitCommitSha = gitCommitSha
-			}
-			if p.Version == "" {
-				p.Version = appVersion
-			}
-		}
+	if p.ContainerID == "" {
+		return
+	}
+	tags, err := cTags.get()
+	if err != nil {
+		log.Errorf("Client stats aggregator is unable to resolve container ID (%s) to container tags: %v", p.ContainerID, err)
+		return
+	}
+	gitCommitSha, imageTag, appVersion := version.GetVersionDataFromContainerTags(tags)
+	// Only override if the payload's original values were empty strings.
+	if p.ImageTag == "" {
+		p.ImageTag = imageTag
+	}
+	if p.GitCommitSha == "" {
+		p.GitCommitSha = gitCommitSha
+	}
+	if p.Version == "" {
+		p.Version = appVersion
 	}
 }
 
 // addPeerK8sScope adds the peer.k8s.* tags to the peer tags of the payload's grouped stats.
-func (a *ClientStatsAggregator) addPeerK8sScope(p *pb.ClientStatsPayload) {
+func (a *ClientStatsAggregator) addPeerK8sScope(p *pb.ClientStatsPayload, cTags *containerTagsLookup) {
 	clusterUIDTag := a.peerK8sClusterUIDTag.get(a.conf)
 	if clusterUIDTag == "" {
 		return
 	}
-	scope := newPeerK8sScope(clusterUIDTag)
+	scope := newPeerK8sScope(clusterUIDTag, "")
+	// Only bare service names need the caller's namespace: find it on first use,
+	// so that payloads without bare names do not look up container tags.
+	callerNamespaceSet := false
 	for _, b := range p.Stats {
 		if b == nil {
 			continue
@@ -277,10 +307,30 @@ func (a *ClientStatsAggregator) addPeerK8sScope(p *pb.ClientStatsPayload) {
 			if gs == nil {
 				continue
 			}
+			if !callerNamespaceSet && scope.needsCallerNamespace(gs.PeerTags) {
+				scope.callerNamespace = callerKubeNamespace(p, cTags)
+				callerNamespaceSet = true
+			}
 			// the payload's slices are not ours to modify
 			gs.PeerTags = scope.appendTagsCopy(gs.PeerTags)
 		}
 	}
+}
+
+// callerKubeNamespace returns the Kubernetes namespace of the container that sent p,
+// from its container tags, or else from the tags sent with p, for example when the
+// tagger does not know the container yet.
+func callerKubeNamespace(p *pb.ClientStatsPayload, cTags *containerTagsLookup) string {
+	tags, err := cTags.get()
+	if err != nil {
+		// Only a debug log: the tagger may not know the container yet, and the tags sent
+		// with p are the fallback.
+		log.Debugf("Client stats aggregator is unable to resolve container ID (%s) to container tags for its Kubernetes namespace: %v", p.ContainerID, err)
+	}
+	if ns := KubeNamespaceFromTags(tags); ns != "" {
+		return ns
+	}
+	return KubeNamespaceFromTags(p.Tags)
 }
 
 // alignAggTs aligns time to the aggregator timestamps.
