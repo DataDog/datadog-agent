@@ -145,6 +145,27 @@ func TestCollectReportsUnavailableConnections(t *testing.T) {
 	require.Equal(t, "could not collect DCV connections", result.Error)
 }
 
+func TestCollectEmptyDCVNeedsAnEmptyWindowsConsole(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{"list-sessions": nil}}
+	collect := func(windows vdimodel.WindowsInventory) vdimodel.ProviderInventory {
+		return Collect(context.Background(), runner, func() vdimodel.WindowsInventory { return windows })
+	}
+
+	signedIn := collect(windowsConsole("desktop-user", time.Unix(100, 0)))
+	require.Equal(t, vdimodel.StatusPartial, signedIn.Status)
+	require.Equal(t, "DCV has no console session while Windows has a console user", signedIn.Error)
+	require.Empty(t, signedIn.Sessions)
+
+	failed := collect(vdimodel.WindowsInventory{SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusError}})
+	require.Equal(t, vdimodel.StatusPartial, failed.Status)
+
+	signedOut := windowsConsole("", time.Unix(100, 0))
+	signedOut.Sessions[0].LogonAt = nil
+	empty := collect(signedOut)
+	require.Equal(t, vdimodel.StatusOK, empty.Status)
+	require.Empty(t, empty.Sessions)
+}
+
 func windowsConsole(user string, logon time.Time) vdimodel.WindowsInventory {
 	return vdimodel.WindowsInventory{
 		SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusOK},

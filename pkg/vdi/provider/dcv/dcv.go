@@ -40,7 +40,8 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 	ctx, cancel := context.WithTimeout(ctx, CollectionTimeout)
 	defer cancel()
 
-	before := consoleSession(readWindows())
+	windowsBefore := readWindows()
+	before := consoleSession(windowsBefore)
 	output, err := runner.Run(ctx, "list-sessions")
 	if err != nil {
 		result.Status = vdimodel.StatusError
@@ -61,6 +62,16 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 	}
 
 	if len(sessions) == 0 {
+		// No DCV session counts as no session only when both complete WTS
+		// enumerations show nobody on the console.
+		windowsAfter := readWindows()
+		if windowsBefore.Status != vdimodel.StatusOK || windowsAfter.Status != vdimodel.StatusOK {
+			result.Status = vdimodel.StatusPartial
+			result.Error = "could not verify the Windows console user"
+		} else if hasConsoleUser(windowsBefore) || hasConsoleUser(windowsAfter) {
+			result.Status = vdimodel.StatusPartial
+			result.Error = "DCV has no console session while Windows has a console user"
+		}
 		return result
 	}
 	// Personal runs one console session. Never guess a WTS mapping for a
@@ -115,6 +126,19 @@ func consoleUser(console *vdimodel.WindowsSession) string {
 	return console.User
 }
 
+func isConsole(candidate vdimodel.WindowsSession) bool {
+	return strings.EqualFold(candidate.Name, "console") && candidate.Protocol == "console" && candidate.WindowsSessionID != 0
+}
+
+func hasConsoleUser(inventory vdimodel.WindowsInventory) bool {
+	for _, candidate := range inventory.Sessions {
+		if isConsole(candidate) && candidate.User != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func consoleSession(inventory vdimodel.WindowsInventory) *vdimodel.WindowsSession {
 	if inventory.Status != vdimodel.StatusOK {
 		return nil
@@ -122,7 +146,7 @@ func consoleSession(inventory vdimodel.WindowsInventory) *vdimodel.WindowsSessio
 	var console *vdimodel.WindowsSession
 	for i := range inventory.Sessions {
 		candidate := &inventory.Sessions[i]
-		if !strings.EqualFold(candidate.Name, "console") || candidate.Protocol != "console" || candidate.WindowsSessionID == 0 {
+		if !isConsole(*candidate) {
 			continue
 		}
 		if console != nil {
