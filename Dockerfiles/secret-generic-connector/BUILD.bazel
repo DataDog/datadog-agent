@@ -65,13 +65,11 @@ boringcrypto_image_manifest(
 image_push(
     name = "push",
     image = ":image",
-    registry = "registry.ddbuild.io",
     repository = _REPOSITORY,
 )
 
 image_push(
     name = "push_fips",
     image = ":image_fips",
-    registry = "registry.ddbuild.io",
     repository = _REPOSITORY,
 )
