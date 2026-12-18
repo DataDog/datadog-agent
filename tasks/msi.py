@@ -246,12 +246,25 @@ def _build(
     # Build the generated catalog as declared Bazel outputs, then stage them with
     # the installer sources. This keeps generation reproducible and in Bazel's graph.
     catalog_target = "//pkg/fleet/installer/cmd/msi-options-codegen:msi_option_catalog"
-    if not ctx.run(f"bazel build {catalog_target}", warn=True, env=env):
+    if not ctx.run(f"bazel build --remote_download_outputs=toplevel {catalog_target}", warn=True, env=env):
         raise Exit("Could not build the MSI option catalog", code=1)
 
-    catalog_output_dir = os.path.join("bazel-bin", "pkg", "fleet", "installer", "cmd", "msi-options-codegen")
-    generated_catalog = os.path.join(catalog_output_dir, "MsiOptionCatalog.cs")
-    option_manifest = os.path.join(catalog_output_dir, "MsiOptionCatalog.json")
+    output_files = ctx.run(
+        f"bazel cquery --output=files {catalog_target}", env=env, hide=True
+    ).stdout.splitlines()
+    execution_root = ctx.run("bazel info execution_root", env=env, hide=True).stdout.strip()
+    if not execution_root:
+        raise Exit("Could not locate the Bazel execution root for the MSI option catalog", code=1)
+
+    outputs_by_name = {
+        os.path.basename(output): output if os.path.isabs(output) else os.path.join(execution_root, output)
+        for output in output_files
+    }
+    try:
+        generated_catalog = outputs_by_name["MsiOptionCatalog.cs"]
+        option_manifest = outputs_by_name["MsiOptionCatalog.json"]
+    except KeyError as e:
+        raise Exit(f"Bazel did not report the expected MSI option catalog output: {e.args[0]}", code=1) from e
     staged_catalog = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.cs")
     staged_manifest = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.json")
     shutil.copy2(generated_catalog, staged_catalog)
