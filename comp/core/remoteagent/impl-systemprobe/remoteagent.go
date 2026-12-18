@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
@@ -27,7 +28,9 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/pkg/compliance/statusregistry"
 	pbcore "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/security/flareregistry"
+	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 )
 
@@ -70,6 +73,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 	metrics.SetAgentIdentity("system-probe")
 
 	remoteagentImpl := &remoteagentImpl{
+		healthReports:     module.HealthReports,
 		log:               reqs.Log,
 		ipc:               reqs.IPC,
 		cfg:               reqs.Config,
@@ -82,6 +86,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 	pbcore.RegisterTelemetryProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 	pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 	pbcore.RegisterFlareProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+	healthprovider.RegisterProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 
 	remoteAgentServer.Start()
 
@@ -92,6 +97,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 }
 
 type remoteagentImpl struct {
+	healthReports  func(time.Time) []module.HealthReport
 	log            log.Component
 	ipc            ipc.Component
 	cfg            config.Component
@@ -104,6 +110,20 @@ type remoteagentImpl struct {
 	pbcore.UnimplementedTelemetryProviderServer
 	pbcore.UnimplementedStatusProviderServer
 	pbcore.UnimplementedFlareProviderServer
+	healthprovider.UnimplementedProviderServer
+}
+
+func (r *remoteagentImpl) GetHealthIssues(_ context.Context, _ *healthprovider.GetHealthIssuesRequest) (*healthprovider.GetHealthIssuesResponse, error) {
+	reports := r.healthReports(time.Now())
+	response := &healthprovider.GetHealthIssuesResponse{Reports: make([]*healthprovider.HealthIssueReport, 0, len(reports))}
+	for _, report := range reports {
+		response.Reports = append(response.Reports, &healthprovider.HealthIssueReport{
+			IssueName: report.IssueName,
+			Context:   report.Context,
+			Tags:      report.Tags,
+		})
+	}
+	return response, nil
 }
 
 func (r *remoteagentImpl) GetStatusDetails(_ context.Context, _ *pbcore.GetStatusDetailsRequest) (*pbcore.GetStatusDetailsResponse, error) {
