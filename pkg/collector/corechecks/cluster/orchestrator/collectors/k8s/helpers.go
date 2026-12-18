@@ -24,7 +24,8 @@ func MustBuiltinCollector(name, version string, deps registry.Dependencies) Coll
 	panic(fmt.Sprintf("no registry resource %s with version %s", name, version))
 }
 
-// NewCRCollectorForTest builds the collector of a custom resource, as API discovery does, without a kind.
+// NewCRCollectorForTest builds the collector of a custom resource without a kind, as API discovery does when the API
+// server gives none. Unlike discovery, it passes no dependencies, so its manifests have no tagger tags.
 func NewCRCollectorForTest(name, groupVersion string) (*ResourceCollector, error) {
 	entry, err := registry.CustomResource(name, groupVersion, "")
 	if err != nil {

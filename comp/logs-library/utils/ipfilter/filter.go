@@ -116,10 +116,7 @@ func unmapPrefix(p netip.Prefix) netip.Prefix {
 	}
 	// IPv4-mapped IPv6 addresses are 128 bits; native IPv4 are 32 bits.
 	// Adjust prefix length by the 96-bit difference.
-	bits := p.Bits() - 96
-	if bits < 0 {
-		bits = 0
-	}
+	bits := max(p.Bits()-96, 0)
 	return netip.PrefixFrom(addr, bits)
 }
 

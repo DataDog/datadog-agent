@@ -66,6 +66,8 @@ func mockMetadataRequest(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(content)
 	}))
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 	return ts
 }
@@ -77,6 +79,8 @@ func mockMetadataRequestError(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		http.Error(w, "some GCE error", http.StatusInternalServerError)
 	}))
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 	return ts
 }

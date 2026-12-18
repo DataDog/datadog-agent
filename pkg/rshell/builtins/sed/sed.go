@@ -391,8 +391,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 					continue
 				}
 				if err := eng.processFileInPlace(ctx, callCtx, file); err != nil {
-					var qe *quitError
-					if errors.As(err, &qe) {
+					if qe, ok := errors.AsType[*quitError](err); ok {
 						// q command: this file's output was already committed by
 						// processFileInPlace before the quit request surfaced here;
 						// stop processing any remaining files, matching GNU sed.
@@ -460,8 +459,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			}
 			isLastFile := i == len(files)-1
 			if err := eng.processFile(ctx, callCtx, file, isLastFile); err != nil {
-				var qe *quitError
-				if errors.As(err, &qe) {
+				if qe, ok := errors.AsType[*quitError](err); ok {
 					// q command: print pattern space if requested, then exit.
 					return builtins.Result{Code: qe.code}
 				}
