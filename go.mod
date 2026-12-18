@@ -1352,4 +1352,6 @@ replace (
 	github.com/DataDog/datadog-agent/test/fakeintake => ./test/fakeintake
 	github.com/DataDog/datadog-agent/test/new-e2e => ./test/new-e2e
 	github.com/DataDog/datadog-agent/test/otel => ./test/otel
+	// Local POC: points at the libdd-rc checkout carrying RCSecretsDebugService. Remove before opening any PR.
+	github.com/DataDog/libdd-rc/ffi-hosts/go => /Users/pietro.dellino/dd/libdd-rc/ffi-hosts/go
 )

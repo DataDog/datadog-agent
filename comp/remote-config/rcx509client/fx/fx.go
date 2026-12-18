@@ -38,6 +38,7 @@ func Module() fxutil.Module {
 
 const (
 	debugServicePingURI      = "rc.x509.magic_tunnel.remote_config.v1.DebugService/Ping"
+	deliverSecretsDebugURI   = "rc.x509.magic_tunnel.remote_config.v1.RCSecretsDebugService/DeliverSecrets"
 	prepareSecretDeliveryURI = "rc.x509.magic_tunnel.remote_config.rc_secrets.v1.SecretsService/PrepareSecretDelivery"
 )
 
@@ -49,8 +50,8 @@ func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 	// each handler is registered once, by the first client, and serves every
 	// client created after it (e.g. when the org status turns the client off
 	// and on again).
-	var registerPing, registerPrepare sync.Once
-	var registerPingErr, registerPrepareErr error
+	var registerPing, registerPrepare, registerSecretsDebug sync.Once
+	var registerPingErr, registerPrepareErr, registerSecretsDebugErr error
 
 	return func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
 		client, err := rcx509.NewClient(
@@ -74,6 +75,17 @@ func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 			if registerPingErr != nil {
 				_ = client.Close()
 				return nil, fmt.Errorf("register x509 debug ping handler: %w", registerPingErr)
+			}
+
+			registerSecretsDebug.Do(func() {
+				registerSecretsDebugErr = client.RegisterHandler(deliverSecretsDebugURI, rcx509clientimpl.NewSecretDebugHandler(logger))
+				if registerSecretsDebugErr == nil {
+					logger.Info("remote config x509 secrets debug handler enabled for staging validation")
+				}
+			})
+			if registerSecretsDebugErr != nil {
+				_ = client.Close()
+				return nil, fmt.Errorf("register x509 secrets debug handler: %w", registerSecretsDebugErr)
 			}
 		}
 
