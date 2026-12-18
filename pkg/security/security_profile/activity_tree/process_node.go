@@ -384,7 +384,9 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 		syscallID := int(newSyscall)
 		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
 			if !dryRun {
-				existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats)
+				if existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 				nodes = append(nodes, &existingSyscall.NodeBase)
 			}
 			continue
@@ -437,8 +439,11 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 			stats.FilePatternLookupHits++
 		}
 		if !dryRun {
+			// only the file itself counts as an added node: a directory gains the tag of its files
 			if len(filePath) <= nextParentIndex+1 {
-				child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+				if child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			} else {
 				child.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}
@@ -509,15 +514,20 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 		// look for the DNS request type
 		for i, req := range dnsNode.Requests {
 			if req.Question.Type == evt.DNS.Question.Type {
+				// the request is the node of the event: it counts as added when it gets the tag
 				if evt.DNS.Response == nil {
-					req.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+					if req.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+						stats.markTagAdded()
+					}
 					return false, &req.NodeBase
 				}
 				// enrich the known question with the answers of this response. This deliberately still reports
 				// "nothing new": see DNSNode.mergeDNSResponse.
 				sizeBefore := dnsNode.size()
-				_, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
-				stats.recordImageTagAdded(&req.NodeBase, added)
+				if _, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime()); added {
+					stats.markTagAdded()
+					stats.recordImageTagAdded(&req.NodeBase, added)
+				}
 				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
 				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase
@@ -548,7 +558,9 @@ func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, gene
 	if ok {
 		if !dryRun {
 			imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
-			imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+			if imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+				stats.markTagAdded()
+			}
 		}
 		return false
 	}
@@ -651,7 +663,9 @@ nextCapability:
 				existingCapabilityNode.AttemptedHostUserNS == attemptedHostUserNS &&
 				existingCapabilityNode.CapableHostUserNS == capableHostUserNS {
 				if !dryRun {
-					existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+					if existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+						stats.markTagAdded()
+					}
 					nodes = append(nodes, &existingCapabilityNode.NodeBase)
 				}
 				continue nextCapability
@@ -676,15 +690,19 @@ nextCapability:
 // refreshLineage records that the process was seen for the image tag at timestamp, and gives the tag to the
 // ancestors that miss it. Since a node carries every tag of its children, the walk stops at the first ancestor
 // that already has the tag. The last seen of the ancestors catches up with their children's at the next
-// ActivityTree.SyncLastSeen.
-func (pn *ProcessNode) refreshLineage(imageTagID uint64, timestamp time.Time, stats *Stats) {
+// ActivityTree.SyncLastSeen. It returns how many process nodes of the chain did not hold the image tag yet.
+func (pn *ProcessNode) refreshLineage(imageTagID uint64, timestamp time.Time, stats *Stats) int {
 	if imageTagID == 0 {
-		return
+		return 0
 	}
-	pn.refreshImageTag(imageTagID, timestamp, stats)
+	var added int
+	if pn.refreshImageTag(imageTagID, timestamp, stats) {
+		added = 1
+	}
 	if parent, ok := pn.Parent.(*ProcessNode); ok && parent != nil && !parent.HasImageTag(imageTagID) {
-		parent.refreshLineage(imageTagID, timestamp, stats)
+		added += parent.refreshLineage(imageTagID, timestamp, stats)
 	}
+	return added
 }
 
 // syncLastSeen makes every node of the subtree of the process carry the image tags of its children, with a last

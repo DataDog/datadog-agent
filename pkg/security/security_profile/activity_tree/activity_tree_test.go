@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -1353,4 +1355,361 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	require.Len(t, nodes, 1)
 	require.Len(t, tree.Mounts, 2)
 	assert.Same(t, &tree.Mounts[1].NodeBase, nodes[0])
+}
+
+type countRecorder struct {
+	statsd.NoOpClient
+	counts map[string]map[string]int64
+}
+
+func (r *countRecorder) Count(name string, value int64, tags []string, _ float64) error {
+	if r.counts == nil {
+		r.counts = make(map[string]map[string]int64)
+	}
+	if r.counts[name] == nil {
+		r.counts[name] = make(map[string]int64)
+	}
+	r.counts[name][strings.Join(tags, ",")] += value
+	return nil
+}
+
+func TestStatsSendStatsEventProcessedTags(t *testing.T) {
+	stats := NewActivityTreeNodeStats()
+	stats.counts[model.FileOpenEventType].processedCount.Add(3)
+	stats.counts[model.ExecEventType].processedCount.Add(2)
+
+	recorder := &countRecorder{}
+	require.NoError(t, stats.SendStats(recorder, "security_profile"))
+
+	assert.Equal(t, map[string]int64{
+		"tree_type:security_profile,event_type:open": 3,
+		"tree_type:security_profile,event_type:exec": 2,
+	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
+}
+
+func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	// the process cache entry of the event (lineage included) is what insertion walks
+	event := newExecTestEventWithAncestors([]model.Process{{
+		PIDContext: model.PIDContext{Pid: 100},
+		FileEvent:  model.FileEvent{PathnameStr: "/bin/app"},
+		ExecTime:   now,
+	}})
+	// the validator only accepts the processes of the container "123"
+	event.ProcessCacheEntry.ContainerContext.ContainerID = "123"
+	event.Type = uint32(model.FileOpenEventType)
+	event.Timestamp = now
+	event.Open.File.PathnameStr = "/etc/hosts"
+
+	inserted, _, _, err := tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.True(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Same tag: no new node added.
+	inserted, _, _, err = tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Register "v2" with the activity of another process, so that the lookups below run the dry run
+	// of the insertion instead of returning early on an unknown image tag.
+	other := newExecTestEventWithAncestors([]model.Process{{
+		PIDContext: model.PIDContext{Pid: 200},
+		FileEvent:  model.FileEvent{PathnameStr: "/bin/other"},
+		ExecTime:   now,
+	}})
+	other.ProcessCacheEntry.ContainerContext.ContainerID = "123"
+	other.Type = uint32(model.FileOpenEventType)
+	other.Timestamp = now
+	other.Open.File.PathnameStr = "/tmp/other"
+	_, _, _, err = tree.Insert(other, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	execAdded := tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load()
+	openAdded := tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load()
+
+	// Contains (dryRun) with a tag the nodes don't hold yet must neither tag them nor increment addedCount,
+	// whether or not the lookup would insert the missing processes.
+	for _, insertMissingProcesses := range []bool{false, true} {
+		_, err = tree.Contains(event, insertMissingProcesses, "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.Equal(t, execAdded, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+		assert.Equal(t, openAdded, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+	}
+
+	// New tag on existing nodes: no node is created (newEntry stays false), but the tag added to
+	// the open node and its propagated process lineage is counted.
+	inserted, _, _, err = tree.Insert(event, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, execAdded+1, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, openAdded+1, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+}
+
+func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	t1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(1 * time.Minute)
+	t3 := t1.Add(2 * time.Minute)
+	t4 := t1.Add(3 * time.Minute)
+
+	makeExecEvent := func(lineage []model.Process) *model.Event {
+		evt := newExecTestEventWithAncestors(lineage)
+		// Set ContainerID on the lineage entries, leaving the extra host systemd ancestor untouched.
+		pce := evt.ProcessCacheEntry
+		for range lineage {
+			pce.ContainerContext.ContainerID = "123"
+			pce = pce.Ancestor
+		}
+		evt.Timestamp = lineage[len(lineage)-1].ExecTime
+		return evt
+	}
+
+	systemd := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/sbin/init-app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 1}}},
+		ExecTime:  t1,
+	}
+	bash := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/bin/bash", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 2}}},
+		ExecTime:  t2,
+	}
+	python := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/python", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 3}}},
+		ExecTime:  t3,
+	}
+	curl := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 4}}},
+		ExecTime:  t4,
+	}
+
+	// Insert init-app under v1.
+	_, systemdNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd}), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, systemdNode)
+	v1ID := tree.GetImageTagID("v1")
+	fs, ls, found := systemdNode.GetSeenTimes(v1ID)
+	require.True(t, found)
+	assert.Equal(t, t1.UnixNano(), fs)
+	assert.Equal(t, t1.UnixNano(), ls)
+
+	// Insert a new branch (bash -> python) under existing init-app with a new tag v2.
+	// All nodes in the lineage must record the leaf's ExecTime (t3).
+	_, pythonNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, python}), true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, pythonNode)
+	bashNode, ok := pythonNode.GetParent().(*ProcessNode)
+	require.True(t, ok)
+
+	v2ID := tree.GetImageTagID("v2")
+	for name, node := range map[string]*ProcessNode{"systemd": systemdNode, "bash": bashNode, "python": pythonNode} {
+		fs, ls, found := node.GetSeenTimes(v2ID)
+		require.True(t, found, "node %s should have tag v2", name)
+		assert.Equal(t, t3.UnixNano(), fs, "node %s firstSeen", name)
+		assert.Equal(t, t3.UnixNano(), ls, "node %s lastSeen", name)
+	}
+
+	// Insert a new child (curl) under existing bash with the same tag v2.
+	// Existing ancestors catch up with curl's ExecTime (t4) when the tree syncs its last seen.
+	_, curlNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, curl}), true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, curlNode)
+
+	fs, ls, found = curlNode.GetSeenTimes(v2ID)
+	require.True(t, found)
+	assert.Equal(t, t4.UnixNano(), fs)
+	assert.Equal(t, t4.UnixNano(), ls)
+
+	tree.SyncLastSeen()
+	for name, node := range map[string]*ProcessNode{"systemd": systemdNode, "bash": bashNode} {
+		fs, ls, found := node.GetSeenTimes(v2ID)
+		require.True(t, found, "node %s should have tag v2", name)
+		assert.Equal(t, t3.UnixNano(), fs, "node %s firstSeen should stay t3", name)
+		assert.Equal(t, t4.UnixNano(), ls, "node %s lastSeen should advance to t4", name)
+	}
+}
+
+// newAddedCountTestEvent returns an open of path by the processes of lineage, in the container the test validator accepts.
+func newAddedCountTestEvent(lineage []model.Process, path string, at time.Time) *model.Event {
+	event := newExecTestEventWithAncestors(lineage)
+	pce := event.ProcessCacheEntry
+	for range lineage {
+		pce.ContainerContext.ContainerID = "123"
+		pce = pce.Ancestor
+	}
+	event.Type = uint32(model.FileOpenEventType)
+	event.Timestamp = at
+	event.Open.File.PathnameStr = path
+	return event
+}
+
+func TestInsertBranchWithoutImageTagCountsNewProcesses(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	shell := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/sh", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 11}}}, ExecTime: now}
+	app := model.Process{PIDContext: model.PIDContext{Pid: 101}, FileEvent: model.FileEvent{PathnameStr: "/bin/app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 12}}}, ExecTime: now}
+	tool := model.Process{PIDContext: model.PIDContext{Pid: 102}, FileEvent: model.FileEvent{PathnameStr: "/bin/tool", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 13}}}, ExecTime: now}
+	execAdded := func() uint64 { return tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load() }
+
+	// without an image tag (an activity dump, for example), the new processes still count as added nodes
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{shell, app}, "/etc/hosts", now), true, "", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2), execAdded())
+
+	// a new process under existing ones adds one node
+	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), true, "", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), execAdded())
+
+	// known processes add nothing
+	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), true, "", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), execAdded())
+}
+
+func TestInsertNewImageTagOnSingleComponentFileCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
+
+	for _, path := range []string{"/entrypoint.sh", "/etc/hosts"} {
+		before := openAdded()
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.Equal(t, before+1, openAdded(), "%s is a new file", path)
+
+		before = openAdded()
+		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.Equal(t, before+1, openAdded(), "%s gains the image tag v2", path)
+
+		before = openAdded()
+		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.Equal(t, before, openAdded(), "%s already holds the image tag v2", path)
+	}
+}
+
+func TestInsertNewImageTagOnDirectoryOnlyIsNotAnAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
+
+	for _, tag := range []string{"v1", "v2"} {
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+	// a profile written before the directories carried the image tags of their files: /etc/redis lost v2, while
+	// /etc/redis/redis.conf kept it
+	require.Len(t, tree.ProcessNodes, 1)
+	require.NotNil(t, tree.ProcessNodes[0].Files["etc"])
+	redis := tree.ProcessNodes[0].Files["etc"].Children["redis"]
+	require.NotNil(t, redis)
+	redis.NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
+
+	// the open of a file that already holds v2 adds no node, even if its directory gains v2 back
+	before := openAdded()
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.True(t, redis.HasImageTag(tree.GetImageTagID("v2")))
+	assert.Equal(t, before, openAdded())
+}
+
+func TestEvictImageTagReturnsTheRemovedEntries(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	for _, tag := range []string{"v1", "v2"} {
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+	// the process lost v2 while its files kept it (a profile written before the processes carried the image tags of
+	// their activity): the eviction syncs the tree first, which gives v2 back to the process, and only counts the
+	// entries it removes
+	require.Len(t, tree.ProcessNodes, 1)
+	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
+
+	removed := tree.EvictImageTag("v1")
+	require.Len(t, tree.ProcessNodes, 1, "the process keeps v2")
+	assert.Equal(t, 3, removed, "v1 of the process, /etc and /etc/hosts")
+	assert.Equal(t, 3, tree.NodeEntries(), "v2 of the process, /etc and /etc/hosts")
+}
+
+// newAddedCountDNSTestEvent returns a DNS event of the lineage for the domain and the request type.
+func newAddedCountDNSTestEvent(lineage []model.Process, qname string, qtype uint16, at time.Time) *model.Event {
+	event := newAddedCountTestEvent(lineage, "", at)
+	event.Type = uint32(model.DNSEventType)
+	event.DNS.Question = model.DNSQuestion{Name: qname, Type: qtype, Class: 1, Size: 16, Count: 1}
+	return event
+}
+
+// A known DNS request that gains an image tag counts as an added node, even when its domain already holds the tag
+// through another request.
+func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	dnsAdded := func() uint64 { return tree.Stats.counts[model.DNSEventType].addedCount[Runtime].Load() }
+	insert := func(tag string, qtype uint16) {
+		_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", qtype, now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+
+	insert("v1", 1)
+	insert("v1", 28)
+	insert("v2", 1)
+	before := dnsAdded()
+	insert("v2", 28)
+	assert.Equal(t, before+1, dnsAdded(), "the AAAA request gains the image tag v2")
+
+	before = dnsAdded()
+	insert("v2", 28)
+	assert.Equal(t, before, dnsAdded(), "the AAAA request already holds the image tag v2")
+}
+
+// The entries of the DNS requests and of the bind and connect nodes count in the entries of the tree: evicting one of
+// them is counted. The DNS and socket nodes only group them, and have no entries of their own.
+func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 1, now), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, tree.NodeEntries(), "the process and the two requests of the DNS node")
+
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	assert.Equal(t, map[string]int{"v1": 1}, evicted, "the AAAA request is evicted")
+
+	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
+	bind.AppendImageTagID(tree.GetImageTagID("v1"), now)
+	require.Len(t, tree.ProcessNodes, 1)
+	tree.ProcessNodes[0].Sockets = append(tree.ProcessNodes[0].Sockets, &SocketNode{Family: "AF_INET", Bind: []*BindNode{bind}})
+	assert.Equal(t, 3, tree.NodeEntries(), "the process, the A request and the bind")
+}
+
+// The eviction tick only counts the entries it evicts, not the ones that its sync gives to the parents.
+func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	for _, tag := range []string{"v1", "v2"} {
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/tmp/old", old), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	// the process lost v2 while its files kept it: the sync of the tick gives it back
+	require.Len(t, tree.ProcessNodes, 1)
+	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
+
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	assert.Equal(t, map[string]int{"v1": 2}, evicted, "/tmp and /tmp/old, both under v1")
 }

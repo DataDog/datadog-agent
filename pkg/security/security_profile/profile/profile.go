@@ -1060,8 +1060,9 @@ func (p *Profile) GetGlobalEventTypeState(et model.EventType) model.EventFilteri
 // PrepareNewVersion creates a version context or refreshes its last seen timestamp, and
 // adds to it the tags it doesn't hold yet.
 // It evicts the least recently seen versions to enforce maxImageTags, retaining at
-// least one version and never evicting the version being observed.
-func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags int, nowTimestamp uint64) []string {
+// least one version and never evicting the version being observed. It returns the evicted
+// versions and the number of (node, image tag) entries they held (see ActivityTree.NodeEntries).
+func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags int, nowTimestamp uint64) ([]string, int) {
 	p.Lock()
 	defer p.Unlock()
 
@@ -1071,19 +1072,27 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 	}
 	ctx.LastSeenNano = nowTimestamp
 	ctx.LastEditNano = nowTimestamp
-	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+	var evictedVersions []string
+	evictedNodes := 0
+	for version, nodes := range p.evictSurplusVersionsLocked(imageTag, maxImageTags) {
+		evictedVersions = append(evictedVersions, version)
+		evictedNodes += nodes
+	}
+	return evictedVersions, evictedNodes
 }
 
 // EnsureVersion creates the version context of the image tag if it doesn't exist yet, and adds to it the tags it
 // doesn't hold yet. It evicts the least recently seen versions to enforce maxImageTags, retaining at least one
 // version and never evicting the version being observed. Unlike PrepareNewVersion, it doesn't move the first and
-// last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen.
-func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int) []string {
+// last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen. It returns whether
+// the version was created, and the evicted versions with the number of (node, image tag) entries each of them held
+// (see ActivityTree.NodeEntries).
+func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int) (bool, map[string]int) {
 	p.Lock()
 	defer p.Unlock()
 
-	p.ensureVersionLocked(imageTag, tags)
-	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+	_, created := p.ensureVersionLocked(imageTag, tags)
+	return created, p.evictSurplusVersionsLocked(imageTag, maxImageTags)
 }
 
 // ensureVersionLocked returns the version context of the image tag, created if it didn't exist yet, with the tags
@@ -1103,13 +1112,18 @@ func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionC
 
 // evictSurplusVersionsLocked evicts the least recently seen versions other than the retained one, until the
 // profile holds at most maxImageTags versions. It also trims profiles loaded from disk with more versions than the
-// current limit.
-func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTags int) []string {
-	var evictedVersions []string
+// current limit. It returns the evicted versions with the number of (node, image tag) entries each of them held
+// (see ActivityTree.NodeEntries).
+func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTags int) map[string]int {
+	var evicted map[string]int
 	for len(p.versionContexts) > max(1, maxImageTags) {
-		evictedVersions = append(evictedVersions, p.evictProfileVersion(retainedImageTag))
+		evictedVersion, nodes := p.evictProfileVersion(retainedImageTag)
+		if evicted == nil {
+			evicted = make(map[string]int)
+		}
+		evicted[evictedVersion] = nodes
 	}
-	return evictedVersions
+	return evicted
 }
 
 // RecordVersionSeen records that nodes of the version were seen at the given time: the first seen of the version
@@ -1175,15 +1189,16 @@ func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.
 }
 
 // EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
-// cache kept alive as seen now. Callers must hold p's lock.
-func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) int {
+// cache kept alive as seen now. Returns the number of (node, image tag) entries evicted per image tag (see
+// ActivityTree.NodeEntries). Callers must hold p's lock.
+func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) map[string]int {
 	now := time.Now()
-	evicted, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
+	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
 	for _, imageTag := range refreshed {
 		p.recordVersionSeenLocked(imageTag, now)
 	}
 	p.recordEditedVersionsLocked(now)
-	return evicted
+	return evictedEntries
 }
 
 // FinalizePatternsLocked groups the sibling files of the tree into patterns, and records the versions whose nodes it
@@ -1227,9 +1242,11 @@ func (p *Profile) AddVersionContext(version string, ctx *VersionContext) {
 	}
 }
 
-func (p *Profile) evictProfileVersion(retainedImageTag string) string {
+// evictProfileVersion removes the least recently seen version other than retainedImageTag, and
+// returns it with the number of (node, image tag) entries it held (see ActivityTree.NodeEntries).
+func (p *Profile) evictProfileVersion(retainedImageTag string) (string, int) {
 	if len(p.versionContexts) <= 0 {
-		return "" // should not happen
+		return "", 0 // should not happen
 	}
 
 	oldest := uint64(math.MaxUint64)
@@ -1249,8 +1266,8 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) string {
 	delete(p.versionContexts, oldestImageTag)
 
 	// then, remove every trace of this version from the tree
-	p.ActivityTree.EvictImageTag(oldestImageTag)
-	return oldestImageTag
+	evictedNodes := p.ActivityTree.EvictImageTag(oldestImageTag)
+	return oldestImageTag, evictedNodes
 }
 
 // GetEventTypes returns the event types of the profile
