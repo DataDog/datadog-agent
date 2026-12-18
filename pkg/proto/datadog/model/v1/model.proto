@@ -38,7 +38,8 @@ message ResolvedEnvironment {
     KubernetesEnvironment kubernetes = 2;
     DeploymentEnvironment deployment = 3;
     AgentIdentity agent = 4;
-    // Absent when the Agent can't read or create its install signature file.
+    // Absent when the configuration sets no install signature and the Agent can't read or create its install
+    // signature file.
     InstallInfo install = 6;
     // The Agent's static tags, as `key:value` strings, exactly as the Agent attaches them to the data it sends. Only
     // some environments, such as sidecars, have static tags. Empty when the Agent has none.
@@ -74,7 +75,10 @@ message DeploymentEnvironment {
     optional bool is_sidecar = 2;
 }
 
-// InstallInfo is the install signature of the Agent, from the `install.json` file next to its configuration file.
+// InstallInfo is the install signature of the Agent. It comes from the `apm_config.install_id`,
+// `apm_config.install_type`, and `apm_config.install_time` settings when any of them is set, as in the trace-agent.
+// Otherwise it comes from the `install.json` file next to the Agent configuration file, which the Agent creates when
+// it doesn't exist. A field is absent when the settings set some fields but not that one.
 message InstallInfo {
     // A random UUID that identifies the installation.
     optional string install_id = 1;

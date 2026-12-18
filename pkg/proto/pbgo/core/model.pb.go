@@ -337,7 +337,8 @@ type ResolvedEnvironment struct {
 	Kubernetes *KubernetesEnvironment `protobuf:"bytes,2,opt,name=kubernetes,proto3" json:"kubernetes,omitempty"`
 	Deployment *DeploymentEnvironment `protobuf:"bytes,3,opt,name=deployment,proto3" json:"deployment,omitempty"`
 	Agent      *AgentIdentity         `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`
-	// Absent when the Agent can't read or create its install signature file.
+	// Absent when the configuration sets no install signature and the Agent can't read or create its install
+	// signature file.
 	Install *InstallInfo `protobuf:"bytes,6,opt,name=install,proto3" json:"install,omitempty"`
 	// The Agent's static tags, as `key:value` strings, exactly as the Agent attaches them to the data it sends. Only
 	// some environments, such as sidecars, have static tags. Empty when the Agent has none.
@@ -580,7 +581,10 @@ func (x *DeploymentEnvironment) GetIsSidecar() bool {
 	return false
 }
 
-// InstallInfo is the install signature of the Agent, from the `install.json` file next to its configuration file.
+// InstallInfo is the install signature of the Agent. It comes from the `apm_config.install_id`,
+// `apm_config.install_type`, and `apm_config.install_time` settings when any of them is set, as in the trace-agent.
+// Otherwise it comes from the `install.json` file next to the Agent configuration file, which the Agent creates when
+// it doesn't exist. A field is absent when the settings set some fields but not that one.
 type InstallInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A random UUID that identifies the installation.
