@@ -9,6 +9,8 @@ package phonehome
 
 import (
 	"context"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,15 +18,50 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/procmgr"
 )
 
+// pipeSupervisor mimics dd-procmgrd's Windows registrations: both PAR children are
+// registered, stopped and not auto-started.
 type pipeSupervisor struct {
 	pb.UnimplementedProcessManagerServer
+	starts atomic.Int32
 }
 
-func (pipeSupervisor) Describe(_ context.Context, r *pb.DescribeRequest) (*pb.DescribeResponse, error) {
-	return &pb.DescribeResponse{Detail: &pb.ProcessDetail{Uuid: "uuid-" + r.NameOrUuid}}, nil
+func (*pipeSupervisor) Describe(_ context.Context, r *pb.DescribeRequest) (*pb.DescribeResponse, error) {
+	restart := "never"
+	if r.NameOrUuid == controlProcess || r.NameOrUuid == "uuid-"+controlProcess {
+		restart = "on-failure"
+	}
+	return &pb.DescribeResponse{Detail: &pb.ProcessDetail{Uuid: "uuid-" + r.NameOrUuid, State: pb.ProcessState_SKIPPED, RestartPolicy: restart}}, nil
+}
+
+func (s *pipeSupervisor) Start(context.Context, *pb.StartRequest) (*pb.StartResponse, error) {
+	s.starts.Add(1)
+	return &pb.StartResponse{}, nil
+}
+
+type readySource struct{}
+
+func (readySource) Read(time.Time) Observation {
+	return Observation{Ready: true, Reason: phonehomedef.ReasonRCReady}
+}
+func (readySource) Release() {}
+
+func listenSupervisor(t *testing.T) (string, *pipeSupervisor) {
+	t.Helper()
+	name := `\\.\pipe\dd-par-phonehome-test-` + time.Now().Format("150405.000000000")
+	l, err := winio.ListenPipe(name, nil)
+	require.NoError(t, err)
+	sup := &pipeSupervisor{}
+	srv := grpc.NewServer()
+	pb.RegisterProcessManagerServer(srv, sup)
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(srv.Stop)
+	return name, sup
 }
 
 func TestSupervisorSocketWindows(t *testing.T) {
@@ -36,14 +73,7 @@ func TestSupervisorSocketWindows(t *testing.T) {
 }
 
 func TestDialSupervisorOverNamedPipe(t *testing.T) {
-	name := `\\.\pipe\dd-par-phonehome-test-` + time.Now().Format("150405.000000000")
-	l, err := winio.ListenPipe(name, nil)
-	require.NoError(t, err)
-	srv := grpc.NewServer()
-	pb.RegisterProcessManagerServer(srv, pipeSupervisor{})
-	go func() { _ = srv.Serve(l) }()
-	t.Cleanup(srv.Stop)
-
+	name, _ := listenSupervisor(t)
 	conn, err := dialSupervisor(name)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -52,4 +82,28 @@ func TestDialSupervisorOverNamedPipe(t *testing.T) {
 	resp, err := pb.NewProcessManagerClient(conn).Describe(ctx, &pb.DescribeRequest{NameOrUuid: controlProcess})
 	require.NoError(t, err)
 	require.Equal(t, "uuid-"+controlProcess, resp.Detail.Uuid)
+}
+
+// TestStartupGateStartsParControlOverNamedPipe is the Windows happy path: with RC ready, the
+// controller reads both registrations through the named pipe and asks the supervisor to start
+// par-control exactly once.
+func TestStartupGateStartsParControlOverNamedPipe(t *testing.T) {
+	name, sup := listenSupervisor(t)
+	conn, err := dialSupervisor(name)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	cfg := configmock.New(t)
+	cfg.SetInTest(par.Enabled, true)
+	cfg.SetInTest(par.IdentityFilePath, filepath.Join(t.TempDir(), "identity.json"))
+	var state State
+	c := &controller{cfg: cfg, source: readySource{}, pm: pb.NewProcessManagerClient(conn), now: time.Now,
+		emit: newStateEmitter(func(s State) { state = s }, newStateLogger(false))}
+
+	require.Equal(t, pollInterval, c.step(context.Background()))
+	require.Equal(t, int32(1), sup.starts.Load())
+	require.Equal(t, phonehomedef.StateHandedOff, state.State)
+	require.Equal(t, phonehomedef.ReasonSupervisorStartAcknowledged, state.Reason)
+	c.step(context.Background())
+	require.Equal(t, int32(1), sup.starts.Load(), "a handed-off lifecycle must not be started again")
 }
