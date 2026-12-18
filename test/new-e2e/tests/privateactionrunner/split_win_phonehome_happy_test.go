@@ -113,7 +113,9 @@ func (s *windowsPARPhoneHomeHappyPathSuite) TestGateStartsParControl() {
 	for name, value := range map[string]string{
 		"DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS": "true",
 		"DD_REMOTE_CONFIGURATION_RC_DD_URL":   relayURL,
-		"DD_DD_URL":                           relayURL,
+		// The relay is plain HTTP, and the Agent refuses a non-TLS RC URL otherwise.
+		"DD_REMOTE_CONFIGURATION_NO_TLS": "true",
+		"DD_DD_URL":                      relayURL,
 	} {
 		s.execute(fmt.Sprintf(`[Environment]::SetEnvironmentVariable('%s', '%s', 'Machine')`, name, value))
 	}
