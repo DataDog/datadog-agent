@@ -751,10 +751,15 @@ func (s *dsdServer) parsePackets(batcher dogstatsdBatcher, parser *parser, packe
 					}
 
 					if s.histToDist && samples[idx].Mtype == metrics.HistogramType {
-						distSample := samples[idx].Copy()
-						distSample.Name = s.histToDistPrefix + distSample.Name
-						distSample.Mtype = metrics.DistributionType
-						batcher.appendSample(*distSample)
+						distName := s.histToDistPrefix + samples[idx].Name
+						if filterList != nil && filterList.Test(distName) {
+							tlmFilteredPoints.Inc()
+						} else {
+							distSample := samples[idx].Copy()
+							distSample.Name = distName
+							distSample.Mtype = metrics.DistributionType
+							batcher.appendSample(*distSample)
+						}
 					}
 				}
 			}
