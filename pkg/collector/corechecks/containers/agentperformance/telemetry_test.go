@@ -169,7 +169,7 @@ func TestRecorderRuntimeMetricsCallbackSerializesCPUSnapshots(t *testing.T) {
 
 	go func() {
 		firstResult <- recorder.WithRuntimeMetrics(func() error {
-			recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), time.Unix(100, 0), newNodeAgentTestPod("node-agent-pod"))
+			recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), time.Unix(100, 0), newNodeAgentTestPod("node-agent-pod"))
 			close(firstCallbackEntered)
 			<-releaseFirstCallback
 			return expectedErr
@@ -192,7 +192,7 @@ func TestRecorderCPUUsageFirstSampleDoesNotEmitGauge(t *testing.T) {
 	recorder := newRecorder(tel)
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), time.Unix(100, 0), newNodeAgentTestPod("node-agent-pod"))
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), time.Unix(100, 0), newNodeAgentTestPod("node-agent-pod"))
 	})
 
 	assertGaugeMissing(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod")
@@ -216,16 +216,16 @@ func TestRecorderCPUUsageInvalidTotalsDoNotEmitOrReplaceBaseline(t *testing.T) {
 			collectionStart := time.Unix(0, 0)
 
 			withRuntimeMetrics(t, recorder, func() {
-				recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), collectionStart, pod)
+				recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), collectionStart, pod)
 			})
 
 			withRuntimeMetrics(t, recorder, func() {
-				recorder.RecordCPUUsage("node-agent-container", "container", ptr(tt.invalidTotal), collectionStart.Add(10*time.Second), pod)
+				recorder.RecordCPUUsage("node-agent-container", "container", new(tt.invalidTotal), collectionStart.Add(10*time.Second), pod)
 			})
 			assertGaugeMissing(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod")
 
 			withRuntimeMetrics(t, recorder, func() {
-				recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
+				recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
 			})
 			assertGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod", 0.125)
 		})
@@ -239,13 +239,13 @@ func TestRecorderCPUUsageSeparatesNodeAgentContainers(t *testing.T) {
 	collectionStart := time.Unix(100, 0)
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container-1", "agent", ptr(float64(time.Second)), collectionStart, nodeAgentPod)
-		recorder.RecordCPUUsage("node-agent-container-2", "process-agent", ptr(float64(2*time.Second)), collectionStart, nodeAgentPod)
+		recorder.RecordCPUUsage("node-agent-container-1", "agent", new(float64(time.Second)), collectionStart, nodeAgentPod)
+		recorder.RecordCPUUsage("node-agent-container-2", "process-agent", new(float64(2*time.Second)), collectionStart, nodeAgentPod)
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container-1", "agent", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), nodeAgentPod)
-		recorder.RecordCPUUsage("node-agent-container-2", "process-agent", ptr(float64(4*time.Second)), collectionStart.Add(10*time.Second), nodeAgentPod)
+		recorder.RecordCPUUsage("node-agent-container-1", "agent", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), nodeAgentPod)
+		recorder.RecordCPUUsage("node-agent-container-2", "process-agent", new(float64(4*time.Second)), collectionStart.Add(10*time.Second), nodeAgentPod)
 	})
 
 	assertContainerGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod", "agent", 0.25)
@@ -260,13 +260,13 @@ func TestRecorderCPUUsageKeepsNodeAndClusterAgentsSeparateByKind(t *testing.T) {
 	clusterAgentPod := newTestPod(clusterAgentComponent, "agent-pod")
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), collectionStart, nodeAgentPod)
-		recorder.RecordCPUUsage("cluster-agent-container", "container", ptr(float64(2*time.Second)), collectionStart, clusterAgentPod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), collectionStart, nodeAgentPod)
+		recorder.RecordCPUUsage("cluster-agent-container", "container", new(float64(2*time.Second)), collectionStart, clusterAgentPod)
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), nodeAgentPod)
-		recorder.RecordCPUUsage("cluster-agent-container", "container", ptr(float64(3*time.Second)), collectionStart.Add(10*time.Second), clusterAgentPod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), nodeAgentPod)
+		recorder.RecordCPUUsage("cluster-agent-container", "container", new(float64(3*time.Second)), collectionStart.Add(10*time.Second), clusterAgentPod)
 	})
 
 	assertGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "agent-pod", 0.25)
@@ -280,17 +280,17 @@ func TestRecorderCPUUsageDecreasedCounterReestablishesBaseline(t *testing.T) {
 	collectionStart := time.Unix(100, 0)
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second)), collectionStart, pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second)), collectionStart, pod)
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), collectionStart.Add(10*time.Second), pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), collectionStart.Add(10*time.Second), pod)
 	})
 
 	assertGaugeMissing(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod")
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
 	})
 
 	assertGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod", 0.25)
@@ -303,7 +303,7 @@ func TestRecorderCPUUsageRetainsBaselineForListedContainerWithoutCPUStats(t *tes
 	collectionStart := time.Unix(100, 0)
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), collectionStart, pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), collectionStart, pod)
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
@@ -311,7 +311,7 @@ func TestRecorderCPUUsageRetainsBaselineForListedContainerWithoutCPUStats(t *tes
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(20*time.Second), pod)
 	})
 
 	assertGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod", 0.125)
@@ -324,11 +324,11 @@ func TestRecorderCPUUsageEmptyLaterSnapshotClearsOldContribution(t *testing.T) {
 	collectionStart := time.Unix(100, 0)
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(time.Second)), collectionStart, pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(time.Second)), collectionStart, pod)
 	})
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(3*time.Second+500*time.Millisecond)), collectionStart.Add(10*time.Second), pod)
 	})
 	assertGaugeValue(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod", 0.25)
 
@@ -336,7 +336,7 @@ func TestRecorderCPUUsageEmptyLaterSnapshotClearsOldContribution(t *testing.T) {
 	assertGaugeMissing(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod")
 
 	withRuntimeMetrics(t, recorder, func() {
-		recorder.RecordCPUUsage("node-agent-container", "container", ptr(float64(6*time.Second)), collectionStart.Add(30*time.Second), pod)
+		recorder.RecordCPUUsage("node-agent-container", "container", new(float64(6*time.Second)), collectionStart.Add(30*time.Second), pod)
 	})
 	assertGaugeMissing(t, tel, CPUUsage, nodeAgentComponent, "node-agent-pod")
 }
@@ -450,8 +450,9 @@ func newTestPod(component string, podName string) *workloadmeta.KubernetesPod {
 	return pod
 }
 
+//go:fix inline
 func ptr(v float64) *float64 {
-	return &v
+	return new(v)
 }
 
 func assertGaugeValue(t *testing.T, tel telemetry.Mock, metricName string, kind string, podName string, expected float64) {

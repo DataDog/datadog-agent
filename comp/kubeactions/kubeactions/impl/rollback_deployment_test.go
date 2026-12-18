@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -412,18 +413,13 @@ func TestExecute(t *testing.T) {
 
 // Helper functions
 
-func boolPtr(b bool) *bool { return &b }
-
-func int64Ptr(i int64) *int64 { return &i }
+//go:fix inline
+func int64Ptr(i int64) *int64 { return new(i) }
 
 func mergeMaps(base, overlay map[string]string) map[string]string {
 	merged := make(map[string]string, len(base)+len(overlay))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range overlay {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, overlay)
 	return merged
 }
 
@@ -465,7 +461,7 @@ func makeReplicaSet(name, namespace string, revision string, ownerUID k8stypes.U
 					Kind:       "Deployment",
 					Name:       ownerName,
 					UID:        ownerUID,
-					Controller: boolPtr(true),
+					Controller: new(true),
 				},
 			},
 		},

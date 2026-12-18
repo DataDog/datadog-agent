@@ -230,10 +230,7 @@ func (suite *k8sSuite) TestVersion() {
 						if suite.Greaterf(len(gitCommit), 6, "Couldn’t guess the expected version of the agent.") &&
 							suite.Greaterf(len(match[1]), 6, "Couldn’t find the version of the agent.") {
 
-							size2compare := len(gitCommit)
-							if len(match[1]) < size2compare {
-								size2compare = len(match[1])
-							}
+							size2compare := min(len(match[1]), len(gitCommit))
 
 							suite.Equalf(gitCommit[:size2compare], match[1][:size2compare], "Agent isn’t running the expected version")
 						}

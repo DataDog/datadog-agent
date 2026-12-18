@@ -712,10 +712,10 @@ func layersFromDockerHistoryAndInspect(history []image.HistoryResponseItem, insp
 	inspectIdx := 0
 
 	// Docker returns the history layers in reverse-chronological order
-	for i := len(history) - 1; i >= 0; i-- {
-		created := time.Unix(history[i].Created, 0)
-		isEmptyLayer := history[i].Size == 0
-		isInheritedLayer := isInheritedLayer(history[i])
+	for _, h := range slices.Backward(history) {
+		created := time.Unix(h.Created, 0)
+		isEmptyLayer := h.Size == 0
+		isInheritedLayer := isInheritedLayer(h)
 
 		diffID := ""
 		if shouldAssignDigests && (isInheritedLayer || !isEmptyLayer) {
@@ -726,16 +726,16 @@ func layersFromDockerHistoryAndInspect(history []image.HistoryResponseItem, insp
 			inspectIdx++
 		} else {
 			// Fallback to previous behavior
-			diffID = history[i].ID
+			diffID = h.ID
 		}
 
 		layer := workloadmeta.ContainerImageLayer{
 			DiffID:    diffID,
-			SizeBytes: history[i].Size,
+			SizeBytes: h.Size,
 			History: &v1.History{
 				Created:    &created,
-				CreatedBy:  history[i].CreatedBy,
-				Comment:    history[i].Comment,
+				CreatedBy:  h.CreatedBy,
+				Comment:    h.Comment,
 				EmptyLayer: isEmptyLayer,
 			},
 		}

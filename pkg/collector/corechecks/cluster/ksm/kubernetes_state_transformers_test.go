@@ -2916,6 +2916,7 @@ func Test_endpointAddressTransformer_emitsZeroForOppositeReadyState(t *testing.T
 	}
 }
 
+//go:fix inline
 func floatPtr(v float64) *float64 {
-	return &v
+	return new(v)
 }

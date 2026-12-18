@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -265,10 +266,8 @@ func pruneOldResolvedIssues(issues map[string]*PersistedIssue) {
 
 // appendUnique appends id to ids only if not already present.
 func appendUnique(ids []string, id string) []string {
-	for _, existing := range ids {
-		if existing == id {
-			return ids
-		}
+	if slices.Contains(ids, id) {
+		return ids
 	}
 	return append(ids, id)
 }
