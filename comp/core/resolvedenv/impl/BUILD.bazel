@@ -15,13 +15,11 @@ go_library(
         "//pkg/proto/pbgo/core",
         "//pkg/util/fargate",
         "//pkg/util/flavor",
-        "//pkg/util/installinfo",
         "//pkg/util/kubernetes/clusterid",
         "//pkg/util/kubernetes/clustername",
         "//pkg/util/log",
         "//pkg/util/tags",
         "//pkg/version",
-        "@org_golang_google_protobuf//proto",
     ],
 )
 
@@ -36,7 +34,6 @@ dd_agent_go_test(
         "//comp/def",
         "//pkg/config/env",
         "//pkg/proto/pbgo/core",
-        "//pkg/util/installinfo",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

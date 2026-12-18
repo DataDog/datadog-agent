@@ -10,8 +10,6 @@ package resolvedenvimpl
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,14 +21,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 )
-
-var testInstallSignature = installinfo.InstallSignature{
-	InstallID:   "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11",
-	InstallType: "docker_manual",
-	InstallTime: 1700000000,
-}
 
 // fakeHostname is a hostname component that returns a fixed result.
 type fakeHostname struct {
@@ -69,8 +60,6 @@ func testResolvers() resolvers {
 		staticTags: func(_ context.Context) []string {
 			return []string{"kube_cluster_name:my-cluster", "eks_fargate_node:my-node"}
 		},
-		configuredInstall: func() *pb.InstallInfo { return nil },
-		installSignature:  func() (installinfo.InstallSignature, error) { return testInstallSignature, nil },
 	}
 }
 
@@ -101,12 +90,6 @@ func TestGetAllPresent(t *testing.T) {
 	assert.Equal(t, "agent", got.Agent.GetFlavor())
 
 	assert.Equal(t, []string{"kube_cluster_name:my-cluster", "eks_fargate_node:my-node"}, got.GetStaticTags())
-
-	require.NotNil(t, got.Install)
-	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", got.Install.GetInstallId())
-	assert.Equal(t, "docker_manual", got.Install.GetInstallType())
-	require.NotNil(t, got.Install.InstallTime)
-	assert.Equal(t, int64(1700000000), got.Install.GetInstallTime())
 }
 
 func TestGetClusterNameUsesResolvedHostname(t *testing.T) {
@@ -131,9 +114,6 @@ func TestGetAbsentFields(t *testing.T) {
 	res.agentVersion = func() string { return "" }
 	res.agentFlavor = func() string { return "" }
 	res.staticTags = func(_ context.Context) []string { return nil }
-	res.installSignature = func() (installinfo.InstallSignature, error) {
-		return installinfo.InstallSignature{}, errors.New("read-only configuration directory")
-	}
 
 	got := mustGet(t, newResolvedEnv(hostname, res))
 
@@ -152,8 +132,6 @@ func TestGetAbsentFields(t *testing.T) {
 
 	// No static tags is an empty list.
 	assert.Empty(t, got.GetStaticTags())
-	// An install signature that can't be read or created is absent.
-	assert.Nil(t, got.Install)
 }
 
 func TestGetStaticTagsResolvedOnce(t *testing.T) {
@@ -218,47 +196,6 @@ func TestStaticTagsResolvedAtStart(t *testing.T) {
 	got := mustGet(t, r)
 	assert.Equal(t, []string{"provider_kind:gke-autopilot"}, got.GetStaticTags())
 	assert.Equal(t, 1, calls)
-}
-
-func TestGetInstallFromConfiguration(t *testing.T) {
-	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
-	dir := t.TempDir()
-	configFile := filepath.Join(dir, "datadog.yaml")
-	// Kubernetes deployments set these through DD_INSTRUMENTATION_INSTALL_ID and DD_INSTRUMENTATION_INSTALL_TYPE.
-	// The install time isn't set, so it is absent.
-	yaml := "api_key: abc\napm_config:\n  install_id: 605a4072-1697-4123-b313-5a8533f8002e\n  install_type: k8s_manual\n"
-	require.NoError(t, os.WriteFile(configFile, []byte(yaml), 0644))
-	cfg := config.NewMockFromYAMLFile(t, configFile)
-	res := defaultResolvers(cfg)
-
-	got := newResolvedEnv(hostname, res).install()
-
-	require.NotNil(t, got)
-	assert.Equal(t, "605a4072-1697-4123-b313-5a8533f8002e", got.GetInstallId())
-	assert.Equal(t, "k8s_manual", got.GetInstallType())
-	assert.Nil(t, got.InstallTime)
-	// The Agent doesn't create the install signature file.
-	assert.NoFileExists(t, filepath.Join(dir, installinfo.InstallSignatureFileName))
-}
-
-func TestGetInstallRetriedUntilResolved(t *testing.T) {
-	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
-	res := testResolvers()
-	calls := 0
-	res.installSignature = func() (installinfo.InstallSignature, error) {
-		calls++
-		if calls == 1 {
-			return installinfo.InstallSignature{}, errors.New("transient error")
-		}
-		return testInstallSignature, nil
-	}
-	r := newResolvedEnv(hostname, res)
-
-	assert.Nil(t, mustGet(t, r).Install)
-	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", mustGet(t, r).Install.GetInstallId())
-	// Once resolved, the install signature is cached.
-	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", mustGet(t, r).Install.GetInstallId())
-	assert.Equal(t, 2, calls)
 }
 
 func TestGetNotKubernetes(t *testing.T) {
@@ -355,15 +292,9 @@ func TestGetClusterIDResolvesOnLaterCall(t *testing.T) {
 func TestDefaultResolvers(t *testing.T) {
 	// The default resolvers read the detected features, which the Agent sets when it loads its configuration.
 	env.SetFeatures(t, env.Docker)
-	t.Setenv("DOCKER_DD_AGENT", "true")
-	t.Setenv("DD_APM_ENABLED", "")
 	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
-	dir := t.TempDir()
-	configFile := filepath.Join(dir, "datadog.yaml")
-	require.NoError(t, os.WriteFile(configFile, []byte("api_key: abc\n"), 0644))
-	cfg := config.NewMockFromYAMLFile(t, configFile)
 
-	r := NewComponent(Requires{Lc: compdef.NewTestLifecycle(t), Config: cfg, Hostname: hostname}).Comp
+	r := NewComponent(Requires{Lc: compdef.NewTestLifecycle(t), Config: config.NewMock(t), Hostname: hostname}).Comp
 	got := mustGet(t, r)
 
 	assert.Equal(t, "my-host", got.Host.GetHostname())
@@ -372,25 +303,4 @@ func TestDefaultResolvers(t *testing.T) {
 	require.NotNil(t, got.Deployment.IsSidecar)
 	require.NotNil(t, got.Agent.Flavor)
 	assert.Empty(t, got.GetStaticTags())
-
-	// The Agent creates the install signature file next to its configuration file, and later requests read it.
-	require.NotNil(t, got.Install)
-	assert.Len(t, got.Install.GetInstallId(), 36)
-	assert.Equal(t, "docker_manual", got.Install.GetInstallType())
-	sig, err := installinfo.ReadOrCreateInstallSignature(dir, "other")
-	require.NoError(t, err)
-	assert.Equal(t, sig.InstallID, got.Install.GetInstallId())
-	assert.Equal(t, sig.InstallTime, got.Install.GetInstallTime())
-}
-
-func TestDefaultResolversNoConfigFile(t *testing.T) {
-	env.SetFeatures(t)
-	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
-	cfg := config.NewMock(t)
-	require.Empty(t, cfg.ConfigFileUsed())
-
-	got := mustGet(t, NewComponent(Requires{Lc: compdef.NewTestLifecycle(t), Config: cfg, Hostname: hostname}).Comp)
-
-	// Without a configuration file, the Agent has no directory for the install signature file.
-	assert.Nil(t, got.Install)
 }
