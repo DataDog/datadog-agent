@@ -589,8 +589,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     u32 pid = bpf_get_current_pid_tgid() >> 32;
 
-    // ignore kworkers and excluded/disabled cgroups
-    if (IS_KERNEL_THREAD(pid) || is_cgroup_excluded(pid)) {
+    // ignore kworkers
+    if (IS_KERNEL_THREAD(pid)) {
         return DISCARDED;
     }
 
@@ -601,6 +601,12 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     struct path_key_t *process_path_key = bpf_map_lookup_elem(&pid_path_keys, &pid);
     if (process_path_key == NULL) {
+        return DISCARDED;
+    }
+
+    u64 sbom_resolver_usage_enabled = 0;
+    LOAD_CONSTANT("sbom_resolver_usage_enabled", sbom_resolver_usage_enabled);
+    if (!sbom_resolver_usage_enabled && is_cgroup_excluded(pid)) {
         return DISCARDED;
     }
 

@@ -2748,12 +2748,16 @@ func TestManagerV2ExcludedCgroups(t *testing.T) {
 		return m, fakeMap
 	}
 
-	t.Run("ProcessEvent excludes non-container cgroup when any sampler is enabled", func(t *testing.T) {
+	t.Run("ProcessEvent excludes non-container cgroup only for sampled events", func(t *testing.T) {
 		m, fakeMap := newTestManager(t, nil)
 		ev := model.NewFakeEvent()
 		ev.Type = uint32(model.FileOpenEventType)
 		ev.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 1001
 
+		m.ProcessEvent(ev)
+		assert.NotContains(t, fakeMap.entries, uint64(1001))
+
+		ev.Open.SampleCookie = 42
 		m.ProcessEvent(ev)
 		assert.Contains(t, fakeMap.entries, uint64(1001))
 	})

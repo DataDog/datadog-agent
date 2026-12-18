@@ -60,6 +60,8 @@ type cgroupExclusionMap interface {
 	Put(key, value any) error
 	Delete(key any) error
 }
+
+// sampleCookieEntry maps a kernel dedup cookie to the profile and tree nodes it refreshes.
 type sampleCookieEntry struct {
 	profile       *profile.Profile
 	processNode   *activity_tree.ProcessNode
@@ -608,7 +610,7 @@ func (m *ManagerV2) setupCooldownExpiryTicker() <-chan time.Time {
 }
 
 func (m *ManagerV2) excludeCgroupInode(inode uint64) {
-	if m.excludedCgroupsMap == nil || inode == 0 {
+	if m.excludedCgroupsMap == nil || inode == 0 || !m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
 		return
 	}
 	if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
@@ -617,7 +619,7 @@ func (m *ManagerV2) excludeCgroupInode(inode uint64) {
 }
 
 func (m *ManagerV2) unexcludeCgroupInode(inode uint64) {
-	if m.excludedCgroupsMap == nil || inode == 0 {
+	if m.excludedCgroupsMap == nil || inode == 0 || !m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
 		return
 	}
 	if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
@@ -626,9 +628,6 @@ func (m *ManagerV2) unexcludeCgroupInode(inode uint64) {
 }
 
 func (m *ManagerV2) excludeProfileInstances(prof *profile.Profile, eventInode uint64) {
-	if m.excludedCgroupsMap == nil {
-		return
-	}
 	m.excludeCgroupInode(eventInode)
 	prof.InstancesLock.Lock()
 	defer prof.InstancesLock.Unlock()
@@ -892,7 +891,7 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 
 	// Filter out systemd cgroups for now, we will add support for them later
 	if event.ProcessContext.Process.ContainerContext.IsNull() {
-		if event.Error == nil && m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
+		if event.Error == nil && (event.GetEventType() == model.SyscallsEventType || sampleCookieFromEvent(event) != 0) {
 			m.excludeCgroupInode(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 		}
 		return
