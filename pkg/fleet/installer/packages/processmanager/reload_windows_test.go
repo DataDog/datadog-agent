@@ -62,6 +62,7 @@ func TestReloadOrRestartWith(t *testing.T) {
 		stopOutcomes     []stopOutcome
 		expectedCLICalls [][]string
 		expectedRestarts int
+		wantErr          bool
 	}{
 		{
 			name:             "reload succeeds",
@@ -95,13 +96,14 @@ func TestReloadOrRestartWith(t *testing.T) {
 			expectedRestarts: 0,
 		},
 		{
-			name:      "reload refused does not retry when stop times out",
+			name:      "reload refused does not retry and returns error when stop times out",
 			reloadErr: exitWith(ddProcmgrReloadRefusedExitCode),
 			stopOutcomes: []stopOutcome{
 				{out: "", err: fmt.Errorf("%w: %w", context.DeadlineExceeded, exitWith(1))},
 			},
 			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}},
 			expectedRestarts: 0,
+			wantErr:          true,
 		},
 		{
 			name:      "reload refused retries a failed stop once and does not restart service",
@@ -124,7 +126,7 @@ func TestReloadOrRestartWith(t *testing.T) {
 			expectedRestarts: 0,
 		},
 		{
-			name:      "reload refused does not restart service when both stops fail",
+			name:      "reload refused returns error and does not restart service when both stops fail",
 			reloadErr: exitWith(ddProcmgrReloadRefusedExitCode),
 			stopOutcomes: []stopOutcome{
 				{out: "Error: The service is currently unavailable: broken pipe", err: exitWith(1)},
@@ -132,6 +134,7 @@ func TestReloadOrRestartWith(t *testing.T) {
 			},
 			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}, {"stop", ddotProcmgrProcessName}},
 			expectedRestarts: 0,
+			wantErr:          true,
 		},
 		{
 			name:             "reload exit 1 falls back to service restart",
@@ -171,8 +174,13 @@ func TestReloadOrRestartWith(t *testing.T) {
 				return nil
 			}
 
-			reloadOrRestartWith(testCLI, runCLI, restartService)
+			err := reloadOrRestartWith(testCLI, runCLI, restartService)
 
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
 			assert.Equal(t, tc.expectedCLICalls, cliCalls)
 			assert.Equal(t, tc.expectedRestarts, restarts)
 		})
