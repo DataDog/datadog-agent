@@ -207,6 +207,10 @@ type Config struct {
 	CapabilitiesMonitoringEnabled bool
 	// CapabilitiesMonitoringPeriod defines the period at which process capabilities usage events should be reported back to userspace
 	CapabilitiesMonitoringPeriod time.Duration
+	// CapabilitiesMonitoringHostUserNSEnabled reports whether capabilities monitoring can tell which capabilities were
+	// checked against the initial user namespace. It is set at startup from whether the capable and netlink_capable hooks
+	// are attached, never from the configuration.
+	CapabilitiesMonitoringHostUserNSEnabled bool
 
 	// SnapshotUsingListmount enables the use of listmount to take filesystem mount snapshots
 	SnapshotUsingListmount bool
