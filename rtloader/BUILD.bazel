@@ -32,6 +32,7 @@ cc_library(
         "//conditions:default": [],
     }),
     local_defines = select({
+        "@platforms//os:aix": ["_GLIBCXX_USE_CXX11_ABI=0"],
         "@platforms//os:linux": ["_GLIBCXX_USE_CXX11_ABI=0"],
         "@platforms//os:macos": ["_GLIBCXX_USE_CXX11_ABI=0"],
         "//conditions:default": [],
