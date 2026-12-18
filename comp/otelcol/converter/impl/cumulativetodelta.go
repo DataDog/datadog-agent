@@ -6,11 +6,13 @@
 // Package converterimpl provides the implementation of the otel-agent converter.
 package converterimpl
 
+import "github.com/DataDog/datadog-agent/pkg/util/confmaputils"
+
 var (
 	// cumulative_to_delta, injected under its current name rather than the
 	// deprecated cumulativetodelta alias, which the collector warns about.
 	cumulativeToDeltaName         = "cumulative_to_delta"
-	cumulativeToDeltaEnhancedName = cumulativeToDeltaName + "/" + ddAutoconfiguredSuffix
+	cumulativeToDeltaEnhancedName = cumulativeToDeltaName + "/" + confmaputils.AutoConfiguredSuffix
 	// cumulativeToDeltaConfig is left nil so the processor uses its default config,
 	// which converts ALL cumulative metric types (sum + histogram + exponentialhistogram)
 	// with MaxStaleness=1h. See OTAGENT-1128.
