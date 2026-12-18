@@ -42,8 +42,7 @@ func runSimpleCommandScriptCtx(ctx context.Context, t *testing.T, script, dir st
 
 	runErr = runner.Run(ctx, prog)
 	if runErr != nil {
-		var es ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			exitCode = -1
@@ -56,8 +55,7 @@ func runSimpleCommandScript(t *testing.T, script, dir string, opts ...RunnerOpti
 	t.Helper()
 	stdout, stderr, exitCode, err := runSimpleCommandScriptCtx(t.Context(), t, script, dir, opts...)
 	if err != nil {
-		var es ExitStatus
-		if !errors.As(err, &es) {
+		if _, ok := errors.AsType[ExitStatus](err); !ok {
 			t.Fatalf("Run: %v", err)
 		}
 	}

@@ -160,7 +160,7 @@ func TestImplicitLogCountReaderParity(t *testing.T) {
 			dense, sparse := newTimeSeriesStorageWith(cfg), newTimeSeriesStorageWith(cfg)
 			rng := rand.New(rand.NewSource(19))
 			timestamp := int64(100)
-			for i := 0; i < 250; i++ {
+			for i := range 250 {
 				timestamp += 5
 				if i%47 == 0 {
 					// Disjoint coverage and a different bucket anchor after idle.
@@ -347,7 +347,7 @@ func BenchmarkImplicitLogCountEngine(b *testing.B) {
 						advanceMaterializedLogCountReference(e, int64(i*5+5))
 					}
 				}
-				for i := 0; i < 240; i++ {
+				for i := range 240 {
 					step(i)
 				}
 				b.ReportAllocs()

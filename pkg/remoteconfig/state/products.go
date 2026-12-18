@@ -49,6 +49,7 @@ var validProducts = map[string]struct{}{
 	ProductNetworkPath:                  {},
 	ProductDataSecurityDBScanTasks:      {},
 	ProductNDMConfig:                    {},
+	ProductAPMProfiling:                 {},
 }
 
 const (
@@ -143,4 +144,6 @@ const (
 	ProductDataSecurityDBScanTasks = "DATA_SECURITY_DB_SCAN_TASKS"
 	// ProductNDMConfig receives configuration documents for network device monitoring
 	ProductNDMConfig = "NDM_CONFIG"
+	// ProductAPMProfiling controls configuration of SDK profilers
+	ProductAPMProfiling = "APM_PROFILING"
 )

@@ -212,7 +212,7 @@ func openFDCount(t *testing.T) int {
 	t.Helper()
 	count := 0
 	var stat unix.Stat_t
-	for fd := 0; fd < 4096; fd++ {
+	for fd := range 4096 {
 		if err := unix.Fstat(fd, &stat); err == nil {
 			count++
 		}

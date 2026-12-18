@@ -59,6 +59,8 @@ type fakeObserverComponent struct {
 	scopedConfig      severityeventsdef.SeverityEventsConfiguration
 	scopedListener    severityeventsdef.ScopedSeverityEventListener
 	scopedInitial     []severityeventsdef.ScopedSeverityEvent
+	watchCalls        []severityeventsdef.ScopeKey
+	unwatchCalls      []severityeventsdef.ScopeKey
 }
 
 func (f *fakeObserverComponent) GetHandle(string) observerdef.Handle { return nil }
@@ -101,6 +103,14 @@ func (f *fakeObserverComponent) SubscribeScopedSeverityEvents(cfg severityevents
 			f.unsubscribeCalled = true
 		},
 	}, nil
+}
+
+func (f *fakeObserverComponent) WatchScope(key severityeventsdef.ScopeKey) {
+	f.watchCalls = append(f.watchCalls, key)
+}
+
+func (f *fakeObserverComponent) UnwatchScope(key severityeventsdef.ScopeKey) {
+	f.unwatchCalls = append(f.unwatchCalls, key)
 }
 
 func (f *fakeObserverComponent) advance(sec int64, level severityeventsdef.SeverityLevel) {
@@ -197,6 +207,7 @@ func TestNewComponentUsesGlobalWhenScopedDisabled(t *testing.T) {
 	assert.Nil(t, obs.scopedListener)
 	assert.Nil(t, comp.scoped.Load())
 }
+
 func TestLifecycleReaderHonorsSmartSeverityProfilesCooldown(t *testing.T) {
 	observer := &fakeObserverComponent{}
 	comp, lifecycle := newComponent(t, true, 10*time.Second, option.New[observerdef.Component](observer))
@@ -378,9 +389,7 @@ func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 			}
 		}(readerIdx)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for iter := range 200 {
 			lvl := severityeventsdef.SeverityLevel(iter % int(severityeventsdef.NumSeverityLevels))
 			obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
@@ -388,8 +397,174 @@ func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 				Event:    severityeventsdef.SeverityEvent{ToLevel: lvl},
 			})
 		}
-	}()
+	})
 	wg.Wait()
+}
+
+func TestScopedSeverityProvider_OnStartErrorUnwatchesAndClearsObserver(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	obs := &fakeObserverComponent{err: assert.AnError}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+
+	billingKey := severityeventsdef.ScopeKeyForService("billing")
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	releaseBilling := comp.AcquireScope(billingKey)
+	releaseCheckout := comp.AcquireScope(checkoutKey)
+	assert.Empty(t, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	err = lc.Start(t.Context())
+	require.ErrorIs(t, err, assert.AnError)
+	assert.ElementsMatch(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.watchCalls)
+	assert.ElementsMatch(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.unwatchCalls)
+
+	comp.watchMu.Lock()
+	comp.mu.Lock()
+	assert.False(t, comp.active)
+	assert.Nil(t, comp.observer)
+	comp.mu.Unlock()
+	comp.watchMu.Unlock()
+
+	// Releasing pre-acquired scopes after a failed start must not double-unwatch.
+	releaseBilling()
+	releaseCheckout()
+	assert.Len(t, obs.unwatchCalls, 2)
+}
+
+type blockingErrorObserver struct {
+	fakeObserverComponent
+	mu         sync.Mutex
+	watched    map[severityeventsdef.ScopeKey]bool
+	subEntered chan struct{}
+	subRelease chan struct{}
+	unwatchLog []severityeventsdef.ScopeKey
+}
+
+func (o *blockingErrorObserver) WatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	o.watched[key] = true
+	o.mu.Unlock()
+}
+
+func (o *blockingErrorObserver) UnwatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	delete(o.watched, key)
+	o.unwatchLog = append(o.unwatchLog, key)
+	o.mu.Unlock()
+}
+
+func (o *blockingErrorObserver) SubscribeScopedSeverityEvents(_ severityeventsdef.SeverityEventsConfiguration, _ severityeventsdef.ScopedSeverityEventListener) (severityeventsdef.ScopedSeverityEventsSubscription, error) {
+	close(o.subEntered)
+	<-o.subRelease
+	return severityeventsdef.ScopedSeverityEventsSubscription{}, assert.AnError
+}
+
+func TestScopedSeverityProvider_OnStopUnwatchesRemainingScopes(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	obs := &fakeObserverComponent{}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	require.NoError(t, lc.Start(t.Context()))
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	release := provides.Comp.AcquireScope(checkoutKey)
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	require.NoError(t, lc.Stop(t.Context()))
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+
+	// Releasing after OnStop must not double-unwatch.
+	release()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+}
+
+func TestScopedSeverityProvider_OnStartErrorConcurrentAcquireRelease(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	obs := &blockingErrorObserver{
+		watched:    make(map[severityeventsdef.ScopeKey]bool),
+		subEntered: make(chan struct{}),
+		subRelease: make(chan struct{}),
+	}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+
+	preKey := severityeventsdef.ScopeKeyForService("pre")
+	releasePre := comp.AcquireScope(preKey)
+	defer releasePre()
+
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- lc.Start(t.Context())
+	}()
+	<-obs.subEntered
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			r := comp.AcquireScope(severityeventsdef.ScopeKeyForService("churn"))
+			r()
+		}
+	}()
+	keepKey := severityeventsdef.ScopeKeyForService("kept-until-fail")
+	releaseKeep := comp.AcquireScope(keepKey)
+	defer releaseKeep()
+
+	close(obs.subRelease)
+	require.ErrorIs(t, <-startErr, assert.AnError)
+	wg.Wait()
+
+	obs.mu.Lock()
+	assert.Empty(t, obs.watched)
+	obs.mu.Unlock()
+
+	comp.watchMu.Lock()
+	comp.mu.Lock()
+	assert.False(t, comp.active)
+	assert.Nil(t, comp.observer)
+	comp.mu.Unlock()
+	comp.watchMu.Unlock()
 }
 
 func BenchmarkCurrentForScopeSteadyState(b *testing.B) {
@@ -422,6 +597,132 @@ func BenchmarkCurrentForScopeActive(b *testing.B) {
 	for b.Loop() {
 		_, _ = comp.CurrentForScope(getScope)
 	}
+}
+
+func TestAcquireScopeRefCountingAndPreStartReplay(t *testing.T) {
+	lc := compdef.NewTestLifecycle(t)
+	obs := &fakeObserverComponent{}
+	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
+		anomalydetectionconfig.SmartSeverityProfilesEnabledConfigKey:   true,
+		anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey: true,
+	})
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	billingKey := severityeventsdef.ScopeKeyForService("billing")
+
+	// Key 0 is a no-op.
+	provides.Comp.AcquireScope(0)()
+	assert.Empty(t, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Acquire before OnStart is replayed when OnStart runs.
+	releasePre := provides.Comp.AcquireScope(billingKey)
+	assert.Empty(t, obs.watchCalls)
+
+	require.NoError(t, lc.Start(t.Context()))
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, obs.watchCalls)
+	assert.NotNil(t, obs.scopedListener, "opt_in_only should auto-enable scoped listener")
+
+	// Multiple containers for the same service share one WatchScope/UnwatchScope pair.
+	release1 := provides.Comp.AcquireScope(checkoutKey)
+	release2 := provides.Comp.AcquireScope(checkoutKey)
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.watchCalls)
+
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Double-release is idempotent and does not unwatch early or twice.
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+
+	releasePre()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, billingKey}, obs.unwatchCalls)
+
+	require.NoError(t, lc.Stop(t.Context()))
+}
+
+type concurrentWatchObserver struct {
+	fakeObserverComponent
+	mu      sync.Mutex
+	watched map[severityeventsdef.ScopeKey]bool
+}
+
+func (o *concurrentWatchObserver) WatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	o.watched[key] = true
+	o.mu.Unlock()
+}
+
+func (o *concurrentWatchObserver) UnwatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	delete(o.watched, key)
+	listener := o.scopedListener
+	o.mu.Unlock()
+
+	if listener != nil {
+		listener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+			ScopeKey: key,
+			Event: severityeventsdef.SeverityEvent{
+				FromLevel: severityeventsdef.SeverityHigh,
+				ToLevel:   severityeventsdef.SeverityLow,
+			},
+		})
+	}
+}
+
+func TestAcquireScopeConcurrentWatchUnwatch(t *testing.T) {
+	obs := &concurrentWatchObserver{watched: make(map[severityeventsdef.ScopeKey]bool)}
+	lc := compdef.NewTestLifecycle(t)
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	require.NoError(t, lc.Start(t.Context()))
+	defer func() { require.NoError(t, lc.Stop(t.Context())) }()
+
+	key := severityeventsdef.ScopeKeyForService("checkout")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				release := provides.Comp.AcquireScope(key)
+				release()
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.False(t, obs.watched[key])
+
+	// Re-acquiring after concurrent churn leaves the observer watching the key.
+	release := provides.Comp.AcquireScope(key)
+	assert.True(t, obs.watched[key])
+	release()
+	assert.False(t, obs.watched[key])
 }
 
 func TestScopedSeverityProvider_HostAndWorkloadCombination(t *testing.T) {
@@ -568,18 +869,14 @@ anomaly_detection:
 	serviceKey := severityeventsdef.ScopeKeyForService("checkout")
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 300 {
 				_, _ = comp.CurrentForScope(nil)
 				_, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return serviceKey })
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		kinds := []severityeventsdef.ScopeKind{
 			severityeventsdef.ScopeKindService,
 			severityeventsdef.ScopeKindHost,
@@ -593,6 +890,6 @@ anomaly_detection:
 				Event:     severityeventsdef.SeverityEvent{ToLevel: lvl},
 			})
 		}
-	}()
+	})
 	wg.Wait()
 }

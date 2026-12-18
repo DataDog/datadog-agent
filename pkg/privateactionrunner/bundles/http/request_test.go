@@ -6,9 +6,11 @@
 package com_datadoghq_http
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -162,4 +164,51 @@ func TestTestConnectionVerb(t *testing.T) {
 			require.Equal(t, []string{test.wantMethod}, methods())
 		})
 	}
+}
+
+func TestActionsRefuseRedirectOutsideHTTPAllowlist(t *testing.T) {
+	target, methods := newMethodRecordingServer(t)
+	targetURL, err := url.Parse(target.URL)
+	require.NoError(t, err)
+	host := targetURL.Hostname()
+	// Same listener, named by a hostname that only the widened allowlist lists.
+	renamed := strings.Replace(target.URL, host, "localhost", 1)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, renamed+"/resource", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	newConfig := func(allowlist ...string) config.Config {
+		return config.New(parconfigmock.New(map[string]any{"private_action_runner.http_timeout_seconds": 5,
+			"private_action_runner.http_allowlist": allowlist}))
+	}
+	requestTask := func() *types.Task {
+		return newRequestTask(map[string]interface{}{"verb": "POST", "url": redirector.URL, "body": map[string]interface{}{"key": "value"}})
+	}
+	checksumTask := &types.Task{}
+	checksumTask.Data.Attributes = &types.Attributes{
+		BundleID: "com.datadoghq.http",
+		Name:     "getChecksumFromURL",
+		Inputs:   map[string]interface{}{"url": redirector.URL},
+	}
+
+	t.Run("request", func(t *testing.T) {
+		_, err := NewHttpRequestAction(newConfig(host)).Run(context.Background(), requestTask(), nil)
+		require.ErrorContains(t, err, "not allowed by runner policy")
+		require.Empty(t, methods())
+	})
+
+	t.Run("getChecksumFromURL", func(t *testing.T) {
+		_, err := NewGetChecksumFromURLHandler(newConfig(host)).Run(context.Background(), checksumTask, nil)
+		require.ErrorContains(t, err, "not allowed by runner policy")
+		require.Empty(t, methods())
+	})
+
+	t.Run("request follows redirect to listed host", func(t *testing.T) {
+		output, err := NewHttpRequestAction(newConfig(host, "localhost")).Run(context.Background(), requestTask(), nil)
+		require.NoError(t, err)
+		response, ok := output.(*RequestOutputs)
+		require.True(t, ok)
+		require.Equal(t, http.StatusOK, response.Status)
+		require.Equal(t, []string{http.MethodPost}, methods())
+	})
 }

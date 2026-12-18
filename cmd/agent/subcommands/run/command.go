@@ -57,6 +57,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/diagnose/connectivity"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/firewallscanner"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/ports"
+	"github.com/DataDog/datadog-agent/pkg/sbom"
 
 	// checks implemented as components
 
@@ -453,6 +454,9 @@ func getSharedFxOption() fx.Option {
 				Config: cfg,
 			}
 			return flaretypes.NewProvider(provider.ProvideFlare)
+		}),
+		fx.Provide(func() flaretypes.Provider {
+			return flaretypes.NewProvider(sbom.ProvideUsageFlare)
 		}),
 		lsof.Module(),
 		// Enable core agent specific features like persistence-to-disk

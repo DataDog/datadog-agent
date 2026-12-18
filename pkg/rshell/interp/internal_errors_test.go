@@ -7,6 +7,7 @@ package interp
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -109,8 +110,8 @@ func TestRunZeroValueRunnerMultipleCalls(t *testing.T) {
 	prog, err := parser.Parse(strings.NewReader("echo hi"), "")
 	require.NoError(t, err)
 
-	for i := 0; i < 3; i++ {
-		err = r.Run(t.Context(), prog)
+	for range 3 {
+		err = r.Run(context.Background(), prog)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "use interp.New to construct a Runner")
 	}

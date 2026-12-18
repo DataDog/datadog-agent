@@ -203,11 +203,9 @@ func TestServerShutdown(t *testing.T) {
 	wg := &sync.WaitGroup{}
 
 	// Send requests to both TCP and UDS endpoints
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < 200; n++ {
+	for range 50 {
+		wg.Go(func() {
+			for range 200 {
 				// Send to TCP endpoint
 				req, _ := http.NewRequest("POST", fmt.Sprintf("http://%s/v0.4/traces", receiver.Addr()), bytes.NewReader(bts))
 				req.Header.Set("Content-Type", "application/msgpack")
@@ -224,7 +222,7 @@ func TestServerShutdown(t *testing.T) {
 					resp.Body.Close()
 				}
 			}
-		}()
+		})
 	}
 
 	time.Sleep(100 * time.Millisecond)
@@ -1595,9 +1593,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 				req.Header.Set(header.ComputedStats, "false")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1608,7 +1604,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -1672,7 +1668,7 @@ func TestHandleTraces(t *testing.T) {
 	// response recorder
 	handler := receiver.handleWithVersion(v04, receiver.handleTraces)
 
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		// consume the traces channel without doing anything
 		select {
 		case <-receiver.outV1:
@@ -1884,9 +1880,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 				req.Header.Set(header.ComputedTopLevel, "yes")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1897,7 +1891,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -2097,10 +2091,10 @@ func buildV05Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 		14: "_sampling_priority_v1",
 	}
 	traces := make([][][12]interface{}, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		spans := make([][12]interface{}, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {
@@ -2149,10 +2143,10 @@ var benchIDProvider = NewIDProvider("", func(_ origindetection.OriginInfo) (stri
 func buildV04Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 	b.Helper()
 	traces := make(pb.Traces, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		trace := make(pb.Trace, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {

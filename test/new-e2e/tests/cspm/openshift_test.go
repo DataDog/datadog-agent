@@ -187,7 +187,7 @@ func processIDs(t *testing.T, env *environments.Kubernetes, pod, prefix string) 
 		[]string{"sh", "-c", `for d in /host/proc/[0-9]*; do printf '%s ' "${d##*/}"; tr '\0\n' '  ' < "$d/cmdline"; echo; done 2>/dev/null | grep -e "^[0-9][0-9]* $1" | cut -d ' ' -f 1`, "sh", prefix})
 	require.NoError(t, err, stderr)
 	var pids []int
-	for _, f := range strings.Fields(stdout) {
+	for f := range strings.FieldsSeq(stdout) {
 		pid, err := strconv.Atoi(f)
 		require.NoError(t, err, stdout)
 		pids = append(pids, pid)

@@ -59,8 +59,7 @@ func cmdSubstRunCtxWithOpts(ctx context.Context, t *testing.T, script, dir strin
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)

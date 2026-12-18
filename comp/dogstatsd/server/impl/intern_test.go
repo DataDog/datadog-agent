@@ -24,7 +24,7 @@ func BenchmarkLoadOrStoreReset(b *testing.B) {
 	sInterner := newStringInterner(4, 1, stringInternerTelemetry)
 
 	list := []string{}
-	for i := 0; i < 512; i++ {
+	for i := range 512 {
 		list = append(list, fmt.Sprintf("testing.metric%d", i))
 	}
 

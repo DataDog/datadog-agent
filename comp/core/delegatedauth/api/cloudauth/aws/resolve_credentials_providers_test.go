@@ -130,6 +130,16 @@ func TestCredentialProvider_Selection(t *testing.T) {
 		assert.Equal(t, creds.SourceWebIdentity, source)
 		assert.IsType(t, &webIdentityProvider{}, p)
 	})
+	t.Run("IRSA web identity in AWS China uses the amazonaws.com.cn STS host", func(t *testing.T) {
+		isolateAWSEnv(t)
+		t.Setenv("AWS_ROLE_ARN", "arn:aws-cn:iam::123456789012:role/example")
+		t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/secrets/eks.amazonaws.com/serviceaccount/token")
+		t.Setenv("AWS_REGION", "cn-northwest-1")
+		p, _, err := (&AWSAuth{}).credentialProvider(configmock.New(t))
+		require.NoError(t, err)
+		require.IsType(t, &webIdentityProvider{}, p)
+		assert.Equal(t, "https://sts.cn-northwest-1.amazonaws.com.cn/", p.(*webIdentityProvider).stsURL)
+	})
 	t.Run("container credentials", func(t *testing.T) {
 		isolateAWSEnv(t)
 		t.Setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/abc")

@@ -81,11 +81,9 @@ func NewUDSStreamListener(packetOut chan packets.Packets, sharedPacketPoolManage
 
 // Listen runs the intake loop. Should be called in its own goroutine
 func (l *UDSStreamListener) Listen() {
-	l.listenWg.Add(1)
-	go func() {
-		defer l.listenWg.Done()
+	l.listenWg.Go(func() {
 		l.listen()
-	}()
+	})
 }
 
 func (l *UDSStreamListener) listen() {

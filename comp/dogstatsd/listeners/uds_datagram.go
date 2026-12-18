@@ -78,11 +78,9 @@ func NewUDSDatagramListener(packetOut chan packets.Packets, sharedPacketPoolMana
 
 // Listen runs the intake loop. Should be called in its own goroutine
 func (l *UDSDatagramListener) Listen() {
-	l.listenWg.Add(1)
-	go func() {
-		defer l.listenWg.Done()
+	l.listenWg.Go(func() {
 		l.listen()
-	}()
+	})
 }
 
 func (l *UDSDatagramListener) listen() {

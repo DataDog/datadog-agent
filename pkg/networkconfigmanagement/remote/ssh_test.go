@@ -10,15 +10,19 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,7 +68,7 @@ interface GigabitEthernet0/1
 	device := makeDevice(t, srv)
 	client, err := NewSSHConnector(device.IPAddress, &device.Auth)
 	require.NoError(t, err)
-	conn, err := client.Connect()
+	conn, err := client.Connect(t.Context())
 	require.NoError(t, err)
 	t.Run("no_profile", func(t *testing.T) {
 		_, err := conn.RetrieveRunningConfig(t.Context())
@@ -390,4 +394,110 @@ func TestBuildAuthMethods(t *testing.T) {
 			}
 		})
 	}
+}
+
+// startTarpit listens on a local port and accepts connections without ever
+// sending or reading anything, like an SSH server that never answers the
+// handshake.
+func startTarpit(t *testing.T) (host, port string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var conns []net.Conn
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			conns = append(conns, c)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = l.Close()
+		<-done
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	host, port, err = net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+	return host, port
+}
+
+func tarpitDevice(t *testing.T, timeout time.Duration) *ncmconfig.DeviceInstance {
+	t.Helper()
+	host, port := startTarpit(t)
+	return &ncmconfig.DeviceInstance{
+		IPAddress: host,
+		Auth: ncmconfig.AuthCredentials{
+			Username: "u",
+			Password: "p",
+			Port:     port,
+			Protocol: "tcp",
+			SSH:      &ncmconfig.SSHConfig{InsecureSkipVerify: true, Timeout: timeout},
+		},
+	}
+}
+
+func TestConnect_HandshakeTimeout(t *testing.T) {
+	device := tarpitDevice(t, 200*time.Millisecond)
+	connector, err := NewSSHConnector(device.IPAddress, &device.Auth)
+	require.NoError(t, err)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := connector.Connect(t.Context())
+		errCh <- err
+	}()
+	select {
+	case err := <-errCh:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Connect did not return after the SSH timeout")
+	}
+}
+
+func TestConnect_HandshakeCanceled(t *testing.T) {
+	// The SSH timeout is long, so only the context can end the handshake.
+	device := tarpitDevice(t, time.Hour)
+	connector, err := NewSSHConnector(device.IPAddress, &device.Auth)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := connector.Connect(ctx)
+		errCh <- err
+	}()
+	cancel()
+	select {
+	case err := <-errCh:
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, context.Canceled), "got %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Connect did not return after cancellation")
+	}
+}
+
+// TestConnect_DeadlineClearedAfterHandshake checks that the handshake deadline
+// doesn't outlive the handshake and kill the established connection.
+func TestConnect_DeadlineClearedAfterHandshake(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{"show version": Ok("v1\n")})
+	device := makeDevice(t, srv)
+	device.Auth.SSH.Timeout = 300 * time.Millisecond
+	connector, err := NewSSHConnector(device.IPAddress, &device.Auth)
+	require.NoError(t, err)
+	conn, err := connector.Connect(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// Wait past the timeout using a timer rather than polling.
+	<-time.After(500 * time.Millisecond)
+	result, err := ExecuteCommand(t.Context(), conn.(*SSHConnection), &profile.PlainCommand{Command: "show version"})
+	require.NoError(t, err)
+	assert.Contains(t, result.Output, "v1")
 }

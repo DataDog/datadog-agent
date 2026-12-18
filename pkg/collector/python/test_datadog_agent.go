@@ -117,13 +117,11 @@ func testEmitAgentTelemetry(t *testing.T) {
 
 	// Test for lock problems
 	wg := sync.WaitGroup{}
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
+	for range 100 {
+		wg.Go(func() {
 			time.Sleep(time.Millisecond * time.Duration(rand.IntN(10)))
 			EmitAgentTelemetry(C.CString("test_check"), C.CString("test_metric"), 1.0, C.CString("gauge"))
-			wg.Done()
-		}()
+		})
 	}
 	wg.Wait()
 

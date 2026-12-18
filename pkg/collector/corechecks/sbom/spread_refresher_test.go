@@ -55,7 +55,7 @@ func TestSpreadRefresherCoversEveryImage(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 
-			for i := 0; i < imageCount; i++ {
+			for i := range imageCount {
 				store.Set(&workloadmeta.ContainerImageMetadata{
 					EntityID: workloadmeta.EntityID{
 						Kind: workloadmeta.KindContainerImageMetadata,
@@ -71,7 +71,7 @@ func TestSpreadRefresherCoversEveryImage(t *testing.T) {
 			refresher := newSpreadRefresher(time.Hour, store, p)
 			defer refresher.stop()
 
-			for i := 0; i < spreadSteps; i++ {
+			for range spreadSteps {
 				refresher.step()
 			}
 

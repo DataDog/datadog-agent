@@ -24,13 +24,11 @@ func TestTelemetrySpanLimitIsConcurrentSafe(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			span, _ := startTelemetrySpan(ctx, "test")
 			span.Finish(nil)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

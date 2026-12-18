@@ -83,7 +83,7 @@ func TestBatching(t *testing.T) {
 	commonChunkSize := 2
 	queue := newQueue(commonChunkSize)
 
-	for i := int64(0); i < 10; i++ {
+	for i := range int64(10) {
 		queue.add(fakeContainerEvent(strconv.FormatInt(i, 10)))
 	}
 
@@ -91,7 +91,7 @@ func TestBatching(t *testing.T) {
 	assert.Len(t, data, 5)
 	assert.Len(t, queue.data, 0)
 
-	for i := int64(0); i < 5; i++ {
+	for i := range int64(5) {
 		assert.Len(t, data[i].Events, commonChunkSize)
 		assert.EqualValues(t, data[i].Events, modelEvents(strconv.FormatInt(2*i, 10), strconv.FormatInt(2*i+1, 10)))
 	}

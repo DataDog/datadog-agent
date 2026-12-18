@@ -81,12 +81,10 @@ func TestPoolManagerConcurrentRelease(t *testing.T) {
 		manager.Retain(packet)
 		manager.Retain(packet)
 		for range 3 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				manager.Put(packet)
-			}()
+			})
 		}
 	}
 	close(start)

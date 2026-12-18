@@ -417,7 +417,7 @@ func TestStatusStaysHealthyDuringIdlePeriodAfterSuccess(t *testing.T) {
 	// Simulate several more ticker cycles with nothing to report each time:
 	// each skip tick still refreshes lastAttemptAt, so Status stays healthy
 	// no matter how long the idle period lasts.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 
@@ -488,7 +488,7 @@ func TestStatusStaysUnhealthyWhenPersistentFailureOutlivesResolvedIssue(t *testi
 	store.ResolveIssue("issue-1")
 	drainResolved(e)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 

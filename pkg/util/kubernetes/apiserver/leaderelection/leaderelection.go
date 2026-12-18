@@ -191,11 +191,9 @@ func (le *LeaderEngine) init() error {
 func (le *LeaderEngine) StartLeaderElectionRun() {
 	le.once.Do(
 		func() {
-			le.runWG.Add(1)
-			go func() {
-				defer le.runWG.Done()
+			le.runWG.Go(func() {
 				le.runLeaderElection()
-			}()
+			})
 		},
 	)
 }

@@ -54,11 +54,9 @@ func GetSubprocessOutput(argv **C.char, env **C.char, cStdout **C.char, cStderr 
 
 	var wg sync.WaitGroup
 	var output []byte
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		output, _ = io.ReadAll(stdout)
-	}()
+	})
 
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -67,11 +65,9 @@ func GetSubprocessOutput(argv **C.char, env **C.char, cStdout **C.char, cStderr 
 	}
 
 	var outputErr []byte
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		outputErr, _ = io.ReadAll(stderr)
-	}()
+	})
 
 	_ = cmd.Start()
 

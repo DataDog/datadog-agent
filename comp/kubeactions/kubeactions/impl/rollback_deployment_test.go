@@ -10,6 +10,7 @@ package kubeactionsimpl
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -327,7 +328,7 @@ func TestExecute(t *testing.T) {
 				*makeReplicaSetWithTemplate("rs-2", "default", "2", "deploy-uid", "my-deploy", "nginx:v2"),
 				*makeReplicaSetWithTemplate("rs-3", "default", "3", "deploy-uid", "my-deploy", "nginx:v3"),
 			},
-			targetRevision: int64Ptr(1),
+			targetRevision: new(int64(1)),
 			resourceID:     "deploy-uid",
 			wantStatus:     kubeactions.StatusSuccess,
 			wantContains:   "successfully restored revision 1",
@@ -411,18 +412,10 @@ func TestExecute(t *testing.T) {
 
 // Helper functions
 
-func boolPtr(b bool) *bool { return &b }
-
-func int64Ptr(i int64) *int64 { return &i }
-
 func mergeMaps(base, overlay map[string]string) map[string]string {
 	merged := make(map[string]string, len(base)+len(overlay))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range overlay {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, overlay)
 	return merged
 }
 
@@ -464,7 +457,7 @@ func makeReplicaSet(name, namespace string, revision string, ownerUID k8stypes.U
 					Kind:       "Deployment",
 					Name:       ownerName,
 					UID:        ownerUID,
-					Controller: boolPtr(true),
+					Controller: new(true),
 				},
 			},
 		},

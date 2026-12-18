@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -86,9 +87,7 @@ func buildConnectionRequest(definition ConnectionDefinition, runnerID, runnerNam
 		"type": definition.Credentials.Type,
 	}
 
-	for key, value := range definition.Credentials.AdditionalFields {
-		credentials[key] = value
-	}
+	maps.Copy(credentials, definition.Credentials.AdditionalFields)
 
 	return ConnectionRequest{
 		Name:     connectionName,

@@ -36,8 +36,7 @@ func runPS(t testing.TB, script string) (string, string, int) {
 	runErr := runner.Run(t.Context(), prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		}
 	}

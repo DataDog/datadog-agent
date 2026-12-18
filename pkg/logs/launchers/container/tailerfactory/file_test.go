@@ -10,7 +10,7 @@
 package tailerfactory
 
 import (
-	"fmt"
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1100,12 +1100,5 @@ func TestLogsConfigFieldCoverage_detectsMissingField(t *testing.T) {
 	}
 
 	require.NotEmpty(t, missing, "Expected to detect missing fields")
-	found := false
-	for _, name := range missing {
-		if name == "Encoding" {
-			found = true
-			break
-		}
-	}
-	require.True(t, found, fmt.Sprintf("Expected 'Encoding' in missing fields, got: %v", missing))
+	require.Contains(t, missing, "Encoding")
 }

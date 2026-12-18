@@ -210,7 +210,7 @@ func TestExecuteCommand_ConcurrentExecutionsAreIndependent(t *testing.T) {
 
 	start := make(chan struct{})
 	outcomes := make(chan outcome, executionCount)
-	for i := 0; i < executionCount; i++ {
+	for i := range executionCount {
 		shouldReachLimit := i%2 == 0
 		go func(shouldReachLimit bool) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -231,7 +231,7 @@ func TestExecuteCommand_ConcurrentExecutionsAreIndependent(t *testing.T) {
 	}
 	close(start)
 
-	for i := 0; i < executionCount; i++ {
+	for range executionCount {
 		result := <-outcomes
 		require.NoError(t, result.ctxErr, "execution should finish before its safety timeout")
 		if result.shouldReachLimit {

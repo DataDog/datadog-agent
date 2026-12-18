@@ -17,7 +17,7 @@ package_metadata(
     purl = purl_for_generic(
         download_url = "https://www.openssl.org/source/openssl-{version}.tar.gz",
         package = "openssl",
-        version = "3.1.2",
+        version = "3.5.9",
     ),
 )
 

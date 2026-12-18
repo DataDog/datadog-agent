@@ -12,40 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
-
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
-	"github.com/DataDog/datadog-agent/pkg/util/kernel"
-	"github.com/moby/sys/mountinfo"
 )
 
 // newMountFromMountInfo - Creates a new Mount from parsed MountInfo data
 func newMountFromMountInfo(mnt *mountinfo.Info) *model.Mount {
-	root := mnt.Root
-
-	if mnt.FSType == "btrfs" {
-		var subvol string
-		for opt := range strings.SplitSeq(mnt.VFSOptions, ",") {
-			name, val, ok := strings.Cut(opt, "=")
-			if ok && name == "subvol" {
-				subvol = val
-			}
-		}
-
-		if subvol != "" {
-			root = strings.TrimPrefix(root, subvol)
-		}
-
-		if root == "" {
-			root = "/"
-		}
-	}
-
-	if mnt.FSType == "cgroup2" && strings.HasPrefix(root, "/..") {
-		cfs := utils.DefaultCGroupFS()
-		root = filepath.Join(cfs.GetRootCGroupPath(), root)
-	}
+	root := normalizeSnapshotMountRoot(mnt.FSType, mnt.Root, mnt.VFSOptions, true)
 
 	// create a Mount out of the parsed MountInfo
 	return &model.Mount{
@@ -88,6 +59,55 @@ func readProcDirMounts(procDir string) ([]*model.Mount, error) {
 	}
 
 	return newMountsFromMountInfo(mnts, ino), nil
+}
+
+func readPidMountNsInode(procfs string, pid uint32) (uint32, error) {
+	pidStr := strconv.Itoa(int(pid))
+	pidDir := filepath.Join(procfs, pidStr)
+	linkTarget, err := os.Readlink(filepath.Join(pidDir, "ns", "mnt"))
+	if err != nil {
+		entries, readDirErr := os.ReadDir(filepath.Join(pidDir, "task"))
+		if readDirErr == nil {
+			for _, entry := range entries {
+				tidStr := entry.Name()
+				if tidStr == pidStr {
+					continue
+				}
+				if taskTarget, taskErr := os.Readlink(filepath.Join(pidDir, "task", tidStr, "ns", "mnt")); taskErr == nil {
+					linkTarget, err = taskTarget, nil
+					break
+				}
+			}
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	ino, err := getInodeNumFromLink(linkTarget)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(ino), nil
+}
+
+func readThreadSelfBtrfsMountOpts(procfs string) map[uint32]string {
+	f, err := os.Open(filepath.Join(procfs, "thread-self", "mountinfo"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	mnts, err := mountinfo.GetMountsFromReader(f, func(mi *mountinfo.Info) (bool, bool) {
+		return baseFSType(mi.FSType) != "btrfs", false
+	})
+	if err != nil || len(mnts) == 0 {
+		return nil
+	}
+	opts := make(map[uint32]string, len(mnts))
+	for _, mi := range mnts {
+		opts[uint32(mi.ID)] = mi.VFSOptions + "," + mi.Options
+	}
+	return opts
 }
 
 // GetPidProcfs lists the mounts of a specific pid and calls cb() for each entry found

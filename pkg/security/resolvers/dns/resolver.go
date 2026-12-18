@@ -40,10 +40,7 @@ type Resolver struct {
 
 // NewDNSResolver returns a new resolver
 func NewDNSResolver(cfg *config.Config, statsdClient statsd.ClientInterface) (*Resolver, error) {
-	cnameMaxDepth := cfg.DNSResolverCnameMaxDepth
-	if cnameMaxDepth < 0 {
-		cnameMaxDepth = 0
-	}
+	cnameMaxDepth := max(cfg.DNSResolverCnameMaxDepth, 0)
 
 	ret := &Resolver{
 		statsdClient:  statsdClient,

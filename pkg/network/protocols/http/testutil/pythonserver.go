@@ -38,6 +38,39 @@ const (
 
 YES = ('true', '1', 't', 'y', 'yes')
 
+crypto = None
+# keeps i2d_X509 output pointers alive, so a stale pointer to one still points at a certificate
+serialized = []
+
+def load_certs(paths):
+    global crypto
+    import ctypes
+    if crypto is None:
+        crypto = ctypes.CDLL(next(l.split()[-1] for l in open('/proc/self/maps') if 'libcrypto' in l))
+        crypto.d2i_X509.restype = ctypes.c_void_p
+        crypto.d2i_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_long]
+        crypto.i2d_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    certs = []
+    for path in paths.split(','):
+        der = open(path, 'rb').read()
+        der_buf = ctypes.create_string_buffer(der, len(der))
+        der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
+        cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
+        if not cert:
+            raise ValueError('cannot load ' + path)
+        certs.append(cert)
+    return certs
+
+def serialize_certs(certs):
+    import ctypes
+    for cert in certs:
+        out = ctypes.c_void_p()
+        crypto.i2d_X509(cert, ctypes.byref(out))
+        serialized.append(out)
+
+# certificates serialized after each request, outside any SSL call
+idle_certs = load_certs(sys.argv[5]) if len(sys.argv) >= 6 and sys.argv[5] else []
+
 class RequestHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     daemon_threads = True
@@ -52,6 +85,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', '0')
         self.send_header('Connection', 'keep-alive')
         self.end_headers()
+        serialize_certs(idle_certs)
 
 server_address = ('%s', %s)
 httpd = http.server.HTTPServer(server_address, RequestHandler)
@@ -59,7 +93,36 @@ httpd = http.server.HTTPServer(server_address, RequestHandler)
 if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certfile='%s', keyfile='%s')
-    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    if len(sys.argv) >= 3 and sys.argv[2]:
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cafile=sys.argv[2])
+    late_certs = load_certs(sys.argv[3]) if len(sys.argv) >= 4 and sys.argv[3] else []
+    side_addr = sys.argv[6] if len(sys.argv) >= 7 and sys.argv[6] else None
+    side_send = len(sys.argv) >= 8 and sys.argv[7].lower() in YES
+    close_certs = load_certs(sys.argv[8]) if len(sys.argv) >= 9 and sys.argv[8] else []
+    side_conns = []
+    def on_message(conn, direction, version, content_type, msg_type, data):
+        # an alert read is the client's close_notify, inside the SSL_read that waits for a request
+        if close_certs and direction == 'read' and int(content_type) == 21:
+            serialize_certs(close_certs)
+        if int(content_type) != 22:
+            return
+        # handshake message 20 is Finished
+        if late_certs and direction == 'read' and int(msg_type) == 20:
+            serialize_certs(late_certs)
+        # handshake message 11 is Certificate, still buffered when it is written
+        if side_addr and direction == 'write' and int(msg_type) == 11:
+            import socket
+            host, port = side_addr.rsplit(':', 1)
+            side = socket.create_connection((host, int(port)))
+            if side_send:
+                side.sendall(b'x')
+            side_conns.append(side)
+    if late_certs or side_addr or close_certs:
+        context._msg_callback = on_message
+    # with the handshake left to the first read, it completes inside SSL_read
+    handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=handshake_on_accept)
 try:
     print(f"Server running at https://{server_address[0]}:{server_address[1]}/")
     httpd.serve_forever()
@@ -86,7 +149,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS))
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath, options.SideConnectAddr, strconv.FormatBool(options.SideConnectSend), options.CloseCertPath)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

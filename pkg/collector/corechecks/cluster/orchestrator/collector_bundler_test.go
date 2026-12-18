@@ -548,7 +548,7 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			}
 			collectorDiscovery := &discovery.DiscoveryCollector{}
 			collectorDiscovery.SetCache(cache)
-			cb := CollectorBundle{collectorDiscovery: collectorDiscovery}
+			cb := CollectorBundle{collectorDiscovery: collectorDiscovery, inventory: inventory.NewCollectorInventory(cfg, nil, nil)}
 			for _, config := range newBuiltinCRDConfigs() {
 				if config.group != registry.GAIEAPIGroup {
 					continue

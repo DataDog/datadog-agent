@@ -72,6 +72,8 @@ type ScanMWDetector struct {
 	selection detectorSeriesSelection
 }
 
+func (d *ScanMWDetector) effectiveConfig() any { return d.config }
+
 // NewSlopeScanMWDetector constructs a ScanMWDetector that runs on per-second
 // slopes (change per second) instead of raw values, for LINEAR-routed series.
 func NewSlopeScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
@@ -268,7 +270,7 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	ranks, tieCorrection := d.workspace.assignRanks(values)
 
 	var R1 float64
-	for i := 0; i < minSeg; i++ {
+	for i := range minSeg {
 		R1 += ranks[i]
 	}
 

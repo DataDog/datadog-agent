@@ -56,7 +56,7 @@ func TestMultiHandlerHandleMultipleMessages(t *testing.T) {
 	inner2 := newMockInnerHandler()
 	handler := NewMulti(inner1, inner2)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		record := slog.NewRecord(time.Now(), slog.LevelInfo, "message", 0)
 		handler.Handle(t.Context(), record)
 	}

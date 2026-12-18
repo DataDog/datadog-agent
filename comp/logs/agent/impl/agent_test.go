@@ -212,7 +212,7 @@ func (suite *AgentTestSuite) TestTruncateLogOriginAndService() {
 	defer fd.Close()
 
 	// Write 10 long lines that exceed the max_message_size
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		fd.WriteString("1235678912345\n")
 	}
 	suite.NoError(fd.Sync())

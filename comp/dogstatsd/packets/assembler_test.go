@@ -175,7 +175,7 @@ func BenchmarkBufferFlush(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		pb, out := buildPacketAssembler(b, packetsTelemetryStore)
 
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			pb.AddMessage(packet)
 
 			// let's empty the packets channel to make sure it is not blocking

@@ -141,7 +141,7 @@ func TestXargsExit255AbortsRemaining(t *testing.T) {
 func TestXargsLargeInputUnderDeadline(t *testing.T) {
 	dir := t.TempDir()
 	var sb strings.Builder
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		sb.WriteString("a ")
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "big.txt"), []byte(sb.String()), 0644))

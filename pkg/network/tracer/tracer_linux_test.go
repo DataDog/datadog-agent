@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -3663,7 +3664,7 @@ func TestConntrackerFallback(t *testing.T) {
 func testConfig() *config.Config {
 	cfg := config.New()
 	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {
-		// protocol classification not yet supported on fargate
+		// eBPF-less mode classifies only TLS, so the classification tests can't run in it
 		cfg.ProtocolClassificationEnabled = false
 	}
 	if ebpftest.GetBuildMode() == ebpftest.SK {
@@ -5376,12 +5377,33 @@ type tlsCertTestCase struct {
 	serverAddr string
 	certFile   string
 	keyFile    string
-	expected   network.CertInfo
-	tags       []string
+	// clientCAFile makes the server require a client certificate, which the client sends
+	clientCAFile string
+	// lateCertFiles are DER certificates the server serializes, in order, later in the same handshake
+	lateCertFiles []string
+	// lateCertSerial, when set, is the serial of the first of lateCertFiles, which must be stored as
+	// a flight of its own, with lateCertDepth certificates after it
+	lateCertSerial string
+	lateCertDepth  uint8
+	// idleCertFiles are DER certificates the server serializes after each request, outside any SSL
+	// call, on the thread that runs the next handshake
+	idleCertFiles []string
+	// sideConnectAddr makes the server open a TCP connection to this address as it writes its
+	// Certificate message, inside the handshake call before the flight is sent; that connection
+	// must not take the cert
+	sideConnectAddr string
+	// sideConnectSend makes the server also send a byte on that connection. The report goes to the
+	// first TCP send or receive on the thread inside the SSL call, whatever the socket, so that
+	// connection takes the cert, which must be tc.expected, and the TLS connection gets none.
+	sideConnectSend bool
+	// expectNoCert means the connection must have no certificate
+	expectNoCert bool
+	expected     network.CertInfo
+	tags         []string
 }
 
 func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
-	return map[string]tlsCertTestCase{
+	cases := map[string]tlsCertTestCase{
 		// self-signed RSA-2048 leaf, no CA sent
 		"rsa": {
 			serverAddr: "127.0.0.1:8002",
@@ -5394,7 +5416,9 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
 					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
 				},
-				Algorithms: network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
 			},
 			tags: []string{
 				"tls_cert_key_algorithm:rsa",
@@ -5412,7 +5436,12 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				Domain:       "ecdsa.example.com",
 				Validity:     leafValidity(t, "ecdsa-chain.crt"),
 				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
-				CAAlgorithms: network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				IssuerAKI:    "4bc89d8a03fac68002c455b2e04e0454c861a23d",
+				ChainTopAKI:  "4bc89d8a03fac68002c455b2e04e0454c861a23d",
+				ChainDepth:   1,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
 			},
 			tags: []string{
 				"tls_cert_key_algorithm:ecdsa",
@@ -5423,7 +5452,408 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_signature_algorithm:ecdsa-sha384",
 			},
 		},
+		// ECDSA P-256 leaf, ECDSA P-384 intermediate signed with RSA-PSS, RSA-3072 root, all sent
+		"three certificate chain": {
+			serverAddr: "127.0.0.1:8004",
+			certFile:   "deep-chain.crt",
+			keyFile:    "deep-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0a03",
+				Domain:       "chain.example.com",
+				Validity:     leafValidity(t, "deep-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+				IssuerAKI:    "f3ef08af3ebd0b21b279686831b2edb83dac02df",
+				ChainTopAKI:  "0d06223037d3e1380687c36b4afd2f25241f8f67",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa-pss"},
+					{KeyAlgorithm: "rsa", KeySize: 3072, SignatureAlgorithm: "sha384-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha384",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p384",
+				"tls_ca_signature_algorithm:sha256-rsa-pss",
+			},
+		},
+		// self-signed CA certificate used as the server certificate: the leaf is the first
+		// certificate sent, whatever its keyUsage
+		"ca as leaf": {
+			serverAddr: "127.0.0.1:8005",
+			certFile:   "ca-leaf.crt",
+			keyFile:    "ca-leaf.key",
+			expected: network.CertInfo{
+				SerialNumber: "0b01",
+				Domain:       "ca-leaf.example.com",
+				Validity:     leafValidity(t, "ca-leaf.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "5417bd1a06738c80a555f8a41f7999e127558f1e",
+				ChainTopAKI:  "5417bd1a06738c80a555f8a41f7999e127558f1e",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+			},
+		},
+		// leaf, int2 and int1 sent without the root: the leaf's AKI is int2's key and the top AKI
+		// is the root's
+		"chain without root": {
+			serverAddr: "127.0.0.1:8006",
+			certFile:   "noroot-chain.crt",
+			keyFile:    "noroot-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0c04",
+				Domain:       "noroot.example.com",
+				Validity:     leafValidity(t, "noroot-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "6c2a183805eb302f36de413d46a0d60820d4a696",
+				ChainTopAKI:  "7e921778b63c3c4575556ebf37524ebc40d27d14",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// leaf and four intermediates: the depth counts all of them, the chain keeps the first
+		// three, and the top AKI comes from the last one sent
+		"chain longer than the array": {
+			serverAddr: "127.0.0.1:8007",
+			certFile:   "long-chain.crt",
+			keyFile:    "long-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0d06",
+				Domain:       "long.example.com",
+				Validity:     leafValidity(t, "long-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "d2f5d0a15da20ee5ff16571213eda85ae98ae56a",
+				ChainTopAKI:  "f00912b9b4fb9ecd1cf0baf8795f2eefbbea47bb",
+				ChainDepth:   4,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha256",
+			},
+		},
+		// the intermediate can't be parsed: it keeps its position as an unknown entry and clears
+		// the top AKI, since its AKI is unknown, and the root, which has none, doesn't set it
+		"unparseable intermediate": {
+			serverAddr: "127.0.0.1:8012",
+			certFile:   "longserial-int-chain.crt",
+			keyFile:    "longserial-int-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "1103",
+				Domain:       "lsint.example.com",
+				Validity:     leafValidity(t, "longserial-int-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "39c6d62fbba7402feaecd376e20b5263d550e730",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+			},
+		},
+		// leaf, intermediate, and root valid past 2049: their notAfter is a GeneralizedTime, which
+		// RFC 5280 requires from 2050, so every entry parses and the intermediate sets the top AKI
+		"valid past 2049": {
+			serverAddr: "127.0.0.1:8029",
+			certFile:   "gentime-chain.crt",
+			keyFile:    "gentime-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "1503",
+				Domain:       "gentime.example.com",
+				Validity:     leafValidity(t, "gentime-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "79abac349897b3bcfcf7a7ab5f4d6f5f4b039115",
+				ChainTopAKI:  "cdb4ecbf48aeac4f9186ca4a08c63db337b8c65e",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// the leaf can't be parsed: its chain must not be taken for the server's certificate
+		"unparseable leaf": {
+			serverAddr:   "127.0.0.1:8013",
+			certFile:     "longserial-leaf-chain.crt",
+			keyFile:      "longserial-leaf-chain.key",
+			expectNoCert: true,
+		},
+		// the leaf can't be parsed, then the server serializes a parseable certificate in the same
+		// handshake call: the handshake decided the connection has no certificate, which that later
+		// flight must not change
+		"unparseable leaf, then another flight": {
+			serverAddr:     "127.0.0.1:8020",
+			certFile:       "longserial-leaf-chain.crt",
+			keyFile:        "longserial-leaf-chain.key",
+			lateCertFiles:  []string{"late-p256.der"},
+			lateCertSerial: "1003",
+			expectNoCert:   true,
+		},
+		// after each request the server serializes an unparseable certificate outside any SSL call:
+		// that call must leave nothing behind for the next handshake's length-only i2d_X509 call on the
+		// same thread, which runs in the long-lived subtest
+		"certificate serialized between requests": {
+			serverAddr:    "127.0.0.1:8022",
+			certFile:      "example.com.crt",
+			keyFile:       "example.com.key",
+			idleCertFiles: []string{"late-longserial.der"},
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// leaf, intermediate, and a root without an AKI: the top AKI stays the intermediate's
+		"root without aki": {
+			serverAddr: "127.0.0.1:8009",
+			certFile:   "noaki-chain.crt",
+			keyFile:    "noaki-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0f03",
+				Domain:       "noaki.example.com",
+				Validity:     leafValidity(t, "noaki-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "d4df40772b28ed3c31ff8b8b2735fde88fca56e5",
+				ChainTopAKI:  "6ecebb62652cd2ddc127ac739ea5b3ce609e328a",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// mTLS server issuing session tickets (TLS 1.3 where the server's OpenSSL has it): the
+		// connection keeps the server's own leaf, whatever the server does after its flight. The
+		// server's OpenSSL may not serialize the client's certificate here (OpenSSL 3 doesn't), so
+		// the late-certificate cases below cover that path.
+		"mtls server with tickets": {
+			serverAddr:   "127.0.0.1:8008",
+			certFile:     "example.com.crt",
+			keyFile:      "example.com.key",
+			clientCAFile: "mtls-client-ca.crt",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its certificate, the server serializes a v1 certificate, which doesn't say
+		// whether it is a CA, in the same handshake call: it must not join the reported flight
+		"v1 certificate after the flight": {
+			serverAddr:     "127.0.0.1:8010",
+			certFile:       "example.com.crt",
+			keyFile:        "example.com.key",
+			lateCertFiles:  []string{"late-v1.der"},
+			lateCertSerial: "1007",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its certificate, the server serializes one the parser rejects (its serial is
+		// 21 octets) in the same handshake call: it must not join the reported flight
+		"unparseable certificate after the flight": {
+			serverAddr:    "127.0.0.1:8011",
+			certFile:      "example.com.crt",
+			keyFile:       "example.com.key",
+			lateCertFiles: []string{"late-longserial.der"},
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its certificate, the server serializes another leaf and its intermediate in
+		// the same handshake call: that flight is stored with its chain, under its own ID
+		"leaf and intermediate after the flight": {
+			serverAddr:     "127.0.0.1:8018",
+			certFile:       "example.com.crt",
+			keyFile:        "example.com.key",
+			lateCertFiles:  []string{"late-chain-leaf.der", "late-chain-int.der"},
+			lateCertSerial: "1304",
+			lateCertDepth:  1,
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its chain, the server serializes its own leaf again in the same handshake
+		// call: that flight has the same ID and no chain, and must not replace the stored chain. No other
+		// case uses this leaf, so the stored chain can only come from this case's handshake
+		"leaf serialized again after the flight": {
+			serverAddr:    "127.0.0.1:8015",
+			certFile:      "again-chain.crt",
+			keyFile:       "again-chain.key",
+			lateCertFiles: []string{"late-again-leaf.der"},
+			expected: network.CertInfo{
+				SerialNumber: "1403",
+				Domain:       "again.example.com",
+				Validity:     leafValidity(t, "again-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "9cf64efad071adc82033cf5de2687e491d2b6e8c",
+				ChainTopAKI:  "e601ae67b644683228e19f7f3ed18d0277ac772d",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// two leaves, both CA:FALSE, then their intermediate: the chain is taken in wire order, so
+		// the first leaf is the server's certificate and the second is the first chain entry
+		"second leaf in the chain": {
+			serverAddr: "127.0.0.1:8016",
+			certFile:   "two-leaf-chain.crt",
+			keyFile:    "two-leaf-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "1303",
+				Domain:       "twoleaf-a.example.com",
+				Validity:     leafValidity(t, "two-leaf-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "d870cf45dc453800338cdfb97ae9b89b5e07f175",
+				ChainTopAKI:  "0bfbe63852facc52d2a805661595bfadcd15f4a8",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "ecdsa-sha256"},
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:rsa",
+				"tls_ca_key_size:2048",
+				"tls_ca_signature_algorithm:ecdsa-sha256",
+			},
+		},
 	}
+	// a connection set up inside the handshake call, before its flight is sent, carries no handshake
+	// data, so its setup (tcp_finish_connect, in softirq on the server's thread over loopback) must
+	// not take the report from the TLS connection
+	sideConnect := cases["rsa"]
+	sideConnect.serverAddr = "127.0.0.1:8023"
+	sideConnect.sideConnectAddr = "127.0.0.1:8024"
+	cases["connection opened during the handshake"] = sideConnect
+	// a known limit: the report isn't bound to the SSL's own socket, so a callback that writes to
+	// another socket inside the handshake call, before the flight is sent, gives that socket the cert
+	sideSend := cases["rsa"]
+	sideSend.serverAddr = "127.0.0.1:8025"
+	sideSend.sideConnectAddr = "127.0.0.1:8026"
+	sideSend.sideConnectSend = true
+	sideSend.expectNoCert = true
+	cases["connection written to during the handshake"] = sideSend
+	return cases
 }
 
 func certTestdataPath(t *testing.T, name string) string {
@@ -5443,7 +5873,226 @@ func leafValidity(t *testing.T, certFile string) network.CertValidity {
 	return network.CertValidity{NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
 }
 
-func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
+// startTLSCertServer starts the case's Python TLS server and waits until the cert uprobes trace it
+func startTLSCertServer(t *testing.T, tc tlsCertTestCase) {
+	opts := usmtestutil.Options{
+		EnableTLS: true,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
+	}
+	if tc.clientCAFile != "" {
+		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
+	}
+	if tc.sideConnectAddr != "" {
+		ln, err := net.Listen("tcp", tc.sideConnectAddr)
+		require.NoError(t, err)
+		var conns []net.Conn
+		var mu sync.Mutex
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				conns = append(conns, c)
+				mu.Unlock()
+			}
+		}()
+		t.Cleanup(func() {
+			ln.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, c := range conns {
+				c.Close()
+			}
+		})
+		opts.SideConnectAddr = tc.sideConnectAddr
+		opts.SideConnectSend = tc.sideConnectSend
+	}
+	if len(tc.lateCertFiles) > 0 || tc.sideConnectAddr != "" {
+		// the server serializes the certificate from SSLContext._msg_callback, new in Python 3.8
+		if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
+			t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
+		}
+	}
+	if len(tc.lateCertFiles) > 0 {
+		var paths []string
+		for _, f := range tc.lateCertFiles {
+			paths = append(paths, certTestdataPath(t, f))
+		}
+		opts.LateCertPath = strings.Join(paths, ",")
+	}
+	if len(tc.idleCertFiles) > 0 {
+		var paths []string
+		for _, f := range tc.idleCertFiles {
+			paths = append(paths, certTestdataPath(t, f))
+		}
+		opts.IdleCertPath = strings.Join(paths, ",")
+	}
+	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
+
+	// The cert is captured only if both the libssl uprobes (SSL_do_handshake etc.) and the
+	// libcrypto uprobes (i2d_X509) are in place before the handshake. The attacher registers
+	// each library separately, so wait until both are registered for this pid.
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+}
+
+func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
+	code, _, err := tracertestutil.HTTPGet(client, "https://"+tc.serverAddr+"/status/200/foobar")
+	require.NoError(t, err)
+	require.Equal(t, 200, code)
+
+	server := netip.MustParseAddrPort(tc.serverAddr)
+	side := newSideConnections(tc)
+	if tc.expectNoCert {
+		// the handshake, and any report, is over by the time the request returns
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			conns, cleanup := getConnections(collect, tr)
+			defer cleanup()
+			side.observe(conns)
+			c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+				return server.Addr() == c.Source.Addr && server.Port() == c.SPort && matcher(&c)
+			})
+			require.NotNil(collect, c)
+			if c.HasCertInfo() {
+				collect.Errorf("unexpected cert %+v", c.CertInfo.Value())
+			}
+		}, time.Second*5, time.Millisecond*200)
+		assertLateFlight(t, tr, tc)
+		side.assertCerts(t, tr)
+		return
+	}
+
+	var cert network.CertInfo
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		side.observe(conns)
+		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+			addrMatches := server.Addr() == c.Source.Addr && server.Port() == c.SPort
+			return addrMatches && c.HasCertInfo() && matcher(&c)
+		})
+		require.NotNil(collect, c)
+		cert = c.CertInfo.Value()
+		// the client is Go's crypto/tls, which the uprobes don't see, and sends no certificate
+		assert.False(collect, c.HasPeerCertInfo())
+	}, time.Second*5, time.Millisecond*200)
+
+	assert.Equal(t, tc.expected, cert)
+	assertLateFlight(t, tr, tc)
+	side.assertCerts(t, tr)
+
+	tags := cert.GetDynamicTags()
+	for _, tag := range tc.tags {
+		assert.Contains(t, tags, tag)
+	}
+	for tag := range tags {
+		if strings.HasPrefix(tag, "tls_ca_") {
+			assert.Contains(t, tc.tags, tag, "unexpected CA tag")
+		}
+	}
+}
+
+// sideConnections records the connections the server opened during its handshakes, across every
+// fetch a case makes: such a connection carries at most one byte, sent as it opens, so it is
+// reported only once
+type sideConnections struct {
+	port     uint16
+	takeCert bool
+	expected network.CertInfo
+	seen     int
+	withCert []network.CertInfo
+}
+
+func newSideConnections(tc tlsCertTestCase) *sideConnections {
+	if tc.sideConnectAddr == "" {
+		return nil
+	}
+	return &sideConnections{
+		port:     netip.MustParseAddrPort(tc.sideConnectAddr).Port(),
+		takeCert: tc.sideConnectSend,
+		expected: tc.expected,
+	}
+}
+
+func (s *sideConnections) observe(conns *network.Connections) {
+	if s == nil {
+		return
+	}
+	for _, c := range conns.Conns {
+		if c.Type != network.TCP || (c.DPort != s.port && c.SPort != s.port) {
+			continue
+		}
+		s.seen++
+		if c.HasCertInfo() {
+			s.withCert = append(s.withCert, c.CertInfo.Value())
+		}
+	}
+}
+
+// assertCerts checks that side connections were seen, and that none carries a cert or, when the
+// server wrote to them, that one took the TLS connection's cert
+func (s *sideConnections) assertCerts(t *testing.T, tr *Tracer) {
+	if s == nil {
+		return
+	}
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		if s.seen == 0 || (s.takeCert && len(s.withCert) == 0) {
+			conns, cleanup := getConnections(collect, tr)
+			defer cleanup()
+			s.observe(conns)
+		}
+		assert.NotZero(collect, s.seen, "no side connection seen")
+		if s.takeCert {
+			assert.NotEmpty(collect, s.withCert, "no side connection took the cert")
+		}
+	}, time.Second*5, time.Millisecond*200)
+	if !s.takeCert {
+		assert.Empty(t, s.withCert, "a side connection took the cert")
+		return
+	}
+	for _, cert := range s.withCert {
+		assert.Equal(t, s.expected, cert)
+	}
+}
+
+// assertLateFlight checks that the case's late certificate, if it has one, was seen as a flight of
+// its own, which shows the late path ran
+func assertLateFlight(t *testing.T, tr *Tracer, tc tlsCertTestCase) {
+	if tc.lateCertSerial == "" {
+		return
+	}
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	depths := map[string]uint8{}
+	var id uint64
+	var item netebpf.CertItem
+	it := certInfoMap.Iterate()
+	for it.Next(&id, &item) {
+		var ci network.CertInfo
+		ci.FromCertItem(&item)
+		depths[ci.SerialNumber] = ci.ChainDepth
+	}
+	require.NoError(t, it.Err())
+	require.Contains(t, depths, tc.lateCertSerial)
+	assert.Equal(t, tc.lateCertDepth, depths[tc.lateCertSerial], "the late flight's chain")
+}
+
+// tlsCertClientConfig skips server verification and, for mTLS cases, sends the client certificate
+func tlsCertClientConfig(t *testing.T, tc tlsCertTestCase) *tls.Config {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if tc.clientCAFile != "" {
+		cert, err := tls.LoadX509KeyPair(certTestdataPath(t, "mtls-client.crt"), certTestdataPath(t, "mtls-client.key"))
+		require.NoError(t, err)
+		cfg.Certificates = []tls.Certificate{cert}
+	}
+	return cfg
+}
+
+func (s *TracerSuite) TestTLSCertParsing() {
+	t := s.T()
 	cfg := testConfig()
 	cfg.EnableCertCollection = true
 	if isPrebuilt(cfg) {
@@ -5458,79 +6107,491 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 		t.Skip("certs not supported on SK tracer yet")
 	}
 
+	// One tracer for all cases, and one server per case for both connection kinds: starting them
+	// is most of each case's time. Cases share ssl_cert_info, so each case uses its own port, and
+	// any certificate a case checks by ID there, a leaf serialized again or a late flight, belongs to
+	// no other case.
 	tr := setupTracer(t, cfg)
-
-	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, usmtestutil.Options{
-		EnableTLS: true,
-		CertPath:  certTestdataPath(t, tc.certFile),
-		KeyPath:   certTestdataPath(t, tc.keyFile),
-	})
-
-	// The cert is captured only if both the libssl uprobes (SSL_do_handshake etc.) and the
-	// libcrypto uprobes (i2d_X509) are in place before the handshake. The attacher registers
-	// each library separately, so wait until both are registered for this pid.
-	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
-		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
-
-	code, _, err := tracertestutil.HTTPGet(client, "https://"+tc.serverAddr+"/status/200/foobar")
-	require.NoError(t, err)
-	require.Equal(t, 200, code)
-
-	var cert network.CertInfo
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		conns, cleanup := getConnections(collect, tr)
-		defer cleanup()
-		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
-			server := netip.MustParseAddrPort(tc.serverAddr)
-			addrMatches := server.Addr() == c.Source.Addr && server.Port() == c.SPort
-			return addrMatches && c.HasCertInfo() && matcher(&c)
-		})
-		require.NotNil(collect, c)
-		cert = c.CertInfo.Value()
-	}, time.Second*5, time.Millisecond*200)
-
-	assert.Equal(t, tc.expected, cert)
-
-	tags := cert.GetDynamicTags()
-	for _, tag := range tc.tags {
-		assert.Contains(t, tags, tag)
-	}
-	for tag := range tags {
-		if strings.HasPrefix(tag, "tls_ca_") {
-			assert.Contains(t, tc.tags, tag, "unexpected CA tag")
-		}
-	}
-}
-
-func (s *TracerSuite) TestTLSCertParsing() {
-	t := s.T()
-
 	for name, tc := range tlsCertTestCases(t) {
 		t.Run(name, func(t *testing.T) {
+			startTLSCertServer(t, tc)
+
 			t.Run("closed connection", func(t *testing.T) {
 				transport := &http.Transport{
-					TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+					TLSClientConfig:   tlsCertClientConfig(t, tc),
 					DisableKeepAlives: true,
 				}
 				client := &http.Client{Transport: transport}
 
-				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+				testTLSCertParsing(t, tr, tc, client, func(c *network.ConnectionStats) bool {
 					return c.IsClosed
 				})
 			})
 
 			t.Run("long-lived connection", func(t *testing.T) {
 				transport := &http.Transport{
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+					TLSClientConfig: tlsCertClientConfig(t, tc),
 				}
 				client := &http.Client{Transport: transport}
 
-				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+				testTLSCertParsing(t, tr, tc, client, func(c *network.ConnectionStats) bool {
 					return !c.IsClosed
 				})
 			})
 		})
 	}
+}
+
+// TestTLSCertReusedTuple checks that a new handshake replaces the certificate of a conn_stats entry
+// that outlived its connection, which a new connection on the same tuple then reuses
+func (s *TracerSuite) TestTLSCertReusedTuple() {
+	t := s.T()
+	cases := tlsCertTestCases(t)
+	t.Run("parsed leaf", func(t *testing.T) {
+		testTLSCertReusedTuple(t, "127.0.0.1:8014", cases["rsa"])
+	})
+	// the new handshake's leaf can't be parsed, so the connection must end up without a cert
+	t.Run("unparseable leaf", func(t *testing.T) {
+		testTLSCertReusedTuple(t, "127.0.0.1:8019", cases["unparseable leaf"])
+	})
+}
+
+func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase) {
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("certs not supported on SK tracer yet")
+	}
+
+	tr := setupTracer(t, cfg)
+	server := netip.MustParseAddrPort(serverAddr)
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS: true,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	clientPort := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close())
+
+	// request sends one request from clientPort and leaves the connection open
+	request := func() *net.TCPConn {
+		dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: clientPort}}
+		raw, err := dialer.Dial("tcp", serverAddr)
+		require.NoError(t, err)
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+		_, err = conn.Write([]byte("GET /status/200/foobar HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+		require.NoError(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, 200, resp.StatusCode)
+		return raw.(*net.TCPConn)
+	}
+	// closing with a reset leaves no TIME_WAIT, so the tuple can be reused at once
+	reset := func(c *net.TCPConn) {
+		require.NoError(t, c.SetLinger(0))
+		require.NoError(t, c.Close())
+	}
+
+	// serverSockets counts the server's socket descriptors, so the test can tell when it has
+	// closed a connection: its tcp_close removes the conn_stats entry, which must happen before
+	// the entry is restored
+	serverSockets := func() int {
+		dir := fmt.Sprintf("/proc/%d/fd", cmd.Process.Pid)
+		fds, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		n := 0
+		for _, fd := range fds {
+			if target, err := os.Readlink(dir + "/" + fd.Name()); err == nil && strings.HasPrefix(target, "socket:") {
+				n++
+			}
+		}
+		return n
+	}
+	idleSockets := serverSockets()
+
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	var key netebpf.ConnTuple
+	var stats netebpf.ConnStats
+	first := request()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var k netebpf.ConnTuple
+		var v netebpf.ConnStats
+		found := false
+		it := connMap.Iterate()
+		for it.Next(&k, &v) {
+			if k.Sport == server.Port() && int(k.Dport) == clientPort {
+				key, stats, found = k, v, true
+			}
+		}
+		assert.True(collect, found, "no server-side conn_stats entry")
+	}, 5*time.Second, 100*time.Millisecond)
+	reset(first)
+
+	// wait for the server to close its socket, which removes the entry, then put it back as if its
+	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows.
+	// Its peer slot points at another cert there, which nothing replaces (no hook fills peer
+	// slots yet), so it shows the connection reads the peer slot into PeerCertInfo.
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Equal(collect, idleSockets, serverSockets(), "the server hasn't closed the first connection")
+		var v netebpf.ConnStats
+		assert.Error(collect, connMap.Lookup(&key, &v))
+	}, 5*time.Second, 100*time.Millisecond)
+	_, cleanup := getConnections(t, tr)
+	cleanup()
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	now, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	staleID := uint64(0xdead)
+	stale := netebpf.CertItem{Timestamp: uint64(now)}
+	stale.Serial.Len = 2
+	stale.Serial.Data[0], stale.Serial.Data[1] = 0xde, 0xad
+	require.NoError(t, certInfoMap.Put(&staleID, &stale))
+	peerID := uint64(0xbeef)
+	peer := netebpf.CertItem{Timestamp: uint64(now)}
+	peer.Serial.Len = 2
+	peer.Serial.Data[0], peer.Serial.Data[1] = 0xbe, 0xef
+	require.NoError(t, certInfoMap.Put(&peerID, &peer))
+	stats.Cert_id = staleID
+	stats.Peer_cert_id = peerID
+	require.NoError(t, connMap.Put(&key, &stats))
+
+	second := request()
+	t.Cleanup(func() { reset(second) })
+
+	// the second connection must have used the restored entry: an existing entry keeps its cookie,
+	// while a new one gets the new socket's
+	var reused netebpf.ConnStats
+	require.NoError(t, connMap.Lookup(&key, &reused), "the restored conn_stats entry is gone")
+	require.Equal(t, stats.Cookie, reused.Cookie, "the second connection didn't use the restored conn_stats entry")
+
+	// an idle connection is reported once, so keep the first sighting and check it afterwards
+	var c network.ConnectionStats
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		found := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+			return server.Addr() == c.Source.Addr && server.Port() == c.SPort && int(c.DPort) == clientPort && !c.IsClosed
+		})
+		require.NotNil(collect, found)
+		c = *found
+	}, 5*time.Second, 200*time.Millisecond)
+
+	if assert.True(t, c.HasPeerCertInfo(), "the peer slot wasn't read") {
+		assert.Equal(t, "beef", c.PeerCertInfo.Value().SerialNumber)
+	}
+	if tc.expectNoCert {
+		assert.False(t, c.HasCertInfo(), "the connection kept the stale cert ID")
+		return
+	}
+	require.True(t, c.HasCertInfo(), "the connection has no cert")
+	assert.Equal(t, tc.expected, c.CertInfo.Value(), "the connection kept the stale cert ID")
+}
+
+// TestTLSCertHandshakeInRead checks that the certificate of a handshake that completes inside an
+// SSL_read is readable while that call still blocks, waiting for the request
+func (s *TracerSuite) TestTLSCertHandshakeInRead() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("certs not supported on SK tracer yet")
+	}
+
+	tr := setupTracer(t, cfg)
+	cases := tlsCertTestCases(t)
+	// a self-signed leaf is the whole flight, stored as it arrives
+	t.Run("self-signed leaf", func(t *testing.T) {
+		testTLSCertHandshakeInRead(t, tr, "127.0.0.1:8017", cases["rsa"])
+	})
+	// only the leaf is stored as it arrives: the chain is published when SSL_read returns or, while
+	// it blocks, by the handshake state cleaner once the reported state passes its TTL
+	t.Run("chained leaf", func(t *testing.T) {
+		testTLSCertHandshakeInRead(t, tr, "127.0.0.1:8021", cases["three certificate chain"])
+	})
+}
+
+// TestTLSCertSessionLifecycle covers handshake state across an SSL's life: a state that is never
+// reported goes when its SSL is freed, and a resumed session, which sends no certificate, gets none
+func (s *TracerSuite) TestTLSCertSessionLifecycle() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("certs not supported on SK tracer yet")
+	}
+
+	tr := setupTracer(t, cfg)
+	tc := tlsCertTestCases(t)["rsa"]
+	t.Run("state of a freed SSL", func(t *testing.T) {
+		testTLSCertFreedSSLState(t, tr, "127.0.0.1:8027", tc)
+	})
+	t.Run("resumed session", func(t *testing.T) {
+		testTLSCertResumedSession(t, tr, "127.0.0.1:8028", tc)
+	})
+}
+
+// tlsCertGet sends a keep-alive GET on conn and reads the response
+func tlsCertGet(t *testing.T, conn *tls.Conn) {
+	_, err := conn.Write([]byte("GET /status/200 HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, 200, resp.StatusCode)
+}
+
+// testTLSCertFreedSSLState has the server serialize a certificate when it reads the client's
+// close_notify, inside an SSL_read that sends and receives nothing after it, so the flight is
+// published on return but never reported. The server then frees that SSL, which must remove the
+// state; otherwise it would last until the cleaner's TTL, and a new SSL at the same address that
+// sends no certificate could take it.
+func testTLSCertFreedSSLState(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
+	if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
+		t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
+	}
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS:     true,
+		CertPath:      certTestdataPath(t, tc.certFile),
+		KeyPath:       certTestdataPath(t, tc.keyFile),
+		CloseCertPath: certTestdataPath(t, "late-p256.der"),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	conn, err := tls.Dial("tcp", serverAddr, &tls.Config{InsecureSkipVerify: true})
+	require.NoError(t, err)
+	tlsCertGet(t, conn)
+	// sends close_notify, which the server reads in the SSL_read waiting for the next request
+	require.NoError(t, conn.Close())
+
+	// the certificate serialized on close_notify was published, so the state existed
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var id uint64
+		var item netebpf.CertItem
+		found := false
+		it := certInfoMap.Iterate()
+		for it.Next(&id, &item) {
+			var ci network.CertInfo
+			ci.FromCertItem(&item)
+			found = found || ci.SerialNumber == "1003"
+		}
+		require.NoError(collect, it.Err())
+		assert.True(collect, found, "the certificate serialized on close_notify wasn't published")
+	}, 5*time.Second, 100*time.Millisecond)
+
+	// well within the state's TTL (10 s), so only SSL_free can have removed it
+	statesMap, err := tr.ebpfTracer.GetMap(probes.SSLHandshakeStateMap)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var key netebpf.SSLHandshakeKey
+		var state netebpf.SSLHandshakeState
+		var left []string
+		it := statesMap.Iterate()
+		for it.Next(&key, &state) {
+			if int(key.Tgid) == cmd.Process.Pid {
+				left = append(left, fmt.Sprintf("{ssl:%#x side:%d id:%#x published:%d reported:%d successor:%d stored:%d}",
+					key.Ctx, key.Side, state.Id, state.Published, state.Reported, state.Successor, state.Stored))
+			}
+		}
+		require.NoError(collect, it.Err())
+		assert.Empty(collect, left, "the freed SSL's handshake state is still there")
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
+// tlsResumeClient connects twice to the server at argv[1]:argv[2], the second time with the first
+// connection's session, and prints both local ports and whether the second resumed. It is Python
+// because the server, OpenSSL through Python, doesn't resume Go's crypto/tls sessions.
+const tlsResumeClient = `import json, socket, ssl, sys
+addr = (sys.argv[1], int(sys.argv[2]))
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+def get(s):
+    s.sendall(b"GET /status/200 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert s.recv(1000).startswith(b"HTTP/1.1 200")
+first = ctx.wrap_socket(socket.create_connection(addr))
+# reading the response also reads the session tickets the server sends after the handshake
+get(first)
+session = first.session
+first_port = first.getsockname()[1]
+first.close()
+second = ctx.wrap_socket(socket.create_connection(addr), session=session)
+get(second)
+print(json.dumps({"first": first_port, "second": second.getsockname()[1], "resumed": second.session_reused}))
+second.close()
+`
+
+// testTLSCertResumedSession resumes the first connection's session on a second connection. The
+// resumed handshake sends no certificate, so that connection gets no cert.
+func testTLSCertResumedSession(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS: true,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	server := netip.MustParseAddrPort(serverAddr)
+	out, err := exec.Command("python3", "-c", tlsResumeClient, server.Addr().String(), strconv.Itoa(int(server.Port()))).Output()
+	require.NoError(t, err)
+	var ports struct {
+		First, Second int
+		Resumed       bool
+	}
+	require.NoError(t, json.Unmarshal(out, &ports), "client output %q", out)
+	require.True(t, ports.Resumed, "the second connection didn't resume the session")
+
+	var firstCert *network.CertInfo
+	secondSeen := false
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		for _, c := range conns.Conns {
+			if server.Addr() != c.Source.Addr || server.Port() != c.SPort {
+				continue
+			}
+			switch int(c.DPort) {
+			case ports.First:
+				if c.HasCertInfo() {
+					cert := c.CertInfo.Value()
+					firstCert = &cert
+				}
+			case ports.Second:
+				secondSeen = true
+				assert.False(t, c.HasCertInfo(), "the resumed connection has a cert")
+			}
+		}
+		assert.NotNil(collect, firstCert, "the first connection has no cert")
+		assert.True(collect, secondSeen, "the resumed connection wasn't seen")
+	}, 5*time.Second, 200*time.Millisecond)
+	assert.Equal(t, tc.expected, *firstCert)
+}
+
+// testTLSCertHandshakeInRead runs the handshake inside the server's SSL_read, which then blocks
+// waiting for the request, and checks the cert while it blocks
+func testTLSCertHandshakeInRead(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS:       true,
+		CertPath:        certTestdataPath(t, tc.certFile),
+		KeyPath:         certTestdataPath(t, tc.keyFile),
+		HandshakeInRead: true,
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	raw, err := net.Dial("tcp", serverAddr)
+	require.NoError(t, err)
+	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+	t.Cleanup(func() { conn.Close() })
+	require.NoError(t, conn.Handshake())
+	clientPort := raw.LocalAddr().(*net.TCPAddr).Port
+
+	server := netip.MustParseAddrPort(serverAddr)
+	serverCert := func(collect *assert.CollectT) network.CertInfo {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+			return server.Addr() == c.Source.Addr && server.Port() == c.SPort && int(c.DPort) == clientPort && !c.IsClosed
+		})
+		require.NotNil(collect, c)
+		require.True(collect, c.HasCertInfo(), "no cert while the server's SSL_read blocks")
+		return c.CertInfo.Value()
+	}
+
+	// the server's SSL_read waits for the request, which isn't sent yet
+	leafOnly := tc.expected
+	leafOnly.ChainDepth = 0
+	leafOnly.Chain = [network.MaxChainCAs]network.CertAlgorithms{}
+	leafOnly.ChainTopAKI = tc.expected.IssuerAKI
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		cert := serverCert(collect)
+		if tc.expected.ChainDepth == 0 {
+			assert.Equal(collect, tc.expected, cert)
+		} else {
+			// before the cleaner's TTL, only the leaf
+			assert.Equal(collect, leafOnly, cert)
+		}
+	}, 5*time.Second, 200*time.Millisecond)
+
+	// the blocked call holds the handshake state, keyed by the server's process
+	statesMap, err := tr.ebpfTracer.GetMap(probes.SSLHandshakeStateMap)
+	require.NoError(t, err)
+	var key netebpf.SSLHandshakeKey
+	var state netebpf.SSLHandshakeState
+	var tgids []uint32
+	it := statesMap.Iterate()
+	for it.Next(&key, &state) {
+		tgids = append(tgids, key.Tgid)
+	}
+	require.NoError(t, it.Err())
+	assert.Contains(t, tgids, uint32(cmd.Process.Pid), "handshake state keys carry the TGID")
+
+	if tc.expected.ChainDepth > 0 {
+		// The cleaner publishes the chain within its TTL plus its interval. This reads the cert map
+		// rather than the connection: an idle connection isn't reported again once a client has
+		// fetched it, and sending the request would end the blocked call, which publishes on return.
+		certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+		require.NoError(t, err)
+		var cert network.CertInfo
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			cert = network.CertInfo{}
+			var id uint64
+			var item netebpf.CertItem
+			it := certInfoMap.Iterate()
+			for it.Next(&id, &item) {
+				var ci network.CertInfo
+				ci.FromCertItem(&item)
+				if ci.SerialNumber == tc.expected.SerialNumber {
+					cert = ci
+				}
+			}
+			require.NoError(collect, it.Err())
+			assert.Equal(collect, tc.expected, cert)
+		}, 25*time.Second, 500*time.Millisecond)
+		tags := cert.GetDynamicTags()
+		for _, tag := range tc.tags {
+			assert.Contains(t, tags, tag)
+		}
+	}
+
+	_, err = conn.Write([]byte("GET /status/200/foobar HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, 200, resp.StatusCode)
 }
 
 func (s *TracerSuite) TestTCPRetransmitSyncOnClose() {

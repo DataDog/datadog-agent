@@ -416,7 +416,7 @@ func TestCheckCancellationDuringAssignments(t *testing.T) {
 	env := &cancelAssignmentEnvironment{cancel: cancel}
 	runner := checkRunner(t, func(r *Runner) error { r.Env = env; return nil })
 	var script strings.Builder
-	for i := 0; i < 25000; i++ {
+	for i := range 25000 {
 		fmt.Fprintf(&script, "V%d= ", i)
 	}
 	// Cancel only once checking has reached assignment 100. This exercises

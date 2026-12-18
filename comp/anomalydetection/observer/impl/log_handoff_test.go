@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -575,9 +576,9 @@ anomaly_detection:
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
-			if lc.hooks[idx].OnStop != nil {
-				_ = lc.hooks[idx].OnStop(t.Context())
+		for _, v := range slices.Backward(lc.hooks) {
+			if v.OnStop != nil {
+				_ = v.OnStop(context.Background())
 			}
 		}
 	})

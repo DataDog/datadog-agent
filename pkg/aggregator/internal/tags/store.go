@@ -138,7 +138,7 @@ func (tc *Store) updateTelemetry(s *entryStats) {
 	tlmMaxEntries.Set(float64(tc.cap), t.name)
 	tlmEntries.Set(float64(len(tc.tagsByKey)), t.name)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		tlmTagsetRefsCnt.Set(float64(s.refsFreq[i]), t.name, strconv.Itoa(i+1))
 	}
 	for i := 3; i < 8; i++ {

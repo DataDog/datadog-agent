@@ -172,7 +172,7 @@ func TestLockingHandler_EnabledNotSynchronized(t *testing.T) {
 	wg.Add(numGoroutines)
 
 	// Call Enabled from multiple goroutines concurrently
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
 			defer wg.Done()
 			_ = handler.Enabled(ctx, slog.LevelInfo)

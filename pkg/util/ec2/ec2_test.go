@@ -24,8 +24,9 @@ import (
 )
 
 var (
-	initialMetadataURL = ec2internal.MetadataURL
-	initialTokenURL    = ec2internal.TokenURL
+	initialMetadataURL         = ec2internal.MetadataURL
+	initialTokenURL            = ec2internal.TokenURL
+	initialInstanceIdentityURL = ec2internal.InstanceIdentityURL
 )
 
 const testIMDSToken = "AQAAAFKw7LyqwVmmBMkqXHpDBuDWw2GnfGswTHi2yiIOGvzD7OMaWw=="
@@ -33,6 +34,7 @@ const testIMDSToken = "AQAAAFKw7LyqwVmmBMkqXHpDBuDWw2GnfGswTHi2yiIOGvzD7OMaWw=="
 func resetPackageVars() {
 	ec2internal.MetadataURL = initialMetadataURL
 	ec2internal.TokenURL = initialTokenURL
+	ec2internal.InstanceIdentityURL = initialInstanceIdentityURL
 	ec2internal.Token = httputils.NewAPIToken(ec2internal.GetToken)
 	ec2internal.CurrentMetadataSource = ec2internal.MetadataSourceNone
 

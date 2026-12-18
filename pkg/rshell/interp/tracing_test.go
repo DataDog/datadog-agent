@@ -586,7 +586,7 @@ func TestCommandSpanFlagsIsBounded(t *testing.T) {
 	flags := echo.Meta["rshell.command.flags"]
 	assert.LessOrEqual(t, len(flags), maxCommandFlagsTagBytes)
 	assert.True(t, strings.HasPrefix(flags, ",--flag-name,"), "leading flags should be kept")
-	for _, flag := range strings.Split(strings.Trim(flags, ","), ",") {
+	for flag := range strings.SplitSeq(strings.Trim(flags, ","), ",") {
 		assert.Equal(t, "--flag-name", flag, "flags must not be cut mid-name")
 	}
 

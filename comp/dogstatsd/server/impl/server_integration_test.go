@@ -35,7 +35,7 @@ func TestStopServer(t *testing.T) {
 	address, err := net.ResolveUDPAddr("udp", s.UDPLocalAddr())
 	require.NoError(t, err, "cannot resolve address")
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		var conn net.Conn
 		conn, err = net.ListenUDP("udp", address)
 		if err == nil {
@@ -69,7 +69,7 @@ func TestUDPConn(t *testing.T) {
 	address, err := net.ResolveUDPAddr("udp", s.UDPLocalAddr())
 	require.NoError(t, err, "cannot resolve address")
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		var conn net.Conn
 		conn, err = net.ListenUDP("udp", address)
 		if err == nil {

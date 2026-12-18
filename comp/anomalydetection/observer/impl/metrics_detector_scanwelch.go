@@ -68,6 +68,8 @@ type ScanWelchDetector struct {
 	selection detectorSeriesSelection
 }
 
+func (d *ScanWelchDetector) effectiveConfig() any { return d.config }
+
 // DefaultScanWelchConfig returns the default statistical parameters.
 func DefaultScanWelchConfig() ScanWelchConfig {
 	return ScanWelchConfig{

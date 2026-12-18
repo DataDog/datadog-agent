@@ -83,7 +83,7 @@ func TestRunCommandTruncatesSandboxWarningSummary(t *testing.T) {
 	logs := logBuffer.String()
 
 	var warnLine, debugLine string
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		if strings.Contains(line, "[WARN] rshell sandbox:") {
 			require.Empty(t, warnLine, "more than one sandbox warning line: %s", logs)
 			warnLine = line

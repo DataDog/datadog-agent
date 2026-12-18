@@ -184,8 +184,8 @@ func TestRoutedProviderStopReleasesBlockedSourceAdmission(t *testing.T) {
 		m.Origin.Identifier, m.Origin.Offset = "file:blocked", "1"
 		return m
 	}
-	for i := 0; i < routing.SourcePendingLimit; i++ {
-		if _, err := p.progress.Reserve(t.Context(), makeMessage(), 1); err != nil {
+	for range routing.SourcePendingLimit {
+		if _, err := p.progress.Reserve(context.Background(), makeMessage(), 1); err != nil {
 			t.Fatal(err)
 		}
 	}

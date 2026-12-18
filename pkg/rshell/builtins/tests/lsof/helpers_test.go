@@ -42,8 +42,7 @@ func cmdRun(t *testing.T, script string, allowedPaths []string) (string, string,
 	runErr := runner.Run(t.Context(), prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", runErr)

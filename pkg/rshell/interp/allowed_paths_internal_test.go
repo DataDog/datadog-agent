@@ -67,8 +67,7 @@ func runScriptInternal(t *testing.T, script, dir string, opts ...RunnerOption) (
 	err = runner.Run(t.Context(), prog)
 	exitCode = 0
 	if err != nil {
-		var es ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[ExitStatus](err); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", err)
@@ -119,8 +118,7 @@ func TestAllowedPathsExecViaPathLookup(t *testing.T) {
 	err = runner.Run(t.Context(), prog)
 	exitCode := 0
 	if err != nil {
-		var es ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[ExitStatus](err); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", err)
