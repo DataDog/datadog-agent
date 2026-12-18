@@ -596,3 +596,86 @@ func TestResolveProcessFromProcfs(t *testing.T) {
 		assert.Nil(t, resolveProcessFromProcfs(uint32(cmd.Process.Pid)))
 	})
 }
+
+func TestProcessCacheRecoveryPrefersEventAddedDuringRead(t *testing.T) {
+	eventTags := []*intern.Value{intern.GetByString("service:from-tracer-metadata")}
+	recovered := events.Process{Pid: 1234, StartTime: 10, ContainerID: intern.GetByString("container-a")}
+
+	t.Run("same start time", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, nil)
+		event := &events.Process{Pid: 1234, StartTime: 10, ContainerID: intern.GetByString("container-a"), Tags: eventTags}
+		pc.resolveFromProcfs = func(uint32) *events.Process {
+			f.lookups.Add(1)
+			// the process event arrives while procfs is read
+			pc.add(event)
+			p := recovered
+			return &p
+		}
+
+		p, ok := pc.Get(1234, 20)
+		require.True(t, ok)
+		assert.Same(t, event, p)
+		assert.Equal(t, eventTags, p.Tags)
+
+		// the event-sourced entry is still the cached one
+		p, ok = pc.Get(1234, 30)
+		require.True(t, ok)
+		assert.Same(t, event, p)
+		assert.Equal(t, int64(1), f.lookups.Load())
+	})
+
+	t.Run("closer start time", func(t *testing.T) {
+		pc, _ := newRecoveringProcessCache(t, 10, nil)
+		event := &events.Process{Pid: 1234, StartTime: 15, ContainerID: intern.GetByString("container-b"), Tags: eventTags}
+		pc.resolveFromProcfs = func(uint32) *events.Process {
+			pc.add(event)
+			p := recovered
+			return &p
+		}
+
+		p, ok := pc.Get(1234, 20)
+		require.True(t, ok)
+		assert.Same(t, event, p)
+		assert.Len(t, pc.cacheByPid[1234], 1)
+	})
+}
+
+func TestProcfsReaderResolve(t *testing.T) {
+	reader := func(startTimes ...int64) (procfsReader, *int) {
+		calls := 0
+		return procfsReader{
+			startTime: func(uint32) (int64, bool) {
+				if calls >= len(startTimes) {
+					return 0, false
+				}
+				st := startTimes[calls]
+				calls++
+				return st, true
+			},
+			containerID: func(uint32) string { return "container-new" },
+			environ:     func(uint32) []string { return []string{"DD_SERVICE=new"} },
+		}, &calls
+	}
+
+	t.Run("stable process", func(t *testing.T) {
+		r, calls := reader(10, 10)
+		p := r.resolve(1234)
+		require.NotNil(t, p)
+		assert.Equal(t, int64(10), p.StartTime)
+		assert.Equal(t, intern.GetByString("container-new"), p.ContainerID)
+		assert.Equal(t, []*intern.Value{intern.GetByString("service:new")}, p.Tags)
+		assert.Equal(t, 2, *calls)
+	})
+
+	t.Run("pid reused mid-read", func(t *testing.T) {
+		// the old process (start 10) exits after its start time is read, and a
+		// new one (start 20) takes the pid before its cgroup and environ are read
+		r, _ := reader(10, 20)
+		assert.Nil(t, r.resolve(1234))
+	})
+
+	t.Run("process exited mid-read", func(t *testing.T) {
+		r, _ := reader(10)
+		assert.Nil(t, r.resolve(1234))
+	})
+}

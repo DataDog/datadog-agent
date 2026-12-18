@@ -252,14 +252,19 @@ func (pc *processCache) get(pid uint32, ts int64) (*events.Process, bool) {
 
 	pl := pc.cacheByPid[pid]
 	if closest := pl.closest(ts); closest != nil {
-		closest.Expiry = time.Now().Add(defaultExpiry).Unix()
-		pc.cache.Get(processCacheKey{pid: closest.Pid, startTime: closest.StartTime})
+		pc.touchLocked(closest)
 		log.TraceFunc(func() string { return fmt.Sprintf("found entry for pid %d: %+v", pid, closest) })
 		return closest, true
 	}
 
 	log.TraceFunc(func() string { return fmt.Sprintf("entry not found for process %d", pid) })
 	return nil, false
+}
+
+// touchLocked refreshes the expiry and LRU position of a cached process
+func (pc *processCache) touchLocked(p *events.Process) {
+	p.Expiry = time.Now().Add(defaultExpiry).Unix()
+	pc.cache.Get(processCacheKey{pid: p.Pid, startTime: p.StartTime})
 }
 
 // recoverFromProcfs reads the process running as pid from procfs, adds it to
@@ -296,12 +301,23 @@ func (pc *processCache) recoverFromProcfs(pid uint32, ts int64) (*events.Process
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
+	// a process event may have added the process while procfs was read: an
+	// event-sourced entry carries more (tracer metadata tags), so it wins
+	if cached := pc.cacheByPid[pid].closest(ts); cached != nil {
+		pc.procfsAttempts.Remove(pid)
+		pc.touchLocked(cached)
+		return cached, true
+	}
+
 	if p == nil {
 		processCacheTelemetry.procfsRecoveryFailures.Inc()
 		return nil, false
 	}
 
-	pc.addLocked(p)
+	// never replace an entry with the same start time
+	if !pc.cache.Contains(processCacheKey{pid: p.Pid, startTime: p.StartTime}) {
+		pc.addLocked(p)
+	}
 	if p.StartTime > ts {
 		log.TraceFunc(func() string {
 			return fmt.Sprintf("pid %d was reused by a process that started at %d, after the connection at %d", pid, p.StartTime, ts)

@@ -46,44 +46,82 @@ func containerIDFromProcfs(procRoot string, pid uint32) string {
 	return cid
 }
 
-// resolveProcessFromProcfs reads the process running as pid from procfs, with
-// its start time, the container ID in its cgroup, and the service, env and
-// version tags its DD_SERVICE, DD_ENV and DD_VERSION environment variables set.
-// It returns nil if the process is gone, or has neither a container nor tags,
-// like the process events the cache skips.
+// resolveProcessFromProcfs reads the process running as pid from the host's
+// procfs; see procfsReader.resolve.
+func resolveProcessFromProcfs(pid uint32) *events.Process {
+	return hostProcfsReader().resolve(pid)
+}
+
+// procfsReader reads the parts of a process that resolve needs. Tests replace
+// its functions to simulate procfs.
+type procfsReader struct {
+	// startTime returns the process's start time in Unix nanoseconds
+	startTime   func(pid uint32) (int64, bool)
+	containerID func(pid uint32) string
+	environ     func(pid uint32) []string
+}
+
+func hostProcfsReader() procfsReader {
+	procRoot := kernel.ProcFSRoot()
+	ctx := context.WithValue(context.Background(), common.EnvKey, common.EnvMap{common.HostProcEnvKey: procRoot})
+	return procfsReader{
+		// The start time is derived from /proc/<pid>/stat and the boot time the
+		// way the event monitor's startup snapshot derives it, so it compares
+		// with connection timestamps the same way the snapshot's entries do.
+		startTime: func(pid uint32) (int64, bool) {
+			// a new process object each call: gopsutil caches the start time in it
+			proc, err := process.NewProcessWithContext(ctx, int32(pid))
+			if err != nil {
+				return 0, false
+			}
+			createTime, err := proc.CreateTimeWithContext(ctx)
+			if err != nil {
+				return 0, false
+			}
+			return time.UnixMilli(createTime).UnixNano(), true
+		},
+		containerID: func(pid uint32) string {
+			return containerIDFromProcfs(procRoot, pid)
+		},
+		environ: func(pid uint32) []string {
+			envs, err := (&process.Process{Pid: int32(pid)}).EnvironWithContext(ctx)
+			if err != nil {
+				return nil
+			}
+			return envs
+		},
+	}
+}
+
+// resolve reads the process running as pid, with its start time, the container
+// ID in its cgroup, and the service, env and version tags its DD_SERVICE, DD_ENV
+// and DD_VERSION environment variables set. It returns nil if the process is
+// gone, or has neither a container nor tags, like the process events the cache
+// skips.
 //
-// The start time is derived from /proc/<pid>/stat and the boot time the way the
-// event monitor's startup snapshot derives it, so it compares with connection
-// timestamps the same way the snapshot's entries do.
+// The start time is read again after the other reads, and nothing is returned
+// if it changed: the PID was reused while it was read, so the container and tags
+// may belong to the new process while the start time belongs to the old one.
 //
 // Tags from tracer metadata are not recovered: finding the tracer's memfd means
 // reading the link of every descriptor the process has open, too costly for the
 // connection path.
-func resolveProcessFromProcfs(pid uint32) *events.Process {
-	procRoot := kernel.ProcFSRoot()
-	ctx := context.WithValue(context.Background(), common.EnvKey, common.EnvMap{common.HostProcEnvKey: procRoot})
-
-	proc, err := process.NewProcessWithContext(ctx, int32(pid))
-	if err != nil {
-		return nil
-	}
-	createTime, err := proc.CreateTimeWithContext(ctx)
-	if err != nil {
+func (r procfsReader) resolve(pid uint32) *events.Process {
+	startTime, ok := r.startTime(pid)
+	if !ok {
 		return nil
 	}
 
-	p := &events.Process{
-		Pid:       pid,
-		StartTime: time.UnixMilli(createTime).UnixNano(),
-	}
-	if cid := containerIDFromProcfs(procRoot, pid); cid != "" {
+	p := &events.Process{Pid: pid, StartTime: startTime}
+	if cid := r.containerID(pid); cid != "" {
 		p.ContainerID = intern.GetByString(cid)
 	}
-	if envs, err := proc.EnvironWithContext(ctx); err == nil {
-		p.Tags = events.TagsFromEnv(envs)
-	}
+	p.Tags = events.TagsFromEnv(r.environ(pid))
 
 	if p.ContainerID == nil && len(p.Tags) == 0 {
+		return nil
+	}
+	if again, ok := r.startTime(pid); !ok || again != startTime {
 		return nil
 	}
 	return p
