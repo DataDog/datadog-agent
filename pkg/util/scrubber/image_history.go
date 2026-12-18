@@ -30,7 +30,13 @@ var (
 		"DD_AUTH_TOKEN_FILE_PATH": {},
 	}
 
-	imageHistoryCreatedByLineRegex = mustCompileShared(`^- createdBy: .+$`)
+	// Matches from the first "- createdBy: " line to the end of the text so a
+	// single linear pass can handle both single-line and multi-line createdBy
+	// entries (such as inline/encrypted PEM blocks) without fragile lookaheads.
+	imageHistoryBlockRegex = mustCompileShared(`(?m)^- createdBy: [\s\S]*$`)
+
+	// Matches values already partially masked by awsAccessKeyIDReplacer (e.g. AKIA************MPLE).
+	maskedAWSAccessKeyIDRegex = regexp.MustCompile(`^(?:` + awsAccessKeyIDPrefixes + `)\*{12}[A-Z2-7]{4}$`)
 
 	// pairListPrefix matches the start of a KEY=value list in layer history:
 	// "ARG K=V", "ENV K=V", "LABEL K=V" and "RUN |N K=V ... /bin/sh -c cmd",
@@ -41,7 +47,8 @@ var (
 	// can contain spaces, newlines or text that looks like a key.
 	imageHistoryPairKeyPattern = regexp.MustCompile(`(?:^| )([^\s=]+)=`)
 
-	// pemPattern matches PEM blocks, which are redacted whatever their name.
+	// pemPattern matches PEM blocks (including encrypted PEM blocks), which are
+	// redacted whatever their variable name.
 	imageHistoryPEMPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----(?:.*?-----END [A-Z0-9 ]+-----|.*)`)
 
 	// shellPattern matches the default shells, which end the build args of a RUN step.
@@ -64,6 +71,10 @@ func isSensitiveImageHistoryEnvVarName(name string) bool {
 	return lowerName == "token" || strings.HasSuffix(lowerName, "_token")
 }
 
+func isAlreadyMaskedValue(value string) bool {
+	return value == defaultReplacement || maskedAWSAccessKeyIDRegex.MatchString(value)
+}
+
 // ScrubImageHistoryCreatedBy redacts PEM blocks and sensitive build argument /
 // ENV values from a container image layer's createdBy string (as dumped in
 // workload-list.log).
@@ -75,12 +86,48 @@ func ScrubImageHistoryCreatedBy(createdBy string) string {
 		scrubImageHistoryCommand(createdBy[end:])
 }
 
-func scrubImageHistoryCreatedByLine(line []byte) []byte {
-	s := string(line)
-	if !strings.HasPrefix(s, imageHistoryCreatedByPrefix) {
-		return line
+func scrubImageHistoryBlocks(content []byte) []byte {
+	lines := strings.Split(string(content), "\n")
+	var out strings.Builder
+	out.Grow(len(content))
+
+	for i := 0; i < len(lines); {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		if !strings.HasPrefix(lines[i], imageHistoryCreatedByPrefix) {
+			out.WriteString(lines[i])
+			i++
+			continue
+		}
+
+		// Accumulate multi-line createdBy entries (e.g. PEM blocks) until the
+		// next workload-list History field or section delimiter.
+		var block strings.Builder
+		block.WriteString(strings.TrimPrefix(lines[i], imageHistoryCreatedByPrefix))
+		i++
+		for i < len(lines) && !isImageHistoryBoundaryLine(lines[i]) {
+			block.WriteByte('\n')
+			block.WriteString(lines[i])
+			i++
+		}
+
+		out.WriteString(imageHistoryCreatedByPrefix)
+		out.WriteString(ScrubImageHistoryCreatedBy(block.String()))
 	}
-	return []byte(imageHistoryCreatedByPrefix + ScrubImageHistoryCreatedBy(strings.TrimPrefix(s, imageHistoryCreatedByPrefix)))
+
+	return []byte(out.String())
+}
+
+func isImageHistoryBoundaryLine(line string) bool {
+	return line == "" ||
+		strings.HasPrefix(line, "- createdAt: ") ||
+		strings.HasPrefix(line, "- author: ") ||
+		strings.HasPrefix(line, "- createdBy: ") ||
+		strings.HasPrefix(line, "- comment: ") ||
+		strings.HasPrefix(line, "- emptyLayer: ") ||
+		strings.HasPrefix(line, "=== ") ||
+		strings.HasPrefix(line, "-----------")
 }
 
 func imageHistoryPairListBounds(createdBy string) (int, int, int) {
@@ -105,12 +152,14 @@ func scrubImageHistoryPairList(list string, pairs int) string {
 	last := 0
 	for i, key := range keys {
 		valueStart, valueEnd := key[1], len(list)
-		if i+1 < len(keys) && !ambiguous {
-			valueEnd = keys[i+1][0]
+		tokenEnd := len(list)
+		if i+1 < len(keys) {
+			tokenEnd = keys[i+1][0]
+			if !ambiguous {
+				valueEnd = tokenEnd
+			}
 		}
-		value := list[valueStart:valueEnd]
-		// Preserve values already partially masked by an earlier replacer (e.g. AWS AKIA************XXXX).
-		if valueStart == valueEnd || strings.Contains(value, "****") || !isSensitiveImageHistoryEnvVarName(list[key[2]:key[3]]) {
+		if valueStart == valueEnd || isAlreadyMaskedValue(list[valueStart:tokenEnd]) || !isSensitiveImageHistoryEnvVarName(list[key[2]:key[3]]) {
 			continue
 		}
 		sb.WriteString(list[last:valueStart])
@@ -128,7 +177,7 @@ func scrubImageHistoryCommand(command string) string {
 	return imageHistoryCommandKeyValuePattern.ReplaceAllStringFunc(command, func(match string) string {
 		groups := imageHistoryCommandKeyValuePattern.FindStringSubmatch(match)
 		prefix, key, value := groups[1], groups[2], groups[3]
-		if value == "" || strings.Contains(value, "****") || !isSensitiveImageHistoryEnvVarName(key) {
+		if value == "" || isAlreadyMaskedValue(value) || !isSensitiveImageHistoryEnvVarName(key) {
 			return match
 		}
 		return prefix + key + "=" + defaultReplacement

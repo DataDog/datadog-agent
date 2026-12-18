@@ -444,9 +444,9 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 
 	imageHistoryCreatedByReplacer := Replacer{
-		Regex:       imageHistoryCreatedByLineRegex,
+		Regex:       imageHistoryBlockRegex,
 		Hints:       []string{imageHistoryCreatedByPrefix},
-		ReplFunc:    scrubImageHistoryCreatedByLine,
+		ReplFunc:    scrubImageHistoryBlocks,
 		LastUpdated: parseVersion("7.88.0"),
 	}
 
@@ -470,7 +470,6 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		awsSecretKeyNameSpaceReplacer,
 		awsAccessKeyIDReplacer,
 		awsSecretAccessKeyReplacer,
-		imageHistoryCreatedByReplacer,
 		apiKeyReplacerYAML,
 		apiKeyReplacer,
 		appKeyReplacerYAML,
@@ -519,6 +518,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	for _, replacer := range []Replacer{
 		snmpMultilineReplacer,
+		imageHistoryCreatedByReplacer,
 		certReplacer,
 	} {
 		scrubber.AddReplacer(MultiLine, replacer)
