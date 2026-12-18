@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	testopms "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
 	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
@@ -373,7 +374,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 		DequeueTaskFn: func(_ context.Context) (*types.Task, time.Duration, error) {
 			return dequeuedTask, 0, nil
 		},
-		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string) error {
+		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _, _ string) error {
 			assert.Equal(t, "wrapper-task", taskID)
 			assert.Equal(t, "job-id", jobID)
 			assert.Equal(t, "wrapper-bundle.wrapper-action", actionFQN)
@@ -741,6 +742,76 @@ func TestWorkflowTaskExecutorOmitsSensitiveErrorsFromCompletionLog(t *testing.T)
 				assert.NotContains(t, completion.fields, "error")
 			} else {
 				assert.Equal(t, tc.wantError, completion.fields["error"])
+			}
+		})
+	}
+}
+
+type oauth2SinkAction struct {
+	err error
+}
+
+func (a *oauth2SinkAction) Run(_ context.Context, task *types.Task, _ *privateconnection.PrivateCredentials) (interface{}, error) {
+	if !task.CanReturnOAuth2Tokens() {
+		return nil, errors.New("the runner must return OAuth2 tokens")
+	}
+	task.SetSealedOAuth2Tokens("sealed-tokens")
+	return "executed", a.err
+}
+
+func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
+	const bundleID, actionName = "com.datadoghq.http", "request"
+	for _, test := range []struct {
+		name          string
+		actionErr     error
+		failedPublish int
+	}{
+		{name: "success"},
+		{name: "failure", actionErr: errors.New("request failed")},
+		{name: "success after a failed publish", failedPublish: 2},
+		{name: "failure after a failed publish", actionErr: errors.New("request failed"), failedPublish: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var successTokens, failureTokens string
+			publishes := 0
+			publishErr := func() error {
+				publishes++
+				if publishes <= test.failedPublish {
+					return errors.New("connection reset")
+				}
+				return nil
+			}
+			runner := &WorkflowRunner{
+				heartbeatInterval: time.Hour,
+				publishRetry:      util.RetryHTTPOptions{InitialInterval: time.Millisecond, MaxInterval: time.Millisecond, MaxElapsedTime: time.Second},
+				opmsClient: &testopms.FakeOpmsClient{
+					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _, sealed string) error {
+						successTokens = sealed
+						return publishErr()
+					},
+					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _, sealed string) error {
+						failureTokens = sealed
+						return publishErr()
+					},
+				},
+				taskExecutor: &WorkflowTaskExecutor{
+					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+						bundleID: &fakeBundle{action: &oauth2SinkAction{err: test.actionErr}},
+					}},
+					config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0),
+					metricsClient: &statsd.NoOpClient{},
+				},
+			}
+
+			runner.handleTask(context.Background(), &PreparedWorkflowTask{Task: newWorkflowTask("task-id", bundleID, actionName, "job-id")})
+
+			assert.Equal(t, test.failedPublish+1, publishes, "a task update with refreshed tokens is retried until it is published")
+			if test.actionErr == nil {
+				assert.Equal(t, "sealed-tokens", successTokens)
+				assert.Empty(t, failureTokens)
+			} else {
+				assert.Empty(t, successTokens)
+				assert.Equal(t, "sealed-tokens", failureTokens)
 			}
 		})
 	}

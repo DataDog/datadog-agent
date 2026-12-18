@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
+	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -462,4 +464,68 @@ func TestHeartbeat_OtherErrorIsNotJobNotFound(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrJobNotFound), "500 must not be treated as job-not-found")
+}
+
+func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		publish     func(c *client, sealed string) error
+		wantID      string
+		wantPayload map[string]any
+	}{
+		{
+			name: "success",
+			publish: func(c *client, sealed string) error {
+				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", sealed)
+			},
+			wantID:      "succeed_task",
+			wantPayload: map[string]any{"branch": "main", "outputs": map[string]any{"status": float64(200)}},
+		},
+		{
+			name: "failure",
+			publish: func(c *client, sealed string) error {
+				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", sealed)
+			},
+			wantID: "fail_task",
+			wantPayload: map[string]any{
+				"error_code":    float64(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR),
+				"error_details": "details",
+				"api_error":     "display",
+			},
+		},
+	} {
+		for _, sealed := range []string{"", "c2VhbGVk"} {
+			t.Run(test.name+"/sealed="+sealed, func(t *testing.T) {
+				bodies := make(chan []byte, 1)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					bodies <- raw
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer srv.Close()
+
+				require.NoError(t, test.publish(newTestClient(t, srv), sealed))
+
+				var request struct {
+					Data struct {
+						ID         string `json:"id"`
+						Attributes struct {
+							Payload map[string]any `json:"payload"`
+						} `json:"attributes"`
+					} `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(<-bodies, &request))
+				assert.Equal(t, test.wantID, request.Data.ID)
+				want := map[string]any{}
+				for k, v := range test.wantPayload {
+					want[k] = v
+				}
+				if sealed != "" {
+					want["sealed_oauth2_tokens"] = sealed
+				}
+				assert.Equal(t, want, request.Data.Attributes.Payload)
+			})
+		}
+	}
 }
