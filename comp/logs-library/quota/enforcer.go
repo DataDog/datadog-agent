@@ -228,7 +228,7 @@ func (e *Enforcer) Check(msg *message.Message) bool {
 }
 
 // CheckAs reports whether msg, sent with hostname, should be dropped. When it is, size is called once for the
-// bytes to count: the processor passes the uncompressed size msg would have been sent with.
+// bytes to count: the processor passes the uncompressed size of msg's encoded record.
 func (e *Enforcer) CheckAs(msg *message.Message, hostname string, size func() int64) bool {
 	rs := e.active.Load()
 	if rs == nil || len(rs.quotas) == 0 {
