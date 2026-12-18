@@ -2,8 +2,40 @@
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//visibility:public"])
+
+project_license(
+    name = "project_license",
+    project = "agent",
+)
+
+# All the license payloads of the agent: the collected license files
+# (from the full distro graph on Linux, the dependency graph elsewhere),
+# the project LICENSE and the standard THIRD-PARTY-* texts. Consumed by the
+# bazel packaging filegroups (packages/agent/linux:installed_distro) and by
+# the omnibus bridge below.
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":project_license",
+        "//packages:third_party_license_texts",
+    ] + select({
+        "@platforms//os:linux": ["//packages/agent/linux:collected_licenses"],
+        "//conditions:default": ["//packages/agent/dependencies:collected_licenses"],
+    }),
+)
+
+# Installed from datadog-agent-finalize.rb, complementing skip_licensing
+# in omnibus/config/projects/agent.rb.
+pkg_install(
+    name = "license_files_install",
+    srcs = [":license_files"],
+    destdir_flag = "//:install_dir",
+)
 
 string_flag(
     name = "flavor",
@@ -113,12 +145,4 @@ config_setting(
 config_setting(
     name = "distribution_suse",
     flag_values = {"//packages/agent:host_distribution": "suse"},
-)
-
-alias(
-    name = "license_files_install",
-    actual = select({
-        "@platforms//os:linux": "//packages/agent/linux:license_files_install",
-        "//conditions:default": "//packages/agent/dependencies:license_files_install",
-    }),
 )

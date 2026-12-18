@@ -73,10 +73,21 @@ project_license(
     third_party_licenses = "",
 )
 
-# Gather licenses for all pieces of the distribution.
+# The licenses collected from the dependency graph by the aspect.
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":all_files",
+)
+
+# All the license payloads shipped in the package: the collected license
+# files and the project LICENSE. Like the omnibus iot-agent project, no
+# THIRD-PARTY-* standard license texts are shipped.
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":collected_licenses",
+        ":project_license",
+    ],
 )
 
 healthcheck_gate(
@@ -91,7 +102,6 @@ pkg_filegroup(
     srcs = [
         ":all_files_checked",
         ":license_files",
-        ":project_license",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
@@ -215,8 +225,8 @@ dd_pkg_rpm(
 pkg_install(
     name = "install",
     srcs = [
+        ":collected_licenses",
         ":dirs",
-        ":license_files",
     ],
     destdir_flag = "//:install_dir",
 )
