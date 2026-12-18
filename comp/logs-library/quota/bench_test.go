@@ -41,10 +41,11 @@ func BenchmarkCheck(b *testing.B) {
 		{"host tag remote", [][]string{{"env:prod", "key0:value"}}, "other"},
 		{"500 quotas", many(500, func(i string) string { return "key0:value AND team:t" + i }), ""},
 	} {
-		e := NewEnforcer()
+		now := time.Now()
+		e := newTestEnforcer(&now)
 		e.SetHostTags([]string{"env:prod"}, "h")
 		if c.quotas != nil {
-			require.NoError(b, e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), c.quotas...)})["c"])
+			require.NoError(b, e.Update(map[string][]byte{"c": snap(now.Add(time.Hour), c.quotas...)})["c"])
 		}
 		src := newTailer(nil, static, "")
 		msgTags := []string{"stream:stdout"}

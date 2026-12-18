@@ -253,11 +253,14 @@ func (p *Processor) processMessage(msg *message.Message) {
 		}
 	}
 
-	p.resolveTagFilter(msg)
-
 	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
 	// the rules would have sent.
-	if toSend := p.applyRedactingRules(msg); toSend && !p.dropByQuota(msg) {
+	toSend := p.applyRedactingRules(msg)
+	if toSend {
+		p.resolveTagFilter(msg)
+		toSend = !p.dropByQuota(msg)
+	}
+	if toSend {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
@@ -453,8 +456,8 @@ func (p *Processor) dropByQuota(msg *message.Message) bool {
 	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg) })
 }
 
-// sentSize returns the uncompressed size msg would have been sent with, the size logs.bytes_sent counts. Other
-// encoders than JSON render and encode msg in place, so it must only be called on a message that is dropped.
+// sentSize returns the uncompressed size of msg's encoded record, excluding batch framing. Other encoders than
+// JSON render and encode msg in place, so it must only be called on a message that is dropped.
 func (p *Processor) sentSize(msg *message.Message) int64 {
 	rendered, err := msg.Render()
 	if err != nil {
