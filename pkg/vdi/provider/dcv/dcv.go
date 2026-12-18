@@ -119,6 +119,12 @@ func MatchesWindowsConsole(session vdimodel.Session, inventory vdimodel.WindowsI
 		session.User == consoleUser(console)
 }
 
+// HasNoConsoleUser reports whether a complete WTS enumeration shows nobody
+// on the console, the only case where an empty DCV list means no session.
+func HasNoConsoleUser(inventory vdimodel.WindowsInventory) bool {
+	return inventory.Status == vdimodel.StatusOK && !hasConsoleUser(inventory)
+}
+
 func consoleUser(console *vdimodel.WindowsSession) string {
 	if console.Domain != "" {
 		return console.Domain + `\` + console.User

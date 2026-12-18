@@ -110,15 +110,20 @@ func (m *vdiModule) getDCVInventory(ctx context.Context) (vdimodel.InventoryResp
 
 func (m *vdiModule) revalidateDCVInventory(cached vdimodel.InventoryResponse) vdimodel.InventoryResponse {
 	provider := cached.Providers[vdimodel.ProviderAWSWorkSpaces]
-	if provider.Status != vdimodel.StatusOK || len(provider.Sessions) == 0 ||
-		dcv.MatchesWindowsConsole(provider.Sessions[0], m.readWindows()) {
+	if provider.Status != vdimodel.StatusOK {
+		return cached
+	}
+	// A shared empty snapshot is a valid zero only while the console stays empty.
+	windows := m.readWindows()
+	if len(provider.Sessions) == 0 && dcv.HasNoConsoleUser(windows) ||
+		len(provider.Sessions) > 0 && dcv.MatchesWindowsConsole(provider.Sessions[0], windows) {
 		return cached
 	}
 	return vdimodel.InventoryResponse{
 		CollectedAt: cached.CollectedAt,
 		Providers: map[string]vdimodel.ProviderInventory{
 			vdimodel.ProviderAWSWorkSpaces: {
-				SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusPartial, Error: "Windows console identity changed since DCV collection"},
+				SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusPartial, Error: "Windows console changed or could not be verified since DCV collection"},
 			},
 		},
 	}

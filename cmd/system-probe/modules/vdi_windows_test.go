@@ -140,3 +140,35 @@ func TestVDIDCVSharedInventoryRejectsChangedConsoleLogon(t *testing.T) {
 	require.Empty(t, provider.Sessions)
 	require.Equal(t, 2, runner.calls)
 }
+
+func TestVDIDCVSharedEmptyInventoryNeedsAnEmptyConsole(t *testing.T) {
+	now := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
+	logon := now.Add(-time.Minute)
+	var windows []model.WindowsSession
+	var windowsErr error
+	m := newVDIModule(func() ([]model.WindowsSession, error) { return windows, windowsErr })
+	runner := &countingDCVRunner{}
+	m.dcv = runner
+	m.now = func() time.Time { return now }
+
+	ctx := context.Background()
+	inventory, err := m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusOK, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+	require.Equal(t, 1, runner.calls)
+
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusOK, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+
+	windows = []model.WindowsSession{{WindowsSessionID: 2, Name: "Console", Protocol: "console", User: "test-user", LogonAt: &logon}}
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusPartial, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+
+	windows, windowsErr = nil, errors.New("WTS unavailable")
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusPartial, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+	require.Equal(t, 1, runner.calls)
+}
