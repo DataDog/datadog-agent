@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/pflag"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/apiserver"
+	basecmd "sigs.k8s.io/custom-metrics-apiserver/pkg/cmd"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/provider"
 
 	datadogclient "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/def"
@@ -30,7 +31,9 @@ import (
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
+	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -40,7 +43,8 @@ var stopCh chan struct{}
 
 // DatadogMetricsAdapter TODO  <container-integrations>
 type DatadogMetricsAdapter struct {
-	externalMetricsAdapterBase
+	basecmd.AdapterBase
+	config *apiserver.Config
 }
 
 const (
@@ -238,8 +242,16 @@ func (a *DatadogMetricsAdapter) buildProvider(ctx context.Context, apiCl *as.API
 	return custommetrics.NewDatadogProvider(ctx, deps.client, deps.mapper, deps.store), nil
 }
 
-// Config creates the configuration containing the required parameters to communicate with the APIServer as an APIService
+// Config creates the configuration containing the required parameters to communicate with the APIServer as an APIService.
+// It constructs apiserver.Config directly instead of calling a.AdapterBase.Config() so that
+// basecmd's unused generated/openapi/{custommetrics,core} packages can be dead-code-eliminated.
 func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
+	if a.config != nil {
+		return a.config, nil
+	}
+
+	a.InstallFlags()
+
 	if !a.FlagSet.Lookup("cert-dir").Changed {
 		// Ensure backward compatibility. Was hardcoded before.
 		// Config flag is now to be added to the map `external_metrics_provider.config` as, `cert-dir`.
@@ -255,7 +267,41 @@ func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
 		}
 	}
 
-	return a.externalMetricsAdapterBase.Config()
+	if a.Name == "" {
+		a.Name = "custom-metrics-adapter"
+	}
+	if a.OpenAPIConfig == nil {
+		a.OpenAPIConfig = defaultExternalMetricsOpenAPIConfig(a.Name)
+	}
+	a.CustomMetricsAdapterServerOptions.OpenAPIConfig = a.OpenAPIConfig
+	if a.OpenAPIV3Config == nil {
+		a.OpenAPIV3Config = defaultExternalMetricsOpenAPIV3Config(a.Name)
+	}
+	a.CustomMetricsAdapterServerOptions.OpenAPIV3Config = a.OpenAPIV3Config
+
+	if errList := a.CustomMetricsAdapterServerOptions.Validate(); len(errList) > 0 {
+		return nil, utilerrors.NewAggregate(errList)
+	}
+
+	clientConfig, err := a.ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	informers, err := a.Informers()
+	if err != nil {
+		return nil, err
+	}
+
+	serverConfig := genericapiserver.NewRecommendedConfig(apiserver.Codecs)
+	serverConfig.ClientConfig = clientConfig
+	serverConfig.SharedInformerFactory = informers
+	if err := a.CustomMetricsAdapterServerOptions.ApplyTo(serverConfig); err != nil {
+		return nil, err
+	}
+	a.config = &apiserver.Config{
+		GenericConfig: &serverConfig.Config,
+	}
+	return a.config, nil
 }
 
 // clearServerResources closes the connection and the server

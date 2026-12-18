@@ -17,7 +17,6 @@ import (
 	"time"
 
 	restful "github.com/emicklei/go-restful/v3"
-	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
 	"k8s.io/apimachinery/pkg/labels"
@@ -33,7 +32,6 @@ import (
 	"k8s.io/kube-openapi/pkg/handler"
 	"k8s.io/metrics/pkg/apis/external_metrics"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/apiserver"
-	basecmd "sigs.k8s.io/custom-metrics-apiserver/pkg/cmd"
 	generatedcore "sigs.k8s.io/custom-metrics-apiserver/pkg/generated/openapi/core"
 	generatedexternalmetrics "sigs.k8s.io/custom-metrics-apiserver/pkg/generated/openapi/externalmetrics"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/provider"
@@ -104,29 +102,6 @@ func TestRetrySetup_ExhaustsRetries(t *testing.T) {
 	}
 }
 
-func TestExternalMetricsAdapterFlagsMatchUpstream(t *testing.T) {
-	upstream := &basecmd.AdapterBase{
-		Name:    adapterName,
-		FlagSet: pflag.NewFlagSet("upstream", pflag.ContinueOnError),
-	}
-	local := &externalMetricsAdapterBase{
-		Name:    adapterName,
-		FlagSet: pflag.NewFlagSet("local", pflag.ContinueOnError),
-	}
-
-	upstreamFlags := map[string]string{}
-	upstream.Flags().VisitAll(func(f *pflag.Flag) {
-		upstreamFlags[f.Name] = f.DefValue
-	})
-
-	localFlags := map[string]string{}
-	local.Flags().VisitAll(func(f *pflag.Flag) {
-		localFlags[f.Name] = f.DefValue
-	})
-
-	require.Equal(t, upstreamFlags, localFlags)
-}
-
 func TestSchemaVersionInfoCoversAllStructFields(t *testing.T) {
 	def := schemaVersionInfo()
 	typ := reflect.TypeOf(version.Info{})
@@ -175,9 +150,8 @@ func TestExternalMetricsOpenAPIMatchesUpstream(t *testing.T) {
 		return merged
 	}
 
-	local := &externalMetricsAdapterBase{Name: adapterName}
-	localV2Cfg := local.defaultOpenAPIConfig()
-	localV3Cfg := local.defaultOpenAPIV3Config()
+	localV2Cfg := defaultExternalMetricsOpenAPIConfig(adapterName)
+	localV3Cfg := defaultExternalMetricsOpenAPIV3Config(adapterName)
 
 	upstreamV2Cfg := genericapiserver.DefaultOpenAPIConfig(upstreamDefs, openapinamer.NewDefinitionNamer(apiserver.Scheme))
 	upstreamV2Cfg.Info.Title = adapterName
