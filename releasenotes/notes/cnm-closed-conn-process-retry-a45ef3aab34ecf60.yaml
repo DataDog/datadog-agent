@@ -6,9 +6,19 @@
 #
 # Each section note must be formatted as reStructuredText.
 ---
+upgrade:
+  - |
+    CNM: The default of ``event_monitoring_config.network_process.max_processes_tracked``
+    rises from 1024 to 16384, which uses about 5 MB more system-probe memory.
+    Hosts that run many short-lived processes filled the old cache, and their
+    connections were sent without a container ID. The new
+    ``network_tracer__process_cache__early_evicts`` telemetry counter shows when
+    the cache is still too small.
 fixes:
   - |
-    CNM: Connections from short-lived processes, such as DNS lookups made right
-    after the process starts, now report their container ID and process tags.
-    Previously, a connection that closed before system-probe learned about its
-    process was sent without them.
+    CNM: Connections from short-lived processes, such as DNS lookups by a
+    process started from a cron job or a shell probe, now report their container
+    ID and process tags on busy hosts. A process now takes one process cache
+    entry instead of separate fork and exec entries, and closed connections that
+    were not matched to a process when they closed are looked up again when the
+    payload is built.

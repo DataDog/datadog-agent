@@ -1421,7 +1421,7 @@ properties:
           max_processes_tracked:
             node_type: setting
             type: integer
-            default: 1024
+            default: 16384
             env_vars:
             - DD_EVENT_MONITORING_CONFIG_NETWORK_PROCESS_MAX_PROCESSES_TRACKED
             - DD_RUNTIME_SECURITY_CONFIG_NETWORK_PROCESS_MAX_PROCESSES_TRACKED
