@@ -309,6 +309,8 @@ dd_agent_go_test(
             "//pkg/proto/pbgo/procmgr",
             "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
         ],
         "//conditions:default": [],
     }),

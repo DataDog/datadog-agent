@@ -17,6 +17,8 @@ import (
 	"github.com/Microsoft/go-winio"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -32,11 +34,13 @@ type pipeSupervisor struct {
 }
 
 func (*pipeSupervisor) Describe(_ context.Context, r *pb.DescribeRequest) (*pb.DescribeResponse, error) {
-	restart := "never"
-	if r.NameOrUuid == controlProcess || r.NameOrUuid == "uuid-"+controlProcess {
-		restart = "on-failure"
+	switch r.NameOrUuid {
+	case controlProcess, "control-uuid":
+		return &pb.DescribeResponse{Detail: &pb.ProcessDetail{Uuid: "control-uuid", State: pb.ProcessState_SKIPPED, RestartPolicy: "on-failure"}}, nil
+	case executorProcess, "executor-uuid":
+		return &pb.DescribeResponse{Detail: &pb.ProcessDetail{Uuid: "executor-uuid", State: pb.ProcessState_SKIPPED, RestartPolicy: "never"}}, nil
 	}
-	return &pb.DescribeResponse{Detail: &pb.ProcessDetail{Uuid: "uuid-" + r.NameOrUuid, State: pb.ProcessState_SKIPPED, RestartPolicy: restart}}, nil
+	return nil, grpcstatus.Error(codes.NotFound, "registration not found")
 }
 
 func (s *pipeSupervisor) Start(context.Context, *pb.StartRequest) (*pb.StartResponse, error) {
@@ -81,7 +85,7 @@ func TestDialSupervisorOverNamedPipe(t *testing.T) {
 	defer cancel()
 	resp, err := pb.NewProcessManagerClient(conn).Describe(ctx, &pb.DescribeRequest{NameOrUuid: controlProcess})
 	require.NoError(t, err)
-	require.Equal(t, "uuid-"+controlProcess, resp.Detail.Uuid)
+	require.Equal(t, "control-uuid", resp.Detail.Uuid)
 }
 
 // TestStartupGateStartsParControlOverNamedPipe is the Windows happy path: with RC ready, the
