@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -161,7 +162,9 @@ func (cfs *CGroupFS) FindCGroupContext(tgid, pid uint32) (containerutils.Contain
 	)
 
 	err := parseProcControlGroups(tgid, pid, func(_, ctrl, path string) (bool, error) {
-		if path == "/" && cfs.rootCGroupPath == "" {
+		// A process in "/" is in the host root cgroup when the agent's own cgroup is the
+		// mount point itself (every process in the root cgroup, e.g. a VM without systemd).
+		if path == "/" && (cfs.rootCGroupPath == "" || slices.Contains(cfs.cGroupMountPoints, cfs.rootCGroupPath)) {
 			return false, nil
 		} else if ctrl != "" && !strings.HasPrefix(ctrl, "name=") {
 			// On cgroup v1 we choose to take the "name" ctrl entry (ID 1), as the ID 0 could be empty

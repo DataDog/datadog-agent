@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	cgutil "github.com/DataDog/datadog-agent/pkg/security/utils/cgroup"
@@ -392,4 +393,32 @@ func TestCGroupFS(t *testing.T) {
 			assert.Equal(t, expectedFullCgroupPath, cgroupPath)
 		})
 	})
+}
+
+func TestCGroupFSHostRootCGroup(t *testing.T) {
+	// Every process, the agent included, is in the root cgroup.
+	tempDir := t.TempDir()
+	hostProc := filepath.Join(tempDir, "proc")
+	t.Setenv("HOST_PROC", hostProc)
+	t.Cleanup(kernel.ResetProcSysRootCachesForTest)
+	kernel.ResetProcSysRootCachesForTest()
+
+	cgroupRoot := filepath.Join(tempDir, "sys/fs/cgroup")
+	for _, pid := range []string{"100", "200"} {
+		taskDir := filepath.Join(hostProc, pid, "task", pid)
+		require.NoError(t, os.MkdirAll(taskDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(taskDir, "cgroup"), []byte("0::/\n"), 0o644))
+	}
+	require.NoError(t, os.Symlink("100", filepath.Join(hostProc, "self")))
+	require.NoError(t, os.MkdirAll(cgroupRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte("1\n100\n200\n"), 0o644))
+
+	cfs := &CGroupFS{cGroupMountPoints: []string{cgroupRoot}}
+	cfs.detectCurrentCgroupPath(GetpidFrom(hostProc), 100)
+	require.Equal(t, cgroupRoot, cfs.GetRootCGroupPath())
+
+	containerID, cgroupContext, _, err := cfs.FindCGroupContext(200, 200)
+	assert.NoError(t, err)
+	assert.Equal(t, containerutils.ContainerID(""), containerID)
+	assert.Equal(t, containerutils.CGroupID(""), cgroupContext.CGroupID)
 }
