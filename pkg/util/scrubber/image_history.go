@@ -71,8 +71,8 @@ func isSensitiveImageHistoryEnvVarName(name string) bool {
 	return lowerName == "token" || strings.HasSuffix(lowerName, "_token")
 }
 
-func isAlreadyMaskedValue(value string) bool {
-	return value == defaultReplacement || maskedAWSAccessKeyIDRegex.MatchString(value)
+func isAlreadyMaskedValue(value, token string) bool {
+	return value == defaultReplacement || maskedAWSAccessKeyIDRegex.MatchString(token)
 }
 
 // ScrubImageHistoryCreatedBy redacts PEM blocks and sensitive build argument /
@@ -108,16 +108,14 @@ func scrubImageHistoryBlocks(content []byte) []byte {
 		var block strings.Builder
 		first := strings.TrimPrefix(lines[i], imageHistoryCreatedByPrefix)
 		block.WriteString(first)
-		inPEM := strings.Contains(first, "-----BEGIN ") && !strings.Contains(first, "-----END ")
+		inPEM := strings.LastIndex(first, "-----BEGIN ") > strings.LastIndex(first, "-----END ")
 		i++
 		for i < len(lines) && !isImageHistoryBoundaryLine(lines[i], inPEM) {
 			block.WriteByte('\n')
 			block.WriteString(lines[i])
-			if strings.Contains(lines[i], "-----BEGIN ") {
-				inPEM = true
-			}
-			if strings.Contains(lines[i], "-----END ") {
-				inPEM = false
+			begin, end := strings.LastIndex(lines[i], "-----BEGIN "), strings.LastIndex(lines[i], "-----END ")
+			if begin >= 0 || end >= 0 {
+				inPEM = begin > end
 			}
 			i++
 		}
@@ -174,7 +172,7 @@ func scrubImageHistoryPairList(list string, pairs int) string {
 				valueEnd = tokenEnd
 			}
 		}
-		if valueStart == valueEnd || isAlreadyMaskedValue(list[valueStart:tokenEnd]) || !isSensitiveImageHistoryEnvVarName(list[key[2]:key[3]]) {
+		if valueStart == valueEnd || isAlreadyMaskedValue(list[valueStart:valueEnd], list[valueStart:tokenEnd]) || !isSensitiveImageHistoryEnvVarName(list[key[2]:key[3]]) {
 			continue
 		}
 		sb.WriteString(list[last:valueStart])
@@ -201,7 +199,7 @@ func scrubSpaceSeparatedPair(list string) string {
 	rest := trimmed[sep:]
 	value := strings.TrimLeft(rest, " \t")
 	ws := rest[:len(rest)-len(value)]
-	if value == "" || isAlreadyMaskedValue(value) || !isSensitiveImageHistoryEnvVarName(key) {
+	if value == "" || isAlreadyMaskedValue(value, value) || !isSensitiveImageHistoryEnvVarName(key) {
 		return list
 	}
 	return leading + key + ws + defaultReplacement
@@ -211,7 +209,7 @@ func scrubImageHistoryCommand(command string) string {
 	return imageHistoryCommandKeyValuePattern.ReplaceAllStringFunc(command, func(match string) string {
 		groups := imageHistoryCommandKeyValuePattern.FindStringSubmatch(match)
 		prefix, key, value := groups[1], groups[2], groups[3]
-		if value == "" || isAlreadyMaskedValue(value) || !isSensitiveImageHistoryEnvVarName(key) {
+		if value == "" || isAlreadyMaskedValue(value, value) || !isSensitiveImageHistoryEnvVarName(key) {
 			return match
 		}
 		return prefix + key + "=" + defaultReplacement

@@ -111,6 +111,11 @@ func TestImageHistoryCreatedByScrubbing(t *testing.T) {
 			want:  "- createdBy: ENV API_SECRET=********",
 		},
 		{
+			name:  "password ARG with ambiguous suffix after earlier single-line mask",
+			input: "- createdBy: ARG DB_PASSWORD=first foo=bar",
+			want:  "- createdBy: ARG DB_PASSWORD=********",
+		},
+		{
 			name:  "ARG value that looks like a pair",
 			input: "- createdBy: ARG GITHUB_TOKEN=abc foo=bar",
 			want:  "- createdBy: ARG GITHUB_TOKEN=********",
@@ -249,6 +254,20 @@ func TestImageHistoryMultilinePEMBlocks(t *testing.T) {
 				"- comment: buildkit.dockerfile.v0",
 			want: "History:\n" +
 				"- createdBy: ARG DEPLOY_KEY=********\n" +
+				"- comment: buildkit.dockerfile.v0",
+		},
+		{
+			name: "adjacent multiline PEM keys with END and next BEGIN on same line",
+			input: "History:\n" +
+				"- createdBy: RUN |2 KEY1=-----BEGIN PRIVATE KEY-----\n" +
+				"QUJDRA==\n" +
+				"-----END PRIVATE KEY----- KEY2=-----BEGIN PRIVATE KEY-----\n" +
+				"\n" +
+				"RUVGRw==\n" +
+				"-----END PRIVATE KEY----- /bin/sh -c make\n" +
+				"- comment: buildkit.dockerfile.v0",
+			want: "History:\n" +
+				"- createdBy: RUN |2 KEY1=******** KEY2=******** /bin/sh -c make\n" +
 				"- comment: buildkit.dockerfile.v0",
 		},
 		{
