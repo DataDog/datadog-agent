@@ -6416,15 +6416,16 @@ func testTLSCertFreedSSLState(t *testing.T, tr *Tracer, serverAddr string, tc tl
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		var key netebpf.SSLHandshakeKey
 		var state netebpf.SSLHandshakeState
-		left := 0
+		var left []string
 		it := statesMap.Iterate()
 		for it.Next(&key, &state) {
 			if int(key.Tgid) == cmd.Process.Pid {
-				left++
+				left = append(left, fmt.Sprintf("{ssl:%#x side:%d id:%#x published:%d reported:%d successor:%d stored:%d}",
+					key.Ctx, key.Side, state.Id, state.Published, state.Reported, state.Successor, state.Stored))
 			}
 		}
 		require.NoError(collect, it.Err())
-		assert.Zero(collect, left, "the freed SSL's handshake state is still there")
+		assert.Empty(collect, left, "the freed SSL's handshake state is still there")
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
