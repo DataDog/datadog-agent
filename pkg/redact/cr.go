@@ -61,11 +61,13 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 		return
 	}
 	scrubValue(value, scrubber)
-	encoded, err := json.Marshal(value)
-	if err != nil {
+	var encoded strings.Builder
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return
 	}
-	spec["jsonSpec"] = string(encoded)
+	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
 }
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.

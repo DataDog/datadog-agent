@@ -395,8 +395,8 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
 	const kind = "DatadogGenericResource"
 	const apiVersion = "datadoghq.com/v1alpha1"
-	const rawJSON = `{"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep"}`
-	const scrubbedJSON = `{"id":9007199254740993,"password":"********","public":"keep"}`
+	const rawJSON = `{"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	const scrubbedJSON = `{"id":9007199254740993,"password":"********","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
 	for _, tt := range []struct {
 		name             string
 		apiVersion       string

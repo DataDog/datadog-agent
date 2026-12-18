@@ -694,6 +694,11 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 			want: `[{"password":"********","public":"keep"},{"env":{"PUBLIC":"keep","TOKEN":"********"}}]`,
 		},
 		{
+			name: "monitor query characters",
+			raw:  `{"password":"query-secret","query":"avg(last_5m):avg:custom.metric{*} > 2","message":"<alert>CPU & memory</alert>"}`,
+			want: `{"message":"<alert>CPU & memory</alert>","password":"********","query":"avg(last_5m):avg:custom.metric{*} > 2"}`,
+		},
+		{
 			name: "numeric precision",
 			raw:  `{"id":9007199254740993,"password":"number-secret","threshold":1.2300}`,
 			want: `{"id":9007199254740993,"password":"********","threshold":1.2300}`,
