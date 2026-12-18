@@ -22,7 +22,7 @@ func TestScanWelch_NotEnoughPoints(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		storage.Add("ns", "metric", 100, int64(i+1), nil)
 	}
 
@@ -55,7 +55,7 @@ func TestScanWelch_DetectsStepChange(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -81,7 +81,7 @@ func TestScanWelch_DetectsStepChange(t *testing.T) {
 func TestScanWelch_DetectsDownwardStepChange(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -98,7 +98,7 @@ func TestScanWelch_IncrementalAdvance(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	r1 := d.Detect(storage, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
@@ -118,7 +118,7 @@ func TestScanWelch_SegmentAdvancement(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 50; i++ {
@@ -139,7 +139,7 @@ func TestScanWelch_TwoSequentialChanges(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 50; i++ {
@@ -161,7 +161,7 @@ func TestScanWelch_DeterministicReplay(t *testing.T) {
 	makeDetector := func() *ScanWelchDetector { return testScanWelchDetector() }
 
 	storage := newTimeSeriesStorage()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -185,7 +185,7 @@ func TestScanWelch_Reset(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
@@ -210,7 +210,7 @@ func TestScanWelch_PreloadedReplayFiresAsDataTimeAdvances(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// Preload the entire series before any Detect call.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {

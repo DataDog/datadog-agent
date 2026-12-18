@@ -194,7 +194,7 @@ func GenerateDocJSON(module *common.Module, seclModelPath, outputPath string) er
 
 	eventTypes := make([]eventType, 0)
 	for name, properties := range kinds {
-		for i := 0; i < len(properties); i++ {
+		for i := range properties {
 			property := &properties[i]
 			if propertyDoc, exists := cachedDocumentation[property.PropertyKey]; exists {
 				property.DocLink = propertyDoc.Link

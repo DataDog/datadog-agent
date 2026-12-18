@@ -21,7 +21,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	snmpcheck "github.com/DataDog/datadog-agent/pkg/collector/corechecks/snmp"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
-	snmputils "github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 )
 
 // Key is the document key this handler owns.
@@ -129,25 +129,25 @@ func (h *Handler) Device(config integration.Config) (string, string, bool) {
 	if err := yaml.Unmarshal(config.Instances[0], &instance); err != nil || instance.IPAddress == "" {
 		return "", "", false
 	}
-	namespace := instance.Namespace
-	if namespace == "" {
+	ns := instance.Namespace
+	if ns == "" {
 		var init struct {
 			Namespace string `yaml:"namespace"`
 		}
 		if err := yaml.Unmarshal(config.InitConfig, &init); err != nil {
 			return "", "", false
 		}
-		namespace = init.Namespace
+		ns = init.Namespace
 	}
-	if namespace == "" {
-		namespace = h.cfg.GetString("network_devices.namespace")
+	if ns == "" {
+		ns = h.cfg.GetString("network_devices.namespace")
 	}
-	namespace, err := snmputils.NormalizeNamespace(namespace)
+	ns, err := namespace.Normalize(ns)
 	if err != nil {
 		// The snmp check refuses this namespace too, so it polls nothing.
 		return "", "", false
 	}
-	return namespace, instance.IPAddress, true
+	return ns, instance.IPAddress, true
 }
 
 // resolve returns an instance's credential, or a reason naming no credential value.

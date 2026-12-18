@@ -23,9 +23,8 @@ func TestConnectionTrackerBasic(_ *testing.T) {
 	tracker.Close(a)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
 
-	go func() { tracker.Stop(); wg.Done() }()
+	wg.Go(func() { tracker.Stop() })
 
 	// Stop() will complete once the connection is closed.
 	_ = b.Close()
@@ -48,7 +47,7 @@ func TestConnectionTrackerRaceToStop(_ *testing.T) {
 
 	go func() {
 		var conns []net.Conn
-		for i := 0; i < 10000; i++ {
+		for i := range 10000 {
 			a, b := net.Pipe()
 			tracker.Track(a)
 			tracker.Track(b)

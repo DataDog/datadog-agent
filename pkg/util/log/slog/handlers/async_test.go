@@ -145,14 +145,12 @@ func TestAsyncHandlerConcurrentWrites(t *testing.T) {
 	goroutines := 10
 
 	for range goroutines {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range messageCount {
 				record := slog.NewRecord(time.Now(), slog.LevelInfo, "concurrent message", 0)
 				handler.Handle(context.Background(), record)
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

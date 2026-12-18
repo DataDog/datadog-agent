@@ -29,6 +29,9 @@ type DebugView interface {
 	Reset(settings ComponentSettings, storageCfg StorageConfig) error
 	// GetReplayProgress returns lock-free replay progress counters.
 	GetReplayProgress() ReplayProgress
+	// GetEffectiveConfig builds the resolved, post-normalization observer
+	// configuration currently active in the engine.
+	GetEffectiveConfig() (EffectiveObserverConfig, error)
 	// SetReplayPhase updates the replay phase string for progress reporting.
 	SetReplayPhase(phase string)
 	// ExtractorCount returns the number of extractors active in the engine.
