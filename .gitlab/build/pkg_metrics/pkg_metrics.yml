@@ -37,8 +37,6 @@ send_pkg_size:
       optional: true
     - job: iot-agent-arm64
       optional: true
-    - job: iot_agent_suse-x64
-      optional: true
   script:
     # Get API key to send metrics
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
@@ -96,7 +94,6 @@ check_pkg_size:
     - agent_rpm-arm64-a7
     - iot-agent-x64
     - iot-agent-arm64
-    - iot_agent_suse-x64
   variables:
     GIT_DEPTH: 0  # Full history: package.check-size uses git merge-base
   script:

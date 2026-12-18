@@ -164,7 +164,7 @@ deploy_suse_rpm_testing_x64-a7:
   needs:
     [
       "agent_suse-x64-a7",
-      "iot_agent_suse-x64",
+      "iot-agent-x64",
       "dogstatsd_suse-x64",
       "agent_suse-x64-a7-fips",
       "ddot_suse_rpm-x64",

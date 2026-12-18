@@ -50,7 +50,6 @@ static_quality_gates:
     - iot-agent-x64
     - iot-agent-arm64
     - iot-agent-armhf
-    - iot_agent_suse-x64
     - job: windows_msi_and_bosh_zip_x64-a7
       optional: true
   before_script:
