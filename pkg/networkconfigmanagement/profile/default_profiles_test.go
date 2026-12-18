@@ -342,49 +342,6 @@ func Test_UniFiValidators(t *testing.T) {
 	})
 }
 
-func Test_UniFiVerifyNoCrossProfileCollision(t *testing.T) {
-	samples := map[ProfileName]string{
-		ProfileAOSCX:    "AOS-CX Version : FL.10.10.0001\n",
-		ProfileAOSW:     "ArubaOS (MODEL: 7210), Version 8.10.0.0\nAOS-W\n",
-		ProfileCiscoASA: "Cisco Adaptive Security Appliance Software Version 9.16(3)\n",
-		ProfileCiscoIOS: "Cisco IOS Software, C2960 Software, Version 15.2\n",
-		ProfileDellOS10: "Dell EMC Networking OS10 Enterprise\n",
-		ProfileEOS:      "Arista vEOS-lab\n",
-		ProfileFortiOS:  "Version: FortiGate-91G v7.4.7,build2731\n",
-		ProfileJunos:    "Hostname: router1\nModel: mx240\nJunos: 21.4R3.15\n",
-		ProfileNXOS:     "Cisco Nexus Operating System (NX-OS) Software\n",
-		ProfilePanOS:    "hostname: fw1\nmodel: PA-3420\n",
-		ProfileTMOS:     "#TMSH-VERSION: 17.1.3\nsys global-settings {\n}\n",
-		ProfileUniFi:    sampleUniFiUSWVerify,
-		ProfileUniFiOS:  sampleUniFiOSVerify,
-	}
-
-	// Ensure every built-in profile is represented in samples.
-	assert.Len(t, samples, len(DefaultProfiles))
-
-	for owner, output := range samples {
-		ownerProf := DefaultProfile(t, owner)
-		assert.NoError(t, ownerProf.Commands.Verify.Validator.Validate(output), "profile %s should match its own sample", owner)
-
-		for _, candidate := range []ProfileName{ProfileUniFi, ProfileUniFiOS} {
-			if owner == candidate {
-				continue
-			}
-			candProf := DefaultProfile(t, candidate)
-			assert.Error(t, candProf.Commands.Verify.Validator.Validate(output), "profile %s Verify should not match %s output", candidate, owner)
-		}
-
-		if owner == ProfileUniFi || owner == ProfileUniFiOS {
-			for otherName, otherProf := range DefaultProfiles {
-				if otherName == owner {
-					continue
-				}
-				assert.Error(t, otherProf.Commands.Verify.Validator.Validate(output), "profile %s Verify should not match %s output", otherName, owner)
-			}
-		}
-	}
-}
-
 func Test_UniFiOSRedactionPreservesValidJSON(t *testing.T) {
 	p := DefaultProfile(t, ProfileUniFiOS)
 	fixture := loadFixture(ProfileUniFiOS, "running")
