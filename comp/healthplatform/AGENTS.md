@@ -27,6 +27,14 @@ Path B — external reporters (direct)                                          
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`. Remote agents such as system-probe publish `HealthIssueReport` snapshots containing the issue name, context and tags; their templates must be registered in the Core Agent, which owns issue construction and IDs.
 
+The Remote Agent Registry (RaR) transports on-demand health queries through `GetRegisteredAgentHealth`; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls registered health providers every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when the registry, health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
+
+It builds each report from the Core's registered template for its issue name, adds report tags, and calls `ReportIssue` with the host-scoped ID built from the template's `IDPrefix()` (the same ID the GPU check uses). Templates without `IDPrefix()` can't be reported remotely. Reports are aggregated by agent flavor; a successful poll resolves only IDs that flavor previously reported and now omits, provided none of its sessions failed. RPC failures and registration gaps preserve ownership, and build or store failures retain already-owned IDs.
+
+Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without the registry do not poll.
+
+Known limitation: when the GPU check and system-probe report at once, the last writer wins on content, and the first to recover may resolve the shared issue until the other re-reports next cycle. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
+
 Sub-package roles:
 
 | Sub-package | Role |
@@ -35,6 +43,7 @@ Sub-package roles:
 | `issueregistry/` | Consumes the `healthplatform_issue` Fx value group into a `Registry` at startup |
 | `runner/` | Executes `HealthCheckFunc`, translates `IssueReport` → proto `Issue` via the registry (falls back to a minimal proto when no template is registered) |
 | `scheduler/` | Drives periodic checks on a timer |
+| `remotehealth/` | Polls RaR health providers, builds and reports issues, and owns IDs for reconciliation |
 | `store/` | Persists the current issue set across agent restarts |
 | `egress/` | Periodically fetches issues from the store and sends them |
 | `forwarder/` | Stateless HTTP client; POSTs a `HealthReport` to the Datadog intake |

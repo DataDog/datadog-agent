@@ -1,0 +1,357 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package remotehealthimpl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	healthplatform "github.com/DataDog/agent-payload/v5/healthplatform"
+	"github.com/DataDog/datadog-agent/comp/core/config"
+	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
+	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
+	registrymock "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/mock"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
+	storemock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
+)
+
+type healthTestRegistry struct {
+	remoteagentregistry.Component
+	agents map[string]*remoteagentregistry.HealthData
+	mu     sync.Mutex
+	calls  int
+	call   func(context.Context) []remoteagentregistry.HealthData
+}
+
+func (r *healthTestRegistry) callCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func (r *healthTestRegistry) setCall(call func(context.Context) []remoteagentregistry.HealthData) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.call = call
+}
+
+func (r *healthTestRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
+	var agents []remoteagentregistry.RegisteredAgent
+	for _, data := range r.agents {
+		agents = append(agents, data.RegisteredAgent)
+	}
+	return agents
+}
+
+func (r *healthTestRegistry) GetRegisteredAgentHealth(ctx context.Context) []remoteagentregistry.HealthData {
+	r.mu.Lock()
+	r.calls++
+	call := r.call
+	r.mu.Unlock()
+	if call != nil {
+		return call(ctx)
+	}
+	var results []remoteagentregistry.HealthData
+	for _, data := range r.agents {
+		results = append(results, *data)
+	}
+	return results
+}
+
+func healthTestRequires(t *testing.T, opts ...storemock.Option) (Requires, *storemock.Mock, *healthTestRegistry, *compdef.TestLifecycle) {
+	t.Helper()
+	cfg := config.NewMock(t)
+	cfg.SetInTest("remote_agent.registry.enabled", true)
+	cfg.SetInTest("health_platform.enabled", true)
+	lc := compdef.NewTestLifecycle(t)
+	store := storemock.New(t, opts...)
+	hostname, _ := hostnamemock.NewMock("test-host")
+	registry := &healthTestRegistry{Component: remoteagentregistrymock.Mock(t), agents: make(map[string]*remoteagentregistry.HealthData)}
+	return Requires{
+		Config: cfg, Log: logmock.New(t), Lifecycle: lc, Registry: registry,
+		HealthStore: store, Hostname: hostname,
+		IssueRegistry: registrymock.New(t, registrymock.WithTemplate(gpuenvironment.SystemProbeDataIssueName, gpuenvironment.NewSystemProbeDataIssue())),
+	}, store, registry, lc
+}
+
+func newHealthTestComponent(t *testing.T, opts ...storemock.Option) (*remoteHealth, *storemock.Mock, *healthTestRegistry) {
+	t.Helper()
+	reqs, store, registry, _ := healthTestRequires(t, opts...)
+	return NewComponent(reqs).Comp.(*remoteHealth), store, registry
+}
+
+func addHealthTestAgent(registry *healthTestRegistry, owner string, reports ...*healthprovider.HealthIssueReport) *remoteagentregistry.HealthData {
+	session := fmt.Sprintf("%s-%d", owner, len(registry.agents))
+	data := &remoteagentregistry.HealthData{
+		RegisteredAgent: remoteagentregistry.RegisteredAgent{SessionID: session, Flavor: owner},
+		Reports:         reports,
+	}
+	registry.agents[session] = data
+	return data
+}
+
+func healthTestReport() *healthprovider.HealthIssueReport {
+	return &healthprovider.HealthIssueReport{
+		IssueName: gpuenvironment.SystemProbeDataIssueName,
+		Context: gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceEBPF, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: "probe failed",
+		}}),
+		Tags: []string{"remote-tag", "remote-tag", "gpu"},
+	}
+}
+
+func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	report := healthTestReport()
+	client := addHealthTestAgent(registry, flavor.SystemProbe, report)
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	for _, otherID := range []string{gpuenvironment.SystemProbeDataIssueID, "another-host"} {
+		require.NoError(t, store.ReportIssue(&healthplatform.Issue{Id: otherID, IssueName: report.IssueName}))
+	}
+
+	component.pollHealth(context.Background())
+	want, err := gpuenvironment.NewSystemProbeDataIssue().BuildIssue(report.Context)
+	require.NoError(t, err)
+	want.Id = id
+	want.Tags = append(want.Tags, "remote-tag")
+	require.True(t, proto.Equal(want, store.GetIssue(id)), "report must preserve template content and deduplicate tags")
+	require.Empty(t, store.ResolvedIDs())
+
+	client.FailureReason = "RPC unavailable"
+	component.pollHealth(context.Background())
+	require.True(t, proto.Equal(want, store.GetIssue(id)))
+	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
+	require.Empty(t, store.ResolvedIDs())
+
+	client.FailureReason = ""
+	client.Reports = nil
+	component.pollHealth(context.Background())
+	require.Nil(t, store.GetIssue(id))
+	require.Equal(t, []string{id}, store.ResolvedIDs())
+	count, _ := store.GetAllIssues()
+	require.Equal(t, 2, count)
+	component.pollHealth(context.Background())
+	require.Equal(t, []string{id}, store.ResolvedIDs())
+}
+
+func TestHealthPollSkipsInvalidReports(t *testing.T) {
+	for _, scenario := range []string{"unknown name", "invalid context", "missing template"} {
+		t.Run(scenario, func(t *testing.T) {
+			component, store, registry := newHealthTestComponent(t)
+			report := healthTestReport()
+			owner := flavor.SystemProbe
+			switch scenario {
+			case "unknown name":
+				report.IssueName = gpuenvironment.DRACDIIssueName
+			case "invalid context":
+				report.Context = nil
+			case "missing template":
+				component.issueRegistry = registrymock.New(t)
+			}
+			addHealthTestAgent(registry, owner, report)
+			component.pollHealth(context.Background())
+			count, _ := store.GetAllIssues()
+			require.Zero(t, count)
+			require.Empty(t, store.ResolvedIDs())
+		})
+	}
+}
+
+func TestHealthPollKeepsOwnershipAcrossRegistrationGaps(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	component.pollHealth(context.Background())
+	delete(registry.agents, client.SessionID)
+	component.pollHealth(context.Background())
+	require.Contains(t, component.healthReported[flavor.SystemProbe], id, "disconnecting is not a recovery")
+	require.Empty(t, store.ResolvedIDs())
+	require.NotNil(t, store.GetIssue(id))
+
+	addHealthTestAgent(registry, flavor.SystemProbe)
+	component.pollHealth(context.Background())
+	require.Equal(t, []string{id}, store.ResolvedIDs(), "a healthy reconnected session resolves the issue reported before the gap")
+}
+
+func TestHealthPollDoesNotOwnRejectedReport(t *testing.T) {
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	component, store, registry := newHealthTestComponent(t,
+		storemock.WithIssue(&healthplatform.Issue{Id: id, IssueName: gpuenvironment.SystemProbeDataIssueName}),
+		storemock.WithReportIssueError(id, errors.New("report rejected")),
+	)
+	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	component.pollHealth(context.Background())
+	client.Reports = nil
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id))
+	require.Empty(t, store.ResolvedIDs())
+}
+
+func TestHealthPollAggregatesSessionsOfAFlavor(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	report := healthTestReport()
+	reporting := addHealthTestAgent(registry, flavor.SystemProbe, report)
+	addHealthTestAgent(registry, flavor.SystemProbe)
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+
+	for range 3 {
+		component.pollHealth(context.Background())
+		require.NotNil(t, store.GetIssue(id), "an empty session must not resolve an issue another session of the flavor reports")
+		require.Empty(t, store.ResolvedIDs())
+	}
+
+	reporting.FailureReason = "RPC unavailable"
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id), "a failed session keeps the flavor's owned issues")
+	require.Empty(t, store.ResolvedIDs())
+
+	reporting.FailureReason = ""
+	reporting.Reports = nil
+	component.pollHealth(context.Background())
+	require.Equal(t, []string{id}, store.ResolvedIDs())
+}
+
+func TestHealthPollKeepsOwnedIssueWhenReportCannotBeBuilt(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id))
+
+	client.Reports[0].Context = nil
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id), "an unbuildable report is not a recovery")
+	require.Empty(t, store.ResolvedIDs())
+	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
+}
+
+func TestHealthPollDisabledGates(t *testing.T) {
+	for _, gate := range []string{"registry", "store", "templates", "hostname", "remote_agent.registry.enabled", "health_platform.enabled"} {
+		t.Run(gate, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reqs, store, registry, lc := healthTestRequires(t)
+				switch gate {
+				case "registry":
+					reqs.Registry = nil
+				case "store":
+					reqs.HealthStore = nil
+				case "templates":
+					reqs.IssueRegistry = nil
+				case "hostname":
+					reqs.Hostname = nil
+				default:
+					reqs.Config.SetInTest(gate, false)
+				}
+				component := NewComponent(reqs).Comp.(*remoteHealth)
+				lc.AssertHooksNumber(0)
+				require.NoError(t, lc.Start(context.Background()))
+				<-time.After(time.Minute)
+				synctest.Wait()
+				component.pollHealth(context.Background())
+				require.NoError(t, lc.Stop(context.Background()))
+				require.Zero(t, registry.callCount())
+				count, _ := store.GetAllIssues()
+				require.Zero(t, count)
+			})
+		})
+	}
+}
+
+func TestHealthPollIntervalAndShutdown(t *testing.T) {
+	for _, interval := range []time.Duration{30 * time.Second, 5 * time.Second, 0, -time.Second} {
+		t.Run(interval.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reqs, store, registry, lc := healthTestRequires(t)
+				require.Equal(t, 30*time.Second, reqs.Config.GetDuration("health_platform.remote_poll_interval"))
+				reqs.Config.SetInTest("health_platform.remote_poll_interval", interval)
+				NewComponent(reqs)
+				lc.AssertHooksNumber(1)
+				addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+				<-time.After(time.Minute)
+				synctest.Wait()
+				require.Zero(t, registry.callCount(), "polling starts in OnStart")
+				require.NoError(t, lc.Start(context.Background()))
+				period := interval
+				if period <= 0 {
+					period = 30 * time.Second
+				}
+				<-time.After(period - time.Nanosecond)
+				synctest.Wait()
+				require.Zero(t, registry.callCount())
+				<-time.After(time.Nanosecond)
+				synctest.Wait()
+				require.Equal(t, 1, registry.callCount())
+				id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+				require.NotNil(t, store.GetIssue(id))
+
+				release := make(chan struct{})
+				registry.setCall(func(ctx context.Context) []remoteagentregistry.HealthData {
+					<-ctx.Done()
+					<-release
+					return nil
+				})
+				<-time.After(period)
+				synctest.Wait()
+				require.Equal(t, 2, registry.callCount())
+				<-time.After(2 * period)
+				synctest.Wait()
+				require.Equal(t, 2, registry.callCount(), "polls must not overlap")
+				stopped := make(chan error, 1)
+				go func() { stopped <- lc.Stop(context.Background()) }()
+				synctest.Wait()
+				require.Empty(t, stopped, "OnStop waits for the in-flight poll")
+				close(release)
+				require.NoError(t, <-stopped)
+				<-time.After(2 * period)
+				synctest.Wait()
+				require.Equal(t, 2, registry.callCount(), "OnStop stops polling")
+				require.Empty(t, store.ResolvedIDs())
+			})
+		})
+	}
+}
+
+func TestHealthPollKeepsOwnedIssueWhenReportCannotBeStored(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id))
+	storemock.WithReportIssueError(id, errors.New("report rejected"))(store)
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id))
+	require.Empty(t, store.ResolvedIDs())
+	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
+}
+
+func TestHealthPollDiscardsUnregisteredSession(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	agent := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	component.pollHealth(context.Background())
+	registry.call = func(context.Context) []remoteagentregistry.HealthData {
+		delete(registry.agents, agent.SessionID)
+		return []remoteagentregistry.HealthData{{RegisteredAgent: agent.RegisteredAgent}}
+	}
+	component.pollHealth(context.Background())
+	require.NotNil(t, store.GetIssue(id))
+	require.Empty(t, store.ResolvedIDs())
+	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
+}

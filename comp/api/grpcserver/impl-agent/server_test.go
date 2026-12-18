@@ -146,3 +146,7 @@ func TestRemoteCommandProviderPreservesRegistryStatus(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, codes.NotFound, status.Code(err))
 }
+
+func (f *fakeRemoteAgentRegistry) GetRegisteredAgentHealth(context.Context) []remoteagentregistry.HealthData {
+	return nil
+}

@@ -14,12 +14,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	registryutil "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/util"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -61,6 +63,25 @@ func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistr
 	}
 
 	return callAgentsForService(ra, StatusServiceName, client, processor)
+}
+
+// GetRegisteredAgentHealth queries each registered health provider on demand.
+func (ra *remoteAgentRegistry) GetRegisteredAgentHealth(ctx context.Context) []remoteagentregistry.HealthData {
+	client := func(ctx context.Context, agent *remoteAgentClient, opts ...grpc.CallOption) (*healthprovider.GetHealthIssuesResponse, error) {
+		return agent.GetHealthIssues(ctx, &healthprovider.GetHealthIssuesRequest{}, opts...)
+	}
+	processor := func(agent remoteagentregistry.RegisteredAgent, response *healthprovider.GetHealthIssuesResponse, err error) remoteagentregistry.HealthData {
+		out := remoteagentregistry.HealthData{RegisteredAgent: agent}
+		if err != nil {
+			out.FailureReason = fmt.Sprintf("Failed to query for health: %v", err)
+			return out
+		}
+		for _, report := range response.GetReports() {
+			out.Reports = append(out.Reports, proto.CloneOf(report))
+		}
+		return out
+	}
+	return callAgentsForServiceFiltered(ctx, ra, HealthProviderServiceName, nil, ra.conf.GetDuration("remote_agent.registry.query_timeout"), client, processor)
 }
 
 // flareQueryTimeout is the budget for collecting remote agents' flare files:
