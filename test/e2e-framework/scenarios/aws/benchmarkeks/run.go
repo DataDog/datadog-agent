@@ -141,6 +141,29 @@ var internalProfilingEnv = map[string]string{
 	"DD_INTERNAL_PROFILING_MUTEX_PROFILE_FRACTION":       "100",
 }
 
+// clusterChecksTelemetryCheck returns the openmetrics cluster check reporting the run times
+// of the checks of the cluster checks runner of variant, from its check telemetry. The runner
+// serves its telemetry on 127.0.0.1 only, so it must scrape itself: the Cluster Agent
+// dispatches the check to the only runner of its installation (see its replicas). The
+// metrics of a cluster check carry no container tags, so the check sets those the benchmark
+// selects the runner with.
+func clusterChecksTelemetryCheck(variant string) string {
+	return utils.YAMLMustMarshal(map[string]any{
+		"cluster_check": true,
+		"init_config":   map[string]any{},
+		"instances": []map[string]any{{
+			"openmetrics_endpoint": "http://localhost:5000/telemetry",
+			"namespace":            "datadog.agent",
+			"metrics":              []string{"checks__execution_time"},
+			"tags": []string{
+				"kube_namespace:" + Namespace(variant),
+				"kube_app_component:clusterchecks-agent",
+				AgentVariantTag + ":" + variant,
+			},
+		}},
+	})
+}
+
 // apmSocketDir is the host directory of the trace Agent socket of the node Agent
 // (datadog.apm.hostSocketPath and datadog.apm.socketPath chart defaults).
 const apmSocketDir = "/var/run/datadog"
@@ -328,7 +351,10 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 					},
 				},
 				"clusterAgent": map[string]any{
-					"replicas":     1,
+					"replicas": 1,
+					"confd": map[string]string{
+						"openmetrics.yaml": clusterChecksTelemetryCheck(param.variant),
+					},
 					"envDict":      clusterProfilingEnv,
 					"volumes":      apmSocketVolumes,
 					"volumeMounts": apmSocketVolumeMounts,
@@ -367,6 +393,8 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 					},
 				},
 				"clusterChecksRunner": map[string]any{
+					// A single runner: the cluster check of clusterChecksTelemetryCheck
+					// only reports the run times of the runner it is dispatched to.
 					"replicas":     1,
 					"envDict":      clusterProfilingEnv,
 					"volumes":      apmSocketVolumes,

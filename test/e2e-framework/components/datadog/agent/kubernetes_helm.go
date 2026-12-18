@@ -493,6 +493,10 @@ func buildLinuxHelmValues(baseName, agentImagePath, agentImageTag, clusterAgentI
 					"name":  pulumi.String("DD_TELEMETRY_CHECKS"),
 					"value": pulumi.String("*"),
 				},
+				pulumi.StringMap{
+					"name":  pulumi.String("DD_TELEMETRY_CHECKS_INSTANCE_ID"),
+					"value": pulumi.String("true"),
+				},
 			},
 			"autoscaling": pulumi.Map{
 				"workload": pulumi.Map{
@@ -655,6 +659,11 @@ func buildLinuxHelmValues(baseName, agentImagePath, agentImageTag, clusterAgentI
 				pulumi.StringMap{
 					"name":  pulumi.String("DD_KUBERNETES_NAMESPACE_LABELS_AS_TAGS"),
 					"value": pulumi.JSONMarshal(map[string]interface{}{}),
+				},
+				// The chart passes datadog.env to the node Agent only.
+				pulumi.StringMap{
+					"name":  pulumi.String("DD_TELEMETRY_CHECKS_INSTANCE_ID"),
+					"value": pulumi.String("true"),
 				},
 			},
 			"resources": pulumi.StringMapMap{

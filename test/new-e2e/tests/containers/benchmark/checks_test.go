@@ -31,7 +31,7 @@ const testStatus = `{
 func TestParseRunnerStats(t *testing.T) {
 	expected := RunnerStats{
 		"container": {
-			"container:e8ab5e0b3a1f2d4c": {TotalRuns: 12, MetricSamples: 900, ExecutionTimes: []int64{12, 15, 9}},
+			"container:e8ab5e0b3a1f2d4c": {TotalRuns: 12, MetricSamples: 900},
 		},
 		"simple_check": {
 			"simple_check:foo:1": {TotalRuns: 3, MetricSamples: 1},
