@@ -144,6 +144,34 @@ func TestSecDumpSecurityContextTriStateAbsent(t *testing.T) {
 	assert.Nil(t, sc.RunAsNonRoot)
 	assert.Nil(t, sc.AllowPrivilegeEscalation)
 	assert.Nil(t, sc.ReadOnlyRootFilesystem)
+	assert.Nil(t, sc.HostUsers)
+	assert.False(t, sc.HostNetwork)
+	assert.False(t, sc.HostPID)
+	assert.False(t, sc.HostIPC)
+}
+
+func TestSecDumpSecurityContextHostNamespacesRoundtrip(t *testing.T) {
+	no := false
+	in := newProfileWithSelector(t)
+	in.SaveSecurityContext(frontendWebKey(), &securitycontext.SecurityContext{
+		HostNetwork: true,
+		HostPID:     true,
+		HostIPC:     true,
+		HostUsers:   &no,
+	})
+
+	buf, err := in.EncodeSecDumpProtobuf()
+	require.NoError(t, err)
+
+	out := newProfileWithSelector(t)
+	require.NoError(t, out.DecodeSecDumpProtobuf(bytes.NewReader(buf.Bytes())))
+	sc := out.SecurityContexts[frontendWebKey()]
+	require.NotNil(t, sc)
+	assert.True(t, sc.HostNetwork)
+	assert.True(t, sc.HostPID)
+	assert.True(t, sc.HostIPC)
+	require.NotNil(t, sc.HostUsers)
+	assert.False(t, *sc.HostUsers)
 }
 
 func TestWorkloadProfileSecurityContextRoundtrip(t *testing.T) {

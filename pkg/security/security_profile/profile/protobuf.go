@@ -41,6 +41,10 @@ func securityContextToProto(sc *securitycontext.SecurityContext) *adprotov1.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.HostNetwork,
+		HostPid:                  sc.HostPID,
+		HostIpc:                  sc.HostIPC,
 	}
 }
 
@@ -56,6 +60,10 @@ func protoToSecurityContext(sc *adprotov1.SecurityContext) *securitycontext.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.GetHostNetwork(),
+		HostPID:                  sc.GetHostPid(),
+		HostIPC:                  sc.GetHostIpc(),
 	}
 }
 
