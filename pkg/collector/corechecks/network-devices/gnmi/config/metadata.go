@@ -149,37 +149,15 @@ func deviceMetadataConfigIsZero(device DeviceMetadataConfig) bool {
 
 // SubscriptionPaths returns deduplicated metadata paths to subscribe to.
 func (m MetadataConfig) SubscriptionPaths() []PathSubscriptionConfig {
-	resolved := m.Resolved()
-	paths := [...]string{
-		resolved.Device.ComponentType,
-		resolved.Device.Hostname,
-		resolved.Device.VendorName,
-		resolved.Device.SerialNumber,
-		resolved.Device.Platform,
-		resolved.Device.SoftwareVersion,
-		resolved.Device.HardwareVersion,
-		resolved.Device.UpTime,
-		resolved.Device.BootTime,
-		resolved.Interface.Name,
-		resolved.Interface.Description,
-		resolved.Interface.AdminStatus,
-		resolved.Interface.OperStatus,
-		resolved.Interface.MACAddress,
-		resolved.Interface.IfIndex,
-		resolved.Interface.Type,
-		resolved.IPAddress.IP,
-		resolved.IPAddress.PrefixLength,
-		resolved.IPAddress.IPv6,
-		resolved.IPAddress.IPv6PrefixLength,
-	}
+	fields := m.Resolved().pathFields()
 	seen := make(map[string]struct{})
-	out := make([]PathSubscriptionConfig, 0, len(paths))
-	for _, path := range paths {
-		path = normalizeMetadataPath(path)
+	out := make([]PathSubscriptionConfig, 0, len(fields))
+	for _, field := range fields {
+		path := normalizeMetadataPath(field.path)
 		if path == "" {
 			continue
 		}
-		tags := metadataSubscriptionKeys(resolved, path)
+		tags := applicableBindings(path, field.keys)
 		seenKey := path + formatMetadataSubscriptionKey(tags)
 		if _, ok := seen[seenKey]; ok {
 			continue
@@ -188,9 +166,69 @@ func (m MetadataConfig) SubscriptionPaths() []PathSubscriptionConfig {
 
 		spec := PathSubscriptionConfig{Path: path}
 		if len(tags) > 0 {
-			spec.Tags = copyStringMap(tags)
+			spec.Tags = tags
 		}
 		out = append(out, spec)
+	}
+	return out
+}
+
+// metadataPathField is one configured metadata path with the key bindings of
+// the block that owns it.
+type metadataPathField struct {
+	field string
+	path  string
+	keys  map[string]string
+}
+
+// pathFields lists every metadata path with its owning block's key bindings.
+// Bindings follow the block, not the path text, so custom origins and vendor
+// paths keep the keys their profile declared.
+func (m MetadataConfig) pathFields() []metadataPathField {
+	device, iface, ip := m.Device.Keys, m.Interface.Keys, m.IPAddress.Keys
+	return []metadataPathField{
+		{"device.component_type", m.Device.ComponentType, device},
+		{"device.hostname", m.Device.Hostname, device},
+		{"device.vendor_name", m.Device.VendorName, device},
+		{"device.serial_number", m.Device.SerialNumber, device},
+		{"device.platform", m.Device.Platform, device},
+		{"device.software_version", m.Device.SoftwareVersion, device},
+		{"device.hardware_version", m.Device.HardwareVersion, device},
+		{"device.up_time", m.Device.UpTime, device},
+		{"device.boot_time", m.Device.BootTime, device},
+		{"interface.name", m.Interface.Name, iface},
+		{"interface.description", m.Interface.Description, iface},
+		{"interface.admin_status", m.Interface.AdminStatus, iface},
+		{"interface.oper_status", m.Interface.OperStatus, iface},
+		{"interface.mac_address", m.Interface.MACAddress, iface},
+		{"interface.ifindex", m.Interface.IfIndex, iface},
+		{"interface.type", m.Interface.Type, iface},
+		{"ip_address.ip", m.IPAddress.IP, ip},
+		{"ip_address.prefix_length", m.IPAddress.PrefixLength, ip},
+		{"ip_address.ipv6", m.IPAddress.IPv6, ip},
+		{"ip_address.ipv6_prefix_length", m.IPAddress.IPv6PrefixLength, ip},
+	}
+}
+
+// applicableBindings keeps the bindings whose segment appears in path, so a
+// device block's component key is not attached to /system/state/hostname.
+// An unparsable path keeps every binding; validation reports the error.
+func applicableBindings(path string, keys map[string]string) map[string]string {
+	if len(keys) == 0 {
+		return nil
+	}
+	parsed, err := ParsePath(path, nil)
+	if err != nil {
+		return copyStringMap(keys)
+	}
+	out := make(map[string]string, len(keys))
+	for _, elem := range parsed.Elem {
+		if keyName, ok := keys[elem.Name]; ok {
+			out[elem.Name] = keyName
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -263,23 +301,6 @@ func (m MetadataConfig) DeviceKeyValues(componentName string) map[string]string 
 	return keys
 }
 
-func metadataSubscriptionKeys(resolved MetadataConfig, path string) map[string]string {
-	normalized := normalizeMetadataPath(path)
-	switch {
-	case normalized == normalizeMetadataPath(resolved.IPAddress.IP),
-		normalized == normalizeMetadataPath(resolved.IPAddress.PrefixLength),
-		normalized == normalizeMetadataPath(resolved.IPAddress.IPv6),
-		normalized == normalizeMetadataPath(resolved.IPAddress.IPv6PrefixLength):
-		return copyStringMap(resolved.IPAddress.Keys)
-	case strings.Contains(path, "/interfaces/interface/"):
-		return copyStringMap(resolved.Interface.Keys)
-	case strings.Contains(path, "/components/component/"):
-		return copyStringMap(resolved.Device.Keys)
-	default:
-		return nil
-	}
-}
-
 func formatMetadataSubscriptionKey(tags map[string]string) string {
 	if len(tags) == 0 {
 		return ""
@@ -294,36 +315,11 @@ func formatMetadataSubscriptionKey(tags map[string]string) string {
 
 func validateMetadataConfig(metadata MetadataConfig) error {
 	resolved := metadata.Resolved()
-	paths := [...]struct {
-		field string
-		path  string
-	}{
-		{"device.component_type", resolved.Device.ComponentType},
-		{"device.hostname", resolved.Device.Hostname},
-		{"device.vendor_name", resolved.Device.VendorName},
-		{"device.serial_number", resolved.Device.SerialNumber},
-		{"device.platform", resolved.Device.Platform},
-		{"device.software_version", resolved.Device.SoftwareVersion},
-		{"device.hardware_version", resolved.Device.HardwareVersion},
-		{"device.up_time", resolved.Device.UpTime},
-		{"device.boot_time", resolved.Device.BootTime},
-		{"interface.name", resolved.Interface.Name},
-		{"interface.description", resolved.Interface.Description},
-		{"interface.admin_status", resolved.Interface.AdminStatus},
-		{"interface.oper_status", resolved.Interface.OperStatus},
-		{"interface.mac_address", resolved.Interface.MACAddress},
-		{"interface.ifindex", resolved.Interface.IfIndex},
-		{"interface.type", resolved.Interface.Type},
-		{"ip_address.ip", resolved.IPAddress.IP},
-		{"ip_address.prefix_length", resolved.IPAddress.PrefixLength},
-		{"ip_address.ipv6", resolved.IPAddress.IPv6},
-		{"ip_address.ipv6_prefix_length", resolved.IPAddress.IPv6PrefixLength},
-	}
-	for _, item := range paths {
+	for _, item := range resolved.pathFields() {
 		if item.path == "" {
 			continue
 		}
-		if err := validateProfilePath(item.path, metadataSubscriptionKeys(resolved, normalizeMetadataPath(item.path)), "metadata."+item.field); err != nil {
+		if err := validateProfilePath(item.path, item.keys, "metadata."+item.field); err != nil {
 			return err
 		}
 	}
