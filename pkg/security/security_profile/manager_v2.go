@@ -56,7 +56,10 @@ type pendingProfile struct {
 	events     *list.List
 }
 
-// sampleCookieEntry maps a kernel dedup cookie to the profile and tree nodes it refreshes.
+type cgroupExclusionMap interface {
+	Put(key, value any) error
+	Delete(key any) error
+}
 type sampleCookieEntry struct {
 	profile       *profile.Profile
 	processNode   *activity_tree.ProcessNode
@@ -217,9 +220,9 @@ type ManagerV2 struct {
 	containerFilters workloadfilter.FilterBundle
 	imageExcluder    *imageExcluder
 
-	// excludedCgroupsMap holds host/systemd cgroup inodes the v2 syscall sampler must skip.
-	// The sampler samples every cgroup by default; userspace is the sole writer of exclusions.
-	excludedCgroupsMap *ebpf.Map
+	// excludedCgroupsMap holds cgroup inodes skipped by v2 event samplers (host/systemd, excluded
+	// containers, and disabled profiles). Userspace is the sole writer of exclusions.
+	excludedCgroupsMap cgroupExclusionMap
 
 	// sampleMaps are the kernel sample maps of the enabled samplers, by event type.
 	sampleMaps map[model.EventType]*ebpf.Map
@@ -281,7 +284,7 @@ func (h *cooldownExpiryHeap) Pop() any {
 }
 
 func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfManager *ebpfmanager.Manager, resolvers *resolvers.EBPFResolvers, kernelVersion *kernel.Version, dumpHandler backend.ActivityDumpHandler, sendAnomalyDetection func(*model.Event), triggerNopEvent func() error, hostname string, startTime time.Time, filterStore workloadfilter.Component) (*ManagerV2, error) {
-	var excludedCgroupsMap *ebpf.Map
+	var excludedCgroupsMap cgroupExclusionMap
 	if ebpfManager != nil {
 		var err error
 		excludedCgroupsMap, err = managerhelper.Map(ebpfManager, "excluded_cgroups")
@@ -510,8 +513,7 @@ func (m *ManagerV2) Start(ctx context.Context) {
 		seclog.Errorf("failed to register cgroup deletion listener: %v", err)
 	}
 
-	// Register listener for cgroup creations to exclude host/systemd cgroups from the syscall sampler
-	if m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	if m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
 		if err := m.resolvers.CGroupResolver.RegisterListener(cgroup.CGroupCreated, m.onCGroupCreated); err != nil {
 			seclog.Errorf("failed to register cgroup creation listener: %v", err)
 		} else {
@@ -605,35 +607,57 @@ func (m *ManagerV2) setupCooldownExpiryTicker() <-chan time.Time {
 	return time.NewTicker(10 * time.Second).C
 }
 
-// onCGroupCreated excludes host/systemd cgroups from the v2 syscall sampler and un-excludes
-// container cgroups (defensive against cgroup inode reuse).
-func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
+func (m *ManagerV2) excludeCgroupInode(inode uint64) {
+	if m.excludedCgroupsMap == nil || inode == 0 {
+		return
+	}
+	if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
+		seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
+	}
+}
+
+func (m *ManagerV2) unexcludeCgroupInode(inode uint64) {
+	if m.excludedCgroupsMap == nil || inode == 0 {
+		return
+	}
+	if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+		seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
+	}
+}
+
+func (m *ManagerV2) excludeProfileInstances(prof *profile.Profile, eventInode uint64) {
 	if m.excludedCgroupsMap == nil {
 		return
 	}
+	m.excludeCgroupInode(eventInode)
+	prof.InstancesLock.Lock()
+	defer prof.InstancesLock.Unlock()
+	for _, w := range prof.Instances {
+		if w != nil && w.GCroupCacheEntry != nil {
+			m.excludeCgroupInode(w.GCroupCacheEntry.GetCGroupInode())
+		}
+	}
+}
+
+// onCGroupCreated excludes host/systemd cgroups from v2 event samplers and un-excludes
+// container cgroups (defensive against cgroup inode reuse).
+func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
 	inode := cgce.GetCGroupInode()
 
 	if cgce.IsContainerContextNull() {
-		if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
-			seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
-		}
+		m.excludeCgroupInode(inode)
 		return
 	}
 
-	if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-		seclog.Debugf("couldn't un-exclude container cgroup inode %d: %v", inode, err)
-	}
+	m.unexcludeCgroupInode(inode)
 }
 
 // onCGroupDeleted is called when a cgroup is deleted from the system
 func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 	cgroupID := cgce.GetCGroupID()
 
-	if m.excludedCgroupsMap != nil && m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-		inode := cgce.GetCGroupInode()
-		if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-			seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
-		}
+	if m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
+		m.unexcludeCgroupInode(cgce.GetCGroupInode())
 	}
 
 	// Remove from resolvedCgroups
@@ -868,13 +892,8 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 
 	// Filter out systemd cgroups for now, we will add support for them later
 	if event.ProcessContext.Process.ContainerContext.IsNull() {
-		// A host/systemd cgroup that slipped a syscall sample through before being excluded: exclude it now.
-		if event.Error == nil && m.excludedCgroupsMap != nil && event.GetEventType() == model.SyscallsEventType && m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-			if inode := event.ProcessContext.Process.CGroup.CGroupPathKey.Inode; inode != 0 {
-				if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
-					seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
-				}
-			}
+		if event.Error == nil && m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
+			m.excludeCgroupInode(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 		}
 		return
 	}
@@ -1621,6 +1640,7 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		m.afterProfileLookup()
 	}
 	if !secprof.IsEnabled() {
+		m.excludeCgroupInode(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
 		return nil, false, nil
 	}
@@ -1643,6 +1663,7 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 	// semantics for ActivityDump/legacy Manager paths.
 	if secprof.ComputeHeapSize() >= int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()) {
 		secprof.Disable()
+		m.excludeProfileInstances(secprof, event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 		seclog.Infof("Activity dump of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()))
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
 		return nil, false, nil
@@ -2013,12 +2034,14 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 	if secprof == nil {
 		containerName, imageName, podNamespace := utils.GetContainerFilterTags(event.ProcessContext.Process.ContainerContext.Tags)
 		if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
+			m.excludeCgroupInode(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 			seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
 			return nil, false, errors.New("workload excluded")
 		}
 
 		imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
 		if m.imageExcluder.IsExcluded(imageName, imageTag) {
+			m.excludeCgroupInode(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode)
 			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
 			return nil, false, errors.New("workload excluded")
 		}

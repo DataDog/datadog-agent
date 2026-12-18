@@ -1338,6 +1338,14 @@ func (c *RuntimeSecurityConfig) EventSamplingEnabledFor(eventType model.EventTyp
 	return enabled && c.SecurityProfileV2EnabledFor(eventType)
 }
 
+// AnyEventSamplingEnabled reports whether any v2 event sampler is active.
+func (c *RuntimeSecurityConfig) AnyEventSamplingEnabled() bool {
+	return c.EventSamplingEnabledFor(model.FileOpenEventType) ||
+		c.EventSamplingEnabledFor(model.ConnectEventType) ||
+		c.EventSamplingEnabledFor(model.BindEventType) ||
+		c.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+}
+
 // SecurityProfileV2EnabledFor reports whether security profile V2 collects eventType
 func (c *RuntimeSecurityConfig) SecurityProfileV2EnabledFor(eventType model.EventType) bool {
 	return c.SecurityProfileV2Enabled && slices.Contains(c.SecurityProfileV2EventTypes, eventType)

@@ -2702,3 +2702,128 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
 }
+
+type fakeCgroupExclusionMap struct {
+	entries map[uint64]uint8
+}
+
+func newFakeCgroupExclusionMap() *fakeCgroupExclusionMap {
+	return &fakeCgroupExclusionMap{entries: make(map[uint64]uint8)}
+}
+
+func (f *fakeCgroupExclusionMap) Put(key, value any) error {
+	f.entries[key.(uint64)] = value.(uint8)
+	return nil
+}
+
+func (f *fakeCgroupExclusionMap) Delete(key any) error {
+	delete(f.entries, key.(uint64))
+	return nil
+}
+
+func TestManagerV2ExcludedCgroups(t *testing.T) {
+	newTestManager := func(t *testing.T, excludedImages []string) (*ManagerV2, *fakeCgroupExclusionMap) {
+		t.Helper()
+		excluder, err := newImageExcluder(excludedImages)
+		require.NoError(t, err)
+		fakeMap := newFakeCgroupExclusionMap()
+		cfg := &config.Config{
+			RuntimeSecurity: &config.RuntimeSecurityConfig{
+				SecurityProfileV2Enabled:    true,
+				SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
+				EventSamplingOpenEnabled:    true,
+			},
+		}
+		m := &ManagerV2{
+			config:                 cfg,
+			profiles:               make(map[cgroupModel.WorkloadSelector]*profile.Profile),
+			pendingProfileRemovals: make(map[cgroupModel.WorkloadSelector]time.Time),
+			resolvedCgroups:        make(map[containerutils.CGroupID]struct{}),
+			eventFiltering:         make(map[eventFilteringEntry]*atomic.Uint64),
+			insertionErrors:        make(map[insertionErrorKey]*atomic.Uint64),
+			imageExcluder:          excluder,
+			excludedCgroupsMap:     fakeMap,
+		}
+		m.initMetricsMap()
+		return m, fakeMap
+	}
+
+	t.Run("ProcessEvent excludes non-container cgroup when any sampler is enabled", func(t *testing.T) {
+		m, fakeMap := newTestManager(t, nil)
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 1001
+
+		m.ProcessEvent(ev)
+		assert.Contains(t, fakeMap.entries, uint64(1001))
+	})
+
+	t.Run("getOrCreateProfileLocked excludes cgroup matched by imageExcluder", func(t *testing.T) {
+		m, fakeMap := newTestManager(t, []string{"datadog-agent:*"})
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.ProcessContext.Process.ContainerContext.ContainerID = "cid-1"
+		ev.ProcessContext.Process.ContainerContext.Tags = []string{"image_name:datadog-agent", "image_tag:latest"}
+		ev.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 2002
+
+		selector := cgroupModel.WorkloadSelector{Image: "datadog-agent", Tag: "*"}
+		_, _, err := m.getOrCreateProfileLocked(selector, ev, nil)
+		require.Error(t, err)
+		assert.Contains(t, fakeMap.entries, uint64(2002))
+	})
+
+	t.Run("insertEventIntoProfile excludes cgroup for already-disabled profile", func(t *testing.T) {
+		m, fakeMap := newTestManager(t, nil)
+		selector := cgroupModel.WorkloadSelector{Image: "nginx", Tag: "*"}
+		prof := profile.New(profile.WithWorkloadSelector(selector))
+		prof.Disable()
+		m.profiles[selector] = prof
+
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.ProcessContext.Process.ContainerContext.ContainerID = "cid-2"
+		ev.ProcessContext.Process.ContainerContext.Tags = []string{"image_name:nginx", "image_tag:1.0"}
+		ev.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 3003
+
+		_, inserted, _ := m.insertEventIntoProfile(ev)
+		assert.False(t, inserted)
+		assert.Contains(t, fakeMap.entries, uint64(3003))
+	})
+
+	t.Run("excludeProfileInstances excludes all active instance inodes and event inode", func(t *testing.T) {
+		m, fakeMap := newTestManager(t, nil)
+		prof := profile.New()
+		cg1 := cgroupModel.NewCacheEntry(
+			model.ContainerContext{ContainerID: "c1"},
+			model.CGroupContext{CGroupPathKey: model.PathKey{Inode: 4001}},
+			1,
+		)
+		cg2 := cgroupModel.NewCacheEntry(
+			model.ContainerContext{ContainerID: "c2"},
+			model.CGroupContext{CGroupPathKey: model.PathKey{Inode: 4002}},
+			2,
+		)
+		prof.Instances = []*tags.Workload{
+			{GCroupCacheEntry: cg1},
+			{GCroupCacheEntry: cg2},
+		}
+
+		m.excludeProfileInstances(prof, 4003)
+		assert.Contains(t, fakeMap.entries, uint64(4001))
+		assert.Contains(t, fakeMap.entries, uint64(4002))
+		assert.Contains(t, fakeMap.entries, uint64(4003))
+	})
+
+	t.Run("onCGroupDeleted removes cgroup inode when any sampler is enabled", func(t *testing.T) {
+		m, fakeMap := newTestManager(t, nil)
+		fakeMap.entries[5005] = 1
+		cg := cgroupModel.NewCacheEntry(
+			model.ContainerContext{ContainerID: "c5"},
+			model.CGroupContext{CGroupID: "cg-5", CGroupPathKey: model.PathKey{Inode: 5005}},
+			5,
+		)
+
+		m.onCGroupDeleted(cg)
+		assert.NotContains(t, fakeMap.entries, uint64(5005))
+	})
+}

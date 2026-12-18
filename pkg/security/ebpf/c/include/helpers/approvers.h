@@ -166,6 +166,11 @@ static u32 __attribute__((always_inline)) get_connect_tgid(struct syscall_cache_
     return get_net_syscall_tgid(syscall->connect.pid_tgid);
 }
 
+static __always_inline int is_cgroup_excluded(u32 pid) {
+    u64 cgroup_ino = get_cgroup_id(pid);
+    return cgroup_ino != 0 && bpf_map_lookup_elem(&excluded_cgroups, &cgroup_ino) != NULL;
+}
+
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
 // first hit is sampled, later hits only emit a refresh heartbeat.
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(
@@ -191,7 +196,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     }
 
     u32 pid = get_net_syscall_tgid(syscall_pid_tgid);
-    if (IS_KERNEL_THREAD(pid)) {
+    if (IS_KERNEL_THREAD(pid) || is_cgroup_excluded(pid)) {
         return DISCARDED;
     }
 
@@ -584,8 +589,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     u32 pid = bpf_get_current_pid_tgid() >> 32;
 
-    // ignore kworkers
-    if (IS_KERNEL_THREAD(pid)) {
+    // ignore kworkers and excluded/disabled cgroups
+    if (IS_KERNEL_THREAD(pid) || is_cgroup_excluded(pid)) {
         return DISCARDED;
     }
 
