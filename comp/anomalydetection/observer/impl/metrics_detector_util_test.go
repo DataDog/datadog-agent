@@ -253,6 +253,12 @@ func (s *seriesListOnlyStorage) ListSeries(filter observer.SeriesFilter) []obser
 	return s.metas
 }
 
+func (s *seriesListOnlyStorage) ListSeriesInto(filter observer.SeriesFilter, dst []observer.SeriesMeta) []observer.SeriesMeta {
+	s.listCalls++
+	s.lastFilter = filter
+	return append(dst, s.metas...)
+}
+
 func (s *seriesListOnlyStorage) GetSeriesMeta(ref observer.SeriesRef) *observer.SeriesMeta {
 	for i := range s.metas {
 		if s.metas[i].Ref == ref {

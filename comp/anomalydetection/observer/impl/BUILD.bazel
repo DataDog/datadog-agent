@@ -105,6 +105,7 @@ dd_agent_go_test(
         "group_compression_test.go",
         "ingest_metrics_disabled_test.go",
         "linear_pipeline_test.go",
+        "log_benchmark_test.go",
         "log_count_bucketizer_test.go",
         "log_detector_connection_errors_test.go",
         "log_error_count_extractor_test.go",

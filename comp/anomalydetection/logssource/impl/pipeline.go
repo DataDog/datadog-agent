@@ -113,7 +113,9 @@ func (p *observerPipeline) Flush(ctx context.Context) {
 // GetContent performs the single []byte→string conversion at the pipeline
 // boundary; downstream extractors receive an immutable string with zero copies.
 type messageLogView struct {
-	msg *message.Message
+	msg     *message.Message
+	content string
+	cached  bool
 }
 
 func (v *messageLogView) GetSource() string {
@@ -128,7 +130,14 @@ func (v *messageLogView) GetService() string {
 	}
 	return v.msg.Origin.Service()
 }
-func (v *messageLogView) GetContent() string           { return string(v.msg.GetContent()) }
+func (v *messageLogView) GetContent() string {
+	if !v.cached {
+		v.content = string(v.msg.GetContent())
+		v.cached = true
+	}
+	return v.content
+}
+func (v *messageLogView) ContentBytes() []byte         { return v.msg.GetContent() }
 func (v *messageLogView) GetStatus() string            { return v.msg.GetStatus() }
 func (v *messageLogView) Tags() []string               { return v.msg.Tags() }
 func (v *messageLogView) GetHostname() string          { return v.msg.GetHostname() }

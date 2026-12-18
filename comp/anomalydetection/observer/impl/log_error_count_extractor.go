@@ -6,16 +6,26 @@
 package observerimpl
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
+
+// contentBytesProvider is optionally implemented by LogView adapters (such as
+// logssource's messageLogView) to expose raw content bytes for synchronous
+// read-only inspection during admission without allocating a string copy for
+// filtered/rejected logs.
+type contentBytesProvider interface {
+	ContentBytes() []byte
+}
 
 // LogErrorCountExtractorName identifies the aggregate error-count extractor.
 const LogErrorCountExtractorName = "log_error_count_extractor"
@@ -103,8 +113,11 @@ func mayDeclareErrorLevel(s string) bool {
 		return true
 	}
 	for i := 0; i < len(s); i++ {
-		if s[i] == '"' && numericErrorLevelAt(s[i+1:]) {
-			return true
+		if s[i] == '"' && i+1 < len(s) {
+			if next := s[i+1] | 0x20; (next == 'l' || next == 's') && numericErrorLevelAt(s[i+1:]) {
+				return true
+			}
+			continue
 		}
 		if c := s[i] | 0x20; c == 'e' || c == 'c' || c == 'f' || c == 'p' || c == 'a' {
 			for _, word := range errorLevelWords {
@@ -140,8 +153,22 @@ func numericErrorLevelAt(s string) bool {
 // levelSpace is the whitespace class used by level parsing (RE2's \s).
 const levelSpace = " \t\n\f\r"
 
+// hasPrefixFold reports whether s begins with prefix (which must be lowercase ASCII),
+// ignoring ASCII letter case.
 func hasPrefixFold(s, prefix string) bool {
-	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b |= 0x20
+		}
+		if b != prefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func isDigits(s string) bool {
@@ -156,22 +183,38 @@ func isDigits(s string) bool {
 // declaredErrorStatus raises a below-minimum log to its declared application
 // level when that level is ERROR or higher. Other logs keep their transport
 // status, so non-error output stays subject to the configured minimum.
-func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, bucket logsfilter.PriorityBucket) (string, logsfilter.PriorityBucket) {
+func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, bucket logsfilter.PriorityBucket) (string, logsfilter.PriorityBucket, string, bool, bool) {
 	if h.logFilter == nil || !h.logFilter.admitDeclaredErrors {
-		return status, bucket
+		return status, bucket, "", false, false
 	}
-	content := msg.GetContent()
-	if len(content) > 16384 || !mayDeclareErrorLevel(content) {
-		return status, bucket
+	var content string
+	var contentBytes []byte
+	if bp, ok := msg.(contentBytesProvider); ok {
+		contentBytes = bp.ContentBytes()
+		if len(contentBytes) > 16384 {
+			return status, bucket, "", false, false
+		}
+		// Safe zero-copy view: content is only read synchronously within
+		// mayDeclareErrorLevel and applicationLogSeverityFromContent, which
+		// return only bool or compile-time constant severity literals.
+		content = unsafe.String(unsafe.SliceData(contentBytes), len(contentBytes))
+	} else {
+		content = msg.GetContent()
+		if len(content) > 16384 {
+			return status, bucket, "", false, false
+		}
 	}
-	level, ok := applicationLogSeverity(msg)
+	if !mayDeclareErrorLevel(content) {
+		return status, bucket, "", false, false
+	}
+	level, ok := applicationLogSeverityFromContent(content, contentBytes, msg.GetSource(), status)
 	if !ok {
-		return status, bucket
+		return status, bucket, "", false, true
 	}
 	if declared := logsfilter.BucketForStatus(level); declared >= logsfilter.ErrorPriority && declared > bucket {
-		return level, declared
+		return level, declared, level, true, true
 	}
-	return status, bucket
+	return status, bucket, level, true, true
 }
 
 // hasErrorCountCapacity bounds pending state even if ingestion does not advance
@@ -216,12 +259,32 @@ var klogLevels = map[string]string{"I": "info", "W": "warn", "E": "error", "F": 
 var pinoLevels = map[int]string{10: "trace", 20: "debug", 30: "info", 40: "warn", 50: "error", 60: "fatal"}
 
 func applicationLogSeverity(log observerdef.LogView) (string, bool) {
-	content := strings.TrimSpace(log.GetContent())
+	if obs, ok := log.(*logObs); ok && obs.appSeverityComputed {
+		return obs.appSeverity, obs.appSeverityKnown
+	}
+	if bp, ok := log.(contentBytesProvider); ok {
+		b := bp.ContentBytes()
+		content := unsafe.String(unsafe.SliceData(b), len(b))
+		return applicationLogSeverityFromContent(content, b, log.GetSource(), log.GetStatus())
+	}
+	return applicationLogSeverityFromContent(log.GetContent(), nil, log.GetSource(), log.GetStatus())
+}
+
+func applicationLogSeverityFromContent(rawContent string, rawBytes []byte, source, status string) (string, bool) {
+	content := strings.TrimSpace(rawContent)
 	if len(content) > 16384 {
 		return "", false
 	}
-	if strings.HasPrefix(content, "{") && json.Valid([]byte(content)) {
-		return jsonLogLevel(content)
+	if strings.HasPrefix(content, "{") {
+		var valid bool
+		if rawBytes != nil {
+			valid = json.Valid(bytes.TrimSpace(rawBytes))
+		} else {
+			valid = json.Valid([]byte(content))
+		}
+		if valid {
+			return jsonLogLevel(content)
+		}
 	}
 	if match := klogLevelPattern.FindStringSubmatch(content); match != nil {
 		return klogLevels[match[1]], true
@@ -230,8 +293,8 @@ func applicationLogSeverity(log observerdef.LogView) (string, bool) {
 		return level, true
 	}
 	// The Agent's own logger supplies application severity directly.
-	if log.GetSource() == "datadog-agent" {
-		return declaredLogLevel(log.GetStatus())
+	if source == "datadog-agent" {
+		return declaredLogLevel(status)
 	}
 	return "", false
 }
@@ -407,21 +470,60 @@ func skipJSONSpace(s string, i int) int {
 	return i
 }
 
+// declaredLogLevel normalizes a recognized level name without allocating and
+// always returns a compile-time constant string literal (never aliasing value).
 func declaredLogLevel(value string) (string, bool) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	switch value {
-	case "panic":
-		return "fatal", true
-	case "log":
-		return "info", true
-	case "err":
-		return "error", true
-	case "crit":
-		return "critical", true
-	case "emerg":
-		return "emergency", true
-	case "trace", "debug", "info", "notice", "warn", "warning", "error", "critical", "fatal", "alert", "emergency":
-		return value, true
+	value = strings.TrimSpace(value)
+	switch len(value) {
+	case 3:
+		switch {
+		case strings.EqualFold(value, "err"):
+			return "error", true
+		case strings.EqualFold(value, "log"):
+			return "info", true
+		}
+	case 4:
+		switch {
+		case strings.EqualFold(value, "info"):
+			return "info", true
+		case strings.EqualFold(value, "warn"):
+			return "warn", true
+		case strings.EqualFold(value, "crit"):
+			return "critical", true
+		}
+	case 5:
+		switch {
+		case strings.EqualFold(value, "error"):
+			return "error", true
+		case strings.EqualFold(value, "debug"):
+			return "debug", true
+		case strings.EqualFold(value, "trace"):
+			return "trace", true
+		case strings.EqualFold(value, "fatal"):
+			return "fatal", true
+		case strings.EqualFold(value, "panic"):
+			return "fatal", true
+		case strings.EqualFold(value, "alert"):
+			return "alert", true
+		case strings.EqualFold(value, "emerg"):
+			return "emergency", true
+		}
+	case 6:
+		if strings.EqualFold(value, "notice") {
+			return "notice", true
+		}
+	case 7:
+		if strings.EqualFold(value, "warning") {
+			return "warning", true
+		}
+	case 8:
+		if strings.EqualFold(value, "critical") {
+			return "critical", true
+		}
+	case 9:
+		if strings.EqualFold(value, "emergency") {
+			return "emergency", true
+		}
 	}
 	return "", false
 }

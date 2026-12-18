@@ -154,6 +154,10 @@ type logObs struct {
 	hostname      string
 	timestampMs   int64
 	admissionTime time.Time
+
+	appSeverity         string
+	appSeverityKnown    bool
+	appSeverityComputed bool
 }
 
 // Ensure logObs implements observerdef.LogView
@@ -1961,6 +1965,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	hasRawTags := false
 	var service string
 	hasService := false
+	var appSev string
+	var appSevKnown, appSevComputed bool
 
 	if filter := h.logFilter.activeServiceFilter(); filter != nil {
 		if filter.BlocksAll() {
@@ -2003,7 +2009,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	logSource := classifyLogSourceByOrigin(h.source, rawSource)
 	if logSource == "" {
 		if h.logFilter != nil && h.logFilter.kubelet.minBucket == h.logFilter.containers.minBucket && bucket < h.logFilter.containers.minBucket {
-			if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.containers.minBucket {
+			if status, bucket, appSev, appSevKnown, appSevComputed = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.containers.minBucket {
 				return
 			}
 		}
@@ -2014,7 +2020,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		logSource = classifyLogSource(h.source, rawTags)
 	}
 	if h.logFilter != nil && bucket < h.logFilter.minBucketForSource(logSource) {
-		if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.minBucketForSource(logSource) {
+		if status, bucket, appSev, appSevKnown, appSevComputed = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.minBucketForSource(logSource) {
 			return
 		}
 	}
@@ -2042,15 +2048,18 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	obs := observation{
 		source: h.source,
 		log: &logObs{
-			source:        rawSource,
-			service:       service,
-			logSource:     logSource,
-			content:       content,
-			status:        status,
-			tags:          rawTags,
-			hostname:      msg.GetHostname(),
-			timestampMs:   timestampMs,
-			admissionTime: admissionTime,
+			source:              rawSource,
+			service:             service,
+			logSource:           logSource,
+			content:             content,
+			status:              status,
+			tags:                rawTags,
+			hostname:            msg.GetHostname(),
+			timestampMs:         timestampMs,
+			admissionTime:       admissionTime,
+			appSeverity:         appSev,
+			appSeverityKnown:    appSevKnown,
+			appSeverityComputed: appSevComputed,
 		},
 	}
 
