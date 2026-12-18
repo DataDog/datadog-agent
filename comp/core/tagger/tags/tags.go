@@ -131,6 +131,10 @@ const (
 	KAIPodGroup = "kai_pod_group"
 	// KAIQueue is the tag for the KAI queue name
 	KAIQueue = "kai_queue"
+	// RequestedTopologyMode is the tag for how a pod asked its batch scheduler to place it in the topology: required, preferred or unconstrained
+	RequestedTopologyMode = "requested_topology_mode"
+	// RequestedTopologyLevel is the tag for the node label key of the topology level a pod asked its batch scheduler to place it in
+	RequestedTopologyLevel = "requested_topology_level"
 	// KubeAutoscalerKind is the tag reflecting if a pod is managed by an Autoscaler
 	KubeAutoscalerKind = "kube_autoscaler_kind"
 	// KubeStaticCPUsTag is the tag that describes a container's cpu management

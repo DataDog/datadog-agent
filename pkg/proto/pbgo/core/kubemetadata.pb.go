@@ -654,16 +654,18 @@ func (x *KueueWorkload) GetPodTemplateAnnotations() map[string]string {
 }
 
 type KAIPodGroup struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Queue         string                 `protobuf:"bytes,3,opt,name=queue,proto3" json:"queue,omitempty"`
-	Labels        map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Annotations   map[string]string      `protobuf:"bytes,5,rep,name=annotations,proto3" json:"annotations,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Uid           string                 `protobuf:"bytes,6,opt,name=uid,proto3" json:"uid,omitempty"`
-	Type          KubeMetadataEventType  `protobuf:"varint,7,opt,name=type,proto3,enum=datadog.kubemetadata.KubeMetadataEventType" json:"type,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Namespace              string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name                   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Queue                  string                 `protobuf:"bytes,3,opt,name=queue,proto3" json:"queue,omitempty"`
+	Labels                 map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Annotations            map[string]string      `protobuf:"bytes,5,rep,name=annotations,proto3" json:"annotations,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Uid                    string                 `protobuf:"bytes,6,opt,name=uid,proto3" json:"uid,omitempty"`
+	Type                   KubeMetadataEventType  `protobuf:"varint,7,opt,name=type,proto3,enum=datadog.kubemetadata.KubeMetadataEventType" json:"type,omitempty"`
+	RequiredTopologyLevel  string                 `protobuf:"bytes,8,opt,name=required_topology_level,json=requiredTopologyLevel,proto3" json:"required_topology_level,omitempty"`
+	PreferredTopologyLevel string                 `protobuf:"bytes,9,opt,name=preferred_topology_level,json=preferredTopologyLevel,proto3" json:"preferred_topology_level,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *KAIPodGroup) Reset() {
@@ -743,6 +745,20 @@ func (x *KAIPodGroup) GetType() KubeMetadataEventType {
 		return x.Type
 	}
 	return KubeMetadataEventType_SET
+}
+
+func (x *KAIPodGroup) GetRequiredTopologyLevel() string {
+	if x != nil {
+		return x.RequiredTopologyLevel
+	}
+	return ""
+}
+
+func (x *KAIPodGroup) GetPreferredTopologyLevel() string {
+	if x != nil {
+		return x.PreferredTopologyLevel
+	}
+	return ""
 }
 
 // KubernetesAutoscaler is an autoscaler (HPA, VPA, WPA, DPA, or an HPA managed
@@ -1017,7 +1033,7 @@ const file_datadog_kubemetadata_kubemetadata_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aI\n" +
 	"\x1bPodTemplateAnnotationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc0\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb2\x04\n" +
 	"\vKAIPodGroup\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -1025,7 +1041,9 @@ const file_datadog_kubemetadata_kubemetadata_proto_rawDesc = "" +
 	"\x06labels\x18\x04 \x03(\v2-.datadog.kubemetadata.KAIPodGroup.LabelsEntryR\x06labels\x12T\n" +
 	"\vannotations\x18\x05 \x03(\v22.datadog.kubemetadata.KAIPodGroup.AnnotationsEntryR\vannotations\x12\x10\n" +
 	"\x03uid\x18\x06 \x01(\tR\x03uid\x12?\n" +
-	"\x04type\x18\a \x01(\x0e2+.datadog.kubemetadata.KubeMetadataEventTypeR\x04type\x1a9\n" +
+	"\x04type\x18\a \x01(\x0e2+.datadog.kubemetadata.KubeMetadataEventTypeR\x04type\x126\n" +
+	"\x17required_topology_level\x18\b \x01(\tR\x15requiredTopologyLevel\x128\n" +
+	"\x18preferred_topology_level\x18\t \x01(\tR\x16preferredTopologyLevel\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +

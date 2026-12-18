@@ -44,6 +44,7 @@ func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
 	u := obj.(*unstructured.Unstructured)
 	annotations := u.GetAnnotations()
 	spec, _ := u.Object["spec"].(map[string]interface{})
+	topologyConstraint, _ := spec["topologyConstraint"].(map[string]interface{})
 
 	// The excluded annotations are dropped from the entity metadata, but the
 	// Cluster Agent still needs the times they hold to emit events.
@@ -73,8 +74,10 @@ func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
 			Annotations: annotations,
 			UID:         string(u.GetUID()),
 		},
-		QueueName:       stringField(spec, "queue"),
-		SchedulerEvents: events,
+		QueueName:              stringField(spec, "queue"),
+		RequiredTopologyLevel:  stringField(topologyConstraint, "requiredTopologyLevel"),
+		PreferredTopologyLevel: stringField(topologyConstraint, "preferredTopologyLevel"),
+		SchedulerEvents:        events,
 	}
 }
 

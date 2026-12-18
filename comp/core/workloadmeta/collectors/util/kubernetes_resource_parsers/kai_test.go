@@ -154,6 +154,24 @@ func TestKAIPodGroupParserInvalidQueue(t *testing.T) {
 	}
 }
 
+func TestKAIPodGroupParserTopologyConstraint(t *testing.T) {
+	obj := map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "pg", "namespace": "ns"},
+		"spec": map[string]interface{}{
+			"queue": "q",
+			"topologyConstraint": map[string]interface{}{
+				"topology":               "cluster-topology",
+				"requiredTopologyLevel":  "cloud.provider.com/topology-block",
+				"preferredTopologyLevel": "cloud.provider.com/topology-rack",
+			},
+		},
+	}
+
+	podGroup := NewKAIPodGroupParser(false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	assert.Equal(t, "cloud.provider.com/topology-block", podGroup.RequiredTopologyLevel)
+	assert.Equal(t, "cloud.provider.com/topology-rack", podGroup.PreferredTopologyLevel)
+}
+
 func TestKAIPodGroupParserWithoutEventsLeavesOutStatusFields(t *testing.T) {
 	obj := map[string]interface{}{
 		"metadata": map[string]interface{}{

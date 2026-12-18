@@ -1,0 +1,11 @@
+---
+enhancements:
+  - |
+    Pods scheduled by Kueue or KAI Scheduler with a topology request are tagged
+    with ``requested_topology_mode`` (``required``, ``preferred`` or
+    ``unconstrained``) and ``requested_topology_level`` (the node label key of
+    the requested topology level). Kueue values come from the
+    ``kueue.x-k8s.io/podset-*-topology`` pod annotations. KAI values come from
+    ``spec.topologyConstraint`` of the PodGroup and need
+    ``cluster_agent.kai_scheduler.enabled``; when both a required and a
+    preferred level are set, the required one is reported.

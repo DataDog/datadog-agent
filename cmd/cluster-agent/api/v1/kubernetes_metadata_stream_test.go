@@ -1097,18 +1097,21 @@ func TestKueueWorkloadsScopedToNodeOfPods(t *testing.T) {
 
 func TestComputeKAIPodGroupsDiff(t *testing.T) {
 	old := map[string]kaiPodGroupEntry{
-		"ns/same":    {namespace: "ns", name: "same", queueName: "q"},
-		"ns/changed": {namespace: "ns", name: "changed", queueName: "q"},
-		"ns/removed": {namespace: "ns", name: "removed", queueName: "q"},
+		"ns/same":     {namespace: "ns", name: "same", queueName: "q"},
+		"ns/changed":  {namespace: "ns", name: "changed", queueName: "q"},
+		"ns/removed":  {namespace: "ns", name: "removed", queueName: "q"},
+		"ns/topology": {namespace: "ns", name: "topology", queueName: "q"},
 	}
 	current := map[string]kaiPodGroupEntry{
-		"ns/same":    {namespace: "ns", name: "same", queueName: "q"},
-		"ns/changed": {namespace: "ns", name: "changed", queueName: "other"},
-		"ns/added":   {namespace: "ns", name: "added", queueName: "q"},
+		"ns/same":     {namespace: "ns", name: "same", queueName: "q"},
+		"ns/changed":  {namespace: "ns", name: "changed", queueName: "other"},
+		"ns/added":    {namespace: "ns", name: "added", queueName: "q"},
+		"ns/topology": {namespace: "ns", name: "topology", queueName: "q", requiredTopologyLevel: "block", preferredTopologyLevel: "rack"},
 	}
 
 	assert.ElementsMatch(t, []*pb.KAIPodGroup{
 		{Namespace: "ns", Name: "changed", Queue: "other", Type: pb.KubeMetadataEventType_SET},
+		{Namespace: "ns", Name: "topology", Queue: "q", RequiredTopologyLevel: "block", PreferredTopologyLevel: "rack", Type: pb.KubeMetadataEventType_SET},
 		{Namespace: "ns", Name: "added", Queue: "q", Type: pb.KubeMetadataEventType_SET},
 		{Namespace: "ns", Name: "removed", Queue: "q", Type: pb.KubeMetadataEventType_UNSET},
 	}, computeKAIPodGroupsDiff(old, current))

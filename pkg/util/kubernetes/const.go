@@ -79,6 +79,12 @@ const (
 	// KueuePrebuiltWorkloadNameKey references a Workload created before its job or pod,
 	// rather than one created by Kueue for that job or pod. It is a label or annotation.
 	KueuePrebuiltWorkloadNameKey = "kueue.x-k8s.io/prebuilt-workload-name"
+	// KueuePodSetRequiredTopologyAnnotationKey holds the node label key of the topology level that a Kueue pod set must fit in
+	KueuePodSetRequiredTopologyAnnotationKey = "kueue.x-k8s.io/podset-required-topology"
+	// KueuePodSetPreferredTopologyAnnotationKey holds the node label key of the topology level that a Kueue pod set should fit in
+	KueuePodSetPreferredTopologyAnnotationKey = "kueue.x-k8s.io/podset-preferred-topology"
+	// KueuePodSetUnconstrainedTopologyAnnotationKey is "true" when a Kueue pod set uses topology-aware scheduling without a level
+	KueuePodSetUnconstrainedTopologyAnnotationKey = "kueue.x-k8s.io/podset-unconstrained-topology"
 	// KueuePodSetLabelKey is the pod label key set by Kueue with the Workload pod set name
 	KueuePodSetLabelKey = "kueue.x-k8s.io/podset"
 	// KAIGroupName is the API group used by KAI Scheduler resources

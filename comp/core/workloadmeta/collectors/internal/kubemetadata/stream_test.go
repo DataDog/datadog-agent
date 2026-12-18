@@ -1594,13 +1594,15 @@ func TestStreamingProvider_KAIPodGroups(t *testing.T) {
 		IsFullState: true,
 		KaiPodGroups: []*pb.KAIPodGroup{
 			{
-				Namespace:   "team-a",
-				Name:        "pg",
-				Queue:       "queue-a",
-				Uid:         "uid-a",
-				Labels:      map[string]string{"team": "a"},
-				Annotations: map[string]string{"owner": "a"},
-				Type:        pb.KubeMetadataEventType_SET,
+				Namespace:              "team-a",
+				Name:                   "pg",
+				Queue:                  "queue-a",
+				Uid:                    "uid-a",
+				Labels:                 map[string]string{"team": "a"},
+				Annotations:            map[string]string{"owner": "a"},
+				Type:                   pb.KubeMetadataEventType_SET,
+				RequiredTopologyLevel:  "block",
+				PreferredTopologyLevel: "rack",
 			},
 			{Namespace: "team-b", Name: "pg", Type: pb.KubeMetadataEventType_SET},
 			{Namespace: "team-b", Type: pb.KubeMetadataEventType_SET},
@@ -1618,7 +1620,9 @@ func TestStreamingProvider_KAIPodGroups(t *testing.T) {
 			Labels:      map[string]string{"team": "a"},
 			Annotations: map[string]string{"owner": "a"},
 		},
-		QueueName: "queue-a",
+		QueueName:              "queue-a",
+		RequiredTopologyLevel:  "block",
+		PreferredTopologyLevel: "rack",
 	}, podGroupA)
 	podGroupB, err := wmetaMock.GetKubernetesKAIPodGroup("team-b/pg")
 	require.NoError(t, err)
