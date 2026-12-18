@@ -51,29 +51,41 @@ func main() {
 	<-ctx.Done()
 }
 
+// publishLoop sends counters to every active Subscribe stream: once when the
+// stream subscribes, then every second. A stream is dropped when a send to it
+// fails, which happens once it is closed.
 func publishLoop(ctx context.Context, server *fakeserver.Server, interfaceName string) {
-	var streamID int
+	streams := make(map[int]struct{})
 	var inOctets uint64 = 42
+
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case event := <-server.SubscribeRequests():
-			streamID = event.StreamID
-			publishCounters(server, streamID, interfaceName, inOctets)
+			streams[event.StreamID] = struct{}{}
+			if err := publishCounters(server, event.StreamID, interfaceName, inOctets); err != nil {
+				delete(streams, event.StreamID)
+			}
 			inOctets += 10
-		case <-time.After(1 * time.Second):
-			if streamID == 0 {
+		case <-ticker.C:
+			if len(streams) == 0 {
 				continue
 			}
-			publishCounters(server, streamID, interfaceName, inOctets)
+			for streamID := range streams {
+				if err := publishCounters(server, streamID, interfaceName, inOctets); err != nil {
+					delete(streams, streamID)
+				}
+			}
 			inOctets += 10
 		}
 	}
 }
 
-func publishCounters(server *fakeserver.Server, streamID int, interfaceName string, inOctets uint64) {
+func publishCounters(server *fakeserver.Server, streamID int, interfaceName string, inOctets uint64) error {
 	updates := []*gnmipb.Update{
 		fakeserver.InterfaceInOctetsUpdate(interfaceName, inOctets),
 		fakeserver.InterfaceOutOctetsUpdate(interfaceName, inOctets*2),
@@ -82,10 +94,11 @@ func publishCounters(server *fakeserver.Server, streamID int, interfaceName stri
 	}
 	for _, update := range updates {
 		if err := server.SendUpdate(streamID, update); err != nil {
-			log.Printf("publish update: %v", err)
-			return
+			log.Printf("publish update on stream %d: %v", streamID, err)
+			return err
 		}
 	}
+	return nil
 }
 
 func hostnameUpdate(hostname string) *gnmipb.Update {

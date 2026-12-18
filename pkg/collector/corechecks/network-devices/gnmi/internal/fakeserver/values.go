@@ -66,12 +66,13 @@ func InterfaceIfIndexUpdate(interfaceName string, ifIndex int64) *gnmipb.Update 
 	}
 }
 
-// InterfaceInOctetsUpdate returns an Update for a keyed interface counter path using TypedValue.
+// InterfaceInOctetsUpdate returns an Update for inbound octets on a keyed interface path.
+// Like the other helpers, it leaves the origin empty so its path matches
+// /interfaces subscriptions; "openconfig" is an origin, not a path element.
 func InterfaceInOctetsUpdate(interfaceName string, octets uint64) *gnmipb.Update {
 	return &gnmipb.Update{
 		Path: &gnmipb.Path{
 			Elem: []*gnmipb.PathElem{
-				{Name: "openconfig"},
 				{Name: "interfaces"},
 				{Name: "interface", Key: map[string]string{"name": interfaceName}},
 				{Name: "state"},
@@ -88,7 +89,6 @@ func InterfaceOutOctetsUpdate(interfaceName string, octets uint64) *gnmipb.Updat
 	return &gnmipb.Update{
 		Path: &gnmipb.Path{
 			Elem: []*gnmipb.PathElem{
-				{Name: "openconfig"},
 				{Name: "interfaces"},
 				{Name: "interface", Key: map[string]string{"name": interfaceName}},
 				{Name: "state"},

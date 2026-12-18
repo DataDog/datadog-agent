@@ -111,6 +111,34 @@ func TestSubscribeSyncAndUpdate(t *testing.T) {
 	require.Equal(t, uint64(42), notification.GetUpdate()[0].GetVal().GetUintVal())
 }
 
+func TestSubscribeContinuesAfterCloseSend(t *testing.T) {
+	server := startServer(t)
+	client := dialGNMI(t, server.Addr(), "", "")
+	stream := openSubscribeStream(t, client, "", "")
+
+	require.NoError(t, stream.Send(subscribeRequest()))
+	event := waitSubscribeEvent(t, server)
+	syncResp, err := stream.Recv()
+	require.NoError(t, err)
+	require.True(t, syncResp.GetSyncResponse())
+
+	require.NoError(t, stream.CloseSend())
+	// The server sees io.EOF asynchronously; the stream must stay registered.
+	require.Never(t, func() bool {
+		return server.ActiveStreamCount() != 1
+	}, 200*time.Millisecond, 10*time.Millisecond)
+
+	require.NoError(t, server.SendUpdate(event.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 7)))
+	resp, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), resp.GetUpdate().GetUpdate()[0].GetVal().GetUintVal())
+
+	require.NoError(t, server.CloseStream(event.StreamID))
+	_, err = stream.Recv()
+	require.Equal(t, codes.Canceled, status.Code(err))
+	waitForActiveStreams(t, server, 0)
+}
+
 func TestRejectCredentials(t *testing.T) {
 	server := startServer(t)
 	server.SetExpectedCredentials("user", "pass")
@@ -325,7 +353,8 @@ func TestValueHelpers(t *testing.T) {
 	require.Equal(t, "open", fakeserver.ScalarString("open").GetStringVal())
 
 	update := fakeserver.InterfaceInOctetsUpdate("ge-0/0/0", 999)
-	require.Equal(t, "ge-0/0/0", update.GetPath().GetElem()[2].GetKey()["name"])
+	require.Equal(t, "ge-0/0/0", update.GetPath().GetElem()[1].GetKey()["name"])
+	require.Equal(t, "interfaces", update.GetPath().GetElem()[0].GetName())
 	require.Equal(t, uint64(999), update.GetVal().GetUintVal())
 }
 

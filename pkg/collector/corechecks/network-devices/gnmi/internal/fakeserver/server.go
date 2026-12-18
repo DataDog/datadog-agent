@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -361,13 +362,21 @@ func (g *gnmiService) Subscribe(stream grpc.BidiStreamingServer[gnmipb.Subscribe
 		}
 	}()
 
+	// A client may CloseSend after subscribing and keep receiving. Its io.EOF
+	// only ends the receive side: a nil channel disables that case, and the
+	// stream stays registered until the server closes it or the RPC ends.
+	requests := (<-chan recvResult)(recvCh)
 	for {
 		select {
 		case <-state.closeCh:
 			return status.Error(codes.Canceled, "stream closed by server")
 		case <-stream.Context().Done():
 			return stream.Context().Err()
-		case result := <-recvCh:
+		case result := <-requests:
+			if errors.Is(result.err, io.EOF) {
+				requests = nil
+				continue
+			}
 			if result.err != nil {
 				return result.err
 			}
