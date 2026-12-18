@@ -27,6 +27,7 @@ func TestProcessCacheProcessEvent(t *testing.T) {
 	testFunc := func(t *testing.T, _ string, entry *events.Process) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		t.Cleanup(pc.Stop)
 
 		p := pc.processEvent(entry)
@@ -82,6 +83,7 @@ func TestProcessCacheAdd(t *testing.T) {
 	t.Run("fewer than maxProcessListSize", func(t *testing.T) {
 		pc, err := newProcessCache(5)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
@@ -100,6 +102,7 @@ func TestProcessCacheAdd(t *testing.T) {
 	t.Run("greater than maxProcessListSize", func(t *testing.T) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
@@ -126,6 +129,7 @@ func TestProcessCacheAdd(t *testing.T) {
 	t.Run("process evicted, same pid", func(t *testing.T) {
 		pc, err := newProcessCache(2)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
@@ -177,6 +181,7 @@ func TestProcessCacheAdd(t *testing.T) {
 	t.Run("process evicted, different pid", func(t *testing.T) {
 		pc, err := newProcessCache(1)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
@@ -204,6 +209,7 @@ func TestProcessCacheAdd(t *testing.T) {
 	t.Run("process updated", func(t *testing.T) {
 		pc, err := newProcessCache(1)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
@@ -239,6 +245,7 @@ func TestProcessCacheAdd(t *testing.T) {
 func TestProcessCacheGet(t *testing.T) {
 	pc, err := newProcessCache(10)
 	require.NoError(t, err)
+	pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 	require.NotNil(t, pc)
 	t.Cleanup(pc.Stop)
 
@@ -305,6 +312,7 @@ func TestGetAllPIDTags(t *testing.T) {
 	t.Run("returns tags for latest entry per PID", func(t *testing.T) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		t.Cleanup(pc.Stop)
 
 		// Add two entries for the same PID with different start times
@@ -339,6 +347,7 @@ func TestGetAllPIDTags(t *testing.T) {
 	t.Run("skips expired entries", func(t *testing.T) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		t.Cleanup(pc.Stop)
 
 		// Add a process and then manually expire it
@@ -364,6 +373,7 @@ func TestGetAllPIDTags(t *testing.T) {
 	t.Run("skips entries with no tags", func(t *testing.T) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		t.Cleanup(pc.Stop)
 
 		pc.add(&events.Process{
@@ -380,6 +390,7 @@ func TestGetAllPIDTags(t *testing.T) {
 	t.Run("handles nil tag values", func(t *testing.T) {
 		pc, err := newProcessCache(10)
 		require.NoError(t, err)
+		pc.resolveFromProcfs = nil // expected misses must not read the host's procfs
 		t.Cleanup(pc.Stop)
 
 		pc.add(&events.Process{
@@ -641,17 +652,18 @@ func TestProcessCacheRecoveryPrefersEventAddedDuringRead(t *testing.T) {
 }
 
 func TestProcfsReaderResolve(t *testing.T) {
-	reader := func(startTimes ...int64) (procfsReader, *int) {
+	reader := func(startTicks ...uint64) (procfsReader, *int) {
 		calls := 0
 		return procfsReader{
-			startTime: func(uint32) (int64, bool) {
-				if calls >= len(startTimes) {
+			startTicks: func(uint32) (uint64, bool) {
+				if calls >= len(startTicks) {
 					return 0, false
 				}
-				st := startTimes[calls]
+				st := startTicks[calls]
 				calls++
 				return st, true
 			},
+			wallTime:    func(ticks uint64) (int64, bool) { return int64(ticks) * 1000, true },
 			containerID: func(uint32) string { return "container-new" },
 			environ:     func(uint32) []string { return []string{"DD_SERVICE=new"} },
 		}, &calls
@@ -661,7 +673,7 @@ func TestProcfsReaderResolve(t *testing.T) {
 		r, calls := reader(10, 10)
 		p := r.resolve(1234)
 		require.NotNil(t, p)
-		assert.Equal(t, int64(10), p.StartTime)
+		assert.Equal(t, int64(10_000), p.StartTime)
 		assert.Equal(t, intern.GetByString("container-new"), p.ContainerID)
 		assert.Equal(t, []*intern.Value{intern.GetByString("service:new")}, p.Tags)
 		assert.Equal(t, 2, *calls)
@@ -678,4 +690,33 @@ func TestProcfsReaderResolve(t *testing.T) {
 		r, _ := reader(10)
 		assert.Nil(t, r.resolve(1234))
 	})
+
+	t.Run("wall-clock conversion moves between reads", func(t *testing.T) {
+		// the conversion to wall-clock time doesn't take part in the reuse check
+		r, _ := reader(10, 10)
+		shift := int64(0)
+		r.wallTime = func(ticks uint64) (int64, bool) {
+			shift += int64(time.Second)
+			return int64(ticks) + shift, true
+		}
+		assert.NotNil(t, r.resolve(1234))
+	})
+}
+
+func TestHostProcfsReaderStartTimeStable(t *testing.T) {
+	// the same process read twice gives the same raw start time and the same
+	// wall-clock start time
+	r := hostProcfsReader()
+	pid := uint32(os.Getpid())
+	first, ok := r.startTicks(pid)
+	require.True(t, ok)
+	second, ok := r.startTicks(pid)
+	require.True(t, ok)
+	assert.Equal(t, first, second)
+
+	w1, ok := r.wallTime(first)
+	require.True(t, ok)
+	w2, ok := r.wallTime(first)
+	require.True(t, ok)
+	assert.InDelta(t, w1, w2, float64(time.Millisecond))
 }

@@ -8,17 +8,17 @@
 package tracer
 
 import (
-	"context"
 	"strconv"
+	"sync"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/common"
-	"github.com/shirou/gopsutil/v4/process"
+	"github.com/prometheus/procfs"
 	"go4.org/intern"
 
 	"github.com/DataDog/datadog-agent/pkg/network/events"
 	"github.com/DataDog/datadog-agent/pkg/util/cgroups"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
+	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
 const defaultBaseController = "memory"
@@ -52,39 +52,68 @@ func resolveProcessFromProcfs(pid uint32) *events.Process {
 	return hostProcfsReader().resolve(pid)
 }
 
+// userHZ is the unit of the start time in /proc/<pid>/stat: USER_HZ, 100 on
+// every architecture the agent supports
+const userHZ = 100
+
+// bootTimeResolver converts times since boot to wall-clock times. It is created
+// once, so its boot time is fixed: a boot time computed on each read, as gopsutil
+// does from /proc/uptime in containers, moves by up to a second between reads.
+var bootTimeResolver = sync.OnceValues(ktime.NewResolver)
+
 // procfsReader reads the parts of a process that resolve needs. Tests replace
 // its functions to simulate procfs.
 type procfsReader struct {
-	// startTime returns the process's start time in Unix nanoseconds
-	startTime   func(pid uint32) (int64, bool)
+	// startTicks returns the process's start time, in USER_HZ ticks since boot
+	startTicks func(pid uint32) (uint64, bool)
+	// wallTime converts start ticks to Unix nanoseconds
+	wallTime    func(ticks uint64) (int64, bool)
 	containerID func(pid uint32) string
 	environ     func(pid uint32) []string
 }
 
 func hostProcfsReader() procfsReader {
 	procRoot := kernel.ProcFSRoot()
-	ctx := context.WithValue(context.Background(), common.EnvKey, common.EnvMap{common.HostProcEnvKey: procRoot})
+	proc := func(pid uint32) (procfs.Proc, bool) {
+		fs, err := procfs.NewFS(procRoot)
+		if err != nil {
+			return procfs.Proc{}, false
+		}
+		p, err := fs.Proc(int(pid))
+		return p, err == nil
+	}
+
 	return procfsReader{
-		// The start time is derived from /proc/<pid>/stat and the boot time the
-		// way the event monitor's startup snapshot derives it, so it compares
-		// with connection timestamps the same way the snapshot's entries do.
-		startTime: func(pid uint32) (int64, bool) {
-			// a new process object each call: gopsutil caches the start time in it
-			proc, err := process.NewProcessWithContext(ctx, int32(pid))
+		startTicks: func(pid uint32) (uint64, bool) {
+			p, ok := proc(pid)
+			if !ok {
+				return 0, false
+			}
+			stat, err := p.Stat()
 			if err != nil {
 				return 0, false
 			}
-			createTime, err := proc.CreateTimeWithContext(ctx)
+			return stat.Starttime, true
+		},
+		// The start time is converted the way connection timestamps are, from a
+		// time since boot through a boot time read once, so the two compare.
+		wallTime: func(ticks uint64) (int64, bool) {
+			r, err := bootTimeResolver()
 			if err != nil {
 				return 0, false
 			}
-			return time.UnixMilli(createTime).UnixNano(), true
+			sinceBoot := ticks * uint64(time.Second/userHZ)
+			return r.ResolveMonotonicTimestamp(sinceBoot).UnixNano(), true
 		},
 		containerID: func(pid uint32) string {
 			return containerIDFromProcfs(procRoot, pid)
 		},
 		environ: func(pid uint32) []string {
-			envs, err := (&process.Process{Pid: int32(pid)}).EnvironWithContext(ctx)
+			p, ok := proc(pid)
+			if !ok {
+				return nil
+			}
+			envs, err := p.Environ()
 			if err != nil {
 				return nil
 			}
@@ -102,12 +131,17 @@ func hostProcfsReader() procfsReader {
 // The start time is read again after the other reads, and nothing is returned
 // if it changed: the PID was reused while it was read, so the container and tags
 // may belong to the new process while the start time belongs to the old one.
+// The raw ticks are compared, so the check doesn't depend on the boot time.
 //
 // Tags from tracer metadata are not recovered: finding the tracer's memfd means
 // reading the link of every descriptor the process has open, too costly for the
 // connection path.
 func (r procfsReader) resolve(pid uint32) *events.Process {
-	startTime, ok := r.startTime(pid)
+	ticks, ok := r.startTicks(pid)
+	if !ok {
+		return nil
+	}
+	startTime, ok := r.wallTime(ticks)
 	if !ok {
 		return nil
 	}
@@ -121,7 +155,7 @@ func (r procfsReader) resolve(pid uint32) *events.Process {
 	if p.ContainerID == nil && len(p.Tags) == 0 {
 		return nil
 	}
-	if again, ok := r.startTime(pid); !ok || again != startTime {
+	if again, ok := r.startTicks(pid); !ok || again != ticks {
 		return nil
 	}
 	return p
