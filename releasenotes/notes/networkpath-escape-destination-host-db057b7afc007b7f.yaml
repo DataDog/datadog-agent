@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Network Path traceroutes run through system-probe (from the core Agent,
+    Cluster Agent, Process Agent and Private Action Runner) and system-probe
+    pings from Network Device Monitoring now send the destination host as a
+    single escaped URL path segment. Hosts containing ``/``, ``?`` or ``%``
+    (such as IPv6 addresses with a zone, like ``fe80::1%eth0``) reach
+    system-probe unchanged instead of altering the request, and the hosts
+    ``.`` and ``..`` are rejected.
