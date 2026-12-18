@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 // scrubCallback is called on every map entry and on every string in a slice. key is the map key, or "" for slice
@@ -84,7 +86,7 @@ func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, cal
 		scrubbedKey := ""
 		if isString {
 			scrubbedKey = keyString
-			if !IsEnc(keyString) {
+			if !secret.IsEnc(keyString) {
 				scrubbedKey = c.scrubYamlText(keyString)
 			}
 		} else {
@@ -119,7 +121,7 @@ func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, cal
 	var renames []keyRename
 	for k, v := range data {
 		scrubbedKey := k
-		if !IsEnc(k) {
+		if !secret.IsEnc(k) {
 			scrubbedKey = c.scrubYamlText(k)
 		}
 		path := joinPath(prefix, scrubbedKey)
@@ -176,7 +178,7 @@ func (c *Scrubber) scrubDataObjAt(data *interface{}, prefix string) {
 
 func (c *Scrubber) scrubDataValue(key string, path string, value interface{}) (bool, interface{}) {
 	str, isString := value.(string)
-	if isString && IsEnc(str) {
+	if isString && secret.IsEnc(str) {
 		return false, ""
 	}
 
