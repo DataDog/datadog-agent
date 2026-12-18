@@ -7,6 +7,7 @@ package resources
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -15,9 +16,16 @@ import (
 
 // FabricSwitchProvider collects node-visible NVSwitch resources from
 // /proc/driver/nvidia-nvswitch and publishes them one resource per Publish call.
+// Reads are cached per RefreshInterval so DeviceProvider can share the same
+// switch snapshot without duplicate /proc scans.
 type FabricSwitchProvider struct {
 	*BaseProvider[FabricSwitch]
-	readFn func() ([]nvswitchproc.Switch, error)
+	readFn     func() ([]nvswitchproc.Switch, error)
+	hasScanned bool
+	lastScan   time.Time
+	switches   []nvswitchproc.Switch
+	byBDF      map[string]string
+	lastErr    error
 }
 
 // NewFabricSwitchProvider creates a ResourceProvider for gpu_fabric_switch resources.
@@ -35,13 +43,48 @@ func newFabricSwitchProviderWithReader(options Options, readFn func() ([]nvswitc
 	return sp, nil
 }
 
-func (p *FabricSwitchProvider) collect(_ time.Time, hostname string) ([]FabricSwitch, bool, error) {
+func (p *FabricSwitchProvider) scan(now time.Time) {
+	if p.hasScanned && p.lastErr == nil && now.Sub(p.lastScan) < p.options.RefreshInterval/2 {
+		return
+	}
 	switches, err := p.readFn()
 	if err != nil {
-		return nil, false, fmt.Errorf("NVSwitch /proc enumeration failed: %w", err)
+		p.hasScanned = false
+		p.switches = nil
+		p.byBDF = nil
+		p.lastErr = fmt.Errorf("NVSwitch /proc enumeration failed: %w", err)
+		return
 	}
-	items := make([]FabricSwitch, 0, len(switches))
+	byBDF := make(map[string]string, len(switches))
 	for _, sw := range switches {
+		if sw.PCIBusID != "" && sw.UUID != "" {
+			byBDF[strings.ToLower(sw.PCIBusID)] = strings.ToLower(sw.UUID)
+		}
+	}
+	p.hasScanned = true
+	p.lastScan = now
+	p.switches = switches
+	p.byBDF = byBDF
+	p.lastErr = nil
+}
+
+// SwitchesByBDF returns the cached lowercased PCI BDF -> switch ID map,
+// refreshing from /proc at most once per RefreshInterval.
+func (p *FabricSwitchProvider) SwitchesByBDF(now time.Time) (map[string]string, error) {
+	p.scan(now)
+	if p.lastErr != nil {
+		return nil, p.lastErr
+	}
+	return maps.Clone(p.byBDF), nil
+}
+
+func (p *FabricSwitchProvider) collect(now time.Time, hostname string) ([]FabricSwitch, bool, error) {
+	p.scan(now)
+	if p.lastErr != nil {
+		return nil, false, p.lastErr
+	}
+	items := make([]FabricSwitch, 0, len(p.switches))
+	for _, sw := range p.switches {
 		items = append(items, FabricSwitch{
 			ID:              strings.ToLower(sw.UUID),
 			IdentityKind:    "nvswitch_uuid",

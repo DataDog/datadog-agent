@@ -512,7 +512,11 @@ func TestPeeringSwitchConnectionsAndRemoteLinkIDMock(t *testing.T) {
 	all, err := cache.AllPhysicalDevices()
 	require.NoError(t, err)
 
-	peering := NewPeeringScanner(0).Scan(time.Unix(0, 0), all)
+	scanner := NewPeeringScanner(0)
+	sp, err := NewFabricSwitchProvider(Options{TTL: 15 * time.Minute, MaxPerRun: 64})
+	require.NoError(t, err)
+	scanner.SetSwitchLookup(sp.SwitchesByBDF)
+	peering := scanner.Scan(time.Unix(0, 0), all)
 	p := peering[strings.ToLower(uuids[0])]
 	portZero := int32(0)
 	require.Equal(t, []Link{

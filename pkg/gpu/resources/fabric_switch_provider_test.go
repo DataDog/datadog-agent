@@ -63,14 +63,14 @@ func TestFabricSwitchProviderPublishesAndPreservesStateOnFailure(t *testing.T) {
 	// emitted and prior refresh state is preserved.
 	sender.payloads = nil
 	readErr = errors.New("permission denied")
-	err = p.Publish(now.Add(time.Second), sender)
+	err = p.Publish(now.Add(p.Options().RefreshInterval/2), sender)
 	require.Error(t, err)
 	require.Empty(t, sender.payloads)
 
 	// Recovery within refresh interval does not re-send unchanged switches because
 	// refresh state was preserved across the failed scan.
 	readErr = nil
-	require.NoError(t, p.Publish(now.Add(2*time.Second), sender))
+	require.NoError(t, p.Publish(now.Add(p.Options().RefreshInterval/2+time.Second), sender))
 	require.Empty(t, sender.payloads)
 }
 
@@ -86,4 +86,36 @@ func TestFabricSwitchProviderEmptyWhenNoSwitchesVisible(t *testing.T) {
 	sender := &recordingSender{}
 	require.NoError(t, p.Publish(time.Unix(1700000000, 0), sender))
 	require.Empty(t, sender.payloads)
+}
+
+func TestFabricSwitchProviderSharesScanAcrossSwitchesByBDF(t *testing.T) {
+	reads := 0
+	p := newTestPublisher(t)
+	p.hostnameFn = func(context.Context) (string, error) { return "canonical-host", nil }
+	sp, err := newFabricSwitchProviderWithReader(p.Options(), func() ([]nvswitchproc.Switch, error) {
+		reads++
+		return []nvswitchproc.Switch{{
+			PCIBusID: "0000:cf:00.0",
+			UUID:     "SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00",
+		}}, nil
+	})
+	require.NoError(t, err)
+	p.RegisterProvider(PriorityFabricSwitch, sp)
+
+	now := time.Unix(1700000000, 0)
+	byBDF, err := sp.SwitchesByBDF(now)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"0000:cf:00.0": "swx-179f3529-bb47-9286-9084-5efcd1cd5e00"}, byBDF)
+	require.Equal(t, 1, reads)
+
+	// Publishing at the same interval reuses the cached /proc scan.
+	sender := &recordingSender{}
+	require.NoError(t, p.Publish(now.Add(time.Second), sender))
+	require.Len(t, sender.payloads, 1)
+	require.Equal(t, 1, reads)
+
+	// Advancing past RefreshInterval triggers a fresh /proc scan.
+	_, err = sp.SwitchesByBDF(now.Add(p.Options().RefreshInterval))
+	require.NoError(t, err)
+	require.Equal(t, 2, reads)
 }

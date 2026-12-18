@@ -17,7 +17,6 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
-	"github.com/DataDog/datadog-agent/pkg/gpu/topology/nvswitchproc"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -37,22 +36,27 @@ type nvlinkPort struct {
 	version    string
 }
 
+// SwitchLookup returns a map of lowercased switch PCI BDF -> switch ID.
+type SwitchLookup func(now time.Time) (map[string]string, error)
+
 // PeeringScanner scans NVLink ports and pairwise P2P capabilities of the host's physical GPUs.
 // Peering is static, so the scan is O(ports*GPUs + GPUs²) NVML calls that run at most once per
 // interval, or when the set of GPUs changes, never on every collection.
 type PeeringScanner struct {
-	interval   time.Duration
-	lastScan   time.Time
-	scanned    map[string]Peering // by lowercase UUID; one entry per GPU of the last scan
-	switchesFn func() ([]nvswitchproc.Switch, error)
+	interval     time.Duration
+	lastScan     time.Time
+	scanned      map[string]Peering // by lowercase UUID; one entry per GPU of the last scan
+	switchLookup SwitchLookup
 }
 
 // NewPeeringScanner creates a scanner that rescans at most once per interval.
 func NewPeeringScanner(interval time.Duration) *PeeringScanner {
-	return &PeeringScanner{
-		interval:   interval,
-		switchesFn: nvswitchproc.Read,
-	}
+	return &PeeringScanner{interval: interval}
+}
+
+// SetSwitchLookup configures how switch PCI BDFs are resolved to gpu_fabric_switch IDs.
+func (s *PeeringScanner) SetSwitchLookup(lookup SwitchLookup) {
+	s.switchLookup = lookup
 }
 
 // Scan returns the peering of each physical GPU, keyed by lowercase UUID. It returns the
@@ -75,17 +79,11 @@ func (s *PeeringScanner) Scan(now time.Time, devices []safenvml.Device) map[stri
 		scanned := make(map[string]Peering, len(physical))
 		var failed []error
 		var switchByBDF map[string]string
-		if s.switchesFn != nil {
-			switches, err := s.switchesFn()
+		if s.switchLookup != nil {
+			var err error
+			switchByBDF, err = s.switchLookup(now)
 			if err != nil {
 				failed = append(failed, err)
-			} else {
-				switchByBDF = make(map[string]string, len(switches))
-				for _, sw := range switches {
-					if sw.PCIBusID != "" && sw.UUID != "" {
-						switchByBDF[strings.ToLower(sw.PCIBusID)] = strings.ToLower(sw.UUID)
-					}
-				}
 			}
 		}
 		for _, device := range physical {
