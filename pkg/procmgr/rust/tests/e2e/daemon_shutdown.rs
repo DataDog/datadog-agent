@@ -3,289 +3,84 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+//! Daemon teardown: stopping the daemon stops its children, whether the stop comes from dropping
+//! the environment, SIGTERM, or SIGINT. Also covers a stop that arrives during startup, and the
+//! staging directory cleanup that runs at shutdown.
+//!
+//! The `startup_stop` module drives the daemon directly with `DaemonHandle`, because it needs a
+//! FIFO to hold the daemon in the middle of its start pass. `TestEnv` does not expose that.
+
 #[cfg(unix)]
 use crate::helpers::{ProcessExpect, ReloadExpect};
-use crate::helpers::{StatusProcessesCount, TestEnv, pid_is_alive, wait_for_pid_gone};
-use dd_procmgrd::test_helpers;
+use crate::helpers::{TestEnv, wait_for_pid_gone};
 use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
+/// Dropping the environment stops the daemon, which must stop the child it started. Every other
+/// TestEnv test reaches this teardown implicitly, so this test checks it directly.
 #[test]
-fn daemon_starts_ready() {
-    let env = TestEnv::new();
-    let procmgr = env.start();
-    let status = procmgr.require_status();
-    status.assert_ready();
-    status.assert_version_not_empty();
-    status.assert_processes_count(StatusProcessesCount::zeros());
-}
-
-#[test]
-fn status_fails_without_daemon() {
-    let env = TestEnv::new();
-    env.status()
-        .expect_err("expected status to fail without daemon");
-}
-
-#[test]
-fn status_ready_without_config_dir() {
-    let env = TestEnv::with_missing_config_dir();
-    let procmgr = env.start();
-    let status = procmgr.require_status();
-    status.assert_ready();
-    status.assert_processes_count(StatusProcessesCount::zeros());
-}
-
-/// An unusable `log_file_max_rolls` is held until the logger is up. With `log_level: error`
-/// the report still has to get through, and the INFO lines have to stay out.
-#[test]
-fn log_level_error_hides_info_but_reports_an_ignored_setting() {
-    let env = TestEnv::new()
-        .with_daemon_env(&[("DD_LOG_LEVEL", "error"), ("DD_LOG_FILE_MAX_ROLLS", "many")])
-        .start();
-
-    assert!(
-        env.daemon()
-            .wait_for_log_default("invalid log_file_max_rolls"),
-        "the ignored setting was not reported: {:?}",
-        env.daemon().captured_logs()
-    );
-    assert_eq!(
-        env.daemon().count_log_matches("| INFO |"),
-        0,
-        "INFO lines at log_level error: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-/// `off` asked for silence, so not even the report of an ignored setting is logged.
-#[test]
-fn log_level_off_silences_the_daemon() {
-    let mut env = TestEnv::new()
-        .with_daemon_env(&[("DD_LOG_LEVEL", "off"), ("DD_LOG_FILE_MAX_ROLLS", "many")])
-        .start();
-
-    // Everything the daemon wrote has to be captured before it is counted.
-    env.stop_daemon_and_drain_output();
-
-    assert_eq!(
-        env.daemon().count_log_matches("| PROCMGR |"),
-        0,
-        "output at log_level off: {:?}",
-        env.daemon().captured_logs()
-    );
-    #[cfg(not(windows))]
-    assert!(
-        !env.daemon().isolated_log_file().exists(),
-        "the log file exists although log_level is off"
-    );
-}
-
-/// `DD_LOG_LEVEL=debug` has the daemon log at debug, which the harness's `info` pin hides.
-#[test]
-fn log_level_debug_from_the_environment_shows_debug_lines() {
-    let env = TestEnv::new()
-        .with_daemon_env(&[("DD_LOG_LEVEL", "debug")])
-        .start();
-
-    assert!(
-        env.daemon().wait_for_log_default("| DEBUG |"),
-        "no debug line at log_level debug: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-/// `log_level` in `datadog.yaml` is read from `DD_CONF_DIR`. Windows reads it from the
-/// ProgramData directory instead, so this runs where the variable applies.
-#[cfg(not(windows))]
-#[test]
-fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
-    let env = TestEnv::new();
-    std::fs::write(env.env_root().join("datadog.yaml"), "log_level: debug\n")
-        .expect("failed to write datadog.yaml");
-    let conf_dir = env
-        .env_root()
-        .to_str()
-        .expect("temp dir is not UTF-8")
-        .to_owned();
-    // An empty `DD_LOG_LEVEL` counts as unset, which takes off the harness's `info` pin so
-    // the file decides.
-    let env = env
-        .with_daemon_env(&[("DD_CONF_DIR", &conf_dir), ("DD_LOG_LEVEL", "")])
-        .start();
-
-    assert!(
-        env.daemon().wait_for_log_default("| DEBUG |"),
-        "no debug line with log_level: debug in datadog.yaml: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_daemon_writes_no_log_file_even_with_dd_pm_log_file_set() {
-    let env = TestEnv::new().start();
-
-    assert!(
-        env.daemon().wait_for_log_default("dd-procmgrd starting"),
-        "no start line on stdout: {:?}",
-        env.daemon().captured_logs()
-    );
-    assert!(
-        !env.daemon().isolated_log_file().exists(),
-        "macOS daemon should not create a log file even when DD_PM_LOG_FILE is set"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn daemon_logs_to_its_file_and_to_stdout_by_default() {
-    let env = TestEnv::new().start();
-
-    assert!(
-        env.daemon().wait_for_log_default("dd-procmgrd starting"),
-        "no start line on stdout: {:?}",
-        env.daemon().captured_logs()
-    );
-    assert!(
-        env.daemon()
-            .wait_for_file_containing(&env.daemon().isolated_log_file(), "dd-procmgrd starting")
-            .is_some(),
-        "no start line in the log file"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn log_to_console_false_logs_only_to_the_file() {
-    let mut env = TestEnv::new()
-        .with_daemon_env(&[("DD_LOG_TO_CONSOLE", "false")])
-        .start();
-    let log_file = env.daemon().isolated_log_file();
-
-    assert!(
-        env.daemon()
-            .wait_for_file_containing(&log_file, "dd-procmgrd starting")
-            .is_some(),
-        "no start line in the log file: {:?}",
-        env.daemon().captured_logs()
-    );
-    env.stop_daemon_and_drain_output();
-
-    assert_eq!(
-        env.daemon().count_log_matches("| PROCMGR |"),
-        0,
-        "stdout lines with the console off: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-#[cfg(not(windows))]
-#[test]
-fn disable_file_logging_writes_no_log_file() {
-    let env = TestEnv::new()
-        .with_daemon_env(&[("DD_DISABLE_FILE_LOGGING", "true")])
-        .start();
-
-    assert!(
-        env.daemon().wait_for_log_default("dd-procmgrd starting"),
-        "no start line on stdout: {:?}",
-        env.daemon().captured_logs()
-    );
-    assert!(
-        !env.daemon().isolated_log_file().exists(),
-        "the log file exists although file logging is disabled"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
-    let env = TestEnv::new();
-    let blocker = env.env_root().join("blocker");
-    std::fs::write(&blocker, "").expect("failed to write blocker");
-    let log_file = blocker
-        .join("dd-procmgr.log")
-        .to_str()
-        .expect("temp dir is not UTF-8")
-        .to_owned();
-    let env = env
-        .with_daemon_env(&[
-            ("DD_PM_LOG_FILE", &log_file),
-            ("DD_LOG_TO_CONSOLE", "false"),
-        ])
-        .start();
-
-    assert!(
-        env.daemon().wait_for_log_default("could not open log file"),
-        "the open failure was not reported: {:?}",
-        env.daemon().captured_logs()
-    );
-    assert!(
-        env.daemon().wait_for_log_default("dd-procmgrd starting"),
-        "the logs were lost with the console off and no file: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn the_log_file_rolls_over_at_log_file_max_size() {
-    let env = TestEnv::new()
-        .with_daemon_env(&[("DD_LOG_FILE_MAX_SIZE", "200")])
-        .start();
-    let mut rolled = env.daemon().isolated_log_file().into_os_string();
-    rolled.push(".1");
-
-    let content = env
-        .daemon()
-        .wait_for_file_containing(std::path::Path::new(&rolled), "| PROCMGR |");
-
-    assert!(
-        content.is_some(),
-        "the log file did not roll at 200 bytes: {:?}",
-        env.daemon().captured_logs()
-    );
-}
-
-#[test]
-fn test_cli_daemon_nonexistent_config_dir() {
-    let env = TestEnv::with_missing_config_dir();
-    let config_dir = env.config_dir().display().to_string();
-    let env = env.start();
-
-    env.daemon().wait_for_log_default(&format!(
-        "config directory {config_dir} does not exist, no processes to manage"
-    ));
-
-    env.cli_status()
-        .assert_success()
-        .assert_field("Ready", "true")
-        .assert_field("Total Processes", "0");
-
-    env.cli_list()
-        .assert_success()
-        .assert_stdout_contains("No processes");
-}
-
-#[test]
-fn test_cli_daemon_shutdown_stops_children() {
-    let env = TestEnv::new()
-        .with_config("sleeper", test_helpers::sleep_config_yaml())
-        .start();
-
-    env.daemon().wait_for_log_default("[sleeper] spawned");
-
-    let pid = env.cli_list().pid_from_table_row("sleeper");
-    assert!(pid_is_alive(pid), "child PID {pid} should be alive");
+fn shutdown_on_drop_stops_children() {
+    let env = TestEnv::new().with_process("sleeper").start();
+    let pid = env
+        .wait_for_process_running("sleeper")
+        .expect("sleeper should be running")
+        .pid;
 
     drop(env);
 
     assert!(
-        wait_for_pid_gone(pid, Duration::from_secs(5)),
+        wait_for_pid_gone(pid as u32, Duration::from_secs(5)),
         "child PID {pid} should be gone after daemon shutdown"
     );
+}
+
+/// SIGTERM stops the daemon cleanly and stops the child it started.
+#[cfg(unix)]
+#[test]
+fn shutdown_on_sigterm_stops_children() {
+    let mut env = TestEnv::new().with_process("sleeper").start();
+    let pid = env
+        .wait_for_process_running("sleeper")
+        .expect("sleeper should be running")
+        .pid;
+
+    env.send_daemon_sigterm();
+    let status = env
+        .wait_for_daemon_exit(Duration::from_secs(10))
+        .expect("daemon should exit after SIGTERM");
+
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    env.assert_daemon_log_line_contains(&["received SIGTERM"]);
+    env.assert_pid_gone(pid);
+}
+
+/// SIGINT stops the daemon the same way SIGTERM does, and stops the child it started.
+#[cfg(unix)]
+#[test]
+fn shutdown_on_sigint_stops_children() {
+    let mut env = TestEnv::new().with_process("sleeper").start();
+    let pid = env
+        .wait_for_process_running("sleeper")
+        .expect("sleeper should be running")
+        .pid;
+
+    env.send_daemon_sigint();
+    let status = env
+        .wait_for_daemon_exit(Duration::from_secs(10))
+        .expect("daemon should exit after SIGINT");
+
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    env.assert_daemon_log_line_contains(&["received SIGINT"]);
+    env.assert_pid_gone(pid);
 }
 
 #[cfg(unix)]
@@ -575,40 +370,6 @@ mod startup_stop {
             "critical process started with a FIFO environment file"
         );
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn test_cli_daemon_shutdown_via_sigint() {
-    let env = TestEnv::new()
-        .with_config("sleeper", test_helpers::sleep_config_yaml())
-        .start();
-
-    env.daemon().wait_for_log_default("[sleeper] spawned");
-
-    let child_pid = env.cli_list().pid_from_table_row("sleeper");
-    let daemon_pid = env.daemon_pid();
-
-    assert!(pid_is_alive(child_pid), "child should be alive");
-    assert!(pid_is_alive(daemon_pid), "daemon should be alive");
-
-    env.daemon().send_signal(nix::sys::signal::Signal::SIGINT);
-    assert!(
-        env.daemon()
-            .wait_for_log("received SIGINT", Duration::from_secs(10)),
-        "daemon should log the SIGINT stop\n{}",
-        env.daemon().captured_logs().join("\n")
-    );
-    drop(env);
-
-    assert!(
-        !pid_is_alive(daemon_pid),
-        "daemon PID {daemon_pid} should be gone after SIGINT"
-    );
-    assert!(
-        !pid_is_alive(child_pid),
-        "child PID {child_pid} should be gone after SIGINT shutdown"
-    );
 }
 
 /// How long the staging probe may take to report ready.
