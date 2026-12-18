@@ -22,6 +22,14 @@ init_config:
     #
     # lowercase_device_tag: false
 
+    ## @param collect_queue_metrics - boolean - optional - default: false
+    ## Linux only. Set this to `true` to also send the read_ahead_kb,
+    ## optimal_io_size, max_sectors_kb and nr_requests values from
+    ## /sys/block/<DEVICE>/queue/ as `system.io.queue.<NAME>` gauges. Devices
+    ## without that directory, such as partitions, are skipped.
+    #
+    # collect_queue_metrics: false
+
 ## Every instance is scheduled independently of the others.
 #
 instances:

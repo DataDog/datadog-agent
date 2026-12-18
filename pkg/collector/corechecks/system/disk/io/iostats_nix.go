@@ -9,7 +9,12 @@ package io
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -33,11 +38,14 @@ var (
 // IOCheck doesn't need additional fields
 type IOCheck struct {
 	core.CheckBase
-	blacklist          *regexp.Regexp
-	lowercaseDeviceTag bool // no effect on non-Windows platforms
-	ts                 int64
-	stats              map[string]disk.IOCountersStat
+	blacklist           *regexp.Regexp
+	lowercaseDeviceTag  bool // no effect on non-Windows platforms
+	collectQueueMetrics bool
+	ts                  int64
+	stats               map[string]disk.IOCountersStat
 }
+
+var queueMetrics = []string{"read_ahead_kb", "optimal_io_size", "max_sectors_kb", "nr_requests"}
 
 // Configure the IOstats check
 func (c *IOCheck) Configure(senderManager sender.SenderManager, _ uint64, data integration.Data, initConfig integration.Data, source string, provider string) error {
@@ -104,6 +112,10 @@ func (c *IOCheck) nixIO() error {
 		sender.Rate("system.io.w_s", float64(ioStats.WriteCount), "", tags)
 		sender.Rate("system.io.rrqm_s", float64(ioStats.MergedReadCount), "", tags)
 		sender.Rate("system.io.wrqm_s", float64(ioStats.MergedWriteCount), "", tags)
+
+		if c.collectQueueMetrics && runtime.GOOS == "linux" {
+			sendQueueMetrics(sender, device, tags)
+		}
 
 		if c.ts == 0 {
 			continue
@@ -187,6 +199,26 @@ func (c *IOCheck) nixIO() error {
 	c.stats = iomap
 	c.ts = now
 	return nil
+}
+
+func sendQueueMetrics(s sender.Sender, device string, tags []string) {
+	sysRoot := os.Getenv("HOST_SYS")
+	if sysRoot == "" {
+		sysRoot = "/sys"
+	}
+	queueDir := filepath.Join(sysRoot, "block", device, "queue")
+	for _, name := range queueMetrics {
+		raw, err := os.ReadFile(filepath.Join(queueDir, name))
+		if err != nil {
+			continue
+		}
+		value, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+		if err != nil {
+			log.Debugf("system.IOCheck: could not parse %s for %s: %s", name, device, err)
+			continue
+		}
+		s.Gauge("system.io.queue."+name, value, "", tags)
+	}
 }
 
 // Run executes the check
