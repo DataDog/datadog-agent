@@ -161,7 +161,10 @@ logons, so its duration is not the user's session length. An empty DCV session
 list, or a DCV console session left after a Windows sign-out, counts as zero
 sessions only when both WTS enumerations succeed and show no signed-in session
 that could be the console, including one whose protocol WTS couldn't read;
-otherwise the snapshot is partial.
+otherwise the snapshot is partial. A DCV client can stay connected while nobody
+is signed in, so `vdi.session.count` 0 with connection metrics means a client is
+connected at the Windows sign-in screen. Those metrics carry the DCV user but
+no Windows session user.
 Connection and channel gauges use the authenticated user for the exact
 DCV connection. Cumulative counters keep stable tags so the Agent can
 compute their deltas across inventory failures. Cumulative channel and imaging

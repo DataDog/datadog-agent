@@ -172,9 +172,14 @@ func (c *checkImpl) submitDCVCoverage(s sender.Sender, enrichment *dcvEnrichment
 	}
 	s.ServiceCheck("vdi.session_enrichment.health", status, "", tags, message)
 
+	// The DCV session is the protocol session; only a Windows logon counts
+	// as a session. Without one, any DCV connection is at the Windows sign-in
+	// screen.
 	sessionCount := 0
 	if enrichment.session != nil {
-		sessionCount = 1
+		if enrichment.session.WindowsSessionID != nil {
+			sessionCount = 1
+		}
 		if c.collectSessionTags() {
 			c.submitDCVConnectionMetrics(s, enrichment)
 		}

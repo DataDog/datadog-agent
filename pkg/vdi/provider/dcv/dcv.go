@@ -97,10 +97,13 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 			Status: vdimodel.StatusError, Error: "DCV collection exceeded its time limit",
 		}}
 	}
-	// The DCV console session outlives Windows logons. After a sign-out it has
-	// no user session, which two complete WTS enumerations can show.
+	// The DCV console session outlives Windows logons. With nobody signed in,
+	// which two complete WTS enumerations can show, a client can still be
+	// connected at the Windows sign-in screen: keep the DCV session and its
+	// connections without a Windows logon.
 	if HasNoConsoleUser(windowsBefore) && HasNoConsoleUser(windowsAfter) {
-		return vdimodel.ProviderInventory{SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusOK}}
+		result.Sessions = []vdimodel.Session{session}
+		return result
 	}
 	if before == nil || after == nil || before.WindowsSessionID != after.WindowsSessionID ||
 		before.User != after.User || before.Domain != after.Domain || !before.LogonAt.Equal(*after.LogonAt) {
@@ -117,8 +120,12 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 }
 
 // MatchesWindowsConsole checks whether a collected DCV session still belongs
-// to the same Windows console logon.
+// to the same Windows console logon, or, for a session collected with nobody
+// signed in, whether nobody is signed in yet.
 func MatchesWindowsConsole(session vdimodel.Session, inventory vdimodel.WindowsInventory) bool {
+	if session.WindowsSessionID == nil {
+		return HasNoConsoleUser(inventory)
+	}
 	console := consoleSession(inventory)
 	return console != nil && session.WindowsSessionID != nil && session.LogonAt != nil &&
 		*session.WindowsSessionID == console.WindowsSessionID && session.LogonAt.Equal(*console.LogonAt) &&

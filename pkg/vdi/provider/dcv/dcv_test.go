@@ -145,18 +145,40 @@ func TestCollectReportsUnavailableConnections(t *testing.T) {
 	require.Equal(t, "could not collect DCV connections", result.Error)
 }
 
-func TestCollectSignedOutConsoleHasNoSession(t *testing.T) {
+func TestCollectSignedOutConsoleKeepsConnectionsWithoutWindowsLogon(t *testing.T) {
 	runner := &fakeRunner{responses: map[string][]byte{
 		"list-sessions":                   []byte("Session: 'console' (owner:SYSTEM type:console)\n"),
-		"list-connections|console|--json": []byte(`[]`),
+		"list-connections|console|--json": []byte(`[{"id":1,"username":"dcv-user"}]`),
 	}}
 	signedOut := windowsConsole("", time.Unix(100, 0))
 	signedOut.Sessions[0].LogonAt = nil
 	result := Collect(context.Background(), runner, func() vdimodel.WindowsInventory { return signedOut })
 	require.Equal(t, vdimodel.StatusOK, result.Status)
-	require.Empty(t, result.Sessions)
+	// A client connected at the Windows sign-in screen.
+	require.Len(t, result.Sessions, 1)
+	require.Equal(t, "console", result.Sessions[0].ID)
+	require.Nil(t, result.Sessions[0].WindowsSessionID)
+	require.Empty(t, result.Sessions[0].User)
+	require.Equal(t, "dcv-user", result.Sessions[0].Connections[0].AuthenticatedUser)
+	require.True(t, MatchesWindowsConsole(result.Sessions[0], signedOut))
+	require.False(t, MatchesWindowsConsole(result.Sessions[0], windowsConsole("desktop-user", time.Unix(100, 0))))
+
+	// With no connection either, the DCV session stays without a Windows logon.
+	runner.responses["list-connections|console|--json"] = []byte(`[]`)
+	result = Collect(context.Background(), runner, func() vdimodel.WindowsInventory { return signedOut })
+	require.Equal(t, vdimodel.StatusOK, result.Status)
+	require.Len(t, result.Sessions, 1)
+	require.Nil(t, result.Sessions[0].WindowsSessionID)
+	require.Empty(t, result.Sessions[0].Connections)
+
+	// Unreadable connections stay partial while nobody is signed in.
+	runner.errors = map[string]error{"list-connections|console|--json": errors.New("access denied")}
+	result = Collect(context.Background(), runner, func() vdimodel.WindowsInventory { return signedOut })
+	require.Equal(t, vdimodel.StatusPartial, result.Status)
+	require.Equal(t, "could not collect DCV connections", result.Error)
 
 	// A sign-in during collection leaves the console user unverified.
+	runner.errors = nil
 	reads := []vdimodel.WindowsInventory{signedOut, windowsConsole("desktop-user", time.Unix(100, 0))}
 	result = Collect(context.Background(), runner, func() vdimodel.WindowsInventory {
 		read := reads[0]

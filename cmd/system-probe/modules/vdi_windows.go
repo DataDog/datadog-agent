@@ -113,7 +113,8 @@ func (m *vdiModule) revalidateDCVInventory(cached vdimodel.InventoryResponse) vd
 	if provider.Status != vdimodel.StatusOK {
 		return cached
 	}
-	// A shared empty snapshot is a valid zero only while the console stays empty.
+	// A shared snapshot without a Windows logon is valid only while the console
+	// stays empty.
 	windows := m.readWindows()
 	if len(provider.Sessions) == 0 && dcv.HasNoConsoleUser(windows) ||
 		len(provider.Sessions) > 0 && dcv.MatchesWindowsConsole(provider.Sessions[0], windows) {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,10 +190,12 @@ func TestDCVSignedOutConsoleReportsZeroSessions(t *testing.T) {
 	now := time.Now().UTC()
 	check := testCheck()
 	check.now = func() time.Time { return now }
+	// The DCV console session has no Windows logon and no connection.
 	check.inventoryClient = fakeAVDInventory{response: model.InventoryResponse{
 		CollectedAt: now.Add(-time.Second),
 		Providers: map[string]model.ProviderInventory{model.ProviderAWSWorkSpaces: {
 			SourceStatus: model.SourceStatus{Status: model.StatusOK},
+			Sessions:     []model.Session{{ID: "console"}},
 		}},
 	}}
 	s := mocksender.NewMockSender(t, "vdi-dcv-test")
@@ -206,16 +209,53 @@ func TestDCVSignedOutConsoleReportsZeroSessions(t *testing.T) {
 	s.AssertExpectations(t)
 }
 
+func TestDCVConnectionAtSignInScreenReportsZeroSessions(t *testing.T) {
+	now := time.Now().UTC()
+	check := testCheck()
+	check.now = func() time.Time { return now }
+	// The DCV session has a connection but no Windows logon.
+	check.inventoryClient = fakeAVDInventory{response: model.InventoryResponse{
+		CollectedAt: now.Add(-time.Second),
+		Providers: map[string]model.ProviderInventory{model.ProviderAWSWorkSpaces: {
+			SourceStatus: model.SourceStatus{Status: model.StatusOK},
+			Sessions: []model.Session{{ID: "console", Connections: []model.DesktopConnection{
+				{ConnectionID: "7", AuthenticatedUser: "dcv-user", Transport: "quic"},
+			}}},
+		}},
+	}}
+	s := mocksender.NewMockSender(t, "vdi-dcv-test")
+
+	enrichment := check.readDCVInventory(s)
+	require.NotNil(t, enrichment)
+	connectionGauge := registeredCounter{object: objectDefinition{object: "DCV Server Connections"}, def: gauge("Latency", "")}
+	connectionTags := check.dcvMetricTags(connectionGauge, "console:7", enrichment)
+	require.Contains(t, connectionTags, "vdi_user:dcv-user")
+	sessionTags := check.dcvMetricTags(registeredCounter{object: objectDefinition{object: "DCV Server Sessions"}, def: gauge("Display Count", "")}, "console", enrichment)
+	require.False(t, slices.ContainsFunc(sessionTags, func(tag string) bool { return strings.HasPrefix(tag, "vdi_session_user:") }))
+
+	base := check.baseTags()
+	connected := append(slices.Clone(base), "dcv_session_id:console", "dcv_connection_id:7", "vdi_user:dcv-user", "dcv_transport:quic")
+	s.On("Gauge", "vdi.connection.discovered", 1.0, "", base).Return().Once()
+	s.On("Gauge", "vdi.connection.enriched", 1.0, "", base).Return().Once()
+	s.On("Gauge", "vdi.connection.enrichment_coverage", 100.0, "", base).Return().Once()
+	s.On("ServiceCheck", "vdi.session_enrichment.health", servicecheck.ServiceCheckOK, "", base, "").Return().Once()
+	s.On("Gauge", "vdi.connection.connected", 1.0, "", connected).Return().Once()
+	s.On("Gauge", "vdi.session.count", 0.0, "", base).Return().Once()
+	check.submitDCVCoverage(s, enrichment)
+	s.AssertExpectations(t)
+}
+
 func TestDCVCoverageAndConnectionMetrics(t *testing.T) {
 	now := time.Now().UTC()
 	collectedAt := now.Add(-2 * time.Second)
 	connectedAt := collectedAt.Add(-time.Minute)
 	at := func(value time.Time) *time.Time { return &value }
+	windowsSessionID := uint32(2)
 	inventory := model.InventoryResponse{
 		CollectedAt: collectedAt,
 		Providers: map[string]model.ProviderInventory{model.ProviderAWSWorkSpaces: {
 			SourceStatus: model.SourceStatus{Status: model.StatusOK},
-			Sessions: []model.Session{{ID: "console:1", Connections: []model.DesktopConnection{
+			Sessions: []model.Session{{ID: "console:1", WindowsSessionID: &windowsSessionID, Connections: []model.DesktopConnection{
 				{
 					ConnectionID: "7", AuthenticatedUser: "dcv-user", Transport: "quic",
 					ConnectedAt: at(connectedAt), FirstFrameAt: at(connectedAt.Add(1500 * time.Millisecond)),
