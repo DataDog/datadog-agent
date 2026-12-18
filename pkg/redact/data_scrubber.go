@@ -8,11 +8,6 @@ package redact
 
 import "github.com/DataDog/datadog-agent/pkg/redact/scrubber"
 
-const (
-	redactedAnnotationValue = "-"
-	redactedSecret          = "********"
-)
-
 // DataScrubber allows the agent to block command-line arguments that match
 // predefined and custom sensitive words.
 type DataScrubber = scrubber.DataScrubber
