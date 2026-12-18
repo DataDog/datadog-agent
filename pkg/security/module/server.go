@@ -212,9 +212,9 @@ type SBOMAPIServer struct {
 	stopChan chan struct{}
 }
 
-// sbomReplayer hands a stream that opens the current report of every SBOM,
-// pushing each report and then flushing it to the stream, as the SBOM
-// resolver does. The reports are current once Ready closes.
+// sbomReplayer hands a stream that opens the current report of every SBOM
+// forwarded at least once, pushing each report and then flushing it to the
+// stream, as the SBOM resolver does. The reports are current once Ready closes.
 type sbomReplayer interface {
 	Replay(push func(*sbompkg.ScanResult), flush func() error) error
 	Ready() <-chan struct{}

@@ -146,6 +146,7 @@ type Data struct {
 	files         fileQuerier
 	packages      []sbomtypes.Package // per-package metadata (without the plain-text installed-file lists) kept for forwarding
 	forwardedAt   time.Time           // when a forward last claimed or copied the packages
+	forwarded     bool                // whether a forward copied the packages, which a replay waits for
 	observedSince time.Time           // when the usage of packages started being recorded
 }
 
@@ -193,12 +194,13 @@ func (d *Data) holds(report []sbomtypes.PackageWithInstalledFiles) bool {
 	return true
 }
 
-// keepUsage copies onto the packages of d the usage recorded in prev, and the
-// times it started being recorded and was last forwarded. A package keeps the
-// usage of its build, combined with that of the builds of its name and
-// architecture only prev holds, the builds an upgrade replaced, when d holds a
-// single build of them, or of its name across a change of architecture. Kernels
-// install side by side, and a removed kernel keeps its usage.
+// keepUsage copies onto the packages of d the usage recorded in prev, the times
+// it started being recorded and was last forwarded, and whether a forward
+// copied it. A package keeps the usage of its build, combined with that of the
+// builds of its name and architecture only prev holds, the builds an upgrade
+// replaced, when d holds a single build of them, or of its name across a change
+// of architecture. Kernels install side by side, and a removed kernel keeps its
+// usage.
 func (d *Data) keepUsage(prev *Data) {
 	held := make(map[sbomtypes.Package]bool, len(d.packages))
 	builds := make(map[packageLine]int)
@@ -216,6 +218,7 @@ func (d *Data) keepUsage(prev *Data) {
 		d.observedSince = prev.observedSince
 	}
 	d.forwardedAt = prev.forwardedAt
+	d.forwarded = prev.forwarded
 	kept := make(map[sbomtypes.Package]sbomtypes.Package, len(prev.packages))
 	replaced := make(map[packageLine]sbomtypes.Package)
 	replacedNames := make(map[string]sbomtypes.Package)
@@ -1000,6 +1003,19 @@ func (r *Resolver) ready() bool {
 	}
 }
 
+// forwardUnforwarded triggers the forwarding of the cached data sbom acquired,
+// if it holds packages no forward copied yet. The workload that scanned the
+// data may have stopped before its first forward, and a replay skips the data
+// until one. Must be called with sbom.Lock() already held.
+func (r *Resolver) forwardUnforwarded(sbom *SBOM) {
+	sbom.data.mu.RLock()
+	unforwarded := len(sbom.data.packages) > 0 && !sbom.data.forwarded
+	sbom.data.mu.RUnlock()
+	if unforwarded {
+		r.triggerForwarding(sbom)
+	}
+}
+
 // forward hands the current SBOM data with LastAccess to the listeners, which
 // send it to the remote collector. The core agent keeps the report until the
 // SBOM it enriches is ready. It returns at once for a stopped SBOM, and waits
@@ -1023,12 +1039,13 @@ func (r *Resolver) forward(sbom *SBOM) {
 	r.Notifier.NotifyListeners(SBOMComputed, report)
 }
 
-// Replay hands a stream that opens the current report of every SBOM, as
-// forward does, since the reports forwarded before went to the streams open
-// then. For each SBOM, it calls push with the report while it holds the lock of
-// the SBOM, so that a later forward supersedes the report, then flush, which
-// sends it. It leaves the time of the last forward as it is, and returns the
-// first error of flush.
+// Replay hands a stream that opens the current report of every SBOM forwarded
+// at least once, as forward does, since the reports forwarded before went to the
+// streams open then. An SBOM not forwarded yet waits for its first forward,
+// which every open stream gets. For each SBOM, it calls push with the report
+// while it holds the lock of the SBOM, so that a later forward supersedes the
+// report, then flush, which sends it. It leaves the time of the last forward as
+// it is, and returns the first error of flush.
 func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
 	r.sbomsLock.RLock()
 	sboms := r.sboms.Values()
@@ -1055,7 +1072,12 @@ func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) er
 }
 
 // report returns the current report of s, or nil for a stopped SBOM or one
-// without packages. A forward records its time. The lock of s must be held.
+// without packages. A forward records its time. A replay also gets nil for
+// packages no forward copied yet: the resolver records the usage of the
+// processes that ran before the scan after it, which the debounced first
+// forward waits for, and the first usage report of the host releases the host
+// SBOM that the core agent holds for it. A claim of latches sets forwardedAt
+// ahead of the forward, so forwarded alone tells. The lock of s must be held.
 func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
 	if s.state.Load() == stoppedState || s.data == nil || len(s.data.packages) == 0 {
 		return nil
@@ -1066,11 +1088,16 @@ func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
 	// Take the Data lock because *Data is shared across SBOMs via the data
 	// cache, so the SBOM lock alone does not protect the packages slice.
 	s.data.mu.Lock()
+	if !forward && !s.data.forwarded {
+		s.data.mu.Unlock()
+		return nil
+	}
 	packages := make([]sbomtypes.Package, len(s.data.packages))
 	copy(packages, s.data.packages)
 	observedSince := s.data.observedSince
 	if forward {
 		s.data.forwardedAt = time.Now()
+		s.data.forwarded = true
 	}
 	s.data.mu.Unlock()
 
@@ -1454,6 +1481,7 @@ func (r *Resolver) analyzeWorkload(sb *SBOM) error {
 
 		r.removePendingScan(sb.ContainerID)
 		r.processPendingFileEvents(sb)
+		r.forwardUnforwarded(sb)
 
 		return nil
 	}
@@ -1906,6 +1934,7 @@ func (r *Resolver) queueWorkload(sbom *SBOM) {
 		// file accesses are queued from the moment a container ID resolves, which
 		// happens before the workload selector that got us here.
 		r.processPendingFileEvents(sbom)
+		r.forwardUnforwarded(sbom)
 
 		return
 	}
