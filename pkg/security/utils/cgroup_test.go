@@ -328,8 +328,16 @@ func TestCGroupFS(t *testing.T) {
 		})
 
 		t.Run("detect-current-cgroup-path", func(t *testing.T) {
-			expectedCgroupPath := filepath.Join(tempDir, "sys/fs/cgroup/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-podf444bc33_254d_3cba_c5e8_ce94f864b774.slice/cri-containerd-6c70abd66a591fe3d997d8b1a0a4df08d35f6b2cd4a551b514533d27d7086e37.scope")
+			expectedRelPath := "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-podf444bc33_254d_3cba_c5e8_ce94f864b774.slice/cri-containerd-6c70abd66a591fe3d997d8b1a0a4df08d35f6b2cd4a551b514533d27d7086e37.scope"
+			expectedCgroupPath := filepath.Join(tempDir, "sys/fs/cgroup", expectedRelPath)
 			assert.Equal(t, expectedCgroupPath, cfs.GetRootCGroupPath())
+			assert.Equal(t, expectedRelPath, cfs.GetRootCGroupRelPath())
+
+			hostRootCfs := &CGroupFS{
+				rootCGroupPath:    filepath.Join(tempDir, "sys/fs/cgroup"),
+				cGroupMountPoints: []string{filepath.Join(tempDir, "sys/fs/cgroup")},
+			}
+			assert.Equal(t, "", hostRootCfs.GetRootCGroupRelPath())
 		})
 
 		t.Run("find-cgroup-context-ok", func(t *testing.T) {
@@ -367,8 +375,10 @@ func TestCGroupFS(t *testing.T) {
 		})
 
 		t.Run("detect-current-cgroup-path", func(t *testing.T) {
-			expectedCgroupPath := filepath.Join(tempDir, "sys/fs/cgroup/pids/docker/027b54806f2263be225a934f5f083fd6ab718ddae9aedf441195c835ebf7f17d")
+			expectedRelPath := "/pids/docker/027b54806f2263be225a934f5f083fd6ab718ddae9aedf441195c835ebf7f17d"
+			expectedCgroupPath := filepath.Join(tempDir, "sys/fs/cgroup", expectedRelPath)
 			assert.Equal(t, expectedCgroupPath, cfs.GetRootCGroupPath())
+			assert.Equal(t, expectedRelPath, cfs.GetRootCGroupRelPath())
 		})
 
 		t.Run("find-cgroup-context-ok", func(t *testing.T) {

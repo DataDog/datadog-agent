@@ -146,7 +146,7 @@ _Static_assert(__PROG_ENCRYPTION - __PROG_API == 2,
                "application_layer_next_program skips the API layer, which is only correct while gRPC is its sole program");
 
 // The TLS and QUIC programs share classification_progs with the routed programs, in the slots of the layer markers
-// and in the slot after the last routed program, which routing never tail-calls.
+// and in the slots after the last routed program, which routing never tail-calls.
 typedef enum {
     CLASSIFICATION_TLS_CLIENT_PROG = CLASSIFICATION_PROG_UNKNOWN,
     CLASSIFICATION_TLS_SERVER_PROG = __PROG_APPLICATION,
@@ -154,10 +154,11 @@ typedef enum {
     CLASSIFICATION_QUIC_PROG = __PROG_ENCRYPTION,
     // Routing stops at CLASSIFICATION_PROG_MAX without tail calling it.
     CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG = CLASSIFICATION_PROG_MAX,
+    CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG,
 } classification_tls_prog_t;
 
 // The number of entries of classification_progs
-#define CLASSIFICATION_PROGS_SIZE (CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG + 1)
+#define CLASSIFICATION_PROGS_SIZE (CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG + 1)
 
 typedef enum {
     DISPATCHER_KAFKA_PROG = 0,

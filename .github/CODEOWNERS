@@ -411,6 +411,7 @@
 /cmd/system-probe/modules/noisy_neighbor*           @DataDog/container-experiences
 /cmd/system-probe/modules/gpu*                      @DataDog/accelerator-telemetry
 /cmd/system-probe/modules/privileged_logs*          @DataDog/agent-log-pipelines
+/cmd/system-probe/modules/software_inventory*       @DataDog/windows-products
 /cmd/system-probe/windows/                          @DataDog/windows-products
 /cmd/system-probe/windows_resources/                @DataDog/windows-products
 /cmd/system-probe/main_windows*.go                  @DataDog/windows-products
@@ -944,6 +945,7 @@
 /pkg/util/pdhutil/                                                    @DataDog/windows-products
 /pkg/util/winutil/                                                    @DataDog/windows-products
 /pkg/util/winutil/iisconfig                                           @DataDog/windows-products @DataDog/ebpf-platform
+/pkg/vdi/                                                             @DataDog/windows-products
 /pkg/util/testutil/flake                                              @DataDog/agent-devx
 /pkg/util/testutil/patternscanner.go                                  @DataDog/ebpf-platform
 /pkg/util/testutil/docker                                             @DataDog/ebpf-platform
@@ -1205,6 +1207,7 @@
 /test/new-e2e/tests/anomalydetection                            @DataDog/agent-anomaly-detection
 /test/new-e2e/tests/agent-platform                              @DataDog/agent-devx
 /test/new-e2e/tests/agent-platform/common/agent_integration.go  @DataDog/agent-integrations
+/test/new-e2e/tests/agent-platform/tests/aix*                   @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-platform/tests/macos*                 @DataDog/windows-products
 /test/new-e2e/tests/agent-runtimes                              @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-data-plane                            @DataDog/agent-data-plane

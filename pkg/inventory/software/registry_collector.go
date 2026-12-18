@@ -29,6 +29,11 @@ const (
 	displayVersion  = "DisplayVersion"
 	installLocation = "InstallLocation"
 	versionField    = "Version"
+	// displayIcon, uninstallString and quietUninstallString name files of the
+	// product; they are not sent but feed Entry.uninstallFiles.
+	displayIcon          = "DisplayIcon"
+	uninstallString      = "UninstallString"
+	quietUninstallString = "QuietUninstallString"
 )
 
 // Registry-specific property names
@@ -41,6 +46,9 @@ var registryPropertiesToFetch = []string{
 	versionMinor,
 	installDate,
 	versionField,
+	displayIcon,
+	uninstallString,
+	quietUninstallString,
 }
 
 // ProfileList registry constants
@@ -269,6 +277,8 @@ func collectFromKey(root registry.Key, subkey string, view uint32) ([]*Entry, []
 				Status:      "installed",
 				Is64Bit:     view == registry.WOW64_64KEY,
 				InstallPath: properties[installLocation],
+
+				uninstallFiles: uninstallKeyFiles(properties),
 			}
 			results = append(results, entry)
 		}
@@ -279,6 +289,24 @@ func collectFromKey(root registry.Key, subkey string, view uint32) ([]*Entry, []
 		_ = sk.Close()
 	}
 	return results, warnings
+}
+
+// uninstallKeyFiles returns the files named by the DisplayIcon value and by both
+// uninstall commands of an uninstall key, as stored: GetStringValue does not
+// expand REG_EXPAND_SZ values, and a per-user value must be expanded for its user,
+// which the additional paths scan does.
+func uninstallKeyFiles(properties map[string]string) []string {
+	var files []string
+	for _, file := range []string{
+		iconFilePath(properties[displayIcon]),
+		commandExecutable(properties[uninstallString]),
+		commandExecutable(properties[quietUninstallString]),
+	} {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	return files
 }
 
 // Mounts a user's NTUSER.DAT hive under HKU\temp, returns error if unsuccessful

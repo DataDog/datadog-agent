@@ -17,9 +17,6 @@ import (
 const (
 	artifactDigestIDPrefix       = "sha256-"
 	authoredScriptCacheDirectory = "dd-authored-script"
-	// defaultMaxCacheBytes is the approximate cache size above which the least
-	// recently used artifacts are evicted. TODO: make it configurable
-	defaultMaxCacheBytes = int64(4 << 30) // 4 GiB
 )
 
 // PackageMaterializer materializes an authored-script package. MaterializationID must
@@ -37,8 +34,9 @@ type ArtifactResolver struct {
 	maxCacheBytes     int64
 }
 
-// NewArtifactResolver creates an authored-script artifact resolver.
-func NewArtifactResolver(rootDirectory string, materializer PackageMaterializer) (*ArtifactResolver, error) {
+// NewArtifactResolver creates an authored-script artifact resolver with an
+// approximate cache size budget in bytes. Values <= 0 disable eviction.
+func NewArtifactResolver(rootDirectory string, materializer PackageMaterializer, maxCacheBytes int64) (*ArtifactResolver, error) {
 	if materializer == nil {
 		return nil, errors.New("authored-script package materializer is required")
 	}
@@ -54,24 +52,19 @@ func NewArtifactResolver(rootDirectory string, materializer PackageMaterializer)
 		store:             store,
 		materializer:      materializer,
 		materializationID: materializationID,
-		maxCacheBytes:     defaultMaxCacheBytes,
+		maxCacheBytes:     maxCacheBytes,
 	}, nil
 }
 
 // NewDefaultArtifactResolver creates an artifact resolver rooted in the
-// platform-specific authored-script cache directory.
-func NewDefaultArtifactResolver(materializer PackageMaterializer) (*ArtifactResolver, error) {
+// platform-specific authored-script cache directory. Values <= 0 for
+// maxCacheBytes disable eviction.
+func NewDefaultArtifactResolver(materializer PackageMaterializer, maxCacheBytes int64) (*ArtifactResolver, error) {
 	rootDirectory, err := defaultArtifactStoreRoot()
 	if err != nil {
 		return nil, err
 	}
-	return NewArtifactResolver(rootDirectory, materializer)
-}
-
-// NewUserArtifactResolver creates an artifact resolver rooted in the current user's
-// authored-script cache directory.
-func NewUserArtifactResolver(materializer PackageMaterializer) (*ArtifactResolver, error) {
-	return NewDefaultArtifactResolver(materializer)
+	return NewArtifactResolver(rootDirectory, materializer, maxCacheBytes)
 }
 
 // Resolve returns a leased, validated local artifact, downloading and publishing

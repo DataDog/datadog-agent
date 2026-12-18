@@ -411,8 +411,9 @@ static __always_inline tls_hello_status_t parse_offered_versions(struct __sk_buf
         }
         offset += SINGLE_BYTE_LENGTH;
         __u32 list_end = offset + list_length;
-        // The list holds at least one version (RFC 8446 Section 4.2.1)
-        if (list_length < PROTOCOL_VERSION_LENGTH || list_end > progress->end) {
+        // The list holds at least one version (RFC 8446 Section 4.2.1), and fills the extension: a continued parse
+        // resumes the walk at the end of the list.
+        if (list_length < PROTOCOL_VERSION_LENGTH || list_end != progress->end) {
             return TLS_HELLO_MALFORMED;
         }
         progress->end = list_end;
@@ -602,8 +603,15 @@ static __always_inline void parse_supported_groups_extension(struct __sk_buff *s
     found->offered_pq_groups = groups;
 }
 
+// Where an extension's data is in the packet. A zero end means the extension wasn't found.
+typedef struct {
+    __u32 start;
+    __u32 end;
+} tls_extension_t;
+
 // parse_tls_extensions walks the extensions of a ClientHello or ServerHello and parses supported_versions into found,
-// for a ClientHello also supported_groups, and for a ServerHello also key_share.
+// and for a ServerHello also key_share. For a ClientHello it leaves where supported_groups is in groups, if it found
+// it: its list is read by another program, as reading it here takes the verifier past its limit on some kernels.
 // References:
 // - RFC 5246 Section 7.4.1.4 (Hello Extensions): https://tools.ietf.org/html/rfc5246#section-7.4.1.4
 // - For TLS 1.3 supported_versions extension: RFC 8446 Section 4.2.1: https://tools.ietf.org/html/rfc8446#section-4.2.1
@@ -620,18 +628,20 @@ static __always_inline void parse_supported_groups_extension(struct __sk_buff *s
 // The extensions found are parsed once, after the walk, to keep the unrolled loop small, and even if the walk stopped
 // at an extension that continues in a later packet.
 // TLS_HELLO_PARSED means supported_versions was parsed, or the walk reached the end of the extensions without it.
-// supported_versions_found tells which. Unless the status is TLS_HELLO_MALFORMED, a key_share that was read, and with
-// read_groups a well-formed supported_groups list that was read whole, is in found whatever the status. For a hello that continues
-// past the end of the packet before supported_versions has been read, resume tells where the parse goes on in the next
-// segment, including in a key_share group that the end of the packet splits.
-static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello, bool read_groups, tls_hello_resume_t *resume) {
+// supported_versions_found tells which. Unless the status is TLS_HELLO_MALFORMED, a key_share that was read is in found
+// whatever the status. For a hello that continues past the end of the packet before supported_versions has been read,
+// resume tells where the parse goes on in the next segment, including in a key_share group that the end of the packet
+// splits. A ClientHello whose supported_versions was parsed also resumes, for supported_groups only, if groups_pending
+// says no earlier segment had supported_groups and this one doesn't either. With defer_groups_walk, that resume is left
+// for the caller to hand to the continuation program: skip and remaining are then offsets in this packet, and the walk
+// restarts at the first extension.
+static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello, bool groups_pending, bool defer_groups_walk, tls_extension_t *groups, tls_hello_resume_t *resume) {
+    __u32 extensions_start = offset;
     // An extension ends after its header, so a zero end means the extension wasn't found.
     __u32 sv_start = 0;
     __u32 sv_end = 0;
     __u32 ks_start = 0;
     __u32 ks_end = 0;
-    __u32 sg_start = 0;
-    __u32 sg_end = 0;
     tls_hello_status_t walk_status = TLS_HELLO_EXTENSION_LIMIT;
 
     #pragma unroll(MAX_EXTENSIONS)
@@ -659,9 +669,9 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
         if (extension_type == SUPPORTED_VERSIONS_EXTENSION) {
             sv_start = extension_start;
             sv_end = extension_end;
-        } else if (read_groups && extension_type == SUPPORTED_GROUPS_EXTENSION) {
-            sg_start = extension_start;
-            sg_end = extension_end;
+        } else if (is_client_hello && extension_type == SUPPORTED_GROUPS_EXTENSION) {
+            groups->start = extension_start;
+            groups->end = extension_end;
         } else if (!is_client_hello && extension_type == KEY_SHARE_EXTENSION) {
             // A ClientHello key_share lists the client's shares, not the negotiated group.
             ks_start = extension_start;
@@ -680,17 +690,35 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
     if (ks_end != 0 && parse_key_share_extension(skb, ks_start, ks_end, data_end, found) == TLS_HELLO_MALFORMED) {
         return TLS_HELLO_MALFORMED;
     }
-    if (sg_end != 0) {
-        parse_supported_groups_extension(skb, sg_start, sg_end, data_end, found);
-    }
     *supported_versions_found = sv_end != 0;
+    if (is_client_hello) {
+        resume->groups_seen = !groups_pending || groups->end != 0;
+    }
+    tls_hello_status_t status = walk_status;
     if (sv_end != 0) {
         tls_versions_progress_t progress = {0};
-        tls_hello_status_t status = parse_supported_versions_extension(skb, sv_start, sv_end, data_end, found, is_client_hello, &progress);
+        status = parse_supported_versions_extension(skb, sv_start, sv_end, data_end, found, is_client_hello, &progress);
         if (status == TLS_HELLO_TRUNCATED) {
             tls_hello_resume_versions(&progress, data_end, found, resume);
+            resume->remaining = extensions_end - data_end;
+            return status;
         }
-        return status;
+        // Clients shuffle their extensions, so supported_groups can still be in the next segment.
+        if (!is_client_hello || status != TLS_HELLO_PARSED || resume->groups_seen) {
+            return status;
+        }
+        resume->groups_only = 1;
+        if (defer_groups_walk) {
+            // Setting up the resume here, or keeping the walk's status or offset until here, makes the verifier walk
+            // the parse above once per path of the walk, past its limit on 4.x kernels. So the walk restarts at the
+            // first extension, if the extensions continue past this packet.
+            if (extensions_end > data_end) {
+                resume->mode = TLS_HELLO_RESUME_EXTENSIONS;
+                resume->skip = extensions_start;
+                resume->remaining = extensions_end;
+            }
+            return status;
+        }
     }
     if (walk_status == TLS_HELLO_TRUNCATED) {
         tls_hello_resume_extensions(skb, offset, extensions_end, data_end, resume);
@@ -705,7 +733,7 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
             }
         }
     }
-    return walk_status;
+    return status;
 }
 
 // skip_random_and_session_id skips the Random (32 bytes) and the Session ID of a Client or Server Hello
@@ -750,8 +778,9 @@ static __always_inline tls_read_status_t skip_random_and_session_id(struct __sk_
 // offset points at client_version, and hello_end is the end of the ClientHello.
 // When supported_versions is present it lists the offered versions and client_version must be ignored (RFC 8446
 // Section 4.2.1), so the offered versions are published only once supported_versions has been read or is known to be
-// absent. resume is filled if the extensions continue in the next segment and the parse can resume there.
-static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, tls_info_t *tags, tls_hello_resume_t *resume) {
+// absent. resume is filled if the extensions continue in the next segment and the parse can resume there. groups is
+// where supported_groups is, if it was found and the hello isn't malformed.
+static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, tls_info_t *tags, tls_extension_t *groups, tls_hello_resume_t *resume) {
     tls_read_status_t status;
 
     __u16 client_version;
@@ -805,14 +834,14 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
             return TLS_HELLO_MALFORMED;
         }
 
-        hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true, true, resume);
+        hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true, true, true, groups, resume);
         // Like the key exchange group of a ServerHello, the groups are published once read, unless the hello is
         // malformed, so that a ClientHello whose next segment never arrives still reports them. The accepted
         // limitation is that a continued ClientHello found malformed in a later segment keeps them: clearing them then
         // would be too late, as the next packet copies them to the connection stats (take_tls_tags), whose merge only
         // fills fields that are not set.
-        if (hello_status != TLS_HELLO_MALFORMED) {
-            tags->offered_pq_groups |= found.offered_pq_groups;
+        if (hello_status == TLS_HELLO_MALFORMED) {
+            groups->end = 0;
         }
         // A supported_versions list longer than MAX_SUPPORTED_VERSIONS still publishes the versions read. Without
         // supported_versions, the extension limit means it may lie past the walk, so nothing is published.
@@ -865,7 +894,8 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
             return TLS_HELLO_MALFORMED;
         }
 
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, false, resume);
+        tls_extension_t groups = {0};
+        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, false, false, &groups, resume);
         // A ServerHello can only select TLS 1.3 in supported_versions (RFC 8446 Section 4.2.1), so one that selects
         // anything else is not a real one.
         if (hello_status == TLS_HELLO_PARSED && supported_versions_found && found.chosen_version != TLS_VERSION13) {
@@ -1019,8 +1049,8 @@ static __always_inline void count_tls_hello_status(tls_hello_status_t status) {
 // HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello publishes its version,
 // cipher suite and key exchange group (see parse_server_hello), and marks the handshake as past its ServerHello.
 // resume is filled if the hello continues in the next segment and its parse can resume there; the outcome is then
-// counted once that segment is parsed.
-static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume) {
+// counted once that segment is parsed. groups is where the supported_groups of a ClientHello is, for the caller to read.
+static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_extension_t *groups, tls_hello_resume_t *resume) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
         return;
@@ -1066,7 +1096,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->server_hello_seen = 0;
             wrapper->client_random = client_random;
         }
-        status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
+        status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, groups, resume);
     } else {
         bool retry_request = false;
         status = parse_server_hello(skb, offset, hello_end, data_end, wrapper, resume, &retry_request);

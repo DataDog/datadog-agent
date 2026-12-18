@@ -72,6 +72,23 @@ properties:
     - cloud_cost_only
     - none
     - null
+  vdi:
+    node_type: section
+    type: object
+    visibility: public
+    description: Privileged provider inventory configuration for Windows VDI integrations.
+    tags:
+    - platform_only:windows
+    - template_section:Common
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        visibility: public
+        description: |-
+          Start system-probe and enable its read-only VDI provider inventory module.
+          Configure metric collection separately in conf.d/vdi.d/conf.yaml.
   dd_url:
     node_type: setting
     type: string
@@ -10403,6 +10420,30 @@ properties:
     node_type: section
     type: object
     properties:
+      additional_paths:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+            max_depth:
+              type: integer
+          required:
+          - path
+        description: |-
+          Extra directories to scan for software on macOS and Windows, in addition to
+          the built-in sources. Each entry has a `path` (an absolute directory or glob
+          pattern) and an optional `max_depth` (1 to 16, default 4). macOS reports
+          `.app` bundles and Mach-O executables; Windows reports `.exe` files. Items
+          that a built-in source already reports are skipped.
+          Paths are scanned in order, with a shared time budget of about 25 seconds.
+          The scan examines at most 100,000 directory entries and reports at most
+          2,000 software entries across all paths. At any limit, the scan stops
+          with a warning and keeps the results found so far. These limits are fixed.
       enabled:
         node_type: setting
         type: boolean
@@ -10549,6 +10590,16 @@ properties:
         default: []
         items:
           type: string
+      checks_instance_id:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Tag the checks.execution_time and checks.first_execution_time telemetry with an
+          opaque check instance identifier (check_id: the configuration digest at the end of
+          the check ID), so instances of the same check can be told apart. It changes whenever
+          an Autodiscovery check is rescheduled on a new container, so this can create many
+          short-lived series.
       dogstatsd:
         node_type: section
         type: object
