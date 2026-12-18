@@ -136,3 +136,84 @@ func TestIsAuthenticated(t *testing.T) {
 		})
 	}
 }
+
+func TestLogout(t *testing.T) {
+	mux := setupCommonServerMux()
+	logoutHandler := newHandler(func(w http.ResponseWriter, r *http.Request, _ int32) {
+		require.Equal(t, "testtoken", r.Header.Get("X-XSRF-TOKEN"))
+		require.NotEmpty(t, r.URL.Query().Get("nocache"))
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/logout", logoutHandler.Func)
+	mux.HandleFunc("/dataservice/device", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("{}"))
+	})
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := testClient(server)
+	require.NoError(t, err)
+
+	// Not logged in yet: nothing to close
+	require.NoError(t, client.Logout(context.Background()))
+	require.Equal(t, 0, logoutHandler.numberOfCalls())
+
+	_, err = client.GetDevices(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "testtoken", client.token)
+
+	require.NoError(t, client.Logout(context.Background()))
+	require.Equal(t, 1, logoutHandler.numberOfCalls())
+	require.Empty(t, client.token)
+
+	// Already logged out: no second request
+	require.NoError(t, client.Logout(context.Background()))
+	require.Equal(t, 1, logoutHandler.numberOfCalls())
+}
+
+func TestLogoutReauthenticates(t *testing.T) {
+	mux := http.NewServeMux()
+	loginHandler := newHandler(func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/j_security_check", loginHandler.Func)
+	mux.HandleFunc("/dataservice/client/token", tokenHandler)
+	mux.HandleFunc("/logout", emptyHandler)
+	mux.HandleFunc("/dataservice/device", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("{}"))
+	})
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := testClient(server)
+	require.NoError(t, err)
+
+	for i := 1; i <= 2; i++ {
+		_, err = client.GetDevices(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, client.Logout(context.Background()))
+		require.Equal(t, i, loginHandler.numberOfCalls())
+	}
+}
+
+func TestLogoutError(t *testing.T) {
+	mux := setupCommonServerMux()
+	mux.HandleFunc("/logout", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := testClient(server)
+	require.NoError(t, err)
+	client.token = "testtoken"
+
+	require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
+	// Auth state is cleared anyway so the next call logs in again
+	require.Empty(t, client.token)
+}

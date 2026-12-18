@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +125,49 @@ func (client *Client) authenticate(ctx context.Context) error {
 		return client.login(ctx)
 	}
 	return nil
+}
+
+// Logout closes the Cisco SD-WAN API session opened by the last login, so sessions do not
+// accumulate on the Cisco Manager until they time out, which can exhaust its maximum number
+// of sessions per user. The local auth state is cleared even if the logout request fails,
+// so the next API call logs in again. It does nothing if the client is not logged in.
+func (client *Client) Logout(ctx context.Context) error {
+	client.authenticationMutex.Lock()
+	defer client.authenticationMutex.Unlock()
+
+	if client.token == "" {
+		return nil
+	}
+	token := client.token
+	client.token = ""
+	defer client.resetCookies()
+
+	// The nocache param prevents the logout response from being served from a cache
+	req, err := client.newRequest(ctx, "GET", "/logout?nocache="+strconv.FormatInt(timeNow().UnixNano(), 10), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-XSRF-TOKEN", token)
+
+	res, err := client.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, res.Body)
+
+	// Cisco Manager redirects to the login page after logging out, any non-error status means success
+	if res.StatusCode >= 400 {
+		return fmt.Errorf("logout failed, status code: %v", res.StatusCode)
+	}
+	return nil
+}
+
+// resetCookies drops the session cookie of a closed session, so it is not sent on the next login
+func (client *Client) resetCookies() {
+	if jar, err := cookiejar.New(nil); err == nil {
+		client.httpClient.Jar = jar
+	}
 }
 
 // clearAuth clears auth state
