@@ -213,6 +213,10 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
+After resolving `go.sum` merge conflicts, run `bazel run //:go_work_tidy -- -diff` to check the
+result against CI. The write mode can leave checksum entries out of order when only their
+ordering changed. Apply the ordering shown by `-diff` and run the check again.
+
 ## Module extensions
 
 Module extensions are the Bzlmod equivalent of WORKSPACE macros — they generate repos by reading tags from across the
@@ -309,6 +313,9 @@ bazel run //bazel/buildifier:test           # same check as CI
 Do not hand-write `BUILD.bazel` content that Gazelle can infer. A Gazelle extension's job is precisely to keep that
 content in sync with source files automatically. When a new language or generator is added to the binary, its rules
 become part of the same automated workflow — you do not need to know which extensions are loaded.
+
+Keep scratch Go modules and copied dependency trees outside the workspace. Gazelle indexes local Go packages even in
+Git-ignored directories, so a temporary copy under `bin/` can redirect external imports to unintended local labels.
 
 After deleting a package's last test file, check for an obsolete `dd_agent_go_test` rule: Gazelle can retain the macro
 and its stale source references. Remove the obsolete rule and its unused load explicitly.
@@ -1310,10 +1317,9 @@ Runtime compilation integrity hash files (`pkg/ebpf/bytecode/runtime/*.go`) are
 one locally: `bazel run //pkg/ebpf/bytecode:<name>_verify`.
 
 The eBPF target arch (x86_64 or aarch64) always comes from the target platform, never from a flag
-or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
-(also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
-install: `--platforms` would build the installer for that arch too, which cannot run on this host.
-`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+or the host. To stage objects for another arch, pass `--platforms` to the plain install, or run
+`//pkg/ebpf:install_object_files_{arm64,x86_64}` (also `_baloum` and `install_debug_object_files`),
+which `ebpf_pkg_install` generates. `pkg_install` always builds its installer for the host platform. On an arm64 host, `install_object_files_x86_64` and
 `install_object_files_baloum_x86_64` fail at analysis: they include the native
 `detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 

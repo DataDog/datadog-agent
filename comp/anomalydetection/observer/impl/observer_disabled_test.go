@@ -38,6 +38,29 @@ func TestNewComponentReturnsDisabledStubWhenOff(t *testing.T) {
 	require.EqualError(t, err, "no active scoped anomaly scorer")
 }
 
+func TestNewComponentOptInOnlyEnablesScopedScorer(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+
+	lc := &testLifecycle{}
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Telemetry: telemetryimpl.NewMock(t),
+		Recorder:  option.None[recorderdef.Component](),
+	})
+	require.NoError(t, err)
+
+	sub, err := provides.Comp.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &collectingScopedListener{})
+	require.NoError(t, err, "opt_in_only should auto-enable scoped anomaly scorer")
+	sub.Unsubscribe()
+}
+
 func TestNewComponentSmartSeverityProfilesForceEnableObserverAndScorer(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, `
 logs_config:

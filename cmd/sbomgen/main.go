@@ -154,8 +154,8 @@ func unmarshalImageMetadata(metaPath string) (*workloadmeta.ContainerImageMetada
 	}
 
 	var metaContent []byte
-	if strings.HasPrefix(metaPath, "@") {
-		content, err := os.ReadFile(strings.TrimPrefix(metaPath, "@"))
+	if after, ok := strings.CutPrefix(metaPath, "@"); ok {
+		content, err := os.ReadFile(after)
 		if err != nil {
 			return nil, fmt.Errorf("error reading image metadata: %w", err)
 		}

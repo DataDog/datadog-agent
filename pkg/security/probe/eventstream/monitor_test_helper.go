@@ -17,7 +17,7 @@ import (
 func NewTestMonitor() *Monitor {
 	// Initialize invalidEventStats with entries for the EventStreamMap
 	var invalidStats [maxInvalidEventCause]*GenericStats
-	for i := 0; i < int(maxInvalidEventCause); i++ {
+	for i := range int(maxInvalidEventCause) {
 		stats := makeGenericStats()
 		invalidStats[i] = &stats
 	}

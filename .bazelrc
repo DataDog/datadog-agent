@@ -232,5 +232,9 @@ common:release --//:release
 common:release --stamp
 common:release --workspace_status_command=bazel/tools/workspace-status.bat
 
+# BoringCrypto FIPS config ---------------------------------------------------------------------------------------------
+# Build Go targets with the BoringCrypto Go SDK (GOEXPERIMENT=boringcrypto + CGO_ENABLED=1 on Linux).
+common:boringcrypto --@rules_go//go/toolchain:sdk_name=boringcrypto
+
 # Local development options --------------------------------------------------------------------------------------------
 try-import %workspace%/user.bazelrc

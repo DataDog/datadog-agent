@@ -192,7 +192,7 @@ func TestProfileCorpusCoversEveryToken(t *testing.T) {
 			seen[tk] = true
 		}
 	}
-	for v := Token(0); v < End; v++ {
+	for v := range End {
 		assert.True(t, seen[v], "profileCorpus never produces %s: add a line that does", tokenToString(v))
 	}
 }

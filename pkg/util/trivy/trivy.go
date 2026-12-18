@@ -55,7 +55,7 @@ const (
 type collectorConfig struct {
 	computeDependencies bool
 	simplifyBomRefs     bool
-	usageIndex          bool // build the usage index of each SBOM
+	usageIndex          bool // build the usage index of each SBOM, and list the files of third-party dpkg and rpm packages and wheels
 }
 
 // Collector uses trivy to generate a SBOM
@@ -94,6 +94,9 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 		artifactOption = ddtrivy.TrivyOptionsOS(parallel)
 	} else {
 		artifactOption = ddtrivy.TrivyOptionsAll(parallel)
+		if scanOptions.Products {
+			artifactOption = ddtrivy.WithProductAnalyzers(artifactOption)
+		}
 	}
 
 	// agent specific config, needed so that we don't download the Java DB at runtime
@@ -104,35 +107,41 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 
 // scanWithOSFallback runs scan with the artifact options for scanOptions and
 // reports why the report lists the OS packages alone in place of the
-// application scan, if it does. Without a deadline, ddtrivy's walk and analyzer timeouts
-// bound the scan. With one, the deadline alone does. A scan with application
-// analyzers then leaves the last sbom.OSFallbackTimeout before the deadline in
-// reserve. When it fails or runs out of its own time, scanWithOSFallback runs
-// scan again with the OS analyzers alone until the deadline, so target still
-// gets its OS packages. With the reserve or less left, the application scan
-// and the OS scan get half of that time each. With scanOptions.AfterTimeout,
-// it scans the OS packages alone and reports them as the fallback of a
-// timeout.
-func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, fb fallback, err error) {
+// application scan, if it does. The options ask for the package files when c
+// builds the usage index. Without a deadline, ddtrivy's walk and analyzer
+// timeouts bound the scan. With one, the deadline alone does. A scan with
+// application analyzers then leaves the last sbom.OSFallbackTimeout before the
+// deadline in reserve. When it fails or runs out of its own time,
+// scanWithOSFallback runs scan again with the OS analyzers alone until the
+// deadline, so target still gets its OS packages. With the reserve or less
+// left, the application scan and the OS scan get half of that time each. With
+// scanOptions.AfterTimeout, it scans the OS packages alone and reports them as
+// the fallback of a timeout.
+func (c *Collector) scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, fb fallback, err error) {
 	if scanOptions.AfterTimeout && !scanOptions.OSOnly() {
 		osOptions := scanOptions
 		osOptions.Analyzers = []string{OSAnalyzers}
 		osOptions.AfterTimeout = false
-		report, _, err = scanWithOSFallback(ctx, target, osOptions, scan)
+		report, _, err = c.scanWithOSFallback(ctx, target, osOptions, scan)
 		if err != nil {
 			return report, noFallback, err
 		}
 		return report, timeoutFallback, nil
 	}
 
+	option := func(o sbom.ScanOptions) artifact.Option {
+		artifactOption := getDefaultArtifactOption(o)
+		artifactOption.PackageFiles = c.config.usageIndex
+		return artifactOption
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		report, err = scan(ctx, getDefaultArtifactOption(scanOptions))
+		report, err = scan(ctx, option(scanOptions))
 		return report, noFallback, err
 	}
 
 	deadlineOption := func(o sbom.ScanOptions) artifact.Option {
-		artifactOption := getDefaultArtifactOption(o)
+		artifactOption := option(o)
 		artifactOption.AnalyzerTimeout = 0
 		artifactOption.PostAnalyzerTimeout = 0
 		return artifactOption
@@ -205,8 +214,8 @@ func NewCollectorForCLI() *Collector {
 	}
 }
 
-// EnableUsageIndex makes c build the usage index of each SBOM, which runtime
-// usage enrichment joins to the files that run.
+// EnableUsageIndex makes c build the usage index of each SBOM and list the
+// files of third-party dpkg and rpm packages and Python wheels for the index.
 func (c *Collector) EnableUsageIndex() {
 	c.config.usageIndex = true
 }
@@ -234,7 +243,7 @@ func (c *Collector) scanFSTrivyReport(ctx context.Context, path string, scanOpti
 		artifactType = ftypes.TypeFilesystem
 	}
 	var unreadable unreadablePaths
-	report, fb, err := scanWithOSFallback(ctx, path, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
+	report, fb, err := c.scanWithOSFallback(ctx, path, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
 		unreadable.watch(&artifactOption)
 		return ddtrivy.ScanRootFS(ctx, artifactOption, trivycache.NewMemoryCache(), path, artifactType)
 	})

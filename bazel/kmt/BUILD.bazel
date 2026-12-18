@@ -108,6 +108,7 @@ SYSPROBE_TEST_TARGETS = [
     "//pkg/network/tracer/connection/fentry:fentry_test_bpf",
     "//pkg/network/tracer/connection/kprobe:kprobe_test_bpf",
     "//pkg/network/tracer/connection/sk:sk_test_bpf",
+    "//pkg/network/tracer/connection/ssl-uprobes:ssl-uprobes_test_bpf",
     "//pkg/network/tracer/connection/util:util_test_bpf",
     "//pkg/network/tracer/networkfilter:networkfilter_test",
     "//pkg/network/tracer/offsetguess:offsetguess_test_bpf",

@@ -1,0 +1,99 @@
+{
+  "generated_by": "dda inv gpu.sync-redapl-contract",
+  "dd_source_ref": "e57435164df385df93a00d5c906d5b0974d67060",
+  "schema_path": "domains/redapl/shared/udm/specs/resources/generic/gpu_fabric_switch.yaml",
+  "resource_type": "gpu_fabric_switch",
+  "relationships": [
+    {
+      "cardinality": "single",
+      "references": "host_v2",
+      "type": "contains",
+      "direction": "inbound",
+      "source": ".hostname"
+    },
+    {
+      "cardinality": "many",
+      "references": "gpu_fabric_switch",
+      "type": "connects",
+      "source": "[.links[]? | select(.remote_type == \"switch\" and .remote_switch_id != null) | .remote_switch_id] | unique"
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "required": true
+    },
+    "identity_kind": {
+      "type": "string",
+      "required": true
+    },
+    "hostname": {
+      "type": "string"
+    },
+    "pci_bus_id": {
+      "type": "string"
+    },
+    "pci_device_id": {
+      "type": "string"
+    },
+    "firmware_version": {
+      "type": "string"
+    },
+    "physical_id": {
+      "type": "int32"
+    },
+    "pci_subsystem_id": {
+      "type": "string"
+    },
+    "rack": {
+      "type": "string"
+    },
+    "chassis_serial": {
+      "type": "string"
+    },
+    "slot_number": {
+      "type": "int32"
+    },
+    "tray_index": {
+      "type": "int32"
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "required": true
+          },
+          "port": {
+            "type": "int32",
+            "required": true
+          },
+          "version": {
+            "type": "string"
+          },
+          "remote_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "switch",
+              "other",
+              "unknown"
+            ]
+          },
+          "remote_switch_id": {
+            "type": "string"
+          },
+          "remote_port": {
+            "type": "int32"
+          },
+          "remote_pci_bus_id": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "content_sha256": "223d46a7d580c8ac9706600f6251e646b6dcee09eebb2f91a8b3d36c268839f1"
+}

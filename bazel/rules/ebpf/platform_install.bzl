@@ -1,8 +1,7 @@
 """pkg_install for a payload built for a given platform.
 
-`bazel run --platforms=X <pkg_install>` also builds the installer for X, which
-cannot run on a host of another architecture. Transitioning only the payload
-keeps the installer on the host.
+This is equivalent to `bazel run --platforms=X <pkg_install>`, as a target that
+can be named without extra flags.
 """
 
 load("@rules_pkg//pkg:install.bzl", "pkg_install")

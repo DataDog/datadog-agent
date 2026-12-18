@@ -2755,7 +2755,7 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 
 	// Monotonicity: adding a single anomaly at any level never decreases max_weight_saturation.
 	baseScore := computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMaxWeightSaturation)
-	for addLevel := 0; addLevel < len(levelWeights); addLevel++ {
+	for addLevel := range len(levelWeights) {
 		nextBins := fiveMedium
 		nextBins[addLevel]++
 		nextScore := computeScoreInput(nextBins, 6, 5.0+levelWeights[addLevel], k, scoringAlgoMaxWeightSaturation)
@@ -2763,7 +2763,7 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 	}
 
 	// Homogeneous bins: mean_saturation and max_weight_saturation agree.
-	for level := 0; level < len(levelWeights); level++ {
+	for level := range len(levelWeights) {
 		var bins [5]int
 		bins[level] = 4
 		wSum := 4 * levelWeights[level]
