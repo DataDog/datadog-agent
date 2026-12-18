@@ -145,4 +145,39 @@ properties:
     type: string
     format: duration
     default: 0s
+  x509:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Set to true to enable the experimental x509 Remote Configuration client.
+      debug_ping_enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Register the x509 DebugService/Ping handler for manual staging validation. Do not enable in production.
+      secrets:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Enable experimental RC Secrets preparation using workload identity.
+          products:
+            node_type: setting
+            type: array
+            default: []
+            env_parser: comma_separated
+            items:
+              type: string
+            comment: |-
+              Exact product names allowed to prepare secret delivery. Empty denies all products.
 comment: Delegated authentication for remote_configuration
