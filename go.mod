@@ -274,6 +274,7 @@ require (
 	github.com/elastic/go-freelru v0.16.0
 	github.com/elastic/go-libaudit/v2 v2.6.3
 	github.com/elastic/go-seccomp-bpf v1.6.0
+	github.com/emicklei/go-restful/v3 v3.13.0
 	github.com/envoyproxy/gateway v1.8.3
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/fatih/color v1.19.0
@@ -505,6 +506,7 @@ require (
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.3
 	k8s.io/apimachinery v0.37.4
+	k8s.io/apiserver v0.37.3
 	k8s.io/autoscaler/vertical-pod-autoscaler v1.8.1
 	k8s.io/cli-runtime v0.37.3
 	k8s.io/client-go v0.37.4
@@ -513,6 +515,7 @@ require (
 	k8s.io/cri-client v0.37.3
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kube-aggregator v0.37.3
+	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098
 	k8s.io/kube-state-metrics/v2 v2.20.0
 	k8s.io/kubectl v0.37.3
 	k8s.io/kubelet v0.37.3
@@ -648,7 +651,6 @@ require (
 	github.com/elastic/go-perf v0.0.0-20260224073651-af0ee0c731b7 // indirect
 	github.com/elastic/lunes v0.2.2 // indirect
 	github.com/elastic/proxy-connect-dialer-go v0.1.1 // indirect
-	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
 	github.com/evanphx/json-patch v5.9.11+incompatible // indirect
@@ -1084,12 +1086,10 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
-	k8s.io/apiserver v0.37.3 // indirect
 	k8s.io/cloud-provider v0.37.1 // indirect
 	k8s.io/component-helpers v0.37.3 // indirect
 	k8s.io/csi-translation-lib v0.37.1 // indirect
 	k8s.io/kms v0.37.3 // indirect
-	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/sample-controller v0.37.1 // indirect
 	k8s.io/streaming v0.37.4 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect

@@ -1504,6 +1504,11 @@
           "version": "v1.6.0"
         },
         {
+          "importpath": "github.com/emicklei/go-restful/v3",
+          "sha256": "de61515c41eaf0be524b2c8aa7a3f321b339f19788129ac44449af7e1278fd5e",
+          "version": "v3.13.0"
+        },
+        {
           "importpath": "github.com/envoyproxy/gateway",
           "sha256": "886fab4635040b0124d408fc6980fe7dda7b3468079fba68c41e08826758b6bd",
           "version": "v1.8.3"
@@ -2659,6 +2664,11 @@
           "version": "v0.37.4"
         },
         {
+          "importpath": "k8s.io/apiserver",
+          "sha256": "4150de52935ef4372e565f3d0aa5ca91b573fdd44cb54337eecf5c66640a20e2",
+          "version": "v0.37.3"
+        },
+        {
           "importpath": "k8s.io/autoscaler/vertical-pod-autoscaler",
           "sha256": "4452c389d71d446cd27b35cf9584c50bb83671dbeac3a9a0cafc6ec7bc375357",
           "version": "v1.8.1"
@@ -2697,6 +2707,11 @@
           "importpath": "k8s.io/kube-aggregator",
           "sha256": "fad0a0575a99fd56e5476fec80a878986b54e1ada2601d6ff6179f6842f2e43a",
           "version": "v0.37.3"
+        },
+        {
+          "importpath": "k8s.io/kube-openapi",
+          "sha256": "7a597d27869ac2e98a326173eb6aa09159e8a7fbfc10db93b7b933441dcfd572",
+          "version": "v0.0.0-20260821135717-be32def86098"
         },
         {
           "importpath": "github.com/DataDog/kube-state-metrics/v2",
@@ -3287,11 +3302,6 @@
           "importpath": "github.com/elastic/proxy-connect-dialer-go",
           "sha256": "321fcb464acbd42605116e256d5d327e0daa21ddded85162c95dc35c7b862d5b",
           "version": "v0.1.1"
-        },
-        {
-          "importpath": "github.com/emicklei/go-restful/v3",
-          "sha256": "de61515c41eaf0be524b2c8aa7a3f321b339f19788129ac44449af7e1278fd5e",
-          "version": "v3.13.0"
         },
         {
           "importpath": "github.com/envoyproxy/go-control-plane/envoy",
@@ -5469,11 +5479,6 @@
           "version": "v0.8.2"
         },
         {
-          "importpath": "k8s.io/apiserver",
-          "sha256": "4150de52935ef4372e565f3d0aa5ca91b573fdd44cb54337eecf5c66640a20e2",
-          "version": "v0.37.3"
-        },
-        {
           "importpath": "k8s.io/cloud-provider",
           "sha256": "ee8353d12a8118cddd1182cfa46a51096c3066d00394e9e46fda70825998c77d",
           "version": "v0.37.1"
@@ -5492,11 +5497,6 @@
           "importpath": "k8s.io/kms",
           "sha256": "76ebc5cb17e183cf0654f3221484032ef264379bc2e08367d20c49f3b8dc3d9b",
           "version": "v0.37.3"
-        },
-        {
-          "importpath": "k8s.io/kube-openapi",
-          "sha256": "7a597d27869ac2e98a326173eb6aa09159e8a7fbfc10db93b7b933441dcfd572",
-          "version": "v0.0.0-20260821135717-be32def86098"
         },
         {
           "importpath": "k8s.io/sample-controller",

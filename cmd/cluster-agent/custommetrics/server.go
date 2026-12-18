@@ -16,7 +16,6 @@ import (
 
 	"github.com/spf13/pflag"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/apiserver"
-	basecmd "sigs.k8s.io/custom-metrics-apiserver/pkg/cmd"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/provider"
 
 	datadogclient "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/def"
@@ -41,7 +40,7 @@ var stopCh chan struct{}
 
 // DatadogMetricsAdapter TODO  <container-integrations>
 type DatadogMetricsAdapter struct {
-	basecmd.AdapterBase
+	externalMetricsAdapterBase
 }
 
 const (
@@ -123,7 +122,6 @@ func buildServerWithRetry(ctx context.Context, apiCl *as.APIClient, datadogCl op
 		cancelProvider()
 		return nil, nil, err
 	}
-	cmd.WithExternalMetrics(provider)
 
 	conf, err := cmd.Config()
 	if err != nil {
@@ -257,7 +255,7 @@ func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
 		}
 	}
 
-	return a.AdapterBase.Config()
+	return a.externalMetricsAdapterBase.Config()
 }
 
 // clearServerResources closes the connection and the server
