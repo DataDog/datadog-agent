@@ -172,13 +172,13 @@ func (s *worker) run() {
 			for i, destSender := range reliableDestinations {
 				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 					continue
 				}
 				// If an endpoint is stuck in the previous step, try to buffer the payloads if we have room to mitigate
 				// loss on intermittent failures.
 				if !destSender.lastSendSucceeded {
 					if !destSender.NonBlockingSend(payload) {
+						log.Debugf("Dropping payload for destination %s: its buffer is full while it retries", destSender.destination.Target())
 						tlmPayloadsDropped.Inc("true", strconv.Itoa(i))
 						tlmMessagesDropped.Add(float64(payload.Count()), "true", strconv.Itoa(i))
 					}
@@ -189,7 +189,6 @@ func (s *worker) run() {
 			for i, destSender := range unreliableDestinations {
 				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 					continue
 				}
 				if !destSender.NonBlockingSend(payload) {
