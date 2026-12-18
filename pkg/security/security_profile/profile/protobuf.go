@@ -248,6 +248,11 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 		return nil
 	}
 
+	// the encoded tree must hold the invariants: sync under the same lock as the encoding
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
+	}
+
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
 		Host:                 p.Header.Host,
@@ -367,6 +372,11 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 
 	if !p.selector.IsReady() {
 		return nil, errors.New("can't get profile selector, tags shouldn't be resolved yet")
+	}
+
+	// the encoded tree must hold the invariants: sync under the same lock as the encoding
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
 	}
 
 	output := adprotov1.SecurityProfile{
