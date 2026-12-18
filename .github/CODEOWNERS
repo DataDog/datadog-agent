@@ -409,7 +409,7 @@
 /cmd/system-probe/modules/tcp_queue_tracer*         @DataDog/container-integrations
 /cmd/system-probe/modules/traceroute*               @DataDog/network-path
 /cmd/system-probe/modules/ping*                     @DataDog/network-device-monitoring-core
-/cmd/system-probe/modules/language_detection*       @DataDog/container-experiences @DataDog/agent-discovery
+/cmd/system-probe/modules/language_detection*       @DataDog/container-experiences @DataDog/injection-platform
 /cmd/system-probe/modules/dynamic_instrumentation*  @DataDog/debugger-go
 /cmd/system-probe/modules/noisy_neighbor*           @DataDog/container-experiences
 /cmd/system-probe/modules/gpu*                      @DataDog/accelerator-telemetry
@@ -681,10 +681,10 @@
 /pkg/discovery/module/rust/src/procfs/fd.rs                           @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/services.rs                            @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/service_name*                          @DataDog/agent-log-pipelines
-/pkg/discovery/module/rust/src/language.rs                            @DataDog/agent-discovery
-/pkg/discovery/module/rust/src/apm.rs                                 @DataDog/agent-discovery
-/pkg/discovery/module/rust/src/procfs/maps.rs                         @DataDog/agent-discovery
-/pkg/discovery/module/rust/src/tracer_metadata.rs                     @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/language.rs                            @DataDog/container-experiences @DataDog/injection-platform
+/pkg/discovery/module/rust/src/apm.rs                                 @DataDog/injection-platform @DataDog/container-experiences
+/pkg/discovery/module/rust/src/procfs/maps.rs                         @DataDog/injection-platform @DataDog/container-experiences
+/pkg/discovery/module/rust/src/tracer_metadata.rs                     @DataDog/injection-platform @DataDog/container-experiences
 /pkg/errors/                                                          @DataDog/agent-runtimes
 /pkg/privileged-logs/                                                 @DataDog/agent-log-pipelines
 /pkg/fips                                                             @DataDog/agent-runtimes
@@ -954,7 +954,7 @@
 /pkg/util/testutil/patternscanner.go                                  @DataDog/ebpf-platform
 /pkg/util/testutil/docker                                             @DataDog/ebpf-platform
 /pkg/util/trie                                                        @DataDog/container-integrations
-/pkg/languagedetection                                                @DataDog/container-experiences @DataDog/agent-discovery
+/pkg/languagedetection                                                @DataDog/container-experiences @DataDog/injection-platform
 /pkg/logonduration                                                    @DataDog/windows-products
 /pkg/logs/                                                            @DataDog/agent-log-pipelines
 /pkg/logs/launchers/container                                         @DataDog/agent-log-pipelines @DataDog/container-integrations
