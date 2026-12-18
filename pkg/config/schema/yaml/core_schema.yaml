@@ -6374,14 +6374,17 @@ properties:
                 node_type: setting
                 type: integer
                 default: 30
+                comment: Minimum number of metric points required before classifying a series kind.
               max_points:
                 node_type: setting
                 type: integer
                 default: 30
+                comment: Maximum number of recent metric points inspected when classifying a series kind.
               transition_confirmations:
                 node_type: setting
                 type: integer
                 default: 3
+                comment: Consecutive classifications required before switching an already classified series kind.
     tags:
     - full-agent-only:true
   appsec:
