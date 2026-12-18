@@ -37,7 +37,7 @@ func mustEffectiveConfig(t *testing.T, obs *observerImpl) EffectiveObserverConfi
 	return eff
 }
 
-func TestGetEffectiveConfig_LegacyAndScorerHistory(t *testing.T) {
+func TestGetEffectiveConfig_DefaultsAndScorerHistory(t *testing.T) {
 	obs := newTestObserverForEffectiveConfig(t, `
 anomaly_detection:
   anomaly_scorer:
@@ -64,21 +64,24 @@ anomaly_detection:
 	require.NoError(t, obs.Reset(settings, storageCfg))
 
 	eff := mustEffectiveConfig(t, obs)
-	require.False(t, eff.UseMetricPipeline)
-	require.Nil(t, eff.MetricPipelineAnomalyCutoff)
-	require.Nil(t, eff.StablePipeline)
-	require.Nil(t, eff.LinearPipeline)
+	require.True(t, eff.UseMetricPipeline)
+	require.NotNil(t, eff.MetricPipelineAnomalyCutoff)
+	require.True(t, *eff.MetricPipelineAnomalyCutoff)
+	require.NotNil(t, eff.StablePipeline)
+	require.NotNil(t, eff.LinearPipeline)
 	require.Equal(t, []string{"Gauge", "Count"}, eff.AllowedMetricTypes)
 	require.Equal(t, DefaultBaselineConfig(), eff.Baseline)
 	require.Equal(t, DefaultLogCountBucketConfig(), eff.LogCountBuckets)
 	require.Equal(t, storageCfg, eff.Storage)
 
-	// Legacy metric detectors and log_failure must all be present.
-	for _, name := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight", LogFailureDetectorName, LogErrorCountExtractorName, "log_metrics_extractor", "log_pattern_extractor", "time_cluster", "anomaly_scorer"} {
+	// Legacy metric detectors are removed; metric pipeline and non-metric components must be present.
+	for _, legacy := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight"} {
+		require.NotContains(t, eff.Components, legacy)
+	}
+	for _, name := range []string{LogFailureDetectorName, LogErrorCountExtractorName, "log_metrics_extractor", "log_pattern_extractor", "time_cluster", "anomaly_scorer"} {
 		require.Contains(t, eff.Components, name)
 	}
-	require.Equal(t, true, eff.Components["bocpd"]["enabled"])
-	require.Equal(t, json.Number("20"), eff.Components["bocpd"]["warmup_points"])
+	require.Equal(t, true, eff.Components["anomaly_scorer"]["enabled"])
 
 	// TrackScorerHistory forces MaxBuckets=math.MaxInt64 internally for UI charts,
 	// but the effective config must not leak MaxInt64 into max_buckets.
@@ -90,10 +93,10 @@ anomaly_detection:
 	require.False(t, hasMaxBuckets, "TrackScorerHistory must not leak MaxInt64 into effective max_buckets")
 
 	// The returned config shares no memory with the running components.
-	eff.Components["bocpd"]["enabled"] = false
+	eff.Components["anomaly_scorer"]["enabled"] = false
 	eff.AllowedMetricTypes[0] = "Rate"
 	again := mustEffectiveConfig(t, obs)
-	require.Equal(t, true, again.Components["bocpd"]["enabled"])
+	require.Equal(t, true, again.Components["anomaly_scorer"]["enabled"])
 	require.Equal(t, []string{"Gauge", "Count"}, again.AllowedMetricTypes)
 }
 

@@ -223,7 +223,7 @@ class TestLocalF1Pipeline(unittest.TestCase):
             (eval_combinations, {}),
             (eval_bayesian, {}),
             (eval_pipeline, {}),
-            (eval_component, {"component": "log_failure"}),
+            (eval_component, {"component": "anomaly_scorer"}),
         ]
         for task, kwargs in tasks:
             with (
