@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fix the container creation time reported for Kubernetes containers. The
+    Agent reports the creation time only when the container runtime provides
+    it.
