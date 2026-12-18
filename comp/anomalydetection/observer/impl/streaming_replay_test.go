@@ -67,7 +67,10 @@ func TestStreamingStorageWarmsSparseBOCPD(t *testing.T) {
 	for _, warmup := range []int{40, 60} {
 		cfg := DefaultBOCPDConfig()
 		cfg.WarmupPoints = warmup
-		settings := ComponentSettings{configs: map[string]any{"bocpd": cfg}}
+		settings := ComponentSettings{
+			LinearPipeline: &LinearPipelineConfig{Enabled: false},
+			configs:        map[string]any{"bocpd": cfg},
+		}
 		storageCfg, err := StorageConfigForComponents(settings)
 		require.NoError(t, err)
 		storage := newTimeSeriesStorageWith(storageCfg)
