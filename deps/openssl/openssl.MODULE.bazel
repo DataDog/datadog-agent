@@ -20,6 +20,9 @@ http_archive(
     build_file = "//deps/openssl:openssl.BUILD.bazel",
     files = {
         "datadog-aix.conf": "//deps/openssl:datadog-aix.conf",
+        "native.bzl": "//deps/openssl:overlay/native.bzl",
+        "sources.bzl": "//deps/openssl:overlay/sources.bzl",
+        "generate.pl": "//deps/openssl:overlay/generate.pl",
     },
     patch_strip = 1,
     patches = [
