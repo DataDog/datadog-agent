@@ -1148,10 +1148,14 @@ var codeSuffixes = []string{
 var sharedLibrary = regexp.MustCompile(`\.so(\.[0-9][0-9A-Za-z_]*)*$`)
 
 // holdsCode reports whether file can hold code that a process runs: an
-// executable, a shared library, a kernel module or a module of an interpreter.
+// executable, a shared library, a kernel module or a module of an interpreter,
+// all regular files, as the mode of the event tells when it names a kind.
 // Files under /etc hold configuration, the shell snippets of profile.d that
 // every login sources included.
 func holdsCode(file *model.FileEvent) bool {
+	if kind := file.Mode & syscall.S_IFMT; kind != 0 && kind != syscall.S_IFREG {
+		return false
+	}
 	if strings.HasPrefix(file.PathnameStr, "/etc/") {
 		return false
 	}
@@ -1171,7 +1175,8 @@ func codeName(name string) bool {
 
 // holdsHostCode reports whether the host file of an open holds code, as its
 // name tells or its start as an ELF file or a script does. Some packages give
-// data files the mode of an executable. On a read error, the mode decides.
+// data files the mode of an executable. For a file other than a regular one,
+// and on a read error, the mode decides.
 func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 	if codeName(path.Base(file.PathnameStr)) {
 		return true
@@ -1181,6 +1186,11 @@ func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 		return true
 	}
 	defer f.Close()
+	// A read of a FIFO or a device waits for data in the runtime poller,
+	// whatever O_NONBLOCK says.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	head := make([]byte, 4)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -1413,9 +1423,10 @@ func (r *Resolver) getSBOM(containerID containerutils.ContainerID) *SBOM {
 // ResolvePackage returns the package that owns file, which the process of pc
 // runs or opens, and records the access as usage of the package. The path of
 // file must be resolved. It returns nil for a file procfs names with
-// deletedSuffix, after recording its usage.
+// deletedSuffix, after recording its usage, and for the placeholder of a
+// process the probe could not resolve, whose zero credentials read as root.
 func (r *Resolver) ResolvePackage(pc *model.ProcessContext, file *model.FileEvent) *sbomtypes.Package {
-	if !file.IsPathnameStrResolved || file.PathResolutionError != nil {
+	if !file.IsPathnameStrResolved || file.PathResolutionError != nil || isPlaceholder(pc) {
 		return nil
 	}
 
@@ -1512,6 +1523,14 @@ func (r *Resolver) latches(d *Data, previous, now time.Time) bool {
 	return false
 }
 
+// isPlaceholder reports whether pc is the placeholder the probe gives the event
+// of a process it could not resolve. The placeholder holds the container of the
+// cgroup the kernel reports, with zero credentials and an empty name, so the
+// gates on the name and the root flag would misread it.
+func isPlaceholder(pc *model.ProcessContext) bool {
+	return pc.Source == model.ProcessCacheEntryFromPlaceholder
+}
+
 // runsAsRoot reports whether a process runs as root, by its real or effective
 // UID, as a setuid-root binary run by another user does.
 func runsAsRoot(pc *model.ProcessContext) bool {
@@ -1596,7 +1615,7 @@ func (r *Resolver) HostPackageVersion(path string) string {
 // waited settleDelay, and only if the file is still at its path then and holds
 // code. An open arriving while maxOpened opens wait is dropped.
 func (r *Resolver) ResolveOpen(pc *model.ProcessContext, file *model.FileEvent) {
-	if !holdsCode(file) || readsCode(pc) {
+	if isPlaceholder(pc) || !holdsCode(file) || readsCode(pc) {
 		return
 	}
 	if pc.ContainerContext.ContainerID != "" {

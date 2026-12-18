@@ -86,6 +86,9 @@ var (
 	// MetricDentryERPCResolutionTimeUs is the counter of eRPC average erpc dentry resolution time in a given instant, in microseconds
 	// Tags: -
 	MetricDentryERPCResolutionTimeUs = newRuntimeMetric(".dentry_resolver.erpc_avg_resolution_time_usec")
+	// MetricDentryMapKeyMismatch is the counter of userspace pathnames map lookups rejected due to a recycled LRU slot key mismatch
+	// Tags: -
+	MetricDentryMapKeyMismatch = newRuntimeMetric(".dentry_resolver.map_key_mismatch")
 
 	// DNS Resolver metrics
 

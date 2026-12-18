@@ -473,6 +473,11 @@ func printKomponentCode(komp *komponent) string {
 				// override the file given to --config.
 				return fmt.Sprintf("res.%s = l.loadKubeletConfigFileMeta(%s, flags[\"--config-dir\"])", toGoField(c.flagName), v)
 			}
+			if c.flagName == "image-credential-provider-config" {
+				// The credential providers can take credentials in their
+				// arguments and environment.
+				return fmt.Sprintf("res.%s = l.statConfigFileMeta(%s)", toGoField(c.flagName), v)
+			}
 			return fmt.Sprintf("res.%s, _ = l.loadConfigFileMeta(%s)", toGoField(c.flagName), v)
 		case "*K8sKubeletConfigFileMeta":
 			return fmt.Sprintf("res.%s = l.loadKubeletConfigFileMeta(%s)", toGoField(c.flagName), v)

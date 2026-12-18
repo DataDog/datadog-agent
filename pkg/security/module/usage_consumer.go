@@ -7,6 +7,8 @@
 package module
 
 import (
+	"google.golang.org/grpc"
+
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
@@ -33,12 +35,21 @@ func NewUsageConsumer(cmdServer *CommandServer, evm *eventmonitor.EventMonitor, 
 		probe:         evm.Probe,
 	}
 
-	sbomServer := NewSBOMAPIServer(evm.Probe, stopChan)
-
-	seclog.Debugf("Registering SBOM collector server")
-	sbomapi.RegisterSBOMCollectorServer(c.grpcCmdServer.ServiceRegistrar(), sbomServer)
+	registerSBOMCollector(c.grpcCmdServer.ServiceRegistrar(), NewSBOMAPIServer(evm.Probe, stopChan))
 
 	return c, nil
+}
+
+// registerSBOMCollector registers server on registrar where it serves the
+// runtime usage of packages. Elsewhere, as in eBPF-less mode, the core agent
+// finds the service missing and sends its SBOMs without waiting for usage.
+func registerSBOMCollector(registrar grpc.ServiceRegistrar, server *SBOMAPIServer) {
+	if !server.servesUsage() {
+		seclog.Warnf("the probe resolves no SBOMs, so system-probe serves no runtime usage of packages")
+		return
+	}
+	seclog.Debugf("Registering SBOM collector server")
+	sbomapi.RegisterSBOMCollectorServer(registrar, server)
 }
 
 // ID returns the identifier for the usage consumer

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -21,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/opencontainers/go-digest"
 
 	dimage "github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/client"
@@ -59,6 +61,52 @@ func buildDockerLayerPaths(inspect dimage.InspectResponse) ([]ftypes.LayerPath, 
 	return out, nil
 }
 
+// dockerOpaqueDirs returns the directories that each overlay2 layer marks
+// opaque, from the tar-split metadata in the daemon's layer store, with an
+// error for the layers it could not read. A layer directory is
+// <root>/overlay2/<cache-id>/diff, and its metadata is in
+// <root>/image/overlay2/layerdb/sha256/<chain-id>, whose cache-id file names
+// the layer directory.
+func dockerOpaqueDirs(ctx context.Context, layers []ftypes.LayerPath) (map[string][]string, error) {
+	diffIDs := make([]digest.Digest, len(layers))
+	for i, l := range layers {
+		diffIDs[i] = digest.Digest(l.DiffID)
+	}
+	chainIDs := computeChainIDs(diffIDs)
+	var errs readErrors
+	dirs := make(map[string][]string)
+	for _, i := range opaqueLayers(layers) {
+		l := layers[i]
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		layerDir := filepath.Dir(l.Path)
+		if filepath.Base(l.Path) != "diff" || filepath.Base(filepath.Dir(layerDir)) != "overlay2" {
+			errs.add(fmt.Errorf("layer %s: %s is outside an overlay2 store", l.DiffID, l.Path))
+			continue
+		}
+		meta := filepath.Join(filepath.Dir(filepath.Dir(layerDir)), "image", "overlay2", "layerdb", chainIDs[i].Algorithm().String(), chainIDs[i].Encoded())
+		cacheID, err := os.ReadFile(filepath.Join(meta, "cache-id"))
+		if err != nil {
+			errs.add(err)
+			continue
+		}
+		if strings.TrimSpace(string(cacheID)) != filepath.Base(layerDir) {
+			errs.add(fmt.Errorf("layer %s: %s names layer directory %q, want %q", l.DiffID, meta, cacheID, filepath.Base(layerDir)))
+			continue
+		}
+		d, err := readTarSplitOpaqueDirs(filepath.Join(meta, "tar-split.json.gz"))
+		if err != nil {
+			errs.add(err)
+			continue
+		}
+		if len(d) > 0 {
+			dirs[l.DiffID] = d
+		}
+	}
+	return dirs, errs.err()
+}
+
 // DockerCollector defines the docker collector name
 const DockerCollector = "docker"
 
@@ -66,17 +114,12 @@ const DockerCollector = "docker"
 func convertDockerImage(ctx context.Context, client client.ImageAPIClient, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*image, func(), error) {
 	cleanup := func() {}
 
-	// <image_name>:<tag> pattern like "alpine:3.15"
-	// or
-	// <image_name>@<digest> pattern like "alpine@sha256:21a3deaa0d32a8057914f36584b5288d2e5ecc984380bc0118285c70fa8c9300"
-	imageID := imgMeta.Name
+	// A name can name another image: the bare repository name of a
+	// digest-only image names the one tagged latest.
+	imageID := imgMeta.ID
 	inspectResult, err := client.ImageInspect(ctx, imageID)
 	if err != nil {
-		imageID = imgMeta.ID // <image_id> pattern like `5ac716b05a9c`
-		inspectResult, err = client.ImageInspect(ctx, imageID)
-		if err != nil {
-			return nil, cleanup, fmt.Errorf("unable to inspect the image (%s): %w", imageID, err)
-		}
+		return nil, cleanup, fmt.Errorf("unable to inspect the image (%s): %w", imageID, err)
 	}
 
 	historyResult, err := client.ImageHistory(ctx, imageID)
@@ -159,7 +202,7 @@ func (c *Collector) ScanDockerImage(ctx context.Context, imgMeta *workloadmeta.C
 		for i, l := range layers {
 			paths[i] = l.Path
 		}
-		report, err := c.scanOverlayFS(ctx, paths, fakeContainer, imgMeta, scanOptions)
+		report, err := c.scanOverlayFS(ctx, paths, fakeContainer, imgMeta, scanOptions, dockerOpaqueDirs)
 		switch {
 		case err == nil:
 			return report, "overlayfs", nil
