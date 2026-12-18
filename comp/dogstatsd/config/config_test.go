@@ -15,10 +15,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
-// ptr is a small helper that returns a pointer to the given value. Used below
-// to express the tri-state (true, false, unset) of each config key in the
-// truth table.
-//
 // TestTruthTable exhaustively verifies the DogStatsD routing truth table from
 // https://github.com/DataDog/saluki/issues/1334#issuecomment-4292253054.
 //
