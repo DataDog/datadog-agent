@@ -8,22 +8,31 @@ package resolvedenvimpl
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync"
 
+	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	resolvedenv "github.com/DataDog/datadog-agent/comp/core/resolvedenv/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/fargate"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
+	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clusterid"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	tagutil "github.com/DataDog/datadog-agent/pkg/util/tags"
 	"github.com/DataDog/datadog-agent/pkg/version"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // Requires defines the dependencies of the resolvedenv component.
 type Requires struct {
+	Config   config.Component
 	Hostname hostnameinterface.Component
 }
 
@@ -34,16 +43,19 @@ type Provides struct {
 
 // resolvers holds the functions that resolve each value. Tests replace them.
 type resolvers struct {
-	detectedFeatures func() env.FeatureMap
-	isSidecar        func() bool
-	clusterName      func(ctx context.Context, hostname string) string
-	clusterID        func() (string, error)
-	cachedClusterID  func() (string, bool)
-	agentVersion     func() string
-	agentFlavor      func() string
+	detectedFeatures  func() env.FeatureMap
+	isSidecar         func() bool
+	clusterName       func(ctx context.Context, hostname string) string
+	clusterID         func() (string, error)
+	cachedClusterID   func() (string, bool)
+	agentVersion      func() string
+	agentFlavor       func() string
+	staticTags        func(ctx context.Context) []string
+	configuredInstall func() *pb.InstallInfo
+	installSignature  func() (installinfo.InstallSignature, error)
 }
 
-func defaultResolvers() resolvers {
+func defaultResolvers(cfg config.Component) resolvers {
 	return resolvers{
 		detectedFeatures: env.GetDetectedFeatures,
 		isSidecar:        fargate.IsSidecar,
@@ -52,17 +64,80 @@ func defaultResolvers() resolvers {
 		cachedClusterID:  clusterid.Cached,
 		agentVersion:     func() string { return version.AgentVersion },
 		agentFlavor:      flavor.GetFlavor,
+		staticTags: func(ctx context.Context) []string {
+			return tagutil.GetStaticTagsSlice(ctx, cfg)
+		},
+		configuredInstall: func() *pb.InstallInfo {
+			return configuredInstall(cfg)
+		},
+		installSignature: func() (installinfo.InstallSignature, error) {
+			return installinfo.ReadOrCreateInstallSignature(configDir(cfg), installType())
+		},
 	}
+}
+
+// configDir returns the directory of the Agent configuration file, or an empty string when the Agent didn't load a
+// configuration file.
+func configDir(cfg config.Component) string {
+	if cfg.ConfigFileUsed() == "" {
+		return ""
+	}
+	return filepath.Dir(cfg.ConfigFileUsed())
+}
+
+// configuredInstall returns the install signature set in the configuration, or nil when none is set. The
+// Kubernetes deployments set it through the DD_INSTRUMENTATION_INSTALL_* environment variables. It contains only the
+// values that are set, as in the trace-agent.
+func configuredInstall(cfg config.Component) *pb.InstallInfo {
+	var info *pb.InstallInfo
+	if cfg.IsConfigured("apm_config.install_id") {
+		info = &pb.InstallInfo{}
+		info.InstallId = proto.String(cfg.GetString("apm_config.install_id"))
+	}
+	if cfg.IsConfigured("apm_config.install_time") {
+		if info == nil {
+			info = &pb.InstallInfo{}
+		}
+		info.InstallTime = proto.Int64(cfg.GetInt64("apm_config.install_time"))
+	}
+	if cfg.IsConfigured("apm_config.install_type") {
+		if info == nil {
+			info = &pb.InstallInfo{}
+		}
+		info.InstallType = proto.String(cfg.GetString("apm_config.install_type"))
+	}
+	return info
+}
+
+// installType returns the install type of a new install signature. It uses the same rules as the trace-agent, which
+// also creates the install signature file.
+func installType() string {
+	if env.IsContainerized() {
+		if os.Getenv("DD_APM_ENABLED") != "" {
+			return "docker_single_step"
+		}
+		return "docker_manual"
+	}
+	return "manual"
 }
 
 type resolvedEnv struct {
 	hostname  hostnameinterface.Component
 	resolvers resolvers
+
+	// The static tags are fixed for the lifetime of the Agent, and resolving them can query the Cluster Agent, so
+	// they are resolved once, on the first request.
+	staticTagsOnce sync.Once
+	staticTags     []string
+
+	// The install signature is cached after it is read or created. A failure is retried on the next request.
+	installMu  sync.Mutex
+	installSig *installinfo.InstallSignature
 }
 
 // NewComponent creates a new resolvedenv component.
 func NewComponent(reqs Requires) Provides {
-	return Provides{Comp: newResolvedEnv(reqs.Hostname, defaultResolvers())}
+	return Provides{Comp: newResolvedEnv(reqs.Hostname, defaultResolvers(reqs.Config))}
 }
 
 func newResolvedEnv(hostname hostnameinterface.Component, r resolvers) *resolvedEnv {
@@ -92,6 +167,45 @@ func (r *resolvedEnv) Get(ctx context.Context) *pb.ResolvedEnvironment {
 			Version: nonEmpty(r.resolvers.agentVersion()),
 			Flavor:  nonEmpty(r.resolvers.agentFlavor()),
 		},
+		Install:    r.install(),
+		StaticTags: r.getStaticTags(ctx),
+	}
+}
+
+// getStaticTags returns the static tags of the Agent. It resolves them on the first call only.
+func (r *resolvedEnv) getStaticTags(ctx context.Context) []string {
+	r.staticTagsOnce.Do(func() {
+		// The result is kept for later requests, so don't let the cancellation of this request cut it short.
+		r.staticTags = slices.Clone(r.resolvers.staticTags(context.WithoutCancel(ctx)))
+	})
+	return slices.Clone(r.staticTags)
+}
+
+// install returns the install signature of the Agent, or nil when the Agent can't read or create it. As in the
+// trace-agent, an install signature set in the configuration takes precedence over the install signature file, and
+// the Agent then doesn't read or create the file.
+func (r *resolvedEnv) install() *pb.InstallInfo {
+	if info := r.resolvers.configuredInstall(); info != nil {
+		return info
+	}
+
+	r.installMu.Lock()
+	defer r.installMu.Unlock()
+
+	if r.installSig == nil {
+		sig, err := r.resolvers.installSignature()
+		if err != nil {
+			log.Debugf("Unable to read or create the install signature for the resolved environment: %v", err)
+			return nil
+		}
+		r.installSig = &sig
+	}
+
+	installTime := r.installSig.InstallTime
+	return &pb.InstallInfo{
+		InstallId:   nonEmpty(r.installSig.InstallID),
+		InstallType: nonEmpty(r.installSig.InstallType),
+		InstallTime: &installTime,
 	}
 }
 

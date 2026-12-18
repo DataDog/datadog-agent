@@ -38,6 +38,12 @@ func TestGetResolvedEnvironment(t *testing.T) {
 			Version: proto.String("7.99.0"),
 			Flavor:  proto.String("agent"),
 		},
+		Install: &pb.InstallInfo{
+			InstallId:   proto.String("0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11"),
+			InstallType: proto.String("docker_manual"),
+			InstallTime: proto.Int64(1700000000),
+		},
+		StaticTags: []string{"kube_cluster_name:my-cluster", "kube_distribution:eks"},
 	}
 	server := &serverSecure{resolvedEnv: resolvedenvmock.New(t, want)}
 
@@ -53,4 +59,6 @@ func TestGetResolvedEnvironment(t *testing.T) {
 	require.NotNil(t, decoded.Host.Hostname)
 	assert.Equal(t, "", decoded.Host.GetHostname())
 	assert.Nil(t, decoded.Kubernetes.ClusterId)
+	assert.Equal(t, int64(1700000000), decoded.Install.GetInstallTime())
+	assert.Equal(t, []string{"kube_cluster_name:my-cluster", "kube_distribution:eks"}, decoded.GetStaticTags())
 }
