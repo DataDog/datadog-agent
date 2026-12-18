@@ -391,6 +391,26 @@ LANG=en_US.UTF-8
         assert_eq!(path.unwrap(), cert_in(&config_dir));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ipc_cert_refuses_a_fifo_config_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("datadog.yaml");
+        crate::test_helpers::make_fifo(&config);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(resolve_ipc_cert_file_path(&config, |_| None));
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reading a FIFO config must not wait for a writer")
+            .expect_err("a FIFO config must not guess the path");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::InvalidInput),
+            "{err:#}"
+        );
+    }
+
     #[test]
     fn ipc_cert_times_out_on_a_stalled_config_read() {
         let dir = tempfile::tempdir().unwrap();
