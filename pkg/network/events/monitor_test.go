@@ -65,6 +65,30 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		assert.Equal(t, "cid_exec", p.ContainerID.Get().(string), "container id mismatch")
 	})
 
+	t.Run("test exec uses the process's fork time", func(t *testing.T) {
+		forkTime := time.Now()
+		ev := &model.Event{
+			BaseEvent: model.BaseEvent{
+				Type: uint32(model.ExecEventType),
+				ProcessContext: &model.ProcessContext{
+					Process: model.Process{
+						PIDContext: model.PIDContext{
+							Pid: 2233,
+						},
+						ForkTime: forkTime,
+						ExecTime: forkTime.Add(time.Millisecond),
+					},
+				},
+				FieldHandlers: &model.FakeFieldHandlers{},
+			},
+		}
+		evHandler := &eventConsumerWrapper{}
+		_p := evHandler.Copy(ev)
+		require.IsType(t, &Process{}, _p, "Copy should return a *events.Process")
+		// the same key as the fork event's entry, so the exec replaces it
+		assert.Equal(t, forkTime.UnixNano(), _p.(*Process).StartTime)
+	})
+
 	t.Run("test fork process attributes", func(t *testing.T) {
 		now := time.Now()
 		ev := &model.Event{
@@ -153,7 +177,7 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		m := _m.(*Process)
 		require.NotNil(t, m, "Process should not be nil")
 		assert.Equal(t, uint32(1234), m.Pid)
-		assert.Equal(t, now.UnixNano(), m.StartTime)
+		assert.Equal(t, forkTime.UnixNano(), m.StartTime)
 		assert.EqualValues(t, []*intern.Value{
 			intern.GetByString("env:env"),
 			intern.GetByString("service:service"),
@@ -163,7 +187,7 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		assert.Equal(t, "cid_tracer_memfd", m.ContainerID.Get().(string), "container id mismatch")
 	})
 
-	t.Run("test tracer_memfd_sealed uses ExecTime when newer", func(t *testing.T) {
+	t.Run("test tracer_memfd_sealed uses ForkTime when ExecTime is newer", func(t *testing.T) {
 		now := time.Now()
 		execTime := now.Add(5 * time.Second)
 		ev := &model.Event{
@@ -188,7 +212,7 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		_m := evHandler.Copy(ev)
 		require.IsType(t, &Process{}, _m, "Copy should return a *events.Process")
 		m := _m.(*Process)
-		assert.Equal(t, execTime.UnixNano(), m.StartTime, "StartTime should be ExecTime when ExecTime is after ForkTime")
+		assert.Equal(t, now.UnixNano(), m.StartTime, "StartTime should be the process's ForkTime, which also keys its exec entry")
 	})
 
 	t.Run("test tracer_memfd_sealed uses ForkTime when newer", func(t *testing.T) {
