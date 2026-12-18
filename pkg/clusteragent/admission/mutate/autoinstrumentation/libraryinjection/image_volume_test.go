@@ -8,6 +8,7 @@
 package libraryinjection_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -207,11 +208,35 @@ func TestImageVolumeProvider_InjectInjectorAndLibrary_AppendsSymlinkCommand(t *t
 		Package:  libraryinjection.NewLibraryImageFromFullRef("gcr.io/datadoghq/dd-lib-java-init:v1", "v1"),
 	}).Status)
 
+	// Injecting the same library again must not duplicate its symlink command.
+	require.Equal(t, libraryinjection.MutationStatusInjected, provider.InjectLibrary(pod, libraryinjection.LibraryConfig{
+		Language: "python",
+		Package:  libraryinjection.NewLibraryImageFromFullRef("gcr.io/datadoghq/dd-lib-python-init:v3", "v3"),
+	}).Status)
+
 	require.Len(t, pod.Spec.InitContainers, 1)
 	require.Len(t, pod.Spec.InitContainers[0].Args, 1)
 	script := pod.Spec.InitContainers[0].Args[0]
+	pythonLink := `ln -sfn "/datadog-images/lib/python/datadog-init/package" "/datadog-etc/libs/python"`
+	javaLink := `ln -sfn "/datadog-images/lib/java/datadog-init/package" "/datadog-etc/libs/java"`
 	assert.Contains(t, script, `set -e`)
 	assert.Contains(t, script, `ln -sfn "/datadog-images/injector$p" "/datadog-etc/injector/${p##*/}"`)
-	assert.Contains(t, script, `ln -sfn /datadog-images/lib/python/datadog-init/package /datadog-etc/libs/python`)
-	assert.Contains(t, script, `ln -sfn /datadog-images/lib/java/datadog-init/package /datadog-etc/libs/java`)
+	assert.Equal(t, 1, strings.Count(script, pythonLink))
+	assert.Equal(t, 1, strings.Count(script, javaLink))
+
+	// Several libraries share a single symlink mount, and no image mount uses a SubPath.
+	require.Len(t, pod.Spec.Containers, 1)
+	libsMounts := 0
+	imageMounts := 0
+	for _, m := range pod.Spec.Containers[0].VolumeMounts {
+		if m.MountPath == "/opt/datadog/apm/library" {
+			libsMounts++
+		}
+		if strings.HasPrefix(m.MountPath, "/datadog-images/") {
+			imageMounts++
+			assert.Empty(t, m.SubPath, "image volume mount %s must not use SubPath", m.MountPath)
+		}
+	}
+	assert.Equal(t, 1, libsMounts)
+	assert.Equal(t, 3, imageMounts, "injector, python and java images")
 }

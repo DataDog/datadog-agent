@@ -148,7 +148,7 @@ func (p *ImageVolumeProvider) InjectLibrary(pod *corev1.Pod, cfg LibraryConfig) 
 
 	// Append symlink creation for this library to the preload init container script.
 	libsLinksDir := etcMountPath + "/" + etcLibsSubPath
-	symlinkCmd := fmt.Sprintf(`ln -sfn %s/%s %s/%s`, libImageMountPath, librarySubPath, libsLinksDir, cfg.Language)
+	symlinkCmd := fmt.Sprintf(`ln -sfn "%s/%s" "%s/%s"`, libImageMountPath, librarySubPath, libsLinksDir, cfg.Language)
 	for i := range pod.Spec.InitContainers {
 		if pod.Spec.InitContainers[i].Name == InjectLDPreloadInitContainerName && len(pod.Spec.InitContainers[i].Args) > 0 {
 			if !strings.Contains(pod.Spec.InitContainers[i].Args[0], symlinkCmd) {
