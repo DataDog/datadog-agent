@@ -979,6 +979,55 @@ func TestHintSlotsShareHints(t *testing.T) {
 	assert.NotEmpty(t, hints)
 }
 
+func TestContainsFoldLargeInput(t *testing.T) {
+	// The first character of the hint is everywhere in one case, nowhere in the other: the search must stay linear,
+	// as on a large JSON value scrubbed with ScrubJSON
+	data := []byte(strings.Repeat("a", 4*1024*1024))
+	assert.False(t, containsFold(data, "aws"))
+	assert.True(t, containsFold(append(data, "AwS"...), "aws"))
+	upper := []byte(strings.Repeat("A", 4*1024*1024))
+	assert.False(t, containsFold(upper, "aws"))
+	assert.True(t, containsFold(append(upper, "aWs"...), "aws"))
+}
+
+func TestHintsIgnoreCaseAreLowerCase(t *testing.T) {
+	// containsFold only finds hints given in lower case
+	found := false
+	for _, r := range DefaultScrubber.singleLineReplacers {
+		if !r.hintsIgnoreCase {
+			continue
+		}
+		found = true
+		require.NotEmpty(t, r.Hints, "a replacer that ignores the case of its hints has some")
+		for _, hint := range r.Hints {
+			assert.Equal(t, strings.ToLower(hint), hint)
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestContainsFold(t *testing.T) {
+	for _, tc := range []struct {
+		data, hint string
+		want       bool
+	}{
+		{"AWS_SECRET", "secret", true},
+		{"SeCrEt", "secret", true},
+		{"x secret", "secret", true},
+		{"secre", "secret", false},
+		{"sxcret secreT", "secret", true},
+		{"Scrt S S secret", "secret", true},
+		{"no match here", "secret", false},
+		{"", "secret", false},
+		{"anything", "", true},
+		{"a3t", "a3t", true},
+		{"A3T", "a3t", true},
+		{"[aws]", "aws", true},
+	} {
+		assert.Equal(t, tc.want, containsFold([]byte(tc.data), tc.hint), "%q in %q", tc.hint, tc.data)
+	}
+}
+
 func TestHintSlotsFit(t *testing.T) {
 	// A hint slot at or above maxHintSlots still scrubs right, but its replacers look for their hints one by one
 	for _, r := range DefaultScrubber.singleLineReplacers {
@@ -1419,6 +1468,7 @@ const (
 func TestAWSCredentials(t *testing.T) {
 	id, secret := awsTestAccessKeyID, awsTestSecretAccessKey
 	sessionToken := "IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQ=="
+	otherSecret := "je7MtGbClwBF/2Zp9Utk/h3yCo8nvbEXAMPLEKEY"
 	for _, tc := range []struct {
 		name, in, out string
 	}{
@@ -1445,6 +1495,63 @@ func TestAWSCredentials(t *testing.T) {
 		{"cli flag with space",
 			`run --aws-secret-access-key ` + secret + ` --region us-east-1`,
 			`run --aws-secret-access-key ******** --region us-east-1`},
+		// A value separated from its key by whitespace only, not 40 characters long, so the contextual secret
+		// access key replacer can't catch it
+		{"session token cli flag with space",
+			`aws configure set --aws-session-token ` + sessionToken + ` --profile dev`,
+			`aws configure set --aws-session-token ******** --profile dev`},
+		{"image history ENV session token without equal sign",
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SESSION_TOKEN ` + sessionToken,
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SESSION_TOKEN ********`},
+		{"security token with space and quotes",
+			`--aws-security-token "` + sessionToken + `"`,
+			`--aws-security-token "********"`},
+		{"secret key with space and tab", "AWS_SECRET_KEY \t" + secret[:30], "AWS_SECRET_KEY \t********"},
+		// After a flag or an ENV instruction, a value is masked whatever it looks like
+		{"cli flag with space and plain value",
+			`--aws-session-token AbcdefghijklmnopQRST --region us-east-1`,
+			`--aws-session-token ******** --region us-east-1`},
+		{"image history ENV with short value",
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY short`,
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY ********`},
+		{"cli flag without value", `--aws-session-token --region us-east-1`, `--aws-session-token --region us-east-1`},
+		{"cli flag with space in escaped JSON",
+			`{"cmd":"aws configure --aws-session-token \"` + sessionToken + `\" --profile dev"}`,
+			`{"cmd":"aws configure --aws-session-token \"********\" --profile dev"}`},
+		// The distance to an AWS keyword is counted in characters, not bytes
+		{"secret after multibyte text",
+			`AWS ` + strings.Repeat("漢", 22) + ` ` + secret,
+			`AWS ` + strings.Repeat("漢", 22) + ` ********`},
+		{"secret after a multibyte delimiter",
+			`AWS ` + strings.Repeat("x", 63) + `漢` + secret,
+			`AWS ` + strings.Repeat("x", 63) + `漢********`},
+		{"secret too far after multibyte text",
+			`AWS ` + strings.Repeat("漢", 65) + ` ` + secret,
+			`AWS ` + strings.Repeat("漢", 65) + ` ` + secret},
+		{"session token with space in brackets",
+			`args=[--aws-session-token ` + sessionToken + `]`,
+			`args=[--aws-session-token ********]`},
+		{"session token with space in parentheses",
+			`(AWS_SESSION_TOKEN ` + sessionToken + `)`,
+			`(AWS_SESSION_TOKEN ********)`},
+		// The syntax around a masked value is kept
+		{"empty JSON value",
+			`{"accessKeyId":"` + id + `","sessionToken":""}`,
+			`{"accessKeyId":"AKIA************MPLE","sessionToken":""}`},
+		{"empty escaped JSON value", `"{\"SessionToken\":\"\"}"`, `"{\"SessionToken\":\"\"}"`},
+		{"value in brackets", `args=[--aws-session-token=some-token]`, `args=[--aws-session-token=********]`},
+		{"value in parentheses", `(AWS_SECRET_ACCESS_KEY=short)`, `(AWS_SECRET_ACCESS_KEY=********)`},
+		{"value in braces", `{aws_session_token=some-token}`, `{aws_session_token=********}`},
+		{"query parameter",
+			`GET /path?session_token=some-token&region=us-east-1`,
+			`GET /path?session_token=********&region=us-east-1`},
+		// Key names and keywords in any case
+		{"mixed case key name", `AWS_SeCrEt_ACCESS_KEY=some-value`, `AWS_SeCrEt_ACCESS_KEY=********`},
+		{"mixed case key name with space", `SeSsIoN_ToKeN ` + sessionToken, `SeSsIoN_ToKeN ********`},
+		{"mixed case keyword", `Amzn s3 key ` + secret + `, ok`, `Amzn s3 key ********, ok`},
+		{"session token with space and non-base64 characters",
+			`AWS_SESSION_TOKEN Abcdefghijklmno1-rest_of.the-secret`,
+			`AWS_SESSION_TOKEN ********`},
 		// Key names
 		{"dotted key", `foo.backup.archive.aws.secretkey=` + secret, `foo.backup.archive.aws.secretkey=********`},
 		{"short secret", `AWS_SECRET_ACCESS_KEY=short`, `AWS_SECRET_ACCESS_KEY=********`},
@@ -1472,11 +1579,23 @@ func TestAWSCredentials(t *testing.T) {
 			`Using AWS credentials AKIA************MPLE:********`},
 		{"after keyword", `amazon s3 key ` + secret + `, ok`, `amazon s3 key ********, ok`},
 		{"temporary access key ID", `ASIAIOSFODNN7EXAMPLE`, `ASIA************MPLE`},
+		{"two secrets after one keyword",
+			`AWS keys: ` + secret + ` ` + otherSecret,
+			`AWS keys: ******** ********`},
+		{"secrets after two keywords",
+			`aws ` + secret + ` and amazon ` + otherSecret,
+			`aws ******** and amazon ********`},
 		// Left as is
 		{"region", `Using AWS region us-east-1`, `Using AWS region us-east-1`},
 		{"unset variable",
 			`AWS_SECRET_ACCESS_KEY is not set, using the instance profile`,
 			`AWS_SECRET_ACCESS_KEY is not set, using the instance profile`},
+		{"word after key name",
+			`AWS_SESSION_TOKEN RefreshCredentialsFailed, retrying`,
+			`AWS_SESSION_TOKEN RefreshCredentialsFailed, retrying`},
+		{"path after key name",
+			`session_token /var/run/secrets/eks.amazonaws.com/serviceaccount/token`,
+			`session_token /var/run/secrets/eks.amazonaws.com/serviceaccount/token`},
 		{"secret without AWS context", `request id ` + secret, `request id ` + secret},
 		{"secret too far from AWS context",
 			`AWS ` + strings.Repeat("x", 70) + ` ` + secret,
@@ -1492,6 +1611,40 @@ func TestAWSCredentials(t *testing.T) {
 			assertClean(t, tc.in, tc.out)
 		})
 	}
+}
+
+func TestAWSCredentialsPreserveENC(t *testing.T) {
+	encScrubber := NewWithDefaults()
+	encScrubber.SetPreserveENC(true)
+	secret := awsTestSecretAccessKey
+	for _, tc := range []struct {
+		name, in, out, outWithoutENC string
+	}{
+		{"ENC value", `AWS_SESSION_TOKEN=ENC[aws_token]`, `AWS_SESSION_TOKEN=ENC[aws_token]`, `AWS_SESSION_TOKEN=********`},
+		{"quoted ENC value", `{"secretAccessKey":"ENC[aws_key]"}`, `{"secretAccessKey":"ENC[aws_key]"}`, `{"secretAccessKey":"********"}`},
+		{"ENC value after flag", `--aws-session-token ENC[aws_token]`, `--aws-session-token ENC[aws_token]`, `--aws-session-token ********`},
+		{"secret and unrelated ENC on the line",
+			`AWS key ` + secret + ` password=ENC[db_password]`,
+			`AWS key ******** password=ENC[db_password]`,
+			`AWS key ******** password=********`},
+		{"secret inside an ENC handle",
+			`AWS key ENC[backend ` + secret + ` path]`,
+			`AWS key ENC[backend ` + secret + ` path]`,
+			`AWS key ENC[backend ******** path]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleaned, err := encScrubber.ScrubBytes([]byte(tc.in))
+			require.NoError(t, err)
+			assert.Equal(t, tc.out, string(cleaned))
+			assert.Equal(t, tc.outWithoutENC, ScrubLine(tc.in))
+		})
+	}
+}
+
+func TestAWSCredentialsManyOnALine(t *testing.T) {
+	// every secret is masked, each keyword and candidate visited once
+	in := strings.Repeat(`aws `+awsTestSecretAccessKey+` `, 2000)
+	assert.Equal(t, strings.Repeat(`aws ******** `, 2000), ScrubLine(in))
 }
 
 func TestAWSCredentialsYAML(t *testing.T) {

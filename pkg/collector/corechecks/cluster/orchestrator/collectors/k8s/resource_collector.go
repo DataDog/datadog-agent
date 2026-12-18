@@ -41,6 +41,8 @@ type Collector interface {
 	Source() sources.EventSource
 	// GVR returns the group, version and API resource that the collector watches, which discovery checks.
 	GVR() schema.GroupVersionResource
+	// ClusterScoped reports whether the collected resource is cluster-scoped, when discovery knows it.
+	ClusterScoped() bool
 }
 
 // ResourceCollector collects one version of a resource of the registry, from its source.
@@ -65,7 +67,6 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 			IsStable:                             resource.IsEnabled(),
 			IsMetadataProducer:                   processing.IsMetadataProducer,
 			IsManifestProducer:                   true,
-			IsGenericCollector:                   processing.IsGeneric,
 			SupportsManifestBuffering:            !resource.IgnoreManifestBuffer,
 			SupportsTerminatedResourceCollection: !resource.IgnoreDeletions,
 			Group:                                resource.Group,
@@ -97,6 +98,11 @@ func NewResourceCollectors(d registry.Dependencies) []Collector {
 // GVR returns the group, version and API resource that the collector watches.
 func (c *ResourceCollector) GVR() schema.GroupVersionResource {
 	return c.resource.GVR(c.metadata.Version)
+}
+
+// ClusterScoped reports whether the collected resource is cluster-scoped.
+func (c *ResourceCollector) ClusterScoped() bool {
+	return c.resource.ClusterScoped
 }
 
 // Source returns the informer or the event source of the resource.
@@ -199,7 +205,6 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
-		Tagger:    rcfg.Tagger,
 		HostName:  rcfg.HostName,
 	}
 }

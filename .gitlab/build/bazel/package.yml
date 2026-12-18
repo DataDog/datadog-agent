@@ -125,7 +125,7 @@ bazel:package:dogstatsd:suse-amd64:
 .bazel:package:ddot:
   extends: .bazel:package
   variables:
-    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:rpm"
+    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:debian_dbg //packages/ddot:rpm //packages/ddot:rpm_dbg"
 
 bazel:package:ddot:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:ddot]

@@ -186,6 +186,7 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_OOM_KILL_ENABLED",
     "DD_PACKET_CAPTURE_ENABLED",
     "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
+    "DD_VDI_ENABLED",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
     // Read by `crate::logging`, not by a gate, but a test that resolves them must not
@@ -286,6 +287,7 @@ mod tests {
             "DD_OOM_KILL_ENABLED",
             "DD_PACKET_CAPTURE_ENABLED",
             "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
+            "DD_VDI_ENABLED",
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
             "DD_LOG_LEVEL",

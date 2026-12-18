@@ -9,16 +9,22 @@
 enhancements:
   - |
     APM: When it runs in Kubernetes, the trace-agent adds the ``peer.k8s.cluster.uid`` and
-    ``peer.k8s.namespace`` peer tags to trace stats of calls whose peer hostname is a fully qualified
-    in-cluster name: ``<service>.<namespace>.svc``, ``<service>.<namespace>.svc.cluster.local`` and the
-    headless service pod forms ``<pod>.<service>.<namespace>.svc[.cluster.local]``, with an optional port.
-    The namespace is read from the name, and the Agent does not check that the service exists. Only the
-    ``cluster.local`` cluster domain is recognized; fully qualified names under other cluster domains get no
-    tags. Short names such as ``<service>`` or ``<service>.<namespace>``, IP addresses and other names get
-    no tags. The peer hostname is the highest precedence non-empty source of ``peer.hostname`` on the span
-    (for example ``peer.hostname``, ``server.address`` or ``out.host``). This applies to stats computed by
-    the Agent and by tracers. The cluster UID comes from ``DD_ORCHESTRATOR_CLUSTER_ID`` or the Cluster
-    Agent; until it is known, no tags are added. The cluster UID is the cluster of the receiving Agent, so
-    the tags are wrong for spans that tracers in another cluster send to this Agent. To opt out, set ``apm_config.peer_tags_k8s_scope.enabled``
+    ``peer.k8s.namespace`` peer tags to trace stats of calls whose peer hostname names a Kubernetes service:
+    a fully qualified in-cluster name, or a bare service name. Fully qualified names are
+    ``<service>.<namespace>.svc``, ``<service>.<namespace>.svc.cluster.local`` and the headless service pod
+    forms ``<pod>.<service>.<namespace>.svc[.cluster.local]``, with an optional port; the namespace is read
+    from the name. Only the ``cluster.local`` cluster domain is recognized. A bare ``<service>``, with an optional port, gets the
+    namespace of the calling container, assuming standard cluster DNS: custom DNS policies or search domains
+    and host-network pods can resolve it elsewhere. ``<service>.<namespace>`` gets no tags, because it can
+    also name a pod of a headless service in the namespace of the calling container. IP addresses and other
+    names get no tags either. The Agent does not check that the service exists. The peer hostname is the
+    highest precedence non-empty source of ``peer.hostname`` on the span, for example ``peer.hostname``,
+    ``server.address`` or ``out.host``. This applies to stats computed by the Agent and by tracers. For stats
+    computed by tracers, bare names get no tags when the ``disable_cid_stats`` APM feature is enabled
+    (``DD_APM_FEATURES=disable_cid_stats``): the Agent then drops the container ID and tags of the stats, so
+    the namespace of the calling container is unknown. The
+    cluster UID comes from ``DD_ORCHESTRATOR_CLUSTER_ID`` or the Cluster Agent; until it is known, no tags are
+    added. The cluster UID is the cluster of the receiving Agent, so the tags are wrong for spans that tracers
+    in another cluster send to this Agent. To opt out, set ``apm_config.peer_tags_k8s_scope.enabled``
     (``DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED``) to ``false``. Disabling ``apm_config.peer_tags_aggregation``
     also disables these tags.

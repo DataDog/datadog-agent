@@ -53,10 +53,15 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // TLS_TAGS_* bits about the handshake in info
+    __u8 flags;
     // TLS_SIDE_* bits of the sides whose records are encrypted from now on in this handshake: they sent a TLS 1.2
     // ChangeCipherSpec, or an application data record. Fills tail padding.
     __u8 encrypted_sides;
 } tls_info_wrapper_t;
+
+// The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
+#define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
@@ -99,10 +104,15 @@ typedef struct {
     __u8 offered_versions;
     // The hello is a ServerHello
     __u8 server_hello;
-    __u8 _pad;
-    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    // ClientHello: supported_versions was parsed and published, and the walk goes on only for supported_groups
+    __u8 groups_only;
+    // ServerHello: the key_share group, read in the first or a continued segment, published when the parse ends
     __u16 key_exchange_group;
-    __u8 _pad2[2];
+    // ServerHello: the cipher suite, which tells when the parse ends whether the tags entry still holds this handshake's
+    __u16 cipher_suite;
+    // ClientHello: a supported_groups extension was found, whether or not its list could be read
+    __u8 groups_seen;
+    __u8 _pad[3];
 } tls_hello_resume_t;
 
 // A hello whose parse continues in a later segment, keyed by the normalized tuple
