@@ -6,16 +6,39 @@
 package fakeintake
 
 import (
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/bazelbuild/rules_go/go/runfiles"
+
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
-	"github.com/DataDog/datadog-agent/test/fakeintake/version"
 )
 
+// imageDigestRlocationpath locates the digest of the image built from the sources.
+var imageDigestRlocationpath string
+
+// imageDigest reads the digest at imageDigestRlocationpath.
+var imageDigest = sync.OnceValues(func() (string, error) {
+	path, err := runfiles.Rlocation(imageDigestRlocationpath)
+	if err != nil {
+		return "", fmt.Errorf("please either run `dda inv new-e2e-tests.run` or set E2E_FAKEINTAKE_IMAGE_OVERRIDE: %w", err)
+	}
+	digest, err := os.ReadFile(path)
+	return strings.TrimSpace(string(digest)), err
+})
+
 // ImageURL returns the fakeintake image for the given registry-qualified image
-// name: the FakeintakeImageOverride runner parameter if set, else <image>:<version.Tag>.
+// name: the FakeintakeImageOverride runner parameter if set, else <image>@<digest>.
 func ImageURL(image string) string {
 	if override, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.FakeintakeImageOverride, ""); err == nil && override != "" {
 		return override
 	}
-	return image + ":" + version.Tag
+	digest, err := imageDigest()
+	if err != nil {
+		panic(err)
+	}
+	return image + "@" + digest
 }

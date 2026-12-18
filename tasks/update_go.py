@@ -87,7 +87,6 @@ def update_go(
     _update_go_mods(warn, version, include_otel_modules)
     bazel("run", "//pkg/template:generate")
     tidy(ctx)
-    bazel("run", "//test/fakeintake/version:write_version")  # last
 
     if release_note:
         releasenote_path = _create_releasenote(ctx, version)

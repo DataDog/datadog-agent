@@ -4,13 +4,15 @@ docker_build_fakeintake:
   stage: container_build
   rules:
     - !reference [.except_light_pipeline]
-    - !reference [.on_fakeintake_changes]
-    - !reference [.on_fakeintake_changes_on_main]
-    - !reference [.on_fakeintake_changes_on_release_branch]
+    - when: on_success
   id_tokens:
     DDSIGN_ID_TOKEN:
       aud: image-integrity
   script:
     - ref=$(bazel run //test/fakeintake:push -- --tag=v$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA --print=manifest)
     - ddsign sign $ref
+    - echo "FAKEINTAKE_DIGEST=${ref#*@}" | tee fakeintake.env
+  artifacts:
+    reports:
+      dotenv: fakeintake.env
   retry: 2

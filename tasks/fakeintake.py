@@ -28,9 +28,3 @@ def test(_):
     """
     print(color_message("DEPRECATED - use `bazel test //test/fakeintake/...` instead", "orange"))
     bazel("test", "//test/fakeintake/...")
-
-
-@task
-def check_version_bump(_):
-    print(color_message("DEPRECATED - use `bazel test //test/fakeintake/version:write_version_test` instead", "orange"))
-    bazel("test", "//test/fakeintake/version:write_version_test")

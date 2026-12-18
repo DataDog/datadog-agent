@@ -1198,7 +1198,7 @@
 /test/e2e-framework/components/kubernetes/mokka/                @DataDog/accelerator-telemetry @DataDog/agent-devx
 /test/e2e-framework/components/windows/                         @DataDog/windows-products
 /test/fakeintake/                                               @DataDog/agent-devx
-/test/fakeintake/version/VERSION                                # do not notify anyone
+/test/fakeintake/gitlab_source_paths.yaml                       # do not notify anyone
 /test/fakeintake/aggregator/ndmAggregator.go                    @DataDog/network-device-monitoring-core
 /test/fakeintake/aggregator/ndmAggregator_test.go               @DataDog/network-device-monitoring-core
 /test/fakeintake/aggregator/ndmflowAggregator.go                @DataDog/network-device-monitoring-integrations
