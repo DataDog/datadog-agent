@@ -10,12 +10,12 @@ package utils
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 type mockProcess struct {
@@ -444,7 +444,7 @@ func TestOpenRegularFile(t *testing.T) {
 	regular := filepath.Join(dir, "regular")
 	require.NoError(t, os.WriteFile(regular, []byte("content"), 0o644))
 	fifo := filepath.Join(dir, "fifo")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o644))
+	require.NoError(t, unix.Mkfifo(fifo, 0o644))
 
 	f, fi, err := OpenRegularFile(regular)
 	require.NoError(t, err)
@@ -467,7 +467,7 @@ func TestOpenRegularFile(t *testing.T) {
 
 func TestReadProcessFileLimitFIFO(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
+	require.NoError(t, unix.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	defer root.Close()
