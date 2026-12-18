@@ -158,7 +158,7 @@ func TestParseKubeletPods_InitContainerWithoutStatus(t *testing.T) {
 	for _, c := range wmPod.InitContainers {
 		names = append(names, c.Name)
 	}
-	assert.Equal(t, []string{"init-fabric-proxy", "fabric-proxy"}, names, "init containers keep spec order, including the one without status")
+	require.Equal(t, []string{"init-fabric-proxy", "fabric-proxy"}, names, "init containers keep spec order, including the one without status")
 	assert.Equal(t, "init1", wmPod.InitContainers[0].ID)
 	assert.Empty(t, wmPod.InitContainers[1].ID)
 }
