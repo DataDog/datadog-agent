@@ -38,7 +38,10 @@ const (
 // redeclared locally for the same module-boundary reason as the Container Apps
 // names above.
 //
-// A function app is one with FUNCTIONS_WORKER_RUNTIME or
+// Only web apps get a workload identity. Function apps are left out: standalone
+// DDOT isn't expected to run alongside Azure Functions, so there's no
+// .azurefunctions variant and a function app uses the host-based metric. A
+// function app is one with FUNCTIONS_WORKER_RUNTIME or
 // FUNCTIONS_EXTENSION_VERSION set, the same check as the OTel azurefunctions
 // resource detector. FUNCTIONS_WORKER_RUNTIME alone isn't enough: the Flex
 // Consumption plan deprecates it in favor of functionAppConfig.runtime, while
@@ -74,9 +77,15 @@ func isAzureContainerApps() bool {
 	return exists
 }
 
-func isAzureAppService() bool {
+// isAzureAppServiceWebApp reports whether otel-agent runs in an App Service web
+// app. Function apps also set WEBSITE_SITE_NAME, so they're excluded.
+func isAzureAppServiceWebApp() bool {
 	_, exists := os.LookupEnv(websiteSiteNameEnvVar)
-	return exists
+	return exists && !isAzureFunctionApp()
+}
+
+func isAzureFunctionApp() bool {
+	return os.Getenv(functionsWorkerRuntimeEnvVar) != "" || os.Getenv(functionsExtensionVersionEnvVar) != ""
 }
 
 func isCloudRun() bool {
@@ -94,12 +103,9 @@ type acaIdentity struct {
 	resourceGroup  string
 }
 
-// azureAppServiceIdentity holds the Azure App Service identifying attributes
-// read from environment variables. isFunction distinguishes a function app from
-// a web app. name, subscriptionID and resourceGroup are required for both;
-// instance is required for web apps only (see ddotAzureAppServiceRunningMetric).
+// azureAppServiceIdentity holds the identifying attributes of an Azure App
+// Service web app, read from environment variables. All four are required.
 type azureAppServiceIdentity struct {
-	isFunction     bool
 	name           string
 	subscriptionID string
 	resourceGroup  string
@@ -136,7 +142,7 @@ type workloadIdentity struct {
 }
 
 // detectWorkloadIdentity checks whether otel-agent is running on ECS Fargate,
-// Azure Container Apps, Azure App Service (web or function app) or Cloud Run
+// Azure Container Apps, an Azure App Service web app or Cloud Run
 // (service or function). It makes a network call on ECS Fargate (the ECS Task
 // Metadata Endpoint v4) and on Cloud Run (the GCP metadata server), so callers
 // go through workloadIdentityCache rather than calling it on every flush.
@@ -161,7 +167,7 @@ func detectWorkloadIdentity(ctx context.Context) (workloadIdentity, error) {
 				resourceGroup:  os.Getenv(azureResourceGroupEnvVar),
 			},
 		}, nil
-	case isAzureAppService():
+	case isAzureAppServiceWebApp():
 		return workloadIdentity{azureAppService: detectAzureAppServiceIdentity()}, nil
 	case isCloudRun():
 		md, err := fetchGCPServerlessMetadata(ctx)
@@ -282,9 +288,7 @@ func detectAzureAppServiceIdentity() *azureAppServiceIdentity {
 	if owner, _, found := strings.Cut(os.Getenv(websiteOwnerNameEnvVar), "+"); found {
 		subscriptionID = owner
 	}
-	isFunction := os.Getenv(functionsWorkerRuntimeEnvVar) != "" || os.Getenv(functionsExtensionVersionEnvVar) != ""
 	return &azureAppServiceIdentity{
-		isFunction:     isFunction,
 		name:           os.Getenv(websiteSiteNameEnvVar),
 		subscriptionID: subscriptionID,
 		resourceGroup:  os.Getenv(websiteResourceGroupEnvVar),

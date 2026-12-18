@@ -578,7 +578,7 @@ func (c *serializerConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
 // the tag value, so the billing host tag stays stable regardless of what
 // hostname OTel telemetry happens to report.
 //
-// On ECS Fargate, Azure Container Apps, Azure App Service (web or function app)
+// On ECS Fargate, Azure Container Apps, an Azure App Service web app
 // or Cloud Run (service or function), wi identifies the workload and the metric
 // is tagged with the workload's identity instead of a hostname, since those
 // workloads have no host identity. An incomplete identity falls back to the
@@ -682,40 +682,26 @@ func ddotAzureContainerAppsRunningMetric(aca *acaIdentity, timestamp float64, ta
 }
 
 // ddotAzureAppServiceRunningMetric creates a built-in metric for an Azure App
-// Service web app (.azureappservices) or function app (.azurefunctions), tagged
-// with the app name, subscription ID and resource group. Tag keys match the
-// community DD exporter's otel.datadog_exporter.metrics.running.azureappservices
-// and .azurefunctions metrics.
-//
-// Web apps are also tagged with instance (COMPUTERNAME), the instance identity
-// App Service billing uses and serverless-init reports. The community exporter
-// doesn't have it yet only because OTel resource detectors don't emit it
-// (SVLS-9901). Function apps aren't: OTel semantic conventions say faas.instance
-// shouldn't be set for Azure Functions.
-//
-// It returns nil unless every tag for the variant is present.
+// Service web app, tagged with the app name, subscription ID, resource group and
+// instance (COMPUTERNAME). The first three match the community DD exporter's
+// otel.datadog_exporter.metrics.running.azureappservices. The exporter doesn't
+// have instance yet only because OTel resource detectors don't emit it
+// (SVLS-9901); it's the instance identity App Service billing uses and
+// serverless-init reports. It returns nil unless all four are present.
 func ddotAzureAppServiceRunningMetric(app *azureAppServiceIdentity, timestamp float64, tags []string) *metrics.Serie {
-	if app.name == "" || app.subscriptionID == "" || app.resourceGroup == "" {
+	if app.name == "" || app.subscriptionID == "" || app.resourceGroup == "" || app.instance == "" {
 		return nil
 	}
 
-	name := "otel.ddot_collector.metrics.running.azurefunctions"
-	allTags := []string{
+	allTags := append([]string{
 		"name:" + app.name,
 		"subscription_id:" + app.subscriptionID,
 		"resource_group:" + app.resourceGroup,
-	}
-	if !app.isFunction {
-		if app.instance == "" {
-			return nil
-		}
-		name = "otel.ddot_collector.metrics.running.azureappservices"
-		allTags = append(allTags, "instance:"+app.instance)
-	}
-	allTags = append(allTags, tags...)
+		"instance:" + app.instance,
+	}, tags...)
 
 	return &metrics.Serie{
-		Name:   name,
+		Name:   "otel.ddot_collector.metrics.running.azureappservices",
 		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
 		MType:  metrics.APIGaugeType,
 		Tags:   tagset.CompositeTagsFromSlice(allTags),

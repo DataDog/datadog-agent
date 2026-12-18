@@ -375,38 +375,12 @@ func TestAddRunningMetric_AzureAppService(t *testing.T) {
 	assert.Contains(t, tags, "instance:lw0sdlwk000001")
 }
 
-// Function apps get no instance tag (OTel semantic conventions say faas.instance
-// shouldn't be set for Azure Functions), so they don't need one to be emitted.
-func TestAddRunningMetric_AzureFunctions(t *testing.T) {
-	c := newTestSerializerConsumer(ddot, true)
-	c.sawMetric = true
-
-	c.addRunningMetric("agent-hostname", workloadIdentity{azureAppService: &azureAppServiceIdentity{
-		isFunction:     true,
-		name:           "my-func",
-		subscriptionID: "sub-123",
-		resourceGroup:  "my-rg",
-		instance:       "lw0sdlwk000001",
-	}})
-
-	require.Len(t, c.series, 1)
-	assert.Equal(t, "otel.ddot_collector.metrics.running.azurefunctions", c.series[0].Name)
-	assert.Empty(t, c.series[0].Host)
-	tags := c.series[0].Tags.UnsafeToReadOnlySliceString()
-	assert.Contains(t, tags, "name:my-func")
-	assert.Contains(t, tags, "subscription_id:sub-123")
-	assert.Contains(t, tags, "resource_group:my-rg")
-	for _, tag := range tags {
-		assert.NotContains(t, tag, "instance:")
-	}
-}
-
 func TestAddRunningMetric_AzureAppService_IncompleteIdentityFallsBackToHost(t *testing.T) {
 	for name, app := range map[string]azureAppServiceIdentity{
-		"missing name":             {subscriptionID: "sub-123", resourceGroup: "my-rg", instance: "i"},
-		"missing subscription_id":  {name: "my-site", resourceGroup: "my-rg", instance: "i"},
-		"missing resource_group":   {name: "my-site", subscriptionID: "sub-123", instance: "i"},
-		"web app missing instance": {name: "my-site", subscriptionID: "sub-123", resourceGroup: "my-rg"},
+		"missing name":            {subscriptionID: "sub-123", resourceGroup: "my-rg", instance: "i"},
+		"missing subscription_id": {name: "my-site", resourceGroup: "my-rg", instance: "i"},
+		"missing resource_group":  {name: "my-site", subscriptionID: "sub-123", instance: "i"},
+		"missing instance":        {name: "my-site", subscriptionID: "sub-123", resourceGroup: "my-rg"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newTestSerializerConsumer(ddot, true)

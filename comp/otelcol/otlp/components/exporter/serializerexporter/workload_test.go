@@ -144,37 +144,30 @@ func TestDetectWorkloadIdentity_AzureAppService(t *testing.T) {
 	}, *wi.azureAppService)
 }
 
-func TestDetectWorkloadIdentity_AzureFunctions(t *testing.T) {
-	clearWorkloadIdentityEnv(t)
+// Function apps also set WEBSITE_SITE_NAME, but get no workload identity:
+// there's no .azurefunctions variant, so they use the host-based metric. On the
+// Flex Consumption plan FUNCTIONS_WORKER_RUNTIME is deprecated, so the
+// platform-managed FUNCTIONS_EXTENSION_VERSION must identify them too.
+func TestDetectWorkloadIdentity_AzureFunctionAppIsNotDetected(t *testing.T) {
+	for name, envVar := range map[string]string{
+		"FUNCTIONS_WORKER_RUNTIME":                functionsWorkerRuntimeEnvVar,
+		"FUNCTIONS_EXTENSION_VERSION (Flex plan)": functionsExtensionVersionEnvVar,
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearWorkloadIdentityEnv(t)
 
-	t.Setenv(websiteSiteNameEnvVar, "my-func")
-	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
-	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
-	t.Setenv(functionsWorkerRuntimeEnvVar, "node")
+			t.Setenv(websiteSiteNameEnvVar, "my-func")
+			t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
+			t.Setenv(websiteResourceGroupEnvVar, "my-rg")
+			t.Setenv(computerNameEnvVar, "lw0sdlwk000001")
+			t.Setenv(envVar, "set")
 
-	wi, err := detectWorkloadIdentity(context.Background())
-	require.NoError(t, err)
+			wi, err := detectWorkloadIdentity(context.Background())
+			require.NoError(t, err)
 
-	require.NotNil(t, wi.azureAppService)
-	assert.True(t, wi.azureAppService.isFunction)
-	assert.Equal(t, "my-func", wi.azureAppService.name)
-}
-
-// On the Flex Consumption plan FUNCTIONS_WORKER_RUNTIME is deprecated, so a
-// function app may only have the platform-managed FUNCTIONS_EXTENSION_VERSION.
-func TestDetectWorkloadIdentity_AzureFunctionsFlexConsumption(t *testing.T) {
-	clearWorkloadIdentityEnv(t)
-
-	t.Setenv(websiteSiteNameEnvVar, "my-flex-func")
-	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
-	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
-	t.Setenv(functionsExtensionVersionEnvVar, "~4")
-
-	wi, err := detectWorkloadIdentity(context.Background())
-	require.NoError(t, err)
-
-	require.NotNil(t, wi.azureAppService)
-	assert.True(t, wi.azureAppService.isFunction)
+			assert.Equal(t, workloadIdentity{}, wi)
+		})
+	}
 }
 
 // App Service always sets WEBSITE_OWNER_NAME and WEBSITE_RESOURCE_GROUP, so the

@@ -9,10 +9,10 @@
 enhancements:
   - |
     The OTel Datadog exporter now emits ``otel.ddot_collector.metrics.running.azureappservices``,
-    ``otel.ddot_collector.metrics.running.azurefunctions``,
     ``otel.ddot_collector.metrics.running.cloudrun`` and
     ``otel.ddot_collector.metrics.running.cloudrunfunctions`` instead of
     ``otel.ddot_collector.metrics.running`` when otel-agent runs standalone in an
-    Azure App Service web app, an Azure Functions app, a Cloud Run service or a
-    Cloud Run function respectively. The metrics use the same identity tags as the
-    matching ``otel.datadog_exporter.metrics.running`` variants.
+    Azure App Service web app, a Cloud Run service or a Cloud Run function
+    respectively. The metrics use the identity tags of the matching
+    ``otel.datadog_exporter.metrics.running`` variants, plus an ``instance`` tag
+    on ``azureappservices``.
