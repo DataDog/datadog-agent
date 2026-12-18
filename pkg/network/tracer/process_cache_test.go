@@ -566,7 +566,9 @@ func TestProcessCacheRecoveryBounded(t *testing.T) {
 
 func TestResolveProcessFromProcfs(t *testing.T) {
 	t.Run("tags from environment", func(t *testing.T) {
-		before := time.Now().Add(-time.Second)
+		// /proc/stat's btime has a resolution of one second, so the derived
+		// start time can be up to about a second early
+		before := time.Now().Add(-5 * time.Second)
 		cmd := exec.Command("sleep", "30")
 		cmd.Env = append(os.Environ(), "DD_SERVICE=recovered-svc", "DD_ENV=recovered-env")
 		require.NoError(t, cmd.Start())
