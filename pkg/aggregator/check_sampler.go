@@ -435,7 +435,7 @@ func (cs *CheckSampler) releaseMetrics() {
 	}
 	idString := string(cs.id)
 	tlmChecksContexts.Delete(idString)
-	for i := 0; i < int(metrics.NumMetricTypes); i++ {
+	for i := range int(metrics.NumMetricTypes) {
 		mtype := metrics.MetricType(i).String()
 		tlmChecksContextsByMtype.Delete(idString, mtype)
 		tlmChecksContextsBytesByMtype.Delete(idString, mtype, tags.BytesKindStruct)

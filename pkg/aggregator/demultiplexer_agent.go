@@ -191,7 +191,7 @@ func initAgentDemultiplexer(log log.Component,
 
 	statsdWorkers := make([]*timeSamplerWorker, statsdPipelinesCount)
 
-	for i := 0; i < statsdPipelinesCount; i++ {
+	for i := range statsdPipelinesCount {
 		// the sampler
 		tagsStore := tags.NewStore(fmt.Sprintf("timesampler #%d", i))
 
@@ -213,7 +213,7 @@ func initAgentDemultiplexer(log log.Component,
 		noAggWorkers = make([]*noAggregationStreamWorker, workersCount)
 		noAggSerializers = make([]serializer.MetricSerializer, workersCount)
 		noAggSamplesChan = make(chan metrics.MetricSampleBatch, pkgconfigsetup.Datadog().GetInt("dogstatsd_queue_size"))
-		for i := 0; i < workersCount; i++ {
+		for i := range workersCount {
 			noAggSerializers[i] = serializer.NewSerializerWithEndpointRouting(sharedForwarder, orchestratorForwarder, compressor, pkgconfigsetup.Datadog(), log, hostname, options.MetricsEndpointRouting)
 			noAggWorkers[i] = newNoAggregationStreamWorker(
 				pkgconfigsetup.Datadog().GetInt("dogstatsd_no_aggregation_pipeline_batch_size"),

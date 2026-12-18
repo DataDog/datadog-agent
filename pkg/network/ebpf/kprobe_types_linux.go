@@ -45,9 +45,9 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	Cert_id           uint32
 	Tls_client_random uint32
-	Pad_cgo_0         [4]byte
+	Cert_id           uint64
+	Peer_cert_id      uint64
 }
 type Conn struct {
 	Tup        ConnTuple
@@ -91,6 +91,8 @@ type Telemetry struct {
 	Tls_ske_malformed                uint64
 	Tls_server_flight_continued      uint64
 	Tls_continuation_insert_failed   uint64
+	Tls_cert_info_update_failed      uint64
+	Tls_cert_handshake_update_failed uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -155,7 +157,8 @@ type TLSHelloResume struct {
 	Key_exchange_group   uint16
 	Cipher_suite         uint16
 	Groups_seen          uint8
-	X_pad                [3]uint8
+	Publish              uint8
+	X_pad                [2]uint8
 }
 type TLSFlightProgress struct {
 	Rec_acc          uint64
@@ -170,13 +173,15 @@ type TLSFlightProgress struct {
 	Pad_cgo_0        [4]byte
 }
 type TLSHandshakeContinuation struct {
-	Started  uint64
-	Seq      uint32
-	Sport    uint16
-	Segments uint16
-	Kind     uint8
-	X_pad    [7]uint8
-	Resume   TLSHelloResume
+	Started       uint64
+	Expected_seq  uint32
+	Sport         uint16
+	Segments      uint16
+	Start_seq     uint32
+	First_end_seq uint32
+	Kind          uint8
+	X_pad         [7]uint8
+	Resume        TLSHelloResume
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -194,13 +199,16 @@ type QUICInitialEvent struct {
 	X_pad   [6]uint8
 }
 type CertItem struct {
-	Timestamp uint64
-	Serial    CertSerial
-	Domain    CertDomain
-	Validity  CertValidity
-	Algs      CertAlgs
-	Ca_algs   CertAlgs
-	Pad_cgo_0 [6]byte
+	Timestamp   uint64
+	Serial      CertSerial
+	Domain      CertDomain
+	Validity    CertValidity
+	Algs        CertAlgs
+	Aki         CertKeyID
+	Top_aki     CertKeyID
+	Ca_algs     [3]CertAlgs
+	Chain_depth uint8
+	Pad_cgo_0   [3]byte
 }
 type CertSerial struct {
 	Len  uint8
@@ -211,8 +219,8 @@ type CertDomain struct {
 	Data [64]uint8
 }
 type CertValidity struct {
-	Before [12]uint8
-	After  [12]uint8
+	Before [14]uint8
+	After  [14]uint8
 }
 type CertOID struct {
 	Len  uint8
@@ -222,12 +230,26 @@ type CertAlgs struct {
 	Key_algorithm       CertOID
 	Key_params          CertOID
 	Signature_algorithm CertOID
+	Signature_hash      CertOID
 	Key_bits            uint16
+}
+type SSLHandshakeKey struct {
+	Ctx  uint64
+	Tgid uint32
+	Side uint32
 }
 type SSLHandshakeState struct {
 	Item      CertItem
-	Id        uint32
-	Pad_cgo_0 [4]byte
+	Id        uint64
+	Published uint8
+	Reported  uint8
+	Successor uint8
+	Stored    uint8
+	X_pad     [4]uint8
+}
+type CertKeyID struct {
+	Len  uint8
+	Data [20]uint8
 }
 
 type _Ctype_struct_sock uint64
@@ -249,11 +271,17 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa8
+const CertIDNone uint64 = 0xffffffffffffffff
+
+const SizeofConn = 0xb0
 
 const TLSTagsServerFlightWalked = 0x1
 
 const TLSTagsClientHelloParsed = 0x2
+
+const TLSServerHelloSeenAny = 0x4
+
+const TLSServerHelloSeenFinal = 0x8
 
 const SizeofQUICInitialEvent = 0x40
 

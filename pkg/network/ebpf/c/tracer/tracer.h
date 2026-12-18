@@ -67,6 +67,14 @@ typedef struct {
 // The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
 #define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
+// TLS_TAGS_* bits set once a ServerHello of this handshake has been seen, even one whose parse stopped before its
+// version (split across segments, or past the extension limit).
+// A ServerHello or HelloRetryRequest: a later alert counts as after the ServerHello
+#define TLS_SERVER_HELLO_SEEN_ANY (1 << 2)
+// A ServerHello that isn't a HelloRetryRequest: a later one with the same cipher suite is of the same handshake, and
+// can't replace its tags with a cipher suite alone
+#define TLS_SERVER_HELLO_SEEN_FINAL (1 << 3)
+
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
 #define TLS_SIDE_DESTINATION (1 << 1)
@@ -116,7 +124,11 @@ typedef struct {
     __u16 cipher_suite;
     // ClientHello: a supported_groups extension was found, whether or not its list could be read
     __u8 groups_seen;
-    __u8 _pad[3];
+    // ServerHello: its first segment published its cipher suite, so the continuation publishes its group and version.
+    // Clear for a later ServerHello of the same handshake (same cipher suite), which can't replace the tags of an
+    // accepted one.
+    __u8 publish;
+    __u8 _pad[2];
 } tls_hello_resume_t;
 
 // Where the walk of a TLS 1.0 to 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands
@@ -158,6 +170,10 @@ typedef struct {
     // Source port of the segments to parse, to ignore those of the other side
     __u16 sport;
     __u16 segments;
+    // HELLO: sequence numbers of the start and end of the hello's first segment. A copy of the hello's segments
+    // starts between start_seq and expected_seq.
+    __u32 start_seq;
+    __u32 first_end_seq;
     // A tls_continuation_kind_t
     __u8 kind;
     __u8 _pad[7];
@@ -222,9 +238,12 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u32 cert_id;
     // The client_random of the handshake that tls_tags come from
     __u32 tls_client_random;
+    // ssl_cert_info key of the certificate this process sent, 0 if none
+    __u64 cert_id;
+    // ssl_cert_info key of the certificate this process received, 0 if none
+    __u64 peer_cert_id;
 } conn_stats_ts_t;
 
 // Connection flags
@@ -309,6 +328,8 @@ typedef struct {
     __u64 tls_ske_malformed;
     __u64 tls_server_flight_continued;
     __u64 tls_continuation_insert_failed;
+    __u64 tls_cert_info_update_failed;
+    __u64 tls_cert_handshake_update_failed;
 } telemetry_t;
 
 typedef struct {

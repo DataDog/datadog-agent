@@ -197,7 +197,7 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 	registry := NewRegistry()
 	var wg sync.WaitGroup
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -207,14 +207,12 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		}(i)
 	}
 
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			registry.GetBuiltInPeriodicHealthChecks()
 			registry.GetBuiltInStartupHealthChecks()
 			registry.GetTemplate("Concurrent Issue 0")
-		}()
+		})
 	}
 
 	wg.Wait()

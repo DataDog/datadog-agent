@@ -45,7 +45,9 @@ type CertDomain C.cert_domain_t
 type CertValidity C.cert_validity_t
 type CertOID C.cert_oid_t
 type CertAlgs C.cert_algs_t
+type SSLHandshakeKey C.ssl_handshake_key_t
 type SSLHandshakeState C.ssl_handshake_state_t
+type CertKeyID C.cert_key_id_t
 
 // udp_recv_sock_t have *sock and *msghdr struct members, we make them opaque here
 type _Ctype_struct_sock uint64
@@ -67,12 +69,22 @@ const (
 	Assured ConnFlags = C.CONN_ASSURED
 )
 
+// CertIDNone in a connection's cert slot means its handshake's leaf couldn't be parsed
+const CertIDNone uint64 = C.CERT_ID_NONE
+
 const SizeofConn = C.sizeof_conn_t
 
 // TLSTagsServerFlightWalked is a bit of TLSTagsWrapper.Flags
 const TLSTagsServerFlightWalked = C.TLS_TAGS_SERVER_FLIGHT_WALKED
+
 // TLSTagsClientHelloParsed is a bit of TLSTagsWrapper.Flags
 const TLSTagsClientHelloParsed = C.TLS_TAGS_CLIENT_HELLO_PARSED
+
+// TLSServerHelloSeenAny is a bit of TLSTagsWrapper.Flags
+const TLSServerHelloSeenAny = C.TLS_SERVER_HELLO_SEEN_ANY
+
+// TLSServerHelloSeenFinal is a bit of TLSTagsWrapper.Flags
+const TLSServerHelloSeenFinal = C.TLS_SERVER_HELLO_SEEN_FINAL
 
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
 

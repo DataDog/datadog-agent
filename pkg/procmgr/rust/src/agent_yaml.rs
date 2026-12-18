@@ -35,7 +35,18 @@ use std::collections::HashMap;
 /// error, because `readConfigurationContent` unmarshals into `map[string]interface{}`
 /// and the Agent refuses such a file outright.
 pub fn load(contents: &str) -> Result<Value> {
-    let mut builder = Builder::default();
+    load_with_merge_precedence(contents, MergePrecedence::YamlV2)
+}
+
+/// Parses the first document of a YAML file using `go.yaml.in/yaml/v3` merge-key (`<<`)
+/// precedence, where explicit mapping keys always outrank merged keys regardless of
+/// document order.
+pub fn load_v3(contents: &str) -> Result<Value> {
+    load_with_merge_precedence(contents, MergePrecedence::YamlV3)
+}
+
+fn load_with_merge_precedence(contents: &str, merge_precedence: MergePrecedence) -> Result<Value> {
+    let mut builder = Builder::new(merge_precedence);
     for result in Parser::new_from_str(contents) {
         let (event, _) = result.context("parse YAML event")?;
         // `yaml.Unmarshal` stops at the first document and never tokenizes what follows,
@@ -614,10 +625,20 @@ fn allowed_alias_ratio(node_count: usize) -> f64 {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum MergePrecedence {
+    /// `gopkg.in/yaml.v2`: `<<` overwrites keys set before it in document order.
+    #[default]
+    YamlV2,
+    /// `go.yaml.in/yaml/v3`: explicit keys always outrank keys merged via `<<`.
+    YamlV3,
+}
+
 /// Event-driven document builder. Mapping keys go through a [`HashMap`] so duplicate
 /// keys last-win, matching Go `yaml.Unmarshal`.
 #[derive(Default)]
 struct Builder {
+    merge_precedence: MergePrecedence,
     stack: Vec<Frame>,
     anchors: HashMap<usize, Value>,
     /// What expanding each anchor costs, in `d.unmarshal` calls. Kept alongside the
@@ -630,9 +651,27 @@ struct Builder {
     alias_node_count: usize,
 }
 
+impl Builder {
+    fn new(merge_precedence: MergePrecedence) -> Self {
+        Self {
+            merge_precedence,
+            ..Self::default()
+        }
+    }
+}
+
 enum Frame {
     Mapping {
         pairs: HashMap<String, Value>,
+        /// Keys merged via `<<` under [`MergePrecedence::YamlV3`]; applied in
+        /// `finish_mapping` only for keys not explicitly set in `pairs`.
+        merged: HashMap<String, Value>,
+        /// Whether a `<<` merge key has already been seen in this mapping.
+        saw_merge: bool,
+        /// Whether a duplicate key (including repeated `<<`) was seen in this mapping
+        /// under [`MergePrecedence::YamlV3`]. Matches `go.yaml.in/yaml/v3`'s
+        /// `uniqueKeys: true`, which skips decoding the offending mapping.
+        has_duplicate: bool,
         pending: Pending,
         anchor: usize,
         /// Running `d.unmarshal` cost of everything read into this mapping so far.
@@ -699,6 +738,32 @@ fn insert_all(pairs: &mut HashMap<String, Value>, mapping: Mapping) -> Result<()
     Ok(())
 }
 
+/// Records a `go.yaml.in/yaml/v3` `<<` merge without overwriting keys already merged
+/// from an earlier merge entry. Explicit keys are kept separately in `pairs` and always
+/// take precedence in `finish_mapping`.
+fn merge_into_v3(merged: &mut HashMap<String, Value>, value: Value) -> Result<()> {
+    match value {
+        Value::Mapping(mapping) => insert_missing(merged, mapping)?,
+        Value::Sequence(items) => {
+            for item in items {
+                let Value::Mapping(mapping) = item else {
+                    bail!("map merge requires map or sequence of maps as the value");
+                };
+                insert_missing(merged, mapping)?;
+            }
+        }
+        _ => bail!("map merge requires map or sequence of maps as the value"),
+    }
+    Ok(())
+}
+
+fn insert_missing(merged: &mut HashMap<String, Value>, mapping: Mapping) -> Result<()> {
+    for (key, value) in mapping {
+        merged.entry(scalar_as_key(key)?).or_insert(value);
+    }
+    Ok(())
+}
+
 impl Builder {
     fn push(&mut self, event: Event<'_>) -> Result<()> {
         match event {
@@ -709,6 +774,9 @@ impl Builder {
             | Event::DocumentEnd => {}
             Event::MappingStart(anchor, _) => self.stack.push(Frame::Mapping {
                 pairs: HashMap::new(),
+                merged: HashMap::new(),
+                saw_merge: false,
+                has_duplicate: false,
                 pending: Pending::Key,
                 anchor,
                 cost: 0,
@@ -746,17 +814,28 @@ impl Builder {
 
     fn finish_mapping(&mut self) -> Result<()> {
         let frame = self.stack.pop().context("unexpected YAML mapping end")?;
-        let (pairs, anchor, cost) = match frame {
+        let (mut pairs, merged, has_duplicate, anchor, cost) = match frame {
             Frame::Mapping {
                 pairs,
+                merged,
+                has_duplicate,
                 pending: Pending::Key,
                 anchor,
                 cost,
-            } => (pairs, anchor, cost),
+                ..
+            } => (pairs, merged, has_duplicate, anchor, cost),
             Frame::Mapping { .. } => bail!("YAML mapping ended before value for key"),
             Frame::Sequence { .. } => bail!("YAML mapping end without matching start"),
         };
-        self.attach_anchored(mapping_from_pairs(pairs), anchor, cost + 1)
+        let mapping = if self.merge_precedence == MergePrecedence::YamlV3 && has_duplicate {
+            Value::Mapping(Mapping::new())
+        } else {
+            for (key, value) in merged {
+                pairs.entry(key).or_insert(value);
+            }
+            mapping_from_pairs(pairs)
+        };
+        self.attach_anchored(mapping, anchor, cost + 1)
     }
 
     fn finish_sequence(&mut self) -> Result<()> {
@@ -804,18 +883,35 @@ impl Builder {
         self.charge_nodes(1, 0)?;
         match self.stack.last_mut() {
             None => self.root = Some(value),
-            Some(Frame::Mapping { pairs, pending, .. }) => match std::mem::take(pending) {
+            Some(Frame::Mapping {
+                pairs,
+                merged,
+                saw_merge,
+                has_duplicate,
+                pending,
+                ..
+            }) => match std::mem::take(pending) {
                 Pending::Key => {
                     *pending = if merge_candidate && value == Value::String("<<".to_owned()) {
+                        if *saw_merge {
+                            *has_duplicate = true;
+                        }
+                        *saw_merge = true;
                         Pending::Merge
                     } else {
                         Pending::Value(scalar_as_key(value)?)
                     };
                 }
                 Pending::Value(key) => {
+                    if pairs.contains_key(&key) {
+                        *has_duplicate = true;
+                    }
                     pairs.insert(key, value);
                 }
-                Pending::Merge => merge_into(pairs, value)?,
+                Pending::Merge => match self.merge_precedence {
+                    MergePrecedence::YamlV2 => merge_into(pairs, value)?,
+                    MergePrecedence::YamlV3 => merge_into_v3(merged, value)?,
+                },
             },
             Some(Frame::Sequence { items, .. }) => items.push(value),
         }
@@ -969,6 +1065,77 @@ process_config:
                 "{key}"
             );
         }
+    }
+
+    /// `go.yaml.in/yaml/v3` gives explicit keys precedence over `<<` regardless of
+    /// document order, and earlier merged entries precedence over later ones.
+    #[test]
+    fn load_v3_merge_precedence_preserves_explicit_keys() {
+        let root = load_v3(
+            "remote_agent: {configstream: {consumer: {enabled: false, <<: {enabled: true}}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            Some(&Value::Bool(false))
+        );
+
+        let root = load_v3(
+            "remote_agent: {configstream: {consumer: {<<: {enabled: true}, enabled: false}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            Some(&Value::Bool(false))
+        );
+
+        let root = load_v3(
+            "remote_agent: {configstream: {consumer: {<<: [{enabled: false}, {enabled: true}]}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            Some(&Value::Bool(false))
+        );
+
+        let root = load_v3(
+            "remote_agent: {configstream: {consumer: {<<: [{enabled: true}, {enabled: false}]}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            Some(&Value::Bool(true))
+        );
+
+        // Repeated `<<` keys are duplicate keys in yaml/v3 and discard that mapping.
+        let root = load_v3(
+            "remote_agent: {configstream: {consumer: {<<: {enabled: true}, <<: {enabled: false}}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            None
+        );
+
+        // Duplicate keys on the lookup path discard the offending mapping; duplicates in
+        // unrelated sibling mappings do not affect other branches.
+        let root = load_v3(
+            "api_key: a\napi_key: b\nremote_agent: {configstream: {consumer: {enabled: true}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            None
+        );
+
+        let root = load_v3(
+            "logs_config: {a: 1, a: 2}\nremote_agent: {configstream: {consumer: {enabled: true}}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_dotted_key(&root, "remote_agent.configstream.consumer.enabled"),
+            Some(&Value::Bool(true))
+        );
     }
 
     /// yaml.v2's `isMerge` requires a plain, untagged scalar, so a quoted or `!!str`

@@ -10,6 +10,7 @@ package kprobe
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -333,6 +334,12 @@ func loadPrebuiltTracer(config *config.Config, mgrOpts manager.Options, connClos
 	if kv >= kernel.VersionCode(5, 18, 0) {
 		config.CollectUDPv6Conns = false
 	}
+
+	// the prebuilt tracer doesn't collect certs, so don't preallocate their maps
+	editors := make(map[string]manager.MapSpecEditor, len(mgrOpts.MapSpecEditors))
+	maps.Copy(editors, mgrOpts.MapSpecEditors)
+	mgrOpts.MapSpecEditors = editors
+	ssluprobes.ShrinkMaps(&mgrOpts)
 
 	return tracerLoaderFromAsset(buf, false, false, config, mgrOpts, connCloseEventHandler)
 }

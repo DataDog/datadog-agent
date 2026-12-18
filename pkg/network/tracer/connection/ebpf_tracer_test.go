@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"testing"
+	"unique"
 	"unsafe"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -23,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	ebpfmaps "github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/network"
@@ -32,6 +35,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/fentry"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
+	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
 )
 
 // TestSKLoadFailureFallback checks which SK tracer load failures fall back to the fentry or
@@ -521,6 +525,124 @@ func TestTLSContinuationExpired(t *testing.T) {
 			assert.Equal(t, tt.expired, tlsContinuationExpired(now, val))
 		})
 	}
+}
+
+// TestLookupCertOnce checks that a connections check refreshes each cert once, on its first lookup
+func TestLookupCertOnce(t *testing.T) {
+	type call struct {
+		certID  uint64
+		refresh bool
+	}
+	var calls []call
+	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
+		calls = append(calls, call{certID, refresh})
+		if certID == 3 {
+			// not in the map
+			return unique.Handle[network.CertInfo]{}
+		}
+		return unique.Make(network.CertInfo{SerialNumber: strconv.FormatUint(certID, 16)})
+	}
+
+	seen := map[uint64]unique.Handle[network.CertInfo]{}
+
+	// ID 0 is a connection without a cert
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(0, seen, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, seen)
+	// so is CertIDNone, a handshake whose leaf couldn't be parsed
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(netebpf.CertIDNone, seen, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, seen)
+
+	// each ID is looked up and refreshed once per check, then served from the cache, misses included
+	assert.Equal(t, "1", lookupCertOnce(1, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, "1", lookupCertOnce(1, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, "2", lookupCertOnce(2, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(3, seen, lookup))
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(3, seen, lookup))
+	assert.Equal(t, []call{{1, true}, {2, true}, {3, true}}, calls)
+
+	// the next check looks up and refreshes again
+	calls = nil
+	seen = map[uint64]unique.Handle[network.CertInfo]{}
+	lookupCertOnce(1, seen, lookup)
+	assert.Equal(t, []call{{1, true}}, calls)
+}
+
+// TestClosedConnHandlerCerts checks that a closed connection takes each slot's cert from its own ID
+func TestClosedConnHandlerCerts(t *testing.T) {
+	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
+		assert.False(t, refresh, "a closed connection must not refresh its cert")
+		return unique.Make(network.CertInfo{SerialNumber: strconv.FormatUint(certID, 16)})
+	}
+	var got *network.ConnectionStats
+	handler := closedConnHandler(lookup, func(c *network.ConnectionStats) { got = c }, ddsync.NewDefaultTypedPool[network.ConnectionStats]())
+
+	var ct netebpf.Conn
+	ct.Conn_stats.Cert_id = 0xa
+	ct.Conn_stats.Peer_cert_id = 0xb
+	handler(unsafe.Slice((*byte)(unsafe.Pointer(&ct)), netebpf.SizeofConn))
+
+	require.NotNil(t, got)
+	assert.Equal(t, "a", got.CertInfo.Value().SerialNumber)
+	assert.Equal(t, "b", got.PeerCertInfo.Value().SerialNumber)
+}
+
+// TestRefreshCertTimestamp checks that a refresh writes only the last-seen map, never the cert entry
+// the uprobes publish
+func TestRefreshCertTimestamp(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	lastSeenMap, err := ebpfmaps.Map[uint64, uint64](m)
+	require.NoError(t, err)
+
+	// without an ssl_cert_info map, a write to it would panic
+	tr := &ebpfTracer{sslCertLastSeenMap: lastSeenMap}
+
+	before, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	require.NoError(t, tr.refreshCertTimestamp(7))
+	after, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+
+	var lastSeen uint64
+	certID := uint64(7)
+	require.NoError(t, lastSeenMap.Lookup(&certID, &lastSeen))
+	assert.GreaterOrEqual(t, lastSeen, uint64(before))
+	assert.LessOrEqual(t, lastSeen, uint64(after))
+
+	// a tracer without the map, as when cert collection is off, does nothing
+	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7))
+}
+
+func TestLookupSSLCertItemNoCert(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: uint32(unsafe.Sizeof(netebpf.CertItem{})), MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	certInfoMap, err := ebpfmaps.Map[uint64, netebpf.CertItem](m)
+	require.NoError(t, err)
+	tr := &ebpfTracer{sslCertInfoMap: certInfoMap}
+
+	// entries at the no-cert IDs, so only the ID check keeps the lookup from returning them
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item := netebpf.CertItem{Timestamp: 1}
+		require.NoError(t, certInfoMap.Put(&id, &item))
+	}
+	missed := EbpfTracerTelemetry.sslCertMissed.WithValues()
+	before := missed.Get()
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item, err := tr.lookupSSLCertItem(id)
+		require.NoError(t, err)
+		assert.Nil(t, item, "cert ID %x", id)
+	}
+	assert.Equal(t, before, missed.Get(), "a connection without a cert isn't a missed cert")
+
+	// a cert ID that isn't in the map is a miss
+	item, err := tr.lookupSSLCertItem(5)
+	require.NoError(t, err)
+	assert.Nil(t, item)
+	assert.Equal(t, before+1, missed.Get())
 }
 
 // A kernel whose verifier rejects the QUIC program still gets the tracer, loaded without it.

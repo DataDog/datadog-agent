@@ -283,7 +283,8 @@ var internalPerPackageSymbols = map[string][]string{
 		"strconv.ParseUint",                     // 🟢 (linux) parses hex address-range and decimal smaps KB fields; pure function, no I/O.
 		"strings.Fields",                        // 🟢 (linux) splits whitespace-separated maps/smaps fields; pure function, no I/O.
 		"strings.HasPrefix",                     // 🟢 (linux) checks for a bracketed special mapping name and smaps field keys; pure function, no I/O.
-		"strings.IndexByte",                     // 🟢 (linux) finds the '-' separator in a maps address range; pure function, no I/O.
+		"strings.Cut",                           // 🟢 splits a maps address range at its first '-' separator; pure function, no I/O.
+		"strings.IndexByte",                     // 🟢 finds the '-' separator in a /proc/pid/maps address range; pure function, no I/O.
 		"strings.TrimRight",                     // 🟢 (linux) trims the trailing newline from /proc/<pid>/comm; pure function, no I/O.
 		"strings.TrimSpace",                     // 🟢 (linux) trims whitespace around a recovered mapping pathname; pure function, no I/O.
 		"encoding/binary.LittleEndian",          // 🟢 (darwin) parses the little-endian proc_regioninfo struct fields returned by the raw PROC_PIDREGIONINFO syscall; pure value, no I/O.
