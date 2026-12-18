@@ -798,7 +798,6 @@ pub(crate) mod testing {
 
     /// True while `BLOCKED` holds a given-up read for `path`, showing that a stalled call timed out
     /// rather than failing normally.
-    #[cfg(unix)]
     pub(crate) fn has_given_up_read(path: &Path) -> bool {
         lock_blocked(&BLOCKED)
             .reads

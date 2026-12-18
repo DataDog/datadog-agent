@@ -284,7 +284,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Mutex, mpsc};
     use windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE;
 
     fn system_credential() -> SpawnCredential {
@@ -294,41 +293,43 @@ mod tests {
         .expect("build credential")
     }
 
-    /// Released by the stall test. An opener is a plain function, so this is a static.
-    static OPEN_RELEASE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
-    /// Set by the stalled opener, so the stall test can tell that the opener actually ran.
-    static OPENER_STARTED: AtomicBool = AtomicBool::new(false);
+    /// Set if the refused-path opener ever runs. An opener is a plain function, so this is a static.
+    static REFUSED_OPENER_CALLED: AtomicBool = AtomicBool::new(false);
 
     #[test]
     fn a_stalled_stdio_open_falls_back_to_inherit() {
-        fn stalled_open(_: &str, _: &str, _: SpawnCredential) -> Result<MappedStdioHandle> {
-            OPENER_STARTED.store(true, Ordering::SeqCst);
-            let release = OPEN_RELEASE.lock().unwrap().take().unwrap();
-            let _ = release.recv();
-            bail!("opener returned after the deadline")
+        fn refused_open(_: &str, _: &str, _: SpawnCredential) -> Result<MappedStdioHandle> {
+            REFUSED_OPENER_CALLED.store(true, Ordering::SeqCst);
+            bail!("refused path must not run the opener")
         }
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        *OPEN_RELEASE.lock().unwrap() = Some(release_rx);
         let path = r"C:\unused\stalled-stdio.log";
+        let stall = crate::stop::testing::stall(Path::new(path));
         let credential = system_credential();
-        let timed_out = open_log_file("test-proc", path, &credential, stalled_open);
+        let timed_out = open_log_file("test-proc", path, &credential, |_, _, _| {
+            bail!("opener returned after the deadline")
+        });
         assert!(
             matches!(timed_out, Ok(None)),
             "a stalled open falls back to inherit"
         );
         assert!(
-            OPENER_STARTED.load(Ordering::SeqCst),
-            "the stall test must run the opener, or it proves nothing about the deadline"
+            crate::stop::testing::has_given_up_read(Path::new(path)),
+            "the fallback must come from a timed-out read, not a normal open error"
         );
 
-        let refused = open_log_file("test-proc", path, &credential, |_, _, _| {
-            panic!("refused path must not run the opener")
-        });
+        REFUSED_OPENER_CALLED.store(false, Ordering::SeqCst);
+        let refused = open_log_file("test-proc", path, &credential, refused_open);
         assert!(
             matches!(refused, Ok(None)),
             "a refused open falls back to inherit"
         );
-        let _ = release_tx.send(());
+        // Unpark and wait for every helper on `path` so a wrongly admitted read would have run
+        // `refused_open` before this check.
+        drop(stall);
+        assert!(
+            !REFUSED_OPENER_CALLED.load(Ordering::SeqCst),
+            "refused path must not run the opener"
+        );
     }
 
     #[test]
