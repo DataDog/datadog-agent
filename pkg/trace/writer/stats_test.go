@@ -160,9 +160,7 @@ func TestStatsWriter(t *testing.T) {
 				}
 			}()
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stopChan:
@@ -171,7 +169,7 @@ func TestStatsWriter(t *testing.T) {
 					sw.sendPayloads() // send really fast to try and trigger race
 				}
 			}
-		}()
+		})
 		time.Sleep(time.Second)
 		close(stopChan)
 		wg.Wait()
@@ -226,13 +224,13 @@ func TestStatsWriter(t *testing.T) {
 		expectedNbPayloads := int(math.Ceil(float64(expectedNbEntries) / 12))
 		// Compute our expected number of entries by payload
 		expectedNbEntriesByPayload := make([]int, expectedNbPayloads)
-		for i := 0; i < expectedNbEntries; i++ {
+		for i := range expectedNbEntries {
 			expectedNbEntriesByPayload[i%expectedNbPayloads]++
 		}
 
 		payloads := sw.buildPayloads(stats, 12)
 		assert.Equal(expectedNbPayloads, len(payloads))
-		for i := 0; i < expectedNbPayloads; i++ {
+		for i := range expectedNbPayloads {
 			assert.Equal(1, len(payloads[i].Stats))
 			assert.Equal(1, len(payloads[i].Stats[0].Stats))
 			assert.Equal(expectedNbEntriesByPayload[i], len(payloads[i].Stats[0].Stats[0].Stats))

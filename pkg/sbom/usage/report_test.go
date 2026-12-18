@@ -7,6 +7,7 @@ package usage
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 	"time"
 )
@@ -92,9 +93,14 @@ func FuzzReport(f *testing.F) {
 		}
 		for len(keys) >= 8 {
 			r.Keys = append(r.Keys, binary.LittleEndian.Uint64(keys))
+			keys = keys[8:]
+		}
+		// Sorted, the keys of most inputs pass Validate and reach Join.
+		slices.Sort(r.Keys)
+		r.Keys = slices.Compact(r.Keys)
+		for range r.Keys {
 			r.LastSeen = append(r.LastSeen, lastSeen)
 			r.Flags = append(r.Flags, flags)
-			keys = keys[8:]
 		}
 		if len(keys) > 0 {
 			r.Flags = append(r.Flags, flags)
@@ -112,4 +118,29 @@ func FuzzReport(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestMerge checks that merged reports give each key its latest time and all
+// its flags, truncated when one of them is, observed since the earliest.
+func TestMerge(t *testing.T) {
+	a := &Report{Keys: []uint64{1, 3}, LastSeen: []int64{10, 30}, Flags: []uint8{0, FlagRoot}, ObservedSince: 5, KeyKind: KeyImage, ImageID: "sha256:a"}
+	b := &Report{Keys: []uint64{2, 3}, LastSeen: []int64{20, 25}, Flags: []uint8{FlagSetuid, FlagSetuid}, ObservedSince: 3, Truncated: true, KeyKind: KeyContainer, ContainerIDs: []string{"c"}}
+
+	merged := Merge(a, nil, b)
+	if err := merged.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(merged.Keys, []uint64{1, 2, 3}) || !slices.Equal(merged.LastSeen, []int64{10, 20, 30}) ||
+		!slices.Equal(merged.Flags, []uint8{0, FlagSetuid, FlagSetuid | FlagRoot}) {
+		t.Errorf("Merge = keys %v, times %v, flags %v", merged.Keys, merged.LastSeen, merged.Flags)
+	}
+	if merged.ObservedSince != 3 || !merged.Truncated || merged.KeyKind != KeyImage {
+		t.Errorf("Merge = observed since %d, truncated %v, kind %v, want 3, true, image", merged.ObservedSince, merged.Truncated, merged.KeyKind)
+	}
+	if Merge(nil, a) != a {
+		t.Error("Merge of one report gave another")
+	}
+	if Merge() != nil {
+		t.Error("Merge of no report gave one")
+	}
 }

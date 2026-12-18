@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -35,8 +36,8 @@ func buildDockerLayerPaths(inspect dimage.InspectResponse) ([]ftypes.LayerPath, 
 	var paths []string
 	if dirs, ok := inspect.GraphDriver.Data["LowerDir"]; ok && dirs != "" {
 		parts := strings.Split(dirs, ":")
-		for i := len(parts) - 1; i >= 0; i-- {
-			paths = append(paths, parts[i])
+		for _, part := range slices.Backward(parts) {
+			paths = append(paths, part)
 		}
 	}
 	if dirs, ok := inspect.GraphDriver.Data["UpperDir"]; ok && dirs != "" {

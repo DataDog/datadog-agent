@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 
 	if *onlyStr != "" {
 		onlySet := make(map[string]bool)
-		for _, name := range strings.Split(*onlyStr, ",") {
+		for name := range strings.SplitSeq(*onlyStr, ",") {
 			name = strings.TrimSpace(name)
 			if name != "" {
 				onlySet[name] = true

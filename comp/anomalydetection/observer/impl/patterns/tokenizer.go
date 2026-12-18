@@ -50,10 +50,7 @@ func (t *Tokenizer) Tokenize(message string) []Token {
 
 	// Most logs produce ~len(msg)/4 tokens; size scratch so the inner appends
 	// rarely grow it. Not a hard cap — it can still grow.
-	estTokens := len(msg)/4 + 8
-	if estTokens > t.MaxTokens {
-		estTokens = t.MaxTokens
-	}
+	estTokens := min(len(msg)/4+8, t.MaxTokens)
 	if cap(t.scratch) < estTokens {
 		t.scratch = make([]Token, 0, estTokens)
 	}
@@ -294,10 +291,7 @@ func tryHexDump(s, fullMsg string, pos int) (Token, int) {
 // readDigits reads up to maxN consecutive ASCII digits at s[i:i+maxN].
 // Returns the parsed integer value and the count of digits read.
 func readDigits(s string, i, maxN int) (val, n int) {
-	end := i + maxN
-	if end > len(s) {
-		end = len(s)
-	}
+	end := min(i+maxN, len(s))
 	for j := i; j < end && isDigit(s[j]); j++ {
 		val = val*10 + int(s[j]-'0')
 		n++
@@ -704,14 +698,10 @@ func tryURI(s string) (Token, int) {
 }
 
 func parseAuthority(s string) Token {
-	userInfo := ""
-	hasUser := false
-	atIdx := strings.Index(s, "@")
-	host := s
-	if atIdx >= 0 {
-		userInfo = s[:atIdx]
-		hasUser = true
-		host = s[atIdx+1:]
+	userInfo, host, hasUser := strings.Cut(s, "@")
+	if !hasUser {
+		userInfo = ""
+		host = s
 	}
 
 	portVal := 0
@@ -809,7 +799,7 @@ func tryEmail(s string) (Token, int) {
 // canonical port string).
 func scanIPv4(s string) (n, port int, hasPort, ok bool) {
 	idx := 0
-	for octet := 0; octet < 4; octet++ {
+	for octet := range 4 {
 		val, c := readDigits(s, idx, 3)
 		if c == 0 || val > 255 {
 			return

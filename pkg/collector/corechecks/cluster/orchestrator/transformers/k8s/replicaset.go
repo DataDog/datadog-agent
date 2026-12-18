@@ -39,25 +39,29 @@ func ExtractReplicaSet(ctx processors.ProcessorContext, rs *appsv1.ReplicaSet) *
 	replicaSet.AvailableReplicas = rs.Status.AvailableReplicas
 
 	if len(rs.Status.Conditions) > 0 {
-		rsConditions, conditionTags := extractReplicaSetConditions(rs)
-		replicaSet.Conditions = rsConditions
-		replicaSet.Tags = append(replicaSet.Tags, conditionTags...)
+		replicaSet.Conditions = extractReplicaSetConditions(rs)
 	}
 
 	replicaSet.ResourceRequirements = ExtractPodTemplateResourceRequirements(rs.Spec.Template)
 
-	replicaSet.Tags = append(replicaSet.Tags, transformers.RetrieveUnifiedServiceTags(rs.ObjectMeta.Labels)...)
-	replicaSet.Tags = append(replicaSet.Tags, transformers.RetrieveTeamTag(rs.ObjectMeta.Labels, rs.ObjectMeta.Annotations)...)
+	replicaSet.Tags = append(replicaSet.Tags, ReplicaSetTags(rs)...)
 
 	return &replicaSet
 }
 
-// extractReplicaSetConditions iterates over replicaset conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractReplicaSetConditions(p *appsv1.ReplicaSet) ([]*model.ReplicaSetCondition, []string) {
+// ReplicaSetTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func ReplicaSetTags(p *appsv1.ReplicaSet) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractReplicaSetConditions returns the payload representation of the conditions.
+func extractReplicaSetConditions(p *appsv1.ReplicaSet) []*model.ReplicaSetCondition {
 	conditions := make([]*model.ReplicaSetCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.ReplicaSetCondition{
@@ -71,10 +75,7 @@ func extractReplicaSetConditions(p *appsv1.ReplicaSet) ([]*model.ReplicaSetCondi
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

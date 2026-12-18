@@ -6,6 +6,7 @@
 package stats
 
 import (
+	"errors"
 	"math"
 	"math/rand"
 	"sync"
@@ -136,7 +137,7 @@ func getTestStatsWithStart(t *testing.T, start time.Time, incPeerTags bool) *pb.
 func generateTestSketch(t *testing.T) *ddsketch.DDSketch {
 	sketch, err := ddsketch.LogCollapsingLowestDenseDDSketch(relativeAccuracy, maxNumBins)
 	assert.NoError(t, err)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		v := rand.NormFloat64()
 		sketch.Add(v)
 	}
@@ -285,7 +286,7 @@ func TestAggregatorForceFlush(t *testing.T) {
 
 func TestMergeMany(t *testing.T) {
 	assert := assert.New(t)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		a := newTestAggregator()
 		msw := &mockStatsWriter{}
 		a.writer = msw
@@ -315,7 +316,7 @@ func TestMergeMany(t *testing.T) {
 func TestConcentratorAggregatorNotAligned(t *testing.T) {
 	var ts time.Time
 	bsize := clientBucketDuration.Nanoseconds()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		fuzzer.Fuzz(&ts)
 		aggTs := alignAggTs(ts)
 		assert.True(t, aggTs.UnixNano()%bsize != 0)
@@ -369,7 +370,7 @@ func TestTimeShifts(t *testing.T) {
 func TestFuzzCountFields(t *testing.T) {
 	assert := assert.New(t)
 	//for i := 0; i < 30; i++ {
-	for i := 0; i < 1; i++ {
+	for range 1 {
 		a := newTestAggregator()
 		msw := &mockStatsWriter{}
 		a.writer = msw
@@ -1265,7 +1266,7 @@ func TestAggregatorDegenerateSketch(t *testing.T) {
 	raw := degenerateSketchBytes(t)
 	k := BucketsAggregationKey{Service: "s", Name: "n", Resource: "r"}
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		p := payloadWithCounts(testTime, k, "", "test-version", "", "", "", 11, 7, 100)
 		p.Stats[0].Stats[0].OkSummary = raw
 		p.Stats[0].Stats[0].ErrorSummary = raw
@@ -1335,13 +1336,30 @@ func TestAggregationPubSubIdentityPeerTags(t *testing.T) {
 
 func TestAggregationPeerK8sScope(t *testing.T) {
 	uidTag := "peer.k8s.cluster.uid:" + testClusterUID
+	// ContainerTags knows knownCID, returns no tags for untaggedCID, and fails for any other container.
+	const (
+		knownCID    = "known-container"
+		untaggedCID = "untagged-container"
+		unknownCID  = "unknown-container"
+	)
 	// aggregate sends p through a new aggregator and returns the peer tags of
-	// the flushed grouped stats.
-	aggregate := func(t *testing.T, configure func(*config.AgentConfig), p *pb.ClientStatsPayload) []string {
+	// the flushed grouped stats, along with the number of container tags lookups.
+	aggregate := func(t *testing.T, configure func(*config.AgentConfig), p *pb.ClientStatsPayload) ([]string, int) {
+		lookups := 0
 		conf := &config.AgentConfig{
 			PeerTagsAggregation: true,
 			PeerTagsK8sScope:    true,
 			KubeClusterUID:      func() string { return testClusterUID },
+			ContainerTags: func(cid string) ([]string, error) {
+				lookups++
+				if cid == untaggedCID {
+					return nil, nil
+				}
+				if cid != knownCID {
+					return nil, errors.New("unknown container")
+				}
+				return []string{"kube_namespace:tagger-ns", "image_tag:1"}, nil
+			},
 		}
 		if configure != nil {
 			configure(conf)
@@ -1357,12 +1375,17 @@ func TestAggregationPeerK8sScope(t *testing.T) {
 		require.Len(t, msw.payloads, 1)
 		require.Len(t, msw.payloads[0].Stats, 1)
 		require.Len(t, msw.payloads[0].Stats[0].Stats[0].Stats, 1)
-		return msw.payloads[0].Stats[0].Stats[0].Stats[0].PeerTags
+		return msw.payloads[0].Stats[0].Stats[0].Stats[0].PeerTags, lookups
 	}
-	payload := func(peerTags ...string) *pb.ClientStatsPayload {
-		p := payloadWithCounts(time.Now(), BucketsAggregationKey{Service: "caller", Name: "http.request", SpanKind: "client"}, "", "v1", "img", "sha", "go", 1, 0, 10)
+	// payloadFrom is a payload sent by containerID, with the given payload tags.
+	payloadFrom := func(containerID string, tags []string, peerTags ...string) *pb.ClientStatsPayload {
+		p := payloadWithCounts(time.Now(), BucketsAggregationKey{Service: "caller", Name: "http.request", SpanKind: "client"}, containerID, "v1", "img", "sha", "go", 1, 0, 10)
+		p.Tags = tags
 		p.Stats[0].Stats[0].PeerTags = peerTags
 		return p
+	}
+	payload := func(peerTags ...string) *pb.ClientStatsPayload {
+		return payloadFrom(knownCID, nil, peerTags...)
 	}
 
 	for _, tc := range []struct {
@@ -1406,14 +1429,24 @@ func TestAggregationPeerK8sScope(t *testing.T) {
 			expected: []string{"out.host:orders.shop.svc", "peer.hostname:", uidTag, "peer.k8s.namespace:shop"},
 		},
 		{
-			name:     "bare service",
-			peerTags: []string{"peer.hostname:orders"},
-			expected: []string{"peer.hostname:orders"},
-		},
-		{
-			name:     "service and namespace",
+			name:     "service and namespace: ambiguous with a headless service pod",
 			peerTags: []string{"peer.hostname:orders.shop"},
 			expected: []string{"peer.hostname:orders.shop"},
+		},
+		{
+			name:     "bare grpc.host with port and caller namespace",
+			peerTags: []string{"grpc.host:orders:50051"},
+			expected: []string{"grpc.host:orders:50051", uidTag, "peer.k8s.namespace:tagger-ns"},
+		},
+		{
+			name:     "empty peer.hostname before a bare name",
+			peerTags: []string{"peer.hostname:", "out.host:svc"},
+			expected: []string{"out.host:svc", "peer.hostname:", uidTag, "peer.k8s.namespace:tagger-ns"},
+		},
+		{
+			name:     "localhost does not resolve the caller namespace",
+			peerTags: []string{"peer.hostname:localhost"},
+			expected: []string{"peer.hostname:localhost"},
 		},
 		{
 			name:     "scheme",
@@ -1422,11 +1455,60 @@ func TestAggregationPeerK8sScope(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, aggregate(t, nil, payload(tc.peerTags...)))
+			peerTags, _ := aggregate(t, nil, payload(tc.peerTags...))
+			assert.Equal(t, tc.expected, peerTags)
 		})
 	}
+	t.Run("bare service with namespace from container tags", func(t *testing.T) {
+		peerTags, lookups := aggregate(t, nil, payload("peer.hostname:orders"))
+		assert.Equal(t, []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:tagger-ns"}, peerTags)
+		assert.Equal(t, 1, lookups)
+	})
+	t.Run("Agent container tags preferred over payload tags", func(t *testing.T) {
+		peerTags, lookups := aggregate(t, nil, payloadFrom(knownCID, []string{"kube_namespace:payload-ns"}, "peer.hostname:orders"))
+		assert.Equal(t, []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:tagger-ns"}, peerTags)
+		assert.Equal(t, 1, lookups)
+	})
+	t.Run("payload tags for unknown container", func(t *testing.T) {
+		peerTags, _ := aggregate(t, nil, payloadFrom(unknownCID, []string{"kube_namespace:payload-ns"}, "peer.hostname:orders"))
+		assert.Equal(t, []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:payload-ns"}, peerTags)
+	})
+	t.Run("container tags resolved once", func(t *testing.T) {
+		p := payload("peer.hostname:orders")
+		p.Version = ""
+		peerTags, lookups := aggregate(t, nil, p)
+		assert.Equal(t, []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:tagger-ns"}, peerTags)
+		assert.Equal(t, 1, lookups)
+	})
+	t.Run("failed or empty container tags lookup not repeated", func(t *testing.T) {
+		for _, cid := range []string{unknownCID, untaggedCID} {
+			p := payloadFrom(cid, []string{"kube_namespace:payload-ns"}, "peer.hostname:orders")
+			p.Version = ""
+			peerTags, lookups := aggregate(t, nil, p)
+			assert.Equal(t, []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:payload-ns"}, peerTags, cid)
+			assert.Equal(t, 1, lookups, cid)
+		}
+	})
+	t.Run("bare service with unknown container", func(t *testing.T) {
+		peerTags, _ := aggregate(t, nil, payloadFrom(unknownCID, nil, "peer.hostname:orders"))
+		assert.Equal(t, []string{"peer.hostname:orders"}, peerTags)
+	})
+	t.Run("bare service without container", func(t *testing.T) {
+		peerTags, _ := aggregate(t, nil, payloadFrom("", nil, "peer.hostname:orders"))
+		assert.Equal(t, []string{"peer.hostname:orders"}, peerTags)
+	})
+	t.Run("caller namespace not needed", func(t *testing.T) {
+		peerTags, lookups := aggregate(t, nil, payload("peer.hostname:orders.shop.svc"))
+		assert.Equal(t, []string{"peer.hostname:orders.shop.svc", uidTag, "peer.k8s.namespace:shop"}, peerTags)
+		assert.Zero(t, lookups)
+		peerTags, lookups = aggregate(t, nil, payload("peer.hostname:orders.shop"))
+		assert.Equal(t, []string{"peer.hostname:orders.shop"}, peerTags)
+		assert.Zero(t, lookups)
+	})
 	t.Run("no peer tags", func(t *testing.T) {
-		assert.Nil(t, aggregate(t, nil, payload()))
+		peerTags, lookups := aggregate(t, nil, payload())
+		assert.Nil(t, peerTags)
+		assert.Zero(t, lookups)
 	})
 	for name, configure := range map[string]func(*config.AgentConfig){
 		"cluster UID unknown":            func(c *config.AgentConfig) { c.KubeClusterUID = func() string { return "" } },
@@ -1435,7 +1517,9 @@ func TestAggregationPeerK8sScope(t *testing.T) {
 		"peer tags aggregation disabled": func(c *config.AgentConfig) { c.PeerTagsAggregation = false },
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, []string{"peer.hostname:orders.shop.svc"}, aggregate(t, configure, payload("peer.hostname:orders.shop.svc")))
+			peerTags, lookups := aggregate(t, configure, payload("peer.hostname:orders"))
+			assert.Equal(t, []string{"peer.hostname:orders"}, peerTags)
+			assert.Zero(t, lookups)
 		})
 	}
 	t.Run("scoped payloads aggregate together", func(t *testing.T) {
