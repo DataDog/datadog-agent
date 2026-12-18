@@ -207,7 +207,7 @@ func seriesID(a observerdef.Anomaly) string {
 	return a.Source.Key()
 }
 
-// scoringSeriesID returns the windowMap key for a. When dedupByMetric is true,
+// scoringSeriesID returns the strWindow key for a. When dedupByMetric is true,
 // per-tag series (such as CPU cores or disks) collapse to Namespace|Name:Aggregate.
 func scoringSeriesID(a observerdef.Anomaly, dedupByMetric bool) string {
 	if dedupByMetric && a.Source.Name != "" {
@@ -1508,7 +1508,7 @@ func unpackScoringState(ewma float64, flags uint8) scoringState {
 // scorerReplayHistory retains scoring state independently of debug buckets.
 // At T, the oldest replayable second is T-window+1. Its seed is the
 // checkpoint at or before T-window, and it needs evidence back to
-// floor(T-window, stride)-evidence+2.
+// floor((T-window)/stride)*stride-evidence+2.
 type scorerReplayHistory struct {
 	checkpointEWMA         []float64
 	checkpointFlags        []uint8
