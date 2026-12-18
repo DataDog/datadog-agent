@@ -39,6 +39,44 @@ func NewNodeBase() NodeBase {
 	return NodeBase{}
 }
 
+// refreshImageTag records that the node was seen for the image tag at timestamp, and charges stats with the
+// size of the seen element it may add. A nil stats skips the accounting.
+func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
+	delta := b.AppendImageTagID(imageTagID, timestamp)
+	if stats != nil {
+		stats.SizeBytes += delta
+	}
+}
+
+// ensureImageTag gives the image tag to the node when it doesn't have it yet, seen at timestamp. Unlike
+// refreshImageTag, it leaves the last seen of a tag the node already has: the nodes above an activity only get its
+// tag on insertion, their last seen catches up with their children's at the next ActivityTree.SyncLastSeen.
+func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
+	if !b.HasImageTag(imageTagID) {
+		b.refreshImageTag(imageTagID, timestamp, stats)
+	}
+}
+
+// syncSeenFrom makes the node carry every image tag of child, with a last seen at least as recent as the child's,
+// and returns the change in seenBytes(b). A tag the node misses is added with the first and last seen of the child.
+func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
+	before := seenBytes(*b)
+	for _, entry := range child.seen {
+		found := false
+		for i := range b.seen {
+			if b.seen[i].id == entry.id {
+				b.seen[i].lastSeen = max(b.seen[i].lastSeen, entry.lastSeen)
+				found = true
+				break
+			}
+		}
+		if !found {
+			b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: entry.id, firstSeen: entry.firstSeen, lastSeen: entry.lastSeen})
+		}
+	}
+	return seenBytes(*b) - before
+}
+
 // AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
 // returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
 func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {
@@ -48,7 +86,8 @@ func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int6
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
-			b.seen[i].lastSeen = ns
+			// Events can be delivered out of order: last seen only moves forward.
+			b.seen[i].lastSeen = max(entry.lastSeen, ns)
 			return 0
 		}
 	}
