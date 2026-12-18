@@ -362,12 +362,13 @@ fn aio_commands_match_s6_run_scripts() {
         security.condition_path_exists.as_deref(),
         Some(SECURITY_AGENT)
     );
+    assert_eq!(security.condition_config_any.len(), 1);
     assert_eq!(
-        security
-            .condition_config_any
-            .iter()
-            .flat_map(|file| file.keys.iter().map(String::as_str))
-            .collect::<Vec<_>>(),
+        security.condition_config_any[0].path,
+        "/etc/datadog-agent/datadog.yaml"
+    );
+    assert_eq!(
+        security.condition_config_any[0].keys,
         [
             "compliance_config.enabled",
             "runtime_security_config.enabled",
@@ -677,6 +678,8 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     };
     let mapfile_line =
         r#"mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)"#;
+    // The name check sets LC_ALL in its own function scope, so the daemon never inherits it.
+    let validator_line = "local LC_ALL=C";
     let lc_all: Vec<_> = code_lines
         .iter()
         .copied()
@@ -684,8 +687,8 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         .collect();
     assert_eq!(
         lc_all,
-        [mapfile_line],
-        "LC_ALL is only the sort prefix, so dd-procmgrd does not inherit it"
+        [mapfile_line, validator_line],
+        "LC_ALL is only the sort prefix and the function-local name check, so dd-procmgrd does not inherit it"
     );
     // Compare each loop as one contiguous slice, so generic `fi` and `done` lines stay attached.
     let staging_cleanup = [
@@ -863,8 +866,30 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         &expected_tail[..],
         "the script must end with set +e, execfail, exec, status, exit"
     );
+    assert!(
+        script.contains(r#"cp -RH --preserve=mode -- "$service_dir" "$stage""#),
+        "a custom service runs from a staged copy of its directory that keeps inner links and source modes"
+    );
+    assert!(
+        script.contains(r#"chmod -R u+rwX -- "$stage""#),
+        "the private copy must grant owner access recursively before find inspects nested directories"
+    );
+    assert!(
+        script.contains(r#"cp -L --preserve=mode -- "$service_dir/run" "$stage/run""#),
+        "run is a real copy, so its chmod never follows a link into the source"
+    );
     assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
+    assert!(
+        script.contains(
+            "shipped_s6_services=\" agent data-plane otel privateactionrunner process security sysprobe trace \""
+        ),
+        "custom /etc/services.d directories are started, and these shipped ones are already in the catalog"
+    );
+    assert!(
+        script.contains("restart: always") && script.contains("restart_sec: 1"),
+        "a custom service restarts one second after it exits, so a failing run cannot spin"
+    );
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
     ));
@@ -909,6 +934,127 @@ fn split_entrypoint_leaves_the_ipc_cert_path_to_dd_procmgrd() {
     );
     assert!(script.contains(r#"export DD_PM_CONFIG_DIR="${processes_dir}""#));
     assert!(script.contains(r#"exec "${procmgrd}""#));
+}
+
+#[test]
+fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The heredoc is unquoted, so the backslash keeps the placeholder literal in the file.
+    assert!(
+        script.contains(r"command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'"),
+        "the generated command must keep the escaped placeholder"
+    );
+    assert!(
+        script.contains(r"working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'"),
+        "the generated working_dir must keep the escaped placeholder"
+    );
+    assert!(
+        !script.contains("command_path") && !script.contains("workdir_path"),
+        "the staging path must not be written into the generated YAML"
+    );
+    // A quoted heredoc would keep the backslash and leave $service_name unexpanded.
+    assert!(
+        script.contains(r#"cat >"$processes_dir/$service_name.yaml" <<EOF"#),
+        "the custom-service heredoc must stay unquoted"
+    );
+    assert!(
+        script.contains(
+            r#"for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do"#
+        ),
+        "staging must copy both catalog extensions"
+    );
+    assert!(
+        script.contains(r#"[[ -f "$catalog_yaml" ]] || continue"#),
+        "an unmatched *.yml glob must not abort startup"
+    );
+    assert!(
+        script.contains(
+            r#"[[ -e "$processes_dir/$service_name.yaml" || -e "$processes_dir/$service_name.yml" ]]"#
+        ),
+        "a custom service must not replace a .yml catalog process of the same name"
+    );
+    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp. The
+    // raw path is registered for cleanup first, so a signal during the resolve cannot leak it,
+    // and the absolute one replaces it afterwards, since the daemon only accepts absolute paths.
+    // The cont-init loop has the same lines earlier, so search from this loop's mktemp on.
+    // The raw mktemp path is assigned straight to cleanup_dir, so it is registered from the start.
+    let mktemp = script
+        .find(r#"if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#)
+        .expect("missing the custom-service mktemp");
+    let after = &script[mktemp..];
+    let at = |needle: &str, from: usize| {
+        from + after[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in the custom-service loop"))
+    };
+    let resolve = at(
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        0,
+    );
+    let adopt = at("candidate=$candidate_abs", resolve);
+    let second_track = at("cleanup_dir=$candidate", adopt);
+    assert!(
+        resolve < adopt && adopt < second_track,
+        "register the raw path, resolve it, then register the absolute path"
+    );
+    assert!(
+        after[resolve..adopt].contains("cleanup_dir=\"\""),
+        "a failed resolve must clear cleanup_dir after removing the directory"
+    );
+    // Set S6_KEEP_ENV on the service only. An export before dd-procmgrd affects every process.
+    assert!(
+        script.contains("stderr: inherit\nenv:\n  S6_KEEP_ENV: \"1\"\nEOF\n"),
+        "the generated custom-service YAML must set S6_KEEP_ENV to the string \"1\""
+    );
+    assert!(
+        !script.contains("export S6_KEEP_ENV"),
+        "S6_KEEP_ENV must stay out of the supervisor environment"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The directory stays in use until the daemon exits, since restarts and reloads read it.
+    // A fixed name on a shared /var/run/s6 would let a second container wipe the first one's.
+    assert!(
+        !script.contains("/var/run/s6/procmgr-processes.d"),
+        "the custom-service directory must not have a fixed name on the /var/run/s6 volume"
+    );
+    assert!(
+        !script.contains("processes_primary"),
+        "no fixed primary directory: every candidate comes from mktemp"
+    );
+    // The cont-init loop has the same header, so look at the custom-service section only.
+    let header = r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#;
+    assert_eq!(
+        script.matches(header).count(),
+        2,
+        "cont-init and custom services both try ${{TMPDIR:-/tmp}} first, and --read-only falls back to /var/run/s6"
+    );
+    let custom = &script[script
+        .find("    processes_dir=\n")
+        .expect("the custom-service section")..];
+    assert!(
+        custom.contains(header),
+        "the custom-service directory tries ${{TMPDIR:-/tmp}} first, so a SIGKILL leaves no leftover on a shared volume"
+    );
+    assert!(
+        custom.contains(r#"if stage_for_configs "$candidate"; then"#),
+        "mktemp makes the directory 0700, so the custom-service directory must go through stage_for_configs"
+    );
+    assert!(
+        script.contains(r#"stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null"#),
+        "a service that drops privileges must be able to search the staged directory, after the exec probe completes"
+    );
+    assert!(
+        script.contains(r#"chmod -R u+rwX,go+rX,go-w,ug-s -- "$stage""#),
+        "staging must keep the copy owner-writable and strip setuid/setgid bits"
+    );
+    assert!(
+        custom.contains(r#"mkdir -m 0755 "$processes_dir/services""#),
+        "the services directory must stay searchable under a restrictive umask"
+    );
 }
 
 #[test]
@@ -1377,5 +1523,588 @@ fn procmgr_all_in_one_entrypoint_kills_term_ignoring_child_on_stop() {
     assert!(
         gone,
         "TERM-ignoring child {child_pid} still running after the entrypoint exited\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_generated_custom_service_yaml_loads_with_load_configs() {
+    let heredoc_start = "cat >\"$processes_dir/$service_name.yaml\" <<EOF\n";
+    let start = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .find(heredoc_start)
+        .expect("missing custom-service YAML heredoc")
+        + heredoc_start.len();
+    let end = ENTRYPOINT_PROCMGR_ALL_IN_ONE[start..]
+        .find("\nEOF\n")
+        .expect("missing heredoc terminator");
+    let template = &ENTRYPOINT_PROCMGR_ALL_IN_ONE[start..start + end];
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, auto_start, expected_auto_start) in
+        [("custom-up", "true", true), ("custom-down", "false", false)]
+    {
+        // Emulate the unquoted bash heredoc: unescape \$ and substitute $service_name / $auto_start.
+        let rendered = template
+            .replace(r"\${DD_PM_CONFIG_DIR}", "${DD_PM_CONFIG_DIR}")
+            .replace("$service_name", name)
+            .replace("$auto_start", auto_start);
+        fs::write(dir.path().join(format!("{name}.yaml")), rendered).expect("write generated yaml");
+
+        let catalog = load_configs(dir.path()).expect("load generated custom-service catalog");
+        assert!(
+            catalog.invalid.is_empty(),
+            "invalid configs: {:?}",
+            catalog.invalid
+        );
+        let cfg = catalog
+            .processes
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.config)
+            .unwrap_or_else(|| panic!("missing loaded config for {name}"));
+        assert_eq!(cfg.auto_start, expected_auto_start);
+        assert_eq!(
+            cfg.command,
+            format!("${{DD_PM_CONFIG_DIR}}/services/{name}/run")
+        );
+        assert_eq!(
+            cfg.working_dir.as_deref(),
+            Some(format!("${{DD_PM_CONFIG_DIR}}/services/{name}").as_str())
+        );
+        assert_eq!(cfg.env.get("S6_KEEP_ENV").map(String::as_str), Some("1"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::Command;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let services_d = root.path().join("services.d");
+    let catalog_src = root.path().join("catalog");
+    let staging_parent = root.path().join("staging");
+    fs::create_dir(&services_d).expect("services.d");
+    fs::create_dir(&catalog_src).expect("catalog");
+    fs::create_dir(&staging_parent).expect("staging");
+    // World-writable catalog YAML: the staged copy must be locked down to 0600 even under umask 0000.
+    let shipped_yaml = catalog_src.join("shipped.yaml");
+    fs::write(&shipped_yaml, "command: /bin/true\nauto_start: true\n").expect("shipped yaml");
+    fs::set_permissions(&shipped_yaml, fs::Permissions::from_mode(0o666)).expect("chmod 0666");
+
+    // Owner-only file (0600) inside an otherwise readable service.
+    let private_file_svc = services_d.join("private-file");
+    fs::create_dir(&private_file_svc).expect("private-file");
+    fs::write(private_file_svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    let secret = private_file_svc.join("secret.conf");
+    fs::write(&secret, "k=v\n").expect("secret");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+
+    // Owner-only directory (0700) inside an otherwise readable service.
+    let private_dir_svc = services_d.join("private-dir");
+    fs::create_dir(&private_dir_svc).expect("private-dir");
+    fs::write(private_dir_svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    let state = private_dir_svc.join("state");
+    fs::create_dir(&state).expect("state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+
+    // run is a symlink to an owner-only file outside the service directory.
+    let private_run_link_svc = services_d.join("private-run-link");
+    fs::create_dir(&private_run_link_svc).expect("private-run-link");
+    let private_target = root.path().join("private-run-target");
+    fs::write(&private_target, "#!/bin/sh\nexec /bin/true\n").expect("private run target");
+    fs::set_permissions(&private_target, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+    symlink(&private_target, private_run_link_svc.join("run")).expect("symlink run");
+
+    // Service directory without the other-search bit (0754): readable, but not searchable by others.
+    let no_search_svc = services_d.join("no-search-dir");
+    fs::create_dir(&no_search_svc).expect("no-search-dir");
+    fs::write(no_search_svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    fs::set_permissions(&no_search_svc, fs::Permissions::from_mode(0o754)).expect("chmod 0754");
+
+    // Readable service that must still be staged.
+    let ok_svc = services_d.join("readable");
+    fs::create_dir(&ok_svc).expect("readable");
+    fs::write(ok_svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    // Owner-executable helper with no other-execute bit: must become executable for group and others.
+    let helper = ok_svc.join("helper.sh");
+    fs::write(&helper, "#!/bin/sh\nexit 0\n").expect("helper");
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o744)).expect("chmod 0744");
+    // Other-readable but not group-readable file (mode 0704): group read must be added for gid 0.
+    let group_sparse = ok_svc.join("group-sparse.conf");
+    fs::write(&group_sparse, "k=v\n").expect("group sparse");
+    fs::set_permissions(&group_sparse, fs::Permissions::from_mode(0o704)).expect("chmod 0704");
+    // Group- and other-writable source entries (0777 directory, 0666 file): the staged copy must
+    // not stay writable by anyone but its owner, or an unprivileged user could replace run.
+    let writable_conf = ok_svc.join("writable.conf");
+    fs::write(&writable_conf, "k=v\n").expect("writable conf");
+    fs::set_permissions(&writable_conf, fs::Permissions::from_mode(0o666)).expect("chmod 0666");
+    fs::set_permissions(&ok_svc, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace("/etc/cont-init.d", "/nonexistent-cont-init-dir")
+        .replace("/etc/services.d", &services_d.to_string_lossy())
+        .replace(
+            "/opt/datadog-agent/processes.d/aio",
+            &catalog_src.to_string_lossy(),
+        )
+        .replace(
+            "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+            "printf 'STAGED_DIR=%s\\n' \"$DD_PM_CONFIG_DIR\"; cleanup_dir=\"\"; exit 0",
+        );
+    let entrypoint = root.path().join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+
+    // Run under a permissive umask (0000) to verify staged YAMLs stay 0600.
+    let output = Command::new("bash")
+        .args(["-c", "umask 0000; exec bash \"$1\"", "_"])
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent)
+        .output()
+        .expect("run entrypoint");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "entrypoint failed: {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let staged_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("STAGED_DIR="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing STAGED_DIR in stdout:\n{stdout}\nstderr:\n{stderr}"));
+
+    for skipped in [
+        "private-file",
+        "private-dir",
+        "private-run-link",
+        "no-search-dir",
+    ] {
+        assert!(
+            stderr.contains(&format!("services.d/{skipped}:")),
+            "{skipped} must be skipped with a warning\nstderr:\n{stderr}"
+        );
+        assert!(
+            !staged_dir.join(format!("services/{skipped}")).exists(),
+            "{skipped} must not be staged"
+        );
+    }
+    assert!(
+        !stderr.contains("services.d/readable:"),
+        "a readable service must not be skipped\nstderr:\n{stderr}"
+    );
+    assert!(
+        staged_dir.join("services/readable/run").is_file(),
+        "readable service must be staged"
+    );
+
+    // go+rX: a 0744 helper becomes executable for group and others, and a 0704 file gains group read.
+    let staged_helper = fs::metadata(staged_dir.join("services/readable/helper.sh"))
+        .expect("staged helper")
+        .permissions()
+        .mode();
+    assert_eq!(
+        staged_helper & 0o011,
+        0o011,
+        "helper must be executable by group and others, got {staged_helper:o}"
+    );
+    let staged_sparse = fs::metadata(staged_dir.join("services/readable/group-sparse.conf"))
+        .expect("staged group-sparse")
+        .permissions()
+        .mode();
+    assert_ne!(
+        staged_sparse & 0o040,
+        0,
+        "group-sparse file must be group-readable, got {staged_sparse:o}"
+    );
+
+    // go-w: the 0777 directory and 0666 file must not be group- or other-writable once staged.
+    let staged_service_dir = fs::metadata(staged_dir.join("services/readable"))
+        .expect("staged service dir")
+        .permissions()
+        .mode();
+    assert_eq!(
+        staged_service_dir & 0o022,
+        0,
+        "staged service directory must not be group- or other-writable, got {staged_service_dir:o}"
+    );
+    let staged_writable = fs::metadata(staged_dir.join("services/readable/writable.conf"))
+        .expect("staged writable conf")
+        .permissions()
+        .mode();
+    assert_eq!(
+        staged_writable & 0o022,
+        0,
+        "staged file must not be group- or other-writable, got {staged_writable:o}"
+    );
+    // Staged catalog YAMLs must be 0600 (no group or other access) even under umask 0000.
+    for yaml_name in ["readable.yaml", "shipped.yaml"] {
+        let yaml_mode = fs::metadata(staged_dir.join(yaml_name))
+            .expect("staged yaml")
+            .permissions()
+            .mode();
+        assert_eq!(
+            yaml_mode & 0o077,
+            0,
+            "{yaml_name} must not grant group or other access, got {yaml_mode:o}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_stages_custom_services_and_loads_catalog() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::Command;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let services_d = root.path().join("services.d");
+    let catalog_src = root.path().join("catalog");
+    let staging_parent = root.path().join("staging");
+    let external = root.path().join("external");
+    fs::create_dir(&services_d).expect("services.d");
+    fs::create_dir(&catalog_src).expect("catalog");
+    fs::create_dir(&staging_parent).expect("staging");
+    fs::create_dir(&external).expect("external");
+
+    // Seed one shipped catalog YAML to verify collision detection.
+    fs::write(
+        catalog_src.join("existing-proc.yaml"),
+        "description: Existing\ncommand: /bin/true\nauto_start: true\n",
+    )
+    .expect("existing catalog yaml");
+
+    // 1. Custom service with symlinked non-executable run, inner symlink, finish file, and 0555 dir.
+    let target_run = external.join("target-run");
+    fs::write(&target_run, "#!/bin/sh\nexec /bin/sleep 60\n").expect("target run");
+    fs::set_permissions(&target_run, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+    let target_data = external.join("sibling.txt");
+    fs::write(&target_data, "ok\n").expect("sibling");
+
+    let custom_up = services_d.join("custom-up");
+    fs::create_dir(&custom_up).expect("custom-up");
+    symlink(&target_run, custom_up.join("run")).expect("symlink run");
+    symlink(&target_data, custom_up.join("sibling")).expect("symlink sibling");
+    fs::write(custom_up.join("finish"), "#!/bin/sh\nexit 0\n").expect("finish");
+    // Setuid file and setgid directory: the staged copy must lose both bits.
+    let suid_file = custom_up.join("suid-helper");
+    fs::write(&suid_file, "#!/bin/sh\nexit 0\n").expect("suid file");
+    fs::set_permissions(&suid_file, fs::Permissions::from_mode(0o4755)).expect("chmod 4755");
+    let sgid_dir = custom_up.join("sgid-dir");
+    fs::create_dir(&sgid_dir).expect("sgid dir");
+    fs::set_permissions(&sgid_dir, fs::Permissions::from_mode(0o2755)).expect("chmod 2755");
+    // The kernel can silently drop setgid on a group the user is not in. The strip check below
+    // proves nothing unless the source bits were actually set.
+    assert_ne!(
+        fs::metadata(&suid_file)
+            .expect("suid metadata")
+            .permissions()
+            .mode()
+            & 0o4000,
+        0,
+        "the setuid source bit did not stick, so the strip check would pass vacuously"
+    );
+    assert_ne!(
+        fs::metadata(&sgid_dir)
+            .expect("sgid metadata")
+            .permissions()
+            .mode()
+            & 0o2000,
+        0,
+        "the setgid source bit did not stick, so the strip check would pass vacuously"
+    );
+
+    // 2. Custom service with a down file.
+    let custom_down = services_d.join("custom-down");
+    fs::create_dir(&custom_down).expect("custom-down");
+    fs::write(custom_down.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("down run");
+    fs::write(custom_down.join("down"), "").expect("down marker");
+
+    // 3. Symlinked service directory (cp -RH must follow top-level link).
+    let linked_target = external.join("linked-svc-target");
+    fs::create_dir(&linked_target).expect("linked target");
+    fs::write(linked_target.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("linked run");
+    symlink(&linked_target, services_d.join("custom-linked")).expect("symlink service dir");
+
+    // 4. Invalid name and catalog collision (both must be skipped with warnings).
+    let bad_name = services_d.join("bad name");
+    fs::create_dir(&bad_name).expect("bad name");
+    fs::write(bad_name.join("run"), "#!/bin/sh\n").expect("bad run");
+
+    let collision = services_d.join("existing-proc");
+    fs::create_dir(&collision).expect("collision");
+    fs::write(collision.join("run"), "#!/bin/sh\n").expect("collision run");
+
+    // Redirect /etc/services.d, /opt/datadog-agent/processes.d/aio, and the final exec.
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace("/etc/cont-init.d", "/nonexistent-cont-init-dir")
+        .replace("/etc/services.d", &services_d.to_string_lossy())
+        .replace(
+            "/opt/datadog-agent/processes.d/aio",
+            &catalog_src.to_string_lossy(),
+        )
+        .replace(
+            "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+            "printf 'STAGED_DIR=%s\\n' \"$DD_PM_CONFIG_DIR\"; cleanup_dir=\"\"; exit 0",
+        );
+    let entrypoint = root.path().join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+
+    // Only the script runs against the 0555 source, and the guard restores 0755 on every exit path,
+    // including a panic, so tempdir cleanup can always remove the directory.
+    struct RestoreMode<'a>(&'a Path);
+    impl Drop for RestoreMode<'_> {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    fs::set_permissions(&custom_up, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+    let output = {
+        let _restore = RestoreMode(&custom_up);
+        Command::new("bash")
+            .arg(&entrypoint)
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .env("TMPDIR", &staging_parent)
+            .output()
+            .expect("run entrypoint")
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "entrypoint failed: {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+
+    let staged_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("STAGED_DIR="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing STAGED_DIR in stdout:\n{stdout}\nstderr:\n{stderr}"));
+
+    // Warnings for finish, invalid name, and catalog collision.
+    assert!(
+        stderr.contains("custom-up/finish is not run"),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("bad name: the name cannot be a process name"),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("existing-proc is already a catalog process"),
+        "stderr:\n{stderr}"
+    );
+
+    // Staged run is a regular executable file (not a symlink), and source run mode is untouched.
+    let staged_run = staged_dir.join("services/custom-up/run");
+    let run_meta = fs::symlink_metadata(&staged_run).expect("staged run meta");
+    assert!(
+        run_meta.file_type().is_file(),
+        "staged run must be a regular file"
+    );
+    assert_eq!(run_meta.permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::metadata(&target_run)
+            .expect("source run")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644,
+        "source run permissions must not be modified"
+    );
+
+    // Inner symlink is preserved as a symlink.
+    let staged_sibling = staged_dir.join("services/custom-up/sibling");
+    assert!(
+        fs::symlink_metadata(&staged_sibling)
+            .expect("staged sibling")
+            .file_type()
+            .is_symlink(),
+        "inner symlink must be preserved as a symlink"
+    );
+
+    // Setuid and setgid bits must be stripped from every staged entry.
+    let services = staged_dir.join("services");
+    for staged in [
+        services.join("custom-up").join("suid-helper"),
+        services.join("custom-up").join("sgid-dir"),
+        services.join("custom-up"),
+    ] {
+        let mode = fs::metadata(&staged)
+            .expect("staged metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o6000,
+            0,
+            "{} keeps setuid/setgid bits (mode {mode:o})",
+            staged.display()
+        );
+    }
+
+    // All generated YAMLs parse cleanly with load_configs.
+    let catalog = load_configs(&staged_dir).expect("load staged catalog");
+    assert!(
+        catalog.invalid.is_empty(),
+        "invalid configs: {:?}",
+        catalog.invalid
+    );
+    let by_name: std::collections::HashMap<_, _> = catalog
+        .processes
+        .into_iter()
+        .map(|p| (p.name, p.config))
+        .collect();
+    assert!(by_name["custom-up"].auto_start);
+    assert!(!by_name["custom-down"].auto_start);
+    assert!(by_name["custom-linked"].auto_start);
+    assert!(!by_name.contains_key("bad name"));
+    // The placeholders stay unexpanded, so the daemon expands them at spawn.
+    assert_eq!(
+        by_name["custom-up"].command,
+        "${DD_PM_CONFIG_DIR}/services/custom-up/run"
+    );
+    assert_eq!(
+        by_name["custom-up"].working_dir.as_deref(),
+        Some("${DD_PM_CONFIG_DIR}/services/custom-up")
+    );
+    // A colliding custom service must not replace the shipped catalog entry.
+    assert_eq!(by_name["existing-proc"].command, "/bin/true");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
+    use nix::unistd::Uid;
+    use std::os::unix::fs::{PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    let is_root = Uid::effective().is_root();
+    // Under Bazel's processwrapper-sandbox, TEST_TMPDIR can sit beneath a 0700 _bazel_root
+    // ancestor that uid 65534 cannot traverse. Prefer /tmp when root so nobody can reach it.
+    let root = if is_root {
+        tempfile::tempdir_in("/tmp").unwrap_or_else(|_| tempfile::tempdir().expect("tempdir"))
+    } else {
+        tempfile::tempdir().expect("tempdir")
+    };
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).expect("chmod root");
+    let services_d = root.path().join("services.d");
+    let catalog_src = root.path().join("catalog");
+    let staging_parent = root.path().join("staging");
+    fs::create_dir(&services_d).expect("services.d");
+    fs::create_dir(&catalog_src).expect("catalog");
+    fs::create_dir(&staging_parent).expect("staging");
+    fs::set_permissions(&services_d, fs::Permissions::from_mode(0o755)).expect("chmod services.d");
+    fs::set_permissions(&catalog_src, fs::Permissions::from_mode(0o755))
+        .expect("chmod catalog_src");
+
+    let svc = services_d.join("other-only-nested");
+    fs::create_dir(&svc).expect("service dir");
+    fs::write(svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    fs::set_permissions(svc.join("run"), fs::Permissions::from_mode(0o755)).expect("chmod run");
+    let nested = svc.join("nested");
+    fs::create_dir(&nested).expect("nested dir");
+    let data = nested.join("data.conf");
+    fs::write(&data, "k=v\n").expect("data");
+
+    // Restore owner permissions before tempdir drops, even if the test panics.
+    struct RestoreTree<'a>(&'a Path, &'a Path, &'a Path);
+    impl Drop for RestoreTree<'_> {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+            let _ = fs::set_permissions(self.1, fs::Permissions::from_mode(0o755));
+            let _ = fs::set_permissions(self.2, fs::Permissions::from_mode(0o644));
+        }
+    }
+    let _restore = RestoreTree(&svc, &nested, &data);
+
+    // Single-UID user namespaces (such as Bazel's linux-sandbox) report uid 0 but reject
+    // uid/gid 65534 with EINVAL, and a private TMPDIR ancestor can block traversal. Probe
+    // before dropping privileges so the test only takes the nobody path where supported.
+    let drop_to_nobody = is_root
+        && Command::new("test")
+            .arg("-x")
+            .arg(root.path())
+            .uid(65534)
+            .gid(65534)
+            .status()
+            .is_ok_and(|status| status.success())
+        && chown(&staging_parent, Some(65534), Some(65534)).is_ok();
+
+    if drop_to_nobody {
+        // Own the source as root with 0055/0044 (zero owner bits, readable/searchable via group
+        // and other bits so inheriting supplementary gid 0 still allows cp to read the source)
+        // and run the entrypoint as nobody (65534). cp --preserve=mode copies nested as owned
+        // by 65534 with mode 0055; without recursive chmod u+rwX on the private copy, find
+        // cannot descend into nested and skips the service.
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o044)).expect("chmod 0044");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o055)).expect("chmod 0055");
+        fs::set_permissions(&staging_parent, fs::Permissions::from_mode(0o700))
+            .expect("chmod staging_parent");
+    } else {
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+    }
+    // Read-only 0555 service directory must still stage for a non-root caller.
+    fs::set_permissions(&svc, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace("/etc/cont-init.d", "/nonexistent-cont-init-dir")
+        .replace("/etc/services.d", &services_d.to_string_lossy())
+        .replace(
+            "/opt/datadog-agent/processes.d/aio",
+            &catalog_src.to_string_lossy(),
+        )
+        .replace(
+            "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+            "printf 'STAGED_DIR=%s\\n' \"$DD_PM_CONFIG_DIR\"; cleanup_dir=\"\"; exit 0",
+        );
+    let entrypoint = root.path().join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+    fs::set_permissions(&entrypoint, fs::Permissions::from_mode(0o755)).expect("chmod entrypoint");
+
+    // Also set a restrictive umask (0077) to verify cp -L --preserve=mode keeps run readable.
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", "umask 0077; exec bash \"$1\"", "_"])
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent);
+    if drop_to_nobody {
+        cmd.uid(65534).gid(65534);
+    }
+    let output = cmd.output().expect("run entrypoint");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "entrypoint failed: {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let staged_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("STAGED_DIR="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing STAGED_DIR in stdout:\n{stdout}\nstderr:\n{stderr}"));
+
+    assert!(
+        !stderr.contains("services.d/other-only-nested:"),
+        "service with other-readable/searchable nested dir must not be skipped\nstderr:\n{stderr}"
+    );
+    assert!(
+        staged_dir.join("services/other-only-nested/run").is_file(),
+        "service run file must be staged"
+    );
+    assert!(
+        staged_dir
+            .join("services/other-only-nested/nested/data.conf")
+            .is_file(),
+        "nested file must be staged"
     );
 }

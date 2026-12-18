@@ -1,0 +1,978 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build linux
+
+// Package activitytree holds activitytree related files
+package activitytree
+
+// This file holds the unit tests of the workload profiles, driven through the activity tree. Each test names the
+// property it guarantees.
+
+import (
+	"fmt"
+	"hash/fnv"
+	"net"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+)
+
+const (
+	wpTag1 = "7.2"
+	wpTag2 = "7.4"
+)
+
+// The comment at the start of a test draws the tree it builds, one node per line below its parent:
+//
+//	* process          / file or directory   ? DNS name, with its request types below
+//	& socket family    > bind                < connect
+//	# syscall          ^ capability          ~ mount (a mount is not below a process)
+//
+// When the test checks them, a node carries the seen entry of each image tag it holds, as tag[first seen-last seen],
+// tN being N seconds after wpT0.
+
+// wpT0 is the origin of the timestamps of the tests: wpAt(n) is n seconds after it.
+var wpT0 = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+
+func wpAt(seconds int) time.Time {
+	return wpT0.Add(time.Duration(seconds) * time.Second)
+}
+
+func wpNs(seconds int) int64 {
+	return wpAt(seconds).UnixNano()
+}
+
+// wpInode derives a stable inode from a path, so that two processes of the same binary share it.
+func wpInode(path string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(path))
+	return h.Sum64()%1_000_000 + 2
+}
+
+// wpProc returns a process of the workload of the tests, executing path with the provided argv.
+func wpProc(path string, argv ...string) model.Process {
+	p := model.Process{
+		ContainerContext: model.ContainerContext{ContainerID: "123"},
+		FileEvent: model.FileEvent{
+			PathnameStr: path,
+			BasenameStr: filepath.Base(path),
+			FileFields:  model.FileFields{PathKey: model.PathKey{Inode: wpInode(path), MountID: 1}},
+		},
+	}
+	if len(argv) > 0 {
+		p.Argv0 = argv[0]
+		p.Argv = argv[1:]
+	}
+	return p
+}
+
+// wpTree is an activity tree shared by the image tags of one image, with the path reducer and
+// the path patterns of the security profiles.
+func newWPTree() *ActivityTree {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, NewPathsReducer(), "security_profile")
+	tree.Stats.SetPathPatternConfig(DefaultPathPatternConfig())
+	return tree
+}
+
+// wpEvent returns an event of the provided type, at the provided time, of the last process of the
+// lineage. The lineage goes from the root of the workload to the process of the event.
+func wpEvent(eventType model.EventType, at time.Time, lineage ...model.Process) *model.Event {
+	event := newExecTestEventWithAncestors(lineage)
+	event.Type = uint32(eventType)
+	event.Timestamp = at
+	event.ProcessCacheEntry.Process.ExecTime = at
+	for ancestor := event.ProcessCacheEntry.Ancestor; ancestor != nil; ancestor = ancestor.Ancestor {
+		if ancestor.Process.ExecTime.IsZero() {
+			ancestor.Process.ExecTime = at
+		}
+	}
+	return event
+}
+
+func wpOpen(at time.Time, path string, flags uint32, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.FileOpenEventType, at, lineage...)
+	event.Open.File = model.FileEvent{IsPathnameStrResolved: true, PathnameStr: path, BasenameStr: filepath.Base(path)}
+	event.Open.Flags = flags
+	return event
+}
+
+func wpDNS(at time.Time, qname string, qtype uint16, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.DNSEventType, at, lineage...)
+	event.DNS.Question = model.DNSQuestion{Name: qname, Type: qtype, Class: 1, Size: 32, Count: 1}
+	return event
+}
+
+func wpAddr(ip string, port uint16) model.IPPortContext {
+	parsed := net.ParseIP(ip)
+	if v4 := parsed.To4(); v4 != nil {
+		return model.IPPortContext{IPNet: net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, Port: port}
+	}
+	return model.IPPortContext{IPNet: net.IPNet{IP: parsed, Mask: net.CIDRMask(128, 128)}, Port: port}
+}
+
+func wpBind(at time.Time, ip string, port uint16, retval int64, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.BindEventType, at, lineage...)
+	event.Bind.AddrFamily = unix.AF_INET
+	event.Bind.Addr = wpAddr(ip, port)
+	event.Bind.Protocol = unix.IPPROTO_TCP
+	event.Bind.SyscallEvent.Retval = retval
+	return event
+}
+
+func wpConnect(at time.Time, ip string, port uint16, retval int64, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.ConnectEventType, at, lineage...)
+	event.Connect.AddrFamily = unix.AF_INET
+	event.Connect.Addr = wpAddr(ip, port)
+	event.Connect.Protocol = unix.IPPROTO_TCP
+	event.Connect.SyscallEvent.Retval = retval
+	return event
+}
+
+func wpSyscalls(at time.Time, syscalls []model.Syscall, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.SyscallsEventType, at, lineage...)
+	event.Syscalls.Syscalls = syscalls
+	return event
+}
+
+func wpCapability(at time.Time, capability uint64, used bool, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.CapabilitiesEventType, at, lineage...)
+	event.CapabilitiesUsage.Attempted = 1 << capability
+	if used {
+		event.CapabilitiesUsage.Used = 1 << capability
+	}
+	return event
+}
+
+func wpMount(at time.Time, mountPoint, root, fsType string, flags uint32, lineage ...model.Process) *model.Event {
+	event := wpEvent(model.FileMountEventType, at, lineage...)
+	event.Mount.Mount.Path = mountPoint
+	event.Mount.Mount.RootStr = root
+	event.Mount.Mount.FSType = fsType
+	event.Mount.Mount.MountFlags = flags
+	return event
+}
+
+func wpInsert(t *testing.T, tree *ActivityTree, tag string, event *model.Event) (bool, *ProcessNode, []*NodeBase) {
+	t.Helper()
+	inserted, node, nodes, err := tree.Insert(event, true, tag, Runtime, nil)
+	require.NoError(t, err)
+	return inserted, node, nodes
+}
+
+// wpSeen returns the first and last seen of the tag on the node, in nanoseconds.
+func wpSeen(t *testing.T, tree *ActivityTree, node *NodeBase, tag string) (int64, int64) {
+	t.Helper()
+	firstSeen, lastSeen, ok := node.GetSeenTimes(tree.GetImageTagID(tag))
+	require.True(t, ok, "the node should carry the image tag %s", tag)
+	return firstSeen, lastSeen
+}
+
+func wpTags(tree *ActivityTree, node *NodeBase) []string {
+	var tags []string
+	node.EachSeen(func(id uint64, _, _ int64) {
+		tags = append(tags, tree.GetTagFromID(id))
+	})
+	return tags
+}
+
+func wpFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
+	for _, pn := range nodes {
+		if pn.Process.FileEvent.PathnameStr == path {
+			return pn
+		}
+		if found := wpFindProcess(pn.Children, path); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// wpFile returns the file node at path below the process node, following the components of the path.
+func wpFile(pn *ProcessNode, path string) *FileNode {
+	children := pn.Files
+	var node *FileNode
+	for _, component := range splitWPPath(path) {
+		next, ok := children[component]
+		if !ok {
+			return nil
+		}
+		node = next
+		children = next.Children
+	}
+	return node
+}
+
+func splitWPPath(path string) []string {
+	var out []string
+	for _, component := range strings.Split(path, "/") {
+		if component != "" {
+			out = append(out, component)
+		}
+	}
+	return out
+}
+
+func wpRequestTypes(dns *DNSNode) []uint16 {
+	var out []uint16
+	for _, request := range dns.Requests {
+		out = append(out, request.Question.Type)
+	}
+	return out
+}
+
+var (
+	wpEntrypoint = wpProc("/usr/local/bin/docker-entrypoint.sh")
+	wpRedis      = wpProc("/usr/local/bin/redis-server", "redis-server", "--port", "6379")
+	wpSentinel   = wpProc("/usr/local/bin/redis-sentinel", "redis-sentinel")
+)
+
+// --- Keys of the nodes ---
+
+// A process node is keyed by its parent and the path of its binary: the same binary under the same
+// parent reaches the same node, under another parent it gets its own node.
+func TestWorkloadProfile_ProcessKeyParentAndPath(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	├─ * redis-server           t1 and t2: one node
+	//	└─ * redis-sentinel         t3
+	//	   └─ * redis-server        t4: another parent, its own node
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(3), wpEntrypoint, wpSentinel))
+
+	require.Len(t, tree.ProcessNodes, 1)
+	entrypoint := tree.ProcessNodes[0]
+	require.Len(t, entrypoint.Children, 2, "redis-server twice and redis-sentinel once make two children")
+
+	// redis-server below redis-sentinel has another parent
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(4), wpEntrypoint, wpSentinel, wpRedis))
+	sentinel := wpFindProcess(tree.ProcessNodes, wpSentinel.FileEvent.PathnameStr)
+	require.NotNil(t, sentinel)
+	require.Len(t, sentinel.Children, 1)
+	assert.NotSame(t, sentinel.Children[0], wpFindProcess(entrypoint.Children, wpRedis.FileEvent.PathnameStr))
+}
+
+// The filename of a process matches by path pattern: both paths are absolute and have the same number of
+// segments, the first and the last segments are equal, at most 3 segments differ, and each differing
+// segment of the incoming path is at least 8 characters.
+func TestWorkloadProfile_ProcessKeyPathPattern(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	├─ * /opt/app/release-20240101/v1-abcdefgh/bin/server
+	//	└─ * <incoming path>        only when it doesn't match the path above
+
+	const known = "/opt/app/release-20240101/v1-abcdefgh/bin/server"
+	tests := []struct {
+		name     string
+		incoming string
+		same     bool
+	}{
+		{"identical path", known, true},
+		{"one long differing segment", "/opt/app/release-20250202/v1-abcdefgh/bin/server", true},
+		{"three long differing segments", "/opt/app2longname/release-20250202/v2-ijklmnop/bin/server", true},
+		{"four differing segments", "/opt/app2longname/release-20250202/v2-ijklmnop/sbin-long/server", false},
+		{"short differing segment", "/opt/app/release-20240101/v1-abcdefgh/sbin/server", false},
+		{"first segment differs", "/var/app/release-20250202/v1-abcdefgh/bin/server", false},
+		{"last segment differs", "/opt/app/release-20250202/v1-abcdefgh/bin/servers", false},
+		{"more segments", "/opt/app/release-20250202/v1-abcdefgh/bin/extra/server", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpProc(known)))
+			wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpProc(tt.incoming)))
+			require.Len(t, tree.ProcessNodes, 1)
+			if tt.same {
+				assert.Len(t, tree.ProcessNodes[0].Children, 1, "%s should reach the node of %s", tt.incoming, known)
+			} else {
+				assert.Len(t, tree.ProcessNodes[0].Children, 2, "%s should get its own node", tt.incoming)
+			}
+		})
+	}
+}
+
+// argv[0] is part of the key of a process only when the filename is busybox.
+func TestWorkloadProfile_ProcessKeyArgv0OnlyForBusybox(t *testing.T) {
+	//	* docker-entrypoint.sh      * docker-entrypoint.sh
+	//	├─ * busybox sh             └─ * python3            argv[0] python3, then python: one node
+	//	└─ * busybox ls
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpProc("/bin/busybox", "sh")))
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpProc("/bin/busybox", "ls")))
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(3), wpEntrypoint, wpProc("/bin/busybox", "sh")))
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.Len(t, tree.ProcessNodes[0].Children, 2, "busybox sh and busybox ls are two processes")
+
+	tree = newWPTree()
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpProc("/usr/bin/python3", "python3")))
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpProc("/usr/bin/python3", "python")))
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.Len(t, tree.ProcessNodes[0].Children, 1, "argv[0] isn't part of the key of a binary that isn't busybox")
+}
+
+// argv[1:] is part of the key of a process only when argument differentiation is enabled.
+func TestWorkloadProfile_ProcessKeyArgsOnlyWhenDifferentiated(t *testing.T) {
+	//	differentiate=false         differentiate=true
+	//	* docker-entrypoint.sh      * docker-entrypoint.sh
+	//	└─ * curl                   ├─ * curl -s a
+	//	                            └─ * curl -v b
+
+	for _, differentiate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("differentiate=%v", differentiate), func(t *testing.T) {
+			tree := newWPTree()
+			if differentiate {
+				tree.DifferentiateArgs()
+			}
+			wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpProc("/usr/bin/curl", "curl", "-s", "a")))
+			wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpProc("/usr/bin/curl", "curl", "-v", "b")))
+			require.Len(t, tree.ProcessNodes, 1)
+			if differentiate {
+				assert.Len(t, tree.ProcessNodes[0].Children, 2)
+			} else {
+				assert.Len(t, tree.ProcessNodes[0].Children, 1)
+			}
+		})
+	}
+}
+
+// A file node is keyed by its parent and its name: a path is a chain of file nodes, one per component.
+func TestWorkloadProfile_FileKeyChainOfComponents(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / data
+	//	      └─ / redis
+	//	         ├─ / dump.rdb          t1 and t3: one node
+	//	         └─ / appendonly.aof    t2
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(2), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(3), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Files, 1)
+	data := redis.Files["data"]
+	require.NotNil(t, data)
+	require.Len(t, data.Children, 1)
+	dir := data.Children["redis"]
+	require.NotNil(t, dir)
+	assert.Len(t, dir.Children, 2)
+	assert.NotNil(t, dir.Children["dump.rdb"])
+	assert.NotNil(t, dir.Children["appendonly.aof"])
+}
+
+// The name in the key of a file node is the component after reduction.
+func TestWorkloadProfile_FileKeyReducedName(t *testing.T) {
+	// For example, for /proc/4242/status:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / proc
+	//	      └─ / <num>
+	//	         └─ / status
+
+	containerID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	tests := []struct {
+		name       string
+		path       string
+		filesystem string
+		reduced    string
+	}{
+		{"own pid under /proc", "/proc/%d/status", "", "/proc/self/status"},
+		{"other pid under /proc", "/proc/4242/status", "", "/proc/<num>/status"},
+		{"tid under /task", "/proc/self/task/4243/stat", "", "/proc/self/task/<num>/stat"},
+		{"container id", "/var/lib/docker/containers/" + containerID + "/config.json", "", "/var/lib/docker/containers/<container_id>/config.json"},
+		{"hex run longer than a container id", "/data/" + containerID + "ab/file", "", "/data/" + containerID + "ab/file"},
+		{"kubepods slice on sysfs", "/sys/fs/cgroup/kubepods-burstable-pod1234.slice/cpu.max", "sysfs", "/sys/fs/cgroup/kubepods-<any>.slice/cpu.max"},
+		{"kubepods slice off sysfs", "/tmp/kubepods-burstable-pod1234.slice/cpu.max", "ext4", "/tmp/kubepods-burstable-pod1234.slice/cpu.max"},
+		{"cri-containerd scope on sysfs", "/sys/fs/cgroup/cri-containerd-abcd.scope/cpu.max", "sysfs", "/sys/fs/cgroup/cri-containerd-<any>.scope/cpu.max"},
+		{"dm block device on sysfs", "/sys/devices/virtual/block/dm-3/stat", "sysfs", "/sys/devices/virtual/block/dm-<num>/stat"},
+		{"loop block device on sysfs", "/sys/devices/virtual/block/loop12/stat", "sysfs", "/sys/devices/virtual/block/loop<num>/stat"},
+		{"service account token", "/var/run/secrets/kubernetes.io/serviceaccount/..2023_05_25_09_34_13.734441344/token", "", "/var/run/secrets/kubernetes.io/serviceaccount/..<date>.<num>/token"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis))
+			redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+			require.NotNil(t, redis)
+
+			path := tt.path
+			if tt.name == "own pid under /proc" {
+				path = fmt.Sprintf(tt.path, redis.Process.Pid)
+			}
+			event := wpOpen(wpAt(2), path, unix.O_RDONLY, wpEntrypoint, wpRedis)
+			event.Open.File.Filesystem = tt.filesystem
+			wpInsert(t, tree, wpTag1, event)
+			assert.NotNil(t, wpFile(redis, tt.reduced), "the reduced path %s should be in the tree", tt.reduced)
+		})
+	}
+}
+
+// The child of a file node is the one with the exact reduced name when it exists, otherwise the most
+// specific sibling pattern that matches the name. A final component that is not a directory does not
+// match a directory-only pattern. If two patterns are equally specific, the lexicographically smaller
+// name wins.
+func TestWorkloadProfile_FileKeyPatternLookup(t *testing.T) {
+	// For example, for the most specific pattern:
+	//
+	//	/ parent
+	//	├─ / log-<num>.txt          log-13.txt reaches this node
+	//	├─ / log-<alnum>.txt
+	//	└─ / <alnum>
+
+	stats := NewActivityTreeNodeStats()
+	stats.SetPathPatternConfig(DefaultPathPatternConfig())
+	newPattern := func(name string) *FileNode {
+		return &FileNode{Name: name, IsPattern: true}
+	}
+
+	t.Run("exact name first", func(t *testing.T) {
+		children := map[string]*FileNode{"log-12.txt": {Name: "log-12.txt"}, "log-<num>.txt": newPattern("log-<num>.txt")}
+		var index *childIndex
+		child, ok := findChildWithPatternFallback(children, &index, "log-12.txt", true, stats)
+		require.True(t, ok)
+		assert.Equal(t, "log-12.txt", child.Name)
+	})
+	t.Run("most specific pattern", func(t *testing.T) {
+		children := map[string]*FileNode{"log-<num>.txt": newPattern("log-<num>.txt"), "<alnum>": newPattern("<alnum>"), "log-<alnum>.txt": newPattern("log-<alnum>.txt")}
+		var index *childIndex
+		child, ok := findChildWithPatternFallback(children, &index, "log-13.txt", true, stats)
+		require.True(t, ok)
+		assert.Equal(t, "log-<num>.txt", child.Name)
+	})
+	t.Run("directory-only pattern", func(t *testing.T) {
+		children := map[string]*FileNode{"<alnum>": newPattern("<alnum>")}
+		var index *childIndex
+		_, ok := findChildWithPatternFallback(children, &index, "abc123", true, stats)
+		assert.False(t, ok, "a final component that is not a directory should not match a directory-only pattern")
+		child, ok := findChildWithPatternFallback(children, &index, "abc123", false, stats)
+		require.True(t, ok, "a directory should match a directory-only pattern")
+		assert.Equal(t, "<alnum>", child.Name)
+	})
+	t.Run("lexicographic tie break", func(t *testing.T) {
+		// a<alnum> and <alnum>2 are equally specific, and both match ab12
+		children := map[string]*FileNode{"a<alnum>": newPattern("a<alnum>"), "<alnum>2": newPattern("<alnum>2")}
+		for range 10 {
+			var index *childIndex
+			child, ok := findChildWithPatternFallback(children, &index, "ab12", true, stats)
+			require.True(t, ok)
+			assert.Equal(t, "<alnum>2", child.Name, "equally specific patterns: the lexicographically smaller name wins")
+		}
+	})
+}
+
+// A DNS node is keyed by its qname, a DNS request by its qtype.
+func TestWorkloadProfile_DNSKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ ? replica.redis.local
+	//	   │  ├─ A                  t1 and t3: one request
+	//	   │  └─ AAAA               t2
+	//	   └─ ? backup.redis.local
+	//	      └─ A                  t4
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 28, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(3), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(4), "backup.redis.local", 1, wpEntrypoint, wpRedis))
+
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.DNSNames, 2)
+	assert.ElementsMatch(t, []uint16{1, 28}, wpRequestTypes(redis.DNSNames["replica.redis.local"]))
+	assert.ElementsMatch(t, []uint16{1}, wpRequestTypes(redis.DNSNames["backup.redis.local"]))
+}
+
+// A socket node is keyed by its address family, a bind or connect node by (addr, port, protocol). A bind is
+// kept when it succeeds, a connect when it succeeds or is in progress.
+func TestWorkloadProfile_SocketKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ & AF_INET
+	//	   │  ├─ > 0.0.0.0:6379 tcp        t1 and t2 (the bind of t3 failed: not kept)
+	//	   │  ├─ > 127.0.0.1:6379 tcp      t11, another address
+	//	   │  ├─ > 0.0.0.0:26379 tcp       t12, another port
+	//	   │  ├─ > 0.0.0.0:6379 udp        t13, another protocol
+	//	   │  ├─ < 10.0.1.8:6379 tcp       t4 and t7
+	//	   │  ├─ < 10.0.1.8:26379 tcp      t14, another port
+	//	   │  ├─ < 10.0.2.4:6379 tcp       t5, in progress (the connect of t6 was refused: not kept)
+	//	   │  ├─ < 10.0.4.4:6379 tcp       t8, EAGAIN
+	//	   │  └─ < 10.0.1.8:6379 udp       t9, another protocol
+	//	   └─ & AF_INET6
+	//	      └─ > [::]:6379 tcp           t10
+
+	_ = model.SECLConstants() // the names of the address families, which key the socket nodes, are set by the SECL constants
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(2), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(3), "0.0.0.0", 6380, -int64(syscall.EADDRINUSE), wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(4), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(5), "10.0.2.4", 6379, -int64(syscall.EINPROGRESS), wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(6), "10.0.3.3", 6379, -int64(syscall.ECONNREFUSED), wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(7), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(8), "10.0.4.4", 6379, -int64(syscall.EAGAIN), wpEntrypoint, wpRedis))
+	udp := wpConnect(wpAt(9), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis)
+	udp.Connect.Protocol = unix.IPPROTO_UDP
+	wpInsert(t, tree, wpTag1, udp)
+	v6 := wpBind(wpAt(10), "::", 6379, 0, wpEntrypoint, wpRedis)
+	v6.Bind.AddrFamily = unix.AF_INET6
+	wpInsert(t, tree, wpTag1, v6)
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(11), "127.0.0.1", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(12), "0.0.0.0", 26379, 0, wpEntrypoint, wpRedis))
+	udpBind := wpBind(wpAt(13), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis)
+	udpBind.Bind.Protocol = unix.IPPROTO_UDP
+	wpInsert(t, tree, wpTag1, udpBind)
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(14), "10.0.1.8", 26379, 0, wpEntrypoint, wpRedis))
+
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Sockets, 2, "AF_INET and AF_INET6 are two socket nodes")
+	var sock, sock6 *SocketNode
+	for _, s := range redis.Sockets {
+		if s.Family == model.AddressFamily(unix.AF_INET).String() {
+			sock = s
+		} else {
+			sock6 = s
+		}
+	}
+	require.NotNil(t, sock)
+	require.NotNil(t, sock6)
+	assert.Equal(t, model.AddressFamily(unix.AF_INET6).String(), sock6.Family)
+	require.Len(t, sock6.Bind, 1)
+	assert.Equal(t, model.AddressFamily(unix.AF_INET).String(), sock.Family)
+	var binds []string
+	for _, bind := range sock.Bind {
+		binds = append(binds, fmt.Sprintf("%s:%d/%d", bind.IP, bind.Port, bind.Protocol))
+	}
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("0.0.0.0:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("127.0.0.1:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("0.0.0.0:26379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("0.0.0.0:6379/%d", unix.IPPROTO_UDP),
+	}, binds, "the failed bind isn't kept, each address, port and protocol is a node")
+	var connects []string
+	for _, connect := range sock.Connect {
+		connects = append(connects, fmt.Sprintf("%s:%d/%d", connect.IP, connect.Port, connect.Protocol))
+	}
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("10.0.1.8:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.1.8:26379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.1.8:6379/%d", unix.IPPROTO_UDP),
+		fmt.Sprintf("10.0.2.4:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.4.4:6379/%d", unix.IPPROTO_TCP),
+	}, connects, "the refused connect isn't kept, each address, port and protocol is a node")
+}
+
+// A syscall node is keyed by its nr, a capability node by (cap, used, attempted_host_userns, used_host_userns).
+func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ # openat                                        t1 and t2
+	//	   ├─ # write                                         t1
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used                     t3 and t4
+	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted                t5
+	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted, host userns   t6
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used, host userns        t7
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used, attempted on the host userns, not used there   t8
+	//	   └─ ^ CAP_SYS_ADMIN used                            t9, another capability
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(1), []model.Syscall{model.SysOpenat, model.SysWrite}, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(2), []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpCapability(wpAt(3), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpCapability(wpAt(4), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpCapability(wpAt(5), unix.CAP_NET_BIND_SERVICE, false, wpEntrypoint, wpRedis))
+	attemptedHost := wpCapability(wpAt(6), unix.CAP_NET_BIND_SERVICE, false, wpEntrypoint, wpRedis)
+	attemptedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, attemptedHost)
+	usedHost := wpCapability(wpAt(7), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis)
+	usedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	usedHost.CapabilitiesUsage.UsedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, usedHost)
+	usedAttemptedHost := wpCapability(wpAt(8), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis)
+	usedAttemptedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, usedAttemptedHost)
+	wpInsert(t, tree, wpTag1, wpCapability(wpAt(9), unix.CAP_SYS_ADMIN, true, wpEntrypoint, wpRedis))
+
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	assert.Len(t, redis.Syscalls, 2)
+	var capabilities []string
+	for _, c := range redis.Capabilities {
+		capabilities = append(capabilities, fmt.Sprintf("%d used=%t attempted_host=%t used_host=%t", c.Capability, c.Capable, c.AttemptedHostUserNS, c.CapableHostUserNS))
+	}
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("%d used=true attempted_host=false used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=false attempted_host=false used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=false attempted_host=true used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=true used_host=true", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=true used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=false used_host=false", unix.CAP_SYS_ADMIN),
+	}, capabilities, "each capability and each value of used, attempted on the host userns and used on the host userns is a node")
+}
+
+// A mount node is keyed by (mountpoint, fstype, flags, base mnt_namespace): the mount root isn't part of the key.
+func TestWorkloadProfile_MountKeys(t *testing.T) {
+	//	~ /data ext4                root / at t1, /sub at t2: one node
+	//	~ /data xfs                 t3
+	//	~ /data ext4 read-only      t4
+	//	~ /cache ext4               t5
+	//
+	// and, in another tree, the same mount in two mount namespaces:
+	//
+	//	~ /data ext4                in the base mount namespace of the workload
+	//	~ /data ext4                in another mount namespace
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(2), "/data", "/sub", "ext4", 0, wpEntrypoint))
+	require.Len(t, tree.Mounts, 1, "the mount root isn't part of the key")
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(3), "/data", "/", "xfs", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(4), "/data", "/", "ext4", unix.MOUNT_ATTR_RDONLY, wpEntrypoint))
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(5), "/cache", "/", "ext4", 0, wpEntrypoint))
+	assert.Len(t, tree.Mounts, 4)
+
+	// the same mount in the base mount namespace of the workload and in another one are two nodes
+	tree = newWPTree()
+	tree.baseMountNSByCgroup[100] = 7
+	tagID := tree.GetOrInsertImageTag(wpTag1)
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(1), false)
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(2), false)
+	require.Len(t, tree.Mounts, 1)
+	tree.InsertMount(100, 8, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(3), false)
+	require.Len(t, tree.Mounts, 2)
+	assert.NotEqual(t, tree.Mounts[0].InBaseNamespace, tree.Mounts[1].InBaseNamespace)
+}
+
+// --- Base node ---
+
+// wpActivity inserts one activity of each kind of node, at the provided time and tag, and returns the node of
+// that activity.
+type wpActivity struct {
+	name   string
+	insert func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase
+}
+
+// The node of each activity, in the tree it is inserted in:
+//
+//	* docker-entrypoint.sh
+//	└─ * redis-server                process
+//	   ├─ / data
+//	   │  └─ / redis                 directory
+//	   │     └─ / dump.rdb           file
+//	   ├─ ? replica.redis.local      dns
+//	   │  └─ A
+//	   ├─ & AF_INET                  socket
+//	   │  ├─ > 0.0.0.0:6379          bind
+//	   │  └─ < 10.0.1.8:6379         connect
+//	   ├─ # openat                   syscall
+//	   └─ ^ CAP_NET_BIND_SERVICE     capability
+//	~ /data                          mount
+
+var wpActivities = []wpActivity{
+	{"process", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := wpInsert(t, tree, tag, wpEvent(model.ExecEventType, at, wpEntrypoint, wpRedis))
+		return &pn.NodeBase
+	}},
+	{"file", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpOpen(at, "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"directory", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := wpInsert(t, tree, tag, wpOpen(at, "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+		return &wpFile(pn, "/data/redis").NodeBase
+	}},
+	{"dns", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+		return &pn.Sockets[0].NodeBase
+	}},
+	{"bind", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"connect", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpConnect(at, "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"syscall", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpSyscalls(at, []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"capability", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpCapability(at, unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis))
+		return nodes[0]
+	}},
+	{"mount", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := wpInsert(t, tree, tag, wpMount(at, "/data", "/", "ext4", 0, wpEntrypoint))
+		return nodes[0]
+	}},
+}
+
+// The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
+func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
+	// For each activity (see wpActivities):
+	//
+	//	<node of the activity>      7.2[t10-t20], last anomaly sent at t15
+
+	for _, activity := range wpActivitiesExcept("directory", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newWPTree()
+			node := activity.insert(t, tree, wpTag1, wpAt(10))
+			_, sent := node.GetLastAnomalySent()
+			assert.False(t, sent, "the last anomaly sent is unset until an anomaly is sent")
+
+			node.RecordAnomalySent(wpAt(15))
+			lastAnomalySent, sent := node.GetLastAnomalySent()
+			require.True(t, sent)
+			assert.Equal(t, wpNs(15), lastAnomalySent.UnixNano())
+			_, lastSeen := wpSeen(t, tree, node, wpTag1)
+			assert.Equal(t, wpNs(10), lastSeen, "sending an anomaly doesn't refresh the node")
+
+			activity.insert(t, tree, wpTag1, wpAt(20))
+			lastAnomalySent, _ = node.GetLastAnomalySent()
+			assert.Equal(t, wpNs(15), lastAnomalySent.UnixNano(), "refreshing the node doesn't move the last anomaly sent")
+		})
+	}
+}
+
+// merged into is empty while the node is in the tree. When a merge folds a node into another, it points at the
+// node that kept the observations.
+func TestWorkloadProfile_BaseNodeMergedInto(t *testing.T) {
+	// Before the merge:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / var
+	//	      └─ / log
+	//	         └─ / redis
+	//	            ├─ / session-1000.log    7.2[t1-t1]
+	//	            ├─ / session-1001.log    7.2[t2-t2]
+	//	            ├─ / session-1002.log    7.2[t3-t3]
+	//	            └─ / session-1003.log    7.2[t4-t4]
+	//
+	// After it, the four files point at the pattern node that replaces them:
+	//
+	//	         └─ / redis
+	//	            └─ / <pattern>           7.2[t1-t4]
+
+	tree := newWPTree()
+	var folded []*NodeBase
+	for i := range 4 {
+		_, _, nodes := wpInsert(t, tree, wpTag1, wpOpen(wpAt(i+1), fmt.Sprintf("/var/log/redis/session-%d.log", 1000+i), unix.O_RDONLY, wpEntrypoint, wpRedis))
+		require.Len(t, nodes, 1)
+		assert.Same(t, nodes[0], nodes[0].Live(), "merged into is empty while the node is in the tree")
+		folded = append(folded, nodes[0])
+	}
+
+	tree.FinalizePatterns()
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	dir := wpFile(redis, "/var/log/redis")
+	require.NotNil(t, dir)
+	require.Len(t, dir.Children, 1, "the sessions are folded into one pattern node")
+	var survivor *FileNode
+	for _, child := range dir.Children {
+		survivor = child
+	}
+	require.True(t, survivor.IsPattern)
+	for _, node := range folded {
+		assert.Same(t, &survivor.NodeBase, node.Live(), "a folded node points at the node that kept the observations")
+	}
+	firstSeen, lastSeen := wpSeen(t, tree, &survivor.NodeBase, wpTag1)
+	assert.Equal(t, wpNs(1), firstSeen)
+	assert.Equal(t, wpNs(4), lastSeen)
+}
+
+// --- Insertion ---
+
+// A field that is not part of the key keeps the value of the first insert: a later event, of any image tag,
+// does not overwrite it.
+func TestWorkloadProfile_InsertKeepsFieldsOutsideKey(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server           pid 100, uid 999, --port 6379 from t1 (7.2); kept by the exec of t2
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb      mode 0640, uid 999 from t3 (7.2); kept by the open of t4
+
+	tags := []string{wpTag1, wpTag2}
+	for _, laterTag := range tags {
+		t.Run("later event of "+laterTag, func(t *testing.T) {
+			tree := newWPTree()
+
+			// process: pid, credentials and arguments come from the first exec
+			first := wpProc("/usr/local/bin/redis-server", "redis-server", "--port", "6379")
+			first.Credentials.UID = 999
+			firstExec := wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, first)
+			firstExec.ProcessCacheEntry.Process.Pid = 100
+			wpInsert(t, tree, wpTag1, firstExec)
+			second := wpProc("/usr/local/bin/redis-server", "redis-server", "--port", "7000")
+			second.Credentials.UID = 0
+			secondExec := wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, second)
+			secondExec.ProcessCacheEntry.Process.Pid = 200
+			wpInsert(t, tree, laterTag, secondExec)
+			redis := wpFindProcess(tree.ProcessNodes, "/usr/local/bin/redis-server")
+			require.NotNil(t, redis)
+			assert.Equal(t, uint32(100), redis.Process.Pid)
+			assert.Equal(t, uint32(999), redis.Process.Credentials.UID)
+			assert.Equal(t, []string{"--port", "6379"}, redis.Process.Argv)
+
+			// file: the file information comes from the first open
+			open := wpOpen(wpAt(3), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis)
+			open.Open.File.Mode = 0o640
+			open.Open.File.UID = 999
+			_, _, nodes := wpInsert(t, tree, wpTag1, open)
+			open = wpOpen(wpAt(4), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis)
+			open.Open.File.Mode = 0o600
+			open.Open.File.UID = 0
+			wpInsert(t, tree, laterTag, open)
+			leaf := wpFile(wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr), "/data/redis/dump.rdb")
+			require.Same(t, nodes[0], &leaf.NodeBase)
+			assert.Equal(t, uint16(0o640), leaf.File.Mode)
+			assert.Equal(t, uint32(999), leaf.File.UID)
+
+		})
+	}
+}
+
+// A few fields outside the key are enrichments: a later event of any image tag adds to them. The open flags and
+// mode are combined with a bitwise OR, the matched rules are appended, the answers of a DNS request are added,
+// the exit time of a process is set by its exit event, and the mount root of a mount node is refreshed by a later
+// mount with the same key (the root is often per run).
+func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server                exit time t5
+	//	   ├─ / data
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb           O_WRONLY|O_APPEND, mode 0640, rules a and b (t1 7.2, t2 7.4)
+	//	   └─ ? replica.redis.local
+	//	      └─ A                       10.0.1.8, 10.0.1.9, CNAME redis.local (t3 7.2, t4 7.4)
+	//	~ /data ext4                     root /run/a at t6, then /run/b at t7
+
+	tree := newWPTree()
+	ruleA := &model.MatchedRule{RuleID: "a", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
+	ruleB := &model.MatchedRule{RuleID: "b", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
+
+	open := wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_WRONLY, wpEntrypoint, wpRedis)
+	open.Open.Mode = 0o600
+	open.Rules = []*model.MatchedRule{ruleA}
+	wpInsert(t, tree, wpTag1, open)
+	open = wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_APPEND, wpEntrypoint, wpRedis)
+	open.Open.Mode = 0o040
+	open.Rules = []*model.MatchedRule{ruleB}
+	wpInsert(t, tree, wpTag2, open)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	leaf := wpFile(redis, "/data/redis/dump.rdb")
+	require.NotNil(t, leaf)
+	assert.Equal(t, uint32(unix.O_WRONLY|unix.O_APPEND), leaf.Open.Flags)
+	assert.Equal(t, uint32(0o640), leaf.Open.Mode)
+	assert.Len(t, leaf.MatchedRules, 2)
+
+	dns := wpDNS(wpAt(3), "replica.redis.local", 1, wpEntrypoint, wpRedis)
+	dns.DNS.Response = &model.DNSResponse{IPs: []net.IPNet{wpAddr("10.0.1.8", 0).IPNet}}
+	wpInsert(t, tree, wpTag1, dns)
+	dns = wpDNS(wpAt(4), "replica.redis.local", 1, wpEntrypoint, wpRedis)
+	dns.DNS.Response = &model.DNSResponse{IPs: []net.IPNet{wpAddr("10.0.1.9", 0).IPNet}, CNames: []string{"redis.local"}}
+	wpInsert(t, tree, wpTag2, dns)
+	request := redis.DNSNames["replica.redis.local"].Requests[0]
+	require.NotNil(t, request.Response)
+	assert.Len(t, request.Response.IPs, 2)
+	assert.Equal(t, []string{"redis.local"}, request.Response.CNames)
+
+	exit := wpEvent(model.ExitEventType, wpAt(5), wpEntrypoint, wpRedis)
+	exit.Exit.Process = &exit.ProcessCacheEntry.Process
+	wpInsert(t, tree, wpTag1, exit)
+	assert.Equal(t, wpNs(5), redis.Process.ExitTime.UnixNano())
+
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(6), "/data", "/run/a", "ext4", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag2, wpMount(wpAt(7), "/data", "/run/b", "ext4", 0, wpEntrypoint))
+	require.Len(t, tree.Mounts, 1, "the mount root isn't part of the key")
+	assert.Equal(t, "/run/b", tree.Mounts[0].MountRoot, "a later mount refreshes the mount root")
+}
+
+// --- Eviction ---
+
+// wpEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
+func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
+	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis")
+}
+
+// Mount nodes are never evicted by the tick.
+func TestWorkloadProfile_EvictionNeverEvictsMounts(t *testing.T) {
+	//	~ /data ext4                7.2[t1-t1] 7.4[t1-t1]
+	//	~ /cache tmpfs              7.2[t1-t1]
+	//
+	// The tick at t10000, with a threshold of 1s, keeps both.
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag2, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/cache", "/", "tmpfs", 0, wpEntrypoint))
+
+	wpEvict(tree, wpAt(10_000), time.Second)
+	require.Len(t, tree.Mounts, 2)
+	for _, mount := range tree.Mounts {
+		assert.NotEmpty(t, wpTags(tree, &mount.NodeBase), "the tags of %s are never evicted for age", mount.MountPoint)
+	}
+	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, wpTags(tree, &tree.Mounts[0].NodeBase))
+}
+
+// --- Several image tags in one tree ---
+
+// A node reached by several tags keeps one seen entry per tag, each with its own first and last seen.
+func TestWorkloadProfile_MultiTagSeenPerTag(t *testing.T) {
+	// For each activity (see wpActivities):
+	//
+	//	<node of the activity>      7.2[t1-t4] 7.4[t5-t6]
+
+	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "process", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newWPTree()
+			node := activity.insert(t, tree, wpTag1, wpAt(1))
+			activity.insert(t, tree, wpTag1, wpAt(4))
+			again := activity.insert(t, tree, wpTag2, wpAt(5))
+			activity.insert(t, tree, wpTag2, wpAt(6))
+			require.Same(t, node, again, "the dedup key doesn't depend on the tag")
+
+			assert.ElementsMatch(t, []string{wpTag1, wpTag2}, wpTags(tree, node))
+			firstSeen, lastSeen := wpSeen(t, tree, node, wpTag1)
+			assert.Equal(t, wpNs(1), firstSeen)
+			assert.Equal(t, wpNs(4), lastSeen)
+			firstSeen, lastSeen = wpSeen(t, tree, node, wpTag2)
+			assert.Equal(t, wpNs(5), firstSeen)
+			assert.Equal(t, wpNs(6), lastSeen)
+		})
+	}
+}
+
+// wpActivitiesExcept returns the activities of wpActivities, without the named ones.
+func wpActivitiesExcept(names ...string) []wpActivity {
+	skip := map[string]bool{}
+	for _, name := range names {
+		skip[name] = true
+	}
+	var activities []wpActivity
+	for _, activity := range wpActivities {
+		if !skip[activity.name] {
+			activities = append(activities, activity)
+		}
+	}
+	return activities
+}

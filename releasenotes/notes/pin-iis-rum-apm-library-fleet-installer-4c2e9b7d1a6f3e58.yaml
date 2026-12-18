@@ -1,0 +1,5 @@
+---
+enhancements:
+  - |
+    The fleet installer now installs version ``1`` of
+    ``datadog-apm-library-iis-rum`` by default, instead of ``latest``.

@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    A host SBOM scan that finds no OS package now reports a failed scan for a
+    distribution that keeps its packages in a dpkg, rpm or apk database, as
+    when the Agent cannot read that database, and for a ``HOST_ROOT`` without
+    a readable ``os-release`` file, such as one whose mount failed. It sent an
+    SBOM without OS packages, which removed every OS package of the host from
+    the inventory. Bottlerocket, Container-Optimized OS, Flatcar, NixOS and
+    Talos hosts still send their SBOM when the scan finds no OS package.

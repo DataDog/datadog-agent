@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"unsafe"
 )
 
@@ -33,6 +32,9 @@ const (
 	StatmountMntRoot       = 0x00000008
 	StatmountMntPoint      = 0x00000010
 	StatmountFsType        = 0x00000020
+	StatmountMntOpts       = 0x00000080
+
+	maxStatmountBufSize = 64 * 1024
 )
 
 type mntIDReq struct {
@@ -44,7 +46,7 @@ type mntIDReq struct {
 
 type statmountFixed struct {
 	Size           uint32
-	Spare1         uint32
+	MntOpts        uint32
 	Mask           uint64
 	SbDevMajor     uint32
 	SbDevMinor     uint32
@@ -84,6 +86,7 @@ type Statmount struct {
 	PropagateFrom  uint64
 	MntRoot        string
 	MntPoint       string
+	MntOpts        string
 }
 
 func ztToString(b []byte) string {
@@ -95,17 +98,24 @@ func ztToString(b []byte) string {
 	return string(b)
 }
 
+func statmountStringAt(buf []byte, base, off uint32) string {
+	if int(base+off) >= len(buf) {
+		return ""
+	}
+	return ztToString(buf[base+off:])
+}
+
 func parseStatmount(buf []byte) Statmount {
 	var hdr statmountFixed
 	_ = binary.Read(bytes.NewReader(buf), binary.NativeEndian, &hdr)
 	base := uint32(unsafe.Sizeof(statmountFixed{}))
-	return Statmount{
+	sm := Statmount{
 		Mask:           hdr.Mask,
 		SbDevMajor:     hdr.SbDevMajor,
 		SbDevMinor:     hdr.SbDevMinor,
 		SbMagic:        hdr.SbMagic,
 		SbFlags:        hdr.SbFlags,
-		FsType:         ztToString(buf[base+hdr.FsType:]),
+		FsType:         statmountStringAt(buf, base, hdr.FsType),
 		MntID:          hdr.MntID,
 		MntParentID:    hdr.MntParentID,
 		MntIDOld:       hdr.MntIDOld,
@@ -115,19 +125,18 @@ func parseStatmount(buf []byte) Statmount {
 		MntPeerGroup:   hdr.MntPeerGroup,
 		MntMaster:      hdr.MntMaster,
 		PropagateFrom:  hdr.PropagateFrom,
-		MntPoint:       ztToString(buf[base+hdr.MntPoint:]),
-		MntRoot:        ztToString(buf[base+hdr.MntRoot:]),
+		MntPoint:       statmountStringAt(buf, base, hdr.MntPoint),
+		MntRoot:        statmountStringAt(buf, base, hdr.MntRoot),
 	}
+	if hdr.Mask&StatmountMntOpts != 0 {
+		sm.MntOpts = statmountStringAt(buf, base, hdr.MntOpts)
+	}
+	return sm
 }
 
 // newMountFromStatmount - Creates a new Mount from parsed MountInfo data
 func newMountFromStatmount(sm *Statmount) *model.Mount {
-	root := sm.MntRoot
-
-	if sm.FsType == "cgroup2" && strings.HasPrefix(root, "/..") {
-		cfs := utils.DefaultCGroupFS()
-		root = filepath.Join(cfs.GetRootCGroupPath(), root)
-	}
+	root := normalizeSnapshotMountRoot(sm.FsType, sm.MntRoot, sm.MntOpts, sm.Mask&StatmountMntOpts != 0)
 
 	// create a Mount out of the parsed MountInfo
 	return &model.Mount{
@@ -178,6 +187,16 @@ func statmount(req *mntIDReq, buf []byte) error {
 		return e
 	}
 	return nil
+}
+
+func statmountWithRetry(req *mntIDReq, buf []byte) ([]byte, error) {
+	for {
+		err := statmount(req, buf)
+		if err != unix.EOVERFLOW || len(buf) >= maxStatmountBufSize {
+			return buf, err
+		}
+		buf = make([]byte, min(len(buf)*2, maxStatmountBufSize))
+	}
 }
 
 func collectUniqueMountNSFDs(procfs string) ([]int, error) {
@@ -244,10 +263,10 @@ func GetPidListmount(procfs string, pid uint32, cb func(*model.Mount)) error {
 	if err != nil {
 		return fmt.Errorf("error opening mount namespace: %w", err)
 	}
-	return getAllFromList([]int{fd}, cb)
+	return getAllFromList(procfs, []int{fd}, cb)
 }
 
-func getFdListmount(nsfd int, cb func(*model.Mount)) error {
+func getFdListmount(procfs string, nsfd int, cb func(*model.Mount)) error {
 	var nsStat unix.Stat_t
 	if err := unix.Fstat(nsfd, &nsStat); err != nil {
 		return fmt.Errorf("failed to stat mount namespace: %w", err)
@@ -267,6 +286,8 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 		StatmountFsType)
 
 	var mounts []*model.Mount
+	var btrfsOpts map[uint32]string
+	btrfsOptsLoaded := false
 	for {
 		req := mntIDReq{
 			Size:  uint32(unsafe.Sizeof(mntIDReq{})),
@@ -276,7 +297,7 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 		}
 		if firstIteration {
 			if err := unix.Setns(nsfd, unix.CLONE_NEWNS); err != nil {
-				return fmt.Errorf("failed to setns: %v", err)
+				return fmt.Errorf("failed to setns: %w", err)
 			}
 		} else {
 			req.Param = lastMountID
@@ -285,7 +306,7 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 		n, err := listmount(&req, ids)
 
 		if err != nil || n < 0 {
-			return fmt.Errorf("failed to listmount: %v", err)
+			return fmt.Errorf("failed to listmount: %w", err)
 		}
 
 		for i := 0; i < n; i++ {
@@ -296,13 +317,40 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 				Param: mask,
 			}
 			// Ignore ENOENT, sometimes the mount might have been unmounted between listmount and this call
-			if err := statmount(&req2, buf); err != nil {
+			buf, err = statmountWithRetry(&req2, buf)
+			if err != nil {
 				if err == unix.ENOENT {
 					continue
 				}
-				return fmt.Errorf("failed to statmount: %v", err)
+				return fmt.Errorf("failed to statmount: %w", err)
 			}
 			sm := parseStatmount(buf)
+			if sm.FsType == "btrfs" && sm.MntRoot != "" && sm.MntRoot != "/" {
+				optsReq := mntIDReq{
+					Size:  uint32(unsafe.Sizeof(mntIDReq{})),
+					Spare: 0,
+					MntID: ids[i],
+					Param: StatmountMntOpts,
+				}
+				if optsBuf, optsErr := statmountWithRetry(&optsReq, buf); optsErr == nil {
+					buf = optsBuf
+					optsSM := parseStatmount(buf)
+					if optsSM.Mask&StatmountMntOpts != 0 {
+						sm.Mask |= StatmountMntOpts
+						sm.MntOpts = optsSM.MntOpts
+					}
+				}
+				if sm.Mask&StatmountMntOpts == 0 {
+					if !btrfsOptsLoaded {
+						btrfsOpts = readThreadSelfBtrfsMountOpts(procfs)
+						btrfsOptsLoaded = true
+					}
+					if opts, ok := btrfsOpts[sm.MntIDOld]; ok {
+						sm.Mask |= StatmountMntOpts
+						sm.MntOpts = opts
+					}
+				}
+			}
 			mnt := newMountFromStatmount(&sm)
 			mnt.NamespaceInode = nsInode
 			mounts = append(mounts, mnt)
@@ -329,7 +377,7 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 	return nil
 }
 
-func getAllFromList(lst []int, cb func(*model.Mount)) error {
+func getAllFromList(procfs string, lst []int, cb func(*model.Mount)) error {
 	defer func() {
 		for _, fd := range lst {
 			unix.Close(fd)
@@ -347,7 +395,7 @@ func getAllFromList(lst []int, cb func(*model.Mount)) error {
 		}
 
 		for _, fd := range lst {
-			err := getFdListmount(fd, cb)
+			err := getFdListmount(procfs, fd, cb)
 			if err != nil {
 				done <- err
 				return
@@ -368,7 +416,7 @@ func GetAll(procfs string, cb func(*model.Mount)) error {
 		return fmt.Errorf("error collecting unique mount namespace file descriptors: %w", err)
 	}
 
-	return getAllFromList(nsFDs, cb)
+	return getAllFromList(procfs, nsFDs, cb)
 }
 
 // HasListMount returns true if the kernel has the listmount() syscall, false otherwise

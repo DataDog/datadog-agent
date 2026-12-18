@@ -1,0 +1,10 @@
+init_config:
+  loader: core
+  # Stamp the device tags on the metrics: the test tells the devices and their source apart by them.
+  device_tags_source: agent
+instances:
+  - network_address: 127.0.0.0/30
+    port: 1161
+    community_string: "cisco-nexus"
+    # The Agent starts before the test runs the simulator: rescan often so the devices are found.
+    discovery_interval: 10

@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	X_pad             [2]uint8
 	Cert_id           uint32
 	Tls_client_random uint32
 	Pad_cgo_0         [4]byte
@@ -83,6 +82,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
 }
 type PortBinding struct {
@@ -109,10 +109,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -120,12 +121,15 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Flags           uint8
+	Encrypted_sides uint8
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -200,6 +204,8 @@ const (
 
 const SizeofConn = 0xa8
 
+const TLSTagsClientHelloParsed = 0x2
+
 const SizeofQUICInitialEvent = 0x40
 
 type ClassificationProgram = uint32
@@ -210,6 +216,7 @@ const (
 	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
+	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = 0x8
 	ClassificationQUIC                       ClassificationTLSProgram = 0x6
 	ClassificationQueues                     ClassificationProgram    = 0x2
 	ClassificationDBs                        ClassificationProgram    = 0x3
