@@ -444,8 +444,7 @@ func newMRFWorkerHarness(t *testing.T, cfg pkgconfigmodel.Reader) *mrfWorkerHarn
 		for _, d := range []*mockDestination{h.mainDest, h.mrfDest} {
 			go func(in chan *message.Payload) {
 				// Drain until DestinationSender.Stop closes the channel.
-				for p := range in {
-					_ = p
+				for range in {
 				}
 			}(d.input)
 			close(d.stopChan)

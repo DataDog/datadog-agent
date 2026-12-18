@@ -124,7 +124,6 @@ func (s *worker) run() {
 					// off, skipping must not mark the payload as sent, so the worker waits
 					// for main as it does without MRF instead of dropping the payload.
 					if destSender.destination.IsMRF() && !payload.IsMRF() {
-						log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 						// During an active failover main may be down for good: do not hold
 						// the MRF payloads queued behind this one on main.
 						if s.config.GetBool("multi_region_failover.failover_logs") {
