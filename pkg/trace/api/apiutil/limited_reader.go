@@ -42,12 +42,10 @@ func (r *LimitedReader) Read(buf []byte) (n int, err error) {
 		var probe [1]byte
 		n, err := r.r.Read(probe[:])
 		if n == 0 {
-			if err == io.EOF {
-				return 0, io.EOF
-			}
-			if err == nil {
-				return 0, nil
-			}
+			// Nothing was read: pass EOF, a (0, nil) read, or any other
+			// error from the underlying reader through unchanged, so that a
+			// network error is not reported as an oversized body.
+			return 0, err
 		}
 		return 0, ErrLimitedReaderLimitReached
 	}
