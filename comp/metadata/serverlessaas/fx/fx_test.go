@@ -149,6 +149,7 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 						"flavor":                "serverless-extension",
 						"report_reason":         "startup",
 						"resource_id":           "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app",
+						"parent_resource_id":    "",
 						"resource_name":         "My-App",
 						"workload_type":         "azure_app_service",
 						"region":                "East US",

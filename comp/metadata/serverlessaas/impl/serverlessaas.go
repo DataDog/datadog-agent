@@ -136,6 +136,7 @@ func buildFields(logger log.Component) map[string]interface{} {
 		"flavor":                aasMetadataFlavor,
 		"report_reason":         reportReasonStartup,
 		"resource_id":           metadata.resourceID,
+		"parent_resource_id":    metadata.parentResourceID,
 		"resource_name":         metadata.siteName,
 		"workload_type":         workloadType(),
 		"region":                os.Getenv("REGION_NAME"),
@@ -160,6 +161,7 @@ func workloadType() string {
 
 type appServiceMetadata struct {
 	resourceID       string
+	parentResourceID string
 	siteName         string
 	subscriptionID   string
 	resourceGroup    string
@@ -168,6 +170,7 @@ type appServiceMetadata struct {
 }
 
 // Read environment values directly to avoid pulling traceutil's protobuf dependencies into dogstatsd.
+// A slot other than the production slot has the lowercase site ID as its parent.
 func readAppServiceMetadata(slot string) appServiceMetadata {
 	siteName := os.Getenv("WEBSITE_SITE_NAME")
 	resourceGroup := os.Getenv("WEBSITE_RESOURCE_GROUP")
@@ -177,8 +180,14 @@ func readAppServiceMetadata(slot string) appServiceMetadata {
 		subscriptionID = parts[0]
 	}
 
+	parentResourceID := ""
+	if slot != "" && slot != azureserverless.ProductionSlot {
+		parentResourceID = strings.ToLower(azureserverless.ResourceID(subscriptionID, resourceGroup, siteName, ""))
+	}
+
 	return appServiceMetadata{
 		resourceID:       strings.ToLower(azureserverless.ResourceID(subscriptionID, resourceGroup, siteName, slot)),
+		parentResourceID: parentResourceID,
 		siteName:         siteName,
 		subscriptionID:   subscriptionID,
 		resourceGroup:    resourceGroup,

@@ -65,14 +65,15 @@ func TestBuildFieldsFunctionApp(t *testing.T) {
 
 const siteResourceID = "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app"
 
-func TestBuildFieldsResourceIDWithSlotSetting(t *testing.T) {
+func TestBuildFieldsResourceIDsWithSlotSetting(t *testing.T) {
 	tests := []struct {
-		name    string
-		setting string
-		want    string
+		name       string
+		setting    string
+		want       string
+		wantParent string
 	}{
 		{name: "production slot", setting: "production", want: siteResourceID},
-		{name: "staging slot in capitals", setting: "Staging", want: siteResourceID + "/slots/staging"},
+		{name: "staging slot in capitals", setting: "Staging", want: siteResourceID + "/slots/staging", wantParent: siteResourceID},
 		{name: "invalid slot name", setting: "staging_1", want: siteResourceID},
 	}
 	for _, tt := range tests {
@@ -86,18 +87,22 @@ func TestBuildFieldsResourceIDWithSlotSetting(t *testing.T) {
 
 			require.NotNil(t, fields)
 			assert.Equal(t, tt.want, fields["resource_id"])
+			assert.Equal(t, tt.wantParent, fields["parent_resource_id"])
 		})
 	}
 }
 
-// TestBuildFieldsResourceIDWithoutSlotSetting checks that the host name gives
+// TestBuildFieldsResourceIDsWithoutSlotSetting checks that the host name gives
 // the slot on Windows only.
-func TestBuildFieldsResourceIDWithoutSlotSetting(t *testing.T) {
+func TestBuildFieldsResourceIDsWithoutSlotSetting(t *testing.T) {
+	const longSiteResourceID = "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/hc9888-c40-classic-abcdefgh-ijklmnopqrst"
+
 	tests := []struct {
-		name            string
-		siteName        string
-		defaultHostname string
-		windowsWant     string
+		name              string
+		siteName          string
+		defaultHostname   string
+		windowsWant       string
+		windowsWantParent string
 	}{
 		{
 			name:            "production slot",
@@ -106,16 +111,18 @@ func TestBuildFieldsResourceIDWithoutSlotSetting(t *testing.T) {
 			windowsWant:     siteResourceID,
 		},
 		{
-			name:            "staging slot with a classic host name",
-			siteName:        "My-App",
-			defaultHostname: "My-App-Staging.azurewebsites.net",
-			windowsWant:     siteResourceID + "/slots/staging",
+			name:              "staging slot with a classic host name",
+			siteName:          "My-App",
+			defaultHostname:   "My-App-Staging.azurewebsites.net",
+			windowsWant:       siteResourceID + "/slots/staging",
+			windowsWantParent: siteResourceID,
 		},
 		{
-			name:            "staging slot with a unique host name",
-			siteName:        "My-App",
-			defaultHostname: "my-app-staging-0123456789abcdef.eastus-01.azurewebsites.net",
-			windowsWant:     siteResourceID + "/slots/staging",
+			name:              "staging slot with a unique host name",
+			siteName:          "My-App",
+			defaultHostname:   "my-app-staging-0123456789abcdef.eastus-01.azurewebsites.net",
+			windowsWant:       siteResourceID + "/slots/staging",
+			windowsWantParent: siteResourceID,
 		},
 		{
 			name:            "host name that gives no slot",
@@ -124,10 +131,11 @@ func TestBuildFieldsResourceIDWithoutSlotSetting(t *testing.T) {
 			windowsWant:     siteResourceID,
 		},
 		{
-			name:            "slot name that may be shortened",
-			siteName:        "hc9888-c40-classic-abcdefgh-ijklmnopqrst",
-			defaultHostname: "hc9888-c40-classic-abcdefgh-ijklmnopqrst-stagingxlongxslotx.azurewebsites.net",
-			windowsWant:     "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/hc9888-c40-classic-abcdefgh-ijklmnopqrst/slots/stagingxlongxslotx",
+			name:              "slot name that may be shortened",
+			siteName:          "hc9888-c40-classic-abcdefgh-ijklmnopqrst",
+			defaultHostname:   "hc9888-c40-classic-abcdefgh-ijklmnopqrst-stagingxlongxslotx.azurewebsites.net",
+			windowsWant:       longSiteResourceID + "/slots/stagingxlongxslotx",
+			windowsWantParent: longSiteResourceID,
 		},
 	}
 	for _, tt := range tests {
@@ -141,10 +149,13 @@ func TestBuildFieldsResourceIDWithoutSlotSetting(t *testing.T) {
 
 			require.NotNil(t, fields)
 			want := "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/" + strings.ToLower(tt.siteName)
+			wantParent := ""
 			if runtime.GOOS == "windows" {
 				want = tt.windowsWant
+				wantParent = tt.windowsWantParent
 			}
 			assert.Equal(t, want, fields["resource_id"])
+			assert.Equal(t, wantParent, fields["parent_resource_id"])
 		})
 	}
 }

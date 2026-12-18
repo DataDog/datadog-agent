@@ -1,4 +1,11 @@
 ---
+enhancements:
+  - |
+    In the Azure App Service extension for Windows, the inventory metadata of
+    DogStatsD in a deployment slot other than the production slot has
+    ``parent_resource_id``. Its value is the lowercase resource ID of the
+    site. In the production slot, and when the Agent does not find a slot,
+    ``parent_resource_id`` is empty.
 fixes:
   - |
     In the Azure App Service extension for Windows, the resource ID in the
