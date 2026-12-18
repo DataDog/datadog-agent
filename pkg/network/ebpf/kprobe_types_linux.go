@@ -252,6 +252,7 @@ const (
 const SizeofConn = 0xa8
 
 const TLSTagsServerFlightWalked = 0x1
+
 const TLSTagsClientHelloParsed = 0x2
 
 const SizeofQUICInitialEvent = 0x40
