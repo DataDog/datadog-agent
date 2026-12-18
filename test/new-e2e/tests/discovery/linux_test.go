@@ -414,6 +414,11 @@ func (s *linuxTestSuite) testProcessCheckWithServiceDiscovery(agentConfigStr str
 	}
 }
 
+// utf8BoundaryLogLine is the first line the restricted fixture service logs
+// (UTF8_BOUNDARY_LINE in testdata/provision/python/server.py): byte 128 of
+// the log file falls inside a 3-byte character.
+var utf8BoundaryLogLine = strings.Repeat("a", 127) + "ログ収集テスト"
+
 func (s *linuxTestSuite) testProcessCheckWithServiceDiscoveryPrivilegedLogs(agentConfigStr string, systemProbeConfigStr string, servicesToStart []string) {
 	t := s.T()
 	s.startServicesFromList(servicesToStart)
@@ -440,6 +445,7 @@ func (s *linuxTestSuite) testProcessCheckWithServiceDiscoveryPrivilegedLogs(agen
 
 		foundStartupLog := false
 		foundRequestLog := false
+		foundUTF8BoundaryLog := false
 
 		for _, log := range logs {
 			t.Logf("Log: %+v", log)
@@ -449,6 +455,9 @@ func (s *linuxTestSuite) testProcessCheckWithServiceDiscoveryPrivilegedLogs(agen
 			if log.Message == "Server is running on http://0.0.0.0:8086" {
 				foundStartupLog = true
 			}
+			if log.Message == utf8BoundaryLogLine {
+				foundUTF8BoundaryLog = true
+			}
 			if log.Message == "GET /test" {
 				foundRequestLog = true
 			}
@@ -456,6 +465,9 @@ func (s *linuxTestSuite) testProcessCheckWithServiceDiscoveryPrivilegedLogs(agen
 
 		assert.True(c, foundStartupLog, "Should find startup log message")
 		assert.True(c, foundRequestLog, "Should find request log message")
+		// The fixture's first log line puts byte 128 of the file inside a
+		// multi-byte character: the file must still be detected as text.
+		assert.True(c, foundUTF8BoundaryLog, "Should find the UTF-8 boundary log message")
 		// Wait for more time than the normal test since here we don't wait for the process collection first.
 	}, 4*time.Minute, 10*time.Second)
 

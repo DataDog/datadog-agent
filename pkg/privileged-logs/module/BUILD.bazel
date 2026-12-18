@@ -32,7 +32,6 @@ dd_agent_go_test(
     srcs = [
         "handler_test.go",
         "open_test.go",
-        "textfile_test.go",
         "validate_test.go",
     ],
     embed = [":module"],

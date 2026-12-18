@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix service discovery log collection skipping valid UTF-8 log files as
+    ``not a text file`` when the first 128 bytes of the file end partway
+    through a multi-byte character, which was common with Japanese and other
+    CJK text. The character that crosses byte 128 is now read in full and
+    accepted when it is valid. Files with invalid UTF-8 in their first 128
+    bytes or in that character are still skipped, as are files that end
+    partway through a character.

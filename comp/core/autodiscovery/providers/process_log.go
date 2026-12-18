@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
@@ -39,6 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/logs/status"
 	privilegedlogsclient "github.com/DataDog/datadog-agent/pkg/privileged-logs/client"
+	privilegedlogscommon "github.com/DataDog/datadog-agent/pkg/privileged-logs/common"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
@@ -234,15 +233,14 @@ func checkFileReadable(logPath string) error {
 	defer file.Close()
 
 	// Read some bytes from this file and check if it is text to avoid adding
-	// binary files
-	buf := make([]byte, 128)
-	_, err = file.Read(buf)
-	if err != nil && err != io.EOF {
+	// binary files.  Use the same check as the privileged logs module.
+	isText, err := privilegedlogscommon.IsTextFile(file)
+	if err != nil {
 		log.Infof("Discovered log file %s could not be read: %v", logPath, err)
 		return err
 	}
 
-	if !utf8.Valid(buf) {
+	if !isText {
 		log.Infof("Discovered log file %s is not a text file", logPath)
 		return errors.New("file is not a text file")
 	}
