@@ -170,6 +170,17 @@ var (
 	_ severityeventsdef.ScopedSubscriber = (*scopedAnomalyScorer)(nil)
 )
 
+// ScopedAnomalyScorer is the public interface for a scoped anomaly scorer router.
+type ScopedAnomalyScorer interface {
+	observerdef.Correlator
+	severityeventsdef.ScopedSubscriber
+}
+
+// NewScopedAnomalyScorer creates a scoped anomaly scorer router for live or testbench replay.
+func NewScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) ScopedAnomalyScorer {
+	return newScopedAnomalyScorer(cfg)
+}
+
 func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
 	cfg.Scorer.CorrelationEvents = false
 	cfg.Scorer.Logs = false
@@ -225,6 +236,11 @@ func hasWorkloadTagPrefix(tag string) bool {
 }
 
 func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
+	return ClassifyAnomalyScope(anomaly, checkWorkloadTags)
+}
+
+// ClassifyAnomalyScope classifies an anomaly into service, workload, host, or ignored.
+func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
 	if strings.HasPrefix(anomaly.Source.Name, "datadog.") {
 		return 0, "", true
 	}
