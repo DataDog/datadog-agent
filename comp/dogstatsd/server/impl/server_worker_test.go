@@ -7,7 +7,9 @@
 package serverimpl
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -18,6 +20,8 @@ import (
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/listeners"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
+	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Run through all of the major metric types and verify both the default and the timestamped flows
@@ -125,7 +129,7 @@ func runTestMetrics(t *testing.T, deps serverDeps, input []byte, expTests []*tMe
 	s := deps.Server.(*dsdServer)
 
 	var b batcherMock
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	s.parsePackets(&b, parser, genTestPackets(input), metrics.MetricSampleBatch{}, nil)
 
 	samples := b.samples
@@ -148,7 +152,7 @@ func TestEvents(t *testing.T) {
 
 	deps := fulfillDepsWithConfigOverride(t, cfg)
 	s := deps.Server.(*dsdServer)
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	var b batcherMock
 
 	input1 := defaultEventInput
@@ -191,7 +195,7 @@ func TestServiceChecks(t *testing.T) {
 
 	deps := fulfillDepsWithConfigOverride(t, cfg)
 	s := deps.Server.(*dsdServer)
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	var b batcherMock
 
 	s.parsePackets(&b, parser, genTestPackets(defaultServiceInput), metrics.MetricSampleBatch{}, nil)
@@ -253,7 +257,7 @@ func TestParseMetricMessageTelemetry(t *testing.T) {
 
 	var samples []metrics.MetricSample
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 
 	assert.Equal(t, float64(0), s.tlmProcessedOk.Get())
 	samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "", 0, "", false, nil)
@@ -364,7 +368,7 @@ dogstatsd_mapper_profiles:
 
 			assert.Equal(t, deps.Config.Get("dogstatsd_mapper_cache_size"), scenario.expectedCacheSize, "Case `%s` failed. cache_size `%s` should be `%s`", scenario.name, deps.Config.Get("dogstatsd_mapper_cache_size"), scenario.expectedCacheSize)
 
-			parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+			parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 			var b batcherMock
 			s.parsePackets(&b, parser, genTestPackets(scenario.packets...), metrics.MetricSampleBatch{}, nil)
 
@@ -382,7 +386,7 @@ func TestParseEventMessageTelemetry(t *testing.T) {
 
 	deps, s := fulfillDepsWithInactiveServer(t, cfg)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 
 	telemetryMock, ok := deps.Telemetry.(telemetry.Mock)
 	assert.True(t, ok)
@@ -418,7 +422,7 @@ func TestParseServiceCheckMessageTelemetry(t *testing.T) {
 
 	deps, s := fulfillDepsWithInactiveServer(t, cfg)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 
 	telemetryMock, ok := deps.Telemetry.(telemetry.Mock)
 	assert.True(t, ok)
@@ -462,7 +466,7 @@ func TestProcessedMetricsOrigin(t *testing.T) {
 	assert.Len(s.cachedOriginCounters, 0, "this cache must be empty")
 	assert.Len(s.cachedOrder, 0, "this cache list must be empty")
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	samples := []metrics.MetricSample{}
 	samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "test_container", 0, "1", false, nil)
 	assert.NoError(err)
@@ -576,4 +580,105 @@ func TestNextMessage(t *testing.T) {
 			assert.Equal(t, s.expectedMetritCnt, cnt)
 		})
 	}
+}
+
+// captureLogs routes pkg/util/log output to a buffer for the rest of the test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&buf, pkglog.DebugLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, pkglog.DebugStr)
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), pkglog.DebugStr) })
+	return &buf
+}
+
+// numberedLines returns n newline-terminated lines built from format and the line index.
+func numberedLines(format string, n int) []byte {
+	var buf bytes.Buffer
+	for i := range n {
+		fmt.Fprintf(&buf, format+"\n", i)
+	}
+	return buf.Bytes()
+}
+
+func TestParseErrorLogsAreRateLimited(t *testing.T) {
+	deps := fulfillDepsWithConfigOverride(t, map[string]interface{}{"dogstatsd_port": listeners.RandomPortName})
+	s := deps.Server.(*dsdServer)
+	logs := captureLogs(t)
+	parser := newParser(s.config, s.sharedFloat64List, 1, s.wmeta, s.stringInternerTelemetry, s.inputLogLimit)
+	var b batcherMock
+
+	first := append(numberedLines("first_invalid_%03d", 60), "valid.first:1|c"...)
+	s.parsePackets(&b, parser, genTestPackets(first), metrics.MetricSampleBatch{}, nil)
+	assert.Equal(t, 60, strings.Count(logs.String(), "[ERROR] Dogstatsd: error parsing metric message"))
+
+	second := append(numberedLines("second_invalid_%03d", 90), "valid.second:2|c"...)
+	s.parsePackets(&b, parser, genTestPackets(second), metrics.MetricSampleBatch{}, nil)
+	assert.Equal(t, inputLogBurst, strings.Count(logs.String(), "[ERROR] Dogstatsd: error parsing metric message"))
+
+	require.Len(t, b.samples, 2)
+	assert.Equal(t, "valid.first", b.samples[0].Name)
+	assert.Equal(t, "valid.second", b.samples[1].Name)
+}
+
+func TestParseErrorLogsRateLimitedWhenVerboseLogsDisabled(t *testing.T) {
+	deps := fulfillDepsWithConfigOverride(t, map[string]interface{}{
+		"dogstatsd_port":                 listeners.RandomPortName,
+		"dogstatsd_disable_verbose_logs": true,
+	})
+	s := deps.Server.(*dsdServer)
+	logs := captureLogs(t)
+	parser := newParser(s.config, s.sharedFloat64List, 1, s.wmeta, s.stringInternerTelemetry, s.inputLogLimit)
+	var b batcherMock
+
+	s.parsePackets(&b, parser, genTestPackets(numberedLines("invalid_%03d", 150)), metrics.MetricSampleBatch{}, nil)
+
+	assert.Equal(t, inputLogBurst, strings.Count(logs.String(), "[DEBUG] Dogstatsd: error parsing metric message"))
+	assert.NotContains(t, logs.String(), "[ERROR] Dogstatsd: error parsing")
+}
+
+func TestInputLogLimitSharedAcrossWorkers(t *testing.T) {
+	deps := fulfillDepsWithConfigOverride(t, map[string]interface{}{"dogstatsd_port": listeners.RandomPortName})
+	s := deps.Server.(*dsdServer)
+	logs := captureLogs(t)
+	first := newWorker(s, 0, s.wmeta, s.packetsTelemetry, s.stringInternerTelemetry, metricname.Matcher{})
+	second := newWorker(s, 1, s.wmeta, s.packetsTelemetry, s.stringInternerTelemetry, metricname.Matcher{})
+	var b batcherMock
+
+	s.parsePackets(&b, first.parser, genTestPackets(
+		numberedLines("invalid_%03d", 40),
+		numberedLines("_e{5,4}:title|text|d:invalid%03d", 40),
+	), metrics.MetricSampleBatch{}, nil)
+	s.parsePackets(&b, second.parser, genTestPackets(numberedLines("_sc|check.%03d|0|d:invalid", 40)), metrics.MetricSampleBatch{}, nil)
+
+	out := logs.String()
+	metricErrors := strings.Count(out, "Dogstatsd: error parsing metric message")
+	eventWarnings := strings.Count(out, "invalid event optional field")
+	serviceCheckWarnings := strings.Count(out, "invalid service check optional field")
+	assert.Equal(t, 40, metricErrors)
+	assert.Equal(t, 40, eventWarnings)
+	assert.Equal(t, inputLogBurst-80, serviceCheckWarnings)
+
+	assert.Len(t, b.events, 40)
+	assert.Len(t, b.serviceChecks, 40)
+}
+
+func TestOriginFieldLogsAreRateLimited(t *testing.T) {
+	deps := fulfillDepsWithConfigOverride(t, map[string]interface{}{
+		"dogstatsd_port":                    listeners.RandomPortName,
+		"dogstatsd_origin_detection_client": true,
+	})
+	s := deps.Server.(*dsdServer)
+	logs := captureLogs(t)
+	parser := newParser(s.config, s.sharedFloat64List, 1, s.wmeta, s.stringInternerTelemetry, s.inputLogLimit)
+	var b batcherMock
+
+	line := "valid.metric:1|c" + strings.Repeat("|c:in-invalid", 70) + strings.Repeat("|e:it-invalid", 70)
+	s.parsePackets(&b, parser, genTestPackets([]byte(line)), metrics.MetricSampleBatch{}, nil)
+
+	out := logs.String()
+	assert.Equal(t, 70, strings.Count(out, "failed to parse c: field"))
+	assert.Equal(t, inputLogBurst-70, strings.Count(out, "failed to parse e: field"))
+	require.Len(t, b.samples, 1)
+	assert.Equal(t, "valid.metric", b.samples[0].Name)
 }

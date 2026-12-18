@@ -48,6 +48,18 @@ func WithRouteTemplate(path string, h http.Handler) http.Handler {
 	})
 }
 
+// WithFallbackRouteTemplate records path only if h did not reach a handler
+// that captured a route template. Set the fallback after h returns so mounted
+// routers do not mistake it for an inner route and prepend their prefix to it.
+func WithFallbackRouteTemplate(path string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r)
+		if capture, ok := r.Context().Value(routeCaptureKey{}).(*routeCapture); ok && capture.template == "" {
+			capture.template = path
+		}
+	})
+}
+
 // WrapWithRouteTemplate registers h on mux for the given method and path, storing the
 // path template in the capture context so the telemetry middleware can use it for metric
 // cardinality reduction instead of the raw request path.

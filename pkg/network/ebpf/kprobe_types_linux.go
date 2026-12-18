@@ -151,9 +151,11 @@ type TLSHelloResume struct {
 	Versions_carry       uint8
 	Offered_versions     uint8
 	Server_hello         uint8
-	X_pad                uint8
+	Groups_only          uint8
 	Key_exchange_group   uint16
 	Cipher_suite         uint16
+	Groups_seen          uint8
+	X_pad                [3]uint8
 }
 type TLSFlightProgress struct {
 	Rec_acc          uint64
@@ -168,14 +170,13 @@ type TLSFlightProgress struct {
 	Pad_cgo_0        [4]byte
 }
 type TLSHandshakeContinuation struct {
-	Started   uint64
-	Seq       uint32
-	Sport     uint16
-	Segments  uint16
-	Kind      uint8
-	X_pad     [7]uint8
-	Resume    TLSHelloResume
-	Pad_cgo_0 [4]byte
+	Started  uint64
+	Seq      uint32
+	Sport    uint16
+	Segments uint16
+	Kind     uint8
+	X_pad    [7]uint8
+	Resume   TLSHelloResume
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -262,7 +263,8 @@ const (
 	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
-	ClassificationTLSServerFlight            ClassificationTLSProgram = 0x8
+	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = 0x8
+	ClassificationTLSServerFlight            ClassificationTLSProgram = 0x9
 	ClassificationQUIC                       ClassificationTLSProgram = 0x6
 	ClassificationQueues                     ClassificationProgram    = 0x2
 	ClassificationDBs                        ClassificationProgram    = 0x3

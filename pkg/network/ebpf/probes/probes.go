@@ -42,6 +42,9 @@ const (
 	ProtocolClassifierQUICSocketFilter ProbeFuncName = "socket__classifier_quic"
 	// ProtocolClassifierTLSServerHelloContinuationSocketFilter resumes parsing a TLS server hello that continues in a later segment
 	ProtocolClassifierTLSServerHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_server_hello_continuation"
+	// ProtocolClassifierTLSClientHelloGroupsSocketFilter reads the supported_groups of a TLS client hello that
+	// ProtocolClassifierTLSHelloContinuationSocketFilter found in a later segment
+	ProtocolClassifierTLSClientHelloGroupsSocketFilter ProbeFuncName = "socket__classifier_tls_client_hello_groups"
 	// ProtocolClassifierQueuesSocketFilter runs a classification rules for Queue protocols.
 	ProtocolClassifierQueuesSocketFilter ProbeFuncName = "socket__classifier_queues"
 	// ProtocolClassifierDBsSocketFilter runs a classification rules for DB protocols.

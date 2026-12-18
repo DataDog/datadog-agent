@@ -276,6 +276,9 @@ func TestSecretProcessor_Process(t *testing.T) {
 	assert.Equal(t, int32(orchestrator.K8sSecret), manifest1.Type)
 	assert.Equal(t, "v1", manifest1.Version)
 	assert.Equal(t, "json", manifest1.ContentType)
+	for _, m := range collectorMsg.Manifests {
+		assert.True(t, m.IsMetadata, "metadata-only manifests must set IsMetadata")
+	}
 
 	// The manifest is emitted as a Secret, not as PartialObjectMetadata.
 	var parsed map[string]interface{}

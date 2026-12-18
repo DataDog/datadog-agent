@@ -154,7 +154,8 @@ typedef enum {
     CLASSIFICATION_QUIC_PROG = __PROG_ENCRYPTION,
     // Routing stops at CLASSIFICATION_PROG_MAX without tail calling it.
     CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG = CLASSIFICATION_PROG_MAX,
-    // After it, so that routing doesn't reach it either
+    CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG,
+    // After the ClientHello groups program, so that routing doesn't reach it either
     CLASSIFICATION_TLS_SERVER_FLIGHT_PROG,
 } classification_tls_prog_t;
 

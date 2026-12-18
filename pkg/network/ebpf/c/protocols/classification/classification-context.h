@@ -23,6 +23,9 @@ typedef struct {
     // bit mask with layers that should be skipped
     u16 routing_skip_layers;
     classification_prog_t routing_current_program;
+    // Where the supported_groups extension of a continued ClientHello is in the packet, for the program that reads it
+    __u32 tls_groups_start;
+    __u32 tls_groups_end;
     // Scratch for the walk of a TLS 1.2 server flight (see tls_flight_walk)
     tls_handshake_continuation_t tls_continuation;
     __u32 tls_flight_offset;

@@ -25,10 +25,14 @@ profiles:
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.first_execution_time
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.delay
         preserve_tags:
           - check_name
@@ -382,6 +386,12 @@ profiles:
       zero_metric: true
     metrics:
       - name: runtime.running
+      # Reported by every process embedding agent telemetry (see process_telemetry.go): the process is the emitter.
+      # `install_method` / `install_method_version` come from install_info.
+      - name: runtime.process_running
+        preserve_tags:
+          - install_method
+          - install_method_version
 - name: hostname
   metric:
     exclude:
