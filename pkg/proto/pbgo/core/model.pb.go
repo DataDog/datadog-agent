@@ -334,9 +334,14 @@ type ResolvedEnvironment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Host  *HostEnvironment       `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
 	// Absent when the Agent doesn't run on Kubernetes.
-	Kubernetes    *KubernetesEnvironment `protobuf:"bytes,2,opt,name=kubernetes,proto3" json:"kubernetes,omitempty"`
-	Deployment    *DeploymentEnvironment `protobuf:"bytes,3,opt,name=deployment,proto3" json:"deployment,omitempty"`
-	Agent         *AgentIdentity         `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`
+	Kubernetes *KubernetesEnvironment `protobuf:"bytes,2,opt,name=kubernetes,proto3" json:"kubernetes,omitempty"`
+	Deployment *DeploymentEnvironment `protobuf:"bytes,3,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	Agent      *AgentIdentity         `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`
+	// Absent when the Agent can't read or create its install signature file.
+	Install *InstallInfo `protobuf:"bytes,6,opt,name=install,proto3" json:"install,omitempty"`
+	// The Agent's static tags, as `key:value` strings, exactly as the Agent attaches them to the data it sends. Only
+	// some environments, such as sidecars, have static tags. Empty when the Agent has none.
+	StaticTags    []string `protobuf:"bytes,7,rep,name=static_tags,json=staticTags,proto3" json:"static_tags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -395,6 +400,20 @@ func (x *ResolvedEnvironment) GetDeployment() *DeploymentEnvironment {
 func (x *ResolvedEnvironment) GetAgent() *AgentIdentity {
 	if x != nil {
 		return x.Agent
+	}
+	return nil
+}
+
+func (x *ResolvedEnvironment) GetInstall() *InstallInfo {
+	if x != nil {
+		return x.Install
+	}
+	return nil
+}
+
+func (x *ResolvedEnvironment) GetStaticTags() []string {
+	if x != nil {
+		return x.StaticTags
 	}
 	return nil
 }
@@ -509,7 +528,7 @@ func (x *KubernetesEnvironment) GetClusterId() string {
 
 type DeploymentEnvironment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The environment features that the Agent detected, for example `kubernetes` or `eks_fargate`. Sorted.
+	// The environment features that the Agent detected, for example `kubernetes` or `eksfargate`. Sorted.
 	DetectedFeatures []string `protobuf:"bytes,1,rep,name=detected_features,json=detectedFeatures,proto3" json:"detected_features,omitempty"`
 	// Whether the Agent runs as a sidecar: on ECS Fargate, on EKS Fargate, or on ECS in sidecar mode.
 	IsSidecar     *bool `protobuf:"varint,2,opt,name=is_sidecar,json=isSidecar,proto3,oneof" json:"is_sidecar,omitempty"`
@@ -561,6 +580,70 @@ func (x *DeploymentEnvironment) GetIsSidecar() bool {
 	return false
 }
 
+// InstallInfo is the install signature of the Agent, from the `install.json` file next to its configuration file.
+type InstallInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A random UUID that identifies the installation.
+	InstallId *string `protobuf:"bytes,1,opt,name=install_id,json=installId,proto3,oneof" json:"install_id,omitempty"`
+	// How the Agent was installed, for example `manual` or `docker_manual`.
+	InstallType *string `protobuf:"bytes,2,opt,name=install_type,json=installType,proto3,oneof" json:"install_type,omitempty"`
+	// The time of the installation, in seconds since the Unix epoch.
+	InstallTime   *int64 `protobuf:"varint,3,opt,name=install_time,json=installTime,proto3,oneof" json:"install_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallInfo) Reset() {
+	*x = InstallInfo{}
+	mi := &file_datadog_model_v1_model_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallInfo) ProtoMessage() {}
+
+func (x *InstallInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_model_v1_model_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallInfo.ProtoReflect.Descriptor instead.
+func (*InstallInfo) Descriptor() ([]byte, []int) {
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *InstallInfo) GetInstallId() string {
+	if x != nil && x.InstallId != nil {
+		return *x.InstallId
+	}
+	return ""
+}
+
+func (x *InstallInfo) GetInstallType() string {
+	if x != nil && x.InstallType != nil {
+		return *x.InstallType
+	}
+	return ""
+}
+
+func (x *InstallInfo) GetInstallTime() int64 {
+	if x != nil && x.InstallTime != nil {
+		return *x.InstallTime
+	}
+	return 0
+}
+
 type AgentIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The version of the Agent.
@@ -573,7 +656,7 @@ type AgentIdentity struct {
 
 func (x *AgentIdentity) Reset() {
 	*x = AgentIdentity{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[9]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -585,7 +668,7 @@ func (x *AgentIdentity) String() string {
 func (*AgentIdentity) ProtoMessage() {}
 
 func (x *AgentIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[9]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -598,7 +681,7 @@ func (x *AgentIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentIdentity.ProtoReflect.Descriptor instead.
 func (*AgentIdentity) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{9}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AgentIdentity) GetVersion() string {
@@ -627,7 +710,7 @@ type CaptureTriggerRequest struct {
 
 func (x *CaptureTriggerRequest) Reset() {
 	*x = CaptureTriggerRequest{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[10]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -639,7 +722,7 @@ func (x *CaptureTriggerRequest) String() string {
 func (*CaptureTriggerRequest) ProtoMessage() {}
 
 func (x *CaptureTriggerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[10]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -652,7 +735,7 @@ func (x *CaptureTriggerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureTriggerRequest.ProtoReflect.Descriptor instead.
 func (*CaptureTriggerRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{10}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CaptureTriggerRequest) GetDuration() string {
@@ -685,7 +768,7 @@ type CaptureTriggerResponse struct {
 
 func (x *CaptureTriggerResponse) Reset() {
 	*x = CaptureTriggerResponse{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[11]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -697,7 +780,7 @@ func (x *CaptureTriggerResponse) String() string {
 func (*CaptureTriggerResponse) ProtoMessage() {}
 
 func (x *CaptureTriggerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[11]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -710,7 +793,7 @@ func (x *CaptureTriggerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureTriggerResponse.ProtoReflect.Descriptor instead.
 func (*CaptureTriggerResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{11}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CaptureTriggerResponse) GetPath() string {
@@ -733,7 +816,7 @@ type StreamTagsRequest struct {
 
 func (x *StreamTagsRequest) Reset() {
 	*x = StreamTagsRequest{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[12]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -745,7 +828,7 @@ func (x *StreamTagsRequest) String() string {
 func (*StreamTagsRequest) ProtoMessage() {}
 
 func (x *StreamTagsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[12]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -758,7 +841,7 @@ func (x *StreamTagsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamTagsRequest.ProtoReflect.Descriptor instead.
 func (*StreamTagsRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{12}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StreamTagsRequest) GetCardinality() TagCardinality {
@@ -805,7 +888,7 @@ type StreamTagsResponse struct {
 
 func (x *StreamTagsResponse) Reset() {
 	*x = StreamTagsResponse{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[13]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -817,7 +900,7 @@ func (x *StreamTagsResponse) String() string {
 func (*StreamTagsResponse) ProtoMessage() {}
 
 func (x *StreamTagsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[13]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -830,7 +913,7 @@ func (x *StreamTagsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamTagsResponse.ProtoReflect.Descriptor instead.
 func (*StreamTagsResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{13}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StreamTagsResponse) GetEvents() []*StreamTagsEvent {
@@ -850,7 +933,7 @@ type StreamTagsEvent struct {
 
 func (x *StreamTagsEvent) Reset() {
 	*x = StreamTagsEvent{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[14]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -862,7 +945,7 @@ func (x *StreamTagsEvent) String() string {
 func (*StreamTagsEvent) ProtoMessage() {}
 
 func (x *StreamTagsEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[14]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -875,7 +958,7 @@ func (x *StreamTagsEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamTagsEvent.ProtoReflect.Descriptor instead.
 func (*StreamTagsEvent) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{14}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StreamTagsEvent) GetType() EventType {
@@ -903,7 +986,7 @@ type DeprecatedFilter struct {
 
 func (x *DeprecatedFilter) Reset() {
 	*x = DeprecatedFilter{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[15]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -915,7 +998,7 @@ func (x *DeprecatedFilter) String() string {
 func (*DeprecatedFilter) ProtoMessage() {}
 
 func (x *DeprecatedFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[15]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -928,7 +1011,7 @@ func (x *DeprecatedFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeprecatedFilter.ProtoReflect.Descriptor instead.
 func (*DeprecatedFilter) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{15}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *DeprecatedFilter) GetKubeNamespace() string {
@@ -967,7 +1050,7 @@ type Entity struct {
 
 func (x *Entity) Reset() {
 	*x = Entity{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[16]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -979,7 +1062,7 @@ func (x *Entity) String() string {
 func (*Entity) ProtoMessage() {}
 
 func (x *Entity) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[16]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -992,7 +1075,7 @@ func (x *Entity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entity.ProtoReflect.Descriptor instead.
 func (*Entity) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{16}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Entity) GetId() *EntityId {
@@ -1054,7 +1137,7 @@ type GenerateContainerIDFromOriginInfoRequest struct {
 
 func (x *GenerateContainerIDFromOriginInfoRequest) Reset() {
 	*x = GenerateContainerIDFromOriginInfoRequest{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[17]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1066,7 +1149,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest) String() string {
 func (*GenerateContainerIDFromOriginInfoRequest) ProtoMessage() {}
 
 func (x *GenerateContainerIDFromOriginInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[17]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1079,7 +1162,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use GenerateContainerIDFromOriginInfoRequest.ProtoReflect.Descriptor instead.
 func (*GenerateContainerIDFromOriginInfoRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{17}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GenerateContainerIDFromOriginInfoRequest) GetLocalData() *GenerateContainerIDFromOriginInfoRequest_LocalData {
@@ -1105,7 +1188,7 @@ type GenerateContainerIDFromOriginInfoResponse struct {
 
 func (x *GenerateContainerIDFromOriginInfoResponse) Reset() {
 	*x = GenerateContainerIDFromOriginInfoResponse{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[18]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1117,7 +1200,7 @@ func (x *GenerateContainerIDFromOriginInfoResponse) String() string {
 func (*GenerateContainerIDFromOriginInfoResponse) ProtoMessage() {}
 
 func (x *GenerateContainerIDFromOriginInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[18]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1130,7 +1213,7 @@ func (x *GenerateContainerIDFromOriginInfoResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use GenerateContainerIDFromOriginInfoResponse.ProtoReflect.Descriptor instead.
 func (*GenerateContainerIDFromOriginInfoResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{18}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GenerateContainerIDFromOriginInfoResponse) GetContainerID() string {
@@ -1150,7 +1233,7 @@ type FetchEntityRequest struct {
 
 func (x *FetchEntityRequest) Reset() {
 	*x = FetchEntityRequest{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[19]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1162,7 +1245,7 @@ func (x *FetchEntityRequest) String() string {
 func (*FetchEntityRequest) ProtoMessage() {}
 
 func (x *FetchEntityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[19]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1175,7 +1258,7 @@ func (x *FetchEntityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchEntityRequest.ProtoReflect.Descriptor instead.
 func (*FetchEntityRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{19}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *FetchEntityRequest) GetId() *EntityId {
@@ -1203,7 +1286,7 @@ type FetchEntityResponse struct {
 
 func (x *FetchEntityResponse) Reset() {
 	*x = FetchEntityResponse{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[20]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1215,7 +1298,7 @@ func (x *FetchEntityResponse) String() string {
 func (*FetchEntityResponse) ProtoMessage() {}
 
 func (x *FetchEntityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[20]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1228,7 +1311,7 @@ func (x *FetchEntityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchEntityResponse.ProtoReflect.Descriptor instead.
 func (*FetchEntityResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{20}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *FetchEntityResponse) GetId() *EntityId {
@@ -1262,7 +1345,7 @@ type EntityId struct {
 
 func (x *EntityId) Reset() {
 	*x = EntityId{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[21]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1357,7 @@ func (x *EntityId) String() string {
 func (*EntityId) ProtoMessage() {}
 
 func (x *EntityId) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[21]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1370,7 @@ func (x *EntityId) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntityId.ProtoReflect.Descriptor instead.
 func (*EntityId) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{21}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EntityId) GetPrefix() string {
@@ -1320,7 +1403,7 @@ type UnixDogstatsdMsg struct {
 
 func (x *UnixDogstatsdMsg) Reset() {
 	*x = UnixDogstatsdMsg{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[22]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1332,7 +1415,7 @@ func (x *UnixDogstatsdMsg) String() string {
 func (*UnixDogstatsdMsg) ProtoMessage() {}
 
 func (x *UnixDogstatsdMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[22]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1345,7 +1428,7 @@ func (x *UnixDogstatsdMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnixDogstatsdMsg.ProtoReflect.Descriptor instead.
 func (*UnixDogstatsdMsg) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{22}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UnixDogstatsdMsg) GetTimestamp() int64 {
@@ -1401,7 +1484,7 @@ type TaggerState struct {
 
 func (x *TaggerState) Reset() {
 	*x = TaggerState{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[23]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1413,7 +1496,7 @@ func (x *TaggerState) String() string {
 func (*TaggerState) ProtoMessage() {}
 
 func (x *TaggerState) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[23]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1426,7 +1509,7 @@ func (x *TaggerState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaggerState.ProtoReflect.Descriptor instead.
 func (*TaggerState) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{23}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TaggerState) GetState() map[string]*Entity {
@@ -1459,7 +1542,7 @@ type TaggerStateResponse struct {
 
 func (x *TaggerStateResponse) Reset() {
 	*x = TaggerStateResponse{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[24]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1554,7 @@ func (x *TaggerStateResponse) String() string {
 func (*TaggerStateResponse) ProtoMessage() {}
 
 func (x *TaggerStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[24]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1567,7 @@ func (x *TaggerStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaggerStateResponse.ProtoReflect.Descriptor instead.
 func (*TaggerStateResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{24}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TaggerStateResponse) GetLoaded() bool {
@@ -1504,7 +1587,7 @@ type ConfigStreamRequest struct {
 
 func (x *ConfigStreamRequest) Reset() {
 	*x = ConfigStreamRequest{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[25]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1599,7 @@ func (x *ConfigStreamRequest) String() string {
 func (*ConfigStreamRequest) ProtoMessage() {}
 
 func (x *ConfigStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[25]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1612,7 @@ func (x *ConfigStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigStreamRequest.ProtoReflect.Descriptor instead.
 func (*ConfigStreamRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{25}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ConfigStreamRequest) GetName() string {
@@ -1555,7 +1638,7 @@ type ConfigSetting struct {
 
 func (x *ConfigSetting) Reset() {
 	*x = ConfigSetting{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[26]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1650,7 @@ func (x *ConfigSetting) String() string {
 func (*ConfigSetting) ProtoMessage() {}
 
 func (x *ConfigSetting) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[26]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1663,7 @@ func (x *ConfigSetting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigSetting.ProtoReflect.Descriptor instead.
 func (*ConfigSetting) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{26}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ConfigSetting) GetSource() string {
@@ -1622,7 +1705,7 @@ type ConfigSnapshot struct {
 
 func (x *ConfigSnapshot) Reset() {
 	*x = ConfigSnapshot{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[27]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1634,7 +1717,7 @@ func (x *ConfigSnapshot) String() string {
 func (*ConfigSnapshot) ProtoMessage() {}
 
 func (x *ConfigSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[27]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1647,7 +1730,7 @@ func (x *ConfigSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigSnapshot.ProtoReflect.Descriptor instead.
 func (*ConfigSnapshot) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{27}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ConfigSnapshot) GetOrigin() string {
@@ -1682,7 +1765,7 @@ type ConfigUpdate struct {
 
 func (x *ConfigUpdate) Reset() {
 	*x = ConfigUpdate{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[28]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1694,7 +1777,7 @@ func (x *ConfigUpdate) String() string {
 func (*ConfigUpdate) ProtoMessage() {}
 
 func (x *ConfigUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[28]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1707,7 +1790,7 @@ func (x *ConfigUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigUpdate.ProtoReflect.Descriptor instead.
 func (*ConfigUpdate) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{28}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ConfigUpdate) GetOrigin() string {
@@ -1744,7 +1827,7 @@ type ConfigEvent struct {
 
 func (x *ConfigEvent) Reset() {
 	*x = ConfigEvent{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[29]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1839,7 @@ func (x *ConfigEvent) String() string {
 func (*ConfigEvent) ProtoMessage() {}
 
 func (x *ConfigEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[29]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1852,7 @@ func (x *ConfigEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigEvent.ProtoReflect.Descriptor instead.
 func (*ConfigEvent) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{29}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ConfigEvent) GetEvent() isConfigEvent_Event {
@@ -1826,7 +1909,7 @@ type GenerateContainerIDFromOriginInfoRequest_LocalData struct {
 
 func (x *GenerateContainerIDFromOriginInfoRequest_LocalData) Reset() {
 	*x = GenerateContainerIDFromOriginInfoRequest_LocalData{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[30]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1838,7 +1921,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest_LocalData) String() string {
 func (*GenerateContainerIDFromOriginInfoRequest_LocalData) ProtoMessage() {}
 
 func (x *GenerateContainerIDFromOriginInfoRequest_LocalData) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[30]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1851,7 +1934,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest_LocalData) ProtoReflect() prot
 
 // Deprecated: Use GenerateContainerIDFromOriginInfoRequest_LocalData.ProtoReflect.Descriptor instead.
 func (*GenerateContainerIDFromOriginInfoRequest_LocalData) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{17, 0}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{18, 0}
 }
 
 func (x *GenerateContainerIDFromOriginInfoRequest_LocalData) GetProcessID() uint32 {
@@ -1894,7 +1977,7 @@ type GenerateContainerIDFromOriginInfoRequest_ExternalData struct {
 
 func (x *GenerateContainerIDFromOriginInfoRequest_ExternalData) Reset() {
 	*x = GenerateContainerIDFromOriginInfoRequest_ExternalData{}
-	mi := &file_datadog_model_v1_model_proto_msgTypes[31]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1906,7 +1989,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest_ExternalData) String() string 
 func (*GenerateContainerIDFromOriginInfoRequest_ExternalData) ProtoMessage() {}
 
 func (x *GenerateContainerIDFromOriginInfoRequest_ExternalData) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_model_v1_model_proto_msgTypes[31]
+	mi := &file_datadog_model_v1_model_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1919,7 +2002,7 @@ func (x *GenerateContainerIDFromOriginInfoRequest_ExternalData) ProtoReflect() p
 
 // Deprecated: Use GenerateContainerIDFromOriginInfoRequest_ExternalData.ProtoReflect.Descriptor instead.
 func (*GenerateContainerIDFromOriginInfoRequest_ExternalData) Descriptor() ([]byte, []int) {
-	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{17, 1}
+	return file_datadog_model_v1_model_proto_rawDescGZIP(), []int{18, 1}
 }
 
 func (x *GenerateContainerIDFromOriginInfoRequest_ExternalData) GetInit() bool {
@@ -1955,7 +2038,7 @@ const file_datadog_model_v1_model_proto_rawDesc = "" +
 	"\fHostTagReply\x12\x16\n" +
 	"\x06system\x18\x01 \x03(\tR\x06system\x120\n" +
 	"\x13googleCloudPlatform\x18\x02 \x03(\tR\x13googleCloudPlatform\"\x1c\n" +
-	"\x1aResolvedEnvironmentRequest\"\xc4\x02\n" +
+	"\x1aResolvedEnvironmentRequest\"\xfc\x02\n" +
 	"\x13ResolvedEnvironment\x125\n" +
 	"\x04host\x18\x01 \x01(\v2!.datadog.model.v1.HostEnvironmentR\x04host\x12G\n" +
 	"\n" +
@@ -1964,7 +2047,10 @@ const file_datadog_model_v1_model_proto_rawDesc = "" +
 	"\n" +
 	"deployment\x18\x03 \x01(\v2'.datadog.model.v1.DeploymentEnvironmentR\n" +
 	"deployment\x125\n" +
-	"\x05agent\x18\x04 \x01(\v2\x1f.datadog.model.v1.AgentIdentityR\x05agentJ\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\x05cloudR\ainstallR\vstatic_tags\"\x87\x01\n" +
+	"\x05agent\x18\x04 \x01(\v2\x1f.datadog.model.v1.AgentIdentityR\x05agent\x127\n" +
+	"\ainstall\x18\x06 \x01(\v2\x1d.datadog.model.v1.InstallInfoR\ainstall\x12\x1f\n" +
+	"\vstatic_tags\x18\a \x03(\tR\n" +
+	"staticTagsJ\x04\b\x05\x10\x06R\x05cloud\"\x87\x01\n" +
 	"\x0fHostEnvironment\x12\x1f\n" +
 	"\bhostname\x18\x01 \x01(\tH\x00R\bhostname\x88\x01\x01\x120\n" +
 	"\x11hostname_provider\x18\x02 \x01(\tH\x01R\x10hostnameProvider\x88\x01\x01B\v\n" +
@@ -1980,7 +2066,15 @@ const file_datadog_model_v1_model_proto_rawDesc = "" +
 	"\x11detected_features\x18\x01 \x03(\tR\x10detectedFeatures\x12\"\n" +
 	"\n" +
 	"is_sidecar\x18\x02 \x01(\bH\x00R\tisSidecar\x88\x01\x01B\r\n" +
-	"\v_is_sidecar\"b\n" +
+	"\v_is_sidecar\"\xb2\x01\n" +
+	"\vInstallInfo\x12\"\n" +
+	"\n" +
+	"install_id\x18\x01 \x01(\tH\x00R\tinstallId\x88\x01\x01\x12&\n" +
+	"\finstall_type\x18\x02 \x01(\tH\x01R\vinstallType\x88\x01\x01\x12&\n" +
+	"\finstall_time\x18\x03 \x01(\x03H\x02R\vinstallTime\x88\x01\x01B\r\n" +
+	"\v_install_idB\x0f\n" +
+	"\r_install_typeB\x0f\n" +
+	"\r_install_time\"b\n" +
 	"\rAgentIdentity\x12\x1d\n" +
 	"\aversion\x18\x01 \x01(\tH\x00R\aversion\x88\x01\x01\x12\x1b\n" +
 	"\x06flavor\x18\x02 \x01(\tH\x01R\x06flavor\x88\x01\x01B\n" +
@@ -2118,7 +2212,7 @@ func file_datadog_model_v1_model_proto_rawDescGZIP() []byte {
 }
 
 var file_datadog_model_v1_model_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_datadog_model_v1_model_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_datadog_model_v1_model_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_datadog_model_v1_model_proto_goTypes = []any{
 	(EventType)(0),                                                // 0: datadog.model.v1.EventType
 	(TagCardinality)(0),                                           // 1: datadog.model.v1.TagCardinality
@@ -2131,64 +2225,66 @@ var file_datadog_model_v1_model_proto_goTypes = []any{
 	(*HostEnvironment)(nil),                                       // 8: datadog.model.v1.HostEnvironment
 	(*KubernetesEnvironment)(nil),                                 // 9: datadog.model.v1.KubernetesEnvironment
 	(*DeploymentEnvironment)(nil),                                 // 10: datadog.model.v1.DeploymentEnvironment
-	(*AgentIdentity)(nil),                                         // 11: datadog.model.v1.AgentIdentity
-	(*CaptureTriggerRequest)(nil),                                 // 12: datadog.model.v1.CaptureTriggerRequest
-	(*CaptureTriggerResponse)(nil),                                // 13: datadog.model.v1.CaptureTriggerResponse
-	(*StreamTagsRequest)(nil),                                     // 14: datadog.model.v1.StreamTagsRequest
-	(*StreamTagsResponse)(nil),                                    // 15: datadog.model.v1.StreamTagsResponse
-	(*StreamTagsEvent)(nil),                                       // 16: datadog.model.v1.StreamTagsEvent
-	(*DeprecatedFilter)(nil),                                      // 17: datadog.model.v1.DeprecatedFilter
-	(*Entity)(nil),                                                // 18: datadog.model.v1.Entity
-	(*GenerateContainerIDFromOriginInfoRequest)(nil),              // 19: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest
-	(*GenerateContainerIDFromOriginInfoResponse)(nil),             // 20: datadog.model.v1.GenerateContainerIDFromOriginInfoResponse
-	(*FetchEntityRequest)(nil),                                    // 21: datadog.model.v1.FetchEntityRequest
-	(*FetchEntityResponse)(nil),                                   // 22: datadog.model.v1.FetchEntityResponse
-	(*EntityId)(nil),                                              // 23: datadog.model.v1.EntityId
-	(*UnixDogstatsdMsg)(nil),                                      // 24: datadog.model.v1.UnixDogstatsdMsg
-	(*TaggerState)(nil),                                           // 25: datadog.model.v1.TaggerState
-	(*TaggerStateResponse)(nil),                                   // 26: datadog.model.v1.TaggerStateResponse
-	(*ConfigStreamRequest)(nil),                                   // 27: datadog.model.v1.ConfigStreamRequest
-	(*ConfigSetting)(nil),                                         // 28: datadog.model.v1.ConfigSetting
-	(*ConfigSnapshot)(nil),                                        // 29: datadog.model.v1.ConfigSnapshot
-	(*ConfigUpdate)(nil),                                          // 30: datadog.model.v1.ConfigUpdate
-	(*ConfigEvent)(nil),                                           // 31: datadog.model.v1.ConfigEvent
-	(*GenerateContainerIDFromOriginInfoRequest_LocalData)(nil),    // 32: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.LocalData
-	(*GenerateContainerIDFromOriginInfoRequest_ExternalData)(nil), // 33: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.ExternalData
-	nil,                    // 34: datadog.model.v1.TaggerState.StateEntry
-	nil,                    // 35: datadog.model.v1.TaggerState.PidMapEntry
-	(*structpb.Value)(nil), // 36: google.protobuf.Value
+	(*InstallInfo)(nil),                                           // 11: datadog.model.v1.InstallInfo
+	(*AgentIdentity)(nil),                                         // 12: datadog.model.v1.AgentIdentity
+	(*CaptureTriggerRequest)(nil),                                 // 13: datadog.model.v1.CaptureTriggerRequest
+	(*CaptureTriggerResponse)(nil),                                // 14: datadog.model.v1.CaptureTriggerResponse
+	(*StreamTagsRequest)(nil),                                     // 15: datadog.model.v1.StreamTagsRequest
+	(*StreamTagsResponse)(nil),                                    // 16: datadog.model.v1.StreamTagsResponse
+	(*StreamTagsEvent)(nil),                                       // 17: datadog.model.v1.StreamTagsEvent
+	(*DeprecatedFilter)(nil),                                      // 18: datadog.model.v1.DeprecatedFilter
+	(*Entity)(nil),                                                // 19: datadog.model.v1.Entity
+	(*GenerateContainerIDFromOriginInfoRequest)(nil),              // 20: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest
+	(*GenerateContainerIDFromOriginInfoResponse)(nil),             // 21: datadog.model.v1.GenerateContainerIDFromOriginInfoResponse
+	(*FetchEntityRequest)(nil),                                    // 22: datadog.model.v1.FetchEntityRequest
+	(*FetchEntityResponse)(nil),                                   // 23: datadog.model.v1.FetchEntityResponse
+	(*EntityId)(nil),                                              // 24: datadog.model.v1.EntityId
+	(*UnixDogstatsdMsg)(nil),                                      // 25: datadog.model.v1.UnixDogstatsdMsg
+	(*TaggerState)(nil),                                           // 26: datadog.model.v1.TaggerState
+	(*TaggerStateResponse)(nil),                                   // 27: datadog.model.v1.TaggerStateResponse
+	(*ConfigStreamRequest)(nil),                                   // 28: datadog.model.v1.ConfigStreamRequest
+	(*ConfigSetting)(nil),                                         // 29: datadog.model.v1.ConfigSetting
+	(*ConfigSnapshot)(nil),                                        // 30: datadog.model.v1.ConfigSnapshot
+	(*ConfigUpdate)(nil),                                          // 31: datadog.model.v1.ConfigUpdate
+	(*ConfigEvent)(nil),                                           // 32: datadog.model.v1.ConfigEvent
+	(*GenerateContainerIDFromOriginInfoRequest_LocalData)(nil),    // 33: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.LocalData
+	(*GenerateContainerIDFromOriginInfoRequest_ExternalData)(nil), // 34: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.ExternalData
+	nil,                    // 35: datadog.model.v1.TaggerState.StateEntry
+	nil,                    // 36: datadog.model.v1.TaggerState.PidMapEntry
+	(*structpb.Value)(nil), // 37: google.protobuf.Value
 }
 var file_datadog_model_v1_model_proto_depIdxs = []int32{
 	8,  // 0: datadog.model.v1.ResolvedEnvironment.host:type_name -> datadog.model.v1.HostEnvironment
 	9,  // 1: datadog.model.v1.ResolvedEnvironment.kubernetes:type_name -> datadog.model.v1.KubernetesEnvironment
 	10, // 2: datadog.model.v1.ResolvedEnvironment.deployment:type_name -> datadog.model.v1.DeploymentEnvironment
-	11, // 3: datadog.model.v1.ResolvedEnvironment.agent:type_name -> datadog.model.v1.AgentIdentity
-	1,  // 4: datadog.model.v1.StreamTagsRequest.cardinality:type_name -> datadog.model.v1.TagCardinality
-	17, // 5: datadog.model.v1.StreamTagsRequest.includeFilter:type_name -> datadog.model.v1.DeprecatedFilter
-	17, // 6: datadog.model.v1.StreamTagsRequest.excludeFilter:type_name -> datadog.model.v1.DeprecatedFilter
-	16, // 7: datadog.model.v1.StreamTagsResponse.events:type_name -> datadog.model.v1.StreamTagsEvent
-	0,  // 8: datadog.model.v1.StreamTagsEvent.type:type_name -> datadog.model.v1.EventType
-	18, // 9: datadog.model.v1.StreamTagsEvent.entity:type_name -> datadog.model.v1.Entity
-	23, // 10: datadog.model.v1.Entity.id:type_name -> datadog.model.v1.EntityId
-	32, // 11: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.localData:type_name -> datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.LocalData
-	33, // 12: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.externalData:type_name -> datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.ExternalData
-	23, // 13: datadog.model.v1.FetchEntityRequest.id:type_name -> datadog.model.v1.EntityId
-	1,  // 14: datadog.model.v1.FetchEntityRequest.cardinality:type_name -> datadog.model.v1.TagCardinality
-	23, // 15: datadog.model.v1.FetchEntityResponse.id:type_name -> datadog.model.v1.EntityId
-	1,  // 16: datadog.model.v1.FetchEntityResponse.cardinality:type_name -> datadog.model.v1.TagCardinality
-	34, // 17: datadog.model.v1.TaggerState.state:type_name -> datadog.model.v1.TaggerState.StateEntry
-	35, // 18: datadog.model.v1.TaggerState.pidMap:type_name -> datadog.model.v1.TaggerState.PidMapEntry
-	36, // 19: datadog.model.v1.ConfigSetting.value:type_name -> google.protobuf.Value
-	28, // 20: datadog.model.v1.ConfigSnapshot.settings:type_name -> datadog.model.v1.ConfigSetting
-	28, // 21: datadog.model.v1.ConfigUpdate.setting:type_name -> datadog.model.v1.ConfigSetting
-	29, // 22: datadog.model.v1.ConfigEvent.snapshot:type_name -> datadog.model.v1.ConfigSnapshot
-	30, // 23: datadog.model.v1.ConfigEvent.update:type_name -> datadog.model.v1.ConfigUpdate
-	18, // 24: datadog.model.v1.TaggerState.StateEntry.value:type_name -> datadog.model.v1.Entity
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	12, // 3: datadog.model.v1.ResolvedEnvironment.agent:type_name -> datadog.model.v1.AgentIdentity
+	11, // 4: datadog.model.v1.ResolvedEnvironment.install:type_name -> datadog.model.v1.InstallInfo
+	1,  // 5: datadog.model.v1.StreamTagsRequest.cardinality:type_name -> datadog.model.v1.TagCardinality
+	18, // 6: datadog.model.v1.StreamTagsRequest.includeFilter:type_name -> datadog.model.v1.DeprecatedFilter
+	18, // 7: datadog.model.v1.StreamTagsRequest.excludeFilter:type_name -> datadog.model.v1.DeprecatedFilter
+	17, // 8: datadog.model.v1.StreamTagsResponse.events:type_name -> datadog.model.v1.StreamTagsEvent
+	0,  // 9: datadog.model.v1.StreamTagsEvent.type:type_name -> datadog.model.v1.EventType
+	19, // 10: datadog.model.v1.StreamTagsEvent.entity:type_name -> datadog.model.v1.Entity
+	24, // 11: datadog.model.v1.Entity.id:type_name -> datadog.model.v1.EntityId
+	33, // 12: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.localData:type_name -> datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.LocalData
+	34, // 13: datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.externalData:type_name -> datadog.model.v1.GenerateContainerIDFromOriginInfoRequest.ExternalData
+	24, // 14: datadog.model.v1.FetchEntityRequest.id:type_name -> datadog.model.v1.EntityId
+	1,  // 15: datadog.model.v1.FetchEntityRequest.cardinality:type_name -> datadog.model.v1.TagCardinality
+	24, // 16: datadog.model.v1.FetchEntityResponse.id:type_name -> datadog.model.v1.EntityId
+	1,  // 17: datadog.model.v1.FetchEntityResponse.cardinality:type_name -> datadog.model.v1.TagCardinality
+	35, // 18: datadog.model.v1.TaggerState.state:type_name -> datadog.model.v1.TaggerState.StateEntry
+	36, // 19: datadog.model.v1.TaggerState.pidMap:type_name -> datadog.model.v1.TaggerState.PidMapEntry
+	37, // 20: datadog.model.v1.ConfigSetting.value:type_name -> google.protobuf.Value
+	29, // 21: datadog.model.v1.ConfigSnapshot.settings:type_name -> datadog.model.v1.ConfigSetting
+	29, // 22: datadog.model.v1.ConfigUpdate.setting:type_name -> datadog.model.v1.ConfigSetting
+	30, // 23: datadog.model.v1.ConfigEvent.snapshot:type_name -> datadog.model.v1.ConfigSnapshot
+	31, // 24: datadog.model.v1.ConfigEvent.update:type_name -> datadog.model.v1.ConfigUpdate
+	19, // 25: datadog.model.v1.TaggerState.StateEntry.value:type_name -> datadog.model.v1.Entity
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_datadog_model_v1_model_proto_init() }
@@ -2200,20 +2296,21 @@ func file_datadog_model_v1_model_proto_init() {
 	file_datadog_model_v1_model_proto_msgTypes[7].OneofWrappers = []any{}
 	file_datadog_model_v1_model_proto_msgTypes[8].OneofWrappers = []any{}
 	file_datadog_model_v1_model_proto_msgTypes[9].OneofWrappers = []any{}
-	file_datadog_model_v1_model_proto_msgTypes[17].OneofWrappers = []any{}
-	file_datadog_model_v1_model_proto_msgTypes[29].OneofWrappers = []any{
+	file_datadog_model_v1_model_proto_msgTypes[10].OneofWrappers = []any{}
+	file_datadog_model_v1_model_proto_msgTypes[18].OneofWrappers = []any{}
+	file_datadog_model_v1_model_proto_msgTypes[30].OneofWrappers = []any{
 		(*ConfigEvent_Snapshot)(nil),
 		(*ConfigEvent_Update)(nil),
 	}
-	file_datadog_model_v1_model_proto_msgTypes[30].OneofWrappers = []any{}
 	file_datadog_model_v1_model_proto_msgTypes[31].OneofWrappers = []any{}
+	file_datadog_model_v1_model_proto_msgTypes[32].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_datadog_model_v1_model_proto_rawDesc), len(file_datadog_model_v1_model_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
