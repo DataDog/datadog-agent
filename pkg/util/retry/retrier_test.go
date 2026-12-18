@@ -170,7 +170,7 @@ func TestRetryCount(t *testing.T) {
 	assert.Nil(t, err)
 
 	// Try 4 times, should return FailWillRetry
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		err = mocked.TriggerRetry()
 		assert.NotNil(t, err)
 		assert.True(t, IsErrWillRetry(err))

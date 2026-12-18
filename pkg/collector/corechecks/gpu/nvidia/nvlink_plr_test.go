@@ -9,6 +9,7 @@ package nvidia
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -204,10 +205,5 @@ func makeCounters(seed uint64) map[string]uint64 {
 }
 
 func hasTag(tags []string, expected string) bool {
-	for _, tag := range tags {
-		if tag == expected {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, expected)
 }

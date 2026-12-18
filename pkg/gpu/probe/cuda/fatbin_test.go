@@ -112,7 +112,7 @@ func TestParseBigFatbinFromPath(t *testing.T) {
 
 	var expectedSharedMemSizes = make(map[string]uint64)
 	var expectedKernels = make([]string, numKernels)
-	for i := 0; i < numKernels; i++ {
+	for i := range numKernels {
 		mangledArgSpec := strings.Repeat("S_", numVariablesPerKernel-1)
 		funcName := fmt.Sprintf("kernel_%d", i)
 		mangledKernName := fmt.Sprintf("_Z%d%sPf%s", len(funcName), funcName, mangledArgSpec)

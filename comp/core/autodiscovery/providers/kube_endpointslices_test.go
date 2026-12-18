@@ -797,7 +797,7 @@ func TestEndpointSlice_ConcurrentIsUpToDateAndInvalidate(t *testing.T) {
 	// Simulates the informer callback goroutine mutating upToDate.
 	wg.Go(func() {
 		oldSlice := baseSlice
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			newSlice := oldSlice.DeepCopy()
 			newSlice.ResourceVersion = strconv.Itoa(i + 2)
 			if i%2 == 0 {
@@ -810,7 +810,7 @@ func TestEndpointSlice_ConcurrentIsUpToDateAndInvalidate(t *testing.T) {
 
 	// Simulates the autodiscovery scheduler's polling loop reading upToDate.
 	wg.Go(func() {
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			_, err := provider.IsUpToDate(context.Background())
 			assert.NoError(t, err)
 		}

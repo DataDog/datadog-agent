@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -119,9 +120,7 @@ func adpLogWith(w io.Writer, level, target, message string, at fakeSite, fields 
 		"filename":    at.file,
 		"line_number": at.line,
 	}
-	for k, v := range fields {
-		record[k] = v
-	}
+	maps.Copy(record, fields)
 	rec, err := json.Marshal(record)
 	if err != nil {
 		panic(err)

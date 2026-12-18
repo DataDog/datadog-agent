@@ -7,6 +7,7 @@ package infraattributesprocessor
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -327,9 +328,7 @@ func TestContainerTagPromotion(t *testing.T) {
 			td := ptrace.NewTraces()
 			rs := td.ResourceSpans().AppendEmpty()
 			in := map[string]any{"container.id": "test"}
-			for k, v := range tt.inResourceAttributes {
-				in[k] = v
-			}
+			maps.Copy(in, tt.inResourceAttributes)
 			//nolint:errcheck
 			rs.Resource().Attributes().FromRaw(in)
 			rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetName("span")

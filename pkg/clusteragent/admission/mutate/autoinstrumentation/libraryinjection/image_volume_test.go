@@ -15,7 +15,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 )
@@ -129,7 +128,7 @@ func TestImageVolumeProvider_InjectInjector_UsesConfiguredInitSecurityContext(t 
 	}
 
 	sc := &corev1.SecurityContext{
-		RunAsNonRoot: ptr.To(true),
+		RunAsNonRoot: new(true),
 	}
 
 	provider := libraryinjection.NewImageVolumeProvider(libraryinjection.LibraryInjectionConfig{

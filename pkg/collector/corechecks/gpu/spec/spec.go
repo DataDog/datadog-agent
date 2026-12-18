@@ -236,10 +236,8 @@ func (v *MetricValidator) ValidateStaticValue(value float64) error {
 		return nil
 	}
 
-	for _, allowedValue := range v.Values {
-		if value == allowedValue {
-			return nil
-		}
+	if slices.Contains(v.Values, value) {
+		return nil
 	}
 	return fmt.Errorf("%v not in %v", value, v.Values)
 }
@@ -508,12 +506,7 @@ func (m MetricSpec) SupportsArchitecture(arch string) bool {
 	if m.Support.AMDOnly {
 		return false
 	}
-	for _, unsupportedArch := range m.Support.UnsupportedArchitectures {
-		if unsupportedArch == arch {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(m.Support.UnsupportedArchitectures, arch)
 }
 
 // SupportsDeviceMode returns true if the metric's device_modes explicitly allows the mode.
@@ -547,12 +540,7 @@ func (m MetricSpec) SupportsCapabilities(capabilities ArchitectureCapabilities) 
 
 // IsModeSupportedByArchitecture returns true when the architecture supports the device mode.
 func IsModeSupportedByArchitecture(archSpec ArchitectureSpec, mode DeviceMode) bool {
-	for _, unsupportedMode := range archSpec.UnsupportedDeviceModes {
-		if unsupportedMode == mode {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(archSpec.UnsupportedDeviceModes, mode)
 }
 
 // LoadMetricsSpec loads the canonical GPU metrics specification file.

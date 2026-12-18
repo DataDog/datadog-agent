@@ -27,10 +27,10 @@ const (
 
 var (
 	tracerConfigDataproc = config.APMConfigurationDefault{
-		DataJobsEnabled:               config.BoolToPtr(true),
-		IntegrationsEnabled:           config.BoolToPtr(false),
+		DataJobsEnabled:               new(true),
+		IntegrationsEnabled:           new(false),
 		DataJobsCommandPattern:        ".*org.apache.spark.deploy.*",
-		DataJobsSparkAppNameAsService: config.BoolToPtr(true),
+		DataJobsSparkAppNameAsService: new(true),
 	}
 )
 
@@ -52,14 +52,14 @@ func SetupDataproc(s *common.Setup) error {
 		return fmt.Errorf("failed to get hostname: %w", err)
 	}
 	s.Config.DatadogYAML.Hostname = hostname
-	s.Config.DatadogYAML.DJM.Enabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.DJM.Enabled = new(true)
 	if os.Getenv("DD_TRACE_DEBUG") == "true" {
 		s.Out.WriteString("Enabling Datadog Java Tracer DEBUG logs on DD_TRACE_DEBUG=true\n")
-		tracerConfigDataproc.TraceDebug = config.BoolToPtr(true)
+		tracerConfigDataproc.TraceDebug = new(true)
 	}
 	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
 		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
-		tracerConfigDataproc.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(enabled)
+		tracerConfigDataproc.DataJobsSparkSpanLinksEnabled = new(enabled)
 	}
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigDataproc,

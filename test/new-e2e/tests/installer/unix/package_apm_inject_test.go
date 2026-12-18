@@ -663,7 +663,7 @@ func (s *packageApmInjectSuite) assertAppArmorProfile() {
 }
 
 func appArmorBaseSupportsDropIns(profile string) bool {
-	for _, line := range strings.Split(profile, "\n") {
+	for line := range strings.SplitSeq(profile, "\n") {
 		switch strings.TrimSpace(line) {
 		case "#include <abstractions/base.d>", "include <abstractions/base.d>",
 			"include if exists <abstractions/base.d>":

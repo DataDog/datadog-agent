@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -137,9 +138,7 @@ func (p *KubeEndpointSlicesFileConfigProvider) GetConfigErrors() map[string]type
 	defer p.RUnlock()
 
 	errors := make(map[string]types.ErrorMsgSet, len(p.configErrors))
-	for k, v := range p.configErrors {
-		errors[k] = v
-	}
+	maps.Copy(errors, p.configErrors)
 	return errors
 }
 

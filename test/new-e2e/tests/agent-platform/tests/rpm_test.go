@@ -44,7 +44,6 @@ func TestRpmScript(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptorsList {
-		osDesc := osDesc
 
 		vmOpts := []ec2.VMOption{}
 		if instanceType, ok := os.LookupEnv("E2E_OVERRIDE_INSTANCE_TYPE"); ok {

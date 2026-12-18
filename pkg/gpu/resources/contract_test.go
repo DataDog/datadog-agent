@@ -289,10 +289,10 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 				require.JSONEq(t, strconv.Quote(tc.device.NVLinkPartition), string(fields["gpu_nvlink_partition"]))
 			}
 			if tc.name == "all collected fields" {
-				require.Len(t, fields, reflect.TypeOf(Device{}).NumField(), "exercise every published field")
+				require.Len(t, fields, reflect.TypeFor[Device]().NumField(), "exercise every published field")
 				var hostLink map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(fields["host_link"], &hostLink))
-				require.Len(t, hostLink, reflect.TypeOf(HostLink{}).NumField(), "exercise every host_link field")
+				require.Len(t, hostLink, reflect.TypeFor[HostLink]().NumField(), "exercise every host_link field")
 			}
 			requireMatchesContract(t, contract.source(), contract.Properties, fields)
 			require.JSONEq(t, strconv.Quote(event.Resource.Key), string(fields["gpu_uuid"]))

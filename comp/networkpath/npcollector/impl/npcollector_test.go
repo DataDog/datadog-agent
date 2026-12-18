@@ -616,7 +616,7 @@ func Test_NpCollector_stopWithoutPanic(t *testing.T) {
 	// WHEN
 	var conns []npmodel.NetworkPathConnection
 	currentIP, _ := netip.ParseAddr("10.0.0.0")
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		currentIP = currentIP.Next()
 		conns = append(conns, npmodel.NetworkPathConnection{
 			Source:            netip.MustParseAddrPort("10.0.0.1:30000"),
@@ -1753,11 +1753,9 @@ func Test_npCollectorImpl_vpcSubnetLifecycle(t *testing.T) {
 		_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
 
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			npCollector.refreshVPCSubnets()
-		}()
+		})
 		<-entered
 		// The first refresh is in flight, so this one must be a no-op. It runs in its
 		// own goroutine so that a regressed guard fails the assertion below instead of

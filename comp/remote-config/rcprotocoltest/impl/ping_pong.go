@@ -8,6 +8,7 @@ package rcprotocoltestimpl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
 	"strconv"
@@ -70,9 +71,7 @@ func preflightCheck(ctx context.Context, httpClient *api.HTTPClient, runCount ui
 	if err != nil {
 		return fmt.Errorf("failed to create pre-flight request: %w", err)
 	}
-	for k, v := range httpClient.Headers() {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, httpClient.Headers())
 	req.Header.Set("X-Echo-Run-Count", strconv.FormatUint(runCount, 10))
 	req.Header.Set("X-Agent-UUID", uuid.GetUUID())
 

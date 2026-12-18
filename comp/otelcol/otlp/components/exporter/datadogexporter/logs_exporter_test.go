@@ -206,7 +206,7 @@ func exporterCounter(t *testing.T, reader *sdkmetric.ManualReader, name string) 
 func testLogs(n int) plog.Logs {
 	ld := plog.NewLogs()
 	records := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		lr := records.AppendEmpty()
 		lr.Body().SetStr(fmt.Sprintf("log record %d", i))
 		lr.SetSeverityText("Info")

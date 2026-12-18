@@ -17,7 +17,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	appsecconfig "github.com/DataDog/datadog-agent/pkg/clusteragent/appsec/config"
 )
@@ -201,10 +200,10 @@ func BuildExtProcProcessorContainerUDS(config appsecconfig.Sidecar) corev1.Conta
 			},
 		},
 		SecurityContext: &corev1.SecurityContext{
-			RunAsUser:                ptr.To(config.RunAsUser),
-			RunAsGroup:               ptr.To(config.RunAsUser),
-			RunAsNonRoot:             ptr.To(true),
-			AllowPrivilegeEscalation: ptr.To(false),
+			RunAsUser:                new(config.RunAsUser),
+			RunAsGroup:               new(config.RunAsUser),
+			RunAsNonRoot:             new(true),
+			AllowPrivilegeEscalation: new(false),
 		},
 		Resources: corev1.ResourceRequirements{
 			Requests: requests,

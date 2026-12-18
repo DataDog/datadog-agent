@@ -34,12 +34,12 @@ var (
 
 func init() {
 	sources = make([]string, 0, nSources)
-	for i := 0; i < nSources; i++ {
+	for i := range nSources {
 		sources = append(sources, fmt.Sprintf("source_%d", i))
 	}
 
 	ids = make([]string, 0, nEntities)
-	for i := 0; i < nEntities; i++ {
+	for range nEntities {
 		ids = append(ids, strconv.FormatInt(rand.Int63(), 16))
 	}
 }
@@ -66,14 +66,14 @@ func BenchmarkTagStoreThroughput(b *testing.B) {
 		wg.Add(2)
 
 		go func() {
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				processRandomTagInfoBatch(store)
 			}
 			wg.Done()
 		}()
 
 		go func() {
-			for i := 0; i < 1000; i++ {
+			for range 1000 {
 				id := types.NewEntityID("", ids[rand.Intn(nEntities)])
 				store.LookupHashed(id, types.HighCardinality)
 			}
@@ -117,7 +117,7 @@ func generateRandomTagInfo() *types.TagInfo {
 func generateRandomTags() []string {
 	nTags := rand.Intn(nMaxTags)
 	tags := make([]string, 0, nTags)
-	for i := 0; i < nTags; i++ {
+	for range nTags {
 		tags = append(tags, strconv.FormatInt(rand.Int63(), 16))
 	}
 
@@ -126,7 +126,7 @@ func generateRandomTags() []string {
 
 func processRandomTagInfoBatch(store *TagStore) {
 	tagInfos := make([]*types.TagInfo, 0, batchSize)
-	for i := 0; i < batchSize; i++ {
+	for range batchSize {
 		tagInfos = append(tagInfos, generateRandomTagInfo())
 	}
 

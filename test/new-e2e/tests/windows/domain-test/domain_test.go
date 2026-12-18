@@ -51,7 +51,6 @@ func TestInstallsOnDomainController(t *testing.T) {
 	}
 
 	for _, suite := range suites {
-		suite := suite
 		t.Run(reflect.TypeOf(suite).Elem().Name(), func(t *testing.T) {
 			t.Parallel()
 			e2e.Run(t, suite,

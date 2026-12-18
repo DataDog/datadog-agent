@@ -25,7 +25,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 )
 
 // errCrossNamespaceConfigMap signals that the pod's --configmap arg references
@@ -91,8 +90,7 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 
 	containerIdx, argIdx, cmNamespace, cmName, found, err := findControllerConfigMapArg(pod, ns)
 	if err != nil {
-		var skipped *appsecconfig.MutationSkippedReason
-		if errors.As(err, &skipped) {
+		if skipped, ok := errors.AsType[*appsecconfig.MutationSkippedReason](err); ok {
 			n.eventRecorder.recordCrossNamespaceConfigMapRefused(pod, err)
 			return appsecconfig.MutationSkipped, skipped
 		}
@@ -299,18 +297,18 @@ func imageIsFullyQualified(image string) bool {
 // field unset so a custom image's own USER is honored.
 func buildInitContainer(image, moduleMountPath string, runAsUser, runAsGroup int64) corev1.Container {
 	sc := &corev1.SecurityContext{
-		RunAsNonRoot:             ptr.To(true),
-		AllowPrivilegeEscalation: ptr.To(false),
-		ReadOnlyRootFilesystem:   ptr.To(true),
+		RunAsNonRoot:             new(true),
+		AllowPrivilegeEscalation: new(false),
+		ReadOnlyRootFilesystem:   new(true),
 		Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"},
 		},
 	}
 	if runAsUser >= 0 {
-		sc.RunAsUser = ptr.To(runAsUser)
+		sc.RunAsUser = new(runAsUser)
 	}
 	if runAsGroup >= 0 {
-		sc.RunAsGroup = ptr.To(runAsGroup)
+		sc.RunAsGroup = new(runAsGroup)
 	}
 	return corev1.Container{
 		Name:    initContainerName,

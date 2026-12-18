@@ -214,15 +214,15 @@ func TestGetTelemetry(t *testing.T) {
 	// compare the foobar metrics
 	require.Contains(t, metricsMap, "foobar")
 	assert.Empty(t, cmp.Diff(metricsMap["foobar"], &io_prometheus_client.MetricFamily{
-		Name: proto.String("foobar"),
+		Name: new("foobar"),
 		Type: io_prometheus_client.MetricType_COUNTER.Enum(),
-		Help: proto.String("foobarhelp"),
+		Help: new("foobarhelp"),
 		Metric: []*io_prometheus_client.Metric{
 			{
 				Label: []*io_prometheus_client.LabelPair{
 					{
-						Name:  proto.String(emitterMetricTagName),
-						Value: proto.String("test-agent"),
+						Name:  new(emitterMetricTagName),
+						Value: new("test-agent"),
 					},
 				},
 				Counter: &io_prometheus_client.Counter{
@@ -235,23 +235,23 @@ func TestGetTelemetry(t *testing.T) {
 	// compare the baz metric
 	require.Contains(t, metricsMap, "baz")
 	assert.Empty(t, cmp.Diff(metricsMap["baz"], &io_prometheus_client.MetricFamily{
-		Name: proto.String("baz"),
+		Name: new("baz"),
 		Type: io_prometheus_client.MetricType_GAUGE.Enum(),
-		Help: proto.String("bazhelp"),
+		Help: new("bazhelp"),
 		Metric: []*io_prometheus_client.Metric{
 			{
 				Label: []*io_prometheus_client.LabelPair{
 					{
-						Name:  proto.String(emitterMetricTagName),
-						Value: proto.String("test-agent"),
+						Name:  new(emitterMetricTagName),
+						Value: new("test-agent"),
 					},
 					{
-						Name:  proto.String("tag_one"),
-						Value: proto.String("1"),
+						Name:  new("tag_one"),
+						Value: new("1"),
 					},
 					{
-						Name:  proto.String("tag_two"),
-						Value: proto.String("two"),
+						Name:  new("tag_two"),
+						Value: new("two"),
 					},
 				},
 				Gauge: &io_prometheus_client.Gauge{
@@ -264,24 +264,24 @@ func TestGetTelemetry(t *testing.T) {
 	// compare the qux histogram metric
 	require.Contains(t, metricsMap, "qux")
 	assert.Empty(t, cmp.Diff(metricsMap["qux"], &io_prometheus_client.MetricFamily{
-		Name: proto.String("qux"),
+		Name: new("qux"),
 		Type: io_prometheus_client.MetricType_HISTOGRAM.Enum(),
-		Help: proto.String("quxhelp"),
+		Help: new("quxhelp"),
 		Metric: []*io_prometheus_client.Metric{
 			{
 				Label: []*io_prometheus_client.LabelPair{
 					{
-						Name:  proto.String(emitterMetricTagName),
-						Value: proto.String("test-agent"),
+						Name:  new(emitterMetricTagName),
+						Value: new("test-agent"),
 					},
 				},
 				Histogram: &io_prometheus_client.Histogram{
 					SampleCount: proto.Uint64(3),
-					SampleSum:   proto.Float64(2.5),
+					SampleSum:   new(2.5),
 					Bucket: []*io_prometheus_client.Bucket{
 						{
 							CumulativeCount: proto.Uint64(1),
-							UpperBound:      proto.Float64(0.5),
+							UpperBound:      new(0.5),
 						},
 						{
 							CumulativeCount: proto.Uint64(2),
@@ -289,7 +289,7 @@ func TestGetTelemetry(t *testing.T) {
 						},
 						{
 							CumulativeCount: proto.Uint64(3),
-							UpperBound:      proto.Float64(math.Inf(1)),
+							UpperBound:      new(math.Inf(1)),
 						},
 					},
 				},
@@ -471,10 +471,10 @@ func TestGetTelemetryAuthoritativeEmitter(t *testing.T) {
 
 	t.Run("duplicate incoming emitter labels", func(t *testing.T) {
 		incoming := []*io_prometheus_client.LabelPair{
-			{Name: proto.String(emitterMetricTagName), Value: proto.String("spoofed-agent-one")},
-			{Name: proto.String("source"), Value: proto.String("remote")},
-			{Name: proto.String(emitterMetricTagName), Value: proto.String("spoofed-agent-two")},
-			{Name: proto.String("status"), Value: proto.String("ok")},
+			{Name: new(emitterMetricTagName), Value: new("spoofed-agent-one")},
+			{Name: new("source"), Value: new("remote")},
+			{Name: new(emitterMetricTagName), Value: new("spoofed-agent-two")},
+			{Name: new("status"), Value: new("ok")},
 		}
 
 		labelNames, labelValues := canonicalMetricLabels(incoming, "registered-agent")

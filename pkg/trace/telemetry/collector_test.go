@@ -92,7 +92,7 @@ func TestSendFirstTraceError(t *testing.T) {
 	collector := NewCollector(cfg)
 
 	receiver := newOnboardingEventReceiver(server, t)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		assert.False(t, collector.SentFirstTrace())
 		collector.SendFirstTrace()
 	}

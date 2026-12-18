@@ -134,7 +134,6 @@ dd_agent_go_test(
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_apimachinery//pkg/version",
         "@io_k8s_client_go//dynamic/fake",
-        "@io_k8s_utils//ptr",
         "@org_uber_go_fx//:fx",
     ],
 )

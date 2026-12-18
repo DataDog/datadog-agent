@@ -73,7 +73,7 @@ func payloadV3(t *testing.T, md *intake_v3.MetricData) api.Payload {
 	}
 }
 
-func ptr(v float64) *float64 { return &v }
+func ptr(v float64) *float64 { return new(v) }
 
 // Example from the ExplicitHistogram documentation in intake_v3.proto.
 func explicitSpecExample() *intake_v3.MetricData {
@@ -152,7 +152,7 @@ func TestParseHistograms_ValueEncodings(t *testing.T) {
 		assert.Equal(t, []string{"env:test"}, histograms[0].Tags)
 		assert.Equal(t, []*ExplicitHistogramPoint{{
 			Timestamp: 1000, Count: 3,
-			Sum: ptr(2.5), Min: ptr(-1.25), Max: ptr(7.75),
+			Sum: new(2.5), Min: new(-1.25), Max: new(7.75),
 			Bounds: []float64{-1, 0.5}, Counts: []uint64{1, 1, 1},
 		}}, histograms[0].Explicit)
 	})
@@ -170,7 +170,7 @@ func TestParseHistograms_ValueEncodings(t *testing.T) {
 		require.Len(t, histograms, 1)
 		assert.Equal(t, []*ExponentialHistogramPoint{{
 			Timestamp: 1000, Count: 2,
-			Min: ptr(0.5), Max: ptr(0.25),
+			Min: new(0.5), Max: new(0.25),
 			Scale: -2, ZeroThreshold: 0.125,
 			PositiveOffset: 5, Positive: []uint64{2},
 			Negative: []uint64{},

@@ -54,8 +54,7 @@ func (scanner *windowsFirewallScanner) DiagnoseBlockingRules(rulesToCheck source
 
 	output, err := cmd.CombinedOutput()
 
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		exitCode := exitErr.ExitCode()
 		if exitCode == 1 {
 			// No blocking rules found

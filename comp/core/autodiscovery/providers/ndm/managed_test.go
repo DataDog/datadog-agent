@@ -195,13 +195,11 @@ func TestIsManagedIsSafeToCallDuringUpdates(t *testing.T) {
 	rec := newRecorder()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 100 {
 			p.IsManaged("prod", "10.0.0.1", notAnRCConfig)
 		}
-	}()
+	})
 	for i := range 20 {
 		if i%2 == 0 {
 			p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, rec.callback)

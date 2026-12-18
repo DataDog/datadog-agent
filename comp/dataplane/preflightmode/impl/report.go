@@ -8,6 +8,7 @@
 package preflightmodeimpl
 
 import (
+	"slices"
 	"strings"
 
 	logcomp "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -117,10 +118,8 @@ type outcome struct {
 
 // add records a finding, ignoring duplicates.
 func (o *outcome) add(f finding) {
-	for _, existing := range o.findings {
-		if existing == f {
-			return
-		}
+	if slices.Contains(o.findings, f) {
+		return
 	}
 	o.findings = append(o.findings, f)
 }

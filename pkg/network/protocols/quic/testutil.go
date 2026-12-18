@@ -99,7 +99,7 @@ func handshakeInitials(t testing.TB, clientCurves, serverCurves []gotls.CurveID)
 			}
 		}
 	}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		c := drain(cc, sc, &client)
 		s := drain(sc, cc, &server)
 		if !c && !s {
@@ -172,14 +172,14 @@ func sealPacketFixed(version uint32, keys *initialKeys, dcid, scid, token []byte
 	hdr = binary.BigEndian.AppendUint32(hdr, pn)
 
 	nonce := append([]byte(nil), keys.iv...)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		nonce[len(nonce)-1-i] ^= byte(uint64(pn) >> (8 * i))
 	}
 	pkt := keys.aead.Seal(append([]byte(nil), hdr...), nonce, frames, hdr)
 	var mask [16]byte
 	keys.hp.Encrypt(mask[:], pkt[pnOffset+4:pnOffset+20])
 	pkt[0] ^= mask[0] & 0x0f
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		pkt[pnOffset+i] ^= mask[1+i]
 	}
 	return pkt

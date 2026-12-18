@@ -89,7 +89,7 @@ func TestWaitForPendingSamplesDrainsThroughWrappedDemux(t *testing.T) {
 
 	const iterations = 100
 	future := float64(time.Now().Add(time.Hour).UnixNano()) / float64(time.Second)
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		opts := aggregator.DefaultAgentDemultiplexerOptions()
 		opts.FlushInterval = time.Hour
 		opts.DontStartForwarders = true

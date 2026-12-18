@@ -75,7 +75,7 @@ func (m *nvlinkFieldValueMetric) scopeForPort(port int) uint32 {
 }
 
 func intToPointer(i uint32) *uint32 {
-	return &i
+	return new(i)
 }
 
 var nvlinkFieldsMetrics = map[uint32]nvlinkFieldValueMetric{

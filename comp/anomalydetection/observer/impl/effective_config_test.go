@@ -498,8 +498,7 @@ func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
 
 func assertDetectorBlocksCovered(t *testing.T, cfgType reflect.Type, covered map[string]bool) {
 	t.Helper()
-	for i := 0; i < cfgType.NumField(); i++ {
-		field := cfgType.Field(i)
+	for field := range cfgType.Fields() {
 		if field.IsExported() && field.Type.Kind() == reflect.Pointer && field.Type.Elem().Kind() == reflect.Struct {
 			require.True(t, covered[field.Name], "add %s.%s to effectiveConfig() and its round-trip test", cfgType.Name(), field.Name)
 		}

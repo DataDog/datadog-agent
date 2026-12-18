@@ -1289,7 +1289,7 @@ func TestHostSBOMForFlare(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(fb.Root, "host-sbom.json"))
 		require.NoError(t, err)
 		var lines []string
-		for _, line := range strings.Split(string(flareLog), "\n") {
+		for line := range strings.SplitSeq(string(flareLog), "\n") {
 			if strings.HasPrefix(line, "host-sbom.json: ") {
 				lines = append(lines, line)
 			}
