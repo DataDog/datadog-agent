@@ -698,7 +698,7 @@ func NewComponent(deps Requires) (Provides, error) {
 	if err != nil {
 		return Provides{}, err
 	}
-	detectors, correlators, rawScorer, extractors, _, err := catalog.Instantiate(settings)
+	detectors, correlators, rawScorer, extractors, components, err := catalog.Instantiate(settings)
 	if err != nil {
 		return Provides{}, err
 	}
@@ -789,6 +789,7 @@ func NewComponent(deps Requires) (Provides, error) {
 	obs := &observerImpl{
 		engine:               eng,
 		catalog:              catalog,
+		componentConfigs:     snapshotComponentConfigs(components),
 		metricsCh:            make(chan observation, 1000),
 		logsCh:               make(chan observation, 1000),
 		telemetry:            obsTelemetry,
@@ -1021,6 +1022,10 @@ type observerImpl struct {
 	agentLogTap          *agentLogTap
 	recorder             recorderdef.Component
 	skipAnalysis         bool
+	// componentConfigs holds every catalog component's enabled state and
+	// resolved config so GetEffectiveConfig can snapshot them lazily without
+	// retaining disabled component instances. Protected by replayMu.
+	componentConfigs map[string]resolvedComponentConfig
 
 	// replayMu serialises engine access between the run() dispatch loop and
 	// the testbench's direct-ingest path (IngestLogForReplay, IngestMetricSync).
@@ -1495,7 +1500,7 @@ func (o *observerImpl) flushCtx(ctx context.Context) error {
 // Reset clears all engine state and reconfigures with new settings. Implements DebugView.
 func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfig) error {
 	o.Flush()
-	detectors, correlators, scorer, extractors, _, err := o.catalog.Instantiate(settings)
+	detectors, correlators, scorer, extractors, components, err := o.catalog.Instantiate(settings)
 	if err != nil {
 		return err
 	}
@@ -1524,6 +1529,7 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 			o.engine.logCounts = newMaterializedLogCountBucketizer(*settings.LogCountBuckets)
 		}
 	}
+	o.componentConfigs = snapshotComponentConfigs(components)
 	o.publishSeriesCount()
 	return nil
 }
@@ -1547,6 +1553,16 @@ func (s *baselineEventSink) onEngineEvent(evt engineEvent) {
 // testbenchView in the bench package embeds DebugView and adds this method;
 // the assertion ensures it is never silently dropped from observerImpl.
 var _ interface{ DebugSubscribeBaselineCompleted(func(int64, []string)) } = (*observerImpl)(nil)
+
+// GetEffectiveConfig builds the resolved, post-normalization observer
+// configuration currently active in the engine. Implements DebugView.
+func (o *observerImpl) GetEffectiveConfig() (EffectiveObserverConfig, error) {
+	o.replayMu.Lock()
+	defer o.replayMu.Unlock()
+	o.engine.mu.RLock()
+	defer o.engine.mu.RUnlock()
+	return buildEffectiveObserverConfig(o.componentConfigs, o.engine, o.metricFilter)
+}
 
 // DebugSubscribeBaselineCompleted registers a callback invoked whenever a
 // detector's baseline qualification window closes. Testbench-only — never
