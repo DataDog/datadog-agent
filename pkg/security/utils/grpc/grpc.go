@@ -141,14 +141,11 @@ func (g *Server) Start() error {
 		}
 	}
 
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
-
+	g.wg.Go(func() {
 		if err := g.server.Serve(ln); err != nil {
 			seclog.Errorf("error launching the grpc server: %v", err)
 		}
-	}()
+	})
 
 	return nil
 }

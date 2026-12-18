@@ -15,8 +15,8 @@ It does inherit the host's `~/.aws` (profile definitions), `AWS_PROFILE`/`AWS_RE
   on your desktop. A healthy host session does not help.
 - **The E2E config and keypair.** `~/.test_infra_config.yaml` does not exist there, and the config's key
   paths are host-absolute. The bootstrap supplies both.
-- **Pulumi state.** `$HOME` is not a persistent volume, so `~/.pulumi` — backend, plugins and local stack
-  state — is recreated per container and lost with it. Hence: never remove an env with live stacks.
+- **Pulumi state.** `$HOME` is not a persistent volume, so the local stack state in `~/.pulumi` is
+  recreated per container and lost with it. Hence: never remove an env with live stacks.
 
 ## Constraints on the checkout
 

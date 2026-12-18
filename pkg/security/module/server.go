@@ -504,11 +504,9 @@ func (a *APIServer) Start(ctx context.Context) {
 		})
 		go a.securityAgentAPIClient.SendActivityDumps(ctx, a.activityDumps)
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		a.start(ctx)
-	}()
+	})
 }
 
 // GetConfig returns config of the runtime security module required by the security agent

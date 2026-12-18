@@ -78,9 +78,9 @@ func TestConsideredSpans(t *testing.T) {
 
 func TestRareSamplerRace(_ *testing.T) {
 	e := NewRareSampler(config.New())
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				span := &pb.Span{Resource: strconv.Itoa(j), Metrics: map[string]float64{"_top_level": 1}}
 				e.Sample(time.Now(), getTraceChunkWithSpanAndPriority(span, PriorityNone), "")
 			}

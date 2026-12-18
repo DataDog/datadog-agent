@@ -1,34 +1,34 @@
 {
     "alma-linux": {
         "arm64": {
-            "9": "ami-06966f54d4b198587"
+            "9": "ami-005d1cc3993c5b553"
         },
         "x86_64": {
-            "9": "ami-072693051d85543c2"
+            "9": "ami-0c6495c212cfe0580"
         }
     },
     "amazon-linux": {
         "arm64": {
-            "2": "ami-08c99c88b0d2ec104",
-            "2-5-10": "ami-030bbc120b6a934fa",
+            "2": "ami-0dbb15542da667dfd",
+            "2-5-10": "ami-05021acd6650b64fb",
             "2022-5-15": "ami-0acc51c3357f26240",
-            "2023": "ami-0a7fd594dac7b6521"
+            "2023": "ami-0a28a33e53640e5f0"
         },
         "x86_64": {
-            "2": "ami-0966862593c4d7155",
-            "2-5-10": "ami-016e6b4d6960cce22",
+            "2": "ami-05bc2662be9938078",
+            "2-5-10": "ami-02410ddf67a851c89",
             "2022-5-15": "ami-0f0f00c2d082c52ae",
-            "2023": "ami-0dffec302d91badb4"
+            "2023": "ami-08918516567df236f"
         }
     },
     "amazon-linux-ecs": {
         "arm64": {
-            "2": "ami-06497baabcfcf4094",
-            "2023": "ami-0cdc0a909b0088382"
+            "2": "ami-09005c188003a5372",
+            "2023": "ami-0ce9a20cbd0b963b7"
         },
         "x86_64": {
-            "2": "ami-09d5f99b1bcdef331",
-            "2023": "ami-00a9df90035e6f29a"
+            "2": "ami-06960978ef301ab85",
+            "2023": "ami-0c24b62390c4f1614"
         }
     },
     "centos": {
@@ -43,67 +43,67 @@
     },
     "debian": {
         "arm64": {
-            "10": "ami-00841a70c9a948269",
-            "12": "ami-0bf445ba1450bce96"
+            "10": "ami-0153d41543705b3eb",
+            "12": "ami-0bc5565623f45432f"
         },
         "x86_64": {
-            "10": "ami-0e7913f01f8168a86",
-            "11": "ami-025e09deb28c70f6b",
-            "12": "ami-0bed16243209f10a6",
+            "10": "ami-03fb9678e55e1aee7",
+            "11": "ami-0fa59ec8c9dadd728",
+            "12": "ami-0f9851ed17ae060a5",
             "9": "ami-0f63451e15a8ada36"
         }
     },
     "macos": {
         "arm64": {
-            "sonoma": "ami-090699234acd22674"
+            "sonoma": "ami-0cb7a1781909b615d"
         },
         "x86_64": {
-            "sonoma": "ami-03536d17e1984de90"
+            "sonoma": "ami-007da74de73a722a4"
         }
     },
     "redhat": {
         "x86_64": {
-            "10": "ami-01627aae8b1cb2557",
+            "10": "ami-0fff89cd24f1e2471",
             "8": "ami-0fbdded980e0521d5",
-            "86": "ami-0f5c7fb52ecbba77c",
+            "86": "ami-0bf525da478def3fd",
             "86-fips": "ami-0d0fb96b595c56e03",
-            "9": "ami-00e18c12e6883f111",
+            "9": "ami-0a679fddcade3d6ea",
             "9-selinux-npm": "ami-0800c0a6449bf381b"
         }
     },
     "suse": {
         "arm64": {
-            "15-4": "ami-07b15d8feb5fe61c7"
+            "15-4": "ami-0f9ae4ab47e5d3e3a"
         },
         "x86_64": {
-            "12": "ami-0824775b9dfb23bcd",
+            "12": "ami-0cf262c4503e5e2d2",
             "15-4": "ami-0f35ad99166eb42c8"
         }
     },
     "ubuntu": {
         "arm64": {
-            "18-04": "ami-036a695c409961d18",
+            "18-04": "ami-00f353cc4856cd915",
             "20-04": "ami-0d490b4a3ce73904e",
-            "24-04": "ami-0806fc2156ad08bd5"
+            "24-04": "ami-07091f00507c92be3"
         },
         "x86_64": {
-            "16-04": "ami-04bbb3181523aa803",
-            "18-04": "ami-0471e2d50744e51d9",
-            "18-04-gpu-driver-430": "ami-040f226460339b1ff",
-            "18-04-gpu-driver-510": "ami-0b947f2817f8e8acd",
-            "20-04": "ami-02ec4a659a808943b",
-            "22-04": "ami-0d7912c404dd09e82",
+            "16-04": "ami-0617e062ac9d8ffdc",
+            "18-04": "ami-04e3468a434ba6c3f",
+            "18-04-gpu-driver-430": "ami-087ea06d4c940a544",
+            "18-04-gpu-driver-510": "ami-04b67b0ca6fd030aa",
+            "20-04": "ami-0b076079b4670d045",
+            "22-04": "ami-05c6550ba9b255469",
             "22-04-gpu": "ami-0fb8a7b589551f3fc",
-            "24-04": "ami-0bcf62bd7011ade46",
-            "24-04-kind": "ami-0d70dcc148c453af7"
+            "24-04": "ami-069055b105588298e",
+            "24-04-kind": "ami-04ba04581d6eca698"
         }
     },
     "windows-server": {
         "x86_64": {
-            "2016": "ami-0ea38c026d7ee7e79",
-            "2019": "ami-06623f5d7823b7f73",
-            "2022": "ami-00d88ff184c084833",
-            "2025": "ami-0d0eea9a9fb66c52c"
+            "2016": "ami-0298c91cde60b7267",
+            "2019": "ami-0257b81649099e259",
+            "2022": "ami-0ad6e776faa7567e4",
+            "2025": "ami-08a9b9d40e226c775"
         }
     }
 }

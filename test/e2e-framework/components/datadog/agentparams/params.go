@@ -284,9 +284,13 @@ func WithPulumiResourceOptions(resources ...pulumi.ResourceOption) func(*Params)
 	}
 }
 
-func withIntakeHostname(scheme pulumi.StringInput, hostname pulumi.StringInput, port pulumi.IntInput) func(*Params) error {
-	return func(p *Params) error {
-		extraConfig := pulumi.Sprintf(`dd_url: %[3]s://%[1]s:%[2]d
+// IntakeHostnameConfig returns the agent endpoint configuration pointing every
+// intake at the given endpoint. It is the plain-string form of the
+// primary-endpoint block applied by WithFakeintake / WithIntakeHostname, for
+// callers that write datadog.yaml themselves instead of going through the
+// Pulumi installer (e.g. suites driving a pre-existing host directly).
+func IntakeHostnameConfig(scheme, hostname string, port int) string {
+	return fmt.Sprintf(`dd_url: %[3]s://%[1]s:%[2]d
 logs_config.logs_dd_url: %[1]s:%[2]d
 logs_config.logs_no_ssl: true
 logs_config.force_use_http: true
@@ -337,6 +341,13 @@ compliance_config.endpoints.force_use_http: true
 runtime_security_config.endpoints.logs_dd_url: %[1]s:%[2]d
 runtime_security_config.endpoints.logs_no_ssl: true
 `, hostname, port, scheme)
+}
+
+func withIntakeHostname(scheme pulumi.StringInput, hostname pulumi.StringInput, port pulumi.IntInput) func(*Params) error {
+	return func(p *Params) error {
+		extraConfig := pulumi.All(scheme, hostname, port).ApplyT(func(args []interface{}) (string, error) {
+			return IntakeHostnameConfig(args[0].(string), args[1].(string), args[2].(int)), nil
+		}).(pulumi.StringOutput)
 		// Set (not append) the shared primary-endpoint slot so a later WithSite
 		// clears this dd_url override and vice-versa.
 		p.primaryEndpointConfig = extraConfig

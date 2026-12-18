@@ -146,7 +146,7 @@ func TestTokenizerMaxDigitRun(t *testing.T) {
 // classification lookup as its own token (not as the generic character
 // run C1).
 func TestAllSymbolsAreHandled(t *testing.T) {
-	for i := Space; i < D1; i++ {
+	for i := range D1 {
 		str := tokenToString(i)
 		assert.NotEmpty(t, str, "Token %d is not converted to a debug string", i)
 		assert.NotEqual(t, tokenLookup[str[0]], C1, "Token %v is not tokenizable", str)
@@ -888,7 +888,7 @@ func TestTokenizer_ByteClassification(t *testing.T) {
 // would otherwise miss the length-1 cases of SpecialTokenPromotion
 // which interact with classification.
 func FuzzTokenizerByteClassification(f *testing.F) {
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		f.Add(byte(i))
 	}
 	f.Fuzz(func(t *testing.T, b byte) {
@@ -957,10 +957,7 @@ func FuzzTokenizerRunLengthEncoding(f *testing.F) {
 		assert.Len(t, tokens, 1,
 			"homogeneous digit run of length %d must produce exactly one token, got %d",
 			n, len(tokens))
-		runLen := int(n)
-		if runLen > 10 {
-			runLen = 10
-		}
+		runLen := min(int(n), 10)
 		expected := D1 + Token(runLen-1)
 		assert.Equal(t, expected, tokens[0],
 			"digit run of length %d: expected %v, got %v", n, expected, tokens[0])
@@ -1061,7 +1058,7 @@ func referenceIsMatch(seqA, seqB []Token, thresh float64) bool {
 	}
 	requiredMatches := int(math.Round(thresh * float64(count)))
 	match := 0
-	for i := 0; i < count; i++ {
+	for i := range count {
 		if seqA[i] == seqB[i] {
 			match++
 		}
@@ -1115,7 +1112,7 @@ func TestIsMatch_EquivalenceWithReference(t *testing.T) {
 						seqB[i] ^= 0x81
 					}
 				case 4: // random ~10% mismatches across all byte values 0x00..0xFF
-					for i := 0; i < c; i++ {
+					for i := range c {
 						if rng.IntN(10) == 0 {
 							seqB[i] = Token(rng.IntN(256))
 						}

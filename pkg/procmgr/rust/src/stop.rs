@@ -4,9 +4,12 @@
 // Copyright 2026-present Datadog, Inc.
 
 //! Early stop state and deadline-bounded filesystem calls. The calls run on helper threads so the
-//! caller can observe the deadline and stop flag. Config-gate reads are not bounded here.
+//! caller can observe the deadline and stop flag. Config-gate reads and path conditions use them
+//! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
+//! Stdio files opened for a spawn are closed through the detached discard path (or leaked if
+//! capacity is full or no thread can start), so closing them never blocks the manager thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +22,9 @@ use std::time::{Duration, Instant};
 
 use log::{debug, error};
 
-/// Set by the early stop handler, and on Windows by the service stop handler. Never cleared.
+/// Set by the early SIGTERM and SIGINT handler, which tokio's handler chains to (on Unix), and by
+/// the Windows service stop and console control handlers. Never cleared, so it outlives any one
+/// `ProcessManager` run.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
@@ -34,10 +39,11 @@ pub(crate) fn request_stop(signal: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Records a stop request. Lock-free, so it is safe from the Windows service stop handler.
+/// Records a stop request and returns whether this call was the first. Only an atomic swap, so
+/// it is safe inside a service stop or console control handler.
 #[cfg(not(unix))]
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::SeqCst);
+pub(crate) fn request_stop() -> bool {
+    !STOP.swap(true, Ordering::SeqCst)
 }
 
 /// Name of the recorded stop signal, or `None` if no stop was recorded.
@@ -53,10 +59,10 @@ pub(crate) fn recorded_stop() -> Option<&'static str> {
         })
 }
 
-/// Non-Unix stops reach startup through the shutdown future, so none is reported here.
+/// Name of the recorded stop request, or `None` if no stop was recorded.
 #[cfg(not(unix))]
 pub(crate) fn recorded_stop() -> Option<&'static str> {
-    None
+    STOP.load(Ordering::SeqCst).then_some("stop request")
 }
 
 static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -110,6 +116,14 @@ const MAX_BLOCKED_TOTAL: usize = 32;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// How long a read waits for a discard of its own path to finish before it is refused. Only a
+/// same-path discard in flight earns this wait. Every other refusal is immediate.
+const ADMIT_WAIT: Duration = Duration::from_millis(100);
+
+/// Refusal for a path that already has reads or discards in flight.
+const PATH_IN_FLIGHT: &str =
+    "earlier reads or discards of this path are still in flight, not starting another";
+
 /// An admitted read. `ticket` keeps [`Release`] from removing another call's entry for the same
 /// path. `given_up` is `None` while the caller still waits for the result.
 struct Admitted {
@@ -130,8 +144,8 @@ struct Blocked {
     /// on, until its helper thread ends.
     reads: Vec<Admitted>,
     discards: Vec<Discard>,
-    /// Notified after each change to `reads` or `discards`. Tests wait on it instead of polling.
-    /// Each table owns its condvar, since a condvar must only wait with one mutex.
+    /// Notified after each change to `reads` or `discards`. `admit` and tests wait on it instead
+    /// of polling. Each table owns its condvar, since a condvar must only wait with one mutex.
     changed: &'static Condvar,
 }
 
@@ -163,6 +177,13 @@ impl Drop for Release {
     }
 }
 
+/// Reads `path` as a string under [`bounded`]. It does no file-type check, so a FIFO or device
+/// blocks until the deadline or a stop. Callers that need a regular file must check it themselves.
+pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+    let owned = path.to_path_buf();
+    bounded(path, move || std::fs::read_to_string(owned))?
+}
+
 pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
     err.chain()
         .filter_map(|cause| cause.downcast_ref::<io::Error>())
@@ -184,6 +205,10 @@ pub(crate) fn bounded<T: Send + 'static>(
     path: &Path,
     op: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {
+    // Recorded before any check, so an attempt that a stop refuses still counts. A test can then
+    // see that code tried to read a gate, not only that a read completed.
+    #[cfg(test)]
+    testing::record_read(path);
     if forced_stop() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -225,9 +250,7 @@ fn refusal(
         for_path += 1;
     }
     if for_path + discards_for(discards, path) >= MAX_BLOCKED_PER_PATH {
-        return Some(
-            "earlier reads or discards of this path are still in flight, not starting another",
-        );
+        return Some(PATH_IN_FLIGHT);
     }
     if total_full(reads.len(), discards.len()) {
         return Some("too many reads and discards are in flight, not starting another");
@@ -235,17 +258,49 @@ fn refusal(
     None
 }
 
+struct Timing {
+    deadline: Duration,
+    retry_after: Duration,
+    admit_wait: Duration,
+}
+
 /// Admits a read of `path` unless [`refusal`] refuses it. The check and the entry happen under one
 /// lock, so concurrent reads and discards cannot all pass the check and overfill the table.
+///
+/// A refusal caused by a discard of the same path waits up to `admit_wait` for that discard to
+/// finish, since a close on a healthy mount finishes in microseconds. The wait ends early on a stop.
+/// Every other refusal returns at once. `on_wait` runs while the table lock is held, so it must not
+/// lock the table.
 fn admit(
     state: &'static Mutex<Blocked>,
     path: &Path,
     retry_after: Duration,
+    admit_wait: Duration,
     ticket: u64,
+    stop: &AtomicBool,
+    mut on_wait: impl FnMut(),
 ) -> Result<(), &'static str> {
+    let started = Instant::now();
     let mut table = lock_blocked(state);
-    if let Some(reason) = refusal(&table.reads, path, retry_after, &table.discards) {
-        return Err(reason);
+    while let Some(reason) = refusal(&table.reads, path, retry_after, &table.discards) {
+        let waits_for_discard = reason == PATH_IN_FLIGHT && discards_for(&table.discards, path) > 0;
+        let Some(remaining) = admit_wait.checked_sub(started.elapsed()) else {
+            return Err(reason);
+        };
+        if !waits_for_discard || remaining.is_zero() || stop.load(Ordering::SeqCst) {
+            return Err(reason);
+        }
+        on_wait();
+        // `release_discard` notifies `changed`, so a finishing close wakes this wait. The poll
+        // interval bounds how long a stop waits to be seen.
+        let changed = table.changed;
+        table = changed
+            .wait_timeout(table, POLL_INTERVAL.min(remaining))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+    if stop.load(Ordering::SeqCst) {
+        return Err("stop requested, not reading");
     }
     table.reads.push(Admitted {
         path: path.to_path_buf(),
@@ -267,10 +322,14 @@ fn bounded_in<T: Send + 'static>(
     bounded_on(
         state,
         path,
-        deadline,
-        retry_after,
+        Timing {
+            deadline,
+            retry_after,
+            admit_wait: ADMIT_WAIT,
+        },
         stop,
         spawn_named("fs-call"),
+        || (),
         op,
     )
 }
@@ -285,14 +344,14 @@ fn spawn_named(name: &'static str) -> impl FnOnce(Job) -> io::Result<()> {
     }
 }
 
-/// The body of [`bounded_in`], with the helper spawn passed in, so tests can make it fail.
+/// The body of [`bounded_in`], with the helper spawn and admit-wait hook passed in for tests.
 fn bounded_on<T: Send + 'static>(
     state: &'static Mutex<Blocked>,
     path: &Path,
-    deadline: Duration,
-    retry_after: Duration,
+    timing: Timing,
     stop: &AtomicBool,
     spawn: impl FnOnce(Job) -> io::Result<()>,
+    on_wait: impl FnMut(),
     op: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {
     if stop.load(Ordering::SeqCst) {
@@ -302,7 +361,21 @@ fn bounded_on<T: Send + 'static>(
         ));
     }
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
-    if let Err(reason) = admit(state, path, retry_after, ticket) {
+    if let Err(reason) = admit(
+        state,
+        path,
+        timing.retry_after,
+        timing.admit_wait,
+        ticket,
+        stop,
+        on_wait,
+    ) {
+        if stop.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "stop requested, not reading",
+            ));
+        }
         return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
     }
     // Moved into the helper, so a spawn that fails drops it with the job and frees the entry.
@@ -341,6 +414,7 @@ fn bounded_on<T: Send + 'static>(
         table.reads.retain(|a| a.ticket != ticket);
         table.changed.notify_all();
     };
+    let deadline = timing.deadline;
     let started = Instant::now();
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
@@ -413,6 +487,22 @@ fn bounded_on<T: Send + 'static>(
             }
         }
     }
+}
+
+/// Drops `value` on a detached thread, for a value whose drop can block (stdio files on a stalled
+/// mount). The caller never runs the drop itself. When reads and discards already fill
+/// [`MAX_BLOCKED_TOTAL`], the reads and discards of one of its files already fill
+/// [`MAX_BLOCKED_PER_PATH`], or no thread can start, the value is leaked instead, which keeps its
+/// descriptor or handle open until the process exits.
+///
+/// `files` names the files the value holds, so a discard counts toward [`MAX_BLOCKED_PER_PATH`] for
+/// each of them, the same as a read of that path.
+pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
+    #[cfg(test)]
+    testing::note_detached(std::any::type_name::<T>(), files);
+    let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
+    let reserved = reserve_discard_locked(&mut lock_blocked(&BLOCKED), &files);
+    detach_with(&BLOCKED, files, value, reserved, spawn_named("fs-discard"));
 }
 
 fn reserve_discard_locked(table: &mut Blocked, files: &[PathBuf]) -> Result<u64, &'static str> {
@@ -541,15 +631,75 @@ fn reader_ended() -> io::Error {
 pub(crate) mod testing {
     use super::*;
     use std::cell::Cell;
+    use std::cell::RefCell;
     use std::marker::PhantomData;
 
     /// A stalled path and the gate its helper waits on. The gate opens when the [`Stall`] drops.
     static STALLED: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
 
     thread_local! {
         /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
+        /// The type name and files of each value passed to [`drop_detached`] on this thread
+        /// (including values that are leaked instead of closed on a thread), while a
+        /// [`DetachedValues`] guard is alive. [`stopped_or`] does not pass through here.
+        static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
+    }
+
+    /// One value passed to [`drop_detached`]: its type name and the files it holds.
+    #[derive(Clone)]
+    pub(crate) struct Detached {
+        pub(crate) name: &'static str,
+        pub(crate) files: Vec<PathBuf>,
+    }
+
+    /// Records every value this thread passes to [`drop_detached`] (including values that end
+    /// up leaked) until it drops. Thread-local, so tests running beside this one do not add to it.
+    #[must_use = "recording stops when the guard drops"]
+    pub(crate) struct DetachedValues {
+        previous: Option<Vec<Detached>>,
+        _not_send: PhantomData<*const ()>,
+    }
+
+    impl DetachedValues {
+        /// Values detached so far, in order.
+        pub(crate) fn values(&self) -> Vec<Detached> {
+            DETACHED.with(|detached| detached.borrow().clone().unwrap_or_default())
+        }
+
+        /// Type names of the values detached so far, in order.
+        pub(crate) fn names(&self) -> Vec<&'static str> {
+            self.values().into_iter().map(|value| value.name).collect()
+        }
+    }
+
+    /// Restores whatever recording was set before, like [`ForcedStop`].
+    impl Drop for DetachedValues {
+        fn drop(&mut self) {
+            let previous = self.previous.take();
+            DETACHED.with(|detached| *detached.borrow_mut() = previous);
+        }
+    }
+
+    pub(crate) fn record_detached() -> DetachedValues {
+        let previous = DETACHED.with(|detached| detached.borrow_mut().replace(Vec::new()));
+        DetachedValues {
+            previous,
+            _not_send: PhantomData,
+        }
+    }
+
+    pub(super) fn note_detached(name: &'static str, files: &[&Path]) {
+        DETACHED.with(|detached| {
+            if let Some(values) = detached.borrow_mut().as_mut() {
+                values.push(Detached {
+                    name,
+                    files: files.iter().map(|file| file.to_path_buf()).collect(),
+                });
+            }
+        });
     }
 
     /// Ends the forced stop when dropped, restoring whatever was set before. The forced stop is
@@ -605,24 +755,54 @@ pub(crate) mod testing {
 
     /// Stalls reads of `path` until the guard drops. The helper thread of each read that starts
     /// meanwhile waits on the gate, so it ends when the guard drops and frees its table entry.
+    /// The last guard for a path waits up to 10 s for readers of the path to leave the global
+    /// table and panics if any remain.
     #[must_use = "the stall ends when the guard drops"]
     pub(crate) struct Stall {
+        path: PathBuf,
         gate: Arc<Gate>,
     }
 
     impl Drop for Stall {
         fn drop(&mut self) {
-            STALLED
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+            let still_stalled = {
+                let mut stalled = STALLED.lock().unwrap_or_else(PoisonError::into_inner);
+                stalled.retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+                stalled.iter().any(|(p, _)| *p == self.path)
+            };
             *self
                 .gate
                 .open
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = true;
             self.gate.opened.notify_all();
+            if still_stalled {
+                return;
+            }
+            let leaked = CHANGED
+                .wait_timeout_while(lock_blocked(&BLOCKED), Duration::from_secs(10), |blocked| {
+                    blocked.reads.iter().any(|a| a.path == self.path)
+                })
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .reads
+                .iter()
+                .any(|a| a.path == self.path);
+            assert!(
+                !leaked || thread::panicking(),
+                "a stalled read of {} did not return within 10 s and is still blocked",
+                self.path.display()
+            );
         }
+    }
+
+    /// True while `BLOCKED` holds a given-up read for `path`, showing that a stalled call timed out
+    /// rather than failing normally.
+    pub(crate) fn has_given_up_read(path: &Path) -> bool {
+        lock_blocked(&BLOCKED)
+            .reads
+            .iter()
+            .any(|admitted| admitted.path == path && admitted.given_up.is_some())
     }
 
     pub(crate) fn stall(path: &Path) -> Stall {
@@ -634,9 +814,31 @@ pub(crate) mod testing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((path.to_path_buf(), Arc::clone(&gate)));
-        Stall { gate }
+        Stall {
+            path: path.to_path_buf(),
+            gate,
+        }
     }
 
+    /// Number of reads of `path` recorded by [`record_read`].
+    pub(crate) fn reads_of(path: &Path) -> usize {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|p| p.as_path() == path)
+            .count()
+    }
+
+    /// Records a read of `path`, on the caller's thread, before the read thread starts.
+    pub(super) fn record_read(path: &Path) {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path.to_path_buf());
+    }
+
+    /// Parks the calling thread while `path` is stalled.
     pub(super) fn park_if_stalled(path: &Path) {
         let gate = STALLED
             .lock()
@@ -980,6 +1182,16 @@ mod tests {
         assert!(refusal(&[], Path::new("/other"), RETRY_AFTER, &two_discards).is_none());
     }
 
+    /// Holds a discard of `path` in the table, as a stalled close would, and returns its ticket.
+    fn push_discard(state: &'static Mutex<Blocked>, path: &Path) -> u64 {
+        let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
+        lock_blocked(state).discards.push(Discard {
+            ticket,
+            files: vec![path.to_path_buf()],
+        });
+        ticket
+    }
+
     /// A table holding `reads` blocked reads and `discards` discards in flight.
     fn table(reads: usize, discards: usize) -> &'static Mutex<Blocked> {
         let reads = (0..reads)
@@ -1080,10 +1292,14 @@ mod tests {
         let err = bounded_on(
             state,
             Path::new("/unused/no-helper"),
-            Duration::from_secs(5),
-            RETRY_AFTER,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: ADMIT_WAIT,
+            },
             &AtomicBool::new(false),
             |_job| Err(io::Error::other("no threads left")),
+            || (),
             move || flag.store(true, Ordering::SeqCst),
         )
         .unwrap_err();
@@ -1468,13 +1684,17 @@ mod tests {
             let err = bounded_on(
                 state,
                 Path::new("/stalled-close"),
-                Duration::from_secs(30),
-                RETRY_AFTER,
+                Timing {
+                    deadline: Duration::from_secs(30),
+                    retry_after: RETRY_AFTER,
+                    admit_wait: ADMIT_WAIT,
+                },
                 &stop,
                 |job| {
                     job();
                     Ok(())
                 },
+                || (),
                 move || {
                     stop_in_call.store(true, Ordering::SeqCst);
                     StalledClose(release_rx)
@@ -1499,6 +1719,72 @@ mod tests {
             "the finished discard never released its slot".into(),
             |table| table.discards.is_empty(),
         );
+    }
+
+    #[test]
+    fn a_read_waits_for_a_same_path_discard_to_finish() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/finishing");
+        // Two discards of the path fill `MAX_BLOCKED_PER_PATH`, so a read is refused until one of
+        // them finishes.
+        let finishing = push_discard(state, &path);
+        push_discard(state, &path);
+        // Release one discard only after `admit` enters its wait loop. `release_discard` acquires
+        // `state`, so it runs after `wait_timeout` releases the lock.
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let mut entered_tx = Some(entered_tx);
+        let releaser = thread::spawn(move || {
+            if entered_rx.recv().is_ok() {
+                release_discard(state, finishing);
+            }
+        });
+        let result = bounded_on(
+            state,
+            &path,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: Duration::from_secs(5),
+            },
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || {
+                if let Some(tx) = entered_tx.take() {
+                    let _ = tx.send(());
+                }
+            },
+            || (),
+        );
+        drop(entered_tx);
+        releaser.join().unwrap();
+        assert!(result.is_ok(), "the read was refused: {result:?}");
+    }
+
+    #[test]
+    fn a_read_behind_a_given_up_read_is_refused_without_waiting() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/given-up");
+        lock_blocked(state).reads.push(Admitted {
+            path: path.clone(),
+            ticket: u64::MAX,
+            given_up: Some(Instant::now()),
+        });
+        let mut waited = false;
+        let result = bounded_on(
+            state,
+            &path,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: ADMIT_WAIT,
+            },
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || waited = true,
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(!waited, "a read behind a given-up read must not wait");
     }
 
     #[test]
@@ -1527,5 +1813,156 @@ mod tests {
             lock_blocked(state).discards.is_empty(),
             "a refused multi-path discard took a slot"
         );
+    }
+
+    #[test]
+    fn a_read_refused_by_a_full_table_does_not_wait() {
+        let state = table(MAX_BLOCKED_TOTAL, 0);
+        let mut waited = false;
+        let result = bounded_on(
+            state,
+            Path::new("/admit-wait/other-path"),
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: ADMIT_WAIT,
+            },
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || waited = true,
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(
+            !waited,
+            "a read refused by other paths' table fill must not wait"
+        );
+    }
+
+    #[test]
+    fn a_read_behind_a_discard_that_stays_in_flight_waits_the_full_wait() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/stuck");
+        let first = push_discard(state, &path);
+        let second = push_discard(state, &path);
+        let started = Instant::now();
+        let mut waited = false;
+        let result = bounded_on(
+            state,
+            &path,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: ADMIT_WAIT,
+            },
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || waited = true,
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(waited, "the read did not wait for the in-flight discard");
+        assert!(
+            started.elapsed() >= ADMIT_WAIT,
+            "the read gave up before the wait ended"
+        );
+        release_discard(state, first);
+        release_discard(state, second);
+    }
+
+    #[test]
+    fn a_stop_during_the_admit_wait_refuses_even_if_the_discard_finishes() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/stop-and-release");
+        let finishing = push_discard(state, &path);
+        let remaining = push_discard(state, &path);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let mut entered_tx = Some(entered_tx);
+        let stopper_stop = Arc::clone(&stop);
+        let stopper = thread::spawn(move || {
+            if entered_rx.recv().is_ok() {
+                stopper_stop.store(true, Ordering::SeqCst);
+                release_discard(state, finishing);
+            }
+        });
+        let mut spawned = false;
+        let result = bounded_on(
+            state,
+            &path,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: Duration::from_secs(5),
+            },
+            &stop,
+            |job| {
+                spawned = true;
+                spawn_named("fs-call")(job)
+            },
+            || {
+                if let Some(tx) = entered_tx.take() {
+                    let _ = tx.send(());
+                }
+            },
+            || (),
+        );
+        drop(entered_tx);
+        stopper.join().unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(
+            !spawned,
+            "a stop during the admit wait must not spawn a helper thread"
+        );
+        release_discard(state, remaining);
+    }
+
+    #[test]
+    fn a_stop_cuts_the_admit_wait_short() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/stop-cuts-short");
+        let first = push_discard(state, &path);
+        let second = push_discard(state, &path);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let mut entered_tx = Some(entered_tx);
+        let stopper_stop = Arc::clone(&stop);
+        let stopper = thread::spawn(move || {
+            if entered_rx.recv().is_ok() {
+                stopper_stop.store(true, Ordering::SeqCst);
+            }
+        });
+        let started = Instant::now();
+        let mut spawned = false;
+        let result = bounded_on(
+            state,
+            &path,
+            Timing {
+                deadline: Duration::from_secs(5),
+                retry_after: RETRY_AFTER,
+                admit_wait: Duration::from_secs(5),
+            },
+            &stop,
+            |job| {
+                spawned = true;
+                spawn_named("fs-call")(job)
+            },
+            || {
+                if let Some(tx) = entered_tx.take() {
+                    let _ = tx.send(());
+                }
+            },
+            || (),
+        );
+        drop(entered_tx);
+        stopper.join().unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!spawned, "a stopped read must not spawn a helper thread");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "stop did not cut the admit wait short"
+        );
+        release_discard(state, first);
+        release_discard(state, second);
     }
 }

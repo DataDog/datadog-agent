@@ -371,7 +371,7 @@ func TestWorkerCancelsWaitingTransactions(t *testing.T) {
 
 	// Create enough transactions that some will be waiting on the semaphore when we cancel.
 	transactions := []*testTransaction{}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		mockTransaction := newTestTransaction()
 
 		// The first three transactions will block when sent to ensure they are currently holding
@@ -614,7 +614,7 @@ func TestWorkerStopWaitsForSemaphoreBlockedTransactions(t *testing.T) {
 
 	// Create enough transactions that some will be waiting on the semaphore at Stop time.
 	transactions := []*testTransaction{}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		mockTransaction := newTestTransaction()
 
 		// The first three transactions hold the semaphore via a per-transaction
@@ -673,7 +673,7 @@ func TestWorkerStopWaitsForSemaphoreBlockedTransactions(t *testing.T) {
 
 	// Release the three in-flight transactions. Once they return, the
 	// semaphore frees and the fourth (semaphore-blocked) transaction proceeds.
-	for i := 0; i < requests; i++ {
+	for i := range requests {
 		close(transactions[i].release)
 	}
 

@@ -79,6 +79,13 @@ toolchain(
     toolchain_type = ":rpath_rewriter",
 )
 
+toolchain(
+    name = "noop_aix_toolchain",
+    target_compatible_with = ["@platforms//os:aix"],
+    toolchain = ":noop_rpath_rewriter_toolchain",
+    toolchain_type = ":rpath_rewriter",
+)
+
 cc_binary(
     name = "foo",
     srcs = ["foo.c"],

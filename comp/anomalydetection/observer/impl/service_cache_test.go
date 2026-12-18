@@ -159,12 +159,10 @@ func TestServiceDecisionCacheColdFillAndDuplicateMissDoNotCountConflicts(t *test
 	// Concurrent cold misses on the same key must not duplicate the entry across multiple ways.
 	const raceKey uint64 = 555
 	var wg sync.WaitGroup
-	for worker := 0; worker < 8; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			_ = cache.isAllowedView(rejectedSample, raceKey)
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -441,7 +439,7 @@ func TestServiceDecisionCacheConcurrentRace(t *testing.T) {
 	var stop atomic.Bool
 	var wg sync.WaitGroup
 
-	for worker := 0; worker < 8; worker++ {
+	for worker := range 8 {
 		wg.Add(1)
 		go func(workerID int) {
 			defer wg.Done()
@@ -457,7 +455,7 @@ func TestServiceDecisionCacheConcurrentRace(t *testing.T) {
 		}(worker)
 	}
 
-	for iter := 0; iter < 50; iter++ {
+	for iter := range 50 {
 		if iter%2 == 0 {
 			cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"web"}))
 		} else {

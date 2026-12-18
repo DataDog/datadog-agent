@@ -364,7 +364,7 @@ func TestWrapperMultipleCalls(t *testing.T) {
 	handler := newMockHandler()
 	wrapper := NewWrapper(handler)
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		wrapper.Info("message ", i)
 	}
 
