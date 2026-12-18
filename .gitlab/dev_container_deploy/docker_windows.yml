@@ -9,6 +9,7 @@ dev_branch-a6-windows:
     !reference [.manual]
   needs:
     - docker_build_agent6_windows2022_core
+    - docker_sign_agent6_windows
   variables:
     IMG_REGISTRIES: dev
   parallel:
@@ -24,6 +25,7 @@ dev_master-a6-windows:
     !reference [.on_main]
   needs:
     - docker_build_agent6_windows2022_core
+    - docker_sign_agent6_windows
   variables:
     IMG_REGISTRIES: dev
   parallel:
@@ -39,6 +41,7 @@ dev_nightly-a6-windows:
     !reference [.on_deploy_nightly_repo_branch]
   needs:
     - docker_build_agent6_windows2022_core
+    - docker_sign_agent6_windows
   variables:
     IMG_REGISTRIES: dev
   parallel:
