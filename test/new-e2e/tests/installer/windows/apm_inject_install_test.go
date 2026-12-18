@@ -12,7 +12,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	unixinstaller "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	"testing"
 )
@@ -37,8 +37,8 @@ func (s *testAPMInjectInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testAPMInjectInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallAPMInjectPackage tests the usage of the Datadog installer to install the apm-inject package.
@@ -47,25 +47,19 @@ func (s *testAPMInjectInstallSuite) TestExperiment() {
 	upgradeVersion := s.currentAPMInjectVersion.PackageVersion()
 
 	// install initial version
-	output, err := s.Installer().InstallPackage("apm-inject-package",
-		unixinstaller.WithVersion(initialVersion),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-inject-package", Version: initialVersion, Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "failed to install the apm-inject package: %s", output)
 
 	// verify the driver is running
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 
 	// start experiment
-	output, err = s.Installer().InstallExperiment("apm-inject-package",
-		unixinstaller.WithVersion(upgradeVersion),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err = s.Installer().InstallExperiment(packages.Package{Image: "apm-inject-package", Version: upgradeVersion, Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "failed to start the apm-inject experiment: %s", output)
 
 	// promote experiment
-	output, err = s.Installer().PromoteExperiment("datadog-apm-inject")
-	s.Require().NoError(err, "failed to promote the apm-inject experiment: %s", output)
+	err = s.Daemon().PromoteExperiment("datadog-apm-inject")
+	s.Require().NoError(err, "failed to promote the apm-inject experiment")
 
 	// verify the driver is running post promote
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
@@ -77,25 +71,19 @@ func (s *testAPMInjectInstallSuite) TestStopExperiment() {
 	upgradeVersion := s.currentAPMInjectVersion.PackageVersion()
 
 	// install initial version
-	output, err := s.Installer().InstallPackage("apm-inject-package",
-		unixinstaller.WithVersion(initialVersion),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-inject-package", Version: initialVersion, Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "failed to install the apm-inject package: %s", output)
 
 	// verify the driver is running
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 
 	// start experiment
-	output, err = s.Installer().InstallExperiment("apm-inject-package",
-		unixinstaller.WithVersion(upgradeVersion),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err = s.Installer().InstallExperiment(packages.Package{Image: "apm-inject-package", Version: upgradeVersion, Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "failed to start the apm-inject experiment: %s", output)
 
 	// stop experiment
-	output, err = s.Installer().StopExperiment("datadog-apm-inject")
-	s.Require().NoError(err, "failed to stop the apm-inject experiment: %s", output)
+	err = s.Daemon().StopExperiment("datadog-apm-inject")
+	s.Require().NoError(err, "failed to stop the apm-inject experiment")
 
 	// verify the driver is running as we should be on stable now
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))

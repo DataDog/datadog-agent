@@ -236,18 +236,10 @@ build do
         # dlopen the embedded OpenSSL.
         command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
       end
-    else
-      command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    end
-
-    if windows_target?
-      copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
-      copy 'bin/system-probe/system-probe.exe.pdb', "#{install_dir}/bin/agent"
-    else
       copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
     end
 
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env
+    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   # System-probe eBPF files
@@ -294,11 +286,6 @@ build do
       copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
     else
       copy 'bin/secret-generic-connector/secret-generic-connector', "#{install_dir}/embedded/bin"
-    end
-    # On Linux, //packages/agent/linux:license_files_install ships this license.
-    unless linux_target?
-      mkdir "#{install_dir}/LICENSES"
-      copy 'cmd/secret-generic-connector/LICENSE', "#{install_dir}/LICENSES/secret-generic-connector-LICENSE"
     end
   end
 

@@ -12,6 +12,7 @@ from tasks.kernel_matrix_testing.config import ConfigManager
 from tasks.kernel_matrix_testing.kmt_os import get_kmt_os
 from tasks.kernel_matrix_testing.tool import Exit, error, info
 from tasks.kernel_matrix_testing.vars import AWS_ACCOUNT
+from tasks.libs.common.utils import join_command
 
 if TYPE_CHECKING:
     from tasks.kernel_matrix_testing.types import KMTArchNameOrLocal, PathOrStr, SSHKey, StackOutput
@@ -122,8 +123,14 @@ class LibvirtDomain:
         else:
             extra_opts = SSH_MULTIPLEX_OPTIONS
 
-        cmd = f"sudo bash -c \"{cmd}\"" if self.user != "root" else cmd
-        run = f"ssh {ssh_options_command(extra_opts)} -o IdentitiesOnly=yes -i {self.ssh_key} {self.user}@{self.ip} {{proxy_cmd}} '{cmd}'"
+        remote_cmd = join_command(["sudo", "bash", "-c", cmd]) if self.user != "root" else cmd
+        ssh_opts = ["ssh"]
+        for k, v in (SSH_OPTIONS | extra_opts).items():
+            ssh_opts.extend(["-o", f"{k}={v}"])
+        ssh_opts.extend(["-o", "IdentitiesOnly=yes", "-i", str(self.ssh_key)])
+        # Runners substitute {proxy_cmd} via str.format, so escape literal braces in remote_cmd.
+        escaped_remote = join_command([remote_cmd]).replace("{", "{{").replace("}", "}}")
+        run = f"{join_command(ssh_opts)} {{proxy_cmd}} {join_command([f'{self.user}@{self.ip}'])} {escaped_remote}"
         return self.instance.runner.run_cmd(ctx, self.instance, run, allow_fail, verbose)
 
     def _get_rsync_base(self, exclude: PathOrStr | None, verbose=False) -> str:

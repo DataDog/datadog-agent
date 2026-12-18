@@ -8,16 +8,12 @@
 package k8s
 
 import (
-	"fmt"
-	"strings"
-
 	model "github.com/DataDog/agent-payload/v5/process"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	kubetypes "github.com/DataDog/datadog-agent/internal/third_party/kubernetes/pkg/kubelet/types"
@@ -81,21 +77,7 @@ func (h *PodHandlers) EnrichModel(ctx processors.ProcessorContext, resource, res
 		return
 	}
 
-	m.Tags = append(m.Tags, taggerTags...)
-
-	// additional tags
-	m.Tags = append(m.Tags, "pod_status:"+strings.ToLower(m.Status))
-
-	// tags that should be on the tagger
-	if len(taggerTags) == 0 {
-		// Tags which should be on the tagger
-		for _, volume := range r.Spec.Volumes {
-			if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName != "" {
-				tag := fmt.Sprintf("%s:%s", tags.KubePersistentVolumeClaim, strings.ToLower(volume.PersistentVolumeClaim.ClaimName))
-				m.Tags = append(m.Tags, tag)
-			}
-		}
-	}
+	m.Tags = k8sTransformers.AppendPodTags(m.Tags, r, m.Status, taggerTags)
 
 	// Custom resource version to work around kubelet issues.
 	if err := k8sTransformers.FillK8sPodResourceVersion(m); err != nil {

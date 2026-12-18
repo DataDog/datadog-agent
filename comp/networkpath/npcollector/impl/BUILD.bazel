@@ -15,6 +15,7 @@ go_library(
         "npcollectorcomp.go",
         "remote_config.go",
         "utils.go",
+        "vpcsubnets.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/impl",
     visibility = ["//visibility:public"],

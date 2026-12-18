@@ -337,11 +337,13 @@ func (c *Check) getProfilesDir() (string, error) {
 }
 
 func mapSecurityEventLevelToProfileFile(level string) (string, error) {
-	switch level {
+	switch strings.ToLower(level) {
 	case "low":
 		return "dd_security_events_low.yaml", nil
 	case "high":
 		return "dd_security_events_high.yaml", nil
+	case "ueba":
+		return "dd_security_events_ueba.yaml", nil
 	}
 	return "", fmt.Errorf("invalid security level: %s", level)
 }

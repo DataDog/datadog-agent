@@ -245,9 +245,10 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
-
-    handle_tcp_failure_btf(sk, &t);
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
+        handle_tcp_failure_btf(sk, &t);
+    }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
@@ -269,7 +270,7 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0) {
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }
 
@@ -316,7 +317,9 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         // read the pid before deleting: preallocated elements are reused without an RCU grace
         // period, so this narrows (but doesn't close) the race with a concurrent delete
         t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+        if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
+            return 0;
+        }
     } else {
         increment_telemetry_count(tcp_done_missing_pid);
         return 0;
@@ -450,6 +453,12 @@ int BPF_PROG(udp_recvmsg_exit, struct sock *sk, struct msghdr *msg, size_t len,
     return handle_udp_recvmsg_ret();
 }
 
+// see tcp_recvmsg_exit_no_addr_len
+SEC("fexit/udp_recvmsg")
+int BPF_PROG(udp_recvmsg_exit_no_addr_len, struct sock *sk, struct msghdr *msg, size_t len, int flags, int copied) {
+    return handle_udp_recvmsg_ret();
+}
+
 SEC("fexit/udp_recvmsg")
 int BPF_PROG(udp_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg, size_t len, int noblock,
              int flags, int *addr_len,
@@ -461,6 +470,12 @@ SEC("fexit/udpv6_recvmsg")
 int BPF_PROG(udpv6_recvmsg_exit, struct sock *sk, struct msghdr *msg, size_t len,
              int flags, int *addr_len,
              int copied) {
+    return handle_udp_recvmsg_ret();
+}
+
+// see tcp_recvmsg_exit_no_addr_len
+SEC("fexit/udpv6_recvmsg")
+int BPF_PROG(udpv6_recvmsg_exit_no_addr_len, struct sock *sk, struct msghdr *msg, size_t len, int flags, int copied) {
     return handle_udp_recvmsg_ret();
 }
 
@@ -686,6 +701,30 @@ int socket__classifier_tls_handshake_client(struct __sk_buff *skb) {
 SEC("socket/classifier_tls_handshake_server")
 int socket__classifier_tls_handshake_server(struct __sk_buff *skb) {
     protocol_classifier_entrypoint_tls_handshake_server(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_hello_continuation")
+int socket__classifier_tls_hello_continuation(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_hello_continuation(skb);
+    return 0;
+}
+
+SEC("socket/classifier_quic")
+int socket__classifier_quic(struct __sk_buff *skb) {
+    quic_copy_initials(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_server_hello_continuation")
+int socket__classifier_tls_server_hello_continuation(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_server_hello_continuation(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_client_hello_groups")
+int socket__classifier_tls_client_hello_groups(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_client_hello_groups(skb);
     return 0;
 }
 

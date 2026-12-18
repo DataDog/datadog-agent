@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -104,6 +105,9 @@ type ComponentSettings struct {
 	// StablePipeline optionally overrides the stable pipeline configuration.
 	// Nil selects defaults.
 	StablePipeline *StablePipelineConfig
+	// LinearPipeline optionally overrides the linear pipeline configuration.
+	// Nil selects defaults (linear route disabled).
+	LinearPipeline *LinearPipelineConfig
 	// MetricPipelineAnomalyCutoff controls whether reactivated-series anomalies
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
@@ -130,6 +134,10 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if settings.StablePipeline == nil {
 		cfg := DefaultStablePipelineConfig()
 		settings.StablePipeline = &cfg
+	}
+	if settings.LinearPipeline == nil {
+		cfg := DefaultLinearPipelineConfig()
+		settings.LinearPipeline = &cfg
 	}
 	if settings.MetricPipelineAnomalyCutoff == nil {
 		enabled := true
@@ -228,6 +236,16 @@ func defaultCatalog() *componentCatalog {
 				},
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(LogMetricsExtractorConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "include_fields") {
+						cfg.IncludeFields = nil
+					}
+					if hasJSONField(rawFields, "exclude_fields") {
+						cfg.ExcludeFields = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
 					}
@@ -423,6 +441,13 @@ func defaultCatalog() *componentCatalog {
 				defaultEnabled: false,
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(AnomalyScorerConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "detector_thresholds") {
+						cfg.DetectorThresholds = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
 					}
@@ -436,6 +461,9 @@ func defaultCatalog() *componentCatalog {
 					}
 					if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
 						return nil, fmt.Errorf("anomaly_scorer: invalid late_anomaly_behavior: %q", cfg.LateAnomalyBehavior)
+					}
+					if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+						return nil, fmt.Errorf("anomaly_scorer: invalid scoring_algorithm: %q", cfg.ScoringAlgorithm)
 					}
 					return cfg, nil
 				},
@@ -477,7 +505,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 			enabled := true
 			anomalyCutoff = &enabled
 		}
-		pipeline, pipelineErr := newStableMetricPipeline(settings.StablePipeline, *anomalyCutoff)
+		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, *anomalyCutoff)
 		if pipelineErr != nil {
 			return nil, nil, nil, nil, nil, pipelineErr
 		}
@@ -566,6 +594,17 @@ func parseLogFailureConfig(defaults LogFailureConfig, raw []byte) (LogFailureCon
 		return LogFailureConfig{}, fmt.Errorf("log_failure: %w", err)
 	}
 	return envelope.LogFailureConfig, envelope.LogFailureConfig.validate()
+}
+
+// hasJSONField matches encoding/json's case-insensitive key lookup so map
+// replacements clear inherited defaults regardless of field casing.
+func hasJSONField(fields map[string]json.RawMessage, name string) bool {
+	for key := range fields {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // CatalogEntry is a public view of a catalog component.

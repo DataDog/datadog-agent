@@ -51,7 +51,7 @@ func WithReportIssueError(issueID string, err error) Option {
 }
 
 // SetResolveIssueError makes ResolveIssue return err, without resolving
-// anything, until it is called again with nil. It stands in for a full queue.
+// anything, until it is called again with nil. It stands in for a dropped resolution.
 func (m *Mock) SetResolveIssueError(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -159,24 +159,8 @@ func (m *Mock) ResolveIssue(issueID string) error {
 	return nil
 }
 
-func (m *Mock) ResolveAllIssues() {
-	m.mu.Lock()
-	issues := m.issues
-	m.issues = make(map[string]*healthplatformpayload.Issue)
-	obs := m.observer
-	m.mu.Unlock()
-	// Mirrors the real store: ResolveAllIssues notifies observers with a
-	// resolved tombstone for every issue that was still active, the same as
-	// resolving each of them individually.
-	for _, issue := range issues {
-		if issue != nil {
-			notifyResolved(obs, issue)
-		}
-	}
-}
-
 // notifyResolved sends a resolved tombstone for issue to obs, mirroring the
-// real store: ResolveIssue/ResolveAllIssues always notify with
+// real store: ResolveIssue always notifies with
 // State == RESOLVED, regardless of the issue's state beforehand, and the
 // send is non-blocking so a full or unread observer channel can't hang the
 // caller.

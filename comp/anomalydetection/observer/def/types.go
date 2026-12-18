@@ -331,6 +331,9 @@ type AnomalyDebugInfo struct {
 	PValue        float64 `json:"-"`
 	EffectSize    float64 `json:"-"`
 	TestStatistic float64 `json:"-"` // ScanWelch's absolute Welch t statistic
+	// IsSlope is true when BaselineMedian, CurrentValue, and BaselineMAD
+	// represent per-second slopes (change per second) rather than raw values.
+	IsSlope bool `json:"-"`
 
 	// BOCPD retains both trigger measurements because either one can open an
 	// alert. BOCPDTrigger identifies which threshold caused this anomaly.
@@ -489,6 +492,8 @@ type AnomalyScorerConfig struct {
 	ReorderingWindowSecs int64 `json:"anomaly_reordering_window_secs"`
 	// LateAnomalyBehavior controls late evidence older than the reordering window.
 	LateAnomalyBehavior string `json:"late_anomaly_behavior"`
+	// ScoringAlgorithm selects how active series weights and counts combine into the EWMA input.
+	ScoringAlgorithm string `json:"scoring_algorithm"`
 	// LowThreshold is the EWMA level defining the Low/Medium severity boundary.
 	LowThreshold float64 `json:"low_threshold"`
 	// HighThreshold is the EWMA level defining the Medium/High severity boundary.

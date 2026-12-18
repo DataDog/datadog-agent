@@ -1,4 +1,5 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # gazelle:go_canonical_test_tag_set functionaltests bpf
@@ -503,4 +504,112 @@ dd_agent_go_test(
     srcs = ["schemas_test.go"],
     embed = [":tests"],
     deps = ["@com_github_stretchr_testify//assert"],
+)
+
+copy_to_directory(
+    name = "syscall_tester_bin",
+    srcs = [
+        "//pkg/security/tests/syscall_tester/c:otel_tls_artifacts",
+        "//pkg/security/tests/syscall_tester/c:syscall_tester",
+        "//pkg/security/tests/syscall_tester/go:syscall_go_tester",
+        "//pkg/security/tests/syscall_tester/go/span:span_go_tester",
+    ] + select({
+        "@platforms//cpu:x86_64": ["//pkg/security/tests/syscall_tester/c:syscall_x86_tester"],
+        "//conditions:default": [],
+    }),
+    out = "syscall_tester/bin",
+    root_paths = [
+        "pkg/security/tests/syscall_tester/c",
+        "pkg/security/tests/syscall_tester/go/span/span_go_tester_",
+        "pkg/security/tests/syscall_tester/go/syscall_go_tester_",
+    ],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# CWS KMT functional test binary matching kmt_secagent_prepare (race=True, bundle_ebpf=False, libpcap).
+# Gazelle only updates tests_test and tags = ["manual"] skips this target in //...; keep deps in sync with tests_test.
+go_test(
+    name = "tests_kmt_test",
+    srcs = glob(
+        ["*_test.go"],
+        exclude = ["schemas_test.go"],
+    ),
+    embed = [":tests"],
+    embedsrcs = [
+        ":syscall_tester_bin",
+        "testdata/adv1.protobuf",
+    ],
+    gotags = [
+        "bpf",
+        "containerd",
+        "functionaltests",
+        "pcap",
+        "seclmax",
+        "test",
+        "trivy",
+    ],
+    race = "on",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//bazel/kmt:__subpackages__"],
+    deps = [
+        "//pkg/config/env",
+        "//pkg/config/setup/constants",
+        "//pkg/discovery/tracermetadata/model",
+        "//pkg/eventmonitor/examples",
+        "//pkg/sbom",
+        "//pkg/security/config",
+        "//pkg/security/ebpf/kernel",
+        "//pkg/security/ebpf/probes",
+        "//pkg/security/ebpf/probes/rawpacket",
+        "//pkg/security/events",
+        "//pkg/security/metrics",
+        "//pkg/security/probe",
+        "//pkg/security/probe/constantfetch",
+        "//pkg/security/proto/api",
+        "//pkg/security/ptracer",
+        "//pkg/security/resolvers/dentry",
+        "//pkg/security/resolvers/netns",
+        "//pkg/security/resolvers/process",
+        "//pkg/security/resolvers/sbom",
+        "//pkg/security/resolvers/tc",
+        "//pkg/security/rules/bundled",
+        "//pkg/security/rules/monitor",
+        "//pkg/security/secl/compiler/eval",
+        "//pkg/security/secl/containerutils",
+        "//pkg/security/secl/model",
+        "//pkg/security/secl/model/sharedconsts",
+        "//pkg/security/secl/model/utils",
+        "//pkg/security/secl/rules",
+        "//pkg/security/security_profile/activity_tree",
+        "//pkg/security/security_profile/profile",
+        "//pkg/security/serializers",
+        "//pkg/security/tests/testutils",
+        "//pkg/security/utils",
+        "//pkg/util/kernel",
+        "//pkg/util/log",
+        "//pkg/util/testutil/flake",
+        "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_cilium_ebpf//:ebpf",
+        "@com_github_cilium_ebpf//asm",
+        "@com_github_cilium_ebpf//link",
+        "@com_github_creack_pty//:pty",
+        "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@com_github_datadog_ebpf_manager//:ebpf-manager",
+        "@com_github_iceber_iouring_go//:iouring-go",
+        "@com_github_iceber_iouring_go//syscall",
+        "@com_github_mailru_easyjson//:easyjson",
+        "@com_github_moby_sys_mountinfo//:mountinfo",
+        "@com_github_oliveagle_jsonpath//:jsonpath",
+        "@com_github_samber_lo//:lo",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@com_github_syndtr_gocapability//capability",
+        "@com_github_vishvananda_netlink//:netlink",
+        "@com_github_vishvananda_netns//:netns",
+        "@org_golang_x_net//nettest",
+        "@org_golang_x_sys//unix",
+        "@org_uber_go_atomic//:atomic",
+    ],
 )

@@ -356,7 +356,8 @@
   ],
   "new-e2e-containers: [--skip \"Test(Kind|EKS|OpenShiftVM|ECS|Docker|K8SCELFiltering|K8SLegacyFiltering)Suite\"]": [
     "TestAssertTags",
-    "TestClusterAgentBinarySuite"
+    "TestClusterAgentBinarySuite",
+    "TestConfigDiscoverySuite"
   ],
   "new-e2e-cspm: [--run TestCSPM]": [
     "TestCSPM"
@@ -420,8 +421,6 @@
     "TestDDI"
   ],
   "new-e2e-discovery": [
-    "TestConfigDiscoverySuite",
-    "TestConfigFilesDiscoveryDockerSuite",
     "TestDockerTestSuite",
     "TestK8sTestSuite",
     "TestLinuxTestSuite",
@@ -1045,6 +1044,9 @@
   ],
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionMSIUpgrade$/TestUpgradePreservesDDOTExtension$\"]": [
     "TestDDOTExtensionMSIUpgrade"
+  ],
+  "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionUpgradeFromSCMService$/TestUpgradeMovesDDOTUnderProcmgr$\"]": [
+    "TestDDOTExtensionUpgradeFromSCMService"
   ],
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaInstallScript$/TestInstallAndPurgeDDOTExtension$\"]": [
     "TestDDOTExtensionViaInstallScript"
