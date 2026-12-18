@@ -35,6 +35,11 @@ const (
 	// It is the exclusive upper bound for the per-event sampling thresholds: at or above
 	// it the critical check fires first, so the rate limiter band would never be reached.
 	samplingPressureCritical = 90
+
+	// ExcludedCgroup* mirror enum excluded_cgroup_flags in
+	// pkg/security/ebpf/c/include/constants/enums.h.
+	ExcludedCgroupHost    uint8 = 1 << 0
+	ExcludedCgroupProfile uint8 = 1 << 1
 )
 
 var (
@@ -1348,6 +1353,25 @@ func (c *RuntimeSecurityConfig) EventSamplingEnabledFor(eventType model.EventTyp
 		return false
 	}
 	return enabled && c.SecurityProfileV2EnabledFor(eventType)
+}
+
+func (c *RuntimeSecurityConfig) AnyEventSamplingEnabled() bool {
+	return c.EventSamplingEnabledFor(model.FileOpenEventType) ||
+		c.EventSamplingEnabledFor(model.BindEventType) ||
+		c.EventSamplingEnabledFor(model.ConnectEventType) ||
+		c.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+}
+
+// SBOMOpenUsageMask returns the excluded_cgroups flag bits that approve_open_sample must
+// let through so the usage recorder keeps receiving runtime file-open samples.
+func (c *RuntimeSecurityConfig) SBOMOpenUsageMask() uint8 {
+	if !c.EventSamplingOpenEnabled || !c.SBOMResolverUsageEnabled {
+		return 0
+	}
+	if c.SBOMUsageHostEnabled {
+		return ExcludedCgroupHost | ExcludedCgroupProfile
+	}
+	return ExcludedCgroupProfile
 }
 
 // SecurityProfileV2EnabledFor reports whether security profile V2 collects eventType

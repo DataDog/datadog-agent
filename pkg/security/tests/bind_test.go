@@ -345,6 +345,8 @@ func TestBindSampleAfterFailure(t *testing.T) {
 	}
 	defer test.CloseTest()
 
+	enterSampleContainerCGroup(t)
+
 	// hold a port on 0.0.0.0 so the first bind fails with EADDRINUSE, sparing `sa`'s sample slot
 	holder, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
 	if err != nil {

@@ -85,6 +85,22 @@ func (b *ringbufReaderBlocker) release() {
 	close(b.releaseCh)
 }
 
+func enterSampleContainerCGroup(t *testing.T) {
+	t.Helper()
+	if testEnvironment == DockerEnvironment {
+		return
+	}
+	const sampleContainerID = "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123"
+	sampleCGroup, err := newCGroup("docker-"+sampleContainerID+".scope", "systemd")
+	require.NoError(t, err)
+	require.NoError(t, sampleCGroup.create())
+	t.Cleanup(func() {
+		sampleCGroup.leave(t)
+		sampleCGroup.remove(t)
+	})
+	require.NoError(t, sampleCGroup.enter())
+}
+
 var _ = declareInlineConfig(TestDynamicEventSamplingPressureAndZones)
 
 func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
@@ -271,6 +287,29 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		assert.GreaterOrEqual(t, pressure, int64(filledPct))
 		assert.InDelta(t, perfInUse, pressure, 5)
 	})
+
+	if testEnvironment != DockerEnvironment {
+		t.Run("host_cgroup_samples_skipped_in_kernel", func(t *testing.T) {
+			resetBindLimiter(t)
+			require.Eventually(t, func() bool {
+				test.eventMonitor.SendStats()
+				require.NoError(t, test.statsdClient.Flush())
+				triggerUniqueBinds(t, 1)
+				test.eventMonitor.SendStats()
+				return test.statsdClient.Get(bindTotalKey) == 0
+			}, 5*time.Second, 20*time.Millisecond)
+
+			require.NoError(t, test.statsdClient.Flush())
+			resetBindLimiter(t)
+			triggerUniqueBinds(t, 10)
+
+			test.eventMonitor.SendStats()
+			assert.Zero(t, test.statsdClient.Get(bindTotalKey))
+			assert.Zero(t, test.statsdClient.Get(bindSampledKey))
+		})
+
+		enterSampleContainerCGroup(t)
+	}
 
 	t.Run("zone1_boost_cap_and_dedup", func(t *testing.T) {
 		test.eventMonitor.SendStats()

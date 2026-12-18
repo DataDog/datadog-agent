@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 )
 
 // TestFentryTailCallRouteCallers makes sure that the tail call route callers stay in sync with the probes and routes,
@@ -40,5 +42,28 @@ func TestFentryTailCallRouteCallers(t *testing.T) {
 		for _, caller := range rc.Callers {
 			assert.True(t, programs[caller], "unknown caller %s for key %d of %s", caller, rc.Key, rc.ProgArrayName)
 		}
+	}
+}
+
+func TestAllMapSpecEditorsExcludedCgroups(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts MapSpecEditorOpts
+		want bool
+	}{
+		{"all samplers off", MapSpecEditorOpts{}, false},
+		{"open enabled", MapSpecEditorOpts{EventSamplingOpenEnabled: true}, true},
+		{"bind enabled", MapSpecEditorOpts{EventSamplingBindEnabled: true}, true},
+		{"connect enabled", MapSpecEditorOpts{EventSamplingConnectEnabled: true}, true},
+		{"syscalls enabled", MapSpecEditorOpts{EventSamplingSyscallsEnabled: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			editors := AllMapSpecEditors(4, tc.opts, &kernel.Version{})
+			editor, ok := editors["excluded_cgroups"]
+			assert.Equal(t, tc.want, ok)
+			if tc.want {
+				assert.Equal(t, uint32(ExcludedCgroupsMaxEntries), editor.MaxEntries)
+			}
+		})
 	}
 }
