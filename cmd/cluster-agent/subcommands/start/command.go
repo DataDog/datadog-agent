@@ -77,8 +77,6 @@ import (
 	kubeactionsbundle "github.com/DataDog/datadog-agent/comp/kubeactions"
 	helmactions "github.com/DataDog/datadog-agent/comp/kubeactions/helmactions/def"
 	kubeactionscomp "github.com/DataDog/datadog-agent/comp/kubeactions/kubeactions/def"
-	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
-	remotetraceroutefx "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/appsec"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 
@@ -287,7 +285,6 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 
 				clusterchecksmetadatafx.Module(),
 				ipcfx.ModuleReadWrite(),
-				remotetraceroutefx.Module(),
 				kubeactionsbundle.Bundle(),
 			)
 		},
@@ -322,7 +319,6 @@ func start(log log.Component,
 	hostnameGetter hostnameinterface.Component,
 	clusterChecksMetadataComp clusterchecksmetadata.Component,
 	_ metadatarunner.Component,
-	tracerouteComp traceroute.Component,
 	eventPlatform eventplatform.Component,
 	healthPlatform healthplatformdef.Component,
 	autoscalingGate *autoscalinggate.Gate,
@@ -727,7 +723,7 @@ func start(log log.Component,
 	}
 
 	if config.GetBool("private_action_runner.enabled") {
-		drain, err := startPrivateActionRunner(mainCtx, config, delegatedAuth, hostnameGetter, rcClient, le, log, taggerComp, tracerouteComp, eventPlatform, ipc, demultiplexer, helmactions, kubeActions)
+		drain, err := startPrivateActionRunner(mainCtx, config, delegatedAuth, hostnameGetter, rcClient, le, log, taggerComp, eventPlatform, ipc, demultiplexer, helmactions, kubeActions)
 		if err != nil {
 			log.Errorf("Cannot start private action runner: %v", err)
 		} else {
@@ -924,7 +920,6 @@ func startPrivateActionRunner(
 	le *leaderelection.LeaderEngine,
 	log log.Component,
 	tagger tagger.Component,
-	tracerouteComp traceroute.Component,
 	eventPlatform eventplatform.Component,
 	ipc ipc.Component,
 	demux demultiplexer.Component,
@@ -950,9 +945,9 @@ func startPrivateActionRunner(
 		metricsClient = &ddgostatsd.NoOpClient{}
 	}
 
-	// No packet capture uploader: its only user, the packet capture bundle, is
-	// not registered in the Cluster Agent.
-	app, err := privateactionrunner.NewPrivateActionRunner(ctx, config, delegatedAuth, hostnameGetter, rcClient, log, tagger, tracerouteComp, eventPlatform, nil, ipc, metricsClient, ha, ka, enrollment.NewIdentityStorage(config, le))
+	// No packet capture uploader or system-probe traceroute: neither is available
+	// in the Cluster Agent.
+	app, err := privateactionrunner.NewPrivateActionRunner(ctx, config, delegatedAuth, hostnameGetter, rcClient, log, tagger, nil, eventPlatform, nil, ipc, metricsClient, ha, ka, enrollment.NewIdentityStorage(config, le))
 	if err != nil {
 		return nil, err
 	}

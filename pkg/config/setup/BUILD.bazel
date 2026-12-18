@@ -12,6 +12,7 @@ go_library(
         "config_accessor.go",
         "config_darwin.go",
         "config_init.go",
+        "config_init_clusteragent.go",
         "config_init_serverless.go",
         "config_nix.go",
         "config_test_accessor.go",
@@ -65,6 +66,12 @@ dd_agent_go_test(
         "system_probe_test.go",
     ],
     embed = [":setup"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
     deps = [
         "//comp/core/delegatedauth/api/cloudauth/config",
         "//comp/core/delegatedauth/common",

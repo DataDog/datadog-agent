@@ -5,35 +5,16 @@
 
 package sysprobeconfigimpl
 
+import sysprobeconfigdef "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
+
 // Params defines the parameters for the sysprobeconfig component.
-type Params struct {
-	// sysProbeConfFilePath is the path at which to look for configuration, usually
-	// given by the --sysprobecfgpath command-line flag.
-	sysProbeConfFilePath string
+type Params = sysprobeconfigdef.Params
 
-	// fleetPoliciesDirPath is the path at which to look for remote configuration files
-	fleetPoliciesDirPath string
-}
+// NewParams creates a new instance of Params.
+var NewParams = sysprobeconfigdef.NewParams
 
-// NewParams creates a new instance of Params
-func NewParams(options ...func(*Params)) Params {
-	params := Params{}
-	for _, o := range options {
-		o(&params)
-	}
-	return params
-}
+// WithSysProbeConfFilePath specifies the path to the system probe config.
+var WithSysProbeConfFilePath = sysprobeconfigdef.WithSysProbeConfFilePath
 
-// WithSysProbeConfFilePath specifies the path to the system probe config
-func WithSysProbeConfFilePath(confFilePath string) func(*Params) {
-	return func(b *Params) {
-		b.sysProbeConfFilePath = confFilePath
-	}
-}
-
-// WithFleetPoliciesDirPath specifies the path to the remote config directory
-func WithFleetPoliciesDirPath(fleetPoliciesDirPath string) func(*Params) {
-	return func(b *Params) {
-		b.fleetPoliciesDirPath = fleetPoliciesDirPath
-	}
-}
+// WithFleetPoliciesDirPath specifies the path to the remote config directory.
+var WithFleetPoliciesDirPath = sysprobeconfigdef.WithFleetPoliciesDirPath

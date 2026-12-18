@@ -59,7 +59,7 @@ func setupConfig(sysProbeConfFilePath string, fleetPoliciesDirPath string, schem
 }
 
 func newConfig(deps Requires) (sysprobeconfigdef.Component, error) {
-	syscfg, err := setupConfig(deps.Params.sysProbeConfFilePath, deps.Params.fleetPoliciesDirPath, deps.Schema)
+	syscfg, err := setupConfig(deps.Params.SysProbeConfFilePath(), deps.Params.FleetPoliciesDirPath(), deps.Schema)
 	if err != nil {
 		return nil, err
 	}
