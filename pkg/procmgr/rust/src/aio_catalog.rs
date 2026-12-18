@@ -362,12 +362,13 @@ fn aio_commands_match_s6_run_scripts() {
         security.condition_path_exists.as_deref(),
         Some(SECURITY_AGENT)
     );
+    assert_eq!(security.condition_config_any.len(), 1);
     assert_eq!(
-        security
-            .condition_config_any
-            .iter()
-            .flat_map(|file| file.keys.iter().map(String::as_str))
-            .collect::<Vec<_>>(),
+        security.condition_config_any[0].path,
+        "/etc/datadog-agent/datadog.yaml"
+    );
+    assert_eq!(
+        security.condition_config_any[0].keys,
         [
             "compliance_config.enabled",
             "runtime_security_config.enabled",

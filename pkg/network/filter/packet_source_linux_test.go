@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/afpacket"
+	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -64,7 +65,7 @@ func expectAncillaryPktType(t *testing.T, ancillaryData []interface{}, pktType u
 
 	visited := false
 
-	err := visitPackets(&p, func(_ []byte, info PacketInfo, _ time.Time) error {
+	err := visitPackets(&p, false, func(_ []byte, info PacketInfo, _ time.Time) error {
 		// make sure the callback ran since it's responsible for the require call
 		visited = true
 
@@ -72,6 +73,7 @@ func expectAncillaryPktType(t *testing.T, ancillaryData []interface{}, pktType u
 		pktInfo := info.(*AFPacketInfo)
 		// use assert so that we close the exit channel on failure
 		assert.Equal(t, pktType, pktInfo.PktType)
+		assert.Equal(t, layers.LayerTypeEthernet, pktInfo.LinkLayerType())
 		assert.Equal(t, 1500, pktInfo.OriginalLength())
 		assert.Equal(t, 128, pktInfo.CapturedLength())
 
@@ -139,10 +141,62 @@ func TestVisitingCorruptedPacketSkipped(t *testing.T) {
 
 	visited := false
 
-	err := visitPackets(&p, func(_ []byte, _ PacketInfo, _ time.Time) error {
+	err := visitPackets(&p, false, func(_ []byte, _ PacketInfo, _ time.Time) error {
 		visited = true
 		return nil
 	})
 	require.NoError(t, err)
 	require.True(t, visited, "the packet following the corrupted one should have been visited")
+}
+
+// TestVisitingStrippedLinkLayer checks that a source whose packets start at
+// their network header (SOCK_DGRAM) reports IPv4 or IPv6 for each packet,
+// whatever the previous packet was, since the AFPacketInfo buffer is reused.
+func TestVisitingStrippedLinkLayer(t *testing.T) {
+	tests := []struct {
+		name     string
+		data     []byte
+		expected gopacket.LayerType
+	}{
+		{name: "IPv4", data: []byte{0x45, 0x00}, expected: layers.LayerTypeIPv4},
+		{name: "IPv6", data: []byte{0x60, 0x00}, expected: layers.LayerTypeIPv6},
+		{name: "IPv4 after IPv6", data: []byte{0x45, 0x00}, expected: layers.LayerTypeIPv4},
+		{name: "empty", data: []byte{}, expected: layers.LayerTypeIPv4},
+	}
+
+	packets := make(chan mockPacketCapture, len(tests))
+	for _, tt := range tests {
+		packets <- mockPacketCapture{data: tt.data, ci: mockCaptureInfo(nil)}
+	}
+	close(packets)
+
+	info := &AFPacketInfo{}
+	p := mockPacketReaderWithInfo{mockPacketReader: mockPacketReader{packets: packets}, info: info}
+
+	var got []gopacket.LayerType
+	err := visitPackets(&p, true, func(_ []byte, info PacketInfo, _ time.Time) error {
+		got = append(got, info.LinkLayerType())
+		return nil
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got, len(tests))
+	for i, tt := range tests {
+		assert.Equal(t, tt.expected, got[i], tt.name)
+	}
+}
+
+// mockPacketReaderWithInfo reuses one AFPacketInfo across packets, as
+// AFPacketSource does.
+type mockPacketReaderWithInfo struct {
+	mockPacketReader
+	info *AFPacketInfo
+}
+
+func (m *mockPacketReaderWithInfo) GetPacketInfoBuffer() *AFPacketInfo {
+	return m.info
+}
+
+func TestZeroAFPacketInfoIsEthernet(t *testing.T) {
+	assert.Equal(t, layers.LayerTypeEthernet, (&AFPacketInfo{}).LinkLayerType())
 }

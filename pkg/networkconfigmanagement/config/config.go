@@ -96,7 +96,7 @@ type InitConfig struct {
 // SSHConfig holds the configuration (either globally if in init config or for the specific device instance) to use when connecting to the configured device via SSH
 type SSHConfig struct {
 	// General configurations for SSH connections
-	Timeout time.Duration `yaml:"timeout"` // Timeout specifies max amount of time for the SSH client to allow the TCP connection to establish
+	Timeout time.Duration `yaml:"timeout"` // Timeout specifies max amount of time for the SSH client to establish the TCP connection and complete the SSH handshake
 
 	// For host key verification (verify identity of remote server/host)
 	KnownHostsPath     string `yaml:"known_hosts_path"`     // KnownHostsPath is the location that contains public keys to servers and verify identity of servers we connect to

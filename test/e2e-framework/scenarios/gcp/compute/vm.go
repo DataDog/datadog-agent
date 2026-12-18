@@ -56,6 +56,7 @@ func NewVM(e gcp.Environment, name string, option ...VMOption) (*remote.Host, er
 			startupScript,
 			params.instanceType,
 			params.nestedVirt,
+			params.diskType,
 			params.labels,
 			pulumi.Parent(h),
 		)

@@ -24,7 +24,9 @@
 //! 1. The deprecated `process_config.enabled` transform, which writes at
 //!    `SourceAgentRuntime` and so outranks fleet policy. See
 //!    [`GatedKeySpec::legacy_transform_value`].
-//! 2. Fleet policy (`<fleet_policies_dir>/{datadog,system-probe}.yaml`).
+//! 2. Fleet policy (`<fleet_policies_dir>/{datadog,security-agent,system-probe}.yaml`, with
+//!    `security-agent.yaml` overriding `datadog.yaml` for Security Agent gates; see
+//!    [`GatedKeySpec::fleet_policy_files`]).
 //! 3. Environment variables, resolved through [`env_bindings`].
 //! 4. The gated YAML file itself.
 //! 5. `infrastructure_mode: end_user_device`, which enables process collection and
@@ -49,12 +51,20 @@
 //!
 //! Platform differences are carried in [`HostOs`] rather than `cfg`, so every
 //! platform's rules can be tested on one runner.
+//!
+//! # Files that do not answer
+//!
+//! Files are read under `stop::bounded`. A read that times out, is cut short by a stop, is
+//! refused because earlier reads are still blocked, or fails with an error `read_error_holds`
+//! accepts holds the gate: an any-of is unmet and a none-of vetoes. Terms are read left to
+//! right, and a gate reads nothing more after a stall. Other read errors fall back to env and
+//! defaults, as Go `ReadInConfig` does. On unix, `EIO`, `ESTALE`, and `ENOTCONN` hold. Windows
+//! sharing and lock violations fall back like other read errors.
 
 mod env_bindings;
 mod system_probe;
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -110,6 +120,7 @@ enum GatedKey {
     WindowsCrashDetection,
     RuntimeSecurity,
     SoftwareInventory,
+    VdiEnabled,
     SystemProbeExternal,
     ApmEnabled,
     ApmErrorTrackingStandalone,
@@ -125,12 +136,17 @@ struct GatedKeySpec {
     kind: GatedKey,
     key: &'static str,
     default: bool,
-    /// Basename under `fleet_policies_dir` that can override this key.
+    /// Default basename under `fleet_policies_dir` that can override this key when
+    /// [`Self::fleet_policy_files`] does not return a custom policy list.
     fleet_policy_file: &'static str,
 }
 
 const AGENT_POLICY: &str = "datadog.yaml";
+const SECURITY_AGENT_POLICY: &str = "security-agent.yaml";
 const SYSPROBE_POLICY: &str = "system-probe.yaml";
+/// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
+/// (`comp/core/config/setup.go`), so `security-agent.yaml` has higher priority.
+const SECURITY_AGENT_POLICIES: &[&str] = &[SECURITY_AGENT_POLICY, AGENT_POLICY];
 
 const LEGACY_PROCESS_ENABLED_KEY: &str = "process_config.enabled";
 const PROCESS_COLLECTION_KEY: &str = "process_config.process_collection.enabled";
@@ -141,6 +157,7 @@ const SYSTEM_PROBE_CONFIG_KEY: &str = "system_probe_config.enabled";
 const WINDOWS_CRASH_DETECTION_KEY: &str = "windows_crash_detection.enabled";
 const RUNTIME_SECURITY_KEY: &str = "runtime_security_config.enabled";
 const SOFTWARE_INVENTORY_KEY: &str = "software_inventory.enabled";
+const VDI_ENABLED_KEY: &str = "vdi.enabled";
 const SYSTEM_PROBE_EXTERNAL_KEY: &str = "system_probe_config.external";
 const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
@@ -151,6 +168,7 @@ const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
 const PRIVATE_ACTION_RUNNER_SPLIT_ENABLED_KEY: &str = "private_action_runner.split_enabled";
 const PRIVATE_ACTION_RUNNER_SPLIT_ENABLED_ENV: &str = "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED";
 const FIPS_ENABLED_KEY: &str = "fips.enabled";
+const CONFIGSTREAM_CONSUMER_ENABLED_ENV: &str = "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED";
 
 /// Single source of truth for gated keys.
 const GATED_KEY_SPECS: &[GatedKeySpec] = &[
@@ -190,9 +208,9 @@ const GATED_KEY_SPECS: &[GatedKeySpec] = &[
         default: false,
         fleet_policy_file: SYSPROBE_POLICY,
     },
-    // The three keys below are named by the system-probe processes.d entry, which
-    // transcribes a five-key Servicedef. On Windows the derived
-    // `system_probe_config.enabled` above already subsumes all three, so they never
+    // The four keys below are named by the system-probe processes.d entry, which
+    // transcribes a six-key Servicedef. On Windows the derived
+    // `system_probe_config.enabled` above already subsumes all four, so they never
     // change the result of that gate. They are evaluated rather than reported as unknown
     // keys so the transcription is real: a reviewer can diff the template against the
     // Servicedef line by line, and a future drift in the derived mirror does not silently
@@ -212,6 +230,12 @@ const GATED_KEY_SPECS: &[GatedKeySpec] = &[
     GatedKeySpec {
         kind: GatedKey::SoftwareInventory,
         key: SOFTWARE_INVENTORY_KEY,
+        default: false,
+        fleet_policy_file: AGENT_POLICY,
+    },
+    GatedKeySpec {
+        kind: GatedKey::VdiEnabled,
+        key: VDI_ENABLED_KEY,
         default: false,
         fleet_policy_file: AGENT_POLICY,
     },
@@ -309,20 +333,46 @@ pub(crate) enum StringSetting {
 /// Resolves plain string settings of the Agent's `datadog.yaml` at `config_path`, the way
 /// a gated key resolves: fleet policy, then environment, then the file.
 ///
-/// The second value lists the files that could not be read or parsed. They are also logged,
-/// but a caller that runs before its logger is installed needs them in hand.
+/// The second value lists the files that could not be read or parsed. Non-hold read failures
+/// and parse failures are logged here at `warn`. A read that stalls is logged here at `debug`
+/// (timeouts are also logged at `error` by `stop::bounded`), so a caller that runs before its
+/// logger is installed, or wants to report every problem itself, needs this list in hand.
 pub(crate) fn resolve_agent_strings<const N: usize>(
     config_path: &str,
     keys: [&str; N],
 ) -> ([StringSetting; N], Vec<String>) {
-    let mut yaml = YamlCache::default();
+    let mut yaml = YamlCache::without_stall_cutoff();
     let values = keys.map(|key| yaml.resolve_string_setting(config_path, key, AGENT_POLICY));
     (values, yaml.problems)
+}
+
+/// How a gate evaluation ended.
+#[derive(Debug)]
+pub(crate) enum GateOutcome {
+    /// The gate is met.
+    Open,
+    /// The evaluation finished and the gate is not met.
+    Closed,
+    /// A consulted file did not answer, so the gate holds.
+    Stalled(Stall),
+}
+
+/// The first consulted file that did not answer.
+#[derive(Debug)]
+pub(crate) struct Stall {
+    pub(crate) path: String,
+    pub(crate) kind: std::io::ErrorKind,
+    pub(crate) detail: String,
 }
 
 /// Returns true when `conditions` is empty or any `(path, key)` pair is enabled.
 pub fn condition_config_any_met(conditions: &[ConditionConfigFile]) -> bool {
     evaluate(conditions, HostOs::CURRENT)
+}
+
+/// [`condition_config_any_met`], reporting a stalled file instead of folding it into false.
+pub(crate) fn condition_config_any_outcome(conditions: &[ConditionConfigFile]) -> GateOutcome {
+    evaluate_conditions(conditions, HostOs::CURRENT, false)
 }
 
 /// Returns true when `conditions` is empty or every `(path, key)` pair is disabled.
@@ -335,38 +385,61 @@ pub fn condition_config_none_met(conditions: &[ConditionConfigFile]) -> bool {
     evaluate_none(conditions, HostOs::CURRENT)
 }
 
-fn evaluate(conditions: &[ConditionConfigFile], os: HostOs) -> bool {
-    if conditions.is_empty() {
-        return true;
-    }
+/// [`condition_config_none_met`], reporting a stalled file instead of folding it into a veto.
+pub(crate) fn condition_config_none_outcome(conditions: &[ConditionConfigFile]) -> GateOutcome {
+    evaluate_conditions(conditions, HostOs::CURRENT, true)
+}
 
-    let mut yaml = YamlCache::default();
-    conditions.iter().any(|file| {
-        let path = expand_env_vars(&file.path);
-        if file.keys.is_empty() {
-            log::warn!("condition_config_any: {path} lists no keys, so it can never be satisfied");
-        }
-        file.keys
-            .iter()
-            .any(|key| gated_key_enabled(ANY_LABEL, &path, key, &mut yaml, os))
-    })
+fn evaluate(conditions: &[ConditionConfigFile], os: HostOs) -> bool {
+    matches!(
+        evaluate_conditions(conditions, os, false),
+        GateOutcome::Open
+    )
 }
 
 fn evaluate_none(conditions: &[ConditionConfigFile], os: HostOs) -> bool {
+    matches!(evaluate_conditions(conditions, os, true), GateOutcome::Open)
+}
+
+/// Evaluates an any-of, or a none-of when `veto` is set. A stall wins over the result.
+fn evaluate_conditions(conditions: &[ConditionConfigFile], os: HostOs, veto: bool) -> GateOutcome {
     if conditions.is_empty() {
-        return true;
+        return GateOutcome::Open;
     }
 
+    let (label, no_keys) = if veto {
+        (NONE_LABEL, "it vetoes nothing")
+    } else {
+        (ANY_LABEL, "it can never be satisfied")
+    };
     let mut yaml = YamlCache::default();
-    !conditions.iter().any(|file| {
+    let mut enabled = false;
+    for file in conditions {
+        if yaml.has_stalled() {
+            break;
+        }
         let path = expand_env_vars(&file.path);
         if file.keys.is_empty() {
-            log::warn!("condition_config_none: {path} lists no keys, so it vetoes nothing");
+            log::warn!("{label}: {path} lists no keys, so {no_keys}");
         }
-        file.keys
-            .iter()
-            .any(|key| gated_key_enabled(NONE_LABEL, &path, key, &mut yaml, os))
-    })
+        for key in &file.keys {
+            if yaml.has_stalled() {
+                break;
+            }
+            if gated_key_enabled(label, &path, key, &mut yaml, os) {
+                enabled = true;
+                break;
+            }
+        }
+        if enabled {
+            break;
+        }
+    }
+    match yaml.into_first_stall() {
+        Some(stall) => GateOutcome::Stalled(stall),
+        None if enabled != veto => GateOutcome::Open,
+        None => GateOutcome::Closed,
+    }
 }
 
 const ANY_LABEL: &str = "condition_config_any";
@@ -415,7 +488,9 @@ impl GatedKeySpec {
             // the runtime value is module-derived, not the literal YAML/env knob alone.
             return system_probe::derived_enabled(base_path, yaml, os);
         }
-        if let Some(enabled) = yaml.resolve_bool(base_path, self.key, self.fleet_policy_file) {
+        let fleet_policies = self.fleet_policy_files(base_path, yaml, os);
+        if let Some(enabled) = yaml.resolve_bool_with_policies(base_path, self.key, fleet_policies)
+        {
             return enabled;
         }
         // `applyInfrastructureModeOverrides` turns both of these on for `end_user_device`
@@ -428,6 +503,37 @@ impl GatedKeySpec {
             return true;
         }
         self.default
+    }
+
+    /// Fleet policy files to check in priority order (highest first) for `base_path`.
+    ///
+    /// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
+    /// (`comp/core/config/setup.go`), so `compliance_config.enabled` and `datadog.yaml`
+    /// `runtime_security_config.enabled` gates consult both. When configuration streaming is
+    /// enabled (`comp/core/config/config.go:newConfig`), `setupConfig` is skipped and Security
+    /// Agent inherits the core Agent snapshot (fleet `datadog.yaml` only), so `security-agent.yaml`
+    /// is omitted. Any other `runtime_security_config.enabled` gate (such as `system-probe.yaml`
+    /// or a custom system-probe config file) keeps consulting only `system-probe.yaml`.
+    fn fleet_policy_files(
+        &self,
+        base_path: &str,
+        yaml: &mut YamlCache,
+        os: HostOs,
+    ) -> &[&'static str] {
+        let uses_security_agent_policies = match self.kind {
+            GatedKey::ComplianceConfig => true,
+            GatedKey::RuntimeSecurity => config_file_name_matches(base_path, AGENT_POLICY, os),
+            _ => false,
+        };
+        if uses_security_agent_policies {
+            if configstream_consumer_enabled(base_path, yaml) {
+                std::slice::from_ref(&AGENT_POLICY)
+            } else {
+                SECURITY_AGENT_POLICIES
+            }
+        } else {
+            std::slice::from_ref(&self.fleet_policy_file)
+        }
     }
 
     /// `loadProcessTransforms`: the deprecated `process_config.enabled` fills collection
@@ -456,6 +562,45 @@ impl GatedKeySpec {
             return None;
         }
         Some(mode.enables(filled))
+    }
+}
+
+/// Matches the basename of `base_path` against `expected`, honoring Windows path separators
+/// and case-insensitivity under [`HostOs::Windows`].
+fn config_file_name_matches(base_path: &str, expected: &str, os: HostOs) -> bool {
+    match os {
+        HostOs::Windows => base_path
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected)),
+        _ => Path::new(base_path).file_name().and_then(|n| n.to_str()) == Some(expected),
+    }
+}
+
+/// Mirrors `comp/core/configstreamconsumer/impl/bootstrap.go:isEnabled`: checks
+/// `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED` via `strconv.ParseBool`, falling back
+/// to the nested lowercase `remote_agent.configstream.consumer.enabled` field in
+/// `base_path` as decoded by `go.yaml.in/yaml/v3` into `*bool` (default `false`).
+fn configstream_consumer_enabled(base_path: &str, yaml: &mut YamlCache) -> bool {
+    if let Some(raw) = env_bindings::env_var_value(CONFIGSTREAM_CONSUMER_ENABLED_ENV)
+        && let Some(enabled) = agent_yaml::parse_bool_string(&raw)
+    {
+        return enabled;
+    }
+    let leaf = ["remote_agent", "configstream", "consumer", "enabled"]
+        .iter()
+        .try_fold(yaml.root_v3(base_path), |node, &segment| {
+            node.as_mapping()?.get(Value::String(segment.to_owned()))
+        });
+    match leaf {
+        Some(Value::Bool(enabled)) => *enabled,
+        // `go.yaml.in/yaml/v3` (`decode.go`, `case reflect.Bool`) also accepts YAML 1.1
+        // affirmative strings (even when quoted) for a typed `*bool`, but rejects quoted `"true"`.
+        Some(Value::String(text)) => matches!(
+            text.as_str(),
+            "y" | "Y" | "yes" | "Yes" | "YES" | "on" | "On" | "ON"
+        ),
+        _ => false,
     }
 }
 
@@ -520,29 +665,96 @@ fn transform_time_bool(yaml: &mut YamlCache, base_path: &str, key: &str) -> Opti
     yaml.bool_at(base_path, key)
 }
 
-/// Lazily loaded YAML files, keyed by path.
-///
-/// Every accessor is infallible: an unreadable or malformed file is treated as setting
-/// nothing, matching the Agent, which still initializes its config from env vars and
-/// schema defaults when `ReadInConfig` fails
-/// (`pkg/config/nodetreemodel/read_config_file.go`).
-#[derive(Default)]
+/// Lazily loaded YAML files, keyed by path. A missing, unreadable or malformed file sets
+/// nothing, as Go `ReadInConfig` does (see `pkg/config/nodetreemodel/read_config_file.go`).
+/// The first file that does not answer is recorded in `stall`. When `stop_on_stall` is true
+/// (gate evaluations), no further file is read after a stall.
 pub(super) struct YamlCache {
+    /// Raw file contents read once per path, shared between the YAML v2 (`files`) and
+    /// YAML v3 (`v3_files`) views so a single gate evaluation never sees two snapshots.
+    raw_files: HashMap<String, Option<String>>,
     files: HashMap<String, Value>,
+    /// Files parsed with YAML v3 merge-key (`<<`) precedence, used only by callers
+    /// mirroring `go.yaml.in/yaml/v3` decoders (such as the configstream bootstrap check).
+    v3_files: HashMap<String, Value>,
     /// What went wrong reading a file, for a caller that has no logger yet.
     problems: Vec<String>,
+    stall: Option<Stall>,
+    stop_on_stall: bool,
+}
+
+impl Default for YamlCache {
+    fn default() -> Self {
+        Self {
+            raw_files: HashMap::new(),
+            files: HashMap::new(),
+            v3_files: HashMap::new(),
+            problems: Vec::new(),
+            stall: None,
+            stop_on_stall: true,
+        }
+    }
 }
 
 impl YamlCache {
-    fn root(&mut self, path: &str) -> &Value {
-        match self.files.entry(path.to_owned()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let (value, problem) = read_config_file(path);
-                self.problems.extend(problem);
-                entry.insert(value)
-            }
+    fn without_stall_cutoff() -> Self {
+        Self {
+            stop_on_stall: false,
+            ..Self::default()
         }
+    }
+
+    /// Reads `path` once under the bounded read. Returns `None` when the file is absent,
+    /// unusable, or skipped because an earlier file stalled during a gate evaluation.
+    fn read_raw(&mut self, path: &str) -> Option<&str> {
+        if !self.raw_files.contains_key(path) {
+            if self.stop_on_stall && self.stall.is_some() {
+                return None;
+            }
+            let (contents, problem, stall) = read_raw_config_file(path);
+            self.problems.extend(problem);
+            if self.stall.is_none() {
+                self.stall = stall;
+            }
+            self.raw_files.insert(path.to_owned(), contents);
+        }
+        self.raw_files.get(path).and_then(|c| c.as_deref())
+    }
+
+    fn root(&mut self, path: &str) -> &Value {
+        if !self.files.contains_key(path) {
+            let parsed = self
+                .read_raw(path)
+                .map(|contents| parse_config_file(path, contents));
+            let value = match parsed {
+                Some((value, problem)) => {
+                    self.problems.extend(problem);
+                    value
+                }
+                None => Value::Null,
+            };
+            self.files.insert(path.to_owned(), value);
+        }
+        self.files.get(path).expect("inserted above")
+    }
+
+    fn root_v3(&mut self, path: &str) -> &Value {
+        if !self.v3_files.contains_key(path) {
+            let value = self
+                .read_raw(path)
+                .and_then(|contents| agent_yaml::load_v3(contents).ok())
+                .unwrap_or(Value::Null);
+            self.v3_files.insert(path.to_owned(), value);
+        }
+        self.v3_files.get(path).expect("inserted above")
+    }
+
+    fn has_stalled(&self) -> bool {
+        self.stall.is_some()
+    }
+
+    fn into_first_stall(self) -> Option<Stall> {
+        self.stall
     }
 
     /// The raw node for `key`, or `None` when the file or key is absent.
@@ -580,10 +792,23 @@ impl YamlCache {
         key: &str,
         fleet_policy_file: &str,
     ) -> Option<bool> {
-        if let Some(path) = self.fleet_policy_path(fleet_policy_file, base_path)
-            && let Some(enabled) = self.bool_at(&path, key)
-        {
-            return Some(enabled);
+        self.resolve_bool_with_policies(base_path, key, &[fleet_policy_file])
+    }
+
+    /// Fleet policies (highest priority first), then env, then the gated file itself.
+    /// `None` when no source sets `key`.
+    fn resolve_bool_with_policies(
+        &mut self,
+        base_path: &str,
+        key: &str,
+        fleet_policy_files: &[&str],
+    ) -> Option<bool> {
+        for policy_file in fleet_policy_files {
+            if let Some(path) = self.fleet_policy_path(policy_file, base_path)
+                && let Some(enabled) = self.bool_at(&path, key)
+            {
+                return Some(enabled);
+            }
         }
         if let Some(enabled) = env_bool_for_key(key) {
             return Some(enabled);
@@ -728,24 +953,98 @@ fn path_to_string(path: PathBuf) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Loads `path`, and returns a description when it exists but cannot be used. A missing
-/// file is normal and is not a problem.
-fn read_config_file(path: &str) -> (Value, Option<String>) {
-    let problem = match std::fs::read_to_string(path) {
-        Ok(contents) => match agent_yaml::load(&contents) {
-            Ok(value) => return (value, None),
-            // Omit the parser error: datadog.yaml may hold secrets and dd-procmgr.log is
-            // collected into flares without scrubbing.
-            Err(_) => format!("parse {path}: failed to parse"),
-        },
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            log::debug!("condition_config_any: {path} not found; using env and defaults");
-            return (Value::Null, None);
+/// Whether a read error means the file did not answer. On unix, `EIO`, `ESTALE`, and `ENOTCONN`
+/// count, as a hung, stale, or disconnected network or FUSE mount reports them. Windows sharing
+/// and lock violations fall back like other read errors.
+fn read_error_holds(err: &std::io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(
+        err.raw_os_error(),
+        Some(nix::libc::EIO | nix::libc::ESTALE | nix::libc::ENOTCONN)
+    ) {
+        return true;
+    }
+    false
+}
+
+/// Runs `op` on `path` under `stop::bounded`. The outer `Err` is a read that did not answer
+/// and holds the gate. The inner result is `op`'s own, with no hold error left in it.
+fn read_or_hold<T: Send + 'static>(
+    path: &str,
+    op: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<std::io::Result<T>> {
+    let owned = PathBuf::from(path);
+    match crate::stop::bounded(Path::new(path), move || op(&owned))? {
+        Err(err) if read_error_holds(&err) => Err(err),
+        result => Ok(result),
+    }
+}
+
+fn stall_of(path: &str, err: &std::io::Error) -> Stall {
+    Stall {
+        path: path.to_owned(),
+        kind: err.kind(),
+        detail: err.to_string(),
+    }
+}
+
+/// The outcome of `condition_path_exists`. Only a path that is missing, or that cannot be
+/// checked for a reason other than not answering, is closed.
+pub(crate) fn path_exists_outcome(path: &str) -> GateOutcome {
+    match read_or_hold(path, |p| p.try_exists()) {
+        Ok(Ok(true)) => GateOutcome::Open,
+        Err(err) => GateOutcome::Stalled(stall_of(path, &err)),
+        Ok(Ok(false) | Err(_)) => GateOutcome::Closed,
+    }
+}
+
+/// Reads a config file under the bounded read. Returns the contents when the file was read,
+/// a problem description when it exists but cannot be used (except when cut short by a
+/// requested stop), and a [`Stall`] when the file did not answer. A missing file is normal
+/// and is neither.
+fn read_raw_config_file(path: &str) -> (Option<String>, Option<String>, Option<Stall>) {
+    match read_or_hold(path, |p| std::fs::read_to_string(p)) {
+        Err(err) => {
+            log::debug!("config_gate: read {path} did not finish ({err})");
+            let problem =
+                if err.kind() == std::io::ErrorKind::Interrupted && crate::stop::is_requested() {
+                    None
+                } else {
+                    Some(format!("read {path}: {err}"))
+                };
+            (None, problem, Some(stall_of(path, &err)))
         }
-        Err(err) => format!("read {path}: {err:#}"),
-    };
-    log::warn!("condition_config_any: {problem}; using env and defaults");
-    (Value::Null, Some(problem))
+        Ok(Ok(contents)) => (Some(contents), None, None),
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            log::debug!("config_gate: {path} not found; using env and defaults");
+            (None, None, None)
+        }
+        Ok(Err(err)) => {
+            let problem = format!("read {path}: {err:#}");
+            log::warn!("config_gate: {problem}; using env and defaults");
+            (None, Some(problem), None)
+        }
+    }
+}
+
+/// Parses a config file read by [`read_raw_config_file`].
+fn parse_config_file(path: &str, contents: &str) -> (Value, Option<String>) {
+    match agent_yaml::load(contents) {
+        Ok(value) => (value, None),
+        // Omit the parser error: datadog.yaml may hold secrets and dd-procmgr.log is
+        // collected into flares without scrubbing.
+        Err(_) => {
+            let problem = format!("parse {path}: failed to parse");
+            log::warn!("config_gate: {problem}; using env and defaults");
+            (Value::Null, Some(problem))
+        }
+    }
 }
 
 /// Serializes and sanitizes every test that evaluates a gate.
@@ -795,6 +1094,215 @@ fn reset_test_env() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn term(path: &str, key: &str) -> ConditionConfigFile {
+        ConditionConfigFile {
+            path: path.to_owned(),
+            keys: vec![key.to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_stalled_file_holds_any_of_and_none_of_on_every_platform() {
+        let fx = Gate::new();
+        let stalled = fx.write_in(
+            fx.dir.path(),
+            "stalled.yaml",
+            "apm_config:\n  enabled: true\n",
+        );
+        let _stalled = crate::stop::testing::stall(Path::new(&stalled));
+
+        let GateOutcome::Stalled(stall) =
+            condition_config_any_outcome(&[term(&stalled, "apm_config.enabled")])
+        else {
+            panic!("a stalled file must be reported as a stall, not as a closed gate");
+        };
+        assert_eq!(stall.path, stalled);
+        assert!(matches!(
+            condition_config_none_outcome(&[term(&stalled, "system_probe_config.external")]),
+            GateOutcome::Stalled(_)
+        ));
+    }
+
+    #[test]
+    fn a_stalled_fleet_policy_holds_on_every_platform() {
+        let fx = Gate::new();
+        let fleet = fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: true\n");
+        let _policy = crate::stop::testing::stall(&Path::new(&fleet).join(AGENT_POLICY));
+        let enabled = fx.write_in(
+            fx.dir.path(),
+            "enabled.yaml",
+            "apm_config:\n  enabled: true\n",
+        );
+        let disabled = fx.write_in(
+            fx.dir.path(),
+            "disabled.yaml",
+            "apm_config:\n  enabled: false\n",
+        );
+
+        assert!(
+            !fx.key(&enabled, "apm_config.enabled"),
+            "a stalled policy must hold an any-of"
+        );
+        assert!(
+            !fx.veto_clear_for(&disabled, "apm_config.enabled"),
+            "a stalled policy must veto a none-of"
+        );
+    }
+
+    #[test]
+    fn nothing_is_read_after_a_file_has_stalled() {
+        let fx = Gate::new();
+        let stalled = fx.write_in(
+            fx.dir.path(),
+            "stalled.yaml",
+            "apm_config:\n  enabled: true\n",
+        );
+        let _stalled = crate::stop::testing::stall(Path::new(&stalled));
+        let readable = fx.write_in(
+            fx.dir.path(),
+            "readable.yaml",
+            "apm_config:\n  enabled: false\n",
+        );
+
+        let mut yaml = YamlCache::default();
+        assert!(yaml.value(&stalled, "apm_config.enabled").is_none());
+        // The file sets the key, so reading it would give `Some(false)`.
+        assert!(
+            yaml.value(&readable, "apm_config.enabled").is_none(),
+            "a file was read after the gate already held"
+        );
+        let stall = yaml.into_first_stall().expect("the stall is recorded");
+        assert_eq!(stall.path, stalled);
+
+        let enabling = fx.write_in(
+            fx.dir.path(),
+            "enabling.yaml",
+            "data_plane:\n  enabled: true\n",
+        );
+        let outcome = condition_config_any_outcome(&[
+            term(&stalled, "data_plane.enabled"),
+            term(&enabling, "data_plane.enabled"),
+        ]);
+        assert!(
+            matches!(&outcome, GateOutcome::Stalled(s) if s.path == stalled),
+            "the stalled first term must hold the gate"
+        );
+        assert_eq!(
+            crate::stop::testing::reads_of(Path::new(&enabling)),
+            0,
+            "a term after a stall must not be read"
+        );
+    }
+
+    #[test]
+    fn resolve_agent_strings_reads_local_config_when_fleet_policy_stalls() {
+        let fx = Gate::new();
+        let fleet = fx.fleet(AGENT_POLICY, "log_level: error\n");
+        let policy = Path::new(&fleet).join(AGENT_POLICY);
+        let _stalled = crate::stop::testing::stall(&policy);
+        let agent = fx.agent("log_level: debug\n");
+
+        let ([level], problems) = resolve_agent_strings(&agent, ["log_level"]);
+        assert_eq!(
+            level,
+            StringSetting::Set("debug".to_string()),
+            "a stalled fleet policy must not suppress readable local datadog.yaml"
+        );
+        assert_eq!(
+            problems.len(),
+            1,
+            "expected only the stalled policy problem"
+        );
+        assert!(
+            problems[0].contains(&policy.to_string_lossy().into_owned()),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_agent_strings_records_no_problem_when_stop_cuts_read_short() {
+        let fx = Gate::new();
+        let agent = fx.agent("log_level: debug\n");
+        let _stop = crate::stop::testing::force_stop();
+
+        let ([level], problems) = resolve_agent_strings(&agent, ["log_level"]);
+        assert_eq!(level, StringSetting::Unset);
+        assert!(
+            problems.is_empty(),
+            "a requested stop must not record a spurious read warning: {problems:?}"
+        );
+    }
+
+    #[test]
+    fn read_errors_hold_only_for_a_file_that_does_not_answer() {
+        use std::io::{Error, ErrorKind};
+        assert!(read_error_holds(&Error::from(ErrorKind::TimedOut)));
+        assert!(read_error_holds(&Error::from(ErrorKind::Interrupted)));
+        assert!(!read_error_holds(&Error::from(ErrorKind::InvalidData)));
+        assert!(!read_error_holds(&Error::from(ErrorKind::PermissionDenied)));
+        #[cfg(unix)]
+        {
+            for errno in [nix::libc::EIO, nix::libc::ESTALE, nix::libc::ENOTCONN] {
+                assert!(
+                    read_error_holds(&Error::from_raw_os_error(errno)),
+                    "errno {errno} must hold"
+                );
+            }
+            for errno in [nix::libc::ENOENT, nix::libc::EACCES, nix::libc::EISDIR] {
+                assert!(
+                    !read_error_holds(&Error::from_raw_os_error(errno)),
+                    "errno {errno} must fall back"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_term_that_decides_the_gate_does_not_read_a_later_stalled_file() {
+        let fx = Gate::new();
+        let stalled = fx.write_in(
+            fx.dir.path(),
+            "stalled.yaml",
+            "apm_config:\n  enabled: true\n",
+        );
+        let stalled_path = Path::new(&stalled);
+        let _stalled = crate::stop::testing::stall(stalled_path);
+        let enabled = fx.write_in(
+            fx.dir.path(),
+            "enabled.yaml",
+            "apm_config:\n  enabled: true\n",
+        );
+        let disabled = fx.write_in(
+            fx.dir.path(),
+            "disabled.yaml",
+            "apm_config:\n  enabled: false\n",
+        );
+        let on = |path: &str| term(path, "apm_config.enabled");
+
+        assert!(
+            fx.met(&[on(&enabled), on(&stalled)]),
+            "an enabled first term decides an any-of"
+        );
+        assert!(
+            !fx.veto_clear(&[on(&enabled), on(&stalled)]),
+            "an enabled first term vetoes a none-of"
+        );
+        assert_eq!(
+            crate::stop::testing::reads_of(stalled_path),
+            0,
+            "the stalled file was read although the first term decided both gates"
+        );
+        assert!(
+            !fx.met(&[on(&disabled), on(&stalled)]),
+            "a term that does not decide reaches the stalled file, which holds the gate"
+        );
+        assert_eq!(
+            crate::stop::testing::reads_of(stalled_path),
+            1,
+            "a term that does not decide must start exactly one read of the stalled file"
+        );
+    }
 
     /// Agent YAML with every process-agent gate key off, including the two that default on.
     const ALL_PROCESS_GATES_OFF: &str = "\
@@ -1994,7 +2502,8 @@ process_config:
     }
 
     /// `logon_duration` and `notable_events` are macOS-only modules read from the core
-    /// `datadog.yaml`, and `software_inventory` is Windows and macOS only.
+    /// `datadog.yaml`, `software_inventory` is Windows and macOS only, and VDI is
+    /// Windows only.
     #[test]
     fn core_agent_modules_follow_the_go_os_gates() {
         for (body, enabled_on) in [
@@ -2004,6 +2513,7 @@ process_config:
                 "software_inventory:\n  enabled: true\n",
                 &[HostOs::MacOs, HostOs::Windows][..],
             ),
+            ("vdi:\n  enabled: true\n", &[HostOs::Windows][..]),
         ] {
             for os in EVERY_OS {
                 let fx = Gate::on(os);
@@ -2121,6 +2631,7 @@ process_config:
                 SOFTWARE_INVENTORY_KEY,
                 false,
             ),
+            ("vdi:\n  enabled: true\n", VDI_ENABLED_KEY, false),
         ] {
             let fx = Gate::new();
             let path = if in_sysprobe {
@@ -2140,6 +2651,7 @@ process_config:
         fx.assert_key(&sysprobe, WINDOWS_CRASH_DETECTION_KEY, false);
         fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
         fx.assert_key(&agent, SOFTWARE_INVENTORY_KEY, false);
+        fx.assert_key(&agent, VDI_ENABLED_KEY, false);
     }
 
     /// `software_inventory.enabled` is one of the settings
@@ -2283,6 +2795,305 @@ process_config:
         let agent = fx.agent("compliance_config:\n  enabled: false\n");
         fx.env("DD_COMPLIANCE_CONFIG_ENABLED", "true");
         fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+    }
+
+    #[test]
+    fn compliance_config_enabled_resolves_from_security_agent_fleet_policy() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("compliance_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: false\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // security-agent.yaml is merged after datadog.yaml, so false there wins too.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("compliance_config:\n  enabled: true\n");
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+    }
+
+    #[test]
+    fn runtime_security_enabled_resolves_from_agent_yaml() {
+        let fx = Gate::new();
+        let agent = fx.agent("runtime_security_config:\n  enabled: true\n");
+        fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+    }
+
+    #[test]
+    fn runtime_security_enabled_resolves_from_agent_and_security_agent_fleet_policies() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+        }
+
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: false\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+        }
+
+        // security-agent.yaml overrides datadog.yaml in fleet_policies_dir.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: true\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, false);
+        }
+    }
+
+    #[test]
+    fn runtime_security_on_sysprobe_yaml_ignores_security_agent_fleet_policy() {
+        let fx = Gate::new();
+        let sysprobe = fx.sysprobe("runtime_security_config:\n  enabled: false\n");
+        fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+        fx.fleet(
+            SECURITY_AGENT_POLICY,
+            "runtime_security_config:\n  enabled: true\n",
+        );
+        fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
+    }
+
+    #[test]
+    fn runtime_security_fleet_policy_routing_uses_positive_agent_basename_and_os_rules() {
+        // Pure basename/OS matching on arbitrary paths without touching the host filesystem.
+        assert!(config_file_name_matches(
+            "/etc/datadog-agent/datadog.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(!config_file_name_matches(
+            "/etc/datadog-agent/system-probe.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(!config_file_name_matches(
+            "/etc/datadog-agent/custom-probe.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(config_file_name_matches(
+            r"C:\ProgramData\Datadog\Datadog.YAML",
+            AGENT_POLICY,
+            HostOs::Windows
+        ));
+        assert!(!config_file_name_matches(
+            r"C:\ProgramData\Datadog\System-Probe.yaml",
+            AGENT_POLICY,
+            HostOs::Windows
+        ));
+
+        // Hermetic tempdir paths for `fleet_policy_files` (which reads `base_path`).
+        let fx = Gate::new();
+        let spec = GATED_KEY_SPECS
+            .iter()
+            .find(|spec| spec.key == RUNTIME_SECURITY_KEY)
+            .expect("runtime security spec");
+        let mut yaml = YamlCache::default();
+
+        let agent = fx.missing(AGENT_POLICY);
+        let sysprobe = fx.missing(SYSPROBE_POLICY);
+        let custom = fx.missing("custom-probe.yaml");
+        let win_agent = fx.missing("Datadog.YAML");
+        let win_sysprobe = fx.missing("System-Probe.yaml");
+
+        assert_eq!(
+            spec.fleet_policy_files(&agent, &mut yaml, HostOs::Linux),
+            SECURITY_AGENT_POLICIES
+        );
+        assert_eq!(
+            spec.fleet_policy_files(&sysprobe, &mut yaml, HostOs::Linux),
+            &[SYSPROBE_POLICY]
+        );
+        assert_eq!(
+            spec.fleet_policy_files(&custom, &mut yaml, HostOs::Linux),
+            &[SYSPROBE_POLICY]
+        );
+        assert_eq!(
+            spec.fleet_policy_files(&win_agent, &mut yaml, HostOs::Windows),
+            SECURITY_AGENT_POLICIES
+        );
+        assert_eq!(
+            spec.fleet_policy_files(&win_sysprobe, &mut yaml, HostOs::Windows),
+            &[SYSPROBE_POLICY]
+        );
+    }
+
+    #[test]
+    fn configstream_active_ignores_security_agent_fleet_policy() {
+        // Streaming enabled in datadog.yaml: compliance stays enabled despite fleet
+        // security-agent.yaml setting it false, while fleet datadog.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: false\n",
+            );
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Runtime security follows the same rule when streaming is enabled.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\nruntime_security_config:\n  enabled: false\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, false);
+        }
+
+        // Env DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED=true overrides YAML false.
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "true");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: false\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Env DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED=false overrides YAML true.
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "false");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+
+        // Unparseable env value falls through to YAML (matching strconv.ParseBool).
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "notabool");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Typed `go.yaml.in/yaml/v3` struct decoding parity:
+        // - Flattened dotted keys and non-lowercase keys are ignored by Go's struct tags.
+        for yaml_body in [
+            "remote_agent.configstream.consumer.enabled: true\ncompliance_config:\n  enabled: true\n",
+            "Remote_Agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            "remote_agent:\n  configstream:\n    consumer:\n      enabled: \"true\"\ncompliance_config:\n  enabled: true\n",
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent(yaml_body);
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+
+        // - Quoted YAML 1.1 affirmative ("yes") is accepted by `go.yaml.in/yaml/v3` for `*bool`.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: \"yes\"\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - YAML v3 merge precedence: explicit `enabled: false` before `<<: {enabled: true}`
+        //   keeps streaming disabled, so fleet security-agent.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {enabled: false, <<: {enabled: true}}}}\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - When `enabled` is only provided via `<<: {enabled: true}`, streaming is enabled
+        //   and fleet security-agent.yaml is ignored.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {<<: {enabled: true}}}}\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - Repeated `<<` keys are rejected by yaml/v3 (`uniqueKeys: true`), leaving
+        //   streaming disabled so fleet security-agent.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {<<: {enabled: true}, <<: {enabled: false}}}}\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
     }
 
     #[test]
