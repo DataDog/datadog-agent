@@ -88,11 +88,11 @@ func TestRecordAgentMetricUsesPodMetadata(t *testing.T) {
 	agentPerformance.ResetKubeletMetrics()
 
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(100), newTestPod(clusterAgentComponent, "metadata-pod"), "container")
-		agentPerformance.RecordMemoryUsage(ptr(50), newTestPod(clusterChecksAgentComponentHelm, "clusterchecks-agent-helm-pod"), "container")
-		agentPerformance.RecordMemoryUsage(ptr(25), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-operator-pod"), "container")
-		agentPerformance.RecordMemoryUsage(ptr(99), newTestPod("unrelated-component", "other-pod"), "container")
-		agentPerformance.RecordMemoryUsage(ptr(98), newTestPod(clusterAgentComponent, ""), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(100)), newTestPod(clusterAgentComponent, "metadata-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(50)), newTestPod(clusterChecksAgentComponentHelm, "clusterchecks-agent-helm-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(25)), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-operator-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(99)), newTestPod("unrelated-component", "other-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(98)), newTestPod(clusterAgentComponent, ""), "container")
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "metadata-pod"), "container", "oomkilled", 0)
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "metadata-pod"), "container", "", 0)
 	})
@@ -110,10 +110,10 @@ func TestRecorderTelemetrySeparatesNodeAgentContainers(t *testing.T) {
 	agentPerformance := newRecorder(tel)
 	nodeAgentPod := newNodeAgentTestPod("node-agent-pod")
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), nodeAgentPod, "agent")
-		agentPerformance.RecordMemoryUsage(ptr(5), nodeAgentPod, "process-agent")
-		agentPerformance.RecordMemoryLimit(ptr(20), nodeAgentPod, "agent")
-		agentPerformance.RecordMemoryLimit(ptr(8), nodeAgentPod, "process-agent")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), nodeAgentPod, "agent")
+		agentPerformance.RecordMemoryUsage(new(float64(5)), nodeAgentPod, "process-agent")
+		agentPerformance.RecordMemoryLimit(new(float64(20)), nodeAgentPod, "agent")
+		agentPerformance.RecordMemoryLimit(new(float64(8)), nodeAgentPod, "process-agent")
 		agentPerformance.RecordContainerRestarts(2, nodeAgentPod, "agent")
 		agentPerformance.RecordContainerRestarts(3, nodeAgentPod, "process-agent")
 		agentPerformance.RecordContainerTerminated(nodeAgentPod, "agent", "oomkilled", 0)
@@ -151,8 +151,8 @@ func TestRecorderTelemetryKeepsNodeAndClusterAgentsSeparateByKind(t *testing.T) 
 	agentPerformance := newRecorder(tel)
 	const podName = "agent-pod"
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), newTestPod(clusterAgentComponent, podName), "container")
-		agentPerformance.RecordMemoryUsage(ptr(5), newNodeAgentTestPod(podName), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), newTestPod(clusterAgentComponent, podName), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(5)), newNodeAgentTestPod(podName), "container")
 	})
 
 	assertGaugeValue(t, tel, MemoryUsage, clusterAgentComponent, podName, 10)
@@ -347,9 +347,9 @@ func TestRecorderTelemetryAggregatesSelectedComponents(t *testing.T) {
 	agentPerformance.resetKubeletMetrics()
 
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
-		agentPerformance.RecordMemoryUsage(ptr(5), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
-		agentPerformance.RecordMemoryLimit(ptr(20), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(5)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryLimit(new(float64(20)), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
 		agentPerformance.RecordContainerRestarts(2, newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container", "oomkilled", 0)
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container", "", 0)
@@ -367,12 +367,12 @@ func TestRecorderTelemetryResetClearsStaleValues(t *testing.T) {
 
 	nodeAgentPod := newNodeAgentTestPod("node-agent-pod")
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
-		agentPerformance.RecordMemoryLimit(ptr(20), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryLimit(new(float64(20)), newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
 		agentPerformance.RecordContainerRestarts(2, newTestPod(clusterChecksAgentComponentOperator, "clusterchecks-agent-pod"), "container")
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container", "error", 0)
-		agentPerformance.RecordMemoryUsage(ptr(30), nodeAgentPod, "container")
-		agentPerformance.RecordMemoryLimit(ptr(40), nodeAgentPod, "container")
+		agentPerformance.RecordMemoryUsage(new(float64(30)), nodeAgentPod, "container")
+		agentPerformance.RecordMemoryLimit(new(float64(40)), nodeAgentPod, "container")
 		agentPerformance.RecordContainerRestarts(3, nodeAgentPod, "container")
 		agentPerformance.RecordContainerTerminated(nodeAgentPod, "container", "error", 0)
 	})
@@ -394,8 +394,8 @@ func TestRecorderTelemetrySplitResets(t *testing.T) {
 	agentPerformance := newRecorder(tel)
 
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
-		agentPerformance.RecordMemoryLimit(ptr(20), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryLimit(new(float64(20)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
 		agentPerformance.RecordContainerRestarts(2, newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
 		agentPerformance.RecordContainerTerminated(newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container", "containercannotrun", 0)
 	})
@@ -408,8 +408,8 @@ func TestRecorderTelemetrySplitResets(t *testing.T) {
 	assertTerminatedGaugeValue(t, tel, clusterAgentComponent, "cluster-agent-pod", "containercannotrun", 1)
 
 	withRuntimeMetrics(t, agentPerformance, func() {
-		agentPerformance.RecordMemoryUsage(ptr(10), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
-		agentPerformance.RecordMemoryLimit(ptr(20), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryUsage(new(float64(10)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
+		agentPerformance.RecordMemoryLimit(new(float64(20)), newTestPod(clusterAgentComponent, "cluster-agent-pod"), "container")
 	})
 	agentPerformance.resetKubeletMetrics()
 
@@ -448,11 +448,6 @@ func newTestPod(component string, podName string) *workloadmeta.KubernetesPod {
 		pod.Labels[kubernetes.KubeAppComponentLabelKey] = component
 	}
 	return pod
-}
-
-//go:fix inline
-func ptr(v float64) *float64 {
-	return new(v)
 }
 
 func assertGaugeValue(t *testing.T, tel telemetry.Mock, metricName string, kind string, podName string, expected float64) {

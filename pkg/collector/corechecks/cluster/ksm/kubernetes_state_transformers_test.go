@@ -2872,15 +2872,15 @@ func Test_endpointAddressTransformer_emitsZeroForOppositeReadyState(t *testing.T
 		{
 			name:           "ready address also reports not_ready as 0",
 			ready:          "true",
-			wantAvailable:  floatPtr(1),
-			wantNotReady:   floatPtr(0),
+			wantAvailable:  new(float64(1)),
+			wantNotReady:   new(float64(0)),
 			wantGaugeCalls: 2,
 		},
 		{
 			name:           "not-ready address also reports available as 0",
 			ready:          "false",
-			wantAvailable:  floatPtr(0),
-			wantNotReady:   floatPtr(1),
+			wantAvailable:  new(float64(0)),
+			wantNotReady:   new(float64(1)),
 			wantGaugeCalls: 2,
 		},
 		{
@@ -2914,9 +2914,4 @@ func Test_endpointAddressTransformer_emitsZeroForOppositeReadyState(t *testing.T
 			s.AssertNumberOfCalls(t, "Gauge", tt.wantGaugeCalls)
 		})
 	}
-}
-
-//go:fix inline
-func floatPtr(v float64) *float64 {
-	return new(v)
 }
