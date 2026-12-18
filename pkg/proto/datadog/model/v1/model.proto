@@ -38,16 +38,13 @@ message ResolvedEnvironment {
     KubernetesEnvironment kubernetes = 2;
     DeploymentEnvironment deployment = 3;
     AgentIdentity agent = 4;
-    // Absent when the configuration sets no install signature and the Agent can't read or create its install
-    // signature file.
-    InstallInfo install = 6;
     // The Agent's static tags, as `key:value` strings, exactly as the Agent attaches them to the data it sends. Only
     // some environments, such as sidecars, have static tags. Empty when the Agent has none.
     repeated string static_tags = 7;
 
-    // Reserved for cloud provider data.
-    reserved 5;
-    reserved "cloud";
+    // Reserved for cloud provider data (5) and install data (6).
+    reserved 5, 6;
+    reserved "cloud", "install";
 }
 
 message HostEnvironment {
@@ -73,19 +70,6 @@ message DeploymentEnvironment {
     repeated string detected_features = 1;
     // Whether the Agent runs as a sidecar: on ECS Fargate, on EKS Fargate, or on ECS in sidecar mode.
     optional bool is_sidecar = 2;
-}
-
-// InstallInfo is the install signature of the Agent. It comes from the `apm_config.install_id`,
-// `apm_config.install_type`, and `apm_config.install_time` settings when any of them is set, as in the trace-agent.
-// Otherwise it comes from the `install.json` file next to the Agent configuration file, which the Agent creates when
-// it doesn't exist. A field is absent when the settings set some fields but not that one.
-message InstallInfo {
-    // A random UUID that identifies the installation.
-    optional string install_id = 1;
-    // How the Agent was installed, for example `manual` or `docker_manual`.
-    optional string install_type = 2;
-    // The time of the installation, in seconds since the Unix epoch.
-    optional int64 install_time = 3;
 }
 
 message AgentIdentity {
