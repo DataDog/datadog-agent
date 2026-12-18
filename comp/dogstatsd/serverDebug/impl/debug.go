@@ -47,14 +47,7 @@ type Provides struct {
 
 // NewComponent creates a new instance of the serverDebug component.
 func NewComponent(deps Requires) Provides {
-	sd := newServerDebugCompat(deps.Log, deps.Config).(*serverDebugImpl)
-	// Follow the setting whoever changes it: the dogstatsd_stats runtime setting, remote config or config streaming.
-	deps.Config.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
-		if setting == metricStatsEnabledKey {
-			sd.applyMetricStatsConfig(deps.Config)
-		}
-	})
-	return Provides{Comp: sd}
+	return Provides{Comp: newServerDebugCompat(deps.Log, deps.Config)}
 }
 
 // metricStatsEnabledKey enables or disables the metric stats.
@@ -112,6 +105,12 @@ func newServerDebugCompat(l log.Component, cfg model.Reader) serverdebug.Compone
 		clock:  clock.New(),
 	}
 	sd.dogstatsdDebugLogger = sd.getDogstatsdDebug(cfg)
+	// Follow the setting whoever changes it: the dogstatsd_stats runtime setting, remote config or config streaming.
+	cfg.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
+		if setting == metricStatsEnabledKey {
+			sd.applyMetricStatsConfig(cfg)
+		}
+	})
 
 	return sd
 }
