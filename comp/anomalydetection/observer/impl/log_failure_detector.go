@@ -166,6 +166,11 @@ func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) {
 	d.cachedSeries = d.cachedSeries[:0]
 	d.cacheValid = false
 }
+
+type seriesMetaIntoLister interface {
+	ListSeriesInto(filter observer.SeriesFilter, dst []observer.SeriesMeta) []observer.SeriesMeta
+}
+
 func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	var out observer.DetectionResult
 	for _, namespace := range filter.ExcludeNamespaces {
@@ -191,7 +196,11 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		selection := detectorSeriesFilter(filter)
 		selection.Namespace = LogErrorCountExtractorName
 		selection.NamePattern = logErrorCountMetric
-		d.cachedSeries = storage.ListSeriesInto(selection, d.cachedSeries[:0])
+		if lister, ok := storage.(seriesMetaIntoLister); ok {
+			d.cachedSeries = lister.ListSeriesInto(selection, d.cachedSeries[:0])
+		} else {
+			d.cachedSeries = storage.ListSeries(selection)
+		}
 		d.cachedGen = storage.SeriesGeneration()
 		d.cacheValid = true
 	}
