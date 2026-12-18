@@ -1,6 +1,6 @@
 ---
 fixes:
   - |
-    The Datadog Installer daemon now restricts its task database,
-    ``installer_tasks.db`` in the installer run directory, to its owner.
+    On Linux and macOS, the Datadog Installer daemon now restricts its task
+    database, ``installer_tasks.db`` in the installer run directory, to its owner.
     An existing database created by an earlier version is restricted when the daemon starts.
