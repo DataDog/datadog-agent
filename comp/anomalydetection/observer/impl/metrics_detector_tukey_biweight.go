@@ -62,6 +62,8 @@ type TukeyBiweightDetector struct {
 	cachedGen    uint64
 }
 
+func (d *TukeyBiweightDetector) effectiveConfig() any { return d.config }
+
 // TukeyBiweightConfig contains construction-time statistical parameters.
 type TukeyBiweightConfig struct {
 	// WindowSize bounds the IRLS window (default: 80).

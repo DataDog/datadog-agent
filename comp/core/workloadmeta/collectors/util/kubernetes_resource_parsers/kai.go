@@ -106,3 +106,29 @@ func kaiSchedulingConditions(u *unstructured.Unstructured) []KAISchedulingCondit
 	}
 	return conditions
 }
+
+type kaiTopologyParser struct{}
+
+// NewKAITopologyParser returns a parser for KAI Scheduler Topology resources.
+func NewKAITopologyParser() ObjectParser {
+	return kaiTopologyParser{}
+}
+
+func (p kaiTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
+	u := obj.(*unstructured.Unstructured)
+	meta := workloadmeta.EntityMeta{
+		Name:        u.GetName(),
+		Labels:      u.GetLabels(),
+		Annotations: u.GetAnnotations(),
+		UID:         string(u.GetUID()),
+	}
+
+	return &workloadmeta.KubernetesKAITopology{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesKAITopology,
+			ID:   workloadmeta.GenerateKAITopologyEntityID(meta.Name),
+		},
+		EntityMeta: meta,
+		Levels:     topologyLevelNodeLabels(u),
+	}
+}
