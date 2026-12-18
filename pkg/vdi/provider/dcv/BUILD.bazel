@@ -9,8 +9,12 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/vdi/provider/dcv",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/vdi/model"] + select({
-        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
+    deps = [
+        "//pkg/vdi/model",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
         "//conditions:default": [],
     }),
 )
@@ -26,7 +30,9 @@ dd_agent_go_test(
         "//pkg/vdi/model",
         "@com_github_stretchr_testify//require",
     ] + select({
-        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
         "//conditions:default": [],
     }),
 )
