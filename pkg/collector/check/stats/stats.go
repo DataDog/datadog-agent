@@ -8,12 +8,14 @@ package stats
 
 import (
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/mohae/deepcopy"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	haagent "github.com/DataDog/datadog-agent/comp/haagent/def"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
@@ -54,10 +56,6 @@ var (
 		[]string{"check_name"}, "Service checks count")
 	tlmHistogramBuckets = telemetryimpl.GetCompatComponent().NewCounter("checks", "histogram_buckets",
 		[]string{"check_name"}, "Histogram buckets count")
-	tlmExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
-		[]string{"check_name", "check_loader"}, "Check execution time")
-	tlmFirstExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
-		[]string{"check_name", "check_loader"}, "Check first execution time")
 	tlmCheckDelay = telemetryimpl.GetCompatComponent().NewGauge("checks",
 		"delay",
 		[]string{"check_name"},
@@ -69,6 +67,64 @@ var (
 		"Tracks number of HA integrations runs.",
 	)
 )
+
+// Execution time gauges are created on first use because the config telemetry.checks_instance_id
+// isn't loaded at init. A gauge's label set can't change once it's registered, so the setting is read once per process.
+type execTimeGauges struct {
+	tagCheckID    bool
+	execTime      telemetry.Gauge
+	firstExecTime telemetry.Gauge
+}
+
+// checksInstanceIDEnabled is a variable so tests can pin the label set before first use.
+var checksInstanceIDEnabled = func() bool {
+	return pkgconfigsetup.Datadog().GetBool("telemetry.checks_instance_id")
+}
+
+var execTimeTelemetry = sync.OnceValue(func() execTimeGauges {
+	tagCheckID := checksInstanceIDEnabled()
+	tags := executionTimeTagNames(tagCheckID)
+	return execTimeGauges{
+		tagCheckID: tagCheckID,
+		execTime: telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
+			tags, "Check execution time"),
+		firstExecTime: telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
+			tags, "Check first execution time"),
+	}
+})
+
+func executionTimeTagNames(tagCheckID bool) []string {
+	if tagCheckID {
+		return []string{"check_name", "check_loader", "check_id"}
+	}
+	return []string{"check_name", "check_loader"}
+}
+
+func (cs *Stats) executionTimeTagValues(tagCheckID bool) []string {
+	if tagCheckID {
+		return []string{cs.CheckName, cs.CheckLoader, checkIDTagValue(cs.CheckID)}
+	}
+	return []string{cs.CheckName, cs.CheckLoader}
+}
+
+// shadowCheckIDSuffix mirrors the suffix check.ShadowID appends to a shadow check's source ID.
+// It's duplicated here because pkg/collector/check imports this package.
+const shadowCheckIDSuffix = ":shadow"
+
+// checkIDTagValue extracts the opaque portion of a check ID i.e. the digest part of the format
+// (check:name:digest). IDs without a digest are a constant check name, which is returned as is.
+func checkIDTagValue(id checkid.ID) string {
+	s := string(id)
+	shadow := strings.HasSuffix(s, shadowCheckIDSuffix)
+	s = strings.TrimSuffix(s, shadowCheckIDSuffix)
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[i+1:]
+	}
+	if shadow {
+		s += shadowCheckIDSuffix
+	}
+	return s
+}
 
 // SenderStats contains statistics showing the count of various types of telemetry sent by a check sender
 type SenderStats struct {
@@ -179,12 +235,31 @@ func NewStats(c StatsCheck) *Stats {
 
 	// We are interested in a check's run state values even when they are 0 so we
 	// initialize them here explicitly
+	if cs.Telemetry {
+		execTimeTelemetry()
+	}
+
 	if cs.Telemetry && utils.IsTelemetryEnabled(pkgconfigsetup.Datadog()) {
 		tlmRuns.InitializeToZero(cs.CheckName, runCheckFailureTag)
 		tlmRuns.InitializeToZero(cs.CheckName, runCheckSuccessTag)
 	}
 
 	return cs
+}
+
+// RemoveTelemetry deletes the telemetry series tagged with this check instance's ID to avoid
+// unbound memory growth when telemetry.checks_instance_id is enabled.
+func (cs *Stats) RemoveTelemetry() {
+	if !cs.Telemetry {
+		return
+	}
+	tlm := execTimeTelemetry()
+	if !tlm.tagCheckID {
+		return
+	}
+	tags := cs.executionTimeTagValues(true)
+	tlm.execTime.Delete(tags...)
+	tlm.firstExecTime.Delete(tags...)
 }
 
 // Add tracks a new execution time
@@ -206,10 +281,12 @@ func (cs *Stats) Add(t time.Duration, err error, warnings []error, metricStats S
 	if cs.TotalRuns == 1 {
 		cs.FirstExecutionTime = tms
 		if cs.Telemetry {
-			tlmFirstExecutionTime.Set(float64(tms), cs.CheckName, cs.CheckLoader)
+			tlm := execTimeTelemetry()
+			tlm.firstExecTime.Set(float64(tms), cs.executionTimeTagValues(tlm.tagCheckID)...)
 		}
 	} else if cs.Telemetry {
-		tlmExecutionTime.Set(float64(tms), cs.CheckName, cs.CheckLoader)
+		tlm := execTimeTelemetry()
+		tlm.execTime.Set(float64(tms), cs.executionTimeTagValues(tlm.tagCheckID)...)
 	}
 	var totalExecutionTime int64
 	ringSize := min(cs.TotalRuns, uint64(len(cs.ExecutionTimes)))

@@ -121,8 +121,8 @@ func (d *DiscoveryCollector) SetCache(cache DiscoveryCache) {
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string) (k8sCollectors.Collector, error) {
-	collector, err := d.DiscoverCRDResource(resource, groupVersion)
+func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (k8sCollectors.Collector, error) {
+	collector, err := d.DiscoverCRDResource(resource, groupVersion, collectorInventory)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +139,9 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (k8sCollectors.Collector, error) {
+func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (k8sCollectors.Collector, error) {
 	var kind string
+	var namespaced bool
 	for _, list := range d.cache.Resources {
 		if list.GroupVersion != groupVersion {
 			continue
@@ -148,6 +149,7 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 		for _, apiResource := range list.APIResources {
 			if apiResource.Name == resource {
 				kind = apiResource.Kind
+				namespaced = apiResource.Namespaced
 				break
 			}
 		}
@@ -157,7 +159,8 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 	if err != nil {
 		return nil, err
 	}
-	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}))
+	entry.ClusterScoped = kind != "" && !namespaced
+	return d.isSupportCollector(collectorInventory.CustomResourceCollector(entry))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter

@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 
 	"cloud.google.com/go/compute/metadata"
 
@@ -55,6 +56,10 @@ func SetupDataproc(s *common.Setup) error {
 	if os.Getenv("DD_TRACE_DEBUG") == "true" {
 		s.Out.WriteString("Enabling Datadog Java Tracer DEBUG logs on DD_TRACE_DEBUG=true\n")
 		tracerConfigDataproc.TraceDebug = config.BoolToPtr(true)
+	}
+	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
+		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
+		tracerConfigDataproc.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(enabled)
 	}
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigDataproc,

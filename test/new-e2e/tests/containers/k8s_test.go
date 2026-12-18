@@ -1664,7 +1664,7 @@ func (suite *k8sSuite) TestAdmissionControllerExcludesSystemNamespaces() {
 
 func (suite *k8sSuite) TestContainerImage() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
+		suite.postEvent(&datadog.Event{
 			Title: pointer.Ptr(suite.T().Name()),
 			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
 `+"```"+`
@@ -1678,9 +1678,7 @@ func (suite *k8sSuite) TestContainerImage() {
 				"contimage:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1741,7 +1739,7 @@ func (suite *k8sSuite) TestContainerImage() {
 
 func (suite *k8sSuite) TestSBOM() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
+		suite.postEvent(&datadog.Event{
 			Title: pointer.Ptr(suite.T().Name()),
 			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
 `+"```"+`
@@ -1755,9 +1753,7 @@ func (suite *k8sSuite) TestSBOM() {
 				"sbom:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1853,7 +1849,7 @@ func (suite *k8sSuite) TestSBOM() {
 
 func (suite *k8sSuite) TestContainerLifecycleEvents() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
+		suite.postEvent(&datadog.Event{
 			Title: pointer.Ptr(suite.T().Name()),
 			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
 `+"```"+`
@@ -1867,9 +1863,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 				"contlcycle:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1979,7 +1973,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 func (suite *k8sSuite) testHPA(namespace, deployment string) {
 	suite.Run(fmt.Sprintf("hpa   kubernetes_state.deployment.replicas_available{kube_namespace:%s,kube_deployment:%s}", namespace, deployment), func() {
 		sendEvent := func(alertType, text string, time *int) {
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
+			suite.postEvent(&datadog.Event{
 				Title: pointer.Ptr(fmt.Sprintf("testHPA %s/%s", namespace, deployment)),
 				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
 %s
@@ -1994,9 +1988,7 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 					"filter_tag_kube_deployment:" + deployment,
 					"test:" + suite.T().Name(),
 				},
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {

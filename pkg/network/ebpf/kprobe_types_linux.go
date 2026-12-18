@@ -128,8 +128,8 @@ type TLSTagsWrapper struct {
 	Updated         uint64
 	Client_random   uint32
 	Info            TLSTags
+	Flags           uint8
 	Encrypted_sides uint8
-	Pad_cgo_0       [1]byte
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -204,6 +204,8 @@ const (
 
 const SizeofConn = 0xa8
 
+const TLSTagsClientHelloParsed = 0x2
+
 const SizeofQUICInitialEvent = 0x40
 
 type ClassificationProgram = uint32
@@ -214,6 +216,7 @@ const (
 	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
+	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = 0x8
 	ClassificationQUIC                       ClassificationTLSProgram = 0x6
 	ClassificationQueues                     ClassificationProgram    = 0x2
 	ClassificationDBs                        ClassificationProgram    = 0x3

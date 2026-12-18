@@ -1567,6 +1567,35 @@ func TestChangesApplyInCallOrder(t *testing.T) {
 	assert.Equal(t, "reopened", h.GetIssue("t:1").GetTitle())
 }
 
+// TestRenamedActiveIssueLeavesItsOldName verifies that an active issue reported under another IssueName, directly or
+// after a queued resolution, is only listed under its new name.
+func TestRenamedActiveIssueLeavesItsOldName(t *testing.T) {
+	for name, resolveFirst := range map[string]bool{"direct": false, "after a queued resolution": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := GateWorker(t)
+				h := newTestStore(t)
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
+				flush(t, h)
+
+				gate.Hold()
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "p"}))
+				gate.WaitParked(t)
+				if resolveFirst {
+					require.NoError(t, h.ResolveIssue("t:1"))
+				}
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b"}))
+				gate.Release()
+				flush(t, h)
+				synctest.Wait()
+
+				assert.Empty(t, h.GetActiveIssueIDsByIssueName("a"))
+				assert.Equal(t, []string{"t:1"}, h.GetActiveIssueIDsByIssueName("b"))
+			})
+		})
+	}
+}
+
 // TestReportsCountUnderTheirOwnType verifies that each report of a new issue counts under the IssueType it was made
 // with, so that changing an issue's type between reports can't move a charge off a full IssueType.
 func TestReportsCountUnderTheirOwnType(t *testing.T) {

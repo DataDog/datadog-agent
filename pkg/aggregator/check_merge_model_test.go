@@ -237,8 +237,13 @@ func (r *modelRun) event(format string, args ...any) {
 	r.events = append(r.events, fmt.Sprintf("%.2f ", r.clock)+fmt.Sprintf(format, args...))
 }
 
-func (r *modelRun) history() string {
-	return strings.Join(r.events[max(0, len(r.events)-200):], "\n")
+type modelEvents []string
+
+func (e modelEvents) String() string { return strings.Join(e, "\n") }
+
+// history returns the last events, which assertions join only on failure, as a fmt.Stringer.
+func (r *modelRun) history() modelEvents {
+	return r.events[max(0, len(r.events)-200):]
 }
 
 func modelSamplerID(i int) checkid.ID { return checkid.ID(fmt.Sprintf("openmetrics:%d", i)) }

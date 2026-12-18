@@ -99,7 +99,7 @@ class TestBazel(unittest.TestCase):
     @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"}, clear=True)
     def test_inserted_omnibazel_flags(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess(
-            "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt --//:output_config_dir= //:go",
+            "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt //:go",
             0,
             "",
             "",
@@ -117,7 +117,6 @@ class TestBazel(unittest.TestCase):
                 "run",
                 "--platforms=//bazel/platforms:linux_x86_64_fips",
                 "--//:install_dir=/opt",
-                "--//:output_config_dir=",
                 "//:go",
             ),
         )
@@ -131,7 +130,7 @@ class TestBazel(unittest.TestCase):
             bazel("run", "//:go")
         self.assertEqual(
             run_command.call_args.args[0],
-            ("/bzlx", "run", "--//:install_dir=/opt/datadog-agent", "--//:output_config_dir=", "//:go"),
+            ("/bzlx", "run", "--//:install_dir=/opt/datadog-agent", "//:go"),
         )
 
     @patch("tasks.libs.build.bazel._run_command")

@@ -235,7 +235,7 @@ func TestReplace(t *testing.T) {
 	nodeStore := &reflectorStore{
 		wlmetaStore: workloadmetaComponent,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 	}
 
 	testNode := corev1.Node{
@@ -266,7 +266,7 @@ func TestAdd_FilteredOutAfterEmitted(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 
@@ -291,7 +291,7 @@ func TestAdd_FilteredOutFromStart(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 

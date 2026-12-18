@@ -16,6 +16,7 @@ import (
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
+	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
 type testDDOTExtensionMSI struct {
@@ -160,4 +161,55 @@ func (s *testDDOTExtensionMSIUpgrade) TestUpgradePreservesDDOTExtension() {
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"dd-procmgr-service"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 	s.Require().NoError(s.WaitForServicesWithBackoff("Stopped", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 	s.assertManagedByProcmgr(ddotProcmgrProcess)
+}
+
+type testDDOTExtensionUpgradeFromSCMService struct {
+	testDDOTExtensionMSI
+}
+
+// TestDDOTExtensionUpgradeFromSCMService verifies that an MSI upgrade moves a DDOT extension
+// running as the legacy datadog-otel-agent SCM service under dd-procmgr supervision.
+func TestDDOTExtensionUpgradeFromSCMService(t *testing.T) {
+	s := &testDDOTExtensionUpgradeFromSCMService{}
+	s.CreateStableAgent = func() (*AgentVersionManager, error) {
+		// 7.81.3 is the last release before DDOT moved under dd-procmgr in 7.82.0.
+		const agentVersion, packageVersion = "7.81.3", "7.81.3-1"
+		oci := packages.Package{Image: packages.AgentImage, Version: packageVersion, Registry: packages.StableRegistry}
+		msi, err := windowsagent.NewPackage(windowsagent.WithVersion(packageVersion))
+		if err != nil {
+			return nil, err
+		}
+		return NewAgentVersionManager(agentVersion, packageVersion, oci, msi)
+	}
+	e2e.Run(t, s,
+		e2e.WithProvisioner(
+			winawshost.ProvisionerNoAgentNoFakeIntake(),
+		))
+}
+
+func (s *testDDOTExtensionUpgradeFromSCMService) TestUpgradeMovesDDOTUnderProcmgr() {
+	s.installPreviousAgentVersion(
+		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
+	)
+	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertNoProcmgrConfig(ddotProcmgrProcess)
+
+	s.Require().NoError(s.Installer().Install(
+		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
+		WithMSILogFile("upgrade-from-scm-ddot.log"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
+	))
+
+	s.Require().Host(s.Env().RemoteHost).HasDatadogInstaller().Status().
+		HasPackage(consts.AgentPackage).
+		WithStableVersionMatchPredicate(func(version string) {
+			s.Require().Contains(version, s.CurrentAgentVersion().PackageVersion())
+		})
+	s.Require().Host(s.Env().RemoteHost).FileExists(
+		filepath.Join(consts.GetStableDirFor(consts.AgentPackage), "ext", "ddot", "embedded", "bin", "otel-agent.exe"),
+		"otel-agent.exe should be preserved by the upgrade",
+	)
+	s.assertManagedByProcmgr(ddotProcmgrProcess)
+	// The upgrade keeps the SCM service registered as a Manual-start fallback, so it is stopped, not removed.
+	s.Require().NoError(s.WaitForServicesWithBackoff("Stopped", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 }

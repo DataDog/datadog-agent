@@ -36,6 +36,8 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	sbomtelemetry "github.com/DataDog/datadog-agent/pkg/sbom/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
@@ -85,15 +87,22 @@ type stream struct {
 // Recv returns the next report of the stream. A server without the usage
 // service ends each stream at once with codes.Unimplemented, which Recv warns
 // of once and returns as io.EOF, so that the collector opens the next stream
-// quietly. A stream that system-probe ends, as when it stops or rejects the
-// token of the client, puts it out of reach until the next stream opens. A
-// stream that the collector cancels itself, as at its receive timeout, tells
-// nothing of system-probe.
+// quietly, and a report of the files that ran in another version than this
+// Agent reads counts the same way, as an answer without usage. A stream that
+// system-probe ends, as when it stops or rejects the token of the client, puts
+// it out of reach until the next stream opens. A stream that the collector
+// cancels itself, as at its receive timeout, tells nothing of system-probe.
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
 	msg, err := s.cl.Recv()
 	switch {
 	case err == nil:
+		if v := msg.GetUsage().GetVersion(); msg.GetUsage() != nil && v != usage.Version {
+			if s.usage.Unserved() {
+				log.Warnf("system-probe reports runtime usage in version %d, which this Agent reads in version %d, so SBOMs go out without waiting for it", v, usage.Version)
+			}
+			return msg, nil
+		}
 		s.usage.Reported()
 	case status.Code(err) == codes.Unimplemented:
 		if s.usage.Unserved() {
@@ -314,6 +323,9 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		GenerationMethod:   existingImage.SBOM.GenerationMethod,
 		Error:              existingImage.SBOM.Error,
 		OSFallback:         existingImage.SBOM.OSFallback,
+		// This copy takes precedence in the store, so it keeps the index of
+		// the SBOM it copies for the sbom check to stamp it.
+		UsageIndex: existingImage.SBOM.UsageIndex,
 	}
 
 	finalCompressedSBOM, err := sbomutil.CompressSBOM(sbomToCompress)
@@ -575,6 +587,14 @@ func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interf
 
 func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEvents []workloadmeta.CollectorEvent, sbomEvents []*sbompb.SBOMMessage, convertFunc func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error)) []workloadmeta.CollectorEvent {
 	for _, protoEvent := range sbomEvents {
+		// A report of the files that ran leaves a report of packages of the
+		// same container waiting for its image.
+		if protoEvent != nil && protoEvent.Usage != nil {
+			if err := s.setUsage(protoEvent); err != nil {
+				log.Warnf("%v", err)
+			}
+			continue
+		}
 		workloadmetaEvent, err := convertFunc(store, protoEvent)
 		if errors.Is(err, errNotReady) {
 			if s.pending == nil {
@@ -614,6 +634,29 @@ func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEven
 // use chunked snapshots.
 func (s *streamHandler) IsResyncComplete(_ interface{}) bool {
 	return true
+}
+
+// setUsage hands msg, a report of the files that ran, to the usage stream of
+// s, for the sbom check, which stamps the SBOMs it sends from the usage index
+// of each.
+func (s *streamHandler) setUsage(msg *sbompb.SBOMMessage) error {
+	if msg.Usage.GetVersion() != usage.Version {
+		// Recv logged the version, and usage reads as unserved.
+		sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "unknown_version")
+		return nil
+	}
+	report, err := sbompkg.UsageFromProto(msg.Usage)
+	if err != nil {
+		sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "rejected")
+		return fmt.Errorf("invalid usage report of %s %q: %w", msg.Kind, msg.ID, err)
+	}
+	sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "accepted")
+	stream := s.usage
+	if stream == nil {
+		stream = sbompkg.Usage()
+	}
+	stream.Set(report)
+	return nil
 }
 
 // HandleResync notifies the events of the first response after a reconnect, as

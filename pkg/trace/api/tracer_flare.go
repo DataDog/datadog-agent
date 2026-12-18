@@ -22,7 +22,7 @@ const (
 )
 
 var ddURLRegexp = regexp.MustCompile(`^app(\.[a-z]{2,}\d{1,2})?\.(datad(oghq|0g)\.(com|eu)|ddog-gov\.com)$`)
-var ddNoSubDomainRegexp = regexp.MustCompile(`^(datad(oghq|0g)\.(com|eu)|ddog-gov\.com)$`)
+var ddBareSiteRegexp = regexp.MustCompile(`^([a-z]{2,}\d{1,2}\.)?(datad(oghq|0g)\.(com|eu)|ddog-gov\.com)$`)
 var versionNumsddURLRegexp = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 type endpointGetter func(url *url.URL, agentVersion string) *url.URL
@@ -35,36 +35,46 @@ type tracerFlareTransport struct {
 	site         string
 }
 
-func getServerlessFlareEndpoint(url *url.URL, agentVersion string) *url.URL {
-	// The DNS doesn't redirect to the proper endpoint when a subdomain is not present in the baseUrl.
-	// Adding app. subdomain here for site like datadoghq.com
-	if ddNoSubDomainRegexp.MatchString(url.Path) {
-		url.Host = "app." + url.Path
+func getServerlessFlareEndpoint(u *url.URL, agentVersion string) *url.URL {
+	// Prepend app. to bare Datadog sites (e.g. datadoghq.com, us7.datadoghq.com) so they
+	// go through the same versioned flare host rewrite as app.<site> inputs.
+	if u.Host == "" {
+		normalizedPath := strings.TrimSuffix(strings.ToLower(u.Path), ".")
+		switch {
+		case ddBareSiteRegexp.MatchString(normalizedPath):
+			u.Host = "app." + normalizedPath
+		case ddURLRegexp.MatchString(normalizedPath):
+			u.Host = normalizedPath
+		}
 	}
 
-	if ddURLRegexp.MatchString(url.Host) {
-		// Following exisiting logic to prefixes the domain with the agent version
+	normalizedHost := strings.TrimSuffix(strings.ToLower(u.Host), ".")
+	if ddURLRegexp.MatchString(normalizedHost) {
+		// Following existing logic to prefix the domain with the agent version.
 		// https://github.com/DataDog/datadog-agent/blob/e9056abe94e8dbddd51bbc901036e7362442f02e/pkg/config/utils/endpoints.go#L129
-		subdomain, _, _ := strings.Cut(url.Host, ".")
-		versionNums := strings.Join(versionNumsddURLRegexp.FindStringSubmatch(agentVersion)[1:], "-")
-		newSubdomain := versionNums + "-flare"
-
-		url.Host = strings.Replace(url.Host, subdomain, newSubdomain, 1)
+		if matches := versionNumsddURLRegexp.FindStringSubmatch(agentVersion); len(matches) > 1 {
+			versionNums := strings.Join(matches[1:], "-")
+			newSubdomain := versionNums + "-flare"
+			u.Host = newSubdomain + "." + strings.TrimPrefix(normalizedHost, "app.")
+		} else {
+			u.Host = normalizedHost
+		}
 	}
 
-	url.Scheme = "https"
-	url.Path = serverlessFlareEndpointPath
+	u.Scheme = "https"
+	u.Path = serverlessFlareEndpointPath
 
-	return url
+	return u
 }
 
 func (m *tracerFlareTransport) RoundTrip(req *http.Request) (rresp *http.Response, rerr error) {
-	u, err := url.Parse(m.site)
+	u, err := url.Parse(strings.TrimSpace(m.site))
 	if err != nil {
 		return nil, err
 	}
 
 	req.URL = m.getEndpoint(u, m.agentVersion)
+	req.Host = req.URL.Host
 	return m.rt.RoundTrip(req)
 }
 

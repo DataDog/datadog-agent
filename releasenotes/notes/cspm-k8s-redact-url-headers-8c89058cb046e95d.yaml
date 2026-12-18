@@ -1,0 +1,9 @@
+---
+security:
+  - |
+    CSM Misconfigurations: the Kubernetes node configuration now reports
+    ``<redacted>`` in place of the static pod URL of the kubelet, given with
+    ``--manifest-url`` or ``staticPodURL``, and of the HTTP headers the
+    kubelet sends there, given with ``--manifest-url-header`` or
+    ``staticPodURLHeader``. Both can hold credentials, and the node
+    configuration carried them as given.

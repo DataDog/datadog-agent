@@ -203,6 +203,65 @@ func TestExpvarsReset(t *testing.T) {
 	assert.NotNil(t, GetWorkers())
 }
 
+// A run that finishes after its check was unscheduled and its stats removed must not recreate them
+func TestAddCheckStatsIfScheduledAfterRemove(t *testing.T) {
+	setUp()
+
+	testCheck := newTestCheck("testcheck:late")
+	scheduled := true
+	isScheduled := func(checkid.ID) bool { return scheduled }
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	_, found := CheckStats(testCheck.ID())
+	require.True(t, found)
+
+	// unscheduling cancels the schedule, then removes the stats
+	scheduled = false
+	RemoveCheckStats(testCheck.ID())
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	_, found = CheckStats(testCheck.ID())
+	assert.False(t, found)
+}
+
+// If the check is unscheduled while a run is publishing its stats, the removal must wait for the
+// publication and then clean it up, rather than run in between the scheduling check and the
+// publication.
+func TestAddCheckStatsIfScheduledIsAtomicWithRemove(t *testing.T) {
+	setUp()
+
+	testCheck := newTestCheck("testcheck:racing")
+	var scheduled sync.Map // checkid.ID -> struct{}
+	scheduled.Store(testCheck.ID(), struct{}{})
+
+	removed := make(chan struct{})
+	isScheduled := func(id checkid.ID) bool {
+		_, ok := scheduled.Load(id)
+		if ok {
+			// Unschedule the check right after it was seen as scheduled, and give the removal a
+			// chance to run before the stats are published. It must block on the stats lock
+			// held by AddCheckStatsIfScheduled; if the lock weren't held here, the removal would
+			// complete first and the publication below would recreate the stats.
+			go func() {
+				scheduled.Delete(id)
+				RemoveCheckStats(id)
+				close(removed)
+			}()
+			select {
+			case <-removed:
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		return ok
+	}
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	<-removed
+
+	_, found := CheckStats(testCheck.ID())
+	assert.False(t, found)
+}
+
 // TestExpvarsCheckStats includes tests of `AddCheckStats()`, `RemoveCheckStats()`, and
 // `CheckStats()`
 func TestExpvarsCheckStats(t *testing.T) {
