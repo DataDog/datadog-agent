@@ -25,6 +25,7 @@ type wmetaStore interface {
 	Unsubscribe(ch chan workloadmeta.EventBundle)
 	GetContainer(id string) (*workloadmeta.Container, error)
 	GetKubernetesPodForContainer(containerID string) (*workloadmeta.KubernetesPod, error)
+	GetKubernetesPod(id string) (*workloadmeta.KubernetesPod, error)
 }
 
 // sourceProvider translates workloadmeta container events into LogSources,
@@ -94,7 +95,7 @@ func (sp *sourceProvider) handleSet(c *workloadmeta.Container) {
 	if !c.State.Running {
 		return
 	}
-	if sp.isPauseContainer(c) || isAgentContainer(c) {
+	if sp.isPauseContainer(c) || sp.isAgentContainer(c) {
 		return
 	}
 	if sp.isExcludedByLogsAnnotation(c) {
@@ -208,8 +209,42 @@ func (sp *sourceProvider) isExcludedByLogsAnnotationID(containerID string) bool 
 // isAgentContainer returns true for containers that appear to be Datadog agents,
 // preventing the observer from tailing its own logs — which would create an
 // unbounded feedback loop (agent logs → observer → more agent logs → ...).
-func isAgentContainer(c *workloadmeta.Container) bool {
-	return strings.Contains(strings.ToLower(c.Image.ShortName), "agent")
+// It also excludes Datadog Agent sidecars (such as host-profiler) by checking
+// both the container's own image and the images of its Kubernetes pod siblings.
+func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
+	if isAgentImageName(c.Image.ShortName) {
+		return true
+	}
+
+	if sp == nil || sp.wmeta == nil || c.Owner == nil || c.Owner.Kind != workloadmeta.KindKubernetesPod {
+		return false
+	}
+
+	pod, err := sp.wmeta.GetKubernetesPod(c.Owner.ID)
+	if err != nil || pod == nil {
+		return false
+	}
+
+	for _, pc := range pod.Containers {
+		if isAgentImageName(pc.Image.ShortName) {
+			return true
+		}
+	}
+	for _, pc := range pod.InitContainers {
+		if isAgentImageName(pc.Image.ShortName) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAgentImageName(shortName string) bool {
+	name := strings.ToLower(shortName)
+	return strings.Contains(name, "agent") ||
+		strings.Contains(name, "host-profiler") ||
+		strings.Contains(name, "ddot-ebpf") ||
+		strings.Contains(name, "dogstatsd") ||
+		strings.Contains(name, "system-probe")
 }
 
 // isAgentContainerID returns true when workloadmeta identifies containerID as
@@ -223,7 +258,7 @@ func (sp *sourceProvider) isAgentContainerID(containerID string) bool {
 	if err != nil {
 		return false
 	}
-	return isAgentContainer(container)
+	return sp.isAgentContainer(container)
 }
 
 // suppressIdentifier marks containerID as owned by an AD source.

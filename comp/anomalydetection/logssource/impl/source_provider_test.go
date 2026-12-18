@@ -76,6 +76,8 @@ func TestIsPauseContainer(t *testing.T) {
 }
 
 func TestIsAgentContainer(t *testing.T) {
+	sp, _ := newTestSourceProvider()
+
 	cases := []struct {
 		image string
 		want  bool
@@ -84,6 +86,13 @@ func TestIsAgentContainer(t *testing.T) {
 		{"gcr.io/datadoghq/datadog-agent", true},
 		{"dd-agent", true},
 		{"DD-AGENT", true},
+		{"host-profiler", true},
+		{"dd-otel-host-profiler", true},
+		{"ddot-ebpf", true},
+		{"gcr.io/datadoghq/ddot-ebpf", true},
+		{"dogstatsd", true},
+		{"gcr.io/datadoghq/dogstatsd", true},
+		{"system-probe", true},
 		{"nginx", false},
 		{"my-datadog-agent-sidecar", true},
 	}
@@ -91,8 +100,69 @@ func TestIsAgentContainer(t *testing.T) {
 		c := &workloadmeta.Container{
 			Image: workloadmeta.ContainerImage{ShortName: tc.image},
 		}
-		assert.Equal(t, tc.want, isAgentContainer(c), "image=%q", tc.image)
+		assert.Equal(t, tc.want, sp.isAgentContainer(c), "image=%q", tc.image)
 	}
+}
+
+func TestIsAgentContainer_PodSidecar(t *testing.T) {
+	store := newWMetaMock(t)
+	sp, _ := newTestSourceProvider()
+	sp.wmeta = store
+
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-123",
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{
+				ID:    "agent-id",
+				Image: workloadmeta.ContainerImage{ShortName: "datadog-agent"},
+			},
+			{
+				ID:    "sidecar-id",
+				Image: workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+			},
+		},
+	}
+	store.Set(pod)
+
+	cSidecar := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "sidecar-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+		Owner: &workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-123",
+		},
+	}
+
+	assert.True(t, sp.isAgentContainer(cSidecar), "sidecar in agent pod should be recognized as agent container")
+
+	// Test non-agent pod
+	pod2 := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-456",
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{
+				ID:    "nginx-id",
+				Image: workloadmeta.ContainerImage{ShortName: "nginx"},
+			},
+		},
+	}
+	store.Set(pod2)
+
+	cNginx := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "nginx-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "nginx"},
+		Owner: &workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-456",
+		},
+	}
+
+	assert.False(t, sp.isAgentContainer(cNginx), "container in non-agent pod should not be an agent container")
 }
 
 func TestHandleSet_AddsRunningContainer(t *testing.T) {
@@ -212,6 +282,9 @@ func (s *stubWmeta) GetContainer(_ string) (*workloadmeta.Container, error) {
 func (s *stubWmeta) GetKubernetesPodForContainer(_ string) (*workloadmeta.KubernetesPod, error) {
 	return nil, nil
 }
+func (s *stubWmeta) GetKubernetesPod(_ string) (*workloadmeta.KubernetesPod, error) {
+	return nil, nil
+}
 
 type podAnnotationWmeta struct {
 	stubWmeta
@@ -224,6 +297,9 @@ func (w *podAnnotationWmeta) GetContainer(_ string) (*workloadmeta.Container, er
 }
 
 func (w *podAnnotationWmeta) GetKubernetesPodForContainer(_ string) (*workloadmeta.KubernetesPod, error) {
+	return w.pod, nil
+}
+func (w *podAnnotationWmeta) GetKubernetesPod(_ string) (*workloadmeta.KubernetesPod, error) {
 	return w.pod, nil
 }
 
