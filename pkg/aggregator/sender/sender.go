@@ -20,6 +20,9 @@ type Sender interface {
 	Commit()
 	Gauge(metric string, value float64, hostname string, tags []string)
 	GaugeNoIndex(metric string, value float64, hostname string, tags []string)
+	// SeedRate supplies a known zero baseline for the next Rate call on the same
+	// metric, host and tags. The timestamp is in fractional Unix seconds.
+	SeedRate(metric, hostname string, tags []string, timestamp float64)
 	Rate(metric string, value float64, hostname string, tags []string)
 	Count(metric string, value float64, hostname string, tags []string)
 	MonotonicCount(metric string, value float64, hostname string, tags []string)

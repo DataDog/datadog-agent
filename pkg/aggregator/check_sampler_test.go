@@ -10,6 +10,7 @@ package aggregator
 import (
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1155,4 +1156,32 @@ func TestCheckSamplerCommitDecomposableStatefulExpiry(t *testing.T) {
 	p.add("my.counter", metrics.MonotonicCountType, 20, 3801)
 	p.commit(3802)
 	assert.Empty(t, p.flushPoints())
+}
+
+func TestSeededRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := initSender(checkID1, "host")
+		sampler := newCheckSampler(1, true, true, time.Second, true, true, tags.NewStore("test"), checkID1, nooptagger.NewComponent(), newFilteredIdentityTable())
+		matcher := metricname.NewMatcher(nil, false)
+		tagMatcher := filterlistimpl.NewNoopTagMatcher()
+		submit := func() {
+			sample := (<-s.itemChan).(*senderMetricSample).metricSample
+			sampler.addSample(sample, tagMatcher)
+		}
+		checkRate := func(value, want float64) {
+			t.Helper()
+			time.Sleep(20 * time.Second)
+			s.sender.Rate("my.rate", value, "", []string{"pod:a"})
+			submit()
+			sampler.commit(timeNowNano(), &matcher)
+			series, _ := sampler.flush()
+			require.Len(t, series, 1)
+			assert.Equal(t, []metrics.Point{{Ts: timeNowNano(), Value: want}}, series[0].Points)
+		}
+		s.sender.SeedRate("my.rate", "", []string{"pod:a"}, timeNowNano())
+		submit()
+		checkRate(800, 40)
+		checkRate(1000, 10)
+		checkRate(1000, 0)
+	})
 }

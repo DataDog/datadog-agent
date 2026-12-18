@@ -9,6 +9,7 @@ package cadvisor
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -575,4 +576,53 @@ func (suite *ProviderTestSuite) TestPauseContainerFiltering() {
 	suite.mockSender.AssertMetricNotTaggedWith(suite.T(), "Gauge", common.KubeletMetricsPrefix+"memory.usage", []string{"kube_container_name:agent"})
 	suite.mockSender.AssertMetricNotTaggedWith(suite.T(), "Rate", common.KubeletMetricsPrefix+"cpu.usage.total", []string{"kube_container_name:pause-container"})
 	suite.mockSender.AssertMetricNotTaggedWith(suite.T(), "Gauge", common.KubeletMetricsPrefix+"memory.usage", []string{"kube_container_name:pause-container"})
+}
+
+type networkRateSender struct {
+	*mocksender.MockSender
+	samples []float64
+}
+
+func (s *networkRateSender) SeedRate(_ string, _ string, _ []string, _ float64) {
+	s.samples = append(s.samples, 0)
+}
+
+func (s *networkRateSender) Rate(_ string, value float64, _ string, _ []string) {
+	s.samples = append(s.samples, value)
+}
+
+func (suite *ProviderTestSuite) TestNetworkRatePodReplacement() {
+	pod, err := suite.store.GetKubernetesPodByName("dd-agent-q6hpw", "default")
+	suite.Require().NoError(err)
+	replacement := *pod
+	start := time.Unix(105, 0)
+	replacement.StartTime = &start
+	suite.store.(workloadmetamock.Mock).Set(&replacement)
+	suite.provider.lastScrape = time.Unix(100, 0)
+
+	const old = "/kubepods/burstable/pod24d6daa3-10d8-11e8-bd5a-42010af00137/sandbox"
+	current := "/kubepods/burstable/pod" + pod.ID + "/sandbox"
+	systemd := "/kubepods.slice/kubepods-burstable-podd2e71e36_10d0_11e8_bd5a_42010af00137.slice/cri-containerd-sandbox.scope"
+	sample := func(id string, value float64) prom.Sample {
+		return prom.Sample{Metric: prom.Metric{"namespace": pod.Namespace, "pod": pod.Name, "id": id, "interface": "eth0"}, Value: value}
+	}
+	for _, tc := range []struct {
+		name string
+		rows []prom.Sample
+		want []float64
+	}{
+		{"old pod only", []prom.Sample{sample(old, 9000)}, nil},
+		{"old first", []prom.Sample{sample(old, 9000), sample(current, 80)}, []float64{0, 80}},
+		{"old last", []prom.Sample{sample(systemd, 80), sample(old, 9000)}, []float64{0, 80}},
+		{"both verified", []prom.Sample{sample(current, 80), sample(systemd, 20)}, []float64{0, 100}},
+		{"unknown first", []prom.Sample{sample("", 20), sample(current, 80)}, []float64{100}},
+		{"unknown last", []prom.Sample{sample(current, 80), sample("/", 20)}, []float64{100}},
+	} {
+		suite.Run(tc.name, func() {
+			s := &networkRateSender{MockSender: suite.mockSender}
+			family := &prom.MetricFamily{Type: "COUNTER", Samples: tc.rows}
+			suite.provider.containerNetworkReceiveBytesTotal(family, s)
+			suite.Equal(tc.want, s.samples)
+		})
+	}
 }

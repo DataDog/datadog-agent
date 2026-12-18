@@ -5,6 +5,7 @@ go_library(
     name = "common",
     srcs = [
         "config.go",
+        "network.go",
         "pod.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/common",
@@ -18,6 +19,7 @@ go_library(
         "//comp/core/workloadfilter/def",
         "//comp/core/workloadfilter/util/workloadmeta",
         "//comp/core/workloadmeta/def",
+        "//pkg/aggregator/sender",
         "//pkg/util/log",
         "//pkg/util/prometheus",
         "@in_yaml_go_yaml_v3//:yaml",
@@ -29,6 +31,7 @@ dd_agent_go_test(
     name = "common_test",
     srcs = [
         "config_test.go",
+        "network_test.go",
         "pod_test.go",
     ],
     embed = [":common"],
@@ -46,6 +49,7 @@ dd_agent_go_test(
         "//comp/core/workloadmeta/def",
         "//comp/core/workloadmeta/fx-mock",
         "//comp/core/workloadmeta/mock",
+        "//pkg/aggregator/sender",
         "//pkg/util/fxutil",
         "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
