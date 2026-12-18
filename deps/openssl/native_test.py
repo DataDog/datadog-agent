@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,38 @@ class OpenSSLTest(unittest.TestCase):
         self.assertTrue(engines)
         for forbidden in ("ossltest", "dasync"):
             self.assertFalse(any(name.startswith(forbidden) for name in engines), engines)
+
+        for header in (prefix / "include" / "openssl").glob("*.h"):
+            text = header.read_text(errors="replace")
+            self.assertNotIn("execroot", text, header.name)
+            self.assertNotIn("sandbox", text, header.name)
+
+        if not windows:
+            config = prefix / "ssl" / "openssl.cnf"
+            self.assertTrue(config.is_file(), "ssl/openssl.cnf")
+            env = {**os.environ, "OPENSSL_CONF": str(config)}
+            with tempfile.TemporaryDirectory() as tmpdir:
+                subprocess.check_call(
+                    [
+                        cli,
+                        "req",
+                        "-new",
+                        "-newkey",
+                        "ec",
+                        "-pkeyopt",
+                        "ec_paramgen_curve:P-256",
+                        "-nodes",
+                        "-subj",
+                        "/CN=test",
+                        "-keyout",
+                        str(Path(tmpdir) / "key.pem"),
+                        "-out",
+                        str(Path(tmpdir) / "req.pem"),
+                    ],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
 
 if __name__ == "__main__":

@@ -17,6 +17,21 @@ TARGETS = {
     "macos_arm64": "darwin64-arm64-cc",
     "windows_x86_64": "mingw64",
 }
+# OpenSSL build.info lists compilation units only, not internal headers or #include'd .inc/.c fragments.
+HEADER_PATTERNS = (
+    "apps/**/*.h",
+    "crypto/**/*.h",
+    "crypto/LPdir*.c",
+    "crypto/aes/aes_core.c",
+    "crypto/des/ncbc_enc.c",
+    "engines/**/*.h",
+    "engines/*_err.c",
+    "include/**/*.h",
+    "providers/**/*.h",
+    "providers/**/*.inc",
+    "providers/implementations/macs/blake2_mac_impl.c",
+    "ssl/**/*.h",
+)
 
 
 def main():
@@ -28,8 +43,17 @@ def main():
         raw = subprocess.check_output(["perl", HERE / "generate.pl", source, target])
         data[platform] = json.loads(raw)
 
+    headers = sorted(
+        {
+            path.relative_to(source).as_posix()
+            for pattern in HEADER_PATTERNS
+            for path in source.glob(pattern)
+            if path.is_file()
+        }
+    )
+
     # Factor out common files and defines so version bumps have readable diffs.
-    result = {"SOURCE_VERSION": version, "TARGETS": TARGETS}
+    result = {"SOURCE_VERSION": version, "TARGETS": TARGETS, "HEADERS": headers}
     for key in ("sources", "defines", "generated"):
         units = sorted(set().union(*(d[key] for d in data.values()))) if key != "generated" else ["files"]
         for unit in units:

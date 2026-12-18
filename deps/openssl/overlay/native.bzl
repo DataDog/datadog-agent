@@ -7,18 +7,26 @@ load("@openssl_constants//:constants.bzl", "VERSION")
 load("@rules_cc//cc:defs.bzl", "CcInfo", "cc_binary", "cc_common", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain")
 load("@rules_cc//cc:use_cc_toolchain.bzl", "use_cc_toolchain")
-load(":sources.bzl", "DEFINES", "GENERATED", "SOURCES", "SOURCE_VERSION", "TARGETS")
+load(":sources.bzl", "DEFINES", "GENERATED", "HEADERS", "SOURCES", "SOURCE_VERSION", "TARGETS")
 
 _LINUX = "@platforms//os:linux"
 _MAC = "@platforms//os:macos"
 _WIN = "@platforms//os:windows"
 _DEFAULT = "//conditions:default"
 
+_PLATFORM_SETTINGS = {
+    "linux_x86_64": "@@//:linux_x86_64",
+    "linux_arm64": "@@//:linux_arm64",
+    "macos_x86_64": "@@//:macos_x86_64",
+    "macos_arm64": "@@//:macos_arm64",
+    "windows_x86_64": "@@//:windows_x86_64",
+}
+
 def _values(groups, platform):
     return groups["common"] + groups.get(platform, [])
 
 def _select(values):
-    return select({"@@//:" + platform: value for platform, value in values.items()})
+    return select({_PLATFORM_SETTINGS[platform]: value for platform, value in values.items()})
 
 def _prefix(platform):
     return "generated/" + platform + "/"
@@ -212,8 +220,10 @@ def _binary(unit, os):
         export = ":" + unit + "_exports"
         inputs.append(export)
         opts.append(("-Wl,--version-script=" if os == _LINUX else "") + "$(location " + export + ")")
+    if os == _LINUX and not cli:
+        opts.append("-Wl,-z,nodelete")
     if os == _LINUX and lib:
-        opts += ["-Wl,-soname," + filename, "-Wl,-z,nodelete", "-Wl,-Bsymbolic"]
+        opts += ["-Wl,-soname," + filename, "-Wl,-Bsymbolic"]
     if os == _MAC and lib:
         opts += ["-Wl,-install_name,@rpath/" + filename, "-Wl,-current_version,3,-compatibility_version,3"]
     if unit != "libcrypto":
@@ -246,24 +256,9 @@ def native_openssl(name):
     for unit in _RESOURCES:
         _win_resource(unit)
 
-    # OpenSSL build.info lists compilation units only, not internal headers or #include'd .inc/.c fragments.
-    headers = native.glob([
-        "apps/**/*.h",
-        "providers/**/*.inc",
-        "crypto/**/*.h",
-        "crypto/LPdir*.c",
-        "crypto/des/ncbc_enc.c",
-        "engines/**/*.h",
-        "engines/*_err.c",
-        "crypto/aes/aes_core.c",
-        "include/**/*.h",
-        "providers/**/*.h",
-        "providers/implementations/macs/blake2_mac_impl.c",
-        "ssl/**/*.h",
-    ])
     cc_library(
         name = "internal_headers",
-        textual_hdrs = headers + _select({p: [_prefix(p) + f for f in _generated(p) if f.endswith(".h")] for p in TARGETS}),
+        textual_hdrs = HEADERS + _select({p: [_prefix(p) + f for f in _generated(p) if f.endswith(".h")] for p in TARGETS}),
         tags = ["manual"],
     )
     for unit in SOURCES:
@@ -299,7 +294,7 @@ def native_openssl(name):
     _install(name)
 
 def _install(name):
-    headers = native.glob(["include/openssl/*.h"]) + _select({
+    headers = [h for h in HEADERS if h.startswith("include/openssl/")] + _select({
         p: [_prefix(p) + f for f in _generated(p) if f.startswith("include/openssl/")]
         for p in TARGETS
     })
@@ -314,12 +309,6 @@ def _install(name):
         name = "headers",
         hdrs = headers,
         includes = ["include"] + _select({p: [_prefix(p) + "include"] for p in TARGETS}),
-        tags = ["manual"],
-    )
-    cc_library(
-        name = "native_libs",
-        srcs = [":ssl_file", ":crypto_file"],
-        deps = [":headers"],
         tags = ["manual"],
     )
 
@@ -369,6 +358,11 @@ def _install(name):
             _LINUX: [":ssl.so", ":crypto.so"],
             _MAC: [":ssl.dylib", ":crypto.dylib"],
             _WIN: [],
+        }) + select({
+            ":fips_windows": [],
+            "@@//bazel/platforms:fips": [],
+            _WIN: [],
+            _DEFAULT: [":ssl_config"],
         }),
         root_paths = ["openssl"],
         out = "install",
@@ -376,7 +370,12 @@ def _install(name):
     )
     _installation(
         name = name,
-        libraries = ":native_libs",
+        headers = ":headers",
+        libraries = [":ssl_file", ":crypto_file"],
+        interface_libraries = select({
+            _WIN: [":ssl_import", ":crypto_import"],
+            _DEFAULT: [],
+        }),
         executables = [":ssl_file", ":crypto_file", ":cli_file"],
         extras = extras,
         modules = [":engines-3", ":ossl-modules"],
@@ -388,25 +387,48 @@ def _installation_impl(ctx):
     # Preserve the output groups used by packaging, CPython and openssl-sys.
     groups = {f.basename: depset([f]) for f in ctx.files.executables + ctx.files.modules}
     groups["gen_dir"] = depset(ctx.files.prefix)
-    cc = ctx.attr.libraries[CcInfo]
-    libs = [lib for li in cc.linking_context.linker_inputs.to_list() for lib in li.libraries]
+    cc_toolchain = find_cc_toolchain(ctx)
+    feature_configuration = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    interface_libs = ctx.files.interface_libraries
+    libs = [
+        cc_common.create_library_to_link(
+            actions = ctx.actions,
+            feature_configuration = feature_configuration,
+            cc_toolchain = cc_toolchain,
+            dynamic_library = lib,
+            interface_library = interface_libs[i] if i < len(interface_libs) else None,
+        )
+        for i, lib in enumerate(ctx.files.libraries)
+    ]
     linker_input = cc_common.create_linker_input(owner = ctx.label, libraries = depset(libs))
+    headers_cc = ctx.attr.headers[CcInfo]
     return [
         DefaultInfo(files = depset(ctx.files.executables + ctx.files.extras + ctx.files.modules)),
         OutputGroupInfo(**groups),
         CcInfo(
-            compilation_context = cc.compilation_context,
-            linking_context = cc_common.create_linking_context(linker_inputs = depset([linker_input])),
+            compilation_context = headers_cc.compilation_context,
+            linking_context = cc_common.create_linking_context(
+                linker_inputs = depset([linker_input], transitive = [headers_cc.linking_context.linker_inputs]),
+            ),
         ),
     ]
 
 _installation = rule(
     implementation = _installation_impl,
     attrs = {
-        "libraries": attr.label(providers = [CcInfo]),
+        "headers": attr.label(providers = [CcInfo]),
+        "libraries": attr.label_list(allow_files = True),
+        "interface_libraries": attr.label_list(allow_files = True),
         "executables": attr.label_list(),
         "extras": attr.label_list(),
         "modules": attr.label_list(),
         "prefix": attr.label(),
     },
+    toolchains = use_cc_toolchain(),
+    fragments = ["cpp"],
 )
