@@ -3,16 +3,16 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2022-present Datadog, Inc.
 
-//nolint:revive // TODO(NDM) Fix revive linter
-package utils
+// Package namespace normalizes network device namespaces.
+package namespace
 
 import (
 	"bytes"
 	"errors"
 )
 
-// NormalizeNamespace applies policy according to hostname rule
-func NormalizeNamespace(namespace string) (string, error) {
+// Normalize applies policy according to hostname rule
+func Normalize(namespace string) (string, error) {
 	var buf bytes.Buffer
 
 	// namespace longer than 100 characters are illegal
