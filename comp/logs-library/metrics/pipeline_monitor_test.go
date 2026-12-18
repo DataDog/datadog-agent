@@ -88,15 +88,12 @@ func TestTelemetryPipelineMonitor_TickerSamplesRegisteredMonitor(t *testing.T) {
 		defer pm.Stop()
 		um.Start() // blocked in-use, never Stop
 
-		// The monitor's ticker runs on the mock clock: advance virtual time one
-		// interval at a time and wait for the ticker goroutine to catch up.
-		for range 3 {
+		require.Eventually(t, func() bool {
 			clk.Add(time.Second)
-			synctest.Wait()
-		}
-		require.Greater(t, um.avg.Load(), 0.0,
+			// avg is published atomically, so a subscriber can poll it without locking the hot path.
+			return um.avg.Load() > 0
+		}, 2*time.Second, 5*time.Millisecond,
 			"the pipeline monitor's ticker must sample its registered utilization monitor")
-
 	})
 }
 

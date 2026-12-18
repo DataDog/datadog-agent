@@ -205,7 +205,7 @@ func TestDemuxNoAggOptionEnabled(t *testing.T) {
 		require.Equal(1, lookback.stops)
 		require.Len(lookback.series, 3)
 
-		for i := 0; i < len(batch); i++ {
+		for i := range batch {
 			require.Equal(batch[i].Name, mockSerializer.series[i].Name)
 			require.Len(mockSerializer.series[i].Points, 1)
 			require.Equal(batch[i].Timestamp, mockSerializer.series[i].Points[0].Ts)
@@ -218,76 +218,6 @@ func TestDemuxNoAggOptionEnabled(t *testing.T) {
 		}
 
 	})
-}
-
-func TestMetricFilterListPrefixHistogramAggregates(t *testing.T) {
-	require := require.New(t)
-
-	mockConfig := configmock.New(t)
-	mockConfig.SetInTest("metric_filterlist_prefix", []map[string]interface{}{
-		{
-			"prefix":        "custom.",
-			"except_prefix": []string{"custom.histogram."},
-			"except_exact":  []string{"custom.partial.avg"},
-		},
-		{
-			"prefix": "dan.histogram.",
-		},
-	})
-	opts := demuxTestOptions()
-	deps := createDemultiplexerAgentTestDeps(t)
-	filterList := filterlistimpl.NewFilterList(deps.Log, mockConfig, deps.Telemetry)
-
-	demux := InitAndStartAgentDemultiplexer(
-		deps.Log,
-		NewForwarderTest(deps.Log),
-		deps.OrchestratorFwd,
-		opts,
-		deps.EventPlatform,
-		deps.HaAgent,
-		deps.Compressor,
-		deps.Tagger,
-		filterList,
-		"",
-	)
-	defer demux.Stop()
-
-	s := &MockSerializerIterableSerie{}
-	s.On("AreSeriesEnabled").Return(true)
-	s.On("AreSketchesEnabled").Return(true)
-	s.On("SendServiceChecks", mock.Anything).Return(nil)
-	demux.aggregator.serializer = s
-	demux.sharedSerializer = s
-
-	ts := 32.0
-	for _, name := range []string{"custom.histogram", "custom.partial", "dan.histogram"} {
-		demux.AggregateSample(metrics.MetricSample{
-			Name: name, Value: 42, Mtype: metrics.HistogramType, Timestamp: ts,
-		})
-	}
-
-	require.Eventually(func() bool {
-		return len(demux.statsd.workers[0].samplesChan) == 0
-	}, time.Second, time.Millisecond)
-	demux.ForceFlushToSerializer(time.Unix(int64(ts+30), 0), true, false)
-
-	gotNames := make([]string, 0, len(s.series))
-	for _, serie := range s.series {
-		gotNames = append(gotNames, serie.Name)
-	}
-
-	// custom.histogram.* is excepted by except_prefix.
-	require.Contains(gotNames, "custom.histogram.avg")
-	require.Contains(gotNames, "custom.histogram.count")
-	require.Contains(gotNames, "custom.histogram.max")
-	// custom.partial.avg is excepted by except_exact; other aggregates are dropped.
-	require.Contains(gotNames, "custom.partial.avg")
-	require.NotContains(gotNames, "custom.partial.count")
-	require.NotContains(gotNames, "custom.partial.max")
-	// dan.histogram.* is dropped by prefix.
-	require.NotContains(gotNames, "dan.histogram.avg")
-	require.NotContains(gotNames, "dan.histogram.count")
-	require.NotContains(gotNames, "dan.histogram.max")
 }
 
 func TestDemuxNoAggOptionIsDisabledByDefault(t *testing.T) {
@@ -359,7 +289,7 @@ func TestDemuxNoAggWorkersUseSharedQueue(t *testing.T) {
 
 	demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		demux.SendSamplesWithoutAggregation(metrics.MetricSampleBatch{
 			{
 				Name:      fmt.Sprintf("metric.%d", i),
@@ -372,7 +302,7 @@ func TestDemuxNoAggWorkersUseSharedQueue(t *testing.T) {
 
 	require.Len(t, demux.statsd.noAggSamplesChan, 5)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		batch := <-demux.statsd.noAggSamplesChan
 		require.Len(t, batch, 1)
 		require.Equal(t, fmt.Sprintf("metric.%d", i), batch[0].Name)
@@ -818,6 +748,76 @@ func TestUpdateMetricFilterList(t *testing.T) {
 	}, time.Second, time.Millisecond)
 
 	filterList.SetMetricFilterList([]string{"more.metric"}, false, nil)
+}
+
+func TestMetricFilterListPrefixHistogramAggregates(t *testing.T) {
+	require := require.New(t)
+
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("metric_filterlist_prefix", []map[string]interface{}{
+		{
+			"prefix":        "custom.",
+			"except_prefix": []string{"custom.histogram."},
+			"except_exact":  []string{"custom.partial.avg"},
+		},
+		{
+			"prefix": "dan.histogram.",
+		},
+	})
+	opts := demuxTestOptions()
+	deps := createDemultiplexerAgentTestDeps(t)
+	filterList := filterlistimpl.NewFilterList(deps.Log, mockConfig, deps.Telemetry)
+
+	demux := InitAndStartAgentDemultiplexer(
+		deps.Log,
+		NewForwarderTest(deps.Log),
+		deps.OrchestratorFwd,
+		opts,
+		deps.EventPlatform,
+		deps.HaAgent,
+		deps.Compressor,
+		deps.Tagger,
+		filterList,
+		"",
+	)
+	defer demux.Stop()
+
+	s := &MockSerializerIterableSerie{}
+	s.On("AreSeriesEnabled").Return(true)
+	s.On("AreSketchesEnabled").Return(true)
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
+	demux.aggregator.serializer = s
+	demux.sharedSerializer = s
+
+	ts := 32.0
+	for _, name := range []string{"custom.histogram", "custom.partial", "dan.histogram"} {
+		demux.AggregateSample(metrics.MetricSample{
+			Name: name, Value: 42, Mtype: metrics.HistogramType, Timestamp: ts,
+		})
+	}
+
+	require.Eventually(func() bool {
+		return len(demux.statsd.workers[0].samplesChan) == 0
+	}, time.Second, time.Millisecond)
+	demux.ForceFlushToSerializer(time.Unix(int64(ts+30), 0), true, false)
+
+	gotNames := make([]string, 0, len(s.series))
+	for _, serie := range s.series {
+		gotNames = append(gotNames, serie.Name)
+	}
+
+	// custom.histogram.* is excepted by except_prefix.
+	require.Contains(gotNames, "custom.histogram.avg")
+	require.Contains(gotNames, "custom.histogram.count")
+	require.Contains(gotNames, "custom.histogram.max")
+	// custom.partial.avg is excepted by except_exact; other aggregates are dropped.
+	require.Contains(gotNames, "custom.partial.avg")
+	require.NotContains(gotNames, "custom.partial.count")
+	require.NotContains(gotNames, "custom.partial.max")
+	// dan.histogram.* is dropped by prefix.
+	require.NotContains(gotNames, "dan.histogram.avg")
+	require.NotContains(gotNames, "dan.histogram.count")
+	require.NotContains(gotNames, "dan.histogram.max")
 }
 
 type DemultiplexerAgentTestDeps struct {
