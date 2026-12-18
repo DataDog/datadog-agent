@@ -141,6 +141,12 @@ func (m *EBPFMonitors) SendStats() error {
 			}
 		}
 
+		if resolvers.UsageRecorder != nil {
+			if err := resolvers.UsageRecorder.SendStats(); err != nil {
+				return fmt.Errorf("failed to send sbom_usage stats: %w", err)
+			}
+		}
+
 		if resolvers.HashResolver != nil {
 			if err := resolvers.HashResolver.SendStats(); err != nil {
 				return fmt.Errorf("failed to send hash_resolver stats: %w", err)
@@ -231,8 +237,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		return
 	}
 
-	var notCritical *path.ErrPathResolutionNotCritical
-	if errors.As(event.Error, &notCritical) {
+	if _, ok := errors.AsType[*path.ErrPathResolutionNotCritical](event.Error); ok {
 		return
 	}
 
@@ -244,8 +249,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		)
 	}
 
-	var pathErr *path.ErrPathResolution
-	if errors.As(event.Error, &pathErr) {
+	if pathErr, ok := errors.AsType[*path.ErrPathResolution](event.Error); ok {
 		m.ebpfProbe.probe.DispatchCustomEvent(
 			NewAbnormalEvent(m.ebpfProbe.GetAgentContainerContext(), events.AbnormalPathRuleID, events.AbnormalPathRuleDesc, event, scrubber, pathErr.Err, opts),
 		)
@@ -257,8 +261,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		)
 	}
 
-	var brokenLineageErr *model.ErrProcessBrokenLineage
-	if errors.As(event.Error, &brokenLineageErr) {
+	if _, ok := errors.AsType[*model.ErrProcessBrokenLineage](event.Error); ok {
 		m.ebpfProbe.probe.DispatchCustomEvent(
 			NewAbnormalEvent(m.ebpfProbe.GetAgentContainerContext(), events.BrokenProcessLineageErrorRuleID, events.BrokenProcessLineageErrorRuleDesc, event, scrubber, event.Error, opts),
 		)

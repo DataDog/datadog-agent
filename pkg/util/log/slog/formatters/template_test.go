@@ -132,7 +132,7 @@ func TestTemplateFormatterWithNs(t *testing.T) {
 
 	result := formatter(context.Background(), record)
 	assert.Contains(t, result, " | test")
-	nsPart := strings.Split(result, " | ")[0]
+	nsPart, _, _ := strings.Cut(result, " | ")
 	assert.Regexp(t, `^\d+$`, nsPart)
 }
 

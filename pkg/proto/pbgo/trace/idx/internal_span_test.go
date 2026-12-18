@@ -7,6 +7,7 @@ package idx
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	sync "sync"
 	"testing"
@@ -519,7 +520,7 @@ func TestInternalSpan_CloneConcurrentSafe(t *testing.T) {
 	// Goroutine 1: Modify original span
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			originalSpan.SetStringAttribute("original.attr", "original-value")
 			_, found := originalSpan.GetAttributeAsString("original.attr")
 			assert.True(t, found)
@@ -529,7 +530,7 @@ func TestInternalSpan_CloneConcurrentSafe(t *testing.T) {
 	// Goroutine 2: Modify cloned span
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			clonedSpan.SetStringAttribute("cloned.attr", "cloned-value")
 			_, found := clonedSpan.GetAttributeAsString("cloned.attr")
 			assert.True(t, found)
@@ -657,11 +658,9 @@ func TestRemapAttributes_KeyOverlap(t *testing.T) {
 
 	// Run remapAttributes multiple times to catch the race (since map iteration is random)
 	failures := 0
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		testAttrs := make(map[uint32]*AnyValue)
-		for k, v := range attrs {
-			testAttrs[k] = v
-		}
+		maps.Copy(testAttrs, attrs)
 
 		remapAttributes(testAttrs, remapFunc)
 
@@ -703,7 +702,7 @@ func TestDoubleCompactStrings_CorruptsSharedSpans(t *testing.T) {
 	attrVal2Ref := strings.Add("chunk2.attr.value")
 
 	// Add some unused strings so compaction actually changes indices
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		strings.Add("unused_" + string(rune('a'+i)))
 	}
 
@@ -820,16 +819,16 @@ func createBenchmarkPayload(numChunks, spansPerChunk, attrsPerSpan int) *TracerP
 	strings := NewStringTable()
 
 	// Add some unused strings to simulate real-world scenario
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		strings.Add("unused_string_" + string(rune('a'+i%26)) + string(rune('0'+i%10)))
 	}
 
 	chunks := make([]*TraceChunk, numChunks)
-	for c := 0; c < numChunks; c++ {
+	for c := range numChunks {
 		spans := make([]*Span, spansPerChunk)
-		for s := 0; s < spansPerChunk; s++ {
+		for s := range spansPerChunk {
 			attrs := make(map[uint32]*AnyValue, attrsPerSpan)
-			for a := 0; a < attrsPerSpan; a++ {
+			for a := range attrsPerSpan {
 				keyRef := strings.Add("attr_key_" + string(rune('a'+a%26)))
 				valRef := strings.Add("attr_val_" + string(rune('a'+a%26)))
 				attrs[keyRef] = &AnyValue{Value: &AnyValue_StringValueRef{StringValueRef: valRef}}

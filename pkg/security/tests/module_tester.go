@@ -895,6 +895,8 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 
 	secconfig.Probe.ERPCDentryResolutionEnabled = !opts.disableERPCDentryResolution
 	secconfig.Probe.MapDentryResolutionEnabled = !opts.disableMapDentryResolution
+	secconfig.RuntimeSecurity.SBOMResolverUsageEnabled = opts.enableSBOMUsage
+	secconfig.RuntimeSecurity.SBOMUsageHostEnabled = opts.enableSBOMUsage
 
 	return emconfig, secconfig, nil
 }

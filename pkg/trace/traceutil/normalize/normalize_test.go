@@ -63,7 +63,7 @@ func TestNormalizeTag(t *testing.T) {
 		{
 			in: func() string {
 				b := bytes.NewBufferString("a")
-				for i := 0; i < 799; i++ {
+				for range 799 {
 					_, err := b.WriteRune('🐶')
 					assert.NoError(t, err)
 				}

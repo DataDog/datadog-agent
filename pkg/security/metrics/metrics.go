@@ -391,11 +391,11 @@ var (
 	// MetricSBOMResolverSBOMCacheMiss is the name of the metric used to report the number of SBOMs that weren't in cache
 	// Tags: -
 	MetricSBOMResolverSBOMCacheMiss = newRuntimeMetric(".sbom_resolver.sbom_cache.miss")
-	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs sent to the core agent,
+	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of usage reports sent to the core agent,
 	// and to a command that collects workloads, such as agent check, while it runs
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwarded = newRuntimeMetric(".sbom_resolver.enriched_sbom_forwarded")
-	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of enriched SBOMs dropped instead of being forwarded to the core agent
+	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of usage reports dropped instead of being forwarded to the core agent
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwardDropped = newRuntimeMetric(".sbom_resolver.enriched_sbom_forward_dropped")
 
@@ -441,7 +441,7 @@ var (
 	// Tags: -
 	MetricCGroupResolverFallbackSucceed = newRuntimeMetric(".cgroup_resolver.fallback_succeed")
 	// MetricCGroupResolverFallbackFailed is the name of the metric used to report the number of failed fallbacks
-	// Tags: -
+	// Tags: reason ('stat_failed', 'not_found', 'no_mountpoint', 'empty_cgroup_id', 'unknown')
 	MetricCGroupResolverFallbackFailed = newRuntimeMetric(".cgroup_resolver.fallback_failed")
 	// MetricCGroupResolverRemainingPids is the name of the metric used to report when a cgroup being delete still has pids
 	// Tags: -

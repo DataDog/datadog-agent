@@ -1,6 +1,6 @@
 {
   "generated_by": "dda inv gpu.sync-redapl-contract",
-  "dd_source_ref": "53446597706d69aea834d862b95cbc2d85fa256f",
+  "dd_source_ref": "e57435164df385df93a00d5c906d5b0974d67060",
   "schema_path": "domains/redapl/shared/udm/specs/resources/generic/gpu_device.yaml",
   "resource_type": "gpu_device",
   "relationships": [
@@ -19,9 +19,9 @@
     },
     {
       "cardinality": "many",
-      "references": "gpu_nvswitch",
+      "references": "gpu_fabric_switch",
       "type": "connects",
-      "source": "[.switch_connections[]?.switch_id] | unique"
+      "source": "[.links[]? | select(.remote_type == \"switch\" and .remote_switch_id != null) | .remote_switch_id] | unique"
     }
   ],
   "properties": {
@@ -158,6 +158,47 @@
         }
       }
     },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "required": true
+          },
+          "port": {
+            "type": "int32",
+            "required": true
+          },
+          "version": {
+            "type": "string"
+          },
+          "remote_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "gpu",
+              "switch",
+              "other",
+              "unknown"
+            ]
+          },
+          "remote_gpu_uuid": {
+            "type": "string"
+          },
+          "remote_switch_id": {
+            "type": "string"
+          },
+          "remote_port": {
+            "type": "int32"
+          },
+          "remote_pci_bus_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "gpu_peers": {
       "type": "array",
       "items": {
@@ -186,94 +227,10 @@
                 "type": "boolean"
               }
             }
-          },
-          "direct_nvlinks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "nvlink_port": {
-                  "type": "int32",
-                  "required": true
-                },
-                "remote_nvlink_port": {
-                  "type": "int32"
-                },
-                "remote_pci_bus_id": {
-                  "type": "string"
-                },
-                "version": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "switch_connections": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "switch_id": {
-            "type": "string",
-            "required": true
-          },
-          "nvlinks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "nvlink_port": {
-                  "type": "int32",
-                  "required": true
-                },
-                "remote_port": {
-                  "type": "int32"
-                },
-                "remote_pci_bus_id": {
-                  "type": "string"
-                },
-                "version": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "unresolved_nvlinks": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "nvlink_port": {
-            "type": "int32",
-            "required": true
-          },
-          "remote_type": {
-            "type": "string",
-            "enum": [
-              "gpu",
-              "switch",
-              "other",
-              "unknown"
-            ]
-          },
-          "remote_pci_bus_id": {
-            "type": "string"
-          },
-          "remote_port": {
-            "type": "int32"
-          },
-          "version": {
-            "type": "string"
           }
         }
       }
     }
   },
-  "content_sha256": "cdbc3b5ae72971b0e3426514c586ec07141c8b5acd96b2dc609e8a5ea660dc61"
+  "content_sha256": "07b028034cd28702715cf7432dad292219a4c280e3417be9262bb7e8b568129f"
 }

@@ -34,16 +34,17 @@ const (
 // PodDeletionSource is the event source of the deleted pods, which it watches with a RetryWatcher without storing the
 // pods. It filters the deletion events on the client, so it reports every deletion, including forced ones.
 type PodDeletionSource struct {
-	backoff  wait.Backoff
-	client   kubernetes.Interface
-	clock    clock.Clock
-	mu       sync.Mutex
-	handlers []cache.ResourceEventHandler
+	backoff   wait.Backoff
+	client    kubernetes.Interface
+	namespace string
+	clock     clock.Clock
+	mu        sync.Mutex
+	handlers  []cache.ResourceEventHandler
 }
 
 // NewPodDeletionSource creates a new pod deletion event source, which watches from Run until its stop channel is
 // closed. The watcher will use exponential backoff to retry 410 Gone errors (resource version expired).
-func NewPodDeletionSource(client kubernetes.Interface) *PodDeletionSource {
+func NewPodDeletionSource(client kubernetes.Interface, namespace string) *PodDeletionSource {
 	// Same as reflectors
 	backoff := wait.Backoff{
 		Cap:      30 * time.Second,
@@ -54,9 +55,10 @@ func NewPodDeletionSource(client kubernetes.Interface) *PodDeletionSource {
 	}
 
 	return &PodDeletionSource{
-		backoff: backoff,
-		client:  client,
-		clock:   clock.RealClock{},
+		backoff:   backoff,
+		client:    client,
+		namespace: namespace,
+		clock:     clock.RealClock{},
 	}
 }
 
@@ -111,7 +113,7 @@ func (w *PodDeletionSource) getInitialResourceVersion(ctx context.Context) (stri
 		Limit: 1,
 	}
 
-	podList, err := w.client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, listOpts)
+	podList, err := w.client.CoreV1().Pods(w.namespace).List(ctx, listOpts)
 	if err != nil {
 		return "", fmt.Errorf("failed to get initial resource version: %w", err)
 	}
@@ -123,7 +125,7 @@ func (w *PodDeletionSource) getInitialResourceVersion(ctx context.Context) (stri
 // RetryWatcher occurs. In the later case the [errors.StatusError] object is returned.
 func (w *PodDeletionSource) runWatch(ctx context.Context, resourceVersion string) error {
 	watchFunc := func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-		return w.client.CoreV1().Pods(metav1.NamespaceAll).Watch(ctx, options)
+		return w.client.CoreV1().Pods(w.namespace).Watch(ctx, options)
 	}
 
 	retryWatcher, err := toolswatch.NewRetryWatcherWithContext(ctx, resourceVersion, &cache.ListWatch{

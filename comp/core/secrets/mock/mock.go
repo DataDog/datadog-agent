@@ -17,6 +17,7 @@ import (
 
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/comp/core/secrets/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 // Mock is a mock of the secret Component useful for testing
@@ -58,7 +59,7 @@ func (m *Mock) Resolve(data []byte, origin string, _ string, _ string, notify bo
 	unknownSecrets := []string{}
 	w := &utils.Walker{
 		Resolver: func(path []string, value string) (string, error) {
-			if ok, handle := utils.IsEnc(value); ok {
+			if ok, handle := secret.ParseEnc(value); ok {
 				if secretValue, ok := m.secretsCache[handle]; ok {
 					// notify subscriptions
 					if notify {

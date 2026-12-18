@@ -10,8 +10,22 @@ package discovery
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/atomic"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	model "github.com/DataDog/agent-payload/v5/process"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
+	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
+	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 )
 
 func TestDiscoveryCollector_List(t *testing.T) {
@@ -476,8 +490,57 @@ func TestDiscoverCRDResourceKind(t *testing.T) {
 			}},
 		},
 	}}
-	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1")
+	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, nil))
 	if assert.NoError(t, err) {
 		assert.Equal(t, "Person", collector.Metadata().Kind)
+	}
+}
+
+// TestDiscoverCRDResourceTagger checks that a discovered custom resource gets the tagger of the inventory, which gives
+// Argo Rollouts the tags of their autoscalers.
+func TestDiscoverCRDResourceTagger(t *testing.T) {
+	const (
+		groupVersion  = "argoproj.io/v1alpha1"
+		autoscalerTag = "kube_autoscaler_kind:horizontalpodautoscaler"
+	)
+	fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{
+		taggertypes.NewKubernetesAutoscaledWorkloadEntityID("argo_rollout", "default", "rollout"): {autoscalerTag},
+	})
+	discovery := &DiscoveryCollector{cache: DiscoveryCache{
+		CollectorForVersion: map[CollectorVersion]struct{}{
+			{GroupVersion: groupVersion, Kind: "rollouts"}: {},
+		},
+		Resources: []*v1.APIResourceList{
+			{GroupVersion: groupVersion, APIResources: []v1.APIResource{{Name: "rollouts", Kind: "Rollout", Namespaced: true}}},
+		},
+	}}
+	collector, err := discovery.DiscoverCRDResource("rollouts", groupVersion, inventory.NewCollectorInventory(mockconfig.New(t), nil, fakeTagger))
+	require.NoError(t, err)
+
+	uid := t.Name()
+	t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+	rollout := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": groupVersion,
+		"kind":       "Rollout",
+		"metadata":   map[string]interface{}{"name": "rollout", "namespace": "default", "uid": uid, "resourceVersion": "1"},
+	}}
+	rcfg := &collectors.CollectorRunConfig{Config: orchestratorconfig.NewDefaultOrchestratorConfig(nil), MsgGroupRef: atomic.NewInt32(0)}
+	result, err := collector.Process(rcfg, []interface{}{rollout})
+	require.NoError(t, err)
+	require.Len(t, result.Result.ManifestMessages, 1)
+
+	want := []*model.Manifest{{
+		Type:            int32(collector.Metadata().NodeType),
+		ResourceVersion: "1",
+		Uid:             uid,
+		ContentType:     "json",
+		Version:         "v1",
+		Tags:            []string{"kube_api_version:" + groupVersion, autoscalerTag},
+		ApiVersion:      groupVersion,
+		Kind:            "Rollout",
+	}}
+	got := result.Result.ManifestMessages[0].(*model.CollectorManifestCR).Manifest.Manifests
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(model.Manifest{}, "Content")); diff != "" {
+		t.Errorf("manifest mismatch (-want +got):\n%s", diff)
 	}
 }

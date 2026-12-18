@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	defaultforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/impl"
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter/internal/metadata"
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/inframetadata"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/util/otel"
@@ -179,6 +180,7 @@ type Exporter struct {
 	coatGWUsageMetric telemetry.Gauge
 	ipath             ingestionPath
 	standalone        bool
+	metadataSubmitter *metadata.Submitter
 
 	// workloadIdentity caches the result of detectWorkloadIdentity, which makes
 	// network calls on ECS Fargate (the ECS Task Metadata Endpoint v4) and on
@@ -293,10 +295,7 @@ func NewExporter(
 	ipath ingestionPath,
 	standalone bool,
 ) (*Exporter, error) {
-	var extraTags []string
-	if cfg.Metrics.Tags != "" {
-		extraTags = strings.Split(cfg.Metrics.Tags, ",")
-	}
+	extraTags := parseMetricsTags(cfg.Metrics.Tags)
 	params.Logger.Info("serializer exporter configuration", zap.Bool("host_metadata_enabled", cfg.HostMetadata.Enabled),
 		zap.Strings("extra_tags", extraTags),
 		zap.String("apm_receiver_url", cfg.Metrics.APMStatsReceiverAddr),
@@ -318,6 +317,19 @@ func NewExporter(
 		standalone:        standalone,
 		workloadIdentity:  newWorkloadIdentityCache(),
 	}, nil
+}
+
+// parseMetricsTags splits the comma-separated metrics.tags setting into tags. It trims the
+// whitespace around each tag, so "a:b, c:d" gives c:d rather than " c:d", and drops empty
+// entries. It returns nil when no tag remains.
+func parseMetricsTags(tags string) []string {
+	var parsed []string
+	for tag := range strings.SplitSeq(tags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			parsed = append(parsed, tag)
+		}
+	}
+	return parsed
 }
 
 // metricTags returns the tags added to every translated metric.
@@ -354,6 +366,9 @@ func (e *Exporter) ConsumeMetrics(ctx context.Context, ld pmetric.Metrics) error
 	rmt, err := e.tr.MapMetrics(ctx, ld, consumer, e.gatewayUsage.GetHostFromAttributesHandler())
 	if err != nil {
 		return err
+	}
+	if e.metadataSubmitter != nil {
+		e.metadataSubmitter.Submit(consumer.metricMetadata()...)
 	}
 	hostname, err := e.hostGetter(ctx)
 	if err != nil {

@@ -118,7 +118,7 @@ func (e codedOracleError) Code() int     { return int(e) }
 func (e codedOracleError) Error() string { return fmt.Sprintf("native Oracle error %d", int(e)) }
 
 func TestRecoveryErrorClassification(t *testing.T) {
-	for _, code := range []int{28, 1012, 3113, 3114, 3135, 1000, 1013, 3106, 3146, 3156, 6413, 12161, 1033, 1089} {
+	for _, code := range []int{28, 1012, 3113, 3114, 3135, 1000, 1013, 2396, 3106, 3146, 3156, 6413, 12161, 1033, 1089} {
 		for _, err := range []error{network.NewOracleError(code), codedOracleError(code)} {
 			require.True(t, shouldReconnect(err), "%T code %d", err, code)
 			require.True(t, shouldReconnect(fmt.Errorf("query: %w", err)), "%T code %d", err, code)
@@ -291,7 +291,7 @@ func TestSocketTimeoutIsTwiceOperationDeadline(t *testing.T) {
 	c, _ := operationCheck(t)
 	for _, configured := range []int{0, -1, 1, 20, int(^uint(0) >> 1)} {
 		c.config.QueryTimeout = configured
-		options, err := goora.ParseConfig(buildGoOraURL(c))
+		options, err := goora.ParseConfig(buildGoOraURL(c, c.config.SocketTimeoutString()))
 		require.NoError(t, err)
 		require.Equal(t, 2*c.config.QueryTimeoutDuration(), options.Timeout)
 	}
@@ -346,9 +346,9 @@ func TestSetupStatementsHaveIndependentDeadlines(t *testing.T) {
 			require.NoError(t, ctx.Err())
 			return driver.RowsAffected(1), nil
 		}})
-		err := execWithDeadline(c, db, "first setup statement")
+		err := execWithDeadline(context.Background(), c, db, "first setup statement")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorIs(t, err, failure)
-		require.NoError(t, execWithDeadline(c, db, "later setup statement"))
+		require.NoError(t, execWithDeadline(context.Background(), c, db, "later setup statement"))
 	})
 }

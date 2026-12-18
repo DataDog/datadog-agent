@@ -38,7 +38,10 @@ func typedInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVe
 
 // dynamicInformer returns the informer of a resource from the dynamic informer factory, which stores unstructured
 // objects.
-func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
+func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource, clusterScoped bool) (cache.SharedIndexInformer, error) {
+	if clusterScoped && f.ClusterDynamicInformerFactory != nil {
+		return f.ClusterDynamicInformerFactory.ForResource(gvr).Informer(), nil
+	}
 	return f.DynamicInformerFactory.ForResource(gvr).Informer(), nil
 }
 
@@ -59,7 +62,7 @@ func unassignedPodInformer(f *collectors.OrchestratorInformerFactory, gvr schema
 // podDeletionSource reports the deleted pods without storing the pods, because an informer would store every pod of
 // the cluster.
 func podDeletionSource(rcfg *collectors.CollectorRunConfig) sources.EventSource {
-	return sources.NewPodDeletionSource(rcfg.APIClient.Cl)
+	return sources.NewPodDeletionSource(rcfg.APIClient.Cl, rcfg.Namespace)
 }
 
 // genericInformer is the informer of a resource that a typed informer factory returns.

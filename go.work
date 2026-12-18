@@ -175,6 +175,7 @@ use (
 	pkg/util/hostname/validate
 	pkg/util/hostport
 	pkg/util/http
+	pkg/util/installinfo
 	pkg/util/json
 	pkg/util/jsonquery
 	pkg/util/kubernetes/apiserver/common/namespace
@@ -187,6 +188,7 @@ use (
 	pkg/util/quantile
 	pkg/util/quantile/sketchtest
 	pkg/util/scrubber
+	pkg/util/secret
 	pkg/util/sort
 	pkg/util/startstop
 	pkg/util/statstracker
