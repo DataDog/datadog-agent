@@ -902,9 +902,10 @@ impl YamlCache {
     ///
     /// For `datadog.yaml`, a winning pre-fleet `ENC[...]` handle (env, then the gated file)
     /// resolves at `SourceSecret` (priority 7) before `MergeFleetPolicy` (priority 5), so it
-    /// outranks fleet policy and stays [`Tri::Unknown`]. Handles inside a fleet policy file
-    /// (`MergeFleetPolicy` never resolves secrets) or in system-probe config (`LoadSystemProbe`
-    /// never calls `resolveSecrets`) read as [`Tri::False`].
+    /// outranks fleet policy and stays [`Tri::Unknown`] (even when no secret backend is
+    /// configured; see the module doc). Handles inside a fleet policy file (`MergeFleetPolicy`
+    /// never resolves secrets) or in system-probe config (`LoadSystemProbe` never calls
+    /// `resolveSecrets`) read as [`Tri::False`].
     pub(super) fn resolve_tri(
         &mut self,
         base_path: &str,
@@ -918,7 +919,10 @@ impl YamlCache {
     /// [`Tri`]. `None` when no source sets `key`.
     ///
     /// Pre-fleet ENC handles in `datadog.yaml` (or its env binding) resolve at `SourceSecret`,
-    /// before fleet policy, so they stay [`Tri::Unknown`] and outrank fleet policy. An
+    /// before fleet policy, so they stay [`Tri::Unknown`] and outrank fleet policy (even when
+    /// no secret backend is configured; see the module doc). Reading `base_path` first means
+    /// a stalled `base_path` holds the gate even when a fleet policy is readable, and a
+    /// winning pre-fleet handle short-circuits before touching a stalled fleet file. An
     /// unresolved handle in a fleet policy, or in system-probe config, is [`Tri::False`].
     fn resolve_tri_with_policies(
         &mut self,
@@ -1033,9 +1037,10 @@ impl YamlCache {
     /// The effective `infrastructure_mode` after the fleet merge, as a plain runtime
     /// `GetString("infrastructure_mode")` would see it.
     ///
-    /// A pre-fleet `ENC[...]` handle resolves at `SourceSecret` and outranks fleet policy.
-    /// A handle inside the fleet policy file is never resolved and does not equal
-    /// `"end_user_device"`.
+    /// A pre-fleet `ENC[...]` handle resolves at `SourceSecret` before `MergeFleetPolicy`,
+    /// outranks fleet policy, and stays [`Tri::Unknown`] (even when no secret backend is
+    /// configured; see the module doc). A handle inside the fleet policy file is never
+    /// resolved and does not equal `"end_user_device"`.
     pub(super) fn end_user_device_effective(&mut self, agent_path: &str) -> Tri {
         let pre_fleet = self.resolve_string_pre_fleet(agent_path, "infrastructure_mode");
         if pre_fleet
@@ -1102,10 +1107,15 @@ impl YamlCache {
     /// System-probe gates do not inherit `fleet_policies_dir` from a sibling
     /// `datadog.yaml`, matching `applyFleetPolicy` on the system-probe config object.
     fn fleet_policies_dir(&mut self, config_path: &str) -> Option<String> {
-        if let Some(dir) = env_bindings::env_var_value("DD_FLEET_POLICIES_DIR") {
-            return Some(dir);
-        }
-        if let Some(dir) = self.string_at(config_path, "fleet_policies_dir") {
+        let configured = env_bindings::env_var_value("DD_FLEET_POLICIES_DIR")
+            .or_else(|| self.string_at(config_path, "fleet_policies_dir"));
+        if let Some(dir) = configured {
+            if agent_yaml::is_secret_handle(&dir) {
+                log::warn!(
+                    "config gate: fleet_policies_dir is an unresolved secret handle; skipping fleet policies"
+                );
+                return None;
+            }
             return Some(dir);
         }
         crate::platform::fleet_policies_dir_fallback().map(path_to_string)
@@ -3876,6 +3886,110 @@ process_config:
             let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
             fx.agent("vdi:\n  enabled: ENC[vdi]\n");
             assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
+        }
+
+        // macOS logon_duration / notable_events: ENC[...] opens system-probe on macOS, not Linux.
+        for yaml in [
+            "logon_duration:\n  enabled: ENC[logon]\n",
+            "notable_events:\n  enabled: ENC[notable]\n",
+        ] {
+            {
+                let fx = Gate::on(HostOs::MacOs);
+                let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+                fx.agent(yaml);
+                assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+            }
+            {
+                let fx = Gate::on(HostOs::Linux);
+                let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+                fx.agent(yaml);
+                assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
+            }
+        }
+    }
+
+    #[test]
+    fn tri_kleene_truth_tables() {
+        use Tri::{False as F, True as T, Unknown as U};
+
+        assert_eq!(!T, F);
+        assert_eq!(!F, T);
+        assert_eq!(!U, U);
+
+        assert_eq!(T & T, T);
+        assert_eq!(T & F, F);
+        assert_eq!(T & U, U);
+        assert_eq!(F & T, F);
+        assert_eq!(F & F, F);
+        assert_eq!(F & U, F);
+        assert_eq!(U & T, U);
+        assert_eq!(U & F, F);
+        assert_eq!(U & U, U);
+
+        assert_eq!(T | T, T);
+        assert_eq!(T | F, T);
+        assert_eq!(T | U, T);
+        assert_eq!(F | T, T);
+        assert_eq!(F | F, F);
+        assert_eq!(F | U, U);
+        assert_eq!(U | T, T);
+        assert_eq!(U | F, U);
+        assert_eq!(U | U, U);
+
+        assert!(T.possibly());
+        assert!(U.possibly());
+        assert!(!F.possibly());
+    }
+
+    #[test]
+    fn enc_secret_handle_on_fleet_policies_dir_skips_fleet_policies() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: true\n");
+            fx.env("DD_FLEET_POLICIES_DIR", "ENC[fleet-dir]");
+            let mut cache = YamlCache::default();
+            assert_eq!(cache.fleet_policies_dir(&agent), None);
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        {
+            let fx = Gate::new();
+            let agent =
+                fx.agent("fleet_policies_dir: ENC[fleet-dir]\napm_config:\n  enabled: true\n");
+            let mut cache = YamlCache::default();
+            assert_eq!(cache.fleet_policies_dir(&agent), None);
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_and_stall_ordering() {
+        // Pre-fleet ENC[...] short-circuits before reading a stalled fleet policy file.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: ENC[apm-enabled]\n");
+            let fleet = fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: false\n");
+            let _policy = crate::stop::testing::stall(&Path::new(&fleet).join(AGENT_POLICY));
+            assert!(matches!(
+                condition_config_any_outcome(&[term(&agent, "apm_config.enabled")]),
+                GateOutcome::Open
+            ));
+            assert!(matches!(
+                condition_config_none_outcome(&[term(&agent, "apm_config.enabled")]),
+                GateOutcome::Closed
+            ));
+        }
+
+        // Reading base_path first to detect pre-fleet ENC[...] means a stalled base_path
+        // holds the gate even when a fleet policy is readable.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: false\n");
+            let _fleet = fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: true\n");
+            let _stalled = crate::stop::testing::stall(Path::new(&agent));
+            assert!(matches!(
+                condition_config_any_outcome(&[term(&agent, "apm_config.enabled")]),
+                GateOutcome::Stalled(_)
+            ));
         }
     }
 }
