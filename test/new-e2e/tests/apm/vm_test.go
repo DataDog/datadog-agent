@@ -35,17 +35,19 @@ import (
 type VMFakeintakeSuite struct {
 	e2e.BaseSuite[environments.Host]
 	transport    transport
+	adp          bool
 	extraLogging bool
 }
 
 // NewVMFakeintakeSuite returns a new VMFakeintakeSuite
-func NewVMFakeintakeSuite(tr transport) *VMFakeintakeSuite {
+func NewVMFakeintakeSuite(tr transport, adp bool) *VMFakeintakeSuite {
 	extraLogging := false
 	if v, found := os.LookupEnv("EXTRA_LOGGING"); found {
 		extraLogging, _ = strconv.ParseBool(v)
 	}
 	return &VMFakeintakeSuite{
 		transport:    tr,
+		adp:          adp,
 		extraLogging: extraLogging,
 	}
 }
@@ -58,6 +60,11 @@ func (s *VMFakeintakeSuite) SetupSuite() {
 
 	// Pre-pull Docker image once for all tests to avoid network timeout issues during test execution
 	s.Env().RemoteHost.MustExecute("docker pull ghcr.io/datadog/apps-tracegen:" + apps.Version)
+
+	if s.adp {
+		assertADPOwnsTraceReceiver(s.T(), s.Env().RemoteHost, "")
+		assertADPNativeTraceIntake(s.T(), s.Env().RemoteHost, "")
+	}
 }
 
 func vmProvisionerOpts(opts ...awshost.ProvisionerOption) []awshost.ProvisionerOption {
@@ -85,16 +92,16 @@ sudo usermod -a -G docker dd-agent
 	return opts
 }
 
-func vmSuiteOpts(tr transport, opts ...awshost.ProvisionerOption) []e2e.SuiteOption {
+func vmSuiteOpts(tr transport, adp bool, opts ...awshost.ProvisionerOption) []e2e.SuiteOption {
 	opts = vmProvisionerOpts(opts...)
 	options := []e2e.SuiteOption{
 		e2e.WithProvisioner(awshost.Provisioner(opts...)),
-		e2e.WithStackName(fmt.Sprintf("apm-vm-suite-%s", tr)),
+		e2e.WithStackName(fmt.Sprintf("apm-vm-suite-%s%s", tr, adpSuffix(adp))),
 	}
 	return options
 }
 
-func vmAgentConfig(tr transport, extra string) string {
+func vmAgentConfig(tr transport, adp bool, extra string) string {
 	var cfg string
 	switch tr {
 	case uds:
@@ -107,27 +114,31 @@ apm_config.receiver_socket: /var/run/datadog/apm.socket
 apm_config.enabled: true
 `
 	}
+	if adp {
+		cfg += adpVMConfig
+	}
 	return cfg + extra
 }
 
 // TestVMFakeintakeSuiteUDS runs basic Trace Agent tests over the UDS transport
 func TestVMFakeintakeSuiteUDS(t *testing.T) {
-	options := vmSuiteOpts(uds,
-		// Enable the UDS receiver in the trace-agent
-		awshost.WithRunOptions(ec2.WithAgentOptions(agentparams.WithAgentConfig(vmAgentConfig(uds, "")))))
-	e2e.Run(t, NewVMFakeintakeSuite(uds), options...)
+	runVMSuite(t, uds, false)
 }
 
 // TestVMFakeintakeSuiteTCP runs basic Trace Agent tests over the TCP transport
 func TestVMFakeintakeSuiteTCP(t *testing.T) {
-	options := vmSuiteOpts(tcp,
-		awshost.WithRunOptions(
-			// Enable the UDS receiver in the trace-agent
-			ec2.WithAgentOptions(agentparams.WithAgentConfig(vmAgentConfig(tcp, ""))),
-			ec2.WithEC2InstanceOptions(),
-		),
-	)
-	e2e.Run(t, NewVMFakeintakeSuite(tcp), options...)
+	runVMSuite(t, tcp, false)
+}
+
+// TestVMFakeintakeSuiteTCPADP runs the same tests over TCP with ADP's native trace intake in front of the trace-agent
+func TestVMFakeintakeSuiteTCPADP(t *testing.T) {
+	runVMSuite(t, tcp, true)
+}
+
+func runVMSuite(t *testing.T, tr transport, adp bool) {
+	options := vmSuiteOpts(tr, adp,
+		awshost.WithRunOptions(ec2.WithAgentOptions(agentparams.WithAgentConfig(vmAgentConfig(tr, adp, "")))))
+	e2e.Run(t, NewVMFakeintakeSuite(tr, adp), options...)
 }
 
 func (s *VMFakeintakeSuite) TestTraceAgentMetrics() {
@@ -397,7 +408,7 @@ apm_config.probabilistic_sampler.hash_seed: 22
 `
 	opts := vmProvisionerOpts(awshost.WithRunOptions(
 		ec2.WithAgentOptions(
-			agentparams.WithAgentConfig(vmAgentConfig(s.transport, cfg)),
+			agentparams.WithAgentConfig(vmAgentConfig(s.transport, s.adp, cfg)),
 		),
 	))
 	s.UpdateEnv(awshost.Provisioner(opts...))
@@ -450,7 +461,7 @@ func (s *VMFakeintakeSuite) TestAPMModeEdge() {
 	cfg := `apm_config.mode: edge`
 	opts := vmProvisionerOpts(awshost.WithRunOptions(
 		ec2.WithAgentOptions(
-			agentparams.WithAgentConfig(vmAgentConfig(s.transport, cfg)),
+			agentparams.WithAgentConfig(vmAgentConfig(s.transport, s.adp, cfg)),
 		),
 	))
 	s.UpdateEnv(awshost.Provisioner(opts...))
@@ -602,7 +613,7 @@ agent_ipc:
 		vmProvisionerOpts(
 			awshost.WithRunOptions(
 				ec2.WithAgentOptions(
-					agentparams.WithAgentConfig(vmAgentConfig(s.transport, extraconfig)),
+					agentparams.WithAgentConfig(vmAgentConfig(s.transport, s.adp, extraconfig)),
 					secretsutils.WithUnixSetupScript(secretResolverPath, true),
 					agentparams.WithSkipAPIKeyInConfig(), // api_key is already provided in the config
 				),

@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "apm",
     srcs = [
+        "adp.go",
         "apm.go",
         "tests.go",
         "tracegen.go",
@@ -14,11 +15,13 @@ go_library(
         "//pkg/proto/pbgo/trace",
         "//pkg/proto/pbgo/trace/idx",
         "//test/e2e-framework/components/datadog/apps",
+        "//test/e2e-framework/components/datadog/dockeragentparams",
         "//test/e2e-framework/testing/components",
         "//test/e2e-framework/testing/utils/e2e/client/agentclient",
         "//test/fakeintake/aggregator",
         "//test/fakeintake/client",
         "@com_github_davecgh_go_spew//spew",
+        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@com_github_stretchr_testify//suite",
