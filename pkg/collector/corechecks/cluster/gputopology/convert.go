@@ -13,7 +13,6 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology/engine"
-	"github.com/DataDog/datadog-agent/pkg/util/gpu"
 )
 
 const (
@@ -116,26 +115,16 @@ func nodePools(nodes []engine.Node, label string) map[string][]engine.Node {
 	return pools
 }
 
-// untoleratedTaintKeys returns the sorted keys of the NoSchedule and
-// NoExecute taints of the GPU nodes with the label key that aren't GPU
-// resource taints, to tell users what to add to
+// untoleratedTaintKeys returns the sorted keys of the taints that make the GPU
+// nodes with the label key tainted, to tell users what to add to
 // gpu_topology.assumed_tolerations.
 func untoleratedTaintKeys(nodes []engine.Node, label string, tols []engine.Toleration) []string {
 	var keys []string
 	for _, n := range nodes {
-		if !hasGPUNodeWithLabel([]engine.Node{n}, label) {
+		if !isGPUNodeWithLabel(n, label) {
 			continue
 		}
-		for _, t := range n.Taints {
-			if t.Effect != engine.EffectNoSchedule && t.Effect != engine.EffectNoExecute {
-				continue
-			}
-			if isGPUResource(t.Key) {
-				continue
-			}
-			if slices.ContainsFunc(tols, func(tol engine.Toleration) bool { return toleratesTaint(tol, t) }) {
-				continue
-			}
+		for _, t := range engine.UntoleratedTaints(n, tols) {
 			keys = append(keys, t.Key)
 		}
 	}
@@ -143,38 +132,15 @@ func untoleratedTaintKeys(nodes []engine.Node, label string, tols []engine.Toler
 	return slices.Compact(keys)
 }
 
-// hasGPUNodeWithLabel tells whether a node with the label key has a GPU, as
-// the engine sees it (engine.HasGPU).
+// hasGPUNodeWithLabel tells whether one of the nodes has a GPU and the label
+// key.
 func hasGPUNodeWithLabel(nodes []engine.Node, label string) bool {
-	return slices.ContainsFunc(nodes, func(n engine.Node) bool {
-		_, found := n.Labels[label]
-		return found && engine.HasGPU(n)
-	})
+	return slices.ContainsFunc(nodes, func(n engine.Node) bool { return isGPUNodeWithLabel(n, label) })
 }
 
-// toleratesTaint follows Kubernetes' ToleratesTaint: an empty key with
-// Exists matches every taint, an empty effect matches every effect, and
-// Equal (the default operator) also compares the value.
-func toleratesTaint(tol engine.Toleration, t engine.Taint) bool {
-	if tol.Effect != "" && tol.Effect != t.Effect {
-		return false
-	}
-	if tol.Key == "" {
-		return tol.Operator == engine.OpExists
-	}
-	if tol.Key != t.Key {
-		return false
-	}
-	return tol.Operator == engine.OpExists || tol.Value == t.Value
-}
-
-// isGPUResource tells whether a taint key is a GPU resource name, whose
-// taints the engine tolerates (ExtendedResourceToleration).
-func isGPUResource(key string) bool {
-	if _, ok := gpu.ExtractSimpleGPUName(gpu.ResourceGPU(key)); ok {
-		return true
-	}
-	return gpu.IsNvidiaKubernetesResource(key)
+func isGPUNodeWithLabel(n engine.Node, label string) bool {
+	_, found := n.Labels[label]
+	return found && engine.HasGPU(n)
 }
 
 func matches(labels, selector map[string]string) bool {

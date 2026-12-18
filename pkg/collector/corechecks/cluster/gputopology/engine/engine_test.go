@@ -1040,3 +1040,16 @@ func TestHasGPU(t *testing.T) {
 		})
 	}
 }
+
+func TestUntoleratedTaints(t *testing.T) {
+	n := Node{Name: "n", Capacity: map[string]int{"nvidia.com/gpu": 4}, Taints: []Taint{
+		{Key: "nvidia.com/gpu", Effect: EffectNoSchedule},
+		{Key: "nvidia.com/gpu", Effect: EffectNoExecute},
+		{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+		{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+		{Key: "soft", Effect: EffectPreferNoSchedule},
+	}}
+	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2], n.Taints[3]}, UntoleratedTaints(n, nil))
+	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2]}, UntoleratedTaints(n, []Toleration{{Key: "dedicated", Value: "gpu"}}))
+	assert.Empty(t, UntoleratedTaints(Node{Name: "cpu", Taints: n.Taints}, nil), "no GPU resource")
+}

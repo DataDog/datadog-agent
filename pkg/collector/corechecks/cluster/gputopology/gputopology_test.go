@@ -421,8 +421,8 @@ func TestKAINodePools(t *testing.T) {
 	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Operator: "Equal", Value: "cpu"}}), "wrong value")
 	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Operator: "Exists", Effect: "NoExecute"}}), "wrong effect")
 	assert.Empty(t, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Value: "gpu"}}), "Equal is the default")
-	// GPU resource taints are skipped even when the device plugin is down,
-	// and so are CPU nodes and nodes without the coarsest label
+	// NoSchedule GPU resource taints are tolerated even when the device plugin
+	// is down, and CPU nodes and nodes without the coarsest label are skipped
 	e.setNode("plugin-down", rackNode("rack-3", "plugin-down"), 0, func(n *workloadmeta.KubernetesNode) {
 		n.Labels["nvidia.com/gpu.present"] = "true"
 		n.GPUCapacity, n.GPUAllocatable = nil, nil
@@ -436,6 +436,11 @@ func TestKAINodePools(t *testing.T) {
 		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "no-rack", Effect: "NoSchedule"}}
 	})
 	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1", "plugin-down", "cpu-tainted", "no-rack"), rackLabel, nil))
+	// A GPU resource taint is only tolerated with NoSchedule
+	e.setNode("gpu-noexecute", rackNode("rack-3", "gpu-noexecute"), 4, func(n *workloadmeta.KubernetesNode) {
+		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: nvidiaGPU, Value: "present", Effect: "NoExecute"}}
+	})
+	assert.Equal(t, []string{nvidiaGPU}, untoleratedTaintKeys(e.check.nodesOf(t, "gpu-noexecute"), rackLabel, nil))
 	assert.Equal(t, 0, got.count(metricTotal, "kai_node_pool:all"))
 	assert.Equal(t, 0, got.count(metricTotal, "kueue_resource_flavor:a"))
 }

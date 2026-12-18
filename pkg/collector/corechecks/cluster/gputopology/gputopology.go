@@ -261,8 +261,8 @@ func (c *Check) computeKueue(in *inputs) []engine.Result {
 // a GPU node of the pool has the Topology's coarsest level label. A KAI
 // Topology doesn't name its nodes (jobs pick it), so this keeps the pairs that
 // can place a job. KAI has no flavor tolerations: pods carry their own, so
-// only the GPU resource taints and gpu_topology.assumed_tolerations are
-// tolerated.
+// only the NoSchedule GPU resource taints and gpu_topology.assumed_tolerations
+// are tolerated.
 func (c *Check) computeKAI(in *inputs) []engine.Result {
 	topologies := c.wmeta.ListKubernetesKAITopologies()
 	if len(topologies) == 0 {
