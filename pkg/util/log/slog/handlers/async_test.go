@@ -98,7 +98,6 @@ func TestAsyncHandlerClose(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 
 		assert.Equal(t, 1, inner.recordCount())
-
 	})
 }
 
@@ -464,7 +463,6 @@ func TestAsyncHandlerDerivedHandlerClose(t *testing.T) {
 
 		records = capture.getRecords()
 		assert.Equal(t, 1, len(records))
-
 	})
 }
 

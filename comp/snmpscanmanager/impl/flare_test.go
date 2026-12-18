@@ -107,7 +107,6 @@ func TestFillFlare(t *testing.T) {
 		flareBuilderMock.AssertFileContentMatch(
 			`{"device_ip":"10\.0\.0\.1","scan_status":"success","scan_end_ts":".+?","failures":0}`,
 			filePath)
-
 	})
 }
 

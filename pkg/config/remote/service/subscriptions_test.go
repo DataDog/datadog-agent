@@ -68,7 +68,6 @@ func TestSubscriptionTrackAndUntrack(t *testing.T) {
 			return !subscriptionIsRegistered(service, runtimeID)
 		}, 1*time.Second, 10*time.Millisecond)
 		require.NoError(t, stream.CloseSend())
-
 	})
 }
 
@@ -200,7 +199,6 @@ func TestSubscriptionGetsInitialUpdate(t *testing.T) {
 		require.ElementsMatch(
 			t, streamResp2.MatchedConfigs, []string{apmCachedPath, apmConfigPath},
 		)
-
 	})
 }
 
@@ -287,7 +285,6 @@ func TestSubscriptionGetsEmptyMatchedConfigsUpdate(t *testing.T) {
 		require.NotNil(t, update)
 		require.Empty(t, update.TargetFiles)
 		require.Empty(t, update.MatchedConfigs)
-
 	})
 }
 
@@ -409,7 +406,6 @@ func TestSubscriptionGetsConfigRemovalUpdate(t *testing.T) {
 		require.NotNil(t, removalUpdate)
 		require.Empty(t, removalUpdate.TargetFiles)
 		require.Empty(t, removalUpdate.MatchedConfigs)
-
 	})
 }
 
@@ -502,7 +498,6 @@ func TestSubscriptionReceivesCachedFilesWhenClientUpToDate(t *testing.T) {
 			return counters.subscriptionsActiveGauge.Load() == 0 &&
 				counters.subscriptionsDisconnected.Load() == 1
 		}, 1*time.Second, 10*time.Millisecond)
-
 	})
 }
 
@@ -617,7 +612,6 @@ func TestSubscriptionNoUpdateDoesNotNotify(t *testing.T) {
 			t.Fatalf("should not receive update: %v", resp)
 		case <-time.After(100 * time.Millisecond):
 		}
-
 	})
 }
 
@@ -717,7 +711,6 @@ func TestSubscriptionCanTrackSameRuntimeIDWithDifferentProducts(t *testing.T) {
 		require.NotNil(t, streamResp2)
 		require.ElementsMatch(t, fileNames(streamResp2.TargetFiles), []string{liveDebuggingPath})
 		require.ElementsMatch(t, streamResp2.MatchedConfigs, []string{liveDebuggingPath})
-
 	})
 }
 
@@ -886,7 +879,6 @@ func TestSubscriptionOnlyTrackedClientsGetUpdates(t *testing.T) {
 			t.Fatalf("should not receive update for non-tracked client: %v", resp)
 		case <-time.After(100 * time.Millisecond):
 		}
-
 	})
 }
 
@@ -1186,7 +1178,6 @@ func TestSlowReceiver(t *testing.T) {
 		require.ElementsMatch(t, fileNames(streamResp3.TargetFiles), []string{
 			config1Path, config2Path, config3Path, config4Path,
 		})
-
 	})
 }
 

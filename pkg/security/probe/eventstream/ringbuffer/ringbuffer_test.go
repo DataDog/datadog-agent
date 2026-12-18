@@ -89,7 +89,6 @@ func TestByteQueueBlocksUntilBytesFreed(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("enqueue did not proceed after bytes were freed")
 		}
-
 	})
 }
 
@@ -126,7 +125,6 @@ func TestByteQueueOversizedWaitsIfNotEmpty(t *testing.T) {
 		got, ok = q.dequeue()
 		require.True(t, ok)
 		require.Equal(t, oversized, got)
-
 	})
 }
 
@@ -156,6 +154,5 @@ func TestByteQueueCloseUnblocksEnqueue(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("enqueue was not unblocked by close")
 		}
-
 	})
 }

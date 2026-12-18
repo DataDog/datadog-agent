@@ -237,6 +237,5 @@ func TestSchedulerLifecycle(t *testing.T) {
 
 		require.NoError(t, s.stop(context.Background()))
 		assert.GreaterOrEqual(t, callCount.Load(), int32(2))
-
 	})
 }

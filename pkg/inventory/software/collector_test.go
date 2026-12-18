@@ -200,7 +200,6 @@ func TestCollectorOrchestration(t *testing.T) {
 					assert.NotNil(t, entry, "Entry %d should not be nil", i)
 					assert.NotEmpty(t, entry.DisplayName, "Entry %d should have a display name", i)
 				}
-
 			})
 		})
 	}

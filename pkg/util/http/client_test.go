@@ -30,7 +30,6 @@ func TestResetClientCheckReset(t *testing.T) {
 		client.checkReset()
 
 		assert.NotSame(t, initialHTTPClient, client.httpClient)
-
 	})
 }
 
@@ -46,6 +45,5 @@ func TestResetClient_ZeroIntervalShouldNotReset(t *testing.T) {
 		client.checkReset()
 
 		assert.Same(t, initialHTTPClient, client.httpClient)
-
 	})
 }

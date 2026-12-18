@@ -85,7 +85,6 @@ func TestNCMSender_SendNCMConfig_Success(t *testing.T) {
 	mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
 	mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
 	mockSender.AssertExpectations(t)
-
 }
 
 type expectedMetric struct {
@@ -173,7 +172,6 @@ func TestNCMSender_SendNCMCheckMetrics(t *testing.T) {
 				for _, metric := range tt.expectedMetrics {
 					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", metric.tags)
 				}
-
 			})
 		})
 	}
@@ -220,7 +218,6 @@ func TestNCMSender_SendMetricsFromExtractedMetadata(t *testing.T) {
 				for _, metric := range tt.expectedMetrics {
 					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", tt.tags)
 				}
-
 			})
 		})
 	}
@@ -267,7 +264,6 @@ func TestNCMSender_SendDeviceMetadata(t *testing.T) {
 
 	// Verify the integration constant value
 	assert.Equal(t, integrations.Integration("network-configuration-management"), integrations.NetworkConfigManagement)
-
 }
 
 func TestNCMSender_SendNCMInventory_Success(t *testing.T) {
@@ -318,5 +314,4 @@ func TestNCMSender_SendNCMInventory_Success(t *testing.T) {
 	mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
 	mockSender.AssertMetric(t, "Count", ncmCheckInventoryEntriesSentMetric, 1, "test-agent-host", []string{"agent_version:" + version.AgentVersion})
 	mockSender.AssertExpectations(t)
-
 }

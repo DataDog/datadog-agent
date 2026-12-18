@@ -570,7 +570,6 @@ func TestRefreshStateRunningVersions(t *testing.T) {
 		assert.Equal(t, state.SecretsPubKey, base64.StdEncoding.EncodeToString(secretsPubKey[:]))
 
 		pm.AssertExpectations(t)
-
 	})
 }
 
@@ -642,7 +641,6 @@ func TestRefreshStateRunningConfigVersion(t *testing.T) {
 		assert.Equal(t, "", running["datadog-apm-inject"])
 
 		pm.AssertExpectations(t)
-
 	})
 }
 

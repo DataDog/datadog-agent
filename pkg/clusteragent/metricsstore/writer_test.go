@@ -153,6 +153,5 @@ func TestWriteAllPeriodically_CancelsOnContext(t *testing.T) {
 		}
 
 		assert.GreaterOrEqual(t, len(mockSender.Calls), 1)
-
 	})
 }

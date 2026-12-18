@@ -48,7 +48,6 @@ func TestNoAggStreamWorkerSeriesDisabled(t *testing.T) {
 		// the test process.
 		time.Sleep(200 * time.Millisecond)
 		demux.Stop()
-
 	})
 }
 

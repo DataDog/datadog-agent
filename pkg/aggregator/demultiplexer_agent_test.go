@@ -216,7 +216,6 @@ func TestDemuxNoAggOptionEnabled(t *testing.T) {
 			require.Equal(mockSerializer.series[i].MType, lookback.series[i].MType)
 			require.Equal(mockSerializer.series[i].Interval, lookback.series[i].Interval)
 		}
-
 	})
 }
 

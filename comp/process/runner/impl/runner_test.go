@@ -64,7 +64,6 @@ func TestRunnerRealtime(t *testing.T) {
 			assert.Eventually(t, func() bool {
 				return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
 			}, 1*time.Second, 10*time.Millisecond)
-
 		})
 	})
 
@@ -88,7 +87,6 @@ func TestRunnerRealtime(t *testing.T) {
 			assert.Never(t, func() bool {
 				return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
 			}, 1*time.Second, 10*time.Millisecond)
-
 		})
 	})
 }

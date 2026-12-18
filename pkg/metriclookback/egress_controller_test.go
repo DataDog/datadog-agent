@@ -173,7 +173,6 @@ func TestEgressControllerAppliesMonitorDecisions(t *testing.T) {
 		require.Eventually(t, func() bool {
 			return controller.Mode() == EgressSuppressed
 		}, time.Second, time.Millisecond)
-
 	})
 }
 
@@ -230,7 +229,6 @@ func TestEgressControllerDryRunStartsForwardingAndIgnoresMonitorDecisions(t *tes
 			return controller.Mode() == EgressForwarding
 		}, time.Second, time.Millisecond)
 		require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
-
 	})
 }
 

@@ -75,6 +75,5 @@ func TestProviderExpectedTags(t *testing.T) {
 
 		// tags are now empty
 		require.Empty(t, pp.GetTags())
-
 	})
 }

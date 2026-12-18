@@ -180,7 +180,6 @@ func TestTickFiresOnInterval(t *testing.T) {
 			return sendCount.Load() >= 2
 		}, 2*time.Second, 10*time.Millisecond, "expected at least 2 ticks")
 		require.NoError(t, e.stop(context.Background()))
-
 	})
 }
 
@@ -213,7 +212,6 @@ func TestErrorThenRecovery(t *testing.T) {
 			"expected successful send after error recovery")
 
 		require.NoError(t, e.stop(context.Background()))
-
 	})
 }
 

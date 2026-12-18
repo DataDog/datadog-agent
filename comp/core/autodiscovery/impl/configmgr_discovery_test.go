@@ -103,7 +103,6 @@ func TestConfigMgr_DiscoveryTemplate_NoPythonNeverSchedules(t *testing.T) {
 
 		cm.stop()
 		assert.Empty(t, published.snapshot(), "discovery must not publish after permanent failure")
-
 	})
 }
 
@@ -349,7 +348,6 @@ func TestConfigMgr_DiscoveryTemplate_ServiceDeletionCancels(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		assert.Equal(t, settled, disco.called.Load(),
 			"no further probes should fire after the service is removed (started at %d)", settled)
-
 	})
 }
 
@@ -593,7 +591,6 @@ func TestConfigMgr_Lifecycle_ServiceArrivesBeforeTemplate(t *testing.T) {
 		require.Len(t, got.Schedule, 1)
 		assert.Contains(t, string(got.Schedule[0].Instances[0]), "10.0.0.1")
 		assert.GreaterOrEqual(t, int(disco.called.Load()), 1)
-
 	})
 }
 
@@ -701,7 +698,6 @@ func TestConfigMgr_Lifecycle_EmptyDiscoveryResult(t *testing.T) {
 		assert.Empty(t, published.snapshot(), "no configs should be scheduled when the integration only returns empty arrays")
 		assert.Equal(t, int32(fastWorkerMaxAttempts), disco.called.Load(),
 			"worker should run exactly maxAttempts probes before giving up")
-
 	})
 }
 

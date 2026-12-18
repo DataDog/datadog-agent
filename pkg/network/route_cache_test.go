@@ -91,6 +91,5 @@ func TestRouteCacheTTL(t *testing.T) {
 		r, ok = cache.Get(source, dest, 0)
 		require.True(t, ok)
 		require.Equal(t, route, r)
-
 	})
 }

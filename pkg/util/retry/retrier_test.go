@@ -181,7 +181,6 @@ func TestRetryCount(t *testing.T) {
 		// 5th time should return PermaFail
 		err = mocked.TriggerRetry()
 		assert.True(t, IsErrPermaFail(err))
-
 	})
 }
 
@@ -237,7 +236,6 @@ func TestRetryDelayRecover(t *testing.T) {
 		mocked.On("Attempt").Return(nil)
 		err = mocked.TriggerRetry()
 		assert.Nil(t, err)
-
 	})
 }
 
@@ -347,6 +345,5 @@ func TestLastError(t *testing.T) {
 		_ = mocked.TriggerRetry()
 		err = mocked.LastError()
 		assert.Nil(t, err)
-
 	})
 }

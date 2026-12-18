@@ -353,7 +353,6 @@ func TestCheckHistogramBucketSampling(t *testing.T) {
 		time.Sleep(11 * time.Millisecond)
 		checkSampler.flush()
 		assert.Equal(t, len(checkSampler.lastBucketValue), 0)
-
 	})
 }
 

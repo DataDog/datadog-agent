@@ -83,7 +83,6 @@ func TestStreamTailer_Unstructured_ConnectionCloseCleansUp(t *testing.T) {
 		// Give the tailer a moment to observe EOF and shut down.
 		time.Sleep(100 * time.Millisecond)
 		tailer.Stop()
-
 	})
 }
 

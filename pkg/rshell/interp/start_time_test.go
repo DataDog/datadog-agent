@@ -74,7 +74,6 @@ func TestStartTimeUpdatesOnSubsequentRun(t *testing.T) {
 		second := r.startTime
 
 		assert.True(t, second.After(first), "startTime should advance between Run calls")
-
 	})
 }
 

@@ -94,6 +94,5 @@ func TestHandlerWarmupSpan(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			assert.Fail(t, "timeout waiting for Run to return")
 		}
-
 	})
 }

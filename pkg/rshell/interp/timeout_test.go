@@ -112,7 +112,6 @@ func TestMaxExecutionTimeIsRefreshedPerRun(t *testing.T) {
 
 		require.Len(t, deadlines, 2)
 		assert.True(t, deadlines[1].After(deadlines[0]), "expected a fresh deadline on each Run")
-
 	})
 }
 

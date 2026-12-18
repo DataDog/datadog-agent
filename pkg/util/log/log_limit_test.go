@@ -29,6 +29,5 @@ func TestLogLimit(t *testing.T) {
 
 		assert.True(t, l.ShouldLog())
 		assert.False(t, l.ShouldLog())
-
 	})
 }

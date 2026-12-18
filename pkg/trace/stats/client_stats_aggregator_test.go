@@ -284,7 +284,6 @@ func TestAggregatorForceFlush(t *testing.T) {
 			a.ForceFlush()
 			return len(msw.Reset()) > 0
 		}, time.Second, 10*time.Millisecond, "the aggregator must keep aggregating after ForceFlush")
-
 	})
 }
 

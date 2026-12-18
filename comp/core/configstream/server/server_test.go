@@ -299,7 +299,6 @@ func TestStreamConfigEventsKeepsSessionAlive(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("stream did not return after context cancellation")
 			}
-
 		})
 	})
 
@@ -324,7 +323,6 @@ func TestStreamConfigEventsKeepsSessionAlive(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("stream stayed open after the session was reaped")
 			}
-
 		})
 	})
 }
