@@ -710,6 +710,23 @@ type anomalyScorer struct {
 	pendingEvents []observerdef.CorrelatorEvent
 }
 
+func (s *anomalyScorer) effectiveConfig() any {
+	cfg := s.config
+	// MaxBuckets is a replay-harness history setting, not a detection parameter.
+	cfg.MaxBuckets = 0
+	thresholds := cfg.DetectorThresholds
+	if thresholds == nil {
+		thresholds = map[string][4]float64{}
+	}
+	return struct {
+		AnomalyScorerConfig
+		DetectorThresholds map[string][4]float64 `json:"detector_thresholds"`
+	}{
+		AnomalyScorerConfig: cfg,
+		DetectorThresholds:  thresholds,
+	}
+}
+
 type scorerHistory struct {
 	arrivals []observerdef.Anomaly
 	inputs   []ScorerHistoryInput
@@ -729,6 +746,7 @@ type StandaloneAnomalyScorer interface {
 	LastScore() float64
 	ScoreState() observerdef.AnomalyScoreState
 	Reset()
+	SetDeduplicateByMetricName(enabled bool)
 }
 
 // newAnomalyScorerBase allocates and validates an anomalyScorer without wiring
@@ -786,6 +804,13 @@ func NewAnomalyScorer(cfg AnomalyScorerConfig) StandaloneAnomalyScorer {
 		return newAnomalyScorerWithTelemetry(cfg, scorerGauges{})
 	}
 	return newAnomalyScorerBase(cfg)
+}
+
+// SetDeduplicateByMetricName toggles metric-name deduplication for testbench replay.
+func (s *anomalyScorer) SetDeduplicateByMetricName(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deduplicateByMetricName = enabled
 }
 
 // newAnomalyScorerWithTelemetry creates a scorer with the watcher enabled.

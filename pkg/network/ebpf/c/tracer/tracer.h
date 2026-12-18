@@ -53,6 +53,8 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // TLS_TAGS_* bits about the handshake in info
+    __u8 flags;
     // TLS_SIDE_* bits of the sides whose records are encrypted from now on in this handshake: they sent a TLS 1.2
     // ChangeCipherSpec, or an application data record. Fills tail padding.
     __u8 encrypted_sides;
@@ -60,6 +62,9 @@ typedef struct {
     // stopped before its version (split across segments, or past the extension limit). Fills tail padding.
     __u8 server_hello_seen;
 } tls_info_wrapper_t;
+
+// The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
+#define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
 // A ServerHello or HelloRetryRequest: a later alert counts as after the ServerHello
 #define TLS_SERVER_HELLO_SEEN_ANY 1

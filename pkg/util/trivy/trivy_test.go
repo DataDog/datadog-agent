@@ -31,11 +31,14 @@ import (
 	"github.com/aquasecurity/trivy/pkg/sbom/cyclonedx"
 	"github.com/aquasecurity/trivy/pkg/types"
 	"github.com/containerd/containerd/v2/core/mount"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/ddtrivy"
 )
@@ -521,6 +524,7 @@ func TestScanWithOSFallback(t *testing.T) {
 		afterTimeout bool          // stand in for an application scan that ran out of time
 		timeout      time.Duration // 0 for no deadline
 		cancel       bool          // cancel the context in the first call
+		usageIndex   bool          // the collector builds the usage index
 		scans        []func(context.Context) (*types.Report, error)
 		want         *types.Report
 		wantFallback fallback
@@ -528,12 +532,13 @@ func TestScanWithOSFallback(t *testing.T) {
 		wantCalls    []call
 	}{
 		{
-			name:      "os only",
-			analyzers: osOnly,
-			timeout:   10 * time.Minute,
-			scans:     []func(context.Context) (*types.Report, error){finish(osReport)},
-			want:      osReport,
-			wantCalls: []call{{left: 10 * time.Minute, analyzers: osOnly}},
+			name:       "os only",
+			analyzers:  osOnly,
+			timeout:    10 * time.Minute,
+			usageIndex: true,
+			scans:      []func(context.Context) (*types.Report, error){finish(osReport)},
+			want:       osReport,
+			wantCalls:  []call{{left: 10 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "os only without a deadline",
@@ -547,6 +552,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			analyzers:    app,
 			afterTimeout: true,
 			timeout:      12 * time.Minute,
+			usageIndex:   true,
 			scans:        []func(context.Context) (*types.Report, error){finish(osReport)},
 			want:         osReport,
 			wantFallback: timeoutFallback,
@@ -562,11 +568,12 @@ func TestScanWithOSFallback(t *testing.T) {
 			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
-			name:      "no deadline",
-			analyzers: app,
-			scans:     []func(context.Context) (*types.Report, error){finish(appReport)},
-			want:      appReport,
-			wantCalls: []call{{analyzers: app}},
+			name:       "no deadline",
+			analyzers:  app,
+			usageIndex: true,
+			scans:      []func(context.Context) (*types.Report, error){finish(appReport)},
+			want:       appReport,
+			wantCalls:  []call{{analyzers: app}},
 		},
 		{
 			name:      "application scan finishes",
@@ -580,6 +587,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			name:         "application scan runs out of time",
 			analyzers:    app,
 			timeout:      12 * time.Minute,
+			usageIndex:   true,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
 			wantFallback: timeoutFallback,
@@ -708,9 +716,10 @@ func TestScanWithOSFallback(t *testing.T) {
 					defer cancelTimeout()
 				}
 
+				c := &Collector{config: collectorConfig{usageIndex: tt.usageIndex}}
 				var calls []call
 				var options []artifact.Option
-				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers, AfterTimeout: tt.afterTimeout}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
+				report, fb, err := c.scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers, AfterTimeout: tt.afterTimeout}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
 					var left time.Duration
 					if deadline, ok := ctx.Deadline(); ok {
 						left = time.Until(deadline)
@@ -744,6 +753,7 @@ func TestScanWithOSFallback(t *testing.T) {
 					}
 					assert.Equal(t, wantOption.AnalyzerTimeout, options[i].AnalyzerTimeout, "call %d: analyzer timeout", i)
 					assert.Equal(t, wantOption.PostAnalyzerTimeout, options[i].PostAnalyzerTimeout, "call %d: post-analyzer timeout", i)
+					assert.Equal(t, tt.usageIndex, options[i].PackageFiles, "call %d: package files", i)
 				}
 			})
 		})
@@ -879,6 +889,119 @@ func TestScanFilesystemProducts(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestScanPackageFiles checks that a third-party deb and a wheel list their
+// files only when the collector builds the usage index, which then credits them
+// for a run of their files.
+func TestScanPackageFiles(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/debian_version": "12.4\n",
+		"var/lib/dpkg/status": "Package: base-files\nStatus: install ok installed\nMaintainer: Santiago Vila <sanvila@debian.org>\nArchitecture: amd64\nVersion: 12.4+deb12u5\n\n" +
+			"Package: datadog-agent\nStatus: install ok installed\nMaintainer: Datadog Packages <package@datadoghq.com>\nArchitecture: amd64\nVersion: 1:7.86.0-1\n\n",
+		"var/lib/dpkg/info/base-files.md5sums":                             "d41d8cd98f00b204e9800998ecf8427e  etc/debian_version\n",
+		"var/lib/dpkg/info/datadog-agent.md5sums":                          "d41d8cd98f00b204e9800998ecf8427e  opt/datadog-agent/bin/agent/agent\n",
+		"usr/lib/python3/dist-packages/requests-2.31.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n",
+		"usr/lib/python3/dist-packages/requests-2.31.0.dist-info/RECORD":   "requests/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	opts := sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}
+
+	t.Run("filesystem", func(t *testing.T) {
+		installedFiles := func(c *Collector) map[string][]string {
+			report, _, err := c.scanFSTrivyReport(t.Context(), root, opts, true)
+			require.NoError(t, err)
+			files := make(map[string][]string)
+			for _, result := range report.Results {
+				for _, pkg := range result.Packages {
+					files[pkg.Name] = pkg.InstalledFiles
+				}
+			}
+			return files
+		}
+		c := NewCollectorForCLI()
+		assert.Equal(t, map[string][]string{
+			"base-files":    {"/etc/debian_version"},
+			"datadog-agent": nil,
+			"requests":      nil,
+		}, installedFiles(c))
+		c.EnableUsageIndex()
+		assert.Equal(t, map[string][]string{
+			"base-files":    {"/etc/debian_version"},
+			"datadog-agent": {"/opt/datadog-agent/bin/agent/agent"},
+			"requests":      {"/usr/lib/python3/dist-packages/requests/__init__.py"},
+		}, installedFiles(c))
+	})
+
+	t.Run("overlay", func(t *testing.T) {
+		imgMeta := &workloadmeta.ContainerImageMetadata{
+			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+		}
+		layers := []ftypes.LayerPath{{DiffID: "sha256:5555555555555555555555555555555555555555555555555555555555555555", Path: root}}
+		c := NewCollectorForCLI()
+		c.EnableUsageIndex()
+		c.config.simplifyBomRefs = true
+		report, err := c.scanOverlayFS(t.Context(), []string{root}, layersContainer{newFakeContainer(layers, imgMeta)}, imgMeta, opts, noOpaqueDirs)
+		require.NoError(t, err)
+		index := report.UsageIndex()
+		require.NotNil(t, index)
+		names := make(map[string]string)
+		for _, comp := range report.ToCycloneDX().GetComponents() {
+			names[comp.GetBomRef()] = comp.GetName()
+		}
+		var indexed []string
+		for i := range index.Len() {
+			name, ok := names[index.Component(i).BOMRef]
+			require.True(t, ok, "bom-ref %q of the index outside the SBOM", index.Component(i).BOMRef)
+			indexed = append(indexed, name)
+		}
+		slices.Sort(indexed)
+		assert.Equal(t, []string{"base-files", "datadog-agent", "requests"}, indexed)
+
+		ran := &usage.Report{KeyKind: usage.KeyImage, ImageID: imgMeta.ID}
+		for _, p := range []string{"/opt/datadog-agent/bin/agent/agent", "/usr/lib/python3/dist-packages/requests/__init__.py"} {
+			ran.Keys = append(ran.Keys, usage.AppendKeys(nil, p)...)
+		}
+		slices.Sort(ran.Keys)
+		for range ran.Keys {
+			ran.LastSeen = append(ran.LastSeen, 1)
+			ran.Flags = append(ran.Flags, 0)
+		}
+		require.NoError(t, ran.Validate())
+		var used []string
+		for i, u := range usage.Join(index, ran) {
+			if u.LastSeen != 0 {
+				used = append(used, names[index.Component(i).BOMRef])
+			}
+		}
+		slices.Sort(used)
+		assert.Equal(t, []string{"datadog-agent", "requests"}, used)
+	})
+}
+
+// layersContainer is the image of the layers of a fakeContainer, whose config
+// lists their diff IDs.
+type layersContainer struct{ *fakeContainer }
+
+func (c layersContainer) Name() string          { return c.imgMeta.ID }
+func (c layersContainer) ID() (string, error)   { return c.imgMeta.ID, nil }
+func (c layersContainer) RepoTags() []string    { return nil }
+func (c layersContainer) RepoDigests() []string { return nil }
+
+func (c layersContainer) ConfigFile() (*v1.ConfigFile, error) {
+	configFile := &v1.ConfigFile{}
+	for _, d := range c.diffIDs() {
+		h, err := v1.NewHash(d)
+		if err != nil {
+			return nil, err
+		}
+		configFile.RootFS.DiffIDs = append(configFile.RootFS.DiffIDs, h)
+	}
+	return configFile, nil
 }
 
 // TestOSScanUsesStaticPaths fails when the Trivy fork registers an analyzer

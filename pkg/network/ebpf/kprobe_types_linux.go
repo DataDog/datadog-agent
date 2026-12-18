@@ -128,6 +128,7 @@ type TLSTagsWrapper struct {
 	Updated           uint64
 	Client_random     uint32
 	Info              TLSTags
+	Flags             uint8
 	Encrypted_sides   uint8
 	Server_hello_seen uint8
 }
@@ -203,6 +204,8 @@ const (
 )
 
 const SizeofConn = 0xa8
+
+const TLSTagsClientHelloParsed = 0x2
 
 const SizeofQUICInitialEvent = 0x40
 
