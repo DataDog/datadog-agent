@@ -128,7 +128,6 @@ func peek(raw json.RawMessage) (discriminator, error) {
 // concrete type.
 var commandTypes = map[string]func() Command{
 	"show running-config":      func() Command { return &ShowRunningConfig{} },
-	"show startup-config":      func() Command { return &ShowSimple{} },
 	"show interfaces":          func() Command { return &ShowInterfaces{} },
 	"show interfaces counters": func() Command { return &ShowInterfacesCounters{} },
 	"show ip interface":        func() Command { return &ShowIPInterface{} },
@@ -138,36 +137,49 @@ var commandTypes = map[string]func() Command{
 	"show cdp neighbors":       func() Command { return &ShowNeighbors{} },
 	"show lldp neighbors":      func() Command { return &ShowNeighbors{} },
 	"show mac address-table":   func() Command { return &ShowMacAddressTable{} },
-	"show version":             func() Command { return &ShowSimple{} },
-	"show inventory":           func() Command { return &ShowSimple{} },
-	"show clock":               func() Command { return &ShowSimple{} },
-	"show logging":             func() Command { return &ShowSimple{} },
-	"show users":               func() Command { return &ShowSimple{} },
-	"show boot":                func() Command { return &ShowSimple{} },
-	"show dhcp lease":          func() Command { return &ShowSimple{} },
-
-	"show vrf":                          func() Command { return &ShowSimple{} },
-	"show vtp status":                   func() Command { return &ShowSimple{} },
-	"show power inline":                 func() Command { return &ShowSimple{} },
-	"show errdisable recovery":          func() Command { return &ShowSimple{} },
-	"show ip dhcp snooping":             func() Command { return &ShowSimple{} },
-	"show ip arp inspection statistics": func() Command { return &ShowSimple{} },
-	"show lacp neighbor":                func() Command { return &ShowSimple{} },
-	"show access-lists":                 func() Command { return &ShowAccessLists{} },
-	"show policy-map interface":         func() Command { return &ShowPolicyMapInterface{} },
-	"show spanning-tree":                func() Command { return &ShowSpanningTree{} },
-	"show port-security interface":      func() Command { return &ShowPortSecurity{} },
-	"show access-session interface":     func() Command { return &ShowAccessSession{} },
-	"show etherchannel":                 func() Command { return &ShowEtherchannel{} },
+	"show clock":               func() Command { return &ShowClock{} },
+	"show access-lists":        func() Command { return &ShowAccessLists{} },
+	"show spanning-tree":       func() Command { return &ShowSpanningTree{} },
+	"show monitor session":     func() Command { return &ShowMonitorSession{} },
 
 	"ping":                               func() Command { return &PingCommand{} },
 	"traceroute":                         func() Command { return &PingCommand{} },
 	"copy running-config startup-config": func() Command { return &CopyRunningConfigCommand{} },
 
-	"hostname":  func() Command { return &HostnameCommand{} },
-	"cdp run":   func() Command { return &GlobalToggleCommand{} },
-	"lldp run":  func() Command { return &GlobalToggleCommand{} },
-	"interface": func() Command { return &InterfaceCommand{} },
+	"hostname":                 func() Command { return &HostnameCommand{} },
+	"interface":                func() Command { return &InterfaceCommand{} },
+	"ip route":                 func() Command { return &IPRouteCommand{} },
+	"ipv6 route":               func() Command { return &IPv6RouteCommand{} },
+	"ip default-gateway":       func() Command { return &GlobalAddrCommand{} },
+	"ip name-server":           func() Command { return &GlobalAddrCommand{} },
+	"ntp server":               func() Command { return &GlobalAddrCommand{} },
+	"logging host":             func() Command { return &GlobalAddrCommand{} },
+	"track":                    func() Command { return &TrackCommand{} },
+	"ip dhcp excluded-address": func() Command { return &DHCPExcludedAddressCommand{} },
+	"ip nat inside source":     func() Command { return &IPNatInsideSourceCommand{} },
+	"logging trap":             func() Command { return &LoggingTrapCommand{} },
+	"snmp-server group":        func() Command { return &SNMPGroupCommand{} },
+	"ip dhcp snooping vlan":    func() Command { return &GlobalVlanListCommand{} },
+	"ip arp inspection vlan":   func() Command { return &GlobalVlanListCommand{} },
+	"monitor session":          func() Command { return &MonitorSessionCommand{} },
+}
+
+func init() {
+	for _, t := range simpleShows {
+		commandTypes[t] = func() Command { return &ShowSimple{} }
+	}
+	for t := range interfaceShows {
+		commandTypes[t] = func() Command { return &ShowForInterface{} }
+	}
+	for t := range detailShows {
+		commandTypes[t] = func() Command { return &ShowDetail{} }
+	}
+	for t := range globalToggles {
+		commandTypes[t] = func() Command { return &GlobalToggleCommand{} }
+	}
+	for t := range modeTypes {
+		commandTypes[t] = func() Command { return &ModeCommand{} }
+	}
 }
 
 func decodeCommand(raw json.RawMessage) (Command, error) {

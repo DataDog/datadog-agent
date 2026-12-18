@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -108,4 +109,75 @@ func checkVlanList(field, s string) error {
 		return fmt.Errorf("%s must be a VLAN list like \"10,20,30-40\", got %q", field, s)
 	}
 	return nil
+}
+
+func checkRange(field string, v, lo, hi int) error {
+	if v < lo || v > hi {
+		return fmt.Errorf("%s must be between %d and %d, got %d", field, lo, hi, v)
+	}
+	return nil
+}
+
+func checkMonitorSession(field string, id int) error {
+	return checkRange(field, id, 1, 66)
+}
+
+// checkWildcard accepts any dotted-quad wildcard mask; unlike a subnet mask,
+// a wildcard need not be contiguous.
+func checkWildcard(field, s string) error {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.Is4() {
+		return fmt.Errorf("%s must be a dotted-quad wildcard mask, got %q", field, s)
+	}
+	return nil
+}
+
+// fqdnRe matches a DNS name of hostname labels separated by dots.
+var fqdnRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
+// checkHost accepts an IPv4 address or a DNS name.
+func checkHost(field, s string) error {
+	if addr, err := netip.ParseAddr(s); err == nil && addr.Is4() {
+		return nil
+	}
+	if len(s) <= 253 && fqdnRe.MatchString(s) {
+		return nil
+	}
+	return fmt.Errorf("%s must be an IPv4 address or hostname, got %q", field, s)
+}
+
+var ospfAreaRe = regexp.MustCompile(`^[0-9]{1,10}$`)
+
+// checkOSPFArea accepts an OSPF area as a decimal number or a dotted quad.
+func checkOSPFArea(field, s string) error {
+	if addr, err := netip.ParseAddr(s); err == nil && addr.Is4() {
+		return nil
+	}
+	if ospfAreaRe.MatchString(s) {
+		if n, err := strconv.ParseUint(s, 10, 32); err == nil && strconv.FormatUint(n, 10) == s {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s must be a number or dotted quad, got %q", field, s)
+}
+
+// parseIPv6Prefix parses an IPv6 prefix in CIDR notation and returns its
+// canonical form, so only characters produced by netip reach the device.
+func parseIPv6Prefix(field, s string) (string, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is6() || p.Addr().Is4In6() {
+		return "", fmt.Errorf("%s must be an IPv6 prefix in CIDR notation, got %q", field, s)
+	}
+	return p.String(), nil
+}
+
+// parseIPv6Addr parses a bare IPv6 address and returns its canonical form.
+// ParseAddr accepts a zone suffix ("fe80::1%<zone>") containing arbitrary
+// characters, including newlines, so zones are rejected.
+func parseIPv6Addr(field, s string) (string, error) {
+	a, err := netip.ParseAddr(s)
+	if err != nil || !a.Is6() || a.Is4In6() || a.Zone() != "" {
+		return "", fmt.Errorf("%s must be a bare IPv6 address, got %q", field, s)
+	}
+	return a.String(), nil
 }

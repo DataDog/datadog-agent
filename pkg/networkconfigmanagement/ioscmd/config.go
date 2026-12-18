@@ -29,10 +29,21 @@ func (c HostnameCommand) render() ([]string, error) {
 	return []string{"hostname " + c.Hostname}, nil
 }
 
+// globalToggles is the set of GlobalToggleCommand types.
+var globalToggles = map[string]bool{
+	"cdp run":                              true,
+	"lldp run":                             true,
+	"ip ssh version 2":                     true,
+	"service timestamps log datetime msec": true,
+	"ip dhcp snooping":                     true,
+	"dot1x system-auth-control":            true,
+	"ipv6 unicast-routing":                 true,
+}
+
 // GlobalToggleCommand is a global boolean setting such as `cdp run`:
 // `<type>` if Value is true, or `no <type>` if it is false.
 type GlobalToggleCommand struct {
-	// Type is "cdp run" or "lldp run".
+	// Type is a key of globalToggles, e.g. "cdp run".
 	Type  string `json:"type"`
 	Value *bool  `json:"value"`
 }
@@ -40,8 +51,8 @@ type GlobalToggleCommand struct {
 func (GlobalToggleCommand) isConfig() bool { return true }
 
 func (c GlobalToggleCommand) render() ([]string, error) {
-	if err := checkOneOf("type", c.Type, "cdp run", "lldp run"); err != nil {
-		return nil, err
+	if !globalToggles[c.Type] {
+		return nil, fmt.Errorf("unknown global toggle type %q", c.Type)
 	}
 	if c.Value == nil {
 		return nil, fmt.Errorf("%s: value is required", c.Type)
@@ -70,19 +81,11 @@ func (c InterfaceCommand) render() ([]string, error) {
 	if c.DefaultFirst {
 		out = append(out, "default interface "+c.Name)
 	}
-	out = append(out, "interface "+c.Name)
-	for i, sub := range c.Commands {
-		if sub == nil {
-			return nil, fmt.Errorf("interface %s: command %d: nil command", c.Name, i)
-		}
-		line, err := sub.render()
-		if err != nil {
-			return nil, fmt.Errorf("interface %s: command %d: %w", c.Name, i, err)
-		}
-		out = append(out, " "+line)
+	lines, err := renderMode("interface "+c.Name, c.Commands)
+	if err != nil {
+		return nil, err
 	}
-	out = append(out, "exit")
-	return out, nil
+	return append(out, lines...), nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler, dispatching each sub-command on
@@ -100,13 +103,9 @@ func (c *InterfaceCommand) UnmarshalJSON(data []byte) error {
 	if raw.Commands == nil {
 		return errors.New(`"commands" is required`)
 	}
-	cmds := make([]InterfaceSubCommand, 0, len(raw.Commands))
-	for i, rawCmd := range raw.Commands {
-		sub, err := decodeSubCommand(rawCmd)
-		if err != nil {
-			return fmt.Errorf("command %d: %w", i, err)
-		}
-		cmds = append(cmds, sub)
+	cmds, err := decodeSubCommands(raw.Commands, decodeInterfaceSubCommand)
+	if err != nil {
+		return err
 	}
 	*c = InterfaceCommand{
 		Type:         raw.Type,
@@ -117,30 +116,18 @@ func (c *InterfaceCommand) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeSubCommand(raw json.RawMessage) (InterfaceSubCommand, error) {
-	d, err := peek(raw)
-	if err != nil {
-		return nil, err
+func decodeInterfaceSubCommand(typ string) (SubCommand, error) {
+	if toggleTypes[typ] {
+		return &ToggleCommand{}, nil
 	}
-	var sub InterfaceSubCommand
-	if toggleTypes[d.Type] {
-		sub = &ToggleCommand{}
-	} else if newSub, ok := subCommandTypes[d.Type]; ok {
-		sub = newSub()
-	} else {
-		return nil, fmt.Errorf("unknown interface command type %q", d.Type)
+	if newSub, ok := subCommandTypes[typ]; ok {
+		return newSub(), nil
 	}
-	if err := decodeStrict(raw, sub); err != nil {
-		return nil, fmt.Errorf("%s: %w", d.Type, err)
-	}
-	return sub, nil
+	return nil, fmt.Errorf("unknown interface command type %q", typ)
 }
 
 // InterfaceSubCommand is a command issued inside an `interface` block.
-type InterfaceSubCommand interface {
-	// render returns the CLI line for the command (without indentation).
-	render() (string, error)
-}
+type InterfaceSubCommand = SubCommand
 
 var subCommandTypes = map[string]func() InterfaceSubCommand{
 	"description":                   func() InterfaceSubCommand { return &DescriptionCommand{} },
@@ -166,6 +153,10 @@ var subCommandTypes = map[string]func() InterfaceSubCommand{
 	"switchport trunk encapsulation":   func() InterfaceSubCommand { return &TrunkEncapsulationCommand{} },
 	"power inline":                     func() InterfaceSubCommand { return &PowerInlineCommand{} },
 	"switchport port-security maximum": func() InterfaceSubCommand { return &PortSecurityMaximumCommand{} },
+	"ip ospf":                          func() InterfaceSubCommand { return &IPOSPFAreaCommand{} },
+	"standby version":                  func() InterfaceSubCommand { return &StandbyVersionCommand{} },
+	"standby":                          func() InterfaceSubCommand { return &StandbyCommand{} },
+	"ip nat":                           func() InterfaceSubCommand { return &IPNatCommand{} },
 }
 
 // negate prefixes cmd with "no " if remove is true.
@@ -290,11 +281,10 @@ func (c IPv6AddressCommand) render() (string, error) {
 	var prefix string
 	switch c.Modifier {
 	case "", "eui-64":
-		p, err := netip.ParsePrefix(c.Prefix)
-		if err != nil || !p.Addr().Is6() || p.Addr().Is4In6() {
-			return "", fmt.Errorf("prefix must be an IPv6 prefix in CIDR notation, got %q", c.Prefix)
+		var err error
+		if prefix, err = parseIPv6Prefix("prefix", c.Prefix); err != nil {
+			return "", err
 		}
-		prefix = p.String()
 	case "link-local":
 		// ParseAddr accepts a zone suffix ("fe80::1%<zone>") containing
 		// arbitrary characters, including newlines, so reject zones.
@@ -620,4 +610,98 @@ func (c PortSecurityMaximumCommand) render() (string, error) {
 		return "", fmt.Errorf("port-security maximum must be between 1 and 8192, got %d", v)
 	}
 	return "switchport port-security maximum " + strconv.Itoa(*c.Value.Value), nil
+}
+
+// IPOSPFAreaCommand is `[no] ip ospf <process> area <area>`.
+type IPOSPFAreaCommand struct {
+	// Type is always "ip ospf".
+	Type    string `json:"type"`
+	Process int    `json:"process"`
+	// Area is a number like "0" or a dotted quad like "0.0.0.0".
+	Area   string `json:"area"`
+	Remove bool   `json:"remove,omitempty"`
+}
+
+func (c IPOSPFAreaCommand) render() (string, error) {
+	if err := checkRange("process", c.Process, 1, 65535); err != nil {
+		return "", err
+	}
+	if err := checkOSPFArea("area", c.Area); err != nil {
+		return "", err
+	}
+	return negate(c.Remove, fmt.Sprintf("ip ospf %d area %s", c.Process, c.Area)), nil
+}
+
+// StandbyVersionCommand is `standby version <1|2>`, or `no standby version`
+// if Value is null.
+type StandbyVersionCommand struct {
+	// Type is always "standby version".
+	Type  string        `json:"type"`
+	Value Nullable[int] `json:"value"`
+}
+
+func (c StandbyVersionCommand) render() (string, error) {
+	if !c.Value.Set {
+		return "", errors.New("standby version: value is required")
+	}
+	if c.Value.Value == nil {
+		return "no standby version", nil
+	}
+	if err := checkRange("value", *c.Value.Value, 1, 2); err != nil {
+		return "", err
+	}
+	return "standby version " + strconv.Itoa(*c.Value.Value), nil
+}
+
+// StandbyCommand is an HSRP group setting: `[no] standby <group> ip <vip>`,
+// `[no] standby <group> priority <n>`, or `[no] standby <group> preempt`.
+// Exactly one of IP, Priority, and Preempt must be set.
+type StandbyCommand struct {
+	// Type is always "standby".
+	Type     string `json:"type"`
+	Group    int    `json:"group"`
+	IP       string `json:"ip,omitempty"`
+	Priority *int   `json:"priority,omitempty"`
+	Preempt  bool   `json:"preempt,omitempty"`
+	Remove   bool   `json:"remove,omitempty"`
+}
+
+func (c StandbyCommand) render() (string, error) {
+	if err := checkRange("group", c.Group, 0, 4095); err != nil {
+		return "", err
+	}
+	prefix := "standby " + strconv.Itoa(c.Group) + " "
+	var cmd string
+	switch {
+	case c.IP != "" && c.Priority == nil && !c.Preempt:
+		if err := checkIPv4("ip", c.IP); err != nil {
+			return "", err
+		}
+		cmd = prefix + "ip " + c.IP
+	case c.IP == "" && c.Priority != nil && !c.Preempt:
+		if err := checkRange("priority", *c.Priority, 0, 255); err != nil {
+			return "", err
+		}
+		cmd = prefix + "priority " + strconv.Itoa(*c.Priority)
+	case c.IP == "" && c.Priority == nil && c.Preempt:
+		cmd = prefix + "preempt"
+	default:
+		return "", errors.New(`standby must set exactly one of "ip", "priority", and "preempt"`)
+	}
+	return negate(c.Remove, cmd), nil
+}
+
+// IPNatCommand is `[no] ip nat {inside | outside}`.
+type IPNatCommand struct {
+	// Type is always "ip nat".
+	Type      string `json:"type"`
+	Direction string `json:"direction"`
+	Remove    bool   `json:"remove,omitempty"`
+}
+
+func (c IPNatCommand) render() (string, error) {
+	if err := checkOneOf("direction", c.Direction, "inside", "outside"); err != nil {
+		return "", err
+	}
+	return negate(c.Remove, "ip nat "+c.Direction), nil
 }

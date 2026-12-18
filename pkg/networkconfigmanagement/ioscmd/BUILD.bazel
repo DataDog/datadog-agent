@@ -6,7 +6,9 @@ go_library(
     srcs = [
         "config.go",
         "exec.go",
+        "global.go",
         "ioscmd.go",
+        "modes.go",
         "session.go",
         "show.go",
         "validate.go",

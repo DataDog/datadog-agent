@@ -297,19 +297,40 @@ func (s ShowMacAddressTable) render() ([]string, error) {
 	return s.finish(parts...)
 }
 
+// simpleShows is the set of ShowSimple types.
+var simpleShows = []string{
+	"show startup-config", "show version", "show inventory", "show logging", "show users", "show boot",
+	"show dhcp lease", "show vrf", "show vtp status", "show power inline", "show errdisable recovery",
+	"show ip dhcp snooping", "show ip arp inspection statistics", "show lacp neighbor", "show hosts",
+	"show ip ssh", "show processes cpu sorted", "show memory statistics",
+	"show platform software status control-processor brief", "show environment all",
+	"show redundancy states", "show install summary", "show license summary",
+}
+
 // ShowSimple is a show command that takes no arguments, e.g. `show version`.
 type ShowSimple struct {
 	ShowBase
 }
 
 func (s ShowSimple) render() ([]string, error) {
-	if err := checkOneOf("type", s.Type, "show startup-config", "show version", "show inventory", "show clock",
-		"show logging", "show users", "show boot", "show dhcp lease", "show vrf", "show vtp status",
-		"show power inline", "show errdisable recovery", "show ip dhcp snooping",
-		"show ip arp inspection statistics", "show lacp neighbor"); err != nil {
+	if err := checkOneOf("type", s.Type, simpleShows...); err != nil {
 		return nil, err
 	}
 	return s.finish(s.Type)
+}
+
+// ShowClock is `show clock [detail]`.
+type ShowClock struct {
+	ShowBase
+	Detail bool `json:"detail,omitempty"`
+}
+
+func (s ShowClock) render() ([]string, error) {
+	parts := []string{"show", "clock"}
+	if s.Detail {
+		parts = append(parts, "detail")
+	}
+	return s.finish(parts...)
 }
 
 // ShowAccessLists is `show access-lists [<name>]`.
@@ -327,19 +348,6 @@ func (s ShowAccessLists) render() ([]string, error) {
 		parts = append(parts, s.Name)
 	}
 	return s.finish(parts...)
-}
-
-// ShowPolicyMapInterface is `show policy-map interface <name>`.
-type ShowPolicyMapInterface struct {
-	ShowBase
-	Interface string `json:"interface"`
-}
-
-func (s ShowPolicyMapInterface) render() ([]string, error) {
-	if err := checkInterfaceName("interface", s.Interface); err != nil {
-		return nil, err
-	}
-	return s.finish("show", "policy-map", "interface", s.Interface)
 }
 
 // ShowSpanningTree is `show spanning-tree [vlan <id> | interface <name> detail | inconsistentports]`.
@@ -382,46 +390,92 @@ func (s ShowSpanningTree) render() ([]string, error) {
 	return s.finish(parts...)
 }
 
-// ShowPortSecurity is `show port-security interface <name>`.
-type ShowPortSecurity struct {
+// interfaceShows maps each ShowForInterface type to the keyword, if any,
+// that follows the interface name.
+var interfaceShows = map[string]string{
+	"show policy-map interface":              "",
+	"show port-security interface":           "",
+	"show access-session interface":          "details",
+	"show authentication sessions interface": "details",
+}
+
+// ShowForInterface is a show command about one interface, such as
+// `show policy-map interface <name>` or
+// `show access-session interface <name> details`.
+type ShowForInterface struct {
 	ShowBase
 	Interface string `json:"interface"`
 }
 
-func (s ShowPortSecurity) render() ([]string, error) {
+func (s ShowForInterface) render() ([]string, error) {
+	suffix, ok := interfaceShows[s.Type]
+	if !ok {
+		return nil, fmt.Errorf("unknown interface show type %q", s.Type)
+	}
 	if err := checkInterfaceName("interface", s.Interface); err != nil {
 		return nil, err
 	}
-	return s.finish("show", "port-security", "interface", s.Interface)
-}
-
-// ShowAccessSession is `show access-session interface <name> details`.
-type ShowAccessSession struct {
-	ShowBase
-	Interface string `json:"interface"`
-}
-
-func (s ShowAccessSession) render() ([]string, error) {
-	if err := checkInterfaceName("interface", s.Interface); err != nil {
-		return nil, err
+	parts := []string{s.Type, s.Interface}
+	if suffix != "" {
+		parts = append(parts, suffix)
 	}
-	return s.finish("show", "access-session", "interface", s.Interface, "details")
+	return s.finish(parts...)
 }
 
-// ShowEtherchannel is `show etherchannel [summary | load-balance]`.
-type ShowEtherchannel struct {
+// detailShow lists the details a ShowDetail type accepts, and whether one is
+// required.
+type detailShow struct {
+	details  []string
+	required bool
+}
+
+// detailShows maps each ShowDetail type to the details it accepts.
+var detailShows = map[string]detailShow{
+	"show etherchannel": {details: []string{"summary", "load-balance"}},
+	"show ip nat":       {details: []string{"translations", "statistics"}, required: true},
+	"show ntp":          {details: []string{"status", "associations"}, required: true},
+	"show snmp":         {details: []string{"user", "group"}},
+	"show ipv6":         {details: []string{"interface brief", "route", "neighbors"}, required: true},
+	"show crypto":       {details: []string{"ikev2 sa", "ipsec sa"}, required: true},
+	"show switch":       {details: []string{"stack-ports"}},
+}
+
+// ShowDetail is a show command followed by one keyword from a fixed set, such
+// as `show etherchannel [summary | load-balance]` or
+// `show ntp {status | associations}`.
+type ShowDetail struct {
 	ShowBase
-	// Detail is one of "summary", "load-balance".
 	Detail string `json:"detail,omitempty"`
 }
 
-func (s ShowEtherchannel) render() ([]string, error) {
-	parts := []string{"show", "etherchannel"}
-	if s.Detail != "" {
-		if err := checkOneOf("detail", s.Detail, "summary", "load-balance"); err != nil {
+func (s ShowDetail) render() ([]string, error) {
+	spec, ok := detailShows[s.Type]
+	if !ok {
+		return nil, fmt.Errorf("unknown detail show type %q", s.Type)
+	}
+	parts := []string{s.Type}
+	if s.Detail == "" {
+		if spec.required {
+			return nil, fmt.Errorf("%s: detail is required", s.Type)
+		}
+	} else {
+		if err := checkOneOf("detail", s.Detail, spec.details...); err != nil {
 			return nil, err
 		}
 		parts = append(parts, s.Detail)
 	}
 	return s.finish(parts...)
+}
+
+// ShowMonitorSession is `show monitor session <id>`.
+type ShowMonitorSession struct {
+	ShowBase
+	ID int `json:"id"`
+}
+
+func (s ShowMonitorSession) render() ([]string, error) {
+	if err := checkMonitorSession("id", s.ID); err != nil {
+		return nil, err
+	}
+	return s.finish("show", "monitor", "session", strconv.Itoa(s.ID))
 }
