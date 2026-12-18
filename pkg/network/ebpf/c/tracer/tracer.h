@@ -63,6 +63,14 @@ typedef struct {
 // The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
 #define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
+// TLS_TAGS_* bits set once a ServerHello of this handshake has been seen, even one whose parse stopped before its
+// version (split across segments, or past the extension limit).
+// A ServerHello or HelloRetryRequest: a later alert counts as after the ServerHello
+#define TLS_SERVER_HELLO_SEEN_ANY (1 << 2)
+// A ServerHello that isn't a HelloRetryRequest: a later one with the same cipher suite is of the same handshake, and
+// can't replace its tags with a cipher suite alone
+#define TLS_SERVER_HELLO_SEEN_FINAL (1 << 3)
+
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
 #define TLS_SIDE_DESTINATION (1 << 1)
@@ -112,7 +120,11 @@ typedef struct {
     __u16 cipher_suite;
     // ClientHello: a supported_groups extension was found, whether or not its list could be read
     __u8 groups_seen;
-    __u8 _pad[3];
+    // ServerHello: its first segment published its cipher suite, so the continuation publishes its group and version.
+    // Clear for a later ServerHello of the same handshake (same cipher suite), which can't replace the tags of an
+    // accepted one.
+    __u8 publish;
+    __u8 _pad[2];
 } tls_hello_resume_t;
 
 // A hello whose parse continues in a later segment, keyed by the normalized tuple
@@ -123,6 +135,10 @@ typedef struct {
     __u16 sport;
     __u16 segments;
     tls_hello_resume_t resume;
+    // Sequence numbers of the start and end of the hello's first segment. A copy of the hello's segments starts between
+    // start_seq and expected_seq.
+    __u32 start_seq;
+    __u32 first_end_seq;
 } tls_hello_continuation_t;
 
 // How many QUIC long-header datagrams each side of a UDP flow has had copied to userspace. Counting the sides apart

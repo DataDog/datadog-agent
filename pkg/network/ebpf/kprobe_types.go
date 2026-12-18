@@ -69,6 +69,12 @@ const SizeofConn = C.sizeof_conn_t
 // TLSTagsClientHelloParsed is a bit of TLSTagsWrapper.Flags
 const TLSTagsClientHelloParsed = C.TLS_TAGS_CLIENT_HELLO_PARSED
 
+// TLSServerHelloSeenAny is a bit of TLSTagsWrapper.Flags
+const TLSServerHelloSeenAny = C.TLS_SERVER_HELLO_SEEN_ANY
+
+// TLSServerHelloSeenFinal is a bit of TLSTagsWrapper.Flags
+const TLSServerHelloSeenFinal = C.TLS_SERVER_HELLO_SEEN_FINAL
+
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
 
 type ClassificationProgram = uint32
