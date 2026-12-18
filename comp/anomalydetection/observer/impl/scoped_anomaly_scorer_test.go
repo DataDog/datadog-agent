@@ -1106,6 +1106,23 @@ func (b *blockingInitialListener) OnScopedSeverityTransition(evt severityeventsd
 	}
 }
 
+type evictionSignalingGauge struct {
+	telemetry.Gauge
+	onDelete func(tagsValue ...string)
+}
+
+func (g *evictionSignalingGauge) Delete(tagsValue ...string) {
+	g.Gauge.Delete(tagsValue...)
+	if g.onDelete != nil {
+		g.onDelete(tagsValue...)
+	}
+}
+
+type subResult struct {
+	sub severityeventsdef.ScopedSeverityEventsSubscription
+	err error
+}
+
 func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 	t.Run("subscribe during paused Advance does not deadlock with UnwatchScope", func(t *testing.T) {
 		cfg := fastScopedScorerConfig()
@@ -1155,7 +1172,7 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 		subEntered := make(chan struct{})
 		subRelease := make(chan struct{})
 		var subOnce sync.Once
-		subDone := make(chan severityeventsdef.ScopedSeverityEventsSubscription, 1)
+		subDone := make(chan subResult, 1)
 		go func() {
 			sub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &blockingInitialListener{
 				onInitial: func() {
@@ -1165,10 +1182,14 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 					})
 				},
 			})
-			require.NoError(t, err)
-			subDone <- sub
+			subDone <- subResult{sub: sub, err: err}
 		}()
-		<-subEntered
+		select {
+		case <-subEntered:
+		case res := <-subDone:
+			require.NoError(t, res.err)
+			require.FailNow(t, "SubscribeScopedSeverityEvents returned before delivering initial event")
+		}
 
 		// Resume Advance (which locks child.sub.mu before child.mu), then unwatch checkout while Subscribe holds sub.mu.
 		close(advResume)
@@ -1180,8 +1201,9 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 
 		<-unwatchDone
 		close(subRelease)
-		sub := <-subDone
-		sub.Unsubscribe()
+		res := <-subDone
+		require.NoError(t, res.err)
+		res.sub.Unsubscribe()
 		<-advDone
 
 		require.Equal(t, 1, router.ActiveScopeCount())
@@ -1189,8 +1211,20 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 	})
 
 	t.Run("unwatching elevated scope while Subscribe holds sub.mu preserves ordering without deadlock", func(t *testing.T) {
+		evicted := make(chan struct{})
+		var evictOnce sync.Once
 		cfg := fastScopedScorerConfig()
 		cfg.FilterWatchedScopes = true
+		cfg.Gauges = scorerGauges{
+			ewma: &evictionSignalingGauge{
+				Gauge: telemetryimpl.NewMock(t).NewGauge("observer", "test_unwatch_ewma", []string{"service"}, "test"),
+				onDelete: func(tagsValue ...string) {
+					if len(tagsValue) == 1 && tagsValue[0] == "billing" {
+						evictOnce.Do(func() { close(evicted) })
+					}
+				},
+			},
+		}
 		router := newScopedAnomalyScorer(cfg)
 
 		billingKey := severityeventsdef.ScopeKeyForService("billing")
@@ -1198,12 +1232,13 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 		router.Advance(100)
 		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
 		router.Advance(101)
+		require.Equal(t, 1, router.ActiveScopeCount())
 
 		collector := &collectingScopedListener{}
 		subEntered := make(chan struct{})
 		subRelease := make(chan struct{})
 		var subOnce sync.Once
-		subDone := make(chan severityeventsdef.ScopedSeverityEventsSubscription, 1)
+		subDone := make(chan subResult, 1)
 		go func() {
 			sub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &callbackScopedListener{
 				fn: func(evt severityeventsdef.ScopedSeverityEvent) {
@@ -1216,10 +1251,14 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 					}
 				},
 			})
-			require.NoError(t, err)
-			subDone <- sub
+			subDone <- subResult{sub: sub, err: err}
 		}()
-		<-subEntered
+		select {
+		case <-subEntered:
+		case res := <-subDone:
+			require.NoError(t, res.err)
+			require.FailNow(t, "SubscribeScopedSeverityEvents returned before delivering initial event")
+		}
 
 		unwatchDone := make(chan struct{})
 		go func() {
@@ -1227,10 +1266,12 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 			router.UnwatchScope(billingKey)
 		}()
 
+		<-evicted
 		close(subRelease)
 		<-unwatchDone
-		sub := <-subDone
-		sub.Unsubscribe()
+		res := <-subDone
+		require.NoError(t, res.err)
+		res.sub.Unsubscribe()
 
 		events := collector.eventsForService("billing")
 		require.Len(t, events, 2)
