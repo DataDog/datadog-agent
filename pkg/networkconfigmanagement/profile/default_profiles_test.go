@@ -281,6 +281,7 @@ func Test_UniFiOSValidators(t *testing.T) {
 		v := p.Commands.Verify.Validator
 		assert.NoError(t, v.Validate(sampleUniFiOSVerify))
 		assert.NoError(t, v.Validate("Device information summary:\n  Model: UniFi Cloud Gateway Ultra\n"))
+		assert.Error(t, v.Validate(sampleUniFiOSVerify+"sh: ubnt-device-info: Permission denied\n"))
 		assert.Error(t, v.Validate("sh: ubnt-device-info: not found\n"))
 		assert.Error(t, v.Validate("ash: ubnt-device-info: not found\n"))
 		assert.Error(t, v.Validate("Permission denied\n"))
@@ -293,8 +294,13 @@ func Test_UniFiOSValidators(t *testing.T) {
 		v := p.Commands.GetRunning.Validator
 		fixture := loadFixture(ProfileUniFiOS, "running")
 		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		// User-defined JSON string values containing shell-error phrases must pass.
+		assert.NoError(t, v.Validate(`{"interfaces":[],"services":{"firewall":{"description":"Permission denied","name":"No such file or directory"}},"versionFormat":"2"}`+"\n"))
 		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: No such file or directory\n"))
 		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: Permission denied\n"))
+		assert.Error(t, v.Validate("cat: can't open '/data/udapi-config/ubios-udapi-server/ubios-udapi-server.state': Permission denied\n"))
+		// Shell/cat diagnostic mixed with otherwise valid stdout must still fail.
+		assert.Error(t, v.Validate(string(fixture.Initial)+"cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: Permission denied\n"))
 		assert.Error(t, v.Validate("{}\n"))
 		assert.Error(t, v.Validate(""))
 	})
@@ -310,6 +316,8 @@ func Test_UniFiValidators(t *testing.T) {
 		assert.NoError(t, v.Validate(sampleUniFiUSWVerify))
 		assert.NoError(t, v.Validate(sampleUniFiU7OutdoorVerify))
 		assert.NoError(t, v.Validate(sampleUniFiU7ProXGVerify))
+		assert.NoError(t, v.Validate("Model: USW-24-PoE\nVersion: 7.6.11.17272\nMAC Address: 00:11:22:33:44:56\nHostname: Not-Found-SW1\nStatus: Connected (http://192.168.1.1:8080/inform)\n"))
+		assert.Error(t, v.Validate(sampleUniFiUSWVerify+"sh: mca-cli-op: Permission denied\n"))
 		assert.Error(t, v.Validate("sh: info: not found\n"))
 		assert.Error(t, v.Validate("ash: info: not found\n"))
 		assert.Error(t, v.Validate("sh: mca-cli-op: not found\n"))
@@ -322,8 +330,13 @@ func Test_UniFiValidators(t *testing.T) {
 		v := p.Commands.GetRunning.Validator
 		fixture := loadFixture(ProfileUniFi, "running")
 		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		// User-defined values containing shell-error phrases must pass.
+		assert.NoError(t, v.Validate("unifi.version=7.6.11\naaa.1.ssid=Permission Denied\naaa.2.ssid=No such file or directory\n"))
 		assert.Error(t, v.Validate("cat: /tmp/system.cfg: No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: can't open '/tmp/system.cfg': No such file or directory\n"))
 		assert.Error(t, v.Validate("cat: /tmp/system.cfg: Permission denied\n"))
+		// Shell/cat diagnostic mixed with otherwise valid stdout must still fail.
+		assert.Error(t, v.Validate("unifi.version=7.6.11\ncat: /tmp/system.cfg: Permission denied\n"))
 		assert.Error(t, v.Validate("not a system.cfg\n"))
 		assert.Error(t, v.Validate(""))
 	})
