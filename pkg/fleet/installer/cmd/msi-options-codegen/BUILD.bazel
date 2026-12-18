@@ -37,7 +37,7 @@ run_binary(
 )
 
 dd_agent_go_test(
-    name = "msi_options_codegen_test",
+    name = "msi-options-codegen_test",
     srcs = ["main_test.go"],
     embed = [":msi_options_codegen_lib"],
     deps = [
