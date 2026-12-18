@@ -159,7 +159,7 @@ func getTCTailCallRoutes(withRawPacket bool) []manager.TailCallRoute {
 
 	if withRawPacket {
 		// Put the programs in both maps
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			name := GetRawPacketClassifierRouterMapName(uint32(i))
 			tcr = append(tcr, manager.TailCallRoute{
 				ProgArrayName: name,

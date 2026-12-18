@@ -175,7 +175,7 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 		return name
 	}
 	result := ""
-	for i := 0; i < maxDepth; i++ {
+	for i := range maxDepth {
 		if result != "" {
 			result = "." + result
 		}

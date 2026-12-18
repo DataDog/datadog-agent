@@ -160,8 +160,7 @@ func (tcr *Resolver) startSetupNewTCClassifierLoop() {
 			return
 		case request := <-tcr.tcRequests:
 			if err := tcr.handleTCClassifierRequest(request); err != nil {
-				var qnde QueuedNetworkDeviceError
-				if errors.As(err, &qnde) {
+				if _, ok := errors.AsType[QueuedNetworkDeviceError](err); ok {
 					seclog.Debugf("%v", err)
 					continue
 				}
@@ -221,9 +220,7 @@ func (tcr *Resolver) setupNewTCClassifier(device model.NetDevice) error {
 
 func (tcr *Resolver) startTcClassifierLoopGoroutine() {
 	// start new tc classifier loop
-	tcr.wg.Add(1)
-	go func() {
-		defer tcr.wg.Done()
+	tcr.wg.Go(func() {
 		tcr.startSetupNewTCClassifierLoop()
-	}()
+	})
 }
