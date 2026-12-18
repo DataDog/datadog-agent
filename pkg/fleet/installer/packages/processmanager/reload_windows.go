@@ -66,37 +66,38 @@ func runDDProcmgrCLI(cli string, args ...string) ([]byte, error) {
 	return out, err
 }
 
-func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]byte, error), restartService func() error) {
+func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]byte, error), restartService func() error) error {
 	out, err := runCLI(cli, "reload")
 	if err == nil {
-		return
+		return nil
 	}
 	if isReloadRefused(err) {
 		log.Warnf("DDOT: dd-procmgr refused the reload and kept its current processes (output: %s); stopping %s only", strings.TrimSpace(string(out)), ddotProcmgrProcessName)
 		stopOut, stopErr := runCLI(cli, "stop", ddotProcmgrProcessName)
 		if stopErr != nil && isStopAlreadySatisfied(stopOut) {
 			log.Infof("DDOT: %s is already stopped or absent in dd-procmgr (output: %s)", ddotProcmgrProcessName, strings.TrimSpace(string(stopOut)))
-			return
+			return nil
 		}
 		if stopErr != nil && !errors.Is(stopErr, context.DeadlineExceeded) {
 			log.Warnf("DDOT: targeted stop of %s failed (%v); retrying once; output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
 			stopOut, stopErr = runCLI(cli, "stop", ddotProcmgrProcessName)
 			if stopErr != nil && isStopAlreadySatisfied(stopOut) {
 				log.Infof("DDOT: %s is already stopped or absent in dd-procmgr after retry (output: %s)", ddotProcmgrProcessName, strings.TrimSpace(string(stopOut)))
-				return
+				return nil
 			}
 		}
 		if stopErr != nil {
 			log.Warnf("DDOT: dd-procmgr stop %s failed (%v); output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
-			return
+			return fmt.Errorf("dd-procmgr stop %s failed after refused reload: %w (output: %s)", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
 		}
 		log.Infof("DDOT: stopped %s through dd-procmgr", ddotProcmgrProcessName)
-		return
+		return nil
 	}
 	log.Warnf("DDOT: dd-procmgr reload failed (%v); output: %s; falling back to %s restart", err, strings.TrimSpace(string(out)), ddProcmgrServiceName)
 	if err2 := restartService(); err2 != nil {
 		log.Warnf("DDOT: failed to restart %s after removing DDOT process manager config: %v", ddProcmgrServiceName, err2)
 	}
+	return nil
 }
 
 // validatedDDProcmgrCLI returns the absolute path to dd-procmgr.exe under DatadogProgramFilesDir
@@ -130,20 +131,22 @@ func validatedDDProcmgrCLI() (string, error) {
 //
 // A refused reload means the daemon kept its current processes. This function does not restart the
 // service then, because startup loads leniently and could drop other managed processes; only DDOT
-// is stopped. (Callers such as RemoveExtensions may still restart services afterward.)
-func ReloadOrRestartProcmgr() {
+// is stopped. It returns an error when that targeted stop fails, so the caller can abort before
+// deleting extension files while DDOT may still be running. (Callers such as RemoveExtensions may
+// still restart services afterward.)
+func ReloadOrRestartProcmgr() error {
 	if paths.DatadogProgramFilesDir == "" {
 		log.Warnf("DDOT: DatadogProgramFilesDir is empty; cannot reload or restart %s", ddProcmgrServiceName)
-		return
+		return nil
 	}
 	running, err := winutil.IsServiceRunning(ddProcmgrServiceName)
 	if err != nil {
 		log.Warnf("DDOT: could not query %s state before reload: %v", ddProcmgrServiceName, err)
-		return
+		return nil
 	}
 	if !running {
 		log.Debugf("DDOT: skip reload/restart; %s is not running", ddProcmgrServiceName)
-		return
+		return nil
 	}
 	cli, pathErr := validatedDDProcmgrCLI()
 	if pathErr != nil {
@@ -151,15 +154,15 @@ func ReloadOrRestartProcmgr() {
 		if err := winutil.RestartServiceWithTimeout(ddProcmgrServiceName, ddProcmgrReloadOrRestartTimeout); err != nil {
 			log.Warnf("DDOT: failed to restart %s after removing DDOT process manager config (invalid install path): %v", ddProcmgrServiceName, err)
 		}
-		return
+		return nil
 	}
 	if _, err := os.Stat(cli); err != nil {
 		if err := winutil.RestartServiceWithTimeout(ddProcmgrServiceName, ddProcmgrReloadOrRestartTimeout); err != nil {
 			log.Warnf("DDOT: failed to restart %s after removing DDOT process manager config (no dd-procmgr CLI): %v", ddProcmgrServiceName, err)
 		}
-		return
+		return nil
 	}
-	reloadOrRestartWith(cli, runDDProcmgrCLI, func() error {
+	return reloadOrRestartWith(cli, runDDProcmgrCLI, func() error {
 		return winutil.RestartServiceWithTimeout(ddProcmgrServiceName, ddProcmgrReloadOrRestartTimeout)
 	})
 }
