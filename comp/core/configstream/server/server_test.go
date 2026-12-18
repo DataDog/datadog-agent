@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -277,47 +278,53 @@ func TestStreamConfigEventsKeepsSessionAlive(t *testing.T) {
 	testReq := &pb.ConfigStreamRequest{Name: "test-client"}
 
 	t.Run("refreshes the session while the stream is open", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-		server, comp, stream, eventsCh, rar := setupTestWithRegistry(ctx, t, "test-session-id", &mockRemoteAgentRegistry{})
-		comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
+			server, comp, stream, eventsCh, rar := setupTestWithRegistry(ctx, t, "test-session-id", &mockRemoteAgentRegistry{})
+			comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
 
-		done := make(chan error, 1)
-		go func() { done <- server.StreamConfigEvents(testReq, stream) }()
+			done := make(chan error, 1)
+			go func() { done <- server.StreamConfigEvents(testReq, stream) }()
 
-		// One refresh authorizes the stream; the rest are the keepalive doing its job.
-		require.Eventually(t, func() bool { return rar.refreshes() >= 3 }, 5*time.Second, 10*time.Millisecond,
-			"server should keep refreshing the session while streaming")
+			// One refresh authorizes the stream; the rest are the keepalive doing its job.
+			require.Eventually(t, func() bool { return rar.refreshes() >= 3 }, 5*time.Second, 10*time.Millisecond,
+				"server should keep refreshing the session while streaming")
 
-		cancel()
-		select {
-		case err := <-done:
-			assert.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
-			t.Fatal("stream did not return after context cancellation")
-		}
+			cancel()
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream did not return after context cancellation")
+			}
+
+		})
 	})
 
 	t.Run("closes the stream once the session is gone", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-		// Authorize the stream, then report the session as reaped.
-		rar := &mockRemoteAgentRegistry{refreshResults: []bool{true, false}}
-		server, comp, stream, eventsCh, _ := setupTestWithRegistry(ctx, t, "test-session-id", rar)
-		comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
+			// Authorize the stream, then report the session as reaped.
+			rar := &mockRemoteAgentRegistry{refreshResults: []bool{true, false}}
+			server, comp, stream, eventsCh, _ := setupTestWithRegistry(ctx, t, "test-session-id", rar)
+			comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
 
-		done := make(chan error, 1)
-		go func() { done <- server.StreamConfigEvents(testReq, stream) }()
+			done := make(chan error, 1)
+			go func() { done <- server.StreamConfigEvents(testReq, stream) }()
 
-		select {
-		case err := <-done:
-			require.Error(t, err)
-			assert.Equal(t, codes.PermissionDenied, status.Code(err),
-				"client needs PermissionDenied to know it must re-register")
-		case <-time.After(5 * time.Second):
-			t.Fatal("stream stayed open after the session was reaped")
-		}
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Equal(t, codes.PermissionDenied, status.Code(err),
+					"client needs PermissionDenied to know it must re-register")
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream stayed open after the session was reaped")
+			}
+
+		})
 	})
 }

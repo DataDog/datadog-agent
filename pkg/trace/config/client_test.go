@@ -8,6 +8,7 @@ package config
 import (
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -18,27 +19,33 @@ var testHTTPClientFactory = func() *http.Client {
 }
 
 func TestResetClientCheckReset(t *testing.T) {
-	client := NewResetClient(
-		1*time.Nanosecond,
-		testHTTPClientFactory,
-	)
+	synctest.Test(t, func(t *testing.T) {
+		client := NewResetClient(
+			1*time.Nanosecond,
+			testHTTPClientFactory,
+		)
 
-	initialHTTPClient := client.httpClient
-	time.Sleep(1 * time.Millisecond)
-	client.checkReset()
+		initialHTTPClient := client.httpClient
+		time.Sleep(1 * time.Millisecond)
+		client.checkReset()
 
-	assert.NotSame(t, initialHTTPClient, client.httpClient)
+		assert.NotSame(t, initialHTTPClient, client.httpClient)
+
+	})
 }
 
 func TestResetClient_ZeroIntervalShouldNotReset(t *testing.T) {
-	client := NewResetClient(
-		0,
-		testHTTPClientFactory,
-	)
+	synctest.Test(t, func(t *testing.T) {
+		client := NewResetClient(
+			0,
+			testHTTPClientFactory,
+		)
 
-	initialHTTPClient := client.httpClient
-	time.Sleep(1 * time.Millisecond)
-	client.checkReset()
+		initialHTTPClient := client.httpClient
+		time.Sleep(1 * time.Millisecond)
+		client.checkReset()
 
-	assert.Same(t, initialHTTPClient, client.httpClient)
+		assert.Same(t, initialHTTPClient, client.httpClient)
+
+	})
 }
