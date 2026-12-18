@@ -121,7 +121,7 @@ func TestDCVConnectionsDoNotChangeWindowsSession(t *testing.T) {
 		attrs, vdi := decode(t, msg)
 		summary := "DCV client " + item.action
 		if item.clientID == "" {
-			summary = "EXAMPLE\alice " + item.action
+			summary = `EXAMPLE\alice ` + item.action
 		}
 		require.Equal(t, "fixture-host", attrs["host"])
 		require.Equal(t, "system-notable-events", attrs["integration_id"])
