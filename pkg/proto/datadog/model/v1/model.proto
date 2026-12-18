@@ -23,6 +23,59 @@ message HostTagReply {
     repeated string googleCloudPlatform = 2;
 }
 
+// Resolved environment types
+
+message ResolvedEnvironmentRequest {}
+
+// ResolvedEnvironment holds the values that the Agent resolves from its configuration, with a fallback to
+// environment discovery. Remote agents read it to use the same values as the Agent.
+//
+// An absent field means that the Agent did not resolve the value, or that this Agent version doesn't know it. A
+// present empty string means that the Agent resolved the value to empty, for example the hostname of a sidecar.
+message ResolvedEnvironment {
+    HostEnvironment host = 1;
+    // Absent when the Agent doesn't run on Kubernetes.
+    KubernetesEnvironment kubernetes = 2;
+    DeploymentEnvironment deployment = 3;
+    AgentIdentity agent = 4;
+
+    // Reserved for cloud provider data (5), install data (6), and the Agent's static tags list (7).
+    reserved 5, 6, 7;
+    reserved "cloud", "install", "static_tags";
+}
+
+message HostEnvironment {
+    // The hostname of the Agent. Empty on sidecars, which don't report a hostname.
+    optional string hostname = 1;
+    // The provider that the hostname comes from, for example `configuration`, `fargate`, or `aws`.
+    optional string hostname_provider = 2;
+}
+
+message KubernetesEnvironment {
+    // The cluster name, as used for the `kube_cluster_name` tag value.
+    optional string cluster_name = 1;
+    // The Kubernetes cluster ID, as used for the `orch_cluster_id` tag value.
+    optional string cluster_id = 2;
+
+    // Reserved for the source of the cluster name (3) and the Kubernetes distribution (4).
+    reserved 3, 4;
+    reserved "cluster_name_source", "distribution";
+}
+
+message DeploymentEnvironment {
+    // The environment features that the Agent detected, for example `kubernetes` or `eks_fargate`. Sorted.
+    repeated string detected_features = 1;
+    // Whether the Agent runs as a sidecar: on ECS Fargate, on EKS Fargate, or on ECS in sidecar mode.
+    optional bool is_sidecar = 2;
+}
+
+message AgentIdentity {
+    // The version of the Agent.
+    optional string version = 1;
+    // The flavor of the Agent, for example `agent` or `cluster_agent`.
+    optional string flavor = 2;
+}
+
 
 // Dogstatsd capture types
 message CaptureTriggerRequest {

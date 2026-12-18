@@ -66,6 +66,10 @@ service AgentSecure {
     // Get the host tags
     rpc GetHostTags(datadog.model.v1.HostTagRequest) returns (datadog.model.v1.HostTagReply);
 
+    // Gets the values that the Agent resolves from its configuration, with a fallback to environment discovery,
+    // such as the hostname, the cluster name, and the detected features.
+    rpc GetResolvedEnvironment(datadog.model.v1.ResolvedEnvironmentRequest) returns (datadog.model.v1.ResolvedEnvironment);
+
     // Streams config events to the remote agent.
     rpc StreamConfigEvents(datadog.model.v1.ConfigStreamRequest) returns (stream datadog.model.v1.ConfigEvent);
 
