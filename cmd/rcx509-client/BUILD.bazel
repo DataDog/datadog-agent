@@ -20,7 +20,10 @@ go_library(
         "//comp/core/log/def",
         "//comp/remote-config/rcx509client/def",
         "//comp/remote-config/rcx509client/fx",
+        "//comp/remote-config/rcservice/def",
+        "//pkg/proto/pbgo/core",
         "//pkg/util/fxutil",
+        "//pkg/util/option",
         "@org_uber_go_fx//:fx",
     ],
 )
@@ -28,7 +31,5 @@ go_library(
 dd_agent_go_binary(
     name = "rcx509-client",
     embed = [":rcx509-client_lib"],
-    # rc_x509 lives in AGENT_TAGS, not COMMON_TAGS: without it the fx module
-    # compiles to its empty no-op variant and the component is missing at runtime.
     gotags = AGENT_TAGS,
 )

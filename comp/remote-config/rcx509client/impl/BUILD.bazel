@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "debug_ping.go",
         "rcx509client.go",
+        "secret_debug.go",
         "secret_preparation.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl",
@@ -36,6 +37,7 @@ dd_agent_go_test(
     name = "impl_test",
     srcs = [
         "rcx509client_test.go",
+        "secret_debug_test.go",
         "secret_preparation_test.go",
     ],
     embed = [":impl"],
