@@ -264,15 +264,16 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
-		Host:                 p.Header.Host,
-		Service:              p.Header.Service,
-		Source:               p.Header.Source,
-		Metadata:             mtdt.ToProto(&p.Metadata),
-		Tags:                 p.getDumpTags(),
-		Tree:                 activity_tree.ToProto(p.ActivityTree),
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		Mounts:               activity_tree.MountsToProto(p.ActivityTree),
-		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		Host:                   p.Header.Host,
+		Service:                p.Header.Service,
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&p.Metadata),
+		Tags:                   p.getDumpTags(),
+		Tree:                   activity_tree.ToProto(p.ActivityTree),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProto(p.ActivityTree),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
 	}
 
 	return pad
@@ -324,6 +325,7 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	p.Header.Source = ad.Source
 	p.Metadata = mtdt.ProtoMetadataToMetadata(ad.Metadata)
 	p.SecurityContexts = protoToSecurityContexts(ad.SecurityContexts)
+	p.CapabilitiesMonitoring = ad.CapabilitiesMonitoring
 
 	p.tags = make([]string, len(ad.Tags))
 	copy(p.tags, ad.Tags)
