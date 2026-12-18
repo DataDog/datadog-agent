@@ -224,7 +224,8 @@ func (at *ActivityTree) insertMount(cgroupInode uint64, nsID uint32, mountPoint,
 			if isBase && nsID != 0 {
 				mn.addBaseNamespaceID(nsID)
 			}
-			at.Stats.recordImageTagAdded(&mn.NodeBase, mn.AppendImageTagID(imageTagID, timestamp))
+			_, added := mn.AppendImageTagID(imageTagID, timestamp)
+			at.Stats.recordImageTagAdded(&mn.NodeBase, added)
 			at.Stats.SizeBytes += mn.size() - before
 		}
 		return false, mn
