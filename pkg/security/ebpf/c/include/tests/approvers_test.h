@@ -175,4 +175,84 @@ int test_connect_bind_approvers() {
     return 1;
 }
 
+#if USE_RING_BUFFER == 1
+SEC("test/dynamic_sampling_admission")
+int test_dynamic_sampling_admission() {
+    u32 selector_key = EVENT_SAMPLE_MONITOR_KEY;
+    u32 zero = 0;
+    bpf_map_update_elem(&buffer_selector, &selector_key, &zero, BPF_ANY);
+
+    u16 rate = 10;
+    u8 threshold = 50;
+
+    baloum_sleep(SEC_TO_NS(2));
+    for (int i = 0; i < 50; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "Zone 1 under boost cap should allow");
+    }
+    for (int i = 0; i < 5; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 1 above boost cap should drop");
+    }
+
+    // New 1s window: admit 15 events in Zone 1 (10% pressure), then jump to Zone 2 (50% pressure)
+    // within the same second. Since 15 >= rate (10) on the shared limiter_key, Zone 2 must drop immediately.
+    baloum_sleep(SEC_TO_NS(2));
+    for (int i = 0; i < 15; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "Zone 1 should allow up to boost cap");
+    }
+    // Next 3 calls mocked at 50% pressure by the Go test driver:
+    for (int i = 0; i < 3; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 2 after Zone 1 consumed >= rate tokens in same second must drop");
+    }
+
+    // New 1s window in Zone 2 (50% pressure): allows exactly rate (10), drops excess.
+    baloum_sleep(SEC_TO_NS(2));
+    for (int i = 0; i < 10; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "Zone 2 under rate should allow");
+    }
+    for (int i = 0; i < 4; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 2 above rate should drop");
+    }
+
+    baloum_sleep(SEC_TO_NS(2));
+    for (int i = 0; i < 3; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 3 critical pressure must drop");
+    }
+    {
+        u32 k = EVENT_OPEN;
+        struct event_sample_stats_t *s = bpf_map_lookup_elem(&fb_event_sample_stats, &k);
+        assert_not_zero(s != NULL, "fb_event_sample_stats entry missing");
+        assert_equals(s->max_pressure, 100, "max_pressure should round 99.6% usage to 100");
+        s->max_pressure = 0;
+    }
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 3 >100% pressure must drop");
+
+    // Verify rate == 0 remains unlimited in Zone 1 and Zone 2, while Zone 3 still drops.
+    baloum_sleep(SEC_TO_NS(2));
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 1, "rate == 0 in Zone 1 should allow");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 1, "rate == 0 in Zone 2 should allow");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 0, "rate == 0 in Zone 3 should still drop");
+
+    u32 open_key = EVENT_OPEN;
+    struct event_sample_stats_t *stats = bpf_map_lookup_elem(&fb_event_sample_stats, &open_key);
+    assert_not_zero(stats != NULL, "fb_event_sample_stats entry missing");
+    assert_equals(stats->sent_below_threshold, 66, "unexpected sent_below_threshold count");
+    assert_equals(stats->dropped_below_threshold, 5, "unexpected dropped_below_threshold count");
+    assert_equals(stats->allowed_between, 11, "unexpected allowed_between count");
+    assert_equals(stats->dropped_between, 7, "unexpected dropped_between count");
+    assert_equals(stats->dropped_above_critical, 5, "unexpected dropped_above_critical count");
+    assert_equals(stats->max_pressure, 100, "max_pressure should clamp >100% usage to 100");
+
+    {
+        u32 rl_key = OPEN_SAMPLE_LIMITER;
+        struct rate_limiter_ctx *rl = bpf_map_lookup_elem(&global_rate_limiters, &rl_key);
+        assert_not_zero(rl != NULL, "global_rate_limiters entry missing");
+        u64 now_ns = bpf_ktime_get_ns();
+        rl->data = (now_ns & ~RATE_LIMITER_COUNTER_MASK) | 65536;
+        assert_equals(global_limiter_allow(OPEN_SAMPLE_LIMITER, 65534, 1), 0, "counter at 65536 must not wrap to 0");
+    }
+
+    return 1;
+}
+#endif
+
 #endif

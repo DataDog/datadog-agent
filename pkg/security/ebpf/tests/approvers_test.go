@@ -10,9 +10,14 @@ package tests
 
 import (
 	"testing"
+	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/safchain/baloum/pkg/baloum"
+
+	secebpf "github.com/DataDog/datadog-agent/pkg/security/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 )
 
 func TestFlagApprover(t *testing.T) {
@@ -60,5 +65,89 @@ func TestConnectBindApprovers(t *testing.T) {
 	code, err := vm.RunProgram(&ctx, "test/connect_bind_approvers")
 	if err != nil || code != 1 {
 		t.Errorf("unexpected error: %v, %d", err, code)
+	}
+}
+
+func TestDynamicSamplingAdmission(t *testing.T) {
+	loader := secebpf.NewProbeLoader(&config.Config{}, true, true, false, false)
+	reader, _, err := loader.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ebpf.LoadCollectionSpecFromReader(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const ringBufferSize = 1000
+	constants := map[string]uint64{
+		"dynamic_sampling_enabled":      1,
+		"dynamic_sampling_boost_factor": 5,
+		"use_ring_buffer":               1,
+		"ring_buffer_size":              ringBufferSize,
+	}
+	for _, progSpec := range spec.Programs {
+		for i := range progSpec.Instructions {
+			if ins := &progSpec.Instructions[i]; ins.IsConstantLoad(asm.DWord) {
+				if val, ok := constants[ins.Reference()]; ok {
+					ins.Constant = int64(val)
+				}
+			}
+		}
+	}
+
+	// Must match the exact bpf_ringbuf_query call count in test_dynamic_sampling_admission.
+	var usages []uint64
+	appendRepeat := func(val uint64, n int) {
+		for range n {
+			usages = append(usages, val)
+		}
+	}
+	appendRepeat(100, 55)
+	appendRepeat(100, 15)
+	appendRepeat(500, 3)
+	appendRepeat(500, 14)
+	usages = append(usages, 900, 900, 996, 1500)
+	usages = append(usages, 100, 500, 950)
+
+	var callIdx int
+	var now = time.Unix(10, 0)
+	vm := baloum.NewVM(spec, baloum.Opts{
+		Logger: &testLogger{t: t, trace: trace},
+		Fncs: baloum.Fncs{
+			TracePrintk: func(_ *baloum.VM, format string, args ...any) error {
+				t.Logf(format, args...)
+				return nil
+			},
+			KtimeGetNS: func(_ *baloum.VM) (uint64, error) {
+				return uint64(now.UnixNano()), nil
+			},
+			Sleep: func(_ *baloum.VM, duration time.Duration) error {
+				now = now.Add(duration)
+				return nil
+			},
+		},
+		RawFncs: map[asm.BuiltinFunc]func(*baloum.VM, *asm.Instruction) error{
+			asm.FnRingbufQuery: func(vm *baloum.VM, _ *asm.Instruction) error {
+				if callIdx >= len(usages) {
+					t.Fatalf("unexpected bpf_ringbuf_query call #%d", callIdx)
+				}
+				val := usages[callIdx]
+				callIdx++
+				ret := baloum.RawContext{Regs: vm.Regs()}
+				ret.Regs[asm.R0] = val
+				ret.SetRegs(vm)
+				return nil
+			},
+		},
+	})
+
+	var ctx baloum.StdContext
+	code, err := vm.RunProgram(&ctx, "test/dynamic_sampling_admission")
+	if err != nil || code != 1 {
+		t.Fatalf("unexpected error: %v, code=%d (ringbuf calls=%d/%d)", err, code, callIdx, len(usages))
+	}
+	if callIdx != len(usages) {
+		t.Fatalf("consumed %d/%d mocked ringbuf usages", callIdx, len(usages))
 	}
 }

@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "eventsample",
@@ -9,6 +10,7 @@ go_library(
         "@rules_go//go/platform:android": [
             "//pkg/security/ebpf",
             "//pkg/security/metrics",
+            "//pkg/security/probe/erpc",
             "//pkg/security/probe/managerhelper",
             "//pkg/security/secl/model",
             "@com_github_cilium_ebpf//:ebpf",
@@ -18,11 +20,39 @@ go_library(
         "@rules_go//go/platform:linux": [
             "//pkg/security/ebpf",
             "//pkg/security/metrics",
+            "//pkg/security/probe/erpc",
             "//pkg/security/probe/managerhelper",
             "//pkg/security/secl/model",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "eventsample_test",
+    srcs = ["eventsample_monitor_test.go"],
+    embed = [":eventsample"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/security/ebpf",
+            "//pkg/security/metrics",
+            "//pkg/security/probe/erpc",
+            "//pkg/security/secl/model",
+            "@com_github_datadog_datadog_go_v5//statsd",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/security/ebpf",
+            "//pkg/security/metrics",
+            "//pkg/security/probe/erpc",
+            "//pkg/security/secl/model",
+            "@com_github_datadog_datadog_go_v5//statsd",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),
