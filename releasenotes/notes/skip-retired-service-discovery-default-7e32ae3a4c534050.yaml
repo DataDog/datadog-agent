@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Agent no longer reports a ``service_discovery`` check loading error
+    (``Check service_discovery not found in Catalog``) caused by the default
+    configuration file of the retired ``service_discovery`` check,
+    ``conf.d/service_discovery.d/conf.yaml.default``. Upgrades through the
+    Datadog Installer could leave this file on disk, and it was scheduled when
+    service discovery is enabled. The Agent now skips the file when it is
+    unmodified; it is unused and can be deleted. A user-written or edited
+    ``service_discovery`` configuration is still loaded, and still reports an
+    error because the check no longer exists.
