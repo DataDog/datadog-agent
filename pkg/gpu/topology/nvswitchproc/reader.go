@@ -41,7 +41,8 @@ func Read() ([]Switch, error) {
 
 // ReadAt reads all NVSwitches under procRoot/driver/nvidia-nvswitch/devices.
 // When that directory does not exist (for example on platforms without
-// node-visible NVSwitches), it returns nil, nil.
+// node-visible NVSwitches), it returns nil, nil. Entries whose information file
+// has no UUID (for example R570 drivers before UUID was exposed) are skipped.
 func ReadAt(procRoot string) ([]Switch, error) {
 	devicesDir := filepath.Join(procRoot, relativeDevicesDir)
 	entries, err := os.ReadDir(devicesDir)
@@ -62,9 +63,12 @@ func ReadAt(procRoot string) ([]Switch, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", infoPath, err)
 		}
-		sw, err := parseInformation(strings.ToLower(entry.Name()), string(data))
+		sw, ok, err := parseInformation(strings.ToLower(entry.Name()), string(data))
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", infoPath, err)
+		}
+		if !ok {
+			continue
 		}
 		switches = append(switches, sw)
 	}
@@ -75,7 +79,7 @@ func ReadAt(procRoot string) ([]Switch, error) {
 	return switches, nil
 }
 
-func parseInformation(pciBusID, content string) (Switch, error) {
+func parseInformation(pciBusID, content string) (Switch, bool, error) {
 	sw := Switch{PCIBusID: pciBusID}
 	for line := range strings.SplitSeq(content, "\n") {
 		key, val, ok := strings.Cut(line, ":")
@@ -93,7 +97,7 @@ func parseInformation(pciBusID, content string) (Switch, error) {
 			if val != "" {
 				parsed, err := strconv.ParseUint(val, 16, 32)
 				if err != nil {
-					return Switch{}, fmt.Errorf("invalid Physical location ID %q: %w", val, err)
+					return Switch{}, false, fmt.Errorf("invalid Physical location ID %q: %w", val, err)
 				}
 				// NVSWITCH_INVALID_PHYS_ID (0xffffffff) means location unknown; omit it.
 				if parsed != 0xffffffff && parsed <= 0x7fffffff {
@@ -104,7 +108,7 @@ func parseInformation(pciBusID, content string) (Switch, error) {
 		}
 	}
 	if sw.UUID == "" {
-		return Switch{}, errors.New("missing UUID")
+		return Switch{}, false, nil
 	}
-	return sw, nil
+	return sw, true, nil
 }

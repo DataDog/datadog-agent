@@ -99,12 +99,20 @@ func TestReadAtPlatforms(t *testing.T) {
 			wantErr: "information",
 		},
 		{
-			name: "malformed information missing UUID",
+			name: "R570 information without UUID is skipped",
 			setup: func(t *testing.T, root string) {
 				writeProcFile(t, root, "driver/nvidia-nvswitch/devices/0000:cf:00.0/information",
 					"BIOS Version: 96.10.6d.00.01\nPhysical location ID: 0000\n")
 			},
-			wantErr: "missing UUID",
+			want: nil,
+		},
+		{
+			name: "invalid physical location ID",
+			setup: func(t *testing.T, root string) {
+				writeProcFile(t, root, "driver/nvidia-nvswitch/devices/0000:cf:00.0/information",
+					"BIOS Version: 96.10.6d.00.01\nUUID: SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00\nPhysical location ID: not-hex\n")
+			},
+			wantErr: "invalid Physical location ID",
 		},
 	}
 
