@@ -1852,8 +1852,8 @@ func TestRunKeepsTheCacheStatsOfStoredCollectors(t *testing.T) {
 	assert.Equal(t, pkgorchestratormodel.CheckStats{CacheHits: 2, CacheMiss: 1, NodeType: orchestrator.K8sPod}, stats)
 }
 
-// TestDDGRCollectionSource checks the selected collector's actual manifest, including
-// the precedence of an explicit collector over the automatic collector.
+// TestDDGRCollectionSource checks that both collector paths emit the full DDGR
+// manifest with the same scrubbing behavior and without duplicate collection.
 func TestDDGRCollectionSource(t *testing.T) {
 	const groupVersion = "datadoghq.com/v1alpha1"
 	const name = "datadoggenericresources"
@@ -1920,7 +1920,7 @@ func TestDDGRCollectionSource(t *testing.T) {
 						"name": "example", "namespace": "default", "uid": uid, "resourceVersion": "1", "generation": int64(2),
 						"annotations": map[string]interface{}{"example.com/config": "opaque-annotation"},
 					},
-					"spec":   map[string]interface{}{"type": "monitor", "jsonSpec": `{"arbitrary":"opaque-json"}`},
+					"spec":   map[string]interface{}{"type": "monitor", "jsonSpec": `{"arbitrary":"opaque-json","password":"collector-secret"}`},
 					"status": map[string]interface{}{"syncStatus": "OK", "id": "resource-id"},
 				}}
 				original := obj.DeepCopy()
@@ -1932,19 +1932,15 @@ func TestDDGRCollectionSource(t *testing.T) {
 				require.Len(t, message.Manifest.Manifests, 1)
 				var got map[string]interface{}
 				require.NoError(t, json.Unmarshal(message.Manifest.Manifests[0].Content, &got))
-				if tt.explicit {
-					encoded, err := json.Marshal(original)
-					require.NoError(t, err)
-					var want map[string]interface{}
-					require.NoError(t, json.Unmarshal(encoded, &want))
-					assert.Equal(t, want, got, "explicit collection must retain the legacy manifest")
-				} else {
-					assert.Equal(t, map[string]interface{}{"type": "monitor"}, got["spec"])
-					assert.Equal(t, map[string]interface{}{"syncStatus": "OK"}, got["status"])
-					metadata := got["metadata"].(map[string]interface{})
-					assert.NotContains(t, metadata, "annotations")
-					assert.NotContains(t, metadata, "generation")
+				wantObject := original.DeepCopy()
+				if scrubbing {
+					wantObject.Object["spec"].(map[string]interface{})["jsonSpec"] = `{"arbitrary":"opaque-json","password":"********"}`
 				}
+				encoded, err := json.Marshal(wantObject)
+				require.NoError(t, err)
+				var want map[string]interface{}
+				require.NoError(t, json.Unmarshal(encoded, &want))
+				assert.Equal(t, want, got, "both collection paths must retain the full manifest and honor scrubbing")
 				assert.Equal(t, original, obj, "processing must not modify the informer object")
 			})
 		}

@@ -490,7 +490,7 @@ func TestDiscoverCRDResourceKind(t *testing.T) {
 			}},
 		},
 	}}
-	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, nil), false)
+	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, nil))
 	if assert.NoError(t, err) {
 		assert.Equal(t, "Person", collector.Metadata().Kind)
 	}
@@ -514,7 +514,7 @@ func TestDiscoverCRDResourceTagger(t *testing.T) {
 			{GroupVersion: groupVersion, APIResources: []v1.APIResource{{Name: "rollouts", Kind: "Rollout", Namespaced: true}}},
 		},
 	}}
-	collector, err := discovery.DiscoverCRDResource("rollouts", groupVersion, inventory.NewCollectorInventory(mockconfig.New(t), nil, fakeTagger), false)
+	collector, err := discovery.DiscoverCRDResource("rollouts", groupVersion, inventory.NewCollectorInventory(mockconfig.New(t), nil, fakeTagger))
 	require.NoError(t, err)
 
 	uid := t.Name()

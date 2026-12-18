@@ -671,3 +671,76 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 		})
 	}
 }
+
+func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
+	for _, tt := range []struct {
+		name, raw, want string
+		words           []string
+	}{
+		{
+			name: "nested credentials and positive controls",
+			raw:  `{"password":"outer-secret","config":{"api_key":"inner-secret","env":[{"name":"DD_API_KEY","value":"env-secret"},{"name":"PUBLIC","value":"keep"}],"public":"keep-config"}}`,
+			want: `{"config":{"api_key":"********","env":[{"name":"DD_API_KEY","value":"********"},{"name":"PUBLIC","value":"keep"}],"public":"keep-config"},"password":"********"}`,
+		},
+		{
+			name:  "configured sensitive words",
+			raw:   `{"headers":{"Authorization":"custom-secret"},"private_value":"custom-value","public":"keep"}`,
+			want:  `{"headers":{"Authorization":"********"},"private_value":"********","public":"keep"}`,
+			words: []string{"authorization", "private_value"},
+		},
+		{
+			name: "array document",
+			raw:  `[{"password":"array-secret","public":"keep"},{"env":{"TOKEN":"token-secret","PUBLIC":"keep"}}]`,
+			want: `[{"password":"********","public":"keep"},{"env":{"PUBLIC":"keep","TOKEN":"********"}}]`,
+		},
+		{
+			name: "numeric precision",
+			raw:  `{"id":9007199254740993,"password":"number-secret","threshold":1.2300}`,
+			want: `{"id":9007199254740993,"password":"********","threshold":1.2300}`,
+		},
+		{name: "null", raw: `null`, want: `null`},
+		{name: "empty input", raw: ``, want: redactedSecret},
+		{name: "invalid JSON", raw: `{"password":"malformed-secret"`, want: redactedSecret},
+		{name: "multiple documents", raw: `{"password":"first-secret"} {"password":"second-secret"}`, want: redactedSecret},
+		{name: "trailing garbage", raw: `{"password":"trailing-secret"} garbage`, want: redactedSecret},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			scrubber := NewDefaultDataScrubber()
+			scrubber.AddCustomSensitiveWords(tt.words)
+			r := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "datadoghq.com/v1alpha1", "kind": "DatadogGenericResource",
+				"metadata": map[string]interface{}{"name": "example", "annotations": map[string]interface{}{"example.com/public": "keep"}},
+				"spec":     map[string]interface{}{"type": "monitor", "jsonSpec": tt.raw},
+				"status":   map[string]interface{}{"syncStatus": "OK", "id": "keep-id"},
+			}}
+			want := r.DeepCopy()
+			want.Object["spec"].(map[string]interface{})["jsonSpec"] = tt.want
+			ScrubCRManifest(r, scrubber)
+			assert.Equal(t, want, r)
+		})
+	}
+}
+
+func TestScrubCRManifestDDGRJSONSpecScope(t *testing.T) {
+	const raw = `{"password":"unchanged-opaque-value"}`
+	for _, tt := range []struct {
+		name, apiVersion, kind string
+		spec                   map[string]interface{}
+	}{
+		{name: "another group", apiVersion: "example.com/v1alpha1", kind: "DatadogGenericResource", spec: map[string]interface{}{"jsonSpec": raw}},
+		{name: "another kind", apiVersion: "datadoghq.com/v1alpha1", kind: "DatadogInstrumentation", spec: map[string]interface{}{"jsonSpec": raw}},
+		{name: "missing spec", apiVersion: "datadoghq.com/v1alpha1", kind: "DatadogGenericResource"},
+		{name: "missing jsonSpec", apiVersion: "datadoghq.com/v1alpha1", kind: "DatadogGenericResource", spec: map[string]interface{}{"type": "monitor"}},
+		{name: "non-string jsonSpec", apiVersion: "datadoghq.com/v1alpha1", kind: "DatadogGenericResource", spec: map[string]interface{}{"jsonSpec": int64(42)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": tt.apiVersion, "kind": tt.kind}}
+			if tt.spec != nil {
+				r.Object["spec"] = tt.spec
+			}
+			want := r.DeepCopy()
+			ScrubCRManifest(r, NewDefaultDataScrubber())
+			assert.Equal(t, want, r)
+		})
+	}
+}
