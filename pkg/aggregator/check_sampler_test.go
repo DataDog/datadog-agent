@@ -10,6 +10,7 @@ package aggregator
 import (
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -273,84 +274,87 @@ func TestHistogramCountSampling(t *testing.T) {
 }
 
 func TestCheckHistogramBucketSampling(t *testing.T) {
-	store := tags.NewStore("test")
-	taggerComponent := nooptagger.NewComponent()
-	checkSampler := newCheckSampler(1, true, true, 1*time.Second, true, true, store, checkid.ID("hello:world:1234"), taggerComponent, newFilteredIdentityTable())
+	synctest.Test(t, func(t *testing.T) {
+		store := tags.NewStore("test")
+		taggerComponent := nooptagger.NewComponent()
+		checkSampler := newCheckSampler(1, true, true, 1*time.Second, true, true, store, checkid.ID("hello:world:1234"), taggerComponent, newFilteredIdentityTable())
 
-	tagmatcher := filterlistimpl.NewNoopTagMatcher()
-	matcher := metricname.NewMatcher([]string{}, false)
+		tagmatcher := filterlistimpl.NewNoopTagMatcher()
+		matcher := metricname.NewMatcher([]string{}, false)
 
-	bucket1 := &metrics.HistogramBucket{
-		Name:            "my.histogram",
-		Value:           4.0,
-		LowerBound:      10.0,
-		UpperBound:      20.0,
-		Tags:            []string{"foo", "bar"},
-		Timestamp:       12345.0,
-		Monotonic:       true,
-		FlushFirstValue: true,
-	}
+		bucket1 := &metrics.HistogramBucket{
+			Name:            "my.histogram",
+			Value:           4.0,
+			LowerBound:      10.0,
+			UpperBound:      20.0,
+			Tags:            []string{"foo", "bar"},
+			Timestamp:       12345.0,
+			Monotonic:       true,
+			FlushFirstValue: true,
+		}
 
-	checkSampler.addBucket(bucket1, tagmatcher)
-	assert.Equal(t, len(checkSampler.lastBucketValue), 1)
+		checkSampler.addBucket(bucket1, tagmatcher)
+		assert.Equal(t, len(checkSampler.lastBucketValue), 1)
 
-	checkSampler.commit(12349.0, &matcher)
-	_, flushed := checkSampler.flush()
-	assert.Equal(t, 1, len(flushed))
+		checkSampler.commit(12349.0, &matcher)
+		_, flushed := checkSampler.flush()
+		assert.Equal(t, 1, len(flushed))
 
-	expSketch := &quantile.Sketch{}
-	// linear interpolated values
-	expSketch.Insert(quantile.Default(), 10.0, 12.5, 15.0, 17.5)
+		expSketch := &quantile.Sketch{}
+		// linear interpolated values
+		expSketch.Insert(quantile.Default(), 10.0, 12.5, 15.0, 17.5)
 
-	// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
-	metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name: "my.histogram",
-			Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
-		},
-		Points: []metrics.SketchPoint{
-			{Ts: 12349.0, Sketch: expSketch},
-		},
-	}, flushed[0], .03)
+		// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
+		metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
+			DistributionMetadata: metrics.DistributionMetadata{
+				Name: "my.histogram",
+				Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
+			},
+			Points: []metrics.SketchPoint{
+				{Ts: 12349.0, Sketch: expSketch},
+			},
+		}, flushed[0], .03)
 
-	bucket2 := &metrics.HistogramBucket{
-		Name:       "my.histogram",
-		Value:      6.0,
-		LowerBound: 10.0,
-		UpperBound: 20.0,
-		Tags:       []string{"foo", "bar"},
-		Timestamp:  12400.0,
-		Monotonic:  true,
-	}
-	checkSampler.addBucket(bucket2, tagmatcher)
-	assert.Equal(t, len(checkSampler.lastBucketValue), 1)
+		bucket2 := &metrics.HistogramBucket{
+			Name:       "my.histogram",
+			Value:      6.0,
+			LowerBound: 10.0,
+			UpperBound: 20.0,
+			Tags:       []string{"foo", "bar"},
+			Timestamp:  12400.0,
+			Monotonic:  true,
+		}
+		checkSampler.addBucket(bucket2, tagmatcher)
+		assert.Equal(t, len(checkSampler.lastBucketValue), 1)
 
-	checkSampler.commit(12401.0, &matcher)
-	assert.Len(t, checkSampler.lastBucketValue, 1)
-	checkSampler.commit(12401.0, &matcher)
-	assert.Len(t, checkSampler.lastBucketValue, 0)
-	_, flushed = checkSampler.flush()
+		checkSampler.commit(12401.0, &matcher)
+		assert.Len(t, checkSampler.lastBucketValue, 1)
+		checkSampler.commit(12401.0, &matcher)
+		assert.Len(t, checkSampler.lastBucketValue, 0)
+		_, flushed = checkSampler.flush()
 
-	expSketch = &quantile.Sketch{}
-	// linear interpolated values (only 2 since we stored the delta)
-	expSketch.Insert(quantile.Default(), 10.0, 15.0)
+		expSketch = &quantile.Sketch{}
+		// linear interpolated values (only 2 since we stored the delta)
+		expSketch.Insert(quantile.Default(), 10.0, 15.0)
 
-	assert.Equal(t, 1, len(flushed))
-	// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
-	metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name: "my.histogram",
-			Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
-		},
-		Points: []metrics.SketchPoint{
-			{Ts: 12401.0, Sketch: expSketch},
-		},
-	}, flushed[0], .03)
+		assert.Equal(t, 1, len(flushed))
+		// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
+		metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
+			DistributionMetadata: metrics.DistributionMetadata{
+				Name: "my.histogram",
+				Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
+			},
+			Points: []metrics.SketchPoint{
+				{Ts: 12401.0, Sketch: expSketch},
+			},
+		}, flushed[0], .03)
 
-	// garbage collection
-	time.Sleep(11 * time.Millisecond)
-	checkSampler.flush()
-	assert.Equal(t, len(checkSampler.lastBucketValue), 0)
+		// garbage collection
+		time.Sleep(11 * time.Millisecond)
+		checkSampler.flush()
+		assert.Equal(t, len(checkSampler.lastBucketValue), 0)
+
+	})
 }
 
 func TestCheckHistogramBucketDontFlushFirstValue(t *testing.T) {

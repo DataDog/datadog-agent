@@ -42,6 +42,7 @@ func TestLocalProviderStripsInfraModeTag(t *testing.T) {
 	}
 	assert.Contains(t, tagList, "source_tag:value")
 	assert.Contains(t, tagList, "tag1:value1")
+
 }
 
 func TestLocalProviderShouldReturnEmptyList(t *testing.T) {
@@ -91,4 +92,5 @@ func TestLocalProviderExpectedTags(t *testing.T) {
 
 	// tags should now be empty (the tags passed to newLocalProviderWithClock)
 	assert.Empty(t, pp.GetTags())
+
 }

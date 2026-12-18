@@ -12,6 +12,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -215,24 +216,27 @@ func TestTickErrorDoesNotResolveActiveIssues(t *testing.T) {
 }
 
 func TestSchedulerLifecycle(t *testing.T) {
-	var callCount atomic.Int32
-	store := storemock.New(t)
-	runner := runnermock.New(t, store, runnermock.WithRunFunc(
-		func(_ string, _ runnerdef.HealthCheckFunc) ([]string, error) {
-			callCount.Add(1)
-			return nil, nil
-		},
-	))
-	s := newTestScheduler(t, runner, store)
+	synctest.Test(t, func(t *testing.T) {
+		var callCount int32
+		store := storemock.New(t)
+		runner := runnermock.New(t, store, runnermock.WithRunFunc(
+			func(_ string, _ runnerdef.HealthCheckFunc) ([]string, error) {
+				atomic.AddInt32(&callCount, 1)
+				return nil, nil
+			},
+		))
+		s := newTestScheduler(t, runner, store)
 
-	fn := func() ([]runnerdef.IssueReport, error) { return nil, nil }
-	require.NoError(t, s.Schedule("mycomp", fn, 20*time.Millisecond, nil))
+		fn := func() ([]runnerdef.IssueReport, error) { return nil, nil }
+		require.NoError(t, s.Schedule("mycomp", fn, 20*time.Millisecond, nil))
 
-	require.NoError(t, s.start(context.Background()))
+		require.NoError(t, s.start(context.Background()))
 
-	assert.Eventually(t, func() bool { return callCount.Load() >= 2 },
-		500*time.Millisecond, 10*time.Millisecond)
+		assert.Eventually(t, func() bool { return atomic.LoadInt32(&callCount) >= 2 },
+			500*time.Millisecond, 10*time.Millisecond)
 
-	require.NoError(t, s.stop(context.Background()))
-	assert.GreaterOrEqual(t, callCount.Load(), int32(2))
+		require.NoError(t, s.stop(context.Background()))
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&callCount), int32(2))
+
+	})
 }

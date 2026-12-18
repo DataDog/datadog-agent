@@ -9,6 +9,7 @@ package runnerimpl
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -45,44 +46,50 @@ func TestRunnerRealtime(t *testing.T) {
 	}
 
 	t.Run("rt allowed", func(t *testing.T) {
-		rtChan := make(chan struct{})
-		defer close(rtChan)
+		synctest.Test(t, func(t *testing.T) {
+			rtChan := make(chan struct{})
+			defer close(rtChan)
 
-		deps := createDeps(t,
-			map[string]interface{}{"process_config.disable_realtime_checks": false},
-			fx.Provide(func() *types.RTNotifier {
-				return &types.RTNotifier{
-					Wake:   rtChan,
-					Latest: func() types.RTResponse { return response },
-				}
-			}),
-		)
+			deps := createDeps(t,
+				map[string]interface{}{"process_config.disable_realtime_checks": false},
+				fx.Provide(func() *types.RTNotifier {
+					return &types.RTNotifier{
+						Wake:   rtChan,
+						Latest: func() types.RTResponse { return response },
+					}
+				}),
+			)
 
-		rtChan <- struct{}{}
-		assert.Eventually(t, func() bool {
-			return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
-		}, 1*time.Second, 10*time.Millisecond)
+			rtChan <- struct{}{}
+			assert.Eventually(t, func() bool {
+				return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
+			}, 1*time.Second, 10*time.Millisecond)
+
+		})
 	})
 
 	t.Run("rt disallowed", func(t *testing.T) {
-		// A disabled runner does not consume wake-ups.
-		rtChan := make(chan struct{}, 1)
-		defer close(rtChan)
+		synctest.Test(t, func(t *testing.T) {
+			// A disabled runner does not consume wake-ups.
+			rtChan := make(chan struct{}, 1)
+			defer close(rtChan)
 
-		deps := createDeps(t,
-			map[string]interface{}{"process_config.disable_realtime_checks": true},
-			fx.Provide(func() *types.RTNotifier {
-				return &types.RTNotifier{
-					Wake:   rtChan,
-					Latest: func() types.RTResponse { return response },
-				}
-			}),
-		)
+			deps := createDeps(t,
+				map[string]interface{}{"process_config.disable_realtime_checks": true},
+				fx.Provide(func() *types.RTNotifier {
+					return &types.RTNotifier{
+						Wake:   rtChan,
+						Latest: func() types.RTResponse { return response },
+					}
+				}),
+			)
 
-		rtChan <- struct{}{}
-		assert.Never(t, func() bool {
-			return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
-		}, 1*time.Second, 10*time.Millisecond)
+			rtChan <- struct{}{}
+			assert.Never(t, func() bool {
+				return deps.Runner.(*runnerImpl).IsRealtimeEnabled()
+			}, 1*time.Second, 10*time.Millisecond)
+
+		})
 	})
 }
 

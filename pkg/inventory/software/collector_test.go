@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -167,37 +168,40 @@ func TestCollectorOrchestration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inventory, warnings, err := GetSoftwareInventoryWithCollectors(tt.collectors)
+			synctest.Test(t, func(t *testing.T) {
+				inventory, warnings, err := GetSoftwareInventoryWithCollectors(tt.collectors)
 
-			// Verify error expectation
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-
-			// Verify entry count
-			assert.Len(t, inventory, tt.expectedEntryCount,
-				"Expected %d entries but got %d", tt.expectedEntryCount, len(inventory))
-
-			// Verify expected warnings
-			if len(tt.expectedWarningMsgs) > 0 {
-				assert.Len(t, warnings, len(tt.expectedWarningMsgs),
-					"Expected %d warnings but got %d", len(tt.expectedWarningMsgs), len(warnings))
-
-				for i, expectedMsg := range tt.expectedWarningMsgs {
-					assert.Contains(t, warnings[i].Message, expectedMsg,
-						"Warning %d should contain '%s'", i, expectedMsg)
+				// Verify error expectation
+				if tt.expectError {
+					assert.Error(t, err)
+				} else {
+					assert.NoError(t, err)
 				}
-			} else {
-				assert.Empty(t, warnings, "Expected no warnings but got %v", warnings)
-			}
 
-			// Verify all entries are non-nil
-			for i, entry := range inventory {
-				assert.NotNil(t, entry, "Entry %d should not be nil", i)
-				assert.NotEmpty(t, entry.DisplayName, "Entry %d should have a display name", i)
-			}
+				// Verify entry count
+				assert.Len(t, inventory, tt.expectedEntryCount,
+					"Expected %d entries but got %d", tt.expectedEntryCount, len(inventory))
+
+				// Verify expected warnings
+				if len(tt.expectedWarningMsgs) > 0 {
+					assert.Len(t, warnings, len(tt.expectedWarningMsgs),
+						"Expected %d warnings but got %d", len(tt.expectedWarningMsgs), len(warnings))
+
+					for i, expectedMsg := range tt.expectedWarningMsgs {
+						assert.Contains(t, warnings[i].Message, expectedMsg,
+							"Warning %d should contain '%s'", i, expectedMsg)
+					}
+				} else {
+					assert.Empty(t, warnings, "Expected no warnings but got %v", warnings)
+				}
+
+				// Verify all entries are non-nil
+				for i, entry := range inventory {
+					assert.NotNil(t, entry, "Entry %d should not be nil", i)
+					assert.NotEmpty(t, entry.DisplayName, "Entry %d should have a display name", i)
+				}
+
+			})
 		})
 	}
 }

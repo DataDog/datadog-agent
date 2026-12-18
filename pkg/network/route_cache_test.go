@@ -9,6 +9,7 @@ package network
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -65,28 +66,31 @@ func TestRouteCacheGet(t *testing.T) {
 }
 
 func TestRouteCacheTTL(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
 
-	m := NewMockRouter(ctrl)
+		m := NewMockRouter(ctrl)
 
-	route := Route{Gateway: util.AddressFromString("1.1.1.1"), IfIndex: 0}
-	m.EXPECT().Route(gomock.Any(), gomock.Any(), gomock.Any()).Return(route, true).Times(2)
+		route := Route{Gateway: util.AddressFromString("1.1.1.1"), IfIndex: 0}
+		m.EXPECT().Route(gomock.Any(), gomock.Any(), gomock.Any()).Return(route, true).Times(2)
 
-	cache := newRouteCache(10, m, time.Millisecond)
-	defer cache.Close()
+		cache := newRouteCache(10, m, time.Millisecond)
+		defer cache.Close()
 
-	m.EXPECT().Close()
+		m.EXPECT().Close()
 
-	source := util.AddressFromString("1.1.1.1")
-	dest := util.AddressFromString("1.2.3.4")
-	r, ok := cache.Get(source, dest, 0)
-	require.True(t, ok)
-	require.Equal(t, route, r)
+		source := util.AddressFromString("1.1.1.1")
+		dest := util.AddressFromString("1.2.3.4")
+		r, ok := cache.Get(source, dest, 0)
+		require.True(t, ok)
+		require.Equal(t, route, r)
 
-	time.Sleep(2 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 
-	r, ok = cache.Get(source, dest, 0)
-	require.True(t, ok)
-	require.Equal(t, route, r)
+		r, ok = cache.Get(source, dest, 0)
+		require.True(t, ok)
+		require.Equal(t, route, r)
+
+	})
 }
