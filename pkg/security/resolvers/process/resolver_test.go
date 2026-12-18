@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usergroup"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -378,6 +379,99 @@ func TestResolveFromProcfs(t *testing.T) {
 			assert.True(t, pce.IsParentMissing)
 		})
 		assert.NotNil(t, entry)
+	})
+
+	t.Run("mismatch-same-cached-binary-does-not-fabricate-exec", func(t *testing.T) {
+		r, err := newResolver()
+		require.NoError(t, err)
+		r.procCacheMap = newFakeEBPMap()
+		r.pidCacheMap = newFakeEBPMap()
+		r.inodeFileMap = newFakeEBPMap()
+
+		stat, err := utils.UnixStat(utils.ProcExePath(uint32(pid)))
+		require.NoError(t, err)
+
+		parentPID := uint32(os.Getpid())
+		parent := r.NewProcessCacheEntry(model.PIDContext{Pid: parentPID, Tid: parentPID})
+		parent.FileEvent.PathnameStr = "/usr/bin/parent"
+		parent.FileEvent.Inode = stat.Ino + 100
+		parent.SetAsExec()
+		r.entryCache[parentPID] = parent
+
+		// Populate entryCache[pid] with the running process's actual executable image.
+		cached := r.resolveFromProcfs(uint32(pid), stat.Ino, 1, nil)
+		require.NotNil(t, cached)
+		cached.Source = model.ProcessCacheEntryFromEvent
+		cached.CGroup.CGroupID = "test-cgroup"
+		cached.ContainerContext.ContainerID = containerutils.ContainerID("test-container")
+		cached.IsExec = true
+		cached.IsExecExec = false
+		require.Same(t, parent, cached.Ancestor)
+
+		cbCalled := false
+		mismatchedInode := stat.Ino + 1
+		got := r.resolveFromProcfs(uint32(pid), mismatchedInode, 1, func(*model.ProcessCacheEntry, error) {
+			cbCalled = true
+		})
+		require.NotNil(t, got)
+
+		// Must not emit a synthetic related exec event or overwrite the valid cached entry.
+		assert.False(t, cbCalled)
+		assert.Same(t, cached, r.entryCache[uint32(pid)])
+		assert.Equal(t, stat.Ino, cached.FileEvent.Inode)
+		assert.False(t, cached.IsParentMissing)
+
+		// Returned transient entry is sanitized and attached to cached's ancestor (not cached itself).
+		assert.Equal(t, mismatchedInode, got.FileEvent.Inode)
+		assert.True(t, got.IsParentMissing)
+		assert.Equal(t, uint64(model.ProcessCacheEntryFromProcFS), got.Source)
+		assert.Same(t, parent, got.Ancestor)
+		require.NotNil(t, got.Parent)
+		assert.Equal(t, parentPID, got.Parent.Pid)
+		assert.True(t, got.IsExec)
+		assert.False(t, got.IsExecExec)
+		assert.Equal(t, cached.CGroup, got.CGroup)
+		assert.Equal(t, cached.ContainerContext, got.ContainerContext)
+		assert.Equal(t, int64(1), r.inodeErrStats[inodeErrTagProcfsMismatch].Load())
+		assertChildrenConsistency(t, r)
+	})
+
+	t.Run("mismatch-different-cached-binary-still-updates-cache", func(t *testing.T) {
+		r, err := newResolver()
+		require.NoError(t, err)
+		r.procCacheMap = newFakeEBPMap()
+		r.pidCacheMap = newFakeEBPMap()
+		r.inodeFileMap = newFakeEBPMap()
+
+		stat, err := utils.UnixStat(utils.ProcExePath(uint32(pid)))
+		require.NoError(t, err)
+
+		parentPID := uint32(os.Getpid())
+		parent := r.NewProcessCacheEntry(model.PIDContext{Pid: parentPID, Tid: parentPID})
+		parent.FileEvent.PathnameStr = "/usr/bin/parent"
+		parent.FileEvent.Inode = stat.Ino + 100
+		r.entryCache[parentPID] = parent
+
+		// Cached entry represents an earlier, different binary for the same PID.
+		prev := r.NewProcessCacheEntry(model.PIDContext{Pid: uint32(pid), Tid: uint32(pid)})
+		prev.PPid = parentPID
+		prev.FileEvent.PathnameStr = "/bin/sh"
+		prev.FileEvent.Inode = stat.Ino + 200
+		prev.SetExecParent(parent)
+		r.entryCache[uint32(pid)] = prev
+
+		cbCalled := false
+		mismatchedInode := stat.Ino + 1
+		got := r.resolveFromProcfs(uint32(pid), mismatchedInode, 1, func(pce *model.ProcessCacheEntry, _ error) {
+			cbCalled = true
+			assert.Equal(t, mismatchedInode, pce.FileEvent.Inode)
+			assert.True(t, pce.IsParentMissing)
+		})
+		require.NotNil(t, got)
+		assert.True(t, cbCalled)
+		assert.Same(t, got, r.entryCache[uint32(pid)])
+		assert.Same(t, prev, got.Ancestor)
+		assertChildrenConsistency(t, r)
 	})
 }
 
