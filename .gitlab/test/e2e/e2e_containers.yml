@@ -80,13 +80,12 @@ new-e2e-containers:
       - EXTRA_PARAMS: --skip "Test(Kind|EKS|BenchmarkEKS|OpenShiftVM|ECS|Docker|K8SCELFiltering|K8SLegacyFiltering|ReadOnlyRootfs)Suite"
 
 # Agent container with a read-only root filesystem and DD_COMMON_ROOT="" (CONTP-2201).
-# Not gated on pull requests: it runs on main, release branches, RCs and e2e framework
-# changes, and is manual everywhere else.
+# Runs on main, release branches, RCs and e2e CI changes (.on_e2e_default); manual otherwise.
 new-e2e-containers-readonly-rootfs:
   extends:
     - .new_e2e_template_needs_container_deploy_linux
   rules:
-    - !reference [.on_e2e_main_release_or_rc]
+    - !reference [.on_e2e_default]
     - !reference [.manual]
   variables:
     TARGETS: ./tests/containers
