@@ -496,12 +496,97 @@ func (p *Provider) getKubeContainerNameTag(labels prom.Metric) string {
 	return ""
 }
 
+// reportGVisorPodUsage falls back to the pod cgroup when runsc exposes no
+// usable application counters. Do this per family, before filtering containers:
+// excluding a container must never cause its usage to reappear in a pod total.
+func (p *Provider) reportGVisorPodUsage(metricName string, family *prom.MetricFamily, report func(string, float64, string, []string)) {
+	if p.useStatsSummaryAsSource {
+		return
+	}
+	if _, ok := metricTypes[family.Type]; !ok {
+		return
+	}
+
+	type podKey struct{ namespace, name string }
+	// A nil entry rules out fallback, regardless of sample order.
+	candidates := make(map[podKey]*prom.Sample)
+	for i := range family.Samples {
+		sample := &family.Samples[i]
+		labels := sample.Metric
+		key := podKey{labels["namespace"], labels["pod"]}
+		if key.namespace == "" || key.name == "" {
+			continue
+		}
+		if isContainerMetric(labels) && sample.Value != 0 {
+			candidates[key] = nil
+			continue
+		}
+		// The pause container also has an empty container label, but has
+		// a name and image. Never add its usage to the parent cgroup.
+		if labels["container"] != "" || labels["name"] != "" || labels["image"] != "" || labels["id"] == "" {
+			continue
+		}
+		if _, seen := candidates[key]; seen {
+			candidates[key] = nil
+		} else {
+			candidates[key] = sample
+		}
+	}
+
+	for key, sample := range candidates {
+		if sample == nil {
+			delete(candidates, key)
+			continue
+		}
+		pod := p.getPodByMetricLabel(sample.Metric)
+		if pod == nil || !p.canReportGVisorPod(pod) {
+			delete(candidates, key)
+			continue
+		}
+		tags, err := p.tagger.Tag(taggercommon.BuildTaggerEntityID(pod.GetID()), types.HighCardinality)
+		if err != nil || len(tags) == 0 {
+			delete(candidates, key)
+			continue
+		}
+		report(metricName, sample.Value, "", utils.ConcatenateTags(tags, p.Config.Tags))
+	}
+
+	// Zero-valued container series would dilute averages of the pod metric.
+	if len(candidates) > 0 {
+		remaining := family.Samples[:0]
+		for _, sample := range family.Samples {
+			if candidates[podKey{sample.Metric["namespace"], sample.Metric["pod"]}] == nil {
+				remaining = append(remaining, sample)
+			}
+		}
+		family.Samples = remaining
+	}
+}
+
+func (p *Provider) canReportGVisorPod(pod *workloadmeta.KubernetesPod) bool {
+	// RuntimeClass names are user-defined. Use the actual runtime flavor
+	// recorded by containerd, and respect container-level exclusions.
+	filterablePod := workloadmetafilter.CreatePod(pod)
+	confirmed := false
+	for _, ctr := range pod.GetAllContainers() {
+		if p.containerFilter.IsExcluded(workloadmetafilter.CreateContainerFromOrch(&ctr, filterablePod)) {
+			return false
+		}
+		if !confirmed && ctr.ID != "" {
+			c, err := p.store.GetContainer(ctr.ID)
+			confirmed = err == nil && c != nil && c.RuntimeFlavor == workloadmeta.ContainerRuntimeFlavorGVisor
+		}
+	}
+	return confirmed
+}
+
 func (p *Provider) containerCPUUsageSecondsTotal(metricFam *prom.MetricFamily, sender sender.Sender) {
 	metricName := common.KubeletMetricsPrefix + "cpu.usage.total"
 	for i := range metricFam.Samples {
 		// Replace sample value to convert cores to nano cores
 		metricFam.Samples[i].Value *= math.Pow10(9)
 	}
+	p.reportGVisorPodUsage(metricName, metricFam, sender.Rate)
 	p.processContainerMetric("rate", metricName, metricFam, nil, sender)
 }
 
@@ -614,11 +699,13 @@ func (p *Provider) containerMemoryUsageBytes(metricFam *prom.MetricFamily, sende
 	if p.useStatsSummaryAsSource {
 		metricName = ""
 	}
+	p.reportGVisorPodUsage(metricName, metricFam, sender.Gauge)
 	p.processUsageMetric(metricName, metricFam, p.memUsageBytes, nil, sender)
 }
 
 func (p *Provider) containerMemoryWorkingSetBytes(metricFam *prom.MetricFamily, sender sender.Sender) {
 	metricName := common.KubeletMetricsPrefix + "memory.working_set"
+	p.reportGVisorPodUsage(metricName, metricFam, sender.Gauge)
 	p.processContainerMetric("gauge", metricName, metricFam, nil, sender)
 }
 

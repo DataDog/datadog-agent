@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    When using cAdvisor (the Linux default), the Kubelet check now reports
+    CPU usage, memory usage, and working set for gVisor pods that only have
+    usable pod-level readings. For each affected metric, a single pod
+    series replaces missing or zero-valued container series. Queries
+    filtered by container name will no longer match those zero values.
+    This requires the Agent to detect gVisor through containerd.

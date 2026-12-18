@@ -576,3 +576,105 @@ func (suite *ProviderTestSuite) TestPauseContainerFiltering() {
 	suite.mockSender.AssertMetricNotTaggedWith(suite.T(), "Rate", common.KubeletMetricsPrefix+"cpu.usage.total", []string{"kube_container_name:pause-container"})
 	suite.mockSender.AssertMetricNotTaggedWith(suite.T(), "Gauge", common.KubeletMetricsPrefix+"memory.usage", []string{"kube_container_name:pause-container"})
 }
+
+func (suite *ProviderTestSuite) setGVisorRuntime() {
+	pod, err := suite.store.GetKubernetesPodByName("fluentd-gcp-v2.0.10-9q9t4", "kube-system")
+	suite.Require().NoError(err)
+	for _, ctr := range pod.Containers {
+		suite.store.(workloadmetamock.Mock).Set(&workloadmeta.Container{
+			EntityID:      workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: ctr.ID},
+			RuntimeFlavor: workloadmeta.ContainerRuntimeFlavorGVisor,
+		})
+	}
+}
+
+func (suite *ProviderTestSuite) TestGVisorResourceUsage() {
+	suite.setGVisorRuntime()
+	// On runsc the pod and the pause container both have an empty container
+	// label. Application cgroups can have zero memory and no CPU samples.
+	kc, err := commontesting.CreateKubeletMock(commontesting.NewEndpointResponse("", 200, nil), endpoint)
+	suite.Require().NoError(err)
+	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_cpu_usage_seconds_total counter
+container_cpu_usage_seconds_total{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod",cpu="total"} 12.5
+container_cpu_usage_seconds_total{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="sandbox",image="pause",id="/pod/sandbox",cpu="total"} 14
+# TYPE container_memory_working_set_bytes gauge
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 512
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="sandbox",image="pause",id="/pod/sandbox"} 510
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="fluentd-gcp",name="app",image="fluentd",id="/pod/app"} 0
+# TYPE container_memory_usage_bytes gauge
+container_memory_usage_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 1024
+# TYPE container_memory_rss gauge
+container_memory_rss{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 128
+`)
+	suite.Require().NoError(suite.provider.Provide(kc, suite.mockSender))
+	tags := append(commontesting.InstanceTags, "pod_name:fluentd-gcp-v2.0.10-9q9t4")
+	suite.mockSender.AssertMetric(suite.T(), "Rate", "kubernetes.cpu.usage.total", 12.5e9, "", tags)
+	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.working_set", 512, "", tags)
+	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.usage", 1024, "", tags)
+	// Host RSS excludes much of the sandbox memory. Do not expose it as application RSS.
+	suite.mockSender.AssertNotCalled(suite.T(), "Gauge", "kubernetes.memory.rss", mock.Anything, mock.Anything, mock.Anything)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Rate", 1)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 2)
+
+	// In summary mode the usage transformer only populates the limit cache.
+	cfg := *suite.provider.Config
+	cfg.UseStatsSummaryAsSource = pointer.Ptr(true)
+	summaryMode, err := NewProvider(workloadfilterfxmock.SetupMockFilter(suite.T()), &cfg, suite.store, suite.provider.podUtils, suite.tagger)
+	suite.Require().NoError(err)
+	suite.mockSender.ResetCalls()
+	suite.Require().NoError(summaryMode.Provide(kc, suite.mockSender))
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Rate", 0)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 0)
+}
+
+func (suite *ProviderTestSuite) TestGVisorFallbackPreservesContainerMetrics() {
+	suite.setGVisorRuntime()
+	kc, err := commontesting.CreateKubeletMock(commontesting.NewEndpointResponse("", 200, nil), endpoint)
+	suite.Require().NoError(err)
+	// Both pods have a pod cgroup. Only the first is running under gVisor,
+	// and it has a usable container sample for this family.
+	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_memory_working_set_bytes gauge
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="fluentd-gcp",name="app",image="fluentd",id="/pod/app"} 123
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 150
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-p13r3",container="",name="",image="",id="/other"} 75
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-p13r3",container="fluentd-gcp",name="other",image="fluentd",id="/other/app"} 0
+`)
+	suite.Require().NoError(suite.provider.Provide(kc, suite.mockSender))
+	tags := append(commontesting.InstanceTags, "kube_container_name:fluentd-gcp")
+	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.working_set", 123, "", tags)
+	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.working_set", 0, "", tags)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 2)
+}
+
+func (suite *ProviderTestSuite) TestGVisorFallbackRespectsExclusions() {
+	suite.setGVisorRuntime()
+	pod, err := suite.store.GetKubernetesPodByName("fluentd-gcp-v2.0.10-9q9t4", "kube-system")
+	suite.Require().NoError(err)
+	pod.Annotations = map[string]string{"ad.datadoghq.com/fluentd-gcp.exclude": "true"}
+	suite.store.(workloadmetamock.Mock).Set(pod)
+
+	kc, err := commontesting.CreateKubeletMock(commontesting.NewEndpointResponse("", 200, nil), endpoint)
+	suite.Require().NoError(err)
+	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_memory_working_set_bytes gauge
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 512
+`)
+	suite.Require().NoError(suite.provider.Provide(kc, suite.mockSender))
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 0)
+}
+
+func (suite *ProviderTestSuite) TestGVisorFallbackRequiresSinglePodSample() {
+	suite.setGVisorRuntime()
+	kc, err := commontesting.CreateKubeletMock(commontesting.NewEndpointResponse("", 200, nil), endpoint)
+	suite.Require().NoError(err)
+	// A pause container alone is not a pod sample. Two pod cgroups with
+	// the same pod name are ambiguous during pod replacement.
+	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_cpu_usage_seconds_total counter
+container_cpu_usage_seconds_total{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="sandbox",image="pause",id="/pod/sandbox",cpu="total"} 14
+# TYPE container_memory_working_set_bytes gauge
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/old"} 512
+container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/new"} 256
+`)
+	suite.Require().NoError(suite.provider.Provide(kc, suite.mockSender))
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Rate", 0)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 0)
+}
