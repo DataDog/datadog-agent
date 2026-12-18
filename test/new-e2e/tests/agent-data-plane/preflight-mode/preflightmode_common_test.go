@@ -260,7 +260,11 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 
 	switch result {
 	case "clean":
-		assert.Empty(s.T(), findings, "a clean run should report no findings")
+		// An advisory never becomes the result, so a clean run may still report config_advisory
+		// findings. Anything else alongside a clean result is a bug.
+		for _, f := range findings {
+			assert.Equalf(s.T(), "config_advisory", f.Tags["finding"], "a clean run reported a finding: %v", f.Tags)
+		}
 	case "warnings_in_log":
 		// Show which warnings fired, so a run can tell the known false positives from a new one.
 		for _, f := range findings {
