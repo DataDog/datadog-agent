@@ -60,13 +60,13 @@ func TestSummary(t *testing.T) {
 			s, exp = Summary{}, Summary{}
 		)
 
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			v := math.Floor(rand.Float64() * 10000)
 			nInsert := rand.Intn(1000) + 1
 
 			s.InsertN(v, float64(nInsert))
 
-			for j := 0; j < nInsert; j++ {
+			for range nInsert {
 				exp.Insert(v)
 			}
 		}

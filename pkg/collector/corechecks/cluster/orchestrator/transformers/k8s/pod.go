@@ -10,6 +10,7 @@ package k8s
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -320,8 +321,7 @@ func computeStatus(p *corev1.Pod) string {
 		lastRestartDate = lastRestartableInitContainerRestartDate
 		hasRunning := false
 		errorReason := ""
-		for i := len(p.Status.ContainerStatuses) - 1; i >= 0; i-- {
-			container := p.Status.ContainerStatuses[i]
+		for _, container := range slices.Backward(p.Status.ContainerStatuses) {
 
 			restarts += int(container.RestartCount)
 			if container.LastTerminationState.Terminated != nil {

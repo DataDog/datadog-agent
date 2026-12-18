@@ -279,13 +279,13 @@ func TestSpanModifierSetTagsConcurrentWithModifySpan(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			sm.SetTags(map[string]string{"lambda_microvm_id": "vm-1"})
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			span := &pb.Span{Meta: map[string]string{}}
 			sm.ModifySpan(&pb.TraceChunk{}, span)
 		}

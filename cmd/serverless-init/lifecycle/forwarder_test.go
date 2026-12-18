@@ -125,7 +125,7 @@ func TestNewForwarder_DisableKeepAlives_OpensNewConnectionPerRequest(t *testing.
 
 	f := NewForwarder(port, defaultForwardTimeout, defaultReadyTimeout, defaultValidateTimeout)
 	const requests = 3
-	for i := 0; i < requests; i++ {
+	for range requests {
 		resp := f.PassThrough("/x", nil, nil)
 		require.NotNil(t, resp)
 		resp.Body.Close()

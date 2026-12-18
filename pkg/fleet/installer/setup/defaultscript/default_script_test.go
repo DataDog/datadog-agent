@@ -32,22 +32,22 @@ func TestSetConfigProcessAgent(t *testing.T) {
 		{
 			name:              "process collection enabled",
 			env:               map[string]string{"DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED": "true"},
-			processCollection: config.BoolToPtr(true),
+			processCollection: new(true),
 		},
 		{
 			name:              "process collection enabled with 1",
 			env:               map[string]string{"DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED": "1"},
-			processCollection: config.BoolToPtr(true),
+			processCollection: new(true),
 		},
 		{
 			name:              "process collection disabled with 0",
 			env:               map[string]string{"DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED": "0"},
-			processCollection: config.BoolToPtr(false),
+			processCollection: new(false),
 		},
 		{
 			name:              "process collection explicitly disabled",
 			env:               map[string]string{"DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED": "false"},
-			processCollection: config.BoolToPtr(false),
+			processCollection: new(false),
 		},
 		{
 			name:      "invalid boolean value is rejected",
@@ -57,12 +57,12 @@ func TestSetConfigProcessAgent(t *testing.T) {
 		{
 			name:                "container collection via process_agent alias",
 			env:                 map[string]string{"DD_PROCESS_AGENT_CONTAINER_COLLECTION_ENABLED": "true"},
-			containerCollection: config.BoolToPtr(true),
+			containerCollection: new(true),
 		},
 		{
 			name:             "process discovery disabled",
 			env:              map[string]string{"DD_PROCESS_CONFIG_PROCESS_DISCOVERY_ENABLED": "false"},
-			processDiscovery: config.BoolToPtr(false),
+			processDiscovery: new(false),
 		},
 		{
 			name: "canonical name wins over alias",
@@ -70,7 +70,7 @@ func TestSetConfigProcessAgent(t *testing.T) {
 				"DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED": "true",
 				"DD_PROCESS_AGENT_PROCESS_COLLECTION_ENABLED":  "false",
 			},
-			processCollection: config.BoolToPtr(true),
+			processCollection: new(true),
 		},
 		{
 			name: "all three set",
@@ -79,9 +79,9 @@ func TestSetConfigProcessAgent(t *testing.T) {
 				"DD_PROCESS_CONFIG_CONTAINER_COLLECTION_ENABLED": "false",
 				"DD_PROCESS_CONFIG_PROCESS_DISCOVERY_ENABLED":    "false",
 			},
-			processCollection:   config.BoolToPtr(true),
-			containerCollection: config.BoolToPtr(false),
-			processDiscovery:    config.BoolToPtr(false),
+			processCollection:   new(true),
+			containerCollection: new(false),
+			processDiscovery:    new(false),
 		},
 	}
 
@@ -121,12 +121,12 @@ func TestSetConfigNetworkMonitoring(t *testing.T) {
 		{
 			name:    "enabled",
 			env:     map[string]string{"DD_SYSTEM_PROBE_NETWORK_ENABLED": "true"},
-			enabled: config.BoolToPtr(true),
+			enabled: new(true),
 		},
 		{
 			name:    "explicitly disabled",
 			env:     map[string]string{"DD_SYSTEM_PROBE_NETWORK_ENABLED": "false"},
-			enabled: config.BoolToPtr(false),
+			enabled: new(false),
 		},
 		{
 			name:      "invalid boolean value is rejected",
@@ -168,8 +168,8 @@ func TestSetConfigNetworkMonitoringKeepsSecurityProducts(t *testing.T) {
 	require.NoError(t, setConfigNetworkMonitoring(s))
 
 	require.NotNil(t, s.Config.SystemProbeYAML)
-	assert.Equal(t, config.BoolToPtr(true), s.Config.SystemProbeYAML.RuntimeSecurityConfig.Enabled)
-	assert.Equal(t, config.BoolToPtr(true), s.Config.SystemProbeYAML.NetworkConfig.Enabled)
+	assert.Equal(t, new(true), s.Config.SystemProbeYAML.RuntimeSecurityConfig.Enabled)
+	assert.Equal(t, new(true), s.Config.SystemProbeYAML.NetworkConfig.Enabled)
 }
 
 func TestSetConfigInstallerRegistries(t *testing.T) {

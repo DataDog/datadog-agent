@@ -133,7 +133,7 @@ func testStopDrainsBeforeFlush(t *testing.T) {
 	)
 
 	const iterations = 100
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		opts := aggregator.DefaultAgentDemultiplexerOptions()
 		opts.FlushInterval = time.Hour // disable automatic flushes
 		opts.DontStartForwarders = true

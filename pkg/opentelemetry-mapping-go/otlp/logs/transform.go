@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -80,10 +79,10 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 		AdditionalProperties: make(map[string]interface{}),
 	}
 	if host != "" {
-		l.Hostname = datadog.PtrString(host)
+		l.Hostname = new(host)
 	}
 	if service != "" {
-		l.Service = datadog.PtrString(service)
+		l.Service = new(service)
 	}
 
 	// we need to set log attributes as AdditionalProperties
@@ -133,7 +132,7 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 		case "ddtags":
 			var tags = append(attributes.TagsFromAttributes(res.Attributes()), v.AsString())
 			tagStr := strings.Join(tags, ",")
-			l.Ddtags = datadog.PtrString(tagStr)
+			l.Ddtags = new(tagStr)
 		default:
 			m := flattenAttribute(k, v, 1)
 			maps.Copy(l.AdditionalProperties, m)
@@ -220,7 +219,7 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 	if !l.HasDdtags() {
 		var tags = attributes.TagsFromAttributes(res.Attributes())
 		tagStr := strings.Join(tags, ",")
-		l.Ddtags = datadog.PtrString(tagStr)
+		l.Ddtags = new(tagStr)
 	}
 
 	return l

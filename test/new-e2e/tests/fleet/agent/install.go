@@ -265,7 +265,7 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	}
 	// reset failure from previous tests (try up to 3 times)
 	var err error
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_, err = a.host.RemoteHost.Execute(`sudo systemctl list-units --type=service --all --no-legend --no-pager --output=json | jq -r '.[] | .unit | select(test("^datadog-.*\\.service$"))' | xargs -r -n1 sudo systemctl reset-failed`)
 		if err == nil {
 			break
@@ -290,9 +290,7 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		env["DD_AGENT_MINOR_VERSION"] = strings.TrimPrefix(params.stagingPackages, "7.")
 		env["DD_AGENT_DIST_CHANNEL"] = "beta"
 	}
-	for name, value := range params.pinnedStableEnvironment() {
-		env[name] = value
-	}
+	maps.Copy(env, params.pinnedStableEnvironment())
 	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
 	_, err = backoff.Retry(a.t().Context(), func() (struct{}, error) {
 		_, err := a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
@@ -336,9 +334,7 @@ func (a *Agent) installWindowsInstallExe(params *installParams) error {
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = strings.ReplaceAll(params.stagingPackages, "~", "-") + "-1"
 		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = packages.BetaRegistry
 	}
-	for name, value := range params.pinnedStableEnvironment() {
-		env[name] = value
-	}
+	maps.Copy(env, params.pinnedStableEnvironment())
 	if params.stablePackageVersion != nil {
 		installerURL = params.stableInstallerURL()
 	}

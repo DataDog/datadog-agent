@@ -229,18 +229,18 @@ func (c *CiscoSdwanCheck) Configure(senderManager sender.SenderManager, integrat
 	var instanceConfig checkCfg
 
 	// Set defaults before unmarshalling
-	instanceConfig.CollectHardwareMetrics = boolPointer(true)
-	instanceConfig.CollectInterfaceMetrics = boolPointer(true)
-	instanceConfig.CollectTunnelMetrics = boolPointer(true)
-	instanceConfig.CollectControlConnectionMetrics = boolPointer(true)
-	instanceConfig.CollectOMPPeerMetrics = boolPointer(true)
-	instanceConfig.CollectDeviceCountersMetrics = boolPointer(true)
-	instanceConfig.SendNDMMetadata = boolPointer(true)
+	instanceConfig.CollectHardwareMetrics = new(true)
+	instanceConfig.CollectInterfaceMetrics = new(true)
+	instanceConfig.CollectTunnelMetrics = new(true)
+	instanceConfig.CollectControlConnectionMetrics = new(true)
+	instanceConfig.CollectOMPPeerMetrics = new(true)
+	instanceConfig.CollectDeviceCountersMetrics = new(true)
+	instanceConfig.SendNDMMetadata = new(true)
 
-	instanceConfig.CollectBFDSessionStatus = boolPointer(false)
-	instanceConfig.CollectHardwareStatus = boolPointer(false)
-	instanceConfig.CollectCloudApplicationsMetrics = boolPointer(false)
-	instanceConfig.CollectBGPNeighborStates = boolPointer(false)
+	instanceConfig.CollectBFDSessionStatus = new(false)
+	instanceConfig.CollectHardwareStatus = new(false)
+	instanceConfig.CollectCloudApplicationsMetrics = new(false)
+	instanceConfig.CollectBGPNeighborStates = new(false)
 
 	err = yaml.Unmarshal(rawInstance, &instanceConfig)
 	if err != nil {
@@ -334,7 +334,7 @@ func (c *CiscoSdwanCheck) IsHASupported() bool {
 }
 
 func boolPointer(b bool) *bool {
-	return &b
+	return new(b)
 }
 
 // Factory creates a new check factory

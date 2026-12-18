@@ -36,7 +36,7 @@ func benchmarkSyntheticProcessSet(b *testing.B, zombies int) (*probe, []int32) {
 	}
 
 	pids := make([]int32, 0, benchmarkProcessCount)
-	for i := 0; i < benchmarkProcessCount; i++ {
+	for i := range benchmarkProcessCount {
 		pid := int32(10000 + i)
 		pids = append(pids, pid)
 		pidPath := filepath.Join(root, strconv.Itoa(int(pid)))

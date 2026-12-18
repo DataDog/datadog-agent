@@ -225,7 +225,7 @@ func TestTestPoller_HealthFlipsAfterNErrors(t *testing.T) {
 		healthy:         true,
 	}
 
-	for i := 0; i < maxConsecutiveErrors-1; i++ {
+	for range maxConsecutiveErrors - 1 {
 		_, err := poller.fetchTests(context.Background())
 		require.Error(t, err)
 		poller.markFailure()
@@ -265,7 +265,7 @@ func TestTestPoller_RecoversAfterSuccess(t *testing.T) {
 		healthy:         true,
 	}
 
-	for i := 0; i < maxConsecutiveErrors; i++ {
+	for range maxConsecutiveErrors {
 		_, err := poller.fetchTests(context.Background())
 		require.Error(t, err)
 		poller.markFailure()
@@ -327,7 +327,7 @@ func TestWorker_PollerPriority(t *testing.T) {
 	}
 
 	const n = 3
-	for i := 0; i < n; i++ {
+	for i := range n {
 		poller.TestsChan <- SyntheticsTestCtx{cfg: makeCfg(fmt.Sprintf("poller-%d", i))}
 		scheduler.syntheticsTestProcessingChan <- SyntheticsTestCtx{cfg: makeCfg(fmt.Sprintf("fallback-%d", i))}
 	}
@@ -345,7 +345,7 @@ func TestWorker_PollerPriority(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		assert.Truef(t, strings.HasPrefix(processed[i], "poller-"),
 			"expected poller-delivered test at position %d, got %s", i, processed[i])
 	}

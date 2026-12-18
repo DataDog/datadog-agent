@@ -187,8 +187,8 @@ func HasTimeseriesLayout(endpoint Endpoint) bool {
 // shortQueryName returns the analytics query name without its arguments, for example
 // linkusage for linkusage(site,accckt,...).
 func shortQueryName(query string) string {
-	if i := strings.Index(query, "("); i >= 0 {
-		return query[:i]
+	if before, _, ok := strings.Cut(query, "("); ok {
+		return before
 	}
 	return query
 }
@@ -541,7 +541,7 @@ func (client *Client) GetChildAppliancesDetail(tenant string) ([]Appliance, erro
 
 	// Paginate through the appliances
 	totalPages := (*totalCount + cfg.MaxCount - 1) / cfg.MaxCount // calculate total pages, rounding up if there's any remainder
-	for i := 0; i < totalPages; i++ {
+	for i := range totalPages {
 		params["fetch"] = "all"
 		params["offset"] = strconv.Itoa(i * cfg.MaxCount)
 		resp, err := get[[]Appliance](client, uri, params, false, cfg.Timeout)

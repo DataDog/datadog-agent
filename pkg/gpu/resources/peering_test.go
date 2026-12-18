@@ -133,8 +133,6 @@ func allP2P(status nvml.GpuP2PStatus) map[nvml.GpuP2PCapsIndex]fakeP2P {
 	return result
 }
 
-func ptr(b bool) *bool { return &b }
-
 func scanOnce(gpus ...*safenvml.PhysicalDevice) map[string]Peering {
 	return NewPeeringScanner(0).Scan(time.Unix(0, 0), devices(gpus...))
 }
@@ -142,11 +140,11 @@ func scanOnce(gpus ...*safenvml.PhysicalDevice) map[string]Peering {
 // hgxCaps is what an HGX H100 reports between any two GPUs (captured on real hardware):
 // everything over NVLink, PCI P2P not supported.
 func hgxCaps() *P2PCapabilities {
-	return &P2PCapabilities{Read: ptr(true), Write: ptr(true), Atomics: ptr(true), NVLink: ptr(true), PCI: ptr(false)}
+	return &P2PCapabilities{Read: new(true), Write: new(true), Atomics: new(true), NVLink: new(true), PCI: new(false)}
 }
 
 func allTrueCaps() *P2PCapabilities {
-	return &P2PCapabilities{Read: ptr(true), Write: ptr(true), Atomics: ptr(true), NVLink: ptr(true), PCI: ptr(true)}
+	return &P2PCapabilities{Read: new(true), Write: new(true), Atomics: new(true), NVLink: new(true), PCI: new(true)}
 }
 
 // TestPeeringHGXSwitchConnected models an HGX H100 as captured on real hardware: 18 links per
@@ -247,7 +245,7 @@ func TestPeeringDirectNVLinks(t *testing.T) {
 			{Port: 0, RemotePCIBusID: gpuBDFString(1), Version: "3.1"},
 			{Port: 1, RemotePCIBusID: gpuBDFString(1), Version: "3.1"},
 		}},
-		{UUID: lower(2), P2PCapabilities: &P2PCapabilities{Read: ptr(false)}, DirectNVLinks: []DirectNVLink{
+		{UUID: lower(2), P2PCapabilities: &P2PCapabilities{Read: new(false)}, DirectNVLinks: []DirectNVLink{
 			{Port: 2, RemotePCIBusID: gpuBDFString(2), Version: "3.1"},
 		}},
 	}, p.GPUPeers)
@@ -273,7 +271,7 @@ func TestPeeringPCIeOnly(t *testing.T) {
 	)
 	p := result[lower(0)]
 	require.Empty(t, p.UnresolvedNVLinks)
-	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{PCI: ptr(true), NVLink: ptr(false)}}}, p.GPUPeers)
+	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{PCI: new(true), NVLink: new(false)}}}, p.GPUPeers)
 }
 
 // TestPeeringUnsupportedDriver: every NVML call returns NOT_SUPPORTED. Nothing is known, which
@@ -314,7 +312,7 @@ func TestPeeringAsymmetricP2P(t *testing.T) {
 			gpuUUID(0): {nvml.P2P_CAPS_INDEX_READ: {status: nvml.P2P_STATUS_DISABLED_BY_REGKEY}, nvml.P2P_CAPS_INDEX_WRITE: {status: nvml.P2P_STATUS_NOT_SUPPORTED}},
 		}}),
 	)
-	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{Read: ptr(true), Write: ptr(false)}}}, result[lower(0)].GPUPeers)
+	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{Read: new(true), Write: new(false)}}}, result[lower(0)].GPUPeers)
 	require.Empty(t, result[lower(1)].GPUPeers, "B→A reports no supported capability and B is not attached to A")
 }
 
@@ -347,7 +345,7 @@ func TestPeeringFailedQueriesAreUnknown(t *testing.T) {
 		}),
 		newFakeGPU(1, 0, &fakeLinkDevice{}),
 	))[lower(0)]
-	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{Write: ptr(true)}}}, second.GPUPeers,
+	require.Equal(t, []GPUPeer{{UUID: lower(1), P2PCapabilities: &P2PCapabilities{Write: new(true)}}}, second.GPUPeers,
 		"the port whose type could not be read is gone, and only the answered capability is published")
 	require.Equal(t, []UnresolvedNVLink{{Port: 1, RemoteType: "switch"}}, second.UnresolvedNVLinks,
 		"an address or version that could not be read is left out")
@@ -433,7 +431,7 @@ func TestPeeringThroughNVMLMock(t *testing.T) {
 	p := peering[strings.ToLower(uuids[0])]
 	require.Equal(t, []GPUPeer{{
 		UUID:            strings.ToLower(uuids[1]),
-		P2PCapabilities: &P2PCapabilities{Read: ptr(true), PCI: ptr(false)},
+		P2PCapabilities: &P2PCapabilities{Read: new(true), PCI: new(false)},
 		DirectNVLinks:   []DirectNVLink{{Port: 0, RemotePCIBusID: "0000:11:00.0", Version: "3.1"}},
 	}}, p.GPUPeers)
 	require.Equal(t, []UnresolvedNVLink{{Port: 1, RemoteType: "switch", RemotePCIBusID: "0000:90:00.0", Version: "3.1"}}, p.UnresolvedNVLinks)

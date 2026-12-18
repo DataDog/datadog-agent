@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
@@ -392,13 +391,13 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 				Time:                metav1.Time{Time: testTime.Add(-1 * time.Second)},
 				FromReplicas:        2,
 				ToReplicas:          3,
-				RecommendedReplicas: ptr.To(int32(3)),
+				RecommendedReplicas: new(int32(3)),
 			},
 			{
 				Time:                metav1.Time{Time: testTime},
 				FromReplicas:        3,
 				ToReplicas:          4,
-				RecommendedReplicas: ptr.To(int32(4)),
+				RecommendedReplicas: new(int32(4)),
 			},
 		},
 		HorizontalLastRecommendations: []datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{

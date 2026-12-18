@@ -302,10 +302,7 @@ func recvInetDiag(recv recvFunc, rbuf []byte, family uint8, seq uint32, out []po
 				return nil, fmt.Errorf("unexpected netlink message type %d", typ)
 			}
 
-			adv := (mlen + unix.NLMSG_ALIGNTO - 1) &^ (unix.NLMSG_ALIGNTO - 1)
-			if adv > len(b) {
-				adv = len(b)
-			}
+			adv := min((mlen+unix.NLMSG_ALIGNTO-1)&^(unix.NLMSG_ALIGNTO-1), len(b))
 			b = b[adv:]
 		}
 	}

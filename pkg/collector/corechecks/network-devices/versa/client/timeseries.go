@@ -6,6 +6,7 @@
 package client
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -232,7 +233,7 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 		for timestamp := range byTime {
 			timestamps = append(timestamps, timestamp)
 		}
-		sort.Slice(timestamps, func(i, j int) bool { return timestamps[i] < timestamps[j] })
+		slices.Sort(timestamps)
 
 		for _, timestamp := range timestamps {
 			if timestamp == newest {
@@ -284,7 +285,7 @@ func seriesCadence(points [][]interface{}) int64 {
 			times = append(times, int64(millis))
 		}
 	}
-	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+	slices.Sort(times)
 	var cadence int64
 	for i := 1; i < len(times); i++ {
 		if d := times[i] - times[i-1]; d > 0 && (cadence == 0 || d < cadence) {

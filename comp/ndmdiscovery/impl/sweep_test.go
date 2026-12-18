@@ -464,7 +464,7 @@ func TestSweepCountsIgnoredAddressesTowardsProgress(t *testing.T) {
 
 func TestSweepFullyIgnoredChunkHasNoTargets(t *testing.T) {
 	ignored := make([]string, 0, 64)
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		ignored = append(ignored, "10.0.0."+strconv.Itoa(i))
 	}
 
@@ -833,7 +833,7 @@ func TestSweepReportsNothingWhenNoAddressAnswers(t *testing.T) {
 	assert.Equal(t, 0, reporter.batches)
 }
 
-func ms(v int64) *int64 { return &v }
+func ms(v int64) *int64 { return new(v) }
 
 func TestToDiscoveredDevices(t *testing.T) {
 	results := []probe.Result{

@@ -305,16 +305,14 @@ func extractEnvsFromCommand(cmd []string) ([]string, []string) {
 // returns the service name, true if found, otherwise "", false
 func ChooseServiceNameFromEnvs(envs []string) (string, bool) {
 	for _, env := range envs {
-		if after, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
-			svc := after
-			return svc, len(svc) > 0
+		if service, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
+			return service, len(service) > 0
 		}
 		if strings.HasPrefix(env, "DD_TAGS=") && strings.Contains(env, "service:") {
 			parts := strings.SplitSeq(strings.TrimPrefix(env, "DD_TAGS="), ",")
 			for p := range parts {
-				if after, ok := strings.CutPrefix(p, "service:"); ok {
-					svc := after
-					return svc, len(svc) > 0
+				if service, ok := strings.CutPrefix(p, "service:"); ok {
+					return service, len(service) > 0
 				}
 			}
 		}

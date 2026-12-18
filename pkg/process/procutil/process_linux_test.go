@@ -601,7 +601,7 @@ func TestMultipleProbes(t *testing.T) {
 	procByPID2, err := probe2.ProcessesByPID(now, true)
 	assert.NoError(t, err)
 	resetNiceValues(procByPID2)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		currProcByPID1, err := probe1.ProcessesByPID(now, true)
 		assert.NoError(t, err)
 		resetNiceValues(currProcByPID1)
@@ -1797,7 +1797,7 @@ func makeBenchmarkDir(b *testing.B, dirPath string, fileCount int) {
 		require.NoError(b, err)
 	}
 
-	for i := 0; i < fileCount; i++ {
+	for i := range fileCount {
 		createEmptyFile(dirPath + strconv.Itoa(i))
 	}
 }
@@ -1815,7 +1815,7 @@ func BenchmarkGetFDCount(b *testing.B) {
 	probe := getProbe()
 	defer probe.Close()
 
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		f, err := os.Open("/proc/self/comm")
 		if err != nil {
 			b.Fatal(err)

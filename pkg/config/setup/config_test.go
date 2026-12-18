@@ -1970,7 +1970,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled resets true to false",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          true,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -1978,7 +1978,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled locks false via SourceAgentRuntime",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          false,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -1986,7 +1986,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled bypass: force-enable=true preserves true",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			forceEnable:           "true",
 			initialValue:          true,
 			wantValue:             true,
@@ -2002,7 +2002,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows clears runtime lock when procmgr enabled after fleet merge",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(true),
+			processManagerEnabled: new(true),
 			initialValue:          true,
 			wantValue:             true,
 			wantSource:            pkgconfigmodel.SourceFleetPolicies,
@@ -2149,5 +2149,5 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool {
-	return &b
+	return new(b)
 }

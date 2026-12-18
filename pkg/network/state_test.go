@@ -771,7 +771,7 @@ func TestRaceConditions(_ *testing.T) {
 	// Generate random conns
 	genConns := func(n uint32) []ConnectionStats {
 		conns := make([]ConnectionStats, 0, n)
-		for i := uint32(0); i < n; i++ {
+		for i := range n {
 			conns = append(conns, ConnectionStats{ConnectionTuple: ConnectionTuple{
 				Pid:    1 + i,
 				Type:   TCP,
@@ -2695,7 +2695,7 @@ func TestConnectionRollupPreexistingTLS(t *testing.T) {
 func TestFilterConnections(t *testing.T) {
 	t.Run("filter", func(t *testing.T) {
 		var conns []ConnectionStats
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			conns = append(conns, ConnectionStats{Monotonic: StatCounters{SentBytes: uint64(i)}})
 		}
 
@@ -2719,7 +2719,7 @@ func TestFilterConnections(t *testing.T) {
 
 	t.Run("stable pointer", func(t *testing.T) {
 		var conns []ConnectionStats
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			conns = append(conns, ConnectionStats{Monotonic: StatCounters{SentBytes: uint64(i)}})
 		}
 
@@ -2810,7 +2810,7 @@ func TestDNSPIDCollision(t *testing.T) {
 
 func generateRandConnections(n int) []ConnectionStats {
 	cs := make([]ConnectionStats, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		cs = append(cs, ConnectionStats{ConnectionTuple: ConnectionTuple{
 			Pid:    123,
 			Type:   TCP,

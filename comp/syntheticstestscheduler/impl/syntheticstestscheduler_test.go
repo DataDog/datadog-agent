@@ -358,7 +358,7 @@ func Test_SyntheticsTestScheduler_RunWorker_ProcessesTestCtxAndSendsResult(t *te
 		}{
 			Request: common.TCPConfigRequest{
 				Host:      "dst",
-				Port:      ptr(443),
+				Port:      new(443),
 				TCPMethod: payload.TCPConfigSYN,
 			},
 		},
@@ -530,4 +530,3 @@ func (l *testLogger) Warnf(format string, params ...interface{}) error {
 	l.errorCalls = append(l.errorCalls, fmt.Sprintf(format, params...))
 	return nil
 }
-func ptr[T any](v T) *T { return &v }

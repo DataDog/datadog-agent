@@ -415,7 +415,7 @@ func TestSetupGPUIntegration(t *testing.T) {
 			env: map[string]string{
 				"DD_GPU_ENABLED": "true",
 			},
-			expectedEnableGPUM:     config.BoolToPtr(true),
+			expectedEnableGPUM:     new(true),
 			expectedSystemProbeGPU: true,
 		},
 		{

@@ -7,6 +7,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"math/rand"
 	"strings"
 	"testing"
@@ -308,9 +309,7 @@ func TestNodeStates(t *testing.T) {
 	rack := map[string]string{rackLabel: "rack-1"}
 	with := func(extra map[string]string) map[string]string {
 		l := map[string]string{rackLabel: "rack-1"}
-		for k, v := range extra {
-			l[k] = v
-		}
+		maps.Copy(l, extra)
 		return l
 	}
 	// pluginDown: the resource is still in capacity, allocatable is 0.

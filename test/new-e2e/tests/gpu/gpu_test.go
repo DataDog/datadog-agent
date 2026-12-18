@@ -512,7 +512,7 @@ func (v *gpuBaseSuite[Env]) TestGPUResourcesPublished() {
 	hostname := strings.TrimSpace(v.caps.Agent().Hostname())
 	v.Require().NotEmpty(hostname)
 	expected := make(map[string]gpuFields, len(uuids))
-	for _, line := range strings.Split(strings.TrimSpace(inventory), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(inventory), "\n") {
 		columns := strings.Split(line, ",")
 		v.Require().Len(columns, 4, "unexpected nvidia-smi inventory row: %q", line)
 		busID := strings.ToLower(strings.TrimSpace(columns[3]))

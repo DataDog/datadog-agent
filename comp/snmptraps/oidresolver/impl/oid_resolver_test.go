@@ -294,11 +294,11 @@ func updateResolverWithIntermediateYAMLReader(t *testing.T, oidResolver *multiFi
 func TestIsValidOID_PropertyBasedTesting(t *testing.T) {
 	testSize := 100
 	validOIDs := make([]string, testSize)
-	for i := 0; i < testSize; i++ {
+	for i := range testSize {
 		// Valid cases
 		oidLen := rand.Intn(100) + 2
 		oidParts := make([]string, oidLen)
-		for j := 0; j < oidLen; j++ {
+		for j := range oidLen {
 			oidParts[j] = strconv.Itoa(rand.Intn(100000))
 		}
 		recreatedOID := strings.Join(oidParts, ".")
@@ -310,7 +310,7 @@ func TestIsValidOID_PropertyBasedTesting(t *testing.T) {
 	}
 
 	var invalidRunes = []rune(",?><|\\}{[]()*&^%$#@!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-	for i := 0; i < testSize; i++ {
+	for i := range testSize {
 		// Valid cases
 		oid := validOIDs[i]
 		x := 0

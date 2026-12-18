@@ -210,7 +210,7 @@ func replaceRestores(operations *Operations, root *os.Root) error {
 			files[file] = content
 		}
 		var value any = content
-		for _, part := range strings.Split(key, ".") {
+		for part := range strings.SplitSeq(key, ".") {
 			switch v := value.(type) {
 			case map[string]any:
 				var ok bool

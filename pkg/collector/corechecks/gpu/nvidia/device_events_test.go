@@ -127,7 +127,7 @@ func TestDeviceEventsGatherer_RefreshGetSequence(t *testing.T) {
 	assert.False(t, events[0].ObservedAt.Before(sentAt))
 
 	// make sure the latest events cache is consistent up until the next refresh
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		events, err = gatherer.getEvents(uuid)
 		require.NoError(t, err)
 		require.Len(t, events, 1)

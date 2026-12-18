@@ -247,7 +247,7 @@ func TestAppendSamplesUsesNowForUntimestampedSamples(t *testing.T) {
 
 func TestOverwriteReleasesContexts(t *testing.T) {
 	buf := New(Options{Capacity: 2, ShardCount: 1})
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		err := buf.AppendSamples(context.Background(), Source{Kind: SourceCheckShadow, ID: "check:1"}, []metrics.MetricSample{{
 			Name:      "metric",
 			Value:     float64(i),

@@ -231,11 +231,9 @@ func TestNoPanicSendTraceAfterTraceAgentStop(t *testing.T) {
 	exporter, err := f.CreateTraces(ctx, params, &cfg)
 	assert.NoError(t, err)
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		traceagent.Run()
-	}()
+	})
 	cancel()
 	wg.Wait()
 

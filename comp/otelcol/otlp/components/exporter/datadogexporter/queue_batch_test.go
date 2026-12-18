@@ -353,16 +353,14 @@ func TestConsumeTracesReadOnlyConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, consumers)
 	for i := range consumers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if i%2 == 0 {
 				errs[i] = exp.consumeTraces(context.Background(), shared)
 				return
 			}
 			// Stand in for the datadog connector.
 			errs[i] = walkTraces(shared)
-		}()
+		})
 	}
 	wg.Wait()
 	for _, err := range errs {

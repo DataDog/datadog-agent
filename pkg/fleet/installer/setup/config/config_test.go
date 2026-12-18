@@ -77,7 +77,7 @@ env: "old_env"
 	config := Config{}
 	config.DatadogYAML.APIKey = "1234567890" // Required field
 	config.DatadogYAML.Hostname = "new_hostname"
-	config.DatadogYAML.LogsEnabled = BoolToPtr(true)
+	config.DatadogYAML.LogsEnabled = new(true)
 
 	err := WriteConfigs(config, tempDir)
 	assert.NoError(t, err)
@@ -121,7 +121,7 @@ process_config:
 	writeInitialDatadogConfig(t, tempDir, oldConfig)
 	config := Config{}
 	config.DatadogYAML.APIKey = "0987654321" // Required field
-	config.DatadogYAML.ProcessConfig.ProcessCollection.Enabled = BoolToPtr(true)
+	config.DatadogYAML.ProcessConfig.ProcessCollection.Enabled = new(true)
 
 	err := WriteConfigs(config, tempDir)
 	assert.NoError(t, err)
@@ -239,7 +239,7 @@ func TestDoubleWriteConfig(t *testing.T) {
 	config := Config{}
 	config.DatadogYAML.APIKey = "1234567890" // Required field
 	config.DatadogYAML.Hostname = "new_hostname"
-	config.DatadogYAML.LogsEnabled = BoolToPtr(true)
+	config.DatadogYAML.LogsEnabled = new(true)
 
 	err := WriteConfigs(config, tempDir)
 	assert.NoError(t, err)
@@ -258,11 +258,11 @@ func TestApplicationMonitoring(t *testing.T) {
 	config := Config{
 		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
 			Default: APMConfigurationDefault{
-				TraceDebug:                    BoolToPtr(true),
-				DataJobsEnabled:               BoolToPtr(true),
-				IntegrationsEnabled:           BoolToPtr(false),
+				TraceDebug:                    new(true),
+				DataJobsEnabled:               new(true),
+				IntegrationsEnabled:           new(false),
 				DataJobsCommandPattern:        "I am a string",
-				DataJobsSparkSpanLinksEnabled: BoolToPtr(true),
+				DataJobsSparkSpanLinksEnabled: new(true),
 				DataJobsDatabricksIdleTimeout: "120",
 			},
 		},
@@ -290,7 +290,7 @@ func TestApplicationMonitoringKeepsExplicitFalse(t *testing.T) {
 	config := Config{
 		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
 			Default: APMConfigurationDefault{
-				DataJobsSparkSpanLinksEnabled: BoolToPtr(false),
+				DataJobsSparkSpanLinksEnabled: new(false),
 			},
 		},
 	}
@@ -313,7 +313,7 @@ remote_updates: false
 
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "key"
-	cfg.DatadogYAML.RemoteUpdates = BoolToPtr(true)
+	cfg.DatadogYAML.RemoteUpdates = new(true)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -335,7 +335,7 @@ remote_updates: true
 
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "key"
-	cfg.DatadogYAML.RemoteUpdates = BoolToPtr(false)
+	cfg.DatadogYAML.RemoteUpdates = new(false)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -358,7 +358,7 @@ logs_enabled: true
 
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "key"
-	cfg.DatadogYAML.LogsEnabled = BoolToPtr(false)
+	cfg.DatadogYAML.LogsEnabled = new(false)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -381,7 +381,7 @@ api_key: "old_key"
 	cfg.DatadogYAML.APIKey = "full_test_key"
 	cfg.DatadogYAML.Site = "datadoghq.com"
 	cfg.DatadogYAML.DDURL = "https://app.datadoghq.com"
-	cfg.DatadogYAML.RemoteUpdates = BoolToPtr(true)
+	cfg.DatadogYAML.RemoteUpdates = new(true)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -583,7 +583,7 @@ func TestWriteConfigWithEOLAtEnd(t *testing.T) {
 
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "key"
-	cfg.DatadogYAML.LogsEnabled = BoolToPtr(true)
+	cfg.DatadogYAML.LogsEnabled = new(true)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -654,9 +654,9 @@ func TestPrivateActionRunnerConfig(t *testing.T) {
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "test_key"
 	cfg.DatadogYAML.AppKey = "test_app_key"
-	cfg.DatadogYAML.PrivateActionRunner.Enabled = BoolToPtr(true)
-	cfg.DatadogYAML.PrivateActionRunner.SelfEnroll = BoolToPtr(true)
-	cfg.DatadogYAML.PrivateActionRunner.SplitEnabled = BoolToPtr(true)
+	cfg.DatadogYAML.PrivateActionRunner.Enabled = new(true)
+	cfg.DatadogYAML.PrivateActionRunner.SelfEnroll = new(true)
+	cfg.DatadogYAML.PrivateActionRunner.SplitEnabled = new(true)
 	cfg.DatadogYAML.PrivateActionRunner.ActionsAllowlist = []string{
 		"com.datadoghq.script.runPredefinedScript",
 		"com.datadoghq.script.testConnection",
@@ -685,8 +685,8 @@ func TestPrivateActionRunnerSplitModeDisabled(t *testing.T) {
 	tempDir := t.TempDir()
 
 	cfg := Config{}
-	cfg.DatadogYAML.PrivateActionRunner.Enabled = BoolToPtr(true)
-	cfg.DatadogYAML.PrivateActionRunner.SplitEnabled = BoolToPtr(false)
+	cfg.DatadogYAML.PrivateActionRunner.Enabled = new(true)
+	cfg.DatadogYAML.PrivateActionRunner.SplitEnabled = new(false)
 
 	err := WriteConfigs(cfg, tempDir)
 	require.NoError(t, err)
@@ -726,8 +726,8 @@ app_key: "old_app_key"
 	cfg := Config{}
 	cfg.DatadogYAML.APIKey = "key"
 	cfg.DatadogYAML.AppKey = "new_app_key"
-	cfg.DatadogYAML.PrivateActionRunner.Enabled = BoolToPtr(true)
-	cfg.DatadogYAML.PrivateActionRunner.SelfEnroll = BoolToPtr(true)
+	cfg.DatadogYAML.PrivateActionRunner.Enabled = new(true)
+	cfg.DatadogYAML.PrivateActionRunner.SelfEnroll = new(true)
 
 	err := WriteConfigs(cfg, tempDir)
 	assert.NoError(t, err)
@@ -770,9 +770,9 @@ func TestProcessConfigMarshal(t *testing.T) {
 	// expected boolean values.
 	cfg := DatadogConfig{
 		ProcessConfig: DatadogConfigProcessConfig{
-			ProcessCollection:   DatadogConfigProcessCollection{Enabled: BoolToPtr(true)},
-			ContainerCollection: DatadogConfigProcessContainer{Enabled: BoolToPtr(false)},
-			ProcessDiscovery:    DatadogConfigProcessDiscovery{Enabled: BoolToPtr(true)},
+			ProcessCollection:   DatadogConfigProcessCollection{Enabled: new(true)},
+			ContainerCollection: DatadogConfigProcessContainer{Enabled: new(false)},
+			ProcessDiscovery:    DatadogConfigProcessDiscovery{Enabled: new(true)},
 		},
 	}
 	out, err := yaml.Marshal(cfg)
@@ -790,7 +790,7 @@ func TestProcessConfigMarshal(t *testing.T) {
 	// A single toggle set emits only that nested key, leaving the others omitted.
 	single := DatadogConfig{
 		ProcessConfig: DatadogConfigProcessConfig{
-			ProcessCollection: DatadogConfigProcessCollection{Enabled: BoolToPtr(true)},
+			ProcessCollection: DatadogConfigProcessCollection{Enabled: new(true)},
 		},
 	}
 	out, err = yaml.Marshal(single)
@@ -824,7 +824,7 @@ network_config:
 	config := Config{}
 	config.DatadogYAML.APIKey = "0987654321" // Required field
 	config.SystemProbeYAML = &SystemProbeConfig{}
-	config.SystemProbeYAML.NetworkConfig.Enabled = BoolToPtr(true)
+	config.SystemProbeYAML.NetworkConfig.Enabled = new(true)
 
 	err = WriteConfigs(config, tempDir)
 	require.NoError(t, err)

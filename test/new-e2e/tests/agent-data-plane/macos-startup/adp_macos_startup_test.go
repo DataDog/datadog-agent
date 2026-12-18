@@ -184,7 +184,7 @@ func parseLaunchdPrint(out string) (launchdJob, error) {
 		job               launchdJob
 		hasState, hasRuns bool
 	)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		// Top-level properties are indented with exactly one tab.
 		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
 			continue

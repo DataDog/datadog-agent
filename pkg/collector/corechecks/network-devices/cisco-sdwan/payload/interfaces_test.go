@@ -61,7 +61,7 @@ func TestProcessInterfacesMetadata(t *testing.T) {
 			MacAddress:  "00:01:02:03",
 			OperStatus:  devicemetadata.OperStatusUp,
 			AdminStatus: devicemetadata.AdminStatusDown,
-			IsPhysical:  boolPtr(true),
+			IsPhysical:  new(true),
 		},
 		{
 			DeviceID:    "test-ns:10.0.0.2",
@@ -73,7 +73,7 @@ func TestProcessInterfacesMetadata(t *testing.T) {
 			OperStatus:  devicemetadata.OperStatusUp,
 			AdminStatus: devicemetadata.AdminStatusDown,
 			Type:        6,
-			IsPhysical:  boolPtr(true),
+			IsPhysical:  new(true),
 		},
 	}, interfaceMetadata)
 	require.Equal(t, map[string]CiscoInterface{
