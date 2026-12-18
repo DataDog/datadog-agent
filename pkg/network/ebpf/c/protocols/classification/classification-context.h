@@ -23,6 +23,10 @@ typedef struct {
     // bit mask with layers that should be skipped
     u16 routing_skip_layers;
     classification_prog_t routing_current_program;
+    // The entry program's snapshot of the connection's TLS upgrade budget, and whether the encryption layer was known,
+    // for the TLS client and server programs (see classify_tls_layer)
+    __u8 tls_upgrade_budget;
+    bool tls_layer_known;
     // Where the supported_groups extension of a continued ClientHello is in the packet, for the program that reads it
     __u32 tls_groups_start;
     __u32 tls_groups_end;
@@ -61,23 +65,6 @@ static __always_inline void __init_buffer(struct __sk_buff *skb, skb_info_t *skb
     read_into_buffer_for_classification((char *)buffer->data, skb, skb_info->data_off);
     const size_t payload_length = skb->len - skb_info->data_off;
     buffer->size = payload_length < CLASSIFICATION_MAX_BUFFER ? payload_length : CLASSIFICATION_MAX_BUFFER;
-}
-
-static __always_inline classification_context_t* classification_context_init(struct __sk_buff *skb, conn_tuple_t *tuple, skb_info_t *skb_info) {
-    if (!skb || !skb_info) {
-        return NULL;
-    }
-
-    classification_context_t *classification_context = __get_classification_context(skb);
-    if (!classification_context) {
-        return NULL;
-    }
-
-    classification_context->owner = skb;
-    classification_context->tuple = *tuple;
-    classification_context->skb_info = *skb_info;
-    __init_buffer(skb, skb_info, &classification_context->buffer);
-    return classification_context;
 }
 
 static __always_inline classification_context_t* classification_context(struct __sk_buff *skb) {
