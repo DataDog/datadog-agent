@@ -31,15 +31,9 @@ func Module() fxutil.Module {
 	)
 }
 
-// EventsOnlyModule defines the fx options for the events-only component, for short-lived commands
-// that only send events, such as `agent integration install`. See
-// agenttelemetryimpl.NewEventsOnlyComponent.
+// EventsOnlyModule defines the fx options for the events-only component of short-lived commands.
 func EventsOnlyModule() fxutil.Module {
-	return fxutil.Component(
-		fxutil.ProvideComponentConstructor(
-			agenttelemetryimpl.NewEventsOnlyComponent,
-		),
-	)
+	return fxutil.Component(fxutil.ProvideComponentConstructor(agenttelemetryimpl.NewEventsOnlyComponent))
 }
 
 // installErrortrackingHandler is a no-op when errortracking is disabled.
