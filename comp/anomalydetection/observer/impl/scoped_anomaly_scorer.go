@@ -49,6 +49,8 @@ type ScopedAnomalyScorerConfig struct {
 	OnScopeEvicted func(reason string)
 	// Gauges configures optional per-service EWMA/severity gauges on child scorers.
 	Gauges scorerGauges
+	// FilterWatchedScopes drops service anomalies whose ScopeKey is not registered via WatchScope (host and workload anomalies are unaffected).
+	FilterWatchedScopes bool
 }
 
 // readScopedAnomalyScorerConfig reads scoped scorer settings from the agent config.
@@ -111,6 +113,8 @@ type scopedSubscription struct {
 }
 
 type scopedChildDispatcher struct {
+	mu                 sync.Mutex
+	evicted            bool
 	sub                *scopedSubscription
 	dispatcher         *severityeventsimpl.Dispatcher
 	deescalatedOnEvict atomic.Bool
@@ -145,6 +149,7 @@ type scopedAnomalyScorer struct {
 
 	mu              sync.Mutex
 	entries         map[severityeventsdef.ScopeKey]*scopedScorerEntry
+	watchedScopes   map[severityeventsdef.ScopeKey]struct{}
 	lru             *list.List
 	hostEntry       *scopedScorerEntry
 	workloadEntry   *scopedScorerEntry
@@ -156,6 +161,8 @@ type scopedAnomalyScorer struct {
 	workloadAnomalies atomic.Uint64
 	ignoredAnomalies  atomic.Uint64
 	unscopedAnomalies atomic.Uint64
+
+	testHooks scopedScorerTestHooks
 }
 
 var (
@@ -192,9 +199,10 @@ func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer 
 		cfg.IdleEvictionSec = defaultScopedScorerIdleEvictionSec
 	}
 	return &scopedAnomalyScorer{
-		cfg:     cfg,
-		entries: make(map[severityeventsdef.ScopeKey]*scopedScorerEntry),
-		lru:     list.New(),
+		cfg:           cfg,
+		entries:       make(map[severityeventsdef.ScopeKey]*scopedScorerEntry),
+		watchedScopes: make(map[severityeventsdef.ScopeKey]struct{}),
+		lru:           list.New(),
 	}
 }
 
@@ -295,6 +303,12 @@ func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
 	var deescalations []pendingScopedDeescalation
 
 	router.mu.Lock()
+	if router.cfg.FilterWatchedScopes && kind == severityeventsdef.ScopeKindService {
+		if _, watched := router.watchedScopes[key]; !watched {
+			router.mu.Unlock()
+			return
+		}
+	}
 	if router.lastAdvancedSec > 0 && router.cfg.Scorer.LateAnomalyBehavior == lateAnomalyIgnore {
 		cutoff := router.lastAdvancedSec - router.cfg.Scorer.ReorderingWindowSecs
 		if anomaly.Timestamp <= cutoff {
@@ -435,6 +449,37 @@ func removeSubDispatcherCOW(existing []*scopedChildDispatcher, sub *scopedSubscr
 	return existing, false
 }
 
+// WatchScope adds key to the allowlist of scored scopes.
+func (router *scopedAnomalyScorer) WatchScope(key severityeventsdef.ScopeKey) {
+	if key == 0 {
+		return
+	}
+	router.mu.Lock()
+	router.watchedScopes[key] = struct{}{}
+	router.mu.Unlock()
+}
+
+// UnwatchScope removes key from the allowlist and evicts any active child scorer for it.
+func (router *scopedAnomalyScorer) UnwatchScope(key severityeventsdef.ScopeKey) {
+	if key == 0 {
+		return
+	}
+	var evictedScorer *anomalyScorer
+	var deescalations []pendingScopedDeescalation
+
+	router.mu.Lock()
+	delete(router.watchedScopes, key)
+	if entry, ok := router.entries[key]; ok {
+		evictedScorer, deescalations = router.evictEntryLocked(entry, router.lastAdvancedSec)
+	}
+	router.mu.Unlock()
+
+	if evictedScorer != nil {
+		evictedScorer.clearGauges()
+		deliverPendingDeescalations(deescalations)
+	}
+}
+
 func (router *scopedAnomalyScorer) evictOneLRULocked(evictSec int64) (*anomalyScorer, []pendingScopedDeescalation) {
 	for elem := router.lru.Back(); elem != nil; elem = elem.Prev() {
 		candidate := elem.Value.(*scopedScorerEntry)
@@ -450,12 +495,22 @@ func (router *scopedAnomalyScorer) evictOneLRULocked(evictSec int64) (*anomalySc
 		return nil, nil
 	}
 	victim := elem.Value.(*scopedScorerEntry)
-	router.lru.Remove(elem)
+	return router.evictEntryLocked(victim, evictSec)
+}
+
+func (router *scopedAnomalyScorer) evictEntryLocked(victim *scopedScorerEntry, evictSec int64) (*anomalyScorer, []pendingScopedDeescalation) {
+	if victim.lruElem != nil {
+		router.lru.Remove(victim.lruElem)
+		victim.lruElem = nil
+	}
 	delete(router.entries, victim.key)
 
 	var deescalations []pendingScopedDeescalation
 	for _, child := range victim.dispatchers {
+		child.mu.Lock()
+		child.evicted = true
 		deliveredLevel := child.dispatcher.Level()
+		child.mu.Unlock()
 		if deliveredLevel <= severityeventsdef.SeverityLow {
 			continue
 		}
@@ -553,6 +608,8 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	}
 	router.mu.Unlock()
 
+	router.testHooks.runBeforeAdvanceDeliver()
+
 	for _, item := range snapshot {
 		if len(item.states) == 0 || len(item.dispatchers) == 0 {
 			continue
@@ -560,9 +617,13 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 		for _, child := range item.dispatchers {
 			child.sub.mu.Lock()
 			if !child.sub.unsubscribed.Load() {
-				for _, st := range item.states {
-					feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
+				child.mu.Lock()
+				if !child.evicted {
+					for _, st := range item.states {
+						feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
+					}
 				}
+				child.mu.Unlock()
 			}
 			child.sub.mu.Unlock()
 		}
