@@ -3,14 +3,17 @@
 # Grants a scoped, ephemeral token to the review bot's Kubernetes pod. The bot
 # coordinates PR reviews in Slack: it reads a PR's draft state, labels, body, changed
 # files, CI status and mergeability (readiness), and its reviews (to find the one the
-# review skill published). Its only write: when it hands a PR to a human reviewer in
-# Slack, it also requests that person as a reviewer on the PR. It never pushes code or
-# posts reviews: people run the review skill locally and publish with their own
-# credentials.
+# review skill published). Its only writes: when it hands a PR to a human reviewer in
+# Slack, it also requests and assigns that person on the PR, and when the PR moves to
+# another reviewer or is marked not for review, it withdraws that request and
+# assignment. It never pushes code or posts reviews: people run the review skill
+# locally and publish with their own credentials.
 #
 # Permissions:
-#   pull_requests: PR details, changed files, reviews, mergeability (read); requesting
-#                  a reviewer (write)
+#   pull_requests: PR details, changed files, reviews, mergeability (read); requesting,
+#                  withdrawing and assigning a reviewer (write)
+#   members: withdrawing a review request; GitHub refuses it (422) while the PR has a
+#            pending team review request (e.g. from CODEOWNERS) the token can't see
 #   checks, statuses: the PR's CI status (GraphQL statusCheckRollup covers both)
 #   contents: the head commit the CI status hangs off
 #
@@ -32,6 +35,7 @@ claim_pattern:
 permissions:
   checks: read
   contents: read
+  members: read
   metadata: read
   pull_requests: write
   statuses: read
