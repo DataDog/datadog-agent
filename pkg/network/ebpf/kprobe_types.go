@@ -71,6 +71,8 @@ const SizeofConn = C.sizeof_conn_t
 
 // TLSTagsServerFlightWalked is a bit of TLSTagsWrapper.Flags
 const TLSTagsServerFlightWalked = C.TLS_TAGS_SERVER_FLIGHT_WALKED
+// TLSTagsClientHelloParsed is a bit of TLSTagsWrapper.Flags
+const TLSTagsClientHelloParsed = C.TLS_TAGS_CLIENT_HELLO_PARSED
 
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
 

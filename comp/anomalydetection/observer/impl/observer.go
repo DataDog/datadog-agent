@@ -676,6 +676,10 @@ func (*disabledObserver) SubscribeScopedSeverityEvents(_ severityeventsdef.Sever
 	return severityeventsdef.ScopedSeverityEventsSubscription{}, errors.New("no active scoped anomaly scorer")
 }
 
+func (*disabledObserver) WatchScope(_ severityeventsdef.ScopeKey) {}
+
+func (*disabledObserver) UnwatchScope(_ severityeventsdef.ScopeKey) {}
+
 // NewComponent creates an observer.Component.
 func NewComponent(deps Requires) (Provides, error) {
 	cfg := deps.Config
@@ -698,7 +702,7 @@ func NewComponent(deps Requires) (Provides, error) {
 	if err != nil {
 		return Provides{}, err
 	}
-	detectors, correlators, rawScorer, extractors, _, err := catalog.Instantiate(settings)
+	detectors, correlators, rawScorer, extractors, components, err := catalog.Instantiate(settings)
 	if err != nil {
 		return Provides{}, err
 	}
@@ -725,9 +729,11 @@ func NewComponent(deps Requires) (Provides, error) {
 		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerGauges)
 		logging.Infof("anomaly scorer registered (logs=%v, correlation_events=%v, cooldown=%ds)",
 			scorer.config.Logs, scorer.config.CorrelationEvents, scorer.config.CooldownSecs)
-		if anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
+		optInOnly := anomalydetectionconfig.SmartSeverityProfilesOptInOnly(cfg)
+		if optInOnly || anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
 			scopedCfg, perServiceTelemetry := readScopedAnomalyScorerConfig(cfg, scopedScorerConfigPrefix, rawScorer.config)
 			scopedCfg.OnScopeEvicted = obsTelemetry.recordScopedScorerEvicted
+			scopedCfg.FilterWatchedScopes = optInOnly
 			if perServiceTelemetry {
 				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
 			}
@@ -789,6 +795,7 @@ func NewComponent(deps Requires) (Provides, error) {
 	obs := &observerImpl{
 		engine:               eng,
 		catalog:              catalog,
+		componentConfigs:     snapshotComponentConfigs(components),
 		metricsCh:            make(chan observation, 1000),
 		logsCh:               make(chan observation, 1000),
 		telemetry:            obsTelemetry,
@@ -1021,6 +1028,10 @@ type observerImpl struct {
 	agentLogTap          *agentLogTap
 	recorder             recorderdef.Component
 	skipAnalysis         bool
+	// componentConfigs holds every catalog component's enabled state and
+	// resolved config so GetEffectiveConfig can snapshot them lazily without
+	// retaining disabled component instances. Protected by replayMu.
+	componentConfigs map[string]resolvedComponentConfig
 
 	// replayMu serialises engine access between the run() dispatch loop and
 	// the testbench's direct-ingest path (IngestLogForReplay, IngestMetricSync).
@@ -1443,6 +1454,26 @@ func (o *observerImpl) SubscribeScopedSeverityEvents(cfg severityeventsdef.Sever
 	return scopedScorer.SubscribeScopedSeverityEvents(cfg, listener)
 }
 
+// WatchScope registers key in the scoped anomaly scorer allowlist.
+func (o *observerImpl) WatchScope(key severityeventsdef.ScopeKey) {
+	o.engine.mu.RLock()
+	scopedScorer := o.engine.scopedScorer
+	o.engine.mu.RUnlock()
+	if scopedScorer != nil {
+		scopedScorer.WatchScope(key)
+	}
+}
+
+// UnwatchScope removes key from the scoped anomaly scorer allowlist and evicts its child scorer.
+func (o *observerImpl) UnwatchScope(key severityeventsdef.ScopeKey) {
+	o.engine.mu.RLock()
+	scopedScorer := o.engine.scopedScorer
+	o.engine.mu.RUnlock()
+	if scopedScorer != nil {
+		scopedScorer.UnwatchScope(key)
+	}
+}
+
 // --- DebugView implementation ---
 
 // StateView returns a read-only window into engine state.
@@ -1495,7 +1526,7 @@ func (o *observerImpl) flushCtx(ctx context.Context) error {
 // Reset clears all engine state and reconfigures with new settings. Implements DebugView.
 func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfig) error {
 	o.Flush()
-	detectors, correlators, scorer, extractors, _, err := o.catalog.Instantiate(settings)
+	detectors, correlators, scorer, extractors, components, err := o.catalog.Instantiate(settings)
 	if err != nil {
 		return err
 	}
@@ -1524,6 +1555,7 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 			o.engine.logCounts = newMaterializedLogCountBucketizer(*settings.LogCountBuckets)
 		}
 	}
+	o.componentConfigs = snapshotComponentConfigs(components)
 	o.publishSeriesCount()
 	return nil
 }
@@ -1547,6 +1579,16 @@ func (s *baselineEventSink) onEngineEvent(evt engineEvent) {
 // testbenchView in the bench package embeds DebugView and adds this method;
 // the assertion ensures it is never silently dropped from observerImpl.
 var _ interface{ DebugSubscribeBaselineCompleted(func(int64, []string)) } = (*observerImpl)(nil)
+
+// GetEffectiveConfig builds the resolved, post-normalization observer
+// configuration currently active in the engine. Implements DebugView.
+func (o *observerImpl) GetEffectiveConfig() (EffectiveObserverConfig, error) {
+	o.replayMu.Lock()
+	defer o.replayMu.Unlock()
+	o.engine.mu.RLock()
+	defer o.engine.mu.RUnlock()
+	return buildEffectiveObserverConfig(o.componentConfigs, o.engine, o.metricFilter)
+}
 
 // DebugSubscribeBaselineCompleted registers a callback invoked whenever a
 // detector's baseline qualification window closes. Testbench-only — never

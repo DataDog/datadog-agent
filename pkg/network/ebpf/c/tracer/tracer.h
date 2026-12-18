@@ -64,6 +64,8 @@ typedef struct {
 // The server flight of the handshake in a tls_info_wrapper_t was walked for its ServerKeyExchange, so that a ServerHello
 // seen again after the walk ended doesn't start another one
 #define TLS_TAGS_SERVER_FLIGHT_WALKED (1 << 0)
+// The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
+#define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)

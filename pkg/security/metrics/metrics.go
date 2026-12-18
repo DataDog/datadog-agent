@@ -441,7 +441,7 @@ var (
 	// Tags: -
 	MetricCGroupResolverFallbackSucceed = newRuntimeMetric(".cgroup_resolver.fallback_succeed")
 	// MetricCGroupResolverFallbackFailed is the name of the metric used to report the number of failed fallbacks
-	// Tags: -
+	// Tags: reason ('stat_failed', 'not_found', 'no_mountpoint', 'empty_cgroup_id', 'unknown')
 	MetricCGroupResolverFallbackFailed = newRuntimeMetric(".cgroup_resolver.fallback_failed")
 	// MetricCGroupResolverRemainingPids is the name of the metric used to report when a cgroup being delete still has pids
 	// Tags: -
