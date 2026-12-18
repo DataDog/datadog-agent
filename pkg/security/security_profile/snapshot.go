@@ -60,8 +60,7 @@ func (pces *processCacheEntrySearcher) searchTracedProcessCacheEntry(entry *mode
 
 	if _, err := entry.HasValidLineage(); err != nil {
 		// check if the node belongs to the container
-		var mn *model.ErrProcessMissingParentNode
-		if !errors.As(err, &mn) {
+		if _, ok := errors.AsType[*model.ErrProcessMissingParentNode](err); !ok {
 			return
 		}
 	}

@@ -30,6 +30,11 @@ const (
 	TypeGPUDevice = "gpu_device"
 	// PriorityGPUDevice is the default drain priority for gpu_device resources.
 	PriorityGPUDevice = 100
+
+	// TypeFabricSwitch is the REDAPL generic resource type for GPU scale-up fabric switches.
+	TypeFabricSwitch = "gpu_fabric_switch"
+	// PriorityFabricSwitch is the default drain priority for gpu_fabric_switch resources.
+	PriorityFabricSwitch = 90
 )
 
 // Submitter is the event-platform subset of the check sender.

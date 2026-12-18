@@ -57,17 +57,8 @@ func NewClusterProcessor() *ClusterProcessor {
 	}
 }
 
-// Process is used to process a list of node resources forming a cluster. It lists one resource: the cluster.
-func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interface{}) (processResult processors.ProcessResult, listed, processed int, err error) {
-	listed, processed = 1, -1
-
-	processResult = processors.ProcessResult{
-		MetadataMessages: []model.MessageBody{},
-		ManifestMessages: []model.MessageBody{},
-	}
-
-	defer processors.RecoverOnPanic()
-
+// buildCluster aggregates the nodes into the cluster, with the information of the API server.
+func buildCluster(pctx *processors.K8sProcessorContext, resourceList []interface{}) (*model.Cluster, error) {
 	// Cluster information is an aggregation of node list data.
 	var (
 		kubeletVersions              = make(map[string]int32)
@@ -80,8 +71,6 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 		extendedResourcesCapacity    = make(map[string]int64)
 		extendedResourcesAllocatable = make(map[string]int64)
 	)
-	pctx := ctx.(*processors.K8sProcessorContext)
-	resourceList := p.nodeHandlers.ResourceList(ctx, list)
 	nodeCount := int32(len(resourceList))
 	nodesInfo := make([]*model.ClusterNodeInfo, 0, len(resourceList))
 
@@ -135,12 +124,12 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 
 	kubeSystemCreationTimestamp, err := getKubeSystemCreationTimeStamp(pctx.APIClient.Cl.CoreV1())
 	if err != nil {
-		return processResult, listed, 0, fmt.Errorf("error getting server kube system creation timestamp: %s", err.Error())
+		return nil, fmt.Errorf("error getting server kube system creation timestamp: %s", err.Error())
 	}
 
 	apiVersion, err := pctx.APIClient.Cl.Discovery().ServerVersion()
 	if err != nil {
-		return processResult, listed, 0, fmt.Errorf("error getting server apiVersion: %s", err.Error())
+		return nil, fmt.Errorf("error getting server apiVersion: %s", err.Error())
 	}
 
 	clusterModel.ApiServerVersions = map[string]int32{apiVersion.String(): 1}
@@ -150,7 +139,27 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 	}
 
 	if err := fillClusterResourceVersion(clusterModel); err != nil {
-		return processResult, listed, 0, fmt.Errorf("failed to compute resource version: %s", err.Error())
+		return nil, fmt.Errorf("failed to compute resource version: %s", err.Error())
+	}
+
+	return clusterModel, nil
+}
+
+// Process is used to process a list of node resources forming a cluster. It lists one resource: the cluster.
+func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interface{}) (processResult processors.ProcessResult, listed, processed int, err error) {
+	listed, processed = 1, -1
+
+	processResult = processors.ProcessResult{
+		MetadataMessages: []model.MessageBody{},
+		ManifestMessages: []model.MessageBody{},
+	}
+
+	defer processors.RecoverOnPanic()
+
+	pctx := ctx.(*processors.K8sProcessorContext)
+	clusterModel, err := buildCluster(pctx, p.nodeHandlers.ResourceList(ctx, list))
+	if err != nil {
+		return processResult, listed, 0, err
 	}
 
 	if orchestrator.SkipKubernetesResource(types.UID(pctx.ClusterID), clusterModel.ResourceVersion, orchestrator.K8sCluster) {
@@ -180,28 +189,7 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 		},
 	}
 	manifestMessages := []model.MessageBody{
-		&model.CollectorManifest{
-			ClusterName: pctx.Cfg.KubeClusterName,
-			ClusterId:   pctx.ClusterID,
-			GroupId:     pctx.MsgGroupID,
-			HostName:    pctx.HostName,
-			Manifests: []*model.Manifest{
-				{
-					Content:         yaml,
-					ContentType:     "json",
-					ResourceVersion: clusterModel.ResourceVersion,
-					Type:            int32(orchestrator.K8sCluster),
-					Uid:             pctx.ClusterID,
-					Version:         "v1",
-					// when manifest get buffered, they share a common CollectorManifest - collector-specific tags
-					// should be added to the Manifest only
-					Tags: pctx.GetCollectorTags(),
-				},
-			},
-			Tags:            pctx.Cfg.ExtraTags,
-			AgentVersion:    ctx.GetAgentVersion(),
-			OriginCollector: model.OriginCollector_datadogAgent,
-		},
+		clusterManifestMessage(pctx, []*model.Manifest{clusterManifest(pctx, clusterModel, yaml)}),
 	}
 	processResult = processors.ProcessResult{
 		MetadataMessages: metadataMessages,
@@ -245,4 +233,33 @@ func getKubeSystemCreationTimeStamp(coreClient corev1Client.CoreV1Interface) (me
 	ts := svc.GetCreationTimestamp()
 	orchestrator.KubernetesResourceCache.Set(orchestrator.ClusterAgeCacheKey, svc.GetCreationTimestamp(), orchestrator.NoExpiration)
 	return ts, nil
+}
+
+// clusterManifest returns the manifest of the cluster.
+func clusterManifest(pctx *processors.K8sProcessorContext, clusterModel *model.Cluster, yaml []byte) *model.Manifest {
+	return &model.Manifest{
+		Content:         yaml,
+		ContentType:     "json",
+		ResourceVersion: clusterModel.ResourceVersion,
+		Type:            int32(orchestrator.K8sCluster),
+		Uid:             pctx.ClusterID,
+		Version:         "v1",
+		// when manifest get buffered, they share a common CollectorManifest - collector-specific tags
+		// should be added to the Manifest only
+		Tags: pctx.GetCollectorTags(),
+	}
+}
+
+// clusterManifestMessage returns the payload of the manifests of the cluster.
+func clusterManifestMessage(pctx *processors.K8sProcessorContext, manifests []*model.Manifest) *model.CollectorManifest {
+	return &model.CollectorManifest{
+		ClusterName:     pctx.Cfg.KubeClusterName,
+		ClusterId:       pctx.ClusterID,
+		GroupId:         pctx.MsgGroupID,
+		HostName:        pctx.HostName,
+		Manifests:       manifests,
+		Tags:            pctx.Cfg.ExtraTags,
+		AgentVersion:    pctx.GetAgentVersion(),
+		OriginCollector: model.OriginCollector_datadogAgent,
+	}
 }

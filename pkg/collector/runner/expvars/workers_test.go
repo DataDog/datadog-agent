@@ -97,7 +97,7 @@ func TestWorkersStatsReset(t *testing.T) {
 	require.Equal(t, 0, getWorkersCountExpvar(t))
 
 	// Test addition of new stats
-	for idx := 0; idx < expectedWorkers; idx++ {
+	for idx := range expectedWorkers {
 		stats := &WorkerStats{}
 		SetWorkerStats(fmt.Sprintf("stats %d", idx), stats)
 
@@ -159,7 +159,7 @@ func TestWorkersInstancesAsync(t *testing.T) {
 	SetWorkerStats("canary1", canary1Stats)
 	expectedStats["canary1"] = canary1Stats
 
-	for idx := 0; idx < maxTestWorkers; idx++ {
+	for idx := range maxTestWorkers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -202,7 +202,7 @@ func TestWorkersCount(t *testing.T) {
 	require.Equal(t, 0, getWorkersCountExpvar(t))
 
 	// Test addition of new stats
-	for idx := 0; idx < expectedWorkers; idx++ {
+	for idx := range expectedWorkers {
 		stats := &WorkerStats{}
 		SetWorkerStats(fmt.Sprintf("stats %d", idx), stats)
 
@@ -249,7 +249,7 @@ func TestWorkersCountAsync(t *testing.T) {
 
 	SetWorkerStats("canary1", &WorkerStats{})
 
-	for idx := 0; idx < maxTestWorkers; idx++ {
+	for idx := range maxTestWorkers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()

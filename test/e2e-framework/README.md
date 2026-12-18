@@ -182,7 +182,9 @@ bazel run //test/e2e-framework/run:e2elocal -- up -c scenario=gcp/gke -c ddinfra
 
 ## Quick start: Create an OpenShift Cluster + Agent (Helm) on an OpenShift Cluster
 
+The shape of the VM that hosts OpenShift (machine type, nested virtualization, disk type) is fixed by `VMOptions` in `scenarios/gcp/openshiftvm/run.go`; `ddinfra:gcp/defaultInstanceType` only sizes the fakeintake VM.
+
 ```
 # You need to have a DD APIKey AND APPKey in variable DD_API_KEY / DD_APP_KEY
-bazel run //test/e2e-framework/run:e2elocal -- up -c scenario=gcp/openshiftvm -c ddinfra:env=gcp/agent-sandbox -c ddinfra:gcp/openshift/pullSecretPath=<your_pull_secret_path -c ddinfra:gcp/enableNestedVirtualization=true -c ddinfra:gcp/defaultInstanceType=n2-standard-8 -c ddinfra:gcp/defaultPublicKeyPath=$HOME/.ssh/id_ed25519.pub -c ddagent:apiKey=$DD_API_KEY  -c ddagent:appKey=$DD_APP_KEY -s <your_name>-openshift
+bazel run //test/e2e-framework/run:e2elocal -- up -c scenario=gcp/openshiftvm -c ddinfra:env=gcp/agent-sandbox -c ddinfra:gcp/openshift/pullSecretPath=<your_pull_secret_path> -c ddinfra:gcp/defaultPublicKeyPath=$HOME/.ssh/id_ed25519.pub -c ddagent:apiKey=$DD_API_KEY  -c ddagent:appKey=$DD_APP_KEY -s <your_name>-openshift
 ```

@@ -88,7 +88,7 @@ func readDLLName(file *os.File, nameOffset uint32) (string, error) {
 	}
 
 	end := 0
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if nameData[i] == 0 {
 			end = i
 			break

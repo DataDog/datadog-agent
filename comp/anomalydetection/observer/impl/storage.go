@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1067,7 +1068,7 @@ func (s *timeSeriesStorage) DataTimestamps() []int64 {
 	for ts := range seen {
 		timestamps = append(timestamps, ts)
 	}
-	sort.Slice(timestamps, func(i, j int) bool { return timestamps[i] < timestamps[j] })
+	slices.Sort(timestamps)
 	return timestamps
 }
 
@@ -1365,7 +1366,7 @@ func (s *timeSeriesStorage) evictToCapacityLocked(seriesLimit, target int) []obs
 	})
 
 	var freed []observer.SeriesRef
-	for i := 0; i < excess; i++ {
+	for i := range excess {
 		st := s.resolveByID(candidates[i].ref)
 		if st == nil {
 			continue
@@ -1643,12 +1644,8 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 		if stats.Namespace != filter.Namespace {
 			return false
 		}
-	} else {
-		for _, ex := range filter.ExcludeNamespaces {
-			if stats.Namespace == ex {
-				return false
-			}
-		}
+	} else if slices.Contains(filter.ExcludeNamespaces, stats.Namespace) {
+		return false
 	}
 	if filter.NamePattern != "" && !strings.HasPrefix(stats.Name, filter.NamePattern) {
 		return false
@@ -1686,21 +1683,21 @@ func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end in
 	} else {
 		switch agg {
 		case AggregateSum:
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     stats.buckets[lo+i].sum,
 				}
 			}
 		case AggregateCount:
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     float64(stats.countAt(lo + i)),
 				}
 			}
 		default: // AggregateAverage and any unknown
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     stats.aggregateAt(lo+i, agg),

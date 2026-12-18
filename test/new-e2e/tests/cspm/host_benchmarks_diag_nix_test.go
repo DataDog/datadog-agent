@@ -62,7 +62,7 @@ func goldenBaseline(frameworkID string) (map[string]string, bool) {
 		return nil, false
 	}
 	m := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if f := strings.Fields(line); len(f) == 2 {
 			m[f[0]] = f[1]
 		}
@@ -172,7 +172,7 @@ func runOscapIO(run func(string) string, prefix, datastream, profile string, rul
 		prefix, oscapIOTimeout, oscapIO, datastream, stdin.String()))
 	m := map[string]string{}
 	status := -1
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if s, ok := strings.CutPrefix(strings.TrimSpace(line), "oscap-io-status="); ok {
 			if n, err := strconv.Atoi(s); err == nil {
 				status = n

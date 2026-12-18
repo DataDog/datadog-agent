@@ -138,7 +138,7 @@ func TestFilterTrimmingAndDeduplication(t *testing.T) {
 
 func TestFilterMatchingPolicies(t *testing.T) {
 	largeServices := make([]string, 0, 10)
-	for idx := 0; idx < 10; idx++ {
+	for idx := range 10 {
 		largeServices = append(largeServices, fmt.Sprintf("svc-%d", idx))
 	}
 

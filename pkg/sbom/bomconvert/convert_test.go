@@ -17,8 +17,17 @@ import (
 )
 
 func FuzzConvertBOM(f *testing.F) {
+	f.Add([]byte("caf\xe9"), false)
+	f.Add([]byte("\xff\xfe\xfd\xfc\xfb\xfa\xf9\xf8"), true)
 	f.Fuzz(func(t *testing.T, data []byte, simplifyBomRefMapping bool) {
-		f := fuzz.NewFromGoFuzz(data).NilChance(0.8).NumElements(0, 2)
+		// Each string starts with 0xff, a byte that is invalid in UTF-8, as
+		// package databases and file paths can hold.
+		f := fuzz.NewFromGoFuzz(data).NilChance(0.8).NumElements(0, 2).Funcs(func(s *string, c fuzz.Continue) {
+			b := make([]byte, 1+c.Intn(8))
+			c.Read(b)
+			b[0] = 0xff
+			*s = string(b)
+		})
 
 		var bom cyclonedx.BOM
 		f.Fuzz(&bom)
