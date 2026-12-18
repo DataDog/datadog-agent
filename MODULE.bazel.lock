@@ -3074,12 +3074,12 @@
         {
           "importpath": "github.com/moby/moby/api",
           "sha256": "e7e98b0671e45f2e4e020774bab98e536948b1abfe7fe5e4da2bcd2f957612c0",
-          "version": "v1.57.0"
+          "version": "v1.57.1"
         },
         {
           "importpath": "github.com/moby/moby/client",
-          "sha256": "c5d0ad65079f7d91e26bc55d70dd9fbb99adb0297bb50e377bd816dea9936ab9",
-          "version": "v0.6.3"
+          "sha256": "1fb7a023f00520171de99542e57f1d97159335a1a60752ac32eb9ab005c2eca5",
+          "version": "v0.6.4"
         },
         {
           "importpath": "github.com/moby/sys/mountinfo",
