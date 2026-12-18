@@ -8,13 +8,17 @@
 package tracer
 
 import (
+	"os"
+	"os/exec"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go4.org/intern"
+	"golang.org/x/time/rate"
 
 	"github.com/DataDog/datadog-agent/pkg/network/events"
 )
@@ -386,5 +390,207 @@ func TestGetAllPIDTags(t *testing.T) {
 
 		result := pc.GetAllPIDTags()
 		assert.ElementsMatch(t, []string{"service:ok", "env:test"}, result[500])
+	})
+}
+
+// fakeProcfs stands in for procfs in process cache recovery tests: it returns
+// the process registered for a PID and counts lookups.
+type fakeProcfs struct {
+	procs   map[uint32]events.Process
+	lookups atomic.Int64
+}
+
+func (f *fakeProcfs) resolve(pid uint32) *events.Process {
+	f.lookups.Add(1)
+	p, ok := f.procs[pid]
+	if !ok {
+		return nil
+	}
+	return &p
+}
+
+func newRecoveringProcessCache(t *testing.T, maxProcs int, procs map[uint32]events.Process) (*processCache, *fakeProcfs) {
+	pc, err := newProcessCache(maxProcs)
+	require.NoError(t, err)
+	t.Cleanup(pc.Stop)
+
+	f := &fakeProcfs{procs: procs}
+	pc.resolveFromProcfs = f.resolve
+	return pc, f
+}
+
+func TestProcessCacheRecoversLiveProcess(t *testing.T) {
+	cid := intern.GetByString("container-a")
+	tags := []*intern.Value{intern.GetByString("service:web")}
+	live := events.Process{Pid: 1234, StartTime: 10, ContainerID: cid, Tags: tags}
+
+	assertRecovered := func(t *testing.T, pc *processCache, f *fakeProcfs) {
+		t.Helper()
+		p, ok := pc.Get(1234, 20)
+		require.True(t, ok)
+		require.NotNil(t, p)
+		assert.Equal(t, cid, p.ContainerID)
+		assert.Equal(t, tags, p.Tags)
+		assert.Equal(t, int64(10), p.StartTime)
+		assert.Equal(t, int64(1), f.lookups.Load())
+
+		// the recovered process is cached again: later connections don't read procfs
+		p, ok = pc.Get(1234, 30)
+		require.True(t, ok)
+		assert.Equal(t, cid, p.ContainerID)
+		assert.Equal(t, int64(1), f.lookups.Load())
+	}
+
+	t.Run("trimmed", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, map[uint32]events.Process{1234: live})
+		entry := live
+		pc.add(&entry)
+
+		// the process opens no connection for longer than the expiry
+		pc.mu.Lock()
+		entry.Expiry = time.Now().Add(-time.Second).Unix()
+		pc.mu.Unlock()
+		pc.Trim()
+		require.Empty(t, pc.cacheByPid)
+
+		assertRecovered(t, pc, f)
+	})
+
+	t.Run("evicted", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 1, map[uint32]events.Process{1234: live})
+		entry := live
+		pc.add(&entry)
+		// a newer process evicts it from the full cache
+		pc.add(&events.Process{Pid: 999, StartTime: 1, ContainerID: intern.GetByString("container-b")})
+		require.NotContains(t, pc.cacheByPid, uint32(1234))
+
+		assertRecovered(t, pc, f)
+	})
+
+	t.Run("never cached", func(t *testing.T) {
+		// e.g. the process's snapshot event was dropped at startup
+		pc, f := newRecoveringProcessCache(t, 10, map[uint32]events.Process{1234: live})
+		assertRecovered(t, pc, f)
+	})
+}
+
+func TestProcessCacheRecoveryReusedPID(t *testing.T) {
+	// pid 1234 belonged to a process in container-old, which was trimmed and
+	// exited; a process in container-new now runs as pid 1234, since ts 100
+	newProc := events.Process{Pid: 1234, StartTime: 100, ContainerID: intern.GetByString("container-new")}
+	pc, f := newRecoveringProcessCache(t, 10, map[uint32]events.Process{1234: newProc})
+
+	old := &events.Process{Pid: 1234, StartTime: 10, ContainerID: intern.GetByString("container-old")}
+	pc.add(old)
+	pc.mu.Lock()
+	old.Expiry = time.Now().Add(-time.Second).Unix()
+	pc.mu.Unlock()
+	pc.Trim()
+
+	// a connection of the old process, from before the new one started, is not
+	// attributed to the new process
+	p, ok := pc.Get(1234, 50)
+	assert.False(t, ok)
+	assert.Nil(t, p)
+	assert.Equal(t, int64(1), f.lookups.Load())
+
+	// and later connections of the old process don't read procfs again
+	_, ok = pc.Get(1234, 60)
+	assert.False(t, ok)
+	assert.Equal(t, int64(1), f.lookups.Load())
+
+	// the new process's connections get the new container, from the cache
+	p, ok = pc.Get(1234, 150)
+	require.True(t, ok)
+	assert.Equal(t, intern.GetByString("container-new"), p.ContainerID)
+	assert.Equal(t, int64(1), f.lookups.Load())
+}
+
+func TestProcessCacheRecoveryBounded(t *testing.T) {
+	t.Run("one lookup per pid per retry interval", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, nil)
+
+		for range 100 {
+			p, ok := pc.Get(1234, 50)
+			require.False(t, ok)
+			require.Nil(t, p)
+		}
+		assert.Equal(t, int64(1), f.lookups.Load())
+
+		// once the retry interval has passed, a miss reads procfs again
+		pc.mu.Lock()
+		pc.procfsAttempts.Add(1234, time.Now().Add(-time.Second).UnixNano())
+		pc.mu.Unlock()
+		_, ok := pc.Get(1234, 50)
+		require.False(t, ok)
+		assert.Equal(t, int64(2), f.lookups.Load())
+	})
+
+	t.Run("rate limited across pids", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, nil)
+		// a limiter that never refills, so the test doesn't depend on timing
+		pc.procfsLimiter = rate.NewLimiter(0, 5)
+
+		for pid := uint32(1); pid <= 1000; pid++ {
+			_, ok := pc.Get(pid, 50)
+			require.False(t, ok)
+		}
+		assert.Equal(t, int64(5), f.lookups.Load())
+	})
+
+	t.Run("the attempts cache is bounded", func(t *testing.T) {
+		pc, _ := newRecoveringProcessCache(t, 10, nil)
+		for pid := uint32(1); pid <= 50; pid++ {
+			pc.Get(pid, 50)
+		}
+		assert.LessOrEqual(t, pc.procfsAttempts.Len(), 10)
+	})
+
+	t.Run("pid 0 is not looked up", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, map[uint32]events.Process{0: {ContainerID: intern.GetByString("c")}})
+		_, ok := pc.Get(0, 50)
+		assert.False(t, ok)
+		assert.Equal(t, int64(0), f.lookups.Load())
+	})
+
+	t.Run("cache hits don't read procfs", func(t *testing.T) {
+		pc, f := newRecoveringProcessCache(t, 10, nil)
+		pc.add(&events.Process{Pid: 1234, StartTime: 10, ContainerID: intern.GetByString("c")})
+		for range 100 {
+			_, ok := pc.Get(1234, 50)
+			require.True(t, ok)
+		}
+		assert.Equal(t, int64(0), f.lookups.Load())
+	})
+}
+
+func TestResolveProcessFromProcfs(t *testing.T) {
+	t.Run("tags from environment", func(t *testing.T) {
+		before := time.Now().Add(-time.Second)
+		cmd := exec.Command("sleep", "30")
+		cmd.Env = append(os.Environ(), "DD_SERVICE=recovered-svc", "DD_ENV=recovered-env")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+
+		p := resolveProcessFromProcfs(uint32(cmd.Process.Pid))
+		require.NotNil(t, p)
+		assert.Equal(t, uint32(cmd.Process.Pid), p.Pid)
+		assert.Subset(t, p.Tags, []*intern.Value{
+			intern.GetByString("service:recovered-svc"),
+			intern.GetByString("env:recovered-env"),
+		})
+		// the start time is in the same epoch as connection timestamps
+		assert.GreaterOrEqual(t, p.StartTime, before.UnixNano())
+		assert.LessOrEqual(t, p.StartTime, time.Now().Add(time.Second).UnixNano())
+	})
+
+	t.Run("exited process", func(t *testing.T) {
+		cmd := exec.Command("true")
+		cmd.Env = append(os.Environ(), "DD_SERVICE=gone")
+		require.NoError(t, cmd.Run())
+		assert.Nil(t, resolveProcessFromProcfs(uint32(cmd.Process.Pid)))
 	})
 }

@@ -14,6 +14,7 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/time/rate"
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -29,6 +30,15 @@ const (
 	maxProcessListSize     = 3
 	processCacheModuleName = "network_tracer__process_cache"
 	defaultExpiry          = 2 * time.Minute
+
+	// procfsRetryInterval is how long a PID that procfs could not recover waits
+	// before a cache miss for it reads procfs again.
+	procfsRetryInterval = defaultExpiry
+	// procfsLookupsPerSecond and procfsLookupBurst cap the procfs reads that
+	// cache misses cause across all PIDs, so a burst of misses for short-lived
+	// or exited processes can't turn into a procfs storm on the connection path.
+	procfsLookupsPerSecond = 50
+	procfsLookupBurst      = 100
 )
 
 var processCacheTelemetry = struct {
@@ -36,11 +46,18 @@ var processCacheTelemetry = struct {
 	cacheLength   *prometheus.Desc
 	eventsDropped telemetry.Counter
 	eventsSkipped telemetry.Counter
+
+	procfsRecoveries        telemetry.Counter
+	procfsRecoveryFailures  telemetry.Counter
+	procfsRecoveryThrottled telemetry.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "cache_evicts", []string{}, "Counter measuring the number of evictions in the process cache"),
 	prometheus.NewDesc(processCacheModuleName+"__cache_length", "Gauge measuring the current size of the process cache", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "events_dropped", []string{}, "Counter measuring the number of dropped process events"),
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "events_skipped", []string{}, "Counter measuring the number of skipped process events"),
+	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "procfs_recoveries", []string{}, "Counter measuring the number of processes missing from the process cache that were recovered from procfs"),
+	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "procfs_recovery_failures", []string{}, "Counter measuring the number of procfs lookups after a process cache miss that recovered nothing for the connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "procfs_recovery_throttled", []string{}, "Counter measuring the number of process cache misses that skipped the procfs lookup because of the rate limit"),
 }
 
 type processList []*events.Process
@@ -56,6 +73,16 @@ type processCache struct {
 	// lru cache; keyed by (pid, start time)
 	cache *lru.Cache[processCacheKey, *events.Process]
 
+	// resolveFromProcfs reads a running process from procfs after a cache miss;
+	// nil where procfs recovery is not supported
+	resolveFromProcfs func(pid uint32) *events.Process
+	// procfsAttempts holds, per PID, when a cache miss for it may read procfs
+	// again. A PID is added before its lookup, so concurrent misses for it
+	// read procfs once, and removed when the lookup recovers it.
+	procfsAttempts *lru.Cache[uint32, int64]
+	// procfsLimiter caps the procfs lookups across all PIDs
+	procfsLimiter *rate.Limiter
+
 	in      chan *events.Process
 	stopped chan struct{}
 	stop    sync.Once
@@ -68,12 +95,18 @@ type processCacheKey struct {
 
 func newProcessCache(maxProcs int) (*processCache, error) {
 	pc := &processCache{
-		cacheByPid: map[uint32]processList{},
-		in:         make(chan *events.Process, maxProcessQueueLen),
-		stopped:    make(chan struct{}),
+		cacheByPid:        map[uint32]processList{},
+		resolveFromProcfs: defaultProcfsResolver,
+		procfsLimiter:     rate.NewLimiter(procfsLookupsPerSecond, procfsLookupBurst),
+		in:                make(chan *events.Process, maxProcessQueueLen),
+		stopped:           make(chan struct{}),
 	}
 
 	var err error
+	if pc.procfsAttempts, err = lru.New[uint32, int64](maxProcs); err != nil {
+		return nil, err
+	}
+
 	pc.cache, err = lru.NewWithEvict(maxProcs, func(_ processCacheKey, p *events.Process) {
 		log.TraceFunc(func() string { return fmt.Sprintf("evicting process %+v", p) })
 		pl := pc.cacheByPid[p.Pid]
@@ -180,6 +213,10 @@ func (pc *processCache) add(p *events.Process) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
+	pc.addLocked(p)
+}
+
+func (pc *processCache) addLocked(p *events.Process) {
 	if log.ShouldLog(log.TraceLvl) {
 		log.Tracef("adding process %+v to process cache", p)
 	}
@@ -192,11 +229,22 @@ func (pc *processCache) add(p *events.Process) {
 	pc.cacheByPid[p.Pid] = pl.update(p)
 }
 
+// Get returns the process with the given pid that was running at ts. When the
+// cache has no such entry, for instance because the process was evicted or
+// trimmed while it kept running, Get tries to recover it from procfs.
 func (pc *processCache) Get(pid uint32, ts int64) (*events.Process, bool) {
 	if pc == nil {
 		return nil, false
 	}
 
+	if p, ok := pc.get(pid, ts); ok {
+		return p, true
+	}
+
+	return pc.recoverFromProcfs(pid, ts)
+}
+
+func (pc *processCache) get(pid uint32, ts int64) (*events.Process, bool) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
@@ -212,6 +260,60 @@ func (pc *processCache) Get(pid uint32, ts int64) (*events.Process, bool) {
 
 	log.TraceFunc(func() string { return fmt.Sprintf("entry not found for process %d", pid) })
 	return nil, false
+}
+
+// recoverFromProcfs reads the process running as pid from procfs, adds it to
+// the cache, and returns it if it was already running at ts. A process that
+// started after ts reuses the PID of the one that made the connection, so it
+// is cached for its own connections but not returned.
+//
+// Lookups are bounded: a PID that recovers nothing is not looked up again for
+// procfsRetryInterval, and procfsLimiter caps lookups across all PIDs.
+func (pc *processCache) recoverFromProcfs(pid uint32, ts int64) (*events.Process, bool) {
+	// pid 0 is the kernel: connections it owns have no process to recover
+	if pc.resolveFromProcfs == nil || pid == 0 {
+		return nil, false
+	}
+
+	now := time.Now()
+	pc.mu.Lock()
+	if retryAt, ok := pc.procfsAttempts.Peek(pid); ok && now.UnixNano() < retryAt {
+		pc.mu.Unlock()
+		return nil, false
+	}
+	if !pc.procfsLimiter.AllowN(now, 1) {
+		pc.mu.Unlock()
+		processCacheTelemetry.procfsRecoveryThrottled.Inc()
+		return nil, false
+	}
+	pc.procfsAttempts.Add(pid, now.Add(procfsRetryInterval).UnixNano())
+	pc.mu.Unlock()
+
+	// read procfs without holding the lock, so process events and lookups
+	// for other PIDs are not held up
+	p := pc.resolveFromProcfs(pid)
+
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+
+	if p == nil {
+		processCacheTelemetry.procfsRecoveryFailures.Inc()
+		return nil, false
+	}
+
+	pc.addLocked(p)
+	if p.StartTime > ts {
+		log.TraceFunc(func() string {
+			return fmt.Sprintf("pid %d was reused by a process that started at %d, after the connection at %d", pid, p.StartTime, ts)
+		})
+		processCacheTelemetry.procfsRecoveryFailures.Inc()
+		return nil, false
+	}
+
+	pc.procfsAttempts.Remove(pid)
+	processCacheTelemetry.procfsRecoveries.Inc()
+	log.TraceFunc(func() string { return fmt.Sprintf("recovered process from procfs: %+v", p) })
+	return p, true
 }
 
 // GetAllPIDTags returns a map of PID -> []string tags for all processes in the cache.
