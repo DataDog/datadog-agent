@@ -109,14 +109,20 @@ func TestExcludeEndpoint(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	dispatcher := newDispatcher(fakeTagger, nil)
 
-	config1 := generateEndpointsIntegration("endpoints-check1", "node1", true)
-	config2 := generateEndpointsIntegration("endpoints-check2", "node2", false)
+	synctest.Test(t, func(t *testing.T) {
+		controller := adscheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register("clusterchecks", dispatcher, false)
 
-	// Should schedule config2 only
-	dispatcher.Schedule([]integration.Config{config1, config2})
-	assert.Equal(t, 1, len(dispatcher.store.endpointsConfigs["node2"]))
+		excluded := generateEndpointsIntegration("endpoints-check1", "node1", true)
+		included := generateEndpointsIntegration("endpoints-check2", "node2", false)
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{excluded, included}})
+		synctest.Wait()
 
-	requireNotLocked(t, dispatcher.store)
+		assert.Empty(t, dispatcher.store.endpointsConfigs["node1"])
+		assert.Len(t, dispatcher.store.endpointsConfigs["node2"], 1)
+		requireNotLocked(t, dispatcher.store)
+	})
 }
 
 func TestExclusionChangeThroughController(t *testing.T) {

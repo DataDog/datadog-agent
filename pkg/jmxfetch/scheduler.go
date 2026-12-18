@@ -31,7 +31,7 @@ func newJmxScheduler() *JmxScheduler {
 // Schedule implements Scheduler#Schedule.
 func (s *JmxScheduler) Schedule(configs []integration.Config) {
 	for _, config := range configs {
-		if !config.IsCheckConfig() || config.HasFilter(workloadfilter.MetricsFilter) {
+		if !config.IsCheckConfig() {
 			continue
 		}
 
