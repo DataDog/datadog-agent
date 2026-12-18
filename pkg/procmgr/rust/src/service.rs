@@ -14,12 +14,11 @@
 //! `ERROR_FAILED_SERVICE_CONTROLLER_CONNECT` and falls back to console mode.
 //!
 //! The control handler bridges SCM stop events into the tokio runtime via
-//! [`crate::platform::shutdown_notify()`], so `ProcessManager::run()` shuts
+//! [`crate::platform::shutdown_notify()`], so `ProcessManager::run_from_env()` shuts
 //! down without any API changes. Console mode does the same for Ctrl+C.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
 
@@ -38,10 +37,7 @@ use windows_sys::Win32::System::Services::{
     SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
 };
 
-use crate::config::YamlConfigLoader;
-use crate::manager::ProcessManager;
 use crate::platform;
-use crate::uuid_gen::V4UuidGenerator;
 
 const SERVICE_NAME: &str = "dd-procmgr-service";
 /// SCM wait hint. Covers one default link (90s stop_timeout plus the 10s
@@ -138,9 +134,11 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(ctrl_handler), std::ptr::null_mut())
     };
     if handle.is_null() {
-        error!("RegisterServiceCtrlHandlerExW failed: {}", unsafe {
-            GetLastError()
-        });
+        // The logger is not initialized yet.
+        eprintln!(
+            "dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {}",
+            unsafe { GetLastError() }
+        );
         return;
     }
     STATUS_HANDLE.store(handle, Ordering::SeqCst);
@@ -156,53 +154,70 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
 }
 
-/// Default log file path under the Windows program data root (registry `ConfigRoot` when set,
-/// else `%ProgramData%\Datadog`), matching other agent services.
-fn default_log_file() -> PathBuf {
-    crate::platform::program_data_root()
-        .join("logs")
-        .join("dd-procmgr.log")
+struct ScmHost {
+    running_since: Option<Instant>,
 }
 
-/// Core service logic: creates the tokio runtime, runs ProcessManager, then
-/// waits for the exit gate before reporting stopped.
+impl crate::DaemonHost for ScmHost {
+    fn log_file(&self) -> Option<PathBuf> {
+        crate::logging::default_log_file()
+    }
+
+    fn startup_message(&self) -> &'static str {
+        "dd-procmgrd starting (SCM mode)"
+    }
+
+    fn on_runtime_ready(&mut self) {
+        set_service_status(
+            SERVICE_RUNNING,
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_PRESHUTDOWN,
+            NO_ERROR,
+            0,
+            0,
+        );
+        self.running_since = Some(Instant::now());
+    }
+
+    fn on_exit(&mut self, result: &Result<i32>) {
+        match result {
+            Ok(0) => {}
+            Ok(code) => info!("ProcessManager exited with code {code}"),
+            Err(e) => warn!("ProcessManager exited with error: {e:#}"),
+        }
+
+        // Keep the service alive long enough for SCM to treat the start as
+        // successful (mirrors Go's runTimeExitGate). If the process has
+        // already been running longer than EXIT_GATE this is a no-op.
+        if let Some(running_since) = self.running_since
+            && let Some(remaining) = EXIT_GATE.checked_sub(running_since.elapsed())
+        {
+            std::thread::sleep(remaining);
+        }
+    }
+}
+
+struct ConsoleFallbackHost;
+
+impl crate::DaemonHost for ConsoleFallbackHost {
+    fn log_file(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn startup_message(&self) -> &'static str {
+        "dd-procmgrd starting (console mode: not launched by SCM)"
+    }
+
+    fn before_runtime(&mut self) -> Result<()> {
+        // Before the runtime so an early Ctrl+C is kept.
+        install_console_ctrl_handler(SetConsoleCtrlHandler)
+    }
+}
+
+/// Core service logic: runs ProcessManager with SCM lifecycle hooks.
 fn run_service_inner() -> Result<i32> {
-    crate::logging::init(Some(default_log_file())).context("failed to initialize logging")?;
-
-    info!("dd-procmgrd starting (SCM mode)");
-
-    let runtime = tokio::runtime::Runtime::new().context("failed to create tokio runtime")?;
-
-    set_service_status(
-        SERVICE_RUNNING,
-        SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_PRESHUTDOWN,
-        NO_ERROR,
-        0,
-        0,
-    );
-
-    let running_since = Instant::now();
-
-    let result = runtime.block_on(async {
-        let loader = Arc::new(YamlConfigLoader::from_env());
-        let mgr = ProcessManager::new(loader, Arc::new(V4UuidGenerator));
-        mgr.run().await
-    });
-
-    match &result {
-        Ok(0) => {}
-        Ok(code) => info!("ProcessManager exited with code {code}"),
-        Err(e) => warn!("ProcessManager exited with error: {e:#}"),
-    }
-
-    // Keep the service alive long enough for SCM to treat the start as
-    // successful (mirrors Go's runTimeExitGate). If the process has
-    // already been running longer than EXIT_GATE this is a no-op.
-    if let Some(remaining) = EXIT_GATE.checked_sub(running_since.elapsed()) {
-        std::thread::sleep(remaining);
-    }
-
-    result
+    crate::run_with_host(&mut ScmHost {
+        running_since: None,
+    })
 }
 
 /// Run as a Windows service. If launched interactively (not by SCM), falls
@@ -229,7 +244,6 @@ pub fn run_as_service() -> Result<i32> {
 
     let err = unsafe { GetLastError() };
     if err == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT {
-        info!("not launched by SCM, falling back to console mode");
         return run_console_fallback();
     }
 
@@ -272,19 +286,7 @@ fn install_console_ctrl_handler(register: RegisterCtrlHandler) -> Result<()> {
 /// Fallback console mode: runs the process manager directly without SCM,
 /// useful for interactive debugging.
 fn run_console_fallback() -> Result<i32> {
-    crate::logging::init(None).context("failed to initialize logging")?;
-
-    info!("dd-procmgrd starting (console mode)");
-
-    // Before the runtime so an early Ctrl+C is kept.
-    install_console_ctrl_handler(SetConsoleCtrlHandler)?;
-
-    let runtime = tokio::runtime::Runtime::new().context("failed to create tokio runtime")?;
-    runtime.block_on(async {
-        let loader = Arc::new(YamlConfigLoader::from_env());
-        let mgr = ProcessManager::new(loader, Arc::new(V4UuidGenerator));
-        mgr.run().await
-    })
+    crate::run_with_host(&mut ConsoleFallbackHost)
 }
 
 #[cfg(test)]
