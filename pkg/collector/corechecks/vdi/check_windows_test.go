@@ -95,6 +95,17 @@ func TestDCVEnrichmentUsesExactSessionAndConnection(t *testing.T) {
 	require.NotContains(t, tags("DCV Server Sessions", "console:1"), "vdi_session_user:desktop-user")
 }
 
+func TestDCVSessionDurationOmitsWindowsUser(t *testing.T) {
+	check := testCheck()
+	enrichment := &dcvEnrichment{session: &model.Session{ID: "console", User: `CORP\desktop-user`}, observed: make(map[string]bool)}
+	tags := func(counter string) []string {
+		return check.dcvMetricTags(registeredCounter{object: objectDefinition{object: "DCV Server Sessions"}, def: gauge(counter, "")}, "console", enrichment)
+	}
+
+	require.NotContains(t, tags(dcvSessionDurationCounter), `vdi_session_user:CORP\desktop-user`)
+	require.Contains(t, tags("Display Count"), `vdi_session_user:CORP\desktop-user`)
+}
+
 func TestDCVCounterTagsStayStableAcrossInventoryFailure(t *testing.T) {
 	check := testCheck()
 	counter := registeredCounter{object: objectDefinition{object: "DCV Server Connections"}, def: counterDefinition{kind: monotonicCountMetric}}

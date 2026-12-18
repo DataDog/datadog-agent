@@ -76,7 +76,7 @@ func (c *checkImpl) dcvMetricTags(counter registeredCounter, instance string, in
 	if inventory == nil || counter.def.kind == monotonicCountMetric {
 		return tags
 	}
-	return c.enrichedDCVTags(object, instance, tags, inventory)
+	return c.enrichedDCVTags(object, counter.def.counter, instance, tags, inventory)
 }
 
 func (e *dcvEnrichment) observeConnection(instance string) {
@@ -88,14 +88,15 @@ func (e *dcvEnrichment) observeConnection(instance string) {
 	e.observed[instance] = e.session != nil && match[1] == e.session.ID && connection.AuthenticatedUser != ""
 }
 
-func (c *checkImpl) enrichedDCVTags(object, instance string, tags []string, inventory *dcvEnrichment) []string {
+func (c *checkImpl) enrichedDCVTags(object, counterName, instance string, tags []string, inventory *dcvEnrichment) []string {
 	session := inventory.session
 	if session == nil || strings.EqualFold(instance, "_Total") {
 		return tags
 	}
 	switch object {
 	case "DCV Server Sessions":
-		if instance == session.ID && c.collectUserTags() && session.User != "" {
+		// The DCV session spans Windows logons: its duration isn't the user's.
+		if instance == session.ID && counterName != dcvSessionDurationCounter && c.collectUserTags() && session.User != "" {
 			tags = append(tags, "vdi_session_user:"+session.User)
 		}
 	case "DCV Server Imaging":
