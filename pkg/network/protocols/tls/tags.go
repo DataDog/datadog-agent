@@ -17,7 +17,7 @@ const (
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the key exchange group, as a NamedGroup code point: the TLS 1.3 key_share group or the
-	// ECDHE named curve of TLS 1.0 to 1.2 on Linux and of TLS 1.2 only on macOS for now
+	// TLS 1.0 to 1.2 ECDHE named curve
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
 	// TagTLSClientOfferedGroup is a post-quantum or hybrid group the client offered in its ClientHello
 	// supported_groups extension, as a NamedGroup code point
@@ -125,8 +125,8 @@ type Tags struct {
 	CipherSuite     uint16
 	OfferedVersions uint8
 	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
-	// the ServerKeyExchange named curve for an ECDHE suite, in TLS 1.0 to 1.2 on Linux and in TLS 1.2 only on macOS
-	// for now. Explicit curves are reported as 0xFF01 (prime) and 0xFF02 (characteristic 2).
+	// the ServerKeyExchange named curve for a TLS 1.0 to 1.2 ECDHE suite. Explicit curves are reported as 0xFF01
+	// (prime) and 0xFF02 (characteristic 2).
 	KeyExchangeGroup uint16
 	// DHEPrimeBits is the size in bits of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite: 8 times its
 	// byte length without a leading zero byte, rounded down to a multiple of 64, so a 1020-bit prime in 128 bytes is

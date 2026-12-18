@@ -579,7 +579,7 @@ properties:
       darwin_connection_tracer_backend:
         node_type: setting
         type: string
-        default: ebpfless
+        default: auto
         enum:
         - ebpfless
         - nstat

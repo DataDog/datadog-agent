@@ -5523,11 +5523,6 @@
           "version": "v0.166.0"
         },
         {
-          "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl",
-          "sha256": "71f4716e6331627a39e507bd4d0bdd74aa70bcbccefc802291c768cbf58c10da",
-          "version": "v1.5.0"
-        },
-        {
           "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile",
           "sha256": "79a7e502bdabd435a793e89ae421767565ba746be59ef2179027143049b7e66c",
           "version": "v0.166.0"
@@ -6771,6 +6766,11 @@
           "importpath": "github.com/alecthomas/repr",
           "sha256": "2bf2cbe500e28f4ba81107985bf0f311221c5889aefb926d52306068894432b4",
           "version": "v0.5.2"
+        },
+        {
+          "importpath": "gopkg.in/check.v1",
+          "sha256": "6e6e2fca40eb8fe1455e6a08cd39833c7c2e9a2341a81fb181b89d0b1c725f48",
+          "version": "v1.0.0-20201130134442-10cb98267c6c"
         },
         {
           "importpath": "github.com/go-openapi/testify/enable/yaml/v2",
@@ -9986,11 +9986,6 @@
           "importpath": "golang.org/x/tools/godoc",
           "sha256": "0fefa061aa050cabd4421cf627c0b9320d9bcb7160d1d520e3cc29149365f138",
           "version": "v0.1.0-deprecated"
-        },
-        {
-          "importpath": "gopkg.in/check.v1",
-          "sha256": "6e6e2fca40eb8fe1455e6a08cd39833c7c2e9a2341a81fb181b89d0b1c725f48",
-          "version": "v1.0.0-20201130134442-10cb98267c6c"
         },
         {
           "importpath": "gopkg.in/dnaeon/go-vcr.v4",
