@@ -32,12 +32,16 @@ import (
 //go:embed fixtures/readonly-rootfs-compose.yaml
 var readOnlyRootfsCompose string
 
+//go:embed fixtures/erofs-trace.sh
+var erofsTraceScript []byte
+
 const (
 	readOnlyRootfsAgentContainer   = "datadog-agent"
 	readOnlyRootfsTracegenService  = "tracegen-readonly-rootfs"
 	readOnlyRootfsExpectedConfFile = "/opt/datadog-agent/etc/datadog.yaml"
 	readOnlyRootfsLogsDir          = "/opt/datadog-agent/logs"
 	readOnlyFilesystemError        = "read-only file system"
+	erofsTraceScriptPath           = "/tmp/dd-e2e-erofs-trace.sh"
 )
 
 // ReadOnlyRootfsSuite runs the node Agent container with a read-only root
@@ -77,6 +81,21 @@ func TestReadOnlyRootfsSuite(t *testing.T) {
 			),
 		),
 	)))
+}
+
+// SetupSuite starts recording failed write attempts (EROFS) on the VM, then
+// restarts the Agent container so its whole startup is recorded too.
+func (s *ReadOnlyRootfsSuite) SetupSuite() {
+	s.BaseSuite.SetupSuite()
+	_, err := s.Env().RemoteHost.WriteFile(erofsTraceScriptPath, erofsTraceScript)
+	s.Require().NoError(err)
+	s.Env().RemoteHost.MustExecute("sudo sh " + erofsTraceScriptPath + " start")
+	s.Env().RemoteHost.MustExecute("docker restart " + readOnlyRootfsAgentContainer)
+}
+
+func (s *ReadOnlyRootfsSuite) TearDownSuite() {
+	_, _ = s.Env().RemoteHost.Execute("sudo sh " + erofsTraceScriptPath + " stop")
+	s.BaseSuite.TearDownSuite()
 }
 
 // TestContainerIsReadOnly guards the setup itself: without it, every other
@@ -175,6 +194,14 @@ func (s *ReadOnlyRootfsSuite) TestNoReadOnlyFilesystemErrors() {
 		"sh", "-c", "grep -rih '"+readOnlyFilesystemError+"' "+readOnlyRootfsLogsDir+" || true")
 	s.Require().NoError(err)
 	s.Empty(strings.TrimSpace(fileLogs), "the agent log files under %s contain read-only filesystem errors", readOnlyRootfsLogsDir)
+
+	// Every write the kernel refused since the Agent restarted, including errors
+	// the Agent swallowed or never logged. Lines read <comm>-<pid> ... sys_<call> -> 0x...e2.
+	attempts := strings.TrimSpace(s.Env().RemoteHost.MustExecute("sudo sh " + erofsTraceScriptPath + " dump"))
+	if err := os.WriteFile(filepath.Join(s.SessionOutputDir(), "erofs-write-attempts.txt"), []byte(attempts), 0o644); err != nil {
+		s.T().Logf("could not save the EROFS trace: %v", err)
+	}
+	s.Empty(attempts, "processes attempted to write outside the writable mounts (EROFS)")
 }
 
 func linesContaining(text, substr string) []string {

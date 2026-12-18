@@ -32,6 +32,7 @@ dd_agent_go_test(
     data = [
         "fixtures/datadog-agent-cel-exclude.yml",
         "fixtures/datadog-agent-legacy-exclude.yml",
+        "fixtures/erofs-trace.sh",
         "fixtures/kubeai-model-crd.json",
         "fixtures/readonly-rootfs-compose.yaml",
         "values.yaml",
@@ -41,6 +42,7 @@ dd_agent_go_test(
         "fixtures/datadog-agent-cel-exclude.yml",
         "fixtures/datadog-agent-legacy-exclude.yml",
         "fixtures/kubeai-model-crd.json",
+        "fixtures/erofs-trace.sh",
         "fixtures/readonly-rootfs-compose.yaml",
         "values.yaml",
     ],

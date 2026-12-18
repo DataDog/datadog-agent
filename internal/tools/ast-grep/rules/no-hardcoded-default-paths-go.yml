@@ -12,7 +12,7 @@
 # (`"/etc/" + "datadog-agent"`) and paths embedded mid-string are not caught.
 #
 # Intentional literals live in `allowlists/no-hardcoded-default-paths-go.yaml`
-# (categorized; stale entries only warn). Prefer fixing over allowlisting.
+# (categorized, with strict per-file counts). Prefer fixing over allowlisting.
 id: no-hardcoded-default-paths-go
 language: go
 severity: error
