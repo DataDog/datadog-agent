@@ -10,7 +10,6 @@
 package tailerfactory
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"reflect"

@@ -8,6 +8,7 @@ package worker
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"expvar"
 	"fmt"

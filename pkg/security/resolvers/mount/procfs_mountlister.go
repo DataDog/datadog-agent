@@ -12,6 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/moby/sys/mountinfo"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
 // newMountFromMountInfo - Creates a new Mount from parsed MountInfo data

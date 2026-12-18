@@ -9,7 +9,6 @@ package sbom
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"os"

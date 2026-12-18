@@ -8,7 +8,6 @@ package serverimpl
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"strings"
 	"testing"
