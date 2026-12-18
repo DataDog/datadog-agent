@@ -485,7 +485,7 @@ var DefaultProfiles = Map{
 		},
 		Redactions: []RedactionRule{
 			MkRedaction(`(?m)^((?:unifi|switch\.wevent|syslog\.remote)\.key)=.+`, WithReplacement("${1}=<secret hidden>")),
-			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?(?:password|passwd|passphrase|secret|psk|(?:iapp|private|auth|priv)_key))=.+`, WithReplacement("${1}=<secret hidden>")),
+			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?(?:password|passwd|passphrase|secret|token|psk|(?:iapp|private|auth|priv)_key))=.+`, WithReplacement("${1}=<secret hidden>")),
 			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?snmp[._]community)=.+`, WithReplacement("${1}=<secret hidden>")),
 		},
 	},
@@ -514,7 +514,7 @@ var DefaultProfiles = Map{
 			// typed JSON tree with no nested escaped JSON credential blobs, so nested
 			// escaped JSON strings are intentionally out of scope (keeping (^|[^\])
 			// prevents corrupting escaped quotes inside ordinary string values).
-			MkRedaction(`(^|[^\\])("(?i:[A-Za-z0-9_]*(?:password|passwd|passphrase|secret|token|psk|private_?key|pre_?shared_?key|api_?key|auth_?key|priv_?key|secret_?key|community(?:_?string|_?name)?)|key)"\s*:\s*")(?:[^"\\]|\\.)+"`, WithReplacement("$1$2<secret hidden>\"")),
+			MkRedaction(`(^|[^\\])("(?i:[A-Za-z0-9_]*(?:password|passwd|passphrase|secret|token|psk|private_?key|pre_?shared_?key|api_?key|auth_?key|priv_?key|secret_?key|community(?:_?string|_?name)?)|key)"\s*:\s*")(?:[^"\\\r\n]|\\.)+"`, WithReplacement("$1$2<secret hidden>\""), WithMultiline()),
 		},
 	},
 }

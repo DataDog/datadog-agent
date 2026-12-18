@@ -1,5 +1,8 @@
 unifi.version=7.6.11
 unifi.key=<secret hidden>
+unifi.token=<secret hidden>
+unifi.access_token=<secret hidden>
+unifi.token_type=Bearer
 users.status=enabled
 users.1.name=admin
 users.1.password=<secret hidden>

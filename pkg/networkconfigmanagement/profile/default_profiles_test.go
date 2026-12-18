@@ -400,6 +400,37 @@ func Test_UniFiOSRedactionPreservesValidJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, json.Valid(redacted))
 	assert.Equal(t, `{"password":"<secret hidden>","passwd":"<secret hidden>","secretKey":"<secret hidden>","clientSecret":"<secret hidden>","accessToken":"<secret hidden>","refreshToken":"<secret hidden>","wireguardPrivateKey":"<secret hidden>","communityName":"<secret hidden>","snmpCommunity":"<secret hidden>","private_key":"<secret hidden>","authKey":"<secret hidden>","privKey":"<secret hidden>","publicKey":"pub123","keychain":"default","secret":"","note":"literal \"password\": \"not-a-nested-field\""}`, string(redacted))
+
+	// Verify multiline JSON formatting where a secret key and value span a newline.
+	multilineRaw := []byte(`{
+  "password":
+    "sensitive-value",
+  "token"
+  :
+    "multiline-token",
+  "publicKey":
+    "pub123",
+  "secret":
+    "",
+  "note":
+    "literal \"password\": \"not-a-nested-field\""
+}`)
+	multilineRedacted, err := Redact(multilineRaw, p.Redactions)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(multilineRedacted), "multiline redacted UniFi OS JSON must remain valid JSON")
+	assert.Equal(t, `{
+  "password":
+    "<secret hidden>",
+  "token"
+  :
+    "<secret hidden>",
+  "publicKey":
+    "pub123",
+  "secret":
+    "",
+  "note":
+    "literal \"password\": \"not-a-nested-field\""
+}`, string(multilineRedacted))
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {

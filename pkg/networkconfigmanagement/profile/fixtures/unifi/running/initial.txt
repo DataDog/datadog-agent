@@ -1,6 +1,9 @@
 # unifi
 unifi.version=7.6.11
 unifi.key=0123456789abcdef0123456789abcdef
+unifi.token=example-unifi-token
+unifi.access_token=example-access-token
+unifi.token_type=Bearer
 users.status=enabled
 users.1.name=admin
 users.1.password=$5$examplesalt$examplehashvalue
