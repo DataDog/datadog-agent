@@ -42,6 +42,12 @@ func (o *Origin) Tags() []string {
 	return o.tagsToStringArray()
 }
 
+// OwnTags returns the tags set on the origin, without its source's config tags or sourcecategory.
+// The returned slice must not be modified by the caller.
+func (o *Origin) OwnTags() []string {
+	return o.tags
+}
+
 // TransportTags returns tags after filtering for intake encoders. Tags remains unfiltered.
 // The returned slice must not be modified by the caller.
 func (o *Origin) TransportTags() []string {
