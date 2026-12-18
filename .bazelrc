@@ -4,7 +4,7 @@
 # Ensure access to Datadog internal artifact repositories
 import %workspace%/.adms/adms.bazelrc
 
-# ADMS is enabled by default for upstream dependency caching (see common options below).
+# ADMS is enabled in CI and auto-selected by tools/bazel on local builds (DD_BAZEL_ADMS=auto|on|off).
 # TOOD: rename dd-internal in the .adms tree to adms-internal. That
 # will be easier to understand.
 common:adms --config=dd-internal
@@ -14,7 +14,6 @@ startup --max_idle_secs=28800 # Keep the server alive for at most 8 hours of ina
 startup --windows_enable_symlinks
 
 # Common options -------------------------------------------------------------------------------------------------------
-common --config=adms
 common --@rules_cc//cc/toolchains/args/archiver_flags:use_libtool_on_macos=false # CPython and OpenSSL builds need ar
 common --@rules_img//img/settings:compression_level=-1 # same gzip level (6) as BuildKit
 common --@rules_jvm_external//settings:stamp_manifest=False # keep jars as published for security scanners
@@ -202,6 +201,7 @@ build:rbe --remote_timeout=900
 common:no-remote-cache --remote_cache=
 
 # CI config ------------------------------------------------------------------------------------------------------------
+common:ci --config=adms
 common:ci --config=lint
 # Disable the remote cache for the rest of a CI invocation when Buildbarn fails, falling back locally instead of paying per-action timeouts.
 common:ci --experimental_circuit_breaker_strategy=failure

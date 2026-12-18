@@ -60,8 +60,9 @@ if defined XDG_CACHE_HOME (
 if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
 set "_grpc_cfg="
 
-:: Local developer remote cache selection (CI selects its own endpoint above).
+:: Local developer remote cache and ADMS mirror selection (CI selects its own config above).
 if not defined CI call :remote_cache_select
+if not defined CI call :adms_select %*
 
 :: Check legacy max path length of 260 characters got lifted, or fail with instructions
 for %%i in ("%~dp0..\.cache") do if defined XDG_CACHE_HOME (set "more_than_260_chars=!XDG_CACHE_HOME!") else set "more_than_260_chars=%%~fi"
@@ -191,30 +192,76 @@ set "VAULT_CLIENT_TIMEOUT=5"
 vault read -address=%VAULT_ADDR% -field=token identity/oidc/token/buildbarn >nul 2>&1
 exit /b %errorlevel%
 
-:: Reachability probe with asymmetric caching (mirrors remote-cache-select.sh).
-:: Any HTTPS response (incl. gRPC's 415) counts as reachable; only a
-:: connection/TLS failure counts as unreachable. A positive result is sticky
-:: until %TEMP% is cleared; a negative result is cached for 60s so a VPN
-:: reconnect is picked up quickly without re-probing on every build.
+:: A positive result is sticky (losing access is almost always a global outage,
+:: which --remote_local_fallback already tolerates). A negative result is only
+:: cached for 60s so a VPN reconnect is picked up quickly.
 :remote_cache_reachable
-set "_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
+call :host_reachable remote-cache buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io forever 60
+exit /b !errorlevel!
+
+:: ADMS dependency mirror auto-selection (mirrors adms-select.sh). Policy via
+:: DD_BAZEL_ADMS: auto (default) | on | off. Appends --config=adms to extra_args when enabled.
+:adms_select
+:: An explicit downloader config on the command line, or in an rc file, wins.
+echo %* | findstr /C:"--config=adms" /C:"--downloader_config" >nul && goto :eof
+call :adms_rc_opts_out && goto :eof
+if not defined DD_BAZEL_ADMS set "DD_BAZEL_ADMS=auto"
+if /i "%DD_BAZEL_ADMS%"=="off" goto :eof
+:: The mirror blocks every other host, so a wrong positive result breaks all
+:: downloads: require a non-error response for a path it serves, and only cache
+:: it for 60s. A negative result is cached for 10min since downloading from
+:: upstream works anyway.
+if /i "%DD_BAZEL_ADMS%"=="auto" (
+  call :host_reachable adms depot-read-api-bzl.us1.ddbuild.io 60 600 bcr.bazel.build/bazel_registry.json fail || goto :eof
+) else if /i not "%DD_BAZEL_ADMS%"=="on" (
+  >&2 echo 🔴 Unknown DD_BAZEL_ADMS=%DD_BAZEL_ADMS%, expected auto^|on^|off
+  goto :eof
+)
+if defined extra_args (set "extra_args=!extra_args! --config=adms") else set "extra_args=--config=adms"
+goto :eof
+
+:: True (exit 0) when a user rc file sets its own downloader config. The wrapper
+:: injects --config=adms on the command line, which would otherwise beat it. Only
+:: lines for a plain command count: a named config (`common:foo`) applies only
+:: when selected, and anything after `#` is a comment.
+:adms_rc_opts_out
+for %%R in ("%~dp0..\user.bazelrc" "%USERPROFILE%\.bazelrc") do (
+  if exist "%%~R" findstr /R /C:"^[ 	]*[a-z][a-z-]*[ 	][^#]*--downloader_config" "%%~R" >nul 2>&1 && exit /b 0
+)
+exit /b 1
+
+:: Cached HTTPS reachability probe (mirrors probe.sh).
+:: Usage: call :host_reachable <name> <host> <ok_ttl> <no_ttl> [<path> [fail]]
+:: Probes https://<host>/<path>. Any HTTPS response counts as reachable, or only
+:: a non-error one (below 400) when `fail` is given; a connection/TLS failure
+:: always counts as unreachable. A cached result is reused while younger than its
+:: TTL in seconds, or until %TEMP% is cleared when the TTL is `forever`.
+:host_reachable
 set "_dir=%TEMP%\datadog-agent"
-set "_probe=%_dir%\remote-cache-probe-%_buildbarn_host%"
+set "_probe=%_dir%\%~1-probe-%~2"
+set "_fail="
+if not "%~6"=="" set "_fail=--fail"
+set "_r="
+set "_ttl="
 if exist "%_probe%" (
-  set "_r="
   set /p _r=<"%_probe%"
-  if "!_r!"=="ok" exit /b 0
-  if "!_r!"=="no" (
-    set "_age="
-    for /f %%A in ('powershell -NoProfile -Command "[int]((Get-Date)-(Get-Item '%_probe%').LastWriteTime).TotalSeconds" 2^>nul') do set "_age=%%A"
-    if defined _age if !_age! lss 60 exit /b 1
-  )
+  if "!_r!"=="ok" set "_ttl=%~3"
+  if "!_r!"=="no" set "_ttl=%~4"
+)
+if "!_ttl!"=="forever" goto :host_reachable_cached
+if defined _ttl (
+  set "_age="
+  for /f %%A in ('powershell -NoProfile -Command "[int]((Get-Date)-(Get-Item '%_probe%').LastWriteTime).TotalSeconds" 2^>nul') do set "_age=%%A"
+  if defined _age if !_age! lss !_ttl! goto :host_reachable_cached
 )
 if not exist "%_dir%" mkdir "%_dir%" >nul 2>&1
-curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://%_buildbarn_host%/" >nul 2>&1
+curl.exe --silent !_fail! --output NUL --connect-timeout 2 --max-time 4 "https://%~2/%~5" >nul 2>&1
 if !errorlevel! neq 0 (
   >"%_probe%" echo no
   exit /b 1
 )
 >"%_probe%" echo ok
 exit /b 0
+:host_reachable_cached
+if "!_r!"=="ok" exit /b 0
+exit /b 1
