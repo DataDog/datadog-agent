@@ -3083,8 +3083,8 @@
         },
         {
           "importpath": "github.com/moby/sys/mountinfo",
-          "sha256": "63e9159b8d64d3e4cf9e004a6d887c1b1ce9c50eb1a0b2928102c3a9894defa4",
-          "version": "v0.7.4"
+          "sha256": "9843444aeb0d4ba5ebc5c7a9bef768b8b4772cd60b40735d759958b57bc72ef5",
+          "version": "v0.8.0"
         },
         {
           "importpath": "github.com/modern-go/reflect2",
