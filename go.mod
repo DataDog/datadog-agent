@@ -417,7 +417,7 @@ require (
 	gitlab.com/gitlab-org/api/client-go/v3 v3.63.0
 	go.etcd.io/bbolt v1.5.1
 	go.etcd.io/etcd/client/v2 v2.305.36
-	go.mongodb.org/mongo-driver/v2 v2.10.1
+	go.mongodb.org/mongo-driver/v2 v2.11.0
 	go.opentelemetry.io/collector/component v1.72.0
 	go.opentelemetry.io/collector/component/componentstatus v0.166.0
 	go.opentelemetry.io/collector/component/componenttest v0.166.0
