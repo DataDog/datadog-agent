@@ -640,7 +640,7 @@ properties:
         node_type: setting
         type: integer
         default: 4096
-        description: |-
+        comment: |-
           Maximum number of distinct TLS certificates, sent or received, that TLS
           certificate collection tracks at once. When unset or not positive, it is
           the larger of 4096 and system_probe_config.max_tracked_connections / 32.
