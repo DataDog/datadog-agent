@@ -16,8 +16,9 @@ import (
 
 // FabricSwitchProvider collects node-visible NVSwitch resources from
 // /proc/driver/nvidia-nvswitch and publishes them one resource per Publish call.
-// Reads are cached per RefreshInterval so DeviceProvider can share the same
-// switch snapshot without duplicate /proc scans.
+// Successful reads are cached for RefreshInterval/2 (failed reads retry
+// immediately) so DeviceProvider can share the same switch snapshot without
+// duplicate /proc scans.
 type FabricSwitchProvider struct {
 	*BaseProvider[FabricSwitch]
 	readFn     func() ([]nvswitchproc.Switch, error)
@@ -69,7 +70,8 @@ func (p *FabricSwitchProvider) scan(now time.Time) {
 }
 
 // SwitchesByBDF returns the cached lowercased PCI BDF -> switch ID map,
-// refreshing from /proc at most once per RefreshInterval.
+// refreshing successful /proc reads at most once per RefreshInterval/2 and
+// retrying failed reads immediately.
 func (p *FabricSwitchProvider) SwitchesByBDF(now time.Time) (map[string]string, error) {
 	p.scan(now)
 	if p.lastErr != nil {
