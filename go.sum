@@ -1773,6 +1773,8 @@ go.opentelemetry.io/collector/connector v0.166.0 h1:WGCWrcW2dRUFyjD+iLx256bbX9Nj
 go.opentelemetry.io/collector/connector v0.166.0/go.mod h1:6Atx2grZ60TVfqYwgoO11GCs3D1QBLCJZ5KY/TGl3Lg=
 go.opentelemetry.io/collector/connector/connectortest v0.166.0 h1:WV2BJrQx335+zOjP/xj4QTsGacW0azdzjik5b03/2u8=
 go.opentelemetry.io/collector/connector/connectortest v0.166.0/go.mod h1:XnSC+io1Y8aUh52h2X/iWPLE/TK/YABZ2DhWB8G4B1I=
+go.opentelemetry.io/collector/connector/forwardconnector v0.166.0 h1:v9ULii1QgYeTBLS00Tji/CNR4opO2pxz+PRYc5FeiPc=
+go.opentelemetry.io/collector/connector/forwardconnector v0.166.0/go.mod h1:LyPBYenpgEYiQUGW5GGZFJO0PLlFnzKL+mLMiahINCQ=
 go.opentelemetry.io/collector/connector/xconnector v0.166.0 h1:ICrH2xamIk4Muht7bvV2XSEBgBQX1MyLSuHZZ9E+r+M=
 go.opentelemetry.io/collector/connector/xconnector v0.166.0/go.mod h1:GwFfhAR/C268/hHaYaaNXiVUNd07kkUG4+6ZbKQG4SU=
 go.opentelemetry.io/collector/consumer v1.72.0 h1:ZveAZqLNQmX31dupyvHDbU2l39yL+Wrx57mNsv4pLuM=
