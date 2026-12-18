@@ -159,6 +159,9 @@ func imageHistoryPairListBounds(createdBy string) (int, int, int) {
 
 func scrubImageHistoryPairList(list string, pairs int) string {
 	keys := imageHistoryPairKeyPattern.FindAllStringSubmatchIndex(list, -1)
+	if len(keys) == 0 && pairs == 0 {
+		return scrubSpaceSeparatedPair(list)
+	}
 	ambiguous := len(keys) > 1 && len(keys) != pairs
 	var sb strings.Builder
 	last := 0
@@ -183,6 +186,25 @@ func scrubImageHistoryPairList(list string, pairs int) string {
 	}
 	sb.WriteString(list[last:])
 	return sb.String()
+}
+
+// scrubSpaceSeparatedPair handles legacy Dockerfile "ENV KEY value" lines
+// (without "=") recorded by classic Docker builders.
+func scrubSpaceSeparatedPair(list string) string {
+	trimmed := strings.TrimLeft(list, " \t")
+	leading := list[:len(list)-len(trimmed)]
+	sep := strings.IndexAny(trimmed, " \t")
+	if sep <= 0 {
+		return list
+	}
+	key := trimmed[:sep]
+	rest := trimmed[sep:]
+	value := strings.TrimLeft(rest, " \t")
+	ws := rest[:len(rest)-len(value)]
+	if value == "" || isAlreadyMaskedValue(value) || !isSensitiveImageHistoryEnvVarName(key) {
+		return list
+	}
+	return leading + key + ws + defaultReplacement
 }
 
 func scrubImageHistoryCommand(command string) string {

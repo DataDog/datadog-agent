@@ -91,6 +91,21 @@ func TestImageHistoryCreatedByScrubbing(t *testing.T) {
 			want:  "- createdBy: /bin/sh -c #(nop)  ENV EMARSYS_SECRET_KEY=********",
 		},
 		{
+			name:  "classic builder #(nop) space-separated ENV",
+			input: "- createdBy: /bin/sh -c #(nop)  ENV NPM_AUTH_TOKEN npm_secret",
+			want:  "- createdBy: /bin/sh -c #(nop)  ENV NPM_AUTH_TOKEN ********",
+		},
+		{
+			name:  "classic builder #(nop) space-separated ENV with spaces in value",
+			input: "- createdBy: /bin/sh -c #(nop)  ENV API_SECRET first second",
+			want:  "- createdBy: /bin/sh -c #(nop)  ENV API_SECRET ********",
+		},
+		{
+			name:  "classic builder #(nop) space-separated non-sensitive ENV is kept",
+			input: "- createdBy: /bin/sh -c #(nop)  ENV APP_VERSION 1.0",
+			want:  "- createdBy: /bin/sh -c #(nop)  ENV APP_VERSION 1.0",
+		},
+		{
 			name:  "buildkit ENV value with spaces redacts the rest of the line",
 			input: "- createdBy: ENV API_SECRET=env first second APP_MODE=web",
 			want:  "- createdBy: ENV API_SECRET=********",
