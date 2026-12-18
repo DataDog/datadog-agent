@@ -139,10 +139,20 @@ type HTTPReceiver struct {
 	shutdownTimeout time.Duration
 
 	// shutdownTimedOut is closed when the graceful server shutdown times out,
-	// telling handlers still blocked on the out channels to drop their payloads.
-	shutdownTimedOut chan struct{}
+	// or at the latest when Stop returns, telling handlers still blocked on the
+	// out channels to drop their payloads. Close it with closeShutdownTimedOut.
+	shutdownTimedOut     chan struct{}
+	shutdownTimedOutOnce sync.Once
 
-	// droppedOnShutdown counts payloads dropped because shutdownTimedOut was closed.
+	// sendMu guards sendClosed. sendPayload holds the read lock for as long as
+	// it may send on an out channel, and Stop takes the write lock to set
+	// sendClosed before returning, so no handler can still be sending, or start
+	// to send, once the caller closes the out channels.
+	sendMu     sync.RWMutex
+	sendClosed bool
+
+	// droppedOnShutdown counts payloads dropped because of the shutdown:
+	// shutdownTimedOut was closed, or Stop had already returned.
 	droppedOnShutdown atomic.Int64
 
 	// recvsem is a semaphore that controls the number goroutines that can
@@ -527,15 +537,16 @@ func (r *HTTPReceiver) Stop() error {
 		log.Warnf("Error shutting down HTTPReceiver: %v", err)
 		// Some handlers are still running. Unblock those waiting to hand off a
 		// payload and force-close remaining connections so the wait below can't hang.
-		close(r.shutdownTimedOut)
+		r.closeShutdownTimedOut()
 		if cerr := r.server.Close(); cerr != nil {
 			log.Warnf("Error closing HTTPReceiver: %v", cerr)
 		}
 	}
-	// Wait for in-flight handlers: the caller closes the out channels as soon
-	// as Stop returns, and a late send would panic. Handlers honor request
-	// cancellation, so this is quick once connections are closed; the bound
-	// only guards against one that doesn't hanging shutdown forever.
+	// Wait for in-flight handlers, so that they hand off their payloads.
+	// Handlers honor request cancellation, so this is quick once connections
+	// are closed; the bound only guards against one that doesn't hanging
+	// shutdown forever. Such a handler may still reach sendPayload after Stop
+	// returns, which closeSends makes it drop.
 	done := make(chan struct{})
 	go func() {
 		r.wg.Wait()
@@ -546,6 +557,9 @@ func (r *HTTPReceiver) Stop() error {
 	case <-time.After(r.shutdownTimeout):
 		log.Warnf("HTTPReceiver request handlers did not return within %s of closing the server, continuing shutdown", r.shutdownTimeout)
 	}
+	// The caller closes the out channels as soon as Stop returns, and a late
+	// send would panic.
+	r.closeSends()
 	if n := r.droppedOnShutdown.Load(); n > 0 {
 		log.Warnf("HTTPReceiver dropped %d payloads that were still in flight at shutdown", n)
 	}
@@ -567,10 +581,37 @@ func (r *HTTPReceiver) trackConnState(_ net.Conn, state http.ConnState) {
 	}
 }
 
-// sendPayload sends p on out, or drops it if the graceful shutdown times out
-// first. Stop waits for all connections to close before returning, so out
-// can't be closed while a handler is sending.
+// closeShutdownTimedOut closes shutdownTimedOut, unblocking handlers waiting in
+// sendPayload. It is safe to call more than once.
+func (r *HTTPReceiver) closeShutdownTimedOut() {
+	r.shutdownTimedOutOnce.Do(func() { close(r.shutdownTimedOut) })
+}
+
+// closeSends makes sendPayload drop every payload from now on. Once it
+// returns, no handler is sending on the out channels, so the caller of Stop can
+// close them.
+func (r *HTTPReceiver) closeSends() {
+	// Release the handlers blocked on a send first: they hold the read lock,
+	// which the write lock below waits for.
+	r.closeShutdownTimedOut()
+	r.sendMu.Lock()
+	r.sendClosed = true
+	r.sendMu.Unlock()
+}
+
+// sendPayload sends p on out, or drops it if the receiver is shutting down.
+//
+// Stop waits for in-flight handlers, but only for a bounded time, so a handler
+// can get here after Stop returned and the caller closed out. The read lock
+// keeps Stop from returning while a handler can still send, and sendClosed
+// tells handlers that get here after Stop returned to drop p instead.
 func sendPayload[T any](r *HTTPReceiver, out chan<- T, p T) {
+	r.sendMu.RLock()
+	defer r.sendMu.RUnlock()
+	if r.sendClosed {
+		r.droppedOnShutdown.Inc()
+		return
+	}
 	select {
 	case out <- p:
 	case <-r.shutdownTimedOut:
