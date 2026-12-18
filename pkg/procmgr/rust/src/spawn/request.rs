@@ -441,6 +441,33 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_environment_file_fails_the_spawn_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("env.fifo");
+        crate::test_helpers::make_fifo(&fifo);
+        for raw in [fifo.display().to_string(), format!("-{}", fifo.display())] {
+            let config = ProcessConfig {
+                command: "/bin/true".to_string(),
+                environment_file: Some(raw.clone()),
+                ..Default::default()
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(SpawnRequest::from_config("fifo", &config, false).map(|_| ()));
+            });
+            let result = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{raw}: a FIFO must not wait for a writer"));
+            let err = result.expect_err("a FIFO environment file must fail the spawn");
+            assert!(
+                format!("{err:#}").contains("failed to read environment file"),
+                "{raw}: {err:#}"
+            );
+        }
+    }
+
     #[test]
     fn a_stalled_optional_environment_file_fails_the_spawn() {
         let path = std::path::Path::new("/unused/stalled-env");

@@ -10,6 +10,7 @@ package bomconvert
 
 import (
 	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -38,13 +39,16 @@ func ConvertBOMWithRefs(in *cyclonedx.BOM, simplifyBomRefs bool) (*cyclonedx_v1_
 
 	b := newBomConvertor(simplifyBomRefs)
 	bom := b.convertBOM(in)
+	// Trivy reads strings from package databases and file paths, which can
+	// hold any bytes.
+	toValidUTF8(bom.ProtoReflect())
 	return bom, b.convertedRef
 }
 
 // convertedRef returns the bom-ref the converted BOM gives ref.
 func (b *bomConvertor) convertedRef(ref string) string {
 	if !b.simplifyMapping {
-		return ref
+		return strings.ToValidUTF8(ref, "\uFFFD")
 	}
 	return b.bomRefMapper[ref]
 }

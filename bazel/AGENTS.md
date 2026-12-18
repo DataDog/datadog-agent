@@ -213,6 +213,10 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
+After resolving `go.sum` merge conflicts, run `bazel run //:go_work_tidy -- -diff` to check the
+result against CI. The write mode can leave checksum entries out of order when only their
+ordering changed. Apply the ordering shown by `-diff` and run the check again.
+
 ## Module extensions
 
 Module extensions are the Bzlmod equivalent of WORKSPACE macros — they generate repos by reading tags from across the
@@ -309,6 +313,9 @@ bazel run //bazel/buildifier:test           # same check as CI
 Do not hand-write `BUILD.bazel` content that Gazelle can infer. A Gazelle extension's job is precisely to keep that
 content in sync with source files automatically. When a new language or generator is added to the binary, its rules
 become part of the same automated workflow — you do not need to know which extensions are loaded.
+
+Keep scratch Go modules and copied dependency trees outside the workspace. Gazelle indexes local Go packages even in
+Git-ignored directories, so a temporary copy under `bin/` can redirect external imports to unintended local labels.
 
 After deleting a package's last test file, check for an obsolete `dd_agent_go_test` rule: Gazelle can retain the macro
 and its stale source references. Remove the obsolete rule and its unused load explicitly.

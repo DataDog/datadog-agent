@@ -53,10 +53,18 @@ host_platform(name = "host_platform")
 
 # Do not update any of these individually. They are essentially a hand matched set as of Q3 2026.
 # That will improve over the next year.
-bazel_dep(name = "package_metadata", version = "0.0.15")
+bazel_dep(name = "package_metadata", version = "0.0.16")
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "supply_chain_tools", version = "0.0.3")
 bazel_dep(name = "supply-chain-go", version = "0.0.11")
+
+# Pinned to the release tarball so we can switch to tags ahead of the BCR.
+archive_override(
+    module_name = "package_metadata",
+    sha256 = "cd292be4fb085ad864a8858877f7f1cd0822301891a7cacf821e227ec8d26bac",
+    strip_prefix = "package_metadata-0.0.16/metadata",
+    url = "https://github.com/bazel-contrib/supply-chain/releases/download/package_metadata-0.0.16/package_metadata-0.0.16.tar.gz",
+)
 
 # We are temporarily using a development fork which is ahead of the release.
 archive_override(
