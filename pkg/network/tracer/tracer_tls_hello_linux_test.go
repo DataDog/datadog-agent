@@ -81,9 +81,9 @@ const (
 	ssl30CipherSuite = 0x000a
 )
 
-// serverHelloSeenFinal is TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL in tls_info_wrapper_t: a ServerHello
-// that isn't a HelloRetryRequest has been seen.
-const serverHelloSeenFinal = 3
+// serverHelloSeenFinal is TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL in tls_info_wrapper_t's flags: a
+// ServerHello that isn't a HelloRetryRequest has been seen.
+const serverHelloSeenFinal = 1<<2 | 1<<3
 
 // helloRetryRequestRandom is the random of a HelloRetryRequest (RFC 8446 Section 4.1.3)
 var helloRetryRequestRandom = []byte{
@@ -3554,7 +3554,7 @@ func serverHelloAfterOtherHandshake(t *testing.T, tr *Tracer, serverVersion uint
 	view.Info.Key_exchange_group = other.Key_exchange_group
 	view.Info.Alert_description = other.Alert_description
 	// As for a tuple that saw the other handshake's ServerHello but not this handshake's ClientHello
-	view.Server_hello_seen = serverHelloSeenFinal
+	view.Flags |= serverHelloSeenFinal
 	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
 
 	releaseServer()

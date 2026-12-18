@@ -125,12 +125,11 @@ type TLSTags struct {
 	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated           uint64
-	Client_random     uint32
-	Info              TLSTags
-	Flags             uint8
-	Encrypted_sides   uint8
-	Server_hello_seen uint8
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Flags           uint8
+	Encrypted_sides uint8
 }
 type QUICFlowBudget struct {
 	Updated        uint64

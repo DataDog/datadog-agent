@@ -337,7 +337,7 @@ static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset,
         return;
     }
     wrapper->info.alert_description = alert[1];
-    if (wrapper->server_hello_seen) {
+    if (wrapper->flags & TLS_SERVER_HELLO_SEEN_ANY) {
         increment_telemetry_count(tls_alert_after_server_hello);
     } else {
         increment_telemetry_count(tls_alert_before_server_hello);
@@ -990,7 +990,7 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     // handshake. One with another cipher suite is the first of its handshake, even one whose ClientHello the tuple did
     // not see (see below). The accepted limitation is that such a ServerHello with the previous handshake's cipher suite
     // counts as a later one: split, it publishes nothing from any segment, even the one that holds its version.
-    const bool first_server_hello = !(wrapper->server_hello_seen & TLS_SERVER_HELLO_SEEN_FINAL) || tags->cipher_suite != cipher_suite;
+    const bool first_server_hello = !(wrapper->flags & TLS_SERVER_HELLO_SEEN_FINAL) || tags->cipher_suite != cipher_suite;
     if (resume->mode != TLS_HELLO_RESUME_NONE) {
         resume->cipher_suite = cipher_suite;
         resume->key_exchange_group = hello.key_exchange_group;
@@ -1099,7 +1099,6 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->encrypted_sides = 0;
             wrapper->info.offered_pq_groups = 0;
             wrapper->flags = 0;
-            wrapper->server_hello_seen = 0;
             wrapper->client_random = client_random;
         } else if (wrapper->flags & TLS_TAGS_CLIENT_HELLO_PARSED) {
             // This handshake's ClientHello was already parsed whole: this is a retransmit, a copy seen on another
@@ -1118,7 +1117,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         status = parse_server_hello(skb, offset, hello_end, data_end, wrapper, resume, &retry_request);
         // A hello that stops early is still a ServerHello; one with lengths that don't add up isn't.
         if (status != TLS_HELLO_MALFORMED) {
-            wrapper->server_hello_seen |= retry_request ? TLS_SERVER_HELLO_SEEN_ANY : TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL;
+            wrapper->flags |= retry_request ? TLS_SERVER_HELLO_SEEN_ANY : TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL;
         }
     }
     // The next segment must continue the same record: a hello split across records has a record header in the middle

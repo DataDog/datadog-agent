@@ -58,19 +58,18 @@ typedef struct {
     // TLS_SIDE_* bits of the sides whose records are encrypted from now on in this handshake: they sent a TLS 1.2
     // ChangeCipherSpec, or an application data record. Fills tail padding.
     __u8 encrypted_sides;
-    // TLS_SERVER_HELLO_SEEN_* bits, set once a ServerHello of this handshake has been seen, even one whose parse
-    // stopped before its version (split across segments, or past the extension limit). Fills tail padding.
-    __u8 server_hello_seen;
 } tls_info_wrapper_t;
 
 // The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
 #define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
+// TLS_TAGS_* bits set once a ServerHello of this handshake has been seen, even one whose parse stopped before its
+// version (split across segments, or past the extension limit).
 // A ServerHello or HelloRetryRequest: a later alert counts as after the ServerHello
-#define TLS_SERVER_HELLO_SEEN_ANY 1
+#define TLS_SERVER_HELLO_SEEN_ANY (1 << 2)
 // A ServerHello that isn't a HelloRetryRequest: a later one with the same cipher suite is of the same handshake, and
 // can't replace its tags with a cipher suite alone
-#define TLS_SERVER_HELLO_SEEN_FINAL 2
+#define TLS_SERVER_HELLO_SEEN_FINAL (1 << 3)
 
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
