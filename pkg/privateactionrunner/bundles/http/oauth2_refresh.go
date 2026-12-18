@@ -40,8 +40,7 @@ const (
 var (
 	errOAuth2RefreshFailed   = errors.New("OAuth2 token refresh failed")
 	errOAuth2RefreshRejected = errors.New("the identity provider rejected the refresh token")
-	// errOAuth2RefreshUnavailable means the token endpoint could not answer; the
-	// connection's current access token, when there is one, is used instead.
+	// errOAuth2RefreshUnavailable means the token endpoint could not answer.
 	errOAuth2RefreshUnavailable = errors.New("OAuth2 token endpoint is unavailable")
 	// errOAuth2RefreshSkipped means the task may not refresh: its lease expired,
 	// or the runner could not return the new tokens.
@@ -150,8 +149,7 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 	}
 }
 
-// unsealableResponseError keeps a 5xx too large to seal retryable: Datadog never stores a 5xx,
-// so the connection's current access token still holds.
+// unsealableResponseError reports a 5xx too large to seal as unavailable, not failed: Datadog never stores a 5xx.
 func unsealableResponseError(status int) error {
 	if status >= http.StatusInternalServerError {
 		return errOAuth2RefreshUnavailable
@@ -197,14 +195,16 @@ func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, cred
 	if err == nil {
 		return withoutAuthorizationHeader(credential), token, nil
 	}
-	fallBack := (errors.Is(err, errOAuth2RefreshUnavailable) || errors.Is(err, errOAuth2RefreshSkipped)) && hasAuthorizationHeader(credential)
+	// Datadog seals the current access token only while it is still valid, so it
+	// is usable whatever the refresh error.
+	fallBack := hasAuthorizationHeader(credential)
 	// Refresh errors are fixed strings, so they are safe to log.
 	log.FromContext(ctx).Warn("OAuth2 token refresh did not complete", log.ErrorField(err), log.Bool("uses_current_token", fallBack))
 	switch {
-	case errors.Is(err, errOAuth2RefreshRejected):
-		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
 	case fallBack:
 		return credential, "", nil
+	case errors.Is(err, errOAuth2RefreshRejected):
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
 	default:
 		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
 	}
