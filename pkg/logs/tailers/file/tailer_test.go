@@ -728,7 +728,7 @@ func TestNoGoLeakWithNonBlockingStop(t *testing.T) {
 	// The deferred goleak.VerifyNone() will detect if goroutine leaked
 }
 
-func TestMissedBytesIdentity(t *testing.T) {
+func TestReportingIdentity(t *testing.T) {
 	tests := []struct {
 		name            string
 		cfg             *config.LogsConfig
@@ -745,7 +745,7 @@ func TestMissedBytesIdentity(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			source, service := missedBytesIdentity(tc.cfg)
+			source, service := ReportingIdentity(tc.cfg)
 			require.Equal(t, tc.source, source)
 			require.Equal(t, tc.service, service)
 		})
