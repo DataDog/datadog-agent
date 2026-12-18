@@ -9,5 +9,4 @@ package setup
 
 import pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 
-// fixupCommonRootPaths is a no-op: DD_COMMON_ROOT is only supported on Linux.
 func fixupCommonRootPaths(_ pkgconfigmodel.Config) {}

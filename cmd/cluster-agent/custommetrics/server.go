@@ -262,9 +262,6 @@ func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
 	return a.AdapterBase.Config()
 }
 
-// defaultCertDir returns where the serving certificates are written when
-// --cert-dir is not set: /etc/datadog-agent/certificates, or {root}/etc/certificates
-// with DD_COMMON_ROOT.
 func defaultCertDir() string {
 	return filepath.Join(defaultpaths.GetDefaultConfPath(), "certificates")
 }

@@ -12,9 +12,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
-// fixupCommonRootPaths rewrites full-agent schema defaults that point at
-// writable state so they follow DD_COMMON_ROOT. Without a common root the
-// schema defaults are left untouched.
 func fixupCommonRootPaths(config pkgconfigmodel.Config) {
 	if !defaultpaths.CommonRootEnabled() {
 		return

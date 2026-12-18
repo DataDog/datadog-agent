@@ -148,10 +148,7 @@ func GetDefaultAnomalyDetectionRecordingDir() string {
 	return commonRootOrPath(commonRoot, defaultAnomalyDetectionRecordingDir)
 }
 
-// CommonRootEnabled reports whether DD_COMMON_ROOT is set, i.e. whether the
-// default path getters remap paths under the common root. Use it only for
-// defaults that do not come from a getter, such as paths derived from the
-// user's home directory, which must move under the common root too.
+// CommonRootEnabled reports whether DD_COMMON_ROOT remaps the default paths.
 func CommonRootEnabled() bool {
 	return commonRoot != ""
 }
