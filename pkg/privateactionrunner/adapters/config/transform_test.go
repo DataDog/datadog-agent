@@ -139,6 +139,9 @@ func TestIsActionAllowed(t *testing.T) {
 		{"rawRequest inherited from request", []string{"com.datadoghq.http.request"}, "com.datadoghq.http", "rawRequest", true},
 		{"rawRequest not inherited from other http action", []string{"com.datadoghq.http.getChecksumFromURL"}, "com.datadoghq.http", "rawRequest", false},
 		{"request not inherited from rawRequest", []string{"com.datadoghq.http.rawRequest"}, "com.datadoghq.http", "request", false},
+		{"prepareEncryption inherited from rawRequest", []string{"com.datadoghq.http.rawRequest"}, "com.datadoghq.remoteaction.internal", "prepareEncryption", true},
+		{"prepareEncryption inherited from request through rawRequest", []string{"com.datadoghq.http.request"}, "com.datadoghq.remoteaction.internal", "prepareEncryption", true},
+		{"prepareEncryption not inherited from other http action", []string{"com.datadoghq.http.getChecksumFromURL"}, "com.datadoghq.remoteaction.internal", "prepareEncryption", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
