@@ -17,11 +17,11 @@
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
 
-#if defined(COMPILE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
+#if defined(COMPILE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
 
-// Cert collection needs 5.4+ (bounded loops), so runtime builds for older kernels leave the report
-// out of the TCP send and receive probes it inlines into: with it, 4.4's verifier rejects
-// tcp_recvmsg's.
+// Cert collection needs raw tracepoints (4.17+) and bounded loops (5.4+, or a backport, as in RHEL
+// 8's 4.18), so runtime builds for kernels before 4.17 leave the report out of the TCP send and
+// receive probes it inlines into: with it, 4.4's verifier rejects tcp_recvmsg's.
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 }
 
@@ -93,7 +93,7 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_LOCAL);
 }
 
-#endif // COMPILE_RUNTIME below 5.4
+#endif // COMPILE_RUNTIME below 4.17
 
 
 // Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
