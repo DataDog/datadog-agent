@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -157,39 +158,43 @@ func writeIPCCert(t *testing.T, path string) {
 }
 
 func TestLoadIPCCertWaitsForCoreAgent(t *testing.T) {
-	dir := t.TempDir()
-	certPath := filepath.Join(dir, "ipc_cert.pem")
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		certPath := filepath.Join(dir, "ipc_cert.pem")
 
-	// The core agent writes the certificate only after the consumer has started waiting,
-	// which is the container case this retry exists for.
-	writeIPCCert(t, filepath.Join(dir, "staged_cert.pem"))
-	staged, err := os.ReadFile(filepath.Join(dir, "staged_cert.pem"))
-	require.NoError(t, err)
+		// The core agent writes the certificate only after the consumer has started waiting,
+		// which is the container case this retry exists for.
+		writeIPCCert(t, filepath.Join(dir, "staged_cert.pem"))
+		staged, err := os.ReadFile(filepath.Join(dir, "staged_cert.pem"))
+		require.NoError(t, err)
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(100 * time.Millisecond)
-		_ = os.WriteFile(certPath, staged, 0600)
-	}()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			time.Sleep(100 * time.Millisecond)
+			_ = os.WriteFile(certPath, staged, 0600)
+		}()
 
-	clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
-	<-done
-	require.NoError(t, err)
-	require.NotNil(t, clientTLS)
+		clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
+		<-done
+		require.NoError(t, err)
+		require.NotNil(t, clientTLS)
+	})
 }
 
 func TestLoadIPCCertTimesOut(t *testing.T) {
-	dir := t.TempDir()
-	timeout := 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		timeout := 100 * time.Millisecond
 
-	start := time.Now()
-	_, err := loadIPCCert(
-		filepath.Join(dir, "absent_cert.pem"),
-		timeout, 10*time.Millisecond, pkglog.NewWrapper(2),
-	)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "load IPC certificate")
-	// It waited rather than failing on the first read, which is what got containers restarted.
-	require.GreaterOrEqual(t, time.Since(start), timeout)
+		start := time.Now()
+		_, err := loadIPCCert(
+			filepath.Join(dir, "absent_cert.pem"),
+			timeout, 10*time.Millisecond, pkglog.NewWrapper(2),
+		)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "load IPC certificate")
+		// It waited rather than failing on the first read, which is what got containers restarted.
+		require.GreaterOrEqual(t, time.Since(start), timeout)
+	})
 }
