@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/parser"
@@ -134,7 +135,8 @@ func TestCIDRArrayScalarComparisonError(t *testing.T) {
 
 func TestIdentArrayError(t *testing.T) {
 	for expr, expected := range map[string]string{
-		`process.uid in [process.gid]`: "`process.gid` is not a constant",
+		`process.uid in [process.gid]`:  "the members of an array of identifiers are constants",
+		`open.flags in [O_CREAT, NOPE]`: "`NOPE` is not a constant",
 		// the family of an array is the one of its first member
 		`open.flags in [O_CREAT, true]`: "array of int expected",
 		`open.flags in [true, O_CREAT]`: "array of bool expected",
@@ -1417,48 +1419,19 @@ func TestIPv6(t *testing.T) {
 func TestOpOverrides(t *testing.T) {
 	event := &testEvent{
 		process: testProcess{
-			orName: "abc",
+			name:   "ABC",
+			orName: "ABC",
 		},
-	}
-
-	// values that will be returned by the operator override
-	event.process.orNameValues = func() *StringValues {
-		var values StringValues
-		values.AppendScalarValue("abc")
-
-		if err := values.Compile(DefaultStringCmpOpts); err != nil {
-			return nil
-		}
-
-		return &values
-	}
-
-	event.process.orArray = []*testItem{
-		{key: 1000, value: "abc", flag: true},
-	}
-
-	// values that will be returned by the operator override
-	event.process.orArrayValues = func() *StringValues {
-		var values StringValues
-		values.AppendScalarValue("abc")
-
-		if err := values.Compile(DefaultStringCmpOpts); err != nil {
-			return nil
-		}
-
-		return &values
 	}
 
 	tests := []struct {
 		Expr     string
 		Expected bool
 	}{
-		{Expr: `process.or_name == "not"`, Expected: true},
-		{Expr: `process.or_name != "not"`, Expected: false},
-		{Expr: `process.or_name in ["not"]`, Expected: true},
-		{Expr: `process.or_array.value == "not"`, Expected: true},
-		{Expr: `process.or_array.value in ["not"]`, Expected: true},
-		{Expr: `process.or_array.value not in ["not"]`, Expected: false},
+		{Expr: `process.or_name == "abc"`, Expected: true},
+		{Expr: `"abc" == process.or_name`, Expected: true},
+		{Expr: `process.or_name == "abd"`, Expected: false},
+		{Expr: `process.or_name != "abc"`, Expected: false},
 	}
 
 	for _, test := range tests {
@@ -1473,77 +1446,47 @@ func TestOpOverrides(t *testing.T) {
 			t.Errorf("expected result `%t` not found, got `%t`\n%s", test.Expected, result, test.Expr)
 		}
 	}
+
+	for _, expr := range []string{
+		`process.or_name in ["abc"]`,
+		`process.or_name in process.array.value`,
+		`process.or_name == process.name`,
+		`process.name == process.or_name`,
+	} {
+		if _, _, err := eval(NewContext(event), expr); err == nil {
+			t.Errorf("expected an error: %s", expr)
+		}
+	}
 }
 
 func TestOpOverridePartials(t *testing.T) {
-	event := &testEvent{
-		process: testProcess{
-			orName: "abc",
-		},
-	}
-
-	// values that will be returned by the operator override
-	event.process.orNameValues = func() *StringValues {
-		var values StringValues
-		values.AppendScalarValue("abc")
-
-		if err := values.Compile(DefaultStringCmpOpts); err != nil {
-			return nil
-		}
-
-		return &values
-	}
-
-	event.process.orArray = []*testItem{
-		{key: 1000, value: "abc", flag: true},
-	}
-
-	// values that will be returned by the operator override
-	event.process.orArrayValues = func() *StringValues {
-		var values StringValues
-		values.AppendScalarValue("abc")
-
-		if err := values.Compile(DefaultStringCmpOpts); err != nil {
-			return nil
-		}
-
-		return &values
-	}
-
 	tests := []struct {
 		Expr        string
 		Field       string
+		Event       *testEvent
 		IsDiscarder bool
 	}{
-		{Expr: `process.or_name == "not"`, Field: "process.or_name", IsDiscarder: false},
-		{Expr: `process.or_name != "not"`, Field: "process.or_name", IsDiscarder: true},
-		{Expr: `process.or_name != "not" || true`, Field: "process.or_name", IsDiscarder: false},
-		{Expr: `process.or_name in ["not"]`, Field: "process.or_name", IsDiscarder: false},
-		{Expr: `process.or_array.value == "not"`, Field: "process.or_array.value", IsDiscarder: false},
-		{Expr: `process.or_array.value in ["not"]`, Field: "process.or_array.value", IsDiscarder: false},
-		{Expr: `process.or_array.value not in ["not"]`, Field: "process.or_array.value", IsDiscarder: true},
-		{Expr: `process.or_array.value not in ["not"] || true`, Field: "process.or_array.value", IsDiscarder: false},
+		// a value matching only through an extra input is not a discarder
+		{Expr: `event.title == "Hello World"`, Field: "event.title", Event: &testEvent{title: "hello world"}, IsDiscarder: false},
+		{Expr: `event.title == "Hello World"`, Field: "event.title", Event: &testEvent{title: "foo"}, IsDiscarder: true},
+		// the partial is compiled through StaticEquals, which matches the upper-cased value
+		{Expr: `process.or_name == "abd"`, Field: "process.or_name", Event: &testEvent{process: testProcess{orName: "ABD"}}, IsDiscarder: false},
+		{Expr: `process.or_name == "abd"`, Field: "process.or_name", Event: &testEvent{process: testProcess{orName: "abd"}}, IsDiscarder: true},
 	}
 
 	for _, test := range tests {
-		model := &testModel{}
-
-		opts := newOptsWithParams(testConstants, nil)
-
-		rule, err := parseRule(test.Expr, model, opts)
+		rule, err := parseRule(test.Expr, &testModel{}, newOptsWithParams(testConstants, nil))
 		if err != nil {
 			t.Fatalf("error while evaluating `%s`: %s", test.Expr, err)
 		}
 
-		ctx := NewContext(event)
-
-		result, err := rule.PartialEval(ctx, test.Field)
+		result, err := rule.PartialEval(NewContext(test.Event), test.Field)
 		if err != nil {
 			t.Fatalf("error while partial evaluating `%s` for `%s`: %s", test.Expr, test.Field, err)
 		}
 
 		if !result != test.IsDiscarder {
-			t.Fatalf("expected result `%t` for `%s`, got `%t`\n%s", test.IsDiscarder, test.Field, result, test.Expr)
+			t.Fatalf("expected discarder `%t` for `%s`, got `%t`\n%s", test.IsDiscarder, test.Field, !result, test.Expr)
 		}
 	}
 }
@@ -2245,10 +2188,9 @@ func FuzzEval(f *testing.F) {
 	f.Add(`network.ip in 2001:0:0eab:dead::a0:abcd:0/112`)
 
 	// TestOpOverrides
-	f.Add(`process.or_name == "not"`)
-	f.Add(`process.or_name != "not"`)
-	f.Add(`process.or_name in ["not"]`)
-	f.Add(`process.or_array.value == "not"`)
+	f.Add(`process.or_name == "abc"`)
+	f.Add(`process.or_name != "abc"`)
+	f.Add(`process.or_name in ["abc"]`)
 
 	// TestArithmeticOperation
 	f.Add(`1 + 2 == 5 - 2 && process.name == "ls"`)
@@ -2716,4 +2658,29 @@ func TestDictErrors(t *testing.T) {
 			assert.ErrorContains(t, err, test.Error)
 		})
 	}
+}
+
+func TestResolvedAstNormalized(t *testing.T) {
+	for _, test := range []struct {
+		expr     string
+		expected string
+	}{
+		{`!(process.name == "a" && process.uid == 0)`, `(|| (!= process.name "a") (!= process.uid 0))`},
+		{`!(process.name in ["a"] || process.uid < 1)`, `(&& (notin process.name ["a"]) (! (< process.uid 1)))`},
+		{`process.name == "a" || (true && process.uid == 0)`, `(|| (== process.name "a") (== process.uid 0))`},
+	} {
+		t.Run(test.expr, func(t *testing.T) {
+			rule, err := parseRule(test.expr, &testModel{}, newOptsWithParams(testConstants, nil))
+			require.NoError(t, err)
+			require.Equal(t, test.expected, ast.Sprint(rule.GetResolvedAst()))
+		})
+	}
+}
+
+func TestResolvedAstFoldedFields(t *testing.T) {
+	// the fields are the ones of the rule as written
+	rule, err := parseRule(`process.name == "a" || (process.uid == 0 || true)`, &testModel{}, newOptsWithParams(testConstants, nil))
+	require.NoError(t, err)
+	require.Equal(t, `true`, ast.Sprint(rule.GetResolvedAst()))
+	require.ElementsMatch(t, []Field{"process.name", "process.uid"}, rule.GetFields())
 }

@@ -41,7 +41,6 @@ go_library(
     deps = [
         "//comp/core/config",
         "//comp/core/tagger/def",
-        "//comp/core/tagger/tags",
         "//comp/core/tagger/types",
         "//comp/core/workloadmeta/def",
         "//internal/third_party/kubernetes/pkg/kubelet/types",

@@ -87,5 +87,5 @@ func daemonServiceStateContext(collection context.Context) (context.Context, con
 }
 
 func newDefaultClient() Client {
-	return newGRPCClient(procmgrSocketPath())
+	return newGRPCClient(procmgrSocketPath)
 }

@@ -59,9 +59,6 @@ func (n *noopHealthPlatform) ResolveIssue(_ string) error {
 	return nil
 }
 
-func (n *noopHealthPlatform) ResolveAllIssues() {
-}
-
 func (n *noopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 	return nil
 }

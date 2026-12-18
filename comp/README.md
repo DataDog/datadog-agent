@@ -126,12 +126,6 @@ Package autodiscovery provides the autodiscovery component for the Datadog Agent
 Package config implements a component to handle agent configuration.  This
 component temporarily wraps pkg/config.
 
-### [comp/core/configfilesdiscovery](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configfilesdiscovery)
-
-*Datadog Team*: agent-discovery
-
-Package configfilesdiscovery defines the config files discovery component.
-
 ### [comp/core/configstream](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configstream)
 
 *Datadog Team*: fleet-automation
@@ -964,6 +958,12 @@ Package logonduration provides a component that monitors the duration of a user 
 *Datadog Team*: q-branch
 
 Package metriclookback defines the metric lookback component.
+
+### [comp/ndm/rcconfig](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndm/rcconfig)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package rcconfig reports which network devices NDM Remote Configuration schedules.
 
 ### [comp/ndmconnectivitycheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmconnectivitycheck)
 

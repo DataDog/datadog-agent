@@ -2,9 +2,9 @@ load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@libffi_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -25,8 +25,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:GPL-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:GPL-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 
@@ -147,6 +147,21 @@ _WINDOWS_X86_64_OVERRIDES = {
     "#undef SYMBOL_UNDERSCORE": "#define SYMBOL_UNDERSCORE 1",
 }
 
+_AIX_PPC64_OVERRIDES = {
+    "#undef FFI_EXEC_STATIC_TRAMP": "/* #undef FFI_EXEC_STATIC_TRAMP */",
+    "#undef FFI_EXEC_TRAMPOLINE_TABLE": "/* #undef FFI_EXEC_TRAMPOLINE_TABLE */",
+    "#undef FFI_MMAP_EXEC_WRIT": "/* #undef FFI_MMAP_EXEC_WRIT */",
+    "#undef HAVE_AS_CFI_PSEUDO_OP": "/* #undef HAVE_AS_CFI_PSEUDO_OP */",
+    "#undef HAVE_AS_X86_PCREL": "/* #undef HAVE_AS_X86_PCREL */",
+    "/* Define if you have the long double type and it is bigger than a double */\n#undef HAVE_LONG_DOUBLE": "/* #undef HAVE_LONG_DOUBLE */",
+    "#undef HAVE_MEMFD_CREATE": "/* #undef HAVE_MEMFD_CREATE */",
+    "#undef HAVE_SYS_MEMFD_H": "/* #undef HAVE_SYS_MEMFD_H */",
+    "#undef LIBFFI_GNU_SYMBOL_VERSIONING": "/* #undef LIBFFI_GNU_SYMBOL_VERSIONING */",
+    "#undef SIZEOF_LONG_DOUBLE": "#define SIZEOF_LONG_DOUBLE 8",
+    "#undef SYMBOL_UNDERSCORE": "/* #undef SYMBOL_UNDERSCORE */",
+    "#  undef WORDS_BIGENDIAN": "#  define WORDS_BIGENDIAN 1",
+}
+
 expand_template(
     name = "ffi_h",
     out = "ffi.h",
@@ -171,6 +186,11 @@ expand_template(
             "@TARGET@": "AARCH64",
             "@HAVE_LONG_DOUBLE@": "0",
         },
+        "@platforms//os:aix": {
+            "@FFI_EXEC_TRAMPOLINE_TABLE@": "0",
+            "@TARGET@": "POWERPC_AIX",
+            "@HAVE_LONG_DOUBLE@": "0",
+        },
     }),
     template = "include/ffi.h.in",
 )
@@ -184,6 +204,7 @@ expand_template(
         "@//:macos_arm64": _FFICONFIG_BASE | _MACOS_ARM64_OVERRIDES,
         "@//:macos_x86_64": _FFICONFIG_BASE | _MACOS_X86_64_OVERRIDES,
         "@platforms//os:windows": _FFICONFIG_BASE | _WINDOWS_X86_64_OVERRIDES,
+        "@platforms//os:aix": _FFICONFIG_BASE | _AIX_PPC64_OVERRIDES,
     }),
     template = "fficonfig.h.in",
 )
@@ -193,6 +214,7 @@ copy_file(
     src = select({
         "@platforms//cpu:aarch64": "src/aarch64/ffitarget.h",
         "@platforms//cpu:x86_64": "src/x86/ffitarget.h",
+        "@platforms//os:aix": "src/powerpc/ffitarget.h",
         "//conditions:default": "@platforms//:incompatible",
     }),
     out = "ffitarget.h",
@@ -254,6 +276,11 @@ cc_library(
             "src/x86/unix64.S",
             "src/x86/win64.S",
         ],
+        "@platforms//os:aix": [
+            "src/powerpc/aix.S",
+            "src/powerpc/aix_closure.S",
+            "src/powerpc/ffi_darwin.c",
+        ],
         "//conditions:default": [],
     }),
     hdrs = [
@@ -263,10 +290,6 @@ cc_library(
     ],
     copts = ["-O3"] +
             select({
-                # Even though -nostdinc is already set on the toolchain level
-                # we need to set it here again to avoid having errors with
-                # system headers being included using absolute paths.
-                "@platforms//os:linux": ["-nostdinc"],
                 "@platforms//os:windows": [
                     "-DX86_WIN64",
                     "-DFFI_BUILDING_DLL",

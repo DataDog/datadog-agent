@@ -28,14 +28,9 @@ build do
         command "bazel run #{omnibazel_flags} -- //packages/install_dir:install --destdir=#{install_dir}",
             :live_stream => Omnibus.logger.live_stream(:info)
 
-        if linux_target?
-            license_files_install_target = heroku_target? ? "//packages/heroku:license_files_install" : "//packages/agent/linux:license_files_install"
-            command "bazel run #{omnibazel_flags} -- #{license_files_install_target} --destdir=#{install_dir}",
-                :live_stream => Omnibus.logger.live_stream(:info)
-        elsif osx_target? || windows_target?
-            command "bazel run #{omnibazel_flags} -- //packages/agent/dependencies:license_files_install --destdir=#{install_dir}",
-                :live_stream => Omnibus.logger.live_stream(:info)
-        end
+        license_files_install_target = heroku_target? ? "//packages/heroku:license_files_install" : "//packages/agent:license_files_install"
+        command "bazel run #{omnibazel_flags} -- #{license_files_install_target} --destdir=#{install_dir}",
+            :live_stream => Omnibus.logger.live_stream(:info)
 
         # Conf files
         if windows_target?

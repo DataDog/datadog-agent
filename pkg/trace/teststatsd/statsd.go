@@ -9,6 +9,7 @@ package teststatsd
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -72,7 +73,7 @@ func (c *Client) Reset() {
 func (c *Client) Gauge(name string, value float64, tags []string, rate float64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.GaugeCalls = append(c.GaugeCalls, MetricsArgs{Name: name, Value: value, Tags: tags, Rate: rate})
+	c.GaugeCalls = append(c.GaugeCalls, MetricsArgs{Name: name, Value: value, Tags: slices.Clone(tags), Rate: rate})
 	return c.GaugeErr
 }
 
@@ -86,7 +87,7 @@ func (c *Client) Flush() error {
 func (c *Client) Count(name string, value int64, tags []string, rate float64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.CountCalls = append(c.CountCalls, MetricsArgs{Name: name, Value: float64(value), Tags: tags, Rate: rate})
+	c.CountCalls = append(c.CountCalls, MetricsArgs{Name: name, Value: float64(value), Tags: slices.Clone(tags), Rate: rate})
 	return c.CountErr
 }
 
@@ -104,7 +105,7 @@ func (c *Client) Incr(name string, tags []string, rate float64) error {
 func (c *Client) Histogram(name string, value float64, tags []string, rate float64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.HistogramCalls = append(c.HistogramCalls, MetricsArgs{Name: name, Value: value, Tags: tags, Rate: rate})
+	c.HistogramCalls = append(c.HistogramCalls, MetricsArgs{Name: name, Value: value, Tags: slices.Clone(tags), Rate: rate})
 	return c.HistogramErr
 }
 
@@ -112,7 +113,7 @@ func (c *Client) Histogram(name string, value float64, tags []string, rate float
 func (c *Client) Timing(name string, value time.Duration, tags []string, rate float64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.TimingCalls = append(c.TimingCalls, MetricsArgs{Name: name, Value: float64(value), Tags: tags, Rate: rate})
+	c.TimingCalls = append(c.TimingCalls, MetricsArgs{Name: name, Value: float64(value), Tags: slices.Clone(tags), Rate: rate})
 	return c.TimingErr
 }
 
