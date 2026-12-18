@@ -130,7 +130,8 @@ type Tags struct {
 	KeyExchangeGroup uint16
 	// DHEPrimeBits is the size in bits of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite: 8 times its
 	// byte length without a leading zero byte, rounded down to a multiple of 64, so a 1020-bit prime in 128 bytes is
-	// 1024 and a 1000-bit prime in 125 bytes is 960. It is 0 for a prime under 64 bits or over 16,320.
+	// 1024 and a 1000-bit prime in 125 bytes is 960. It is 0 for a prime under 64 bits, or of 2,048 bytes (16,384
+	// bits) or more after a leading zero byte.
 	DHEPrimeBits uint16
 	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8

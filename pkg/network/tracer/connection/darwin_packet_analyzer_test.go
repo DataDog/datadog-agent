@@ -1516,6 +1516,11 @@ func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
 		// The size is 8 times the byte length without a leading zero byte, rounded down to a multiple of 64, as on
 		// Linux.
 		{"DHE-1024-Zero-Padded", 0x0033, testDarwinDHEParams(append([]byte{0, 0}, testDarwinPrime(128)...)), 0, 1024},
+		// Only one leading zero byte is dropped, as on Linux
+		{"DHE-2040-Leading-Zero-Rounds-Down", 0x0033, testDarwinDHEParams(append([]byte{0}, testDarwinPrime(255)...)), 0, 1984},
+		{"DHE-2048-Leading-Zero", 0x0033, testDarwinDHEParams(append([]byte{0}, testDarwinPrime(256)...)), 0, 2048},
+		{"DHE-Zero-Prefix-Drops-One-Byte", 0x0033, testDarwinDHEParams(append(make([]byte, 8), bytes.Repeat([]byte{0xFF}, 120)...)), 0, 960},
+		{"DHE-Zero-Prefix-Keeps-Later-Zeros", 0x0033, testDarwinDHEParams(append(make([]byte, 8), bytes.Repeat([]byte{0xFF}, 121)...)), 0, 1024},
 		{"DHE-Size-Is-Byte-Length", 0x0033, testDarwinDHEParams(append([]byte{0x0F}, testDarwinPrime(127)...)), 0, 1024},
 		{"DHE-1000-Rounds-Down", 0x0033, testDarwinDHEParams(testDarwinPrime(125)), 0, 960},
 		{"DHE-Under-64-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 0},

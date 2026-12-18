@@ -1216,7 +1216,7 @@ typedef enum {
 } tls_flight_status_t;
 
 // tls12_key_exchange tells whether a TLS 1.0 to 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange, anonymous
-// ones included, which start it with the same parameters. It lists the same suites as darwinTLS12KeyExchange. PSK
+// ones included, which start it with the same parameters. It lists the same suites as darwinTLSKeyExchange. PSK
 // suites are left out, as their ServerKeyExchange starts with a PSK identity hint.
 static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite) {
     switch (cipher_suite) {
