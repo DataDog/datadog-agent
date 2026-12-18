@@ -443,6 +443,13 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		LastUpdated:        parseVersion("7.88.0"),
 	}
 
+	imageHistoryCreatedByReplacer := Replacer{
+		Regex:       imageHistoryBlockRegex,
+		Hints:       []string{imageHistoryCreatedByPrefix},
+		ReplFunc:    scrubImageHistoryBlocks,
+		LastUpdated: parseVersion("7.88.0"),
+	}
+
 	singleLineReplacers := []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
@@ -511,6 +518,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	for _, replacer := range []Replacer{
 		snmpMultilineReplacer,
+		imageHistoryCreatedByReplacer,
 		certReplacer,
 	} {
 		scrubber.AddReplacer(MultiLine, replacer)
