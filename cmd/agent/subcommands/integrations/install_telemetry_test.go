@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coreos/go-semver/semver"
@@ -450,13 +451,15 @@ func TestInstallEventOmitsLocalWheelName(t *testing.T) {
 
 // An unreachable intake must never hold the install for longer than the send budget.
 func TestSendInstallEventGivesUpAfterTimeout(t *testing.T) {
-	atel := &fakeAgentTelemetry{unblock: make(chan struct{})}
-	defer close(atel.unblock)
+	synctest.Test(t, func(t *testing.T) {
+		atel := &fakeAgentTelemetry{unblock: make(chan struct{})}
+		defer close(atel.unblock)
 
-	start := time.Now()
-	sendInstallEvent(atel, installEvent{IntegrationName: "datadog-postgres"}, 50*time.Millisecond)
+		start := time.Now()
+		sendInstallEvent(atel, installEvent{IntegrationName: "datadog-postgres"}, 3*time.Second)
 
-	assert.Less(t, time.Since(start), time.Second)
+		assert.Equal(t, 3*time.Second, time.Since(start))
+	})
 }
 
 func TestInstallSendsOneEventWhenTheInstallFails(t *testing.T) {
