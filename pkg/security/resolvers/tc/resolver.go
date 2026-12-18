@@ -192,13 +192,6 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 			continue
 		}
 
-		if tcr.attachMode == manager.TCAttachModeTCX && !staleFiltersChecked {
-			staleFiltersChecked = true
-			if err := removeStaleLegacyFilters(device, netnsHandle, m); err != nil {
-				seclog.Warnf("couldn't remove the stale legacy filters of %+v: %v", device, err)
-			}
-		}
-
 		newProbe := tcProbe.Copy()
 		newProbe.CopyProgram = true
 		newProbe.UID = progKey.Key()
@@ -235,6 +228,13 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 
 			// do not use dynamic program name here, it explodes cardinality
 			ddebpf.AddProgramNameMapping(entry.programID, entry.probe.EBPFFuncName, "cws")
+
+			if tcr.attachMode == manager.TCAttachModeTCX && !staleFiltersChecked {
+				staleFiltersChecked = true
+				if err := removeStaleLegacyFilters(device, netnsHandle, m); err != nil {
+					seclog.Warnf("couldn't remove the stale legacy filters of %+v: %v", device, err)
+				}
+			}
 		}
 	}
 	return combinedErr.ErrorOrNil()

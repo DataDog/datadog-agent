@@ -540,7 +540,9 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 		},
 		QdiscType: "clsact",
 	}
-	if err := netlink.QdiscAdd(qdisc); err != nil && !errors.Is(err, unix.EEXIST) {
+	if err := netlink.QdiscAdd(qdisc); err == nil {
+		tb.Cleanup(func() { _ = netlink.QdiscDel(qdisc) })
+	} else if !errors.Is(err, unix.EEXIST) {
 		tb.Fatalf("couldn't add a clsact qdisc to %s: %v", ifName, err)
 	}
 
@@ -593,17 +595,6 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 		}
 		names = append(names, name)
 	}
-
-	tb.Cleanup(func() {
-		for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
-			filters, _ := netlink.FilterList(device, parent)
-			for _, filter := range filters {
-				if bpfFilter, ok := filter.(*netlink.BpfFilter); ok && slices.Contains(names, bpfFilter.Name) {
-					_ = netlink.FilterDel(filter)
-				}
-			}
-		}
-	})
 
 	return names
 }

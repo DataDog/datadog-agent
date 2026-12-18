@@ -94,8 +94,8 @@ func TestIsStaleLegacyFilter(t *testing.T) {
 		"classifier_ingress_security_classifier_ingress_2_4026531840_4194305":            true,
 		"classifier_ingress_security_classifier_raw_packet_ingress_2_4026531840_4194305": true,
 		"classifier_egress_security_classifier_egress_2_4026531840_1":                    false,
-		"cil_to_netdev-eth0":                                                             false,
-		"stale_classifier_4194305":                                                       false,
+		"cil_to_netdev-eth0":       false,
+		"stale_classifier_4194305": false,
 	} {
 		assert.Equal(t, stale, isStaleLegacyFilter(name), name)
 	}

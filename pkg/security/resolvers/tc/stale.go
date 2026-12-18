@@ -11,7 +11,6 @@ import (
 	"errors"
 	"os"
 	"regexp"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -62,13 +61,11 @@ func isStaleLegacyFilter(name string) bool {
 	if match == nil {
 		return false
 	}
-	pid, err := strconv.Atoi(match[1])
-	if err != nil {
-		return false
-	}
 	// as legacy attaches do, to avoid a CPU spike when many filters match
 	time.Sleep(80 * time.Microsecond)
-	return !kernel.ProcessExists(pid)
+	// any other error, such as an unreadable procfs, keeps the filters of an agent that may still run
+	_, err := os.Stat(kernel.HostProc(match[1]))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // detachInactiveHook detaches an inactive entry, and counts its TCX link when it was stale. The TCX link of a deleted
