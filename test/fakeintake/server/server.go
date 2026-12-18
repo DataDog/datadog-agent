@@ -28,6 +28,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -72,6 +73,8 @@ type Server struct {
 	retention          time.Duration
 	shutdown           chan struct{}
 	served             chan struct{}
+	cleanupDone        chan struct{}
+	stopStarted        atomic.Bool
 	dddevForward       bool
 	forwardEndpoint    string
 	logForwardEndpoint string
@@ -324,12 +327,13 @@ func (fi *Server) Start() {
 	fi.started = true
 	fi.shutdown = make(chan struct{})
 	fi.served = make(chan struct{})
+	fi.cleanupDone = make(chan struct{})
 	// the routines get the channels of this start, as a Start after a failed listen replaces them
-	shutdown, served := fi.shutdown, fi.served
+	shutdown, served, cleanupDone := fi.shutdown, fi.served, fi.cleanupDone
 	fi.startMutex.Unlock()
 
 	go fi.listenRoutine(served, shutdown)
-	go fi.cleanUpPayloadsRoutine(shutdown)
+	go fi.cleanUpPayloadsRoutine(cleanupDone, shutdown)
 }
 
 // URL returns the URL of the fakeintake server
@@ -352,17 +356,30 @@ func (fi *Server) IsRunning() bool {
 
 // Stop Gracefully stop the http server
 func (fi *Server) Stop() error {
+	return fi.stop(nil)
+}
+
+func (fi *Server) stop(output io.Writer) error {
 	if !fi.IsRunning() {
 		return errors.New("server not running")
 	}
+	if !fi.stopStarted.CompareAndSwap(false, true) {
+		return errors.New("server already stopping or stopped")
+	}
 	defer fi.store.Close()
-	err := fi.server.Shutdown(context.Background())
-	// stop the background routines, including a listen routine still notifying its readiness
+	// Stop retention and unblock a listen routine still notifying readiness.
 	close(fi.shutdown)
-	// Serve may only start after Shutdown, as readiness is notified before: wait for the listen routine to return, as
-	// it closes the listener, so the listener is closed once Stop returns
+	err := fi.server.Shutdown(context.Background())
+	// Serve may start after Shutdown; joining also ensures the listener closes.
 	<-fi.served
-	return err
+	<-fi.cleanupDone
+	if err != nil {
+		return err
+	}
+	if output != nil {
+		return fi.exportPayloads(output)
+	}
+	return nil
 }
 
 // listenRoutine serves the requests until the server stops, or closes shutdown when it fails to listen, then closes
@@ -414,7 +431,8 @@ func (fi *Server) listenRoutine(served, shutdown chan struct{}) {
 	}
 }
 
-func (fi *Server) cleanUpPayloadsRoutine(shutdown chan struct{}) {
+func (fi *Server) cleanUpPayloadsRoutine(cleanupDone, shutdown chan struct{}) {
+	defer close(cleanupDone)
 	ticker := fi.clock.Ticker(1 * time.Minute)
 	defer ticker.Stop()
 	for {
