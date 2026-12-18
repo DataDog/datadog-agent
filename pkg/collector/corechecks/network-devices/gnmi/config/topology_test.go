@@ -39,3 +39,14 @@ func TestValidateTopologyConfigRejectsDuplicateKeyNames(t *testing.T) {
 	err := validateTopologyConfig(topology)
 	require.EqualError(t, err, `topology.lldp.keys: gNMI key "name" is used by both path segments "interface" and "neighbor"`)
 }
+
+func TestValidateTopologyConfigAllowsOmittedOptionalPaths(t *testing.T) {
+	topology := DefaultOpenConfigLLDP()
+	topology.LLDP.SystemDescription = ""
+	topology.LLDP.ManagementAddress = ""
+
+	require.NoError(t, validateTopologyConfig(topology))
+	for _, path := range topology.SubscriptionPaths() {
+		assert.NotEmpty(t, path.Path)
+	}
+}
