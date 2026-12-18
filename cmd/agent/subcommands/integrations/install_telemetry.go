@@ -19,7 +19,7 @@ import (
 // installEventName is registered in comp/core/agenttelemetry/impl/defaultProfiles.yaml.
 const installEventName = "integration-install"
 
-// errorCategories lists every error category but other, with its severity: minor when the cause is
+// errorCategories lists every error category with its severity: minor when the cause is
 // certainly the customer's, critical when it is certainly ours, unknown otherwise. The downloader
 // may report only the categories marked downloader; any other it reports is other.
 var errorCategories = map[string]struct {
@@ -44,6 +44,7 @@ var errorCategories = map[string]struct {
 	"wheel_unreadable":          {"unknown", false},
 	"pip_failed":                {"unknown", false},
 	"config_move_failed":        {"minor", false},
+	"other":                     {"unknown", false},
 }
 
 // The install arguments are only loosely validated, so the event reports a name or version only

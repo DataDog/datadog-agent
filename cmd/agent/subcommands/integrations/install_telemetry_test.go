@@ -96,7 +96,7 @@ func TestErrorCategories(t *testing.T) {
 		assert.Equal(t, expected, info.severity, category)
 		assert.Equal(t, slices.Contains(downloader, category), info.downloader, category)
 	}
-	assert.Len(t, errorCategories, 18)
+	assert.Len(t, errorCategories, 19)
 }
 
 func TestBaseIncompatibilityCategory(t *testing.T) {
@@ -186,6 +186,7 @@ echo "$WHEEL"
 			}
 			assert.Equal(t, tt.expected, report)
 			assert.Equal(t, tt.category, downloadCategory(report))
+			assert.NotEmpty(t, errorCategories[tt.category].severity, "the event must report a severity")
 		})
 	}
 }
