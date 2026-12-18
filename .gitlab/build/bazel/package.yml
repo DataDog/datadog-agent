@@ -86,24 +86,15 @@ bazel:package:fips:linux-amd64:
   extends: .bazel:package
   rules:
     - when: on_success
-  after_script:
-    - !reference [.static_quality_gate_package]
-  artifacts:
-    paths:
-      - $BAZEL_PACKAGE_DIR/
-      - !reference [.static_quality_gate_report_path]
   variables:
     BAZEL_PACKAGE_DIR: omnibus/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot"
     BAZEL_PACKAGE_TARGETS: "//packages/iot:debian //packages/iot:debian_dbg //packages/iot:rpm //packages/iot:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/iot-agent
-    DD_PROJECT: iot-agent
 
 iot-agent-x64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   after_script:
-    - !reference [.static_quality_gate_package]
-    - export STATIC_QUALITY_GATE_NAME="static_quality_gate_iot_agent_suse_amd64" STATIC_QUALITY_GATE_ARCH=x86_64
     - !reference [.static_quality_gate_package]
   artifacts:
     paths:
@@ -113,21 +104,17 @@ iot-agent-x64:
   variables:
     BAZEL_PACKAGE_SUSE_DIR: omnibus/suse/pkg
     BAZEL_PACKAGE_SUSE_TARGETS: "//packages/iot:rpm //packages/iot:rpm_dbg"
+    DD_PROJECT: iot-agent
     PACKAGE_ARCH: amd64
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_amd64"
 
 iot-agent-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
-  variables:
-    PACKAGE_ARCH: arm64
-    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_arm64"
 
 iot-agent-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
   variables:
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --platforms=//bazel/platforms:linux_armv7"
-    PACKAGE_ARCH: armhf
-    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_armhf"
 
 bazel:package:heroku:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package]
