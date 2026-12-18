@@ -102,6 +102,7 @@ import (
 	pidimpl "github.com/DataDog/datadog-agent/comp/core/pid/impl"
 	flareprofiler "github.com/DataDog/datadog-agent/comp/core/profiler/fx"
 	remoteagentregistryfx "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/fx"
+	resolvedenvfx "github.com/DataDog/datadog-agent/comp/core/resolvedenv/fx"
 	schemafx "github.com/DataDog/datadog-agent/comp/core/schema/fx"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	settings "github.com/DataDog/datadog-agent/comp/core/settings/def"
@@ -496,6 +497,7 @@ func getSharedFxOption() fx.Option {
 		statusimpl.Module(),
 		apiimpl.Module(),
 		grpcAgentfx.Module(),
+		resolvedenvfx.Module(),
 		commonendpoints.Module(),
 		filterlist.Module(),
 		metriclookbackModule(),

@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	resolvedenv "github.com/DataDog/datadog-agent/comp/core/resolvedenv/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerserver "github.com/DataDog/datadog-agent/comp/core/tagger/server"
@@ -64,6 +65,7 @@ type Requires struct {
 	Hostname            hostnameinterface.Component
 	ConfigStream        configstream.Component
 	HealthPlatformStore healthplatformstore.Component
+	ResolvedEnv         resolvedenv.Component
 }
 
 type server struct {
@@ -84,6 +86,7 @@ type server struct {
 	hostname            hostnameinterface.Component
 	configStream        configstream.Component
 	healthPlatformStore healthplatformstore.Component
+	resolvedEnv         resolvedenv.Component
 }
 
 func (s *server) BuildServer() http.Handler {
@@ -141,6 +144,7 @@ func (s *server) BuildServer() http.Handler {
 		configComp:           s.configComp,
 		configStreamServer:   configstreamServer.NewServer(s.configComp, s.configStream, s.remoteAgentRegistry),
 		healthPlatformStore:  s.healthPlatformStore,
+		resolvedEnv:          s.resolvedEnv,
 	})
 	pb.RegisterRemoteAgentServer(grpcServer, &remoteAgentServer{
 		remoteAgentRegistry: s.remoteAgentRegistry,
@@ -178,6 +182,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 			hostname:            reqs.Hostname,
 			configStream:        reqs.ConfigStream,
 			healthPlatformStore: reqs.HealthPlatformStore,
+			resolvedEnv:         reqs.ResolvedEnv,
 		},
 	}
 	return provides, nil
