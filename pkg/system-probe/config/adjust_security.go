@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 )
@@ -40,10 +41,50 @@ func adjustSecurity(cfg model.Config) {
 		cfg.Set(secNS("security_profile.enabled"), false, model.SourceAgentRuntime)
 	}
 
-	if pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled") {
+	// The core agent loads this configuration too, and config streaming hands
+	// the value it sets here to system-probe, which then keeps it.
+	coreCfg := pkgconfigsetup.Datadog()
+	if !coreCfg.IsConfigured(sbomUsageKey) {
+		coreCfg.Set(sbomUsageKey, sbomUsageByDefault(cfg, coreCfg), model.SourceAgentRuntime)
+	}
+	if coreCfg.GetBool(sbomUsageKey) {
 		cfg.Set(secNS("event_sampling.open.enabled"), true, model.SourceAgentRuntime)
 	}
 
 	// further adjustments done in RuntimeSecurityConfig.sanitize
 	// because it requires access to security packages
+}
+
+// sbomUsageKey is the setting of the runtime usage enrichment of SBOMs.
+const sbomUsageKey = "sbom.enrichment.usage.enabled"
+
+// sbomUsageByDefault reports whether the runtime usage enrichment of SBOMs is
+// on while sbom.enrichment.usage.enabled is unset. It is, on Linux, where the
+// Agent scans the SBOMs of container images or of the host, the eBPF probe of
+// CWS or FIM runs, as that probe records the usage, and the sampling of file
+// opens, which the enrichment needs, stays on.
+func sbomUsageByDefault(cfg, coreCfg model.Reader) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+
+	containers := coreCfg.GetBool("container_image.enabled") && coreCfg.GetBool("sbom.container_image.enabled")
+	scans := coreCfg.GetBool("sbom.enabled") && (containers || coreCfg.GetBool("sbom.host.enabled"))
+	cws := cfg.GetBool(secNS("enabled")) || cfg.GetBool(secNS("fim_enabled"))
+	sampling := !cfg.IsConfigured(secNS("event_sampling.open.enabled")) || cfg.GetBool(secNS("event_sampling.open.enabled"))
+	return scans && cws && sampling && !ebpfLess(cfg, coreCfg)
+}
+
+// ebpfLess reports whether CWS runs in eBPF-less mode: as
+// runtime_security_config.ebpfless.enabled says, or, while it is unset, in a
+// sidecar, as pkg/security/config.IsEBPFLessModeEnabled decides it later.
+// It finds a sidecar as fargate.IsSidecar does, from the environment and the
+// eks_fargate setting in place of the detected features: some programs load
+// this configuration before they detect features. The fargate package would
+// also bring the ECS metadata client into every importer of this one.
+func ebpfLess(cfg, coreCfg model.Reader) bool {
+	if cfg.IsConfigured(secNS("ebpfless.enabled")) {
+		return cfg.GetBool(secNS("ebpfless.enabled"))
+	}
+	return env.IsECSSidecarMode(coreCfg) || coreCfg.GetBool("eks_fargate")
 }
