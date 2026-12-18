@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // InstallSignatureFileName is the name of the install signature file, next to the Agent configuration file.
@@ -153,10 +155,38 @@ func createInstallSignature(path string, sig InstallSignature) (bool, error) {
 		return false, err
 	}
 
-	if err := os.Link(tmp.Name(), path); err != nil {
+	err = os.Link(tmp.Name(), path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+
+	// Some filesystems, such as some bind mounts and network filesystems, don't support hard links. Create the file
+	// exclusively instead. This also never replaces an existing file, but a reader can see the file before it is
+	// completely written.
+	log.Debugf("Unable to link the install signature file, creating it directly: %v", err)
+	return createInstallSignatureExclusive(path, data)
+}
+
+// createInstallSignatureExclusive writes data to a new file at path. It returns false, and no error, when the file
+// already exists.
+func createInstallSignatureExclusive(path string, data []byte) (bool, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return false, nil
 		}
+		return false, err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(path)
+		return false, err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
 		return false, err
 	}
 	return true, nil

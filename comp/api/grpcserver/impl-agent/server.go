@@ -376,7 +376,11 @@ func (s *serverSecure) GetHostTags(ctx context.Context, _ *pb.HostTagRequest) (*
 // GetResolvedEnvironment returns the values that the Agent resolves from its configuration, with a fallback to
 // environment discovery.
 func (s *serverSecure) GetResolvedEnvironment(ctx context.Context, _ *pb.ResolvedEnvironmentRequest) (*pb.ResolvedEnvironment, error) {
-	return s.resolvedEnv.Get(ctx), nil
+	env, err := s.resolvedEnv.Get(ctx)
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	return env, nil
 }
 
 func (s *serverSecure) StreamConfigEvents(in *pb.ConfigStreamRequest, out pb.AgentSecure_StreamConfigEventsServer) error {

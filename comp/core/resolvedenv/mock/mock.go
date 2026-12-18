@@ -21,8 +21,8 @@ type mock struct {
 }
 
 // Get implements resolvedenv.Component.
-func (m *mock) Get(_ context.Context) *pb.ResolvedEnvironment {
-	return m.env
+func (m *mock) Get(_ context.Context) (*pb.ResolvedEnvironment, error) {
+	return m.env, nil
 }
 
 // New returns a mock of the resolvedenv component that always returns env.

@@ -22,7 +22,8 @@ type Component interface {
 	//
 	// Get uses only the existing resolvers, which cache their results. It leaves a field unset when the Agent didn't
 	// resolve the value. It calls the cluster ID resolver on each call, so that a cluster ID that wasn't available
-	// before can be returned by a later call. It resolves the static tags on the first call only. It reads the install
-	// signature file next to the configuration file, or creates it when it doesn't exist.
-	Get(ctx context.Context) *pb.ResolvedEnvironment
+	// before can be returned by a later call. It returns the static tags that the Agent resolved when it started, and
+	// waits for them when they aren't resolved yet. It returns an error only when ctx is done before then. It reads the
+	// install signature file next to the configuration file, or creates it when it doesn't exist.
+	Get(ctx context.Context) (*pb.ResolvedEnvironment, error)
 }

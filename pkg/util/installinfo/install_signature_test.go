@@ -101,6 +101,24 @@ func TestReadOrCreateInstallSignatureNoDir(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestCreateInstallSignatureExclusive(t *testing.T) {
+	// Without hard-link support, the file is created exclusively.
+	dir := t.TempDir()
+	path := filepath.Join(dir, InstallSignatureFileName)
+
+	created, err := createInstallSignatureExclusive(path, []byte(`{"install_id":"a"}`))
+	require.NoError(t, err)
+	assert.True(t, created)
+
+	// It never replaces an existing file.
+	created, err = createInstallSignatureExclusive(path, []byte(`{"install_id":"b"}`))
+	require.NoError(t, err)
+	assert.False(t, created)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, `{"install_id":"a"}`, string(data))
+}
+
 func TestCreateInstallSignatureDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, InstallSignatureFileName)

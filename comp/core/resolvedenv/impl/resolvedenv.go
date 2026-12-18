@@ -16,6 +16,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	resolvedenv "github.com/DataDog/datadog-agent/comp/core/resolvedenv/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/fargate"
@@ -32,6 +33,7 @@ import (
 
 // Requires defines the dependencies of the resolvedenv component.
 type Requires struct {
+	Lc       compdef.Lifecycle
 	Config   config.Component
 	Hostname hostnameinterface.Component
 }
@@ -125,10 +127,11 @@ type resolvedEnv struct {
 	hostname  hostnameinterface.Component
 	resolvers resolvers
 
-	// The static tags are fixed for the lifetime of the Agent, and resolving them can query the Cluster Agent, so
-	// they are resolved once, on the first request.
-	staticTagsOnce sync.Once
-	staticTags     []string
+	// The static tags are resolved once, when the Agent starts, as DogStatsD and the tagger resolve the static tags
+	// that they attach. staticTagsReady is closed when staticTags is set.
+	staticTagsOnce  sync.Once
+	staticTagsReady chan struct{}
+	staticTags      []string
 
 	// The install signature is cached after it is read or created. A failure is retried on the next request.
 	installMu  sync.Mutex
@@ -137,15 +140,38 @@ type resolvedEnv struct {
 
 // NewComponent creates a new resolvedenv component.
 func NewComponent(reqs Requires) Provides {
-	return Provides{Comp: newResolvedEnv(reqs.Hostname, defaultResolvers(reqs.Config))}
+	r := newResolvedEnv(reqs.Hostname, defaultResolvers(reqs.Config))
+	reqs.Lc.Append(compdef.Hook{
+		OnStart: func(_ context.Context) error {
+			r.startStaticTags()
+			return nil
+		},
+	})
+	return Provides{Comp: r}
 }
 
 func newResolvedEnv(hostname hostnameinterface.Component, r resolvers) *resolvedEnv {
-	return &resolvedEnv{hostname: hostname, resolvers: r}
+	return &resolvedEnv{hostname: hostname, resolvers: r, staticTagsReady: make(chan struct{})}
+}
+
+// startStaticTags starts to resolve the static tags in the background, if it hasn't started yet. Resolving them can
+// take several seconds, because it can query the Cluster Agent with retries.
+func (r *resolvedEnv) startStaticTags() {
+	r.staticTagsOnce.Do(func() {
+		go func() {
+			r.staticTags = slices.Clone(r.resolvers.staticTags(context.Background()))
+			close(r.staticTagsReady)
+		}()
+	})
 }
 
 // Get implements resolvedenv.Component.
-func (r *resolvedEnv) Get(ctx context.Context) *pb.ResolvedEnvironment {
+func (r *resolvedEnv) Get(ctx context.Context) (*pb.ResolvedEnvironment, error) {
+	staticTags, err := r.getStaticTags(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	features := r.resolvers.detectedFeatures()
 	isSidecar := r.resolvers.isSidecar()
 
@@ -168,17 +194,22 @@ func (r *resolvedEnv) Get(ctx context.Context) *pb.ResolvedEnvironment {
 			Flavor:  nonEmpty(r.resolvers.agentFlavor()),
 		},
 		Install:    r.install(),
-		StaticTags: r.getStaticTags(ctx),
-	}
+		StaticTags: staticTags,
+	}, nil
 }
 
-// getStaticTags returns the static tags of the Agent. It resolves them on the first call only.
-func (r *resolvedEnv) getStaticTags(ctx context.Context) []string {
-	r.staticTagsOnce.Do(func() {
-		// The result is kept for later requests, so don't let the cancellation of this request cut it short.
-		r.staticTags = slices.Clone(r.resolvers.staticTags(context.WithoutCancel(ctx)))
-	})
-	return slices.Clone(r.staticTags)
+// getStaticTags returns the static tags of the Agent. It waits until they are resolved, or until ctx is done.
+//
+// Like the static tags that DogStatsD and the tagger attach, they are never resolved again, even when the Cluster
+// Agent wasn't ready when the Agent started. This keeps them the same as the tags that the Agent attaches.
+func (r *resolvedEnv) getStaticTags(ctx context.Context) ([]string, error) {
+	r.startStaticTags()
+	select {
+	case <-r.staticTagsReady:
+		return slices.Clone(r.staticTags), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // install returns the install signature of the Agent, or nil when the Agent can't read or create it. As in the

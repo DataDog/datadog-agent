@@ -10,6 +10,7 @@ go_library(
         "//comp/core/config",
         "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/resolvedenv/def",
+        "//comp/def",
         "//pkg/config/env",
         "//pkg/proto/pbgo/core",
         "//pkg/util/fargate",
@@ -31,6 +32,8 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//comp/core/hostname/hostnameinterface/def",
+        "//comp/core/resolvedenv/def",
+        "//comp/def",
         "//pkg/config/env",
         "//pkg/proto/pbgo/core",
         "//pkg/util/installinfo",

@@ -19,6 +19,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	resolvedenv "github.com/DataDog/datadog-agent/comp/core/resolvedenv/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
@@ -42,6 +44,14 @@ func (f *fakeHostname) GetSafe(_ context.Context) string { return f.data.Hostnam
 
 func (f *fakeHostname) GetWithProvider(_ context.Context) (hostnameinterface.Data, error) {
 	return f.data, f.err
+}
+
+// mustGet returns the resolved environment of r, and fails the test on an error.
+func mustGet(t *testing.T, r resolvedenv.Component) *pb.ResolvedEnvironment {
+	t.Helper()
+	got, err := r.Get(context.Background())
+	require.NoError(t, err)
+	return got
 }
 
 // testResolvers returns resolvers for a node Agent on Kubernetes that resolves every value.
@@ -68,7 +78,7 @@ func TestGetAllPresent(t *testing.T) {
 	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "configuration"}}
 	r := newResolvedEnv(hostname, testResolvers())
 
-	got := r.Get(context.Background())
+	got := mustGet(t, r)
 
 	require.NotNil(t, got.Host.Hostname)
 	assert.Equal(t, "my-host", got.Host.GetHostname())
@@ -108,7 +118,7 @@ func TestGetClusterNameUsesResolvedHostname(t *testing.T) {
 		return "my-cluster"
 	}
 
-	newResolvedEnv(hostname, res).Get(context.Background())
+	mustGet(t, newResolvedEnv(hostname, res))
 
 	assert.Equal(t, "my-host", gotHostname)
 }
@@ -125,7 +135,7 @@ func TestGetAbsentFields(t *testing.T) {
 		return installinfo.InstallSignature{}, errors.New("read-only configuration directory")
 	}
 
-	got := newResolvedEnv(hostname, res).Get(context.Background())
+	got := mustGet(t, newResolvedEnv(hostname, res))
 
 	// A hostname that doesn't resolve is absent, not empty.
 	require.NotNil(t, got.Host)
@@ -156,28 +166,58 @@ func TestGetStaticTagsResolvedOnce(t *testing.T) {
 	}
 	r := newResolvedEnv(hostname, res)
 
-	first := r.Get(context.Background())
+	first := mustGet(t, r)
 	// Changing a response doesn't change later responses.
 	first.StaticTags[0] = "changed:value"
-	second := r.Get(context.Background())
+	second := mustGet(t, r)
 
 	assert.Equal(t, []string{"provider_kind:gke-autopilot"}, second.GetStaticTags())
 	assert.Equal(t, 1, calls)
 }
 
-func TestGetStaticTagsIgnoresRequestCancellation(t *testing.T) {
+func TestGetWaitsForStaticTags(t *testing.T) {
 	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
 	res := testResolvers()
+	release := make(chan struct{})
 	res.staticTags = func(ctx context.Context) []string {
+		// The static tags are resolved in the background, not with the context of a request.
 		assert.NoError(t, ctx.Err())
+		<-release
 		return []string{"provider_kind:gke-autopilot"}
 	}
+	r := newResolvedEnv(hostname, res)
+
+	// A request that ends before the static tags are resolved fails.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	_, err := r.Get(ctx)
+	assert.ErrorIs(t, err, context.Canceled)
 
-	got := newResolvedEnv(hostname, res).Get(ctx)
-
+	// A later request gets them once they are resolved.
+	close(release)
+	got := mustGet(t, r)
 	assert.Equal(t, []string{"provider_kind:gke-autopilot"}, got.GetStaticTags())
+}
+
+func TestStaticTagsResolvedAtStart(t *testing.T) {
+	env.SetFeatures(t)
+	hostname := &fakeHostname{data: hostnameinterface.Data{Hostname: "my-host", Provider: "os"}}
+	lc := compdef.NewTestLifecycle(t)
+	r := NewComponent(Requires{Lc: lc, Config: config.NewMock(t), Hostname: hostname}).Comp.(*resolvedEnv)
+	calls := 0
+	r.resolvers.staticTags = func(_ context.Context) []string {
+		calls++
+		return []string{"provider_kind:gke-autopilot"}
+	}
+
+	// The Agent start resolves the static tags, before any request.
+	require.NoError(t, lc.Start(context.Background()))
+	<-r.staticTagsReady
+	assert.Equal(t, 1, calls)
+
+	got := mustGet(t, r)
+	assert.Equal(t, []string{"provider_kind:gke-autopilot"}, got.GetStaticTags())
+	assert.Equal(t, 1, calls)
 }
 
 func TestGetInstallFromConfiguration(t *testing.T) {
@@ -214,10 +254,10 @@ func TestGetInstallRetriedUntilResolved(t *testing.T) {
 	}
 	r := newResolvedEnv(hostname, res)
 
-	assert.Nil(t, r.Get(context.Background()).Install)
-	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", r.Get(context.Background()).Install.GetInstallId())
+	assert.Nil(t, mustGet(t, r).Install)
+	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", mustGet(t, r).Install.GetInstallId())
 	// Once resolved, the install signature is cached.
-	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", r.Get(context.Background()).Install.GetInstallId())
+	assert.Equal(t, "0b6c2a1e-6f3c-4c55-9d7e-8a3f8f2f0c11", mustGet(t, r).Install.GetInstallId())
 	assert.Equal(t, 2, calls)
 }
 
@@ -234,7 +274,7 @@ func TestGetNotKubernetes(t *testing.T) {
 		return "", nil
 	}
 
-	got := newResolvedEnv(hostname, res).Get(context.Background())
+	got := mustGet(t, newResolvedEnv(hostname, res))
 
 	assert.Nil(t, got.Kubernetes)
 	// No detected features is an empty list.
@@ -260,7 +300,7 @@ func TestGetSidecar(t *testing.T) {
 	}
 	res.cachedClusterID = func() (string, bool) { return "d801b2b1-4811-11ea-8618-121d4d0938a3", true }
 
-	got := newResolvedEnv(hostname, res).Get(context.Background())
+	got := mustGet(t, newResolvedEnv(hostname, res))
 
 	// The hostname is present and empty.
 	require.NotNil(t, got.Host.Hostname)
@@ -285,7 +325,7 @@ func TestGetSidecarClusterIDNotCached(t *testing.T) {
 		return "", nil
 	}
 
-	got := newResolvedEnv(hostname, res).Get(context.Background())
+	got := mustGet(t, newResolvedEnv(hostname, res))
 
 	assert.Nil(t, got.Kubernetes.ClusterId)
 }
@@ -303,10 +343,10 @@ func TestGetClusterIDResolvesOnLaterCall(t *testing.T) {
 	}
 	r := newResolvedEnv(hostname, res)
 
-	first := r.Get(context.Background())
+	first := mustGet(t, r)
 	assert.Nil(t, first.Kubernetes.ClusterId)
 
-	second := r.Get(context.Background())
+	second := mustGet(t, r)
 	require.NotNil(t, second.Kubernetes.ClusterId)
 	assert.Equal(t, "d801b2b1-4811-11ea-8618-121d4d0938a3", second.Kubernetes.GetClusterId())
 	assert.Equal(t, 2, calls)
@@ -323,8 +363,8 @@ func TestDefaultResolvers(t *testing.T) {
 	require.NoError(t, os.WriteFile(configFile, []byte("api_key: abc\n"), 0644))
 	cfg := config.NewMockFromYAMLFile(t, configFile)
 
-	r := NewComponent(Requires{Config: cfg, Hostname: hostname}).Comp
-	got := r.Get(context.Background())
+	r := NewComponent(Requires{Lc: compdef.NewTestLifecycle(t), Config: cfg, Hostname: hostname}).Comp
+	got := mustGet(t, r)
 
 	assert.Equal(t, "my-host", got.Host.GetHostname())
 	assert.Nil(t, got.Kubernetes)
@@ -349,7 +389,7 @@ func TestDefaultResolversNoConfigFile(t *testing.T) {
 	cfg := config.NewMock(t)
 	require.Empty(t, cfg.ConfigFileUsed())
 
-	got := NewComponent(Requires{Config: cfg, Hostname: hostname}).Comp.Get(context.Background())
+	got := mustGet(t, NewComponent(Requires{Lc: compdef.NewTestLifecycle(t), Config: cfg, Hostname: hostname}).Comp)
 
 	// Without a configuration file, the Agent has no directory for the install signature file.
 	assert.Nil(t, got.Install)
