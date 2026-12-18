@@ -2,6 +2,39 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+
+- Please refer to the `7.86.3 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7863>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.3_Bug Fixes:
+
+Bug Fixes
+---------
+
+- The Agent now scans each Docker container image by its ID. On the
+  classic image store, and on the containerd image store before
+  Docker 28, an image whose only reference is a repository digest (an
+  image pulled by digest, or, on the classic store, the previous image
+  of a tag that a newer pull moved) was scanned through the image
+  tagged ``latest`` in its repository, when there was one. Its SBOM
+  listed the packages of that image. When the export held several
+  images, the scan failed instead, and retried with a backoff that
+  grows to an hour, exporting the images again each time. On both
+  image stores, an image whose tag moved to a newer image before its
+  scan ran was scanned as that newer image.
+
+
 .. _Release Notes_7.86.2:
 
 7.86.2
