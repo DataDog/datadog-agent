@@ -1,0 +1,4 @@
+---
+enhancements:
+  - |
+    Emit ``container.memory.full_stall`` and ``container.io.full_stall`` metrics from cgroup v2 PSI ``full`` stall counters.
