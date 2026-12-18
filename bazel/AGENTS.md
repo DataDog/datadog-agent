@@ -1310,10 +1310,9 @@ Runtime compilation integrity hash files (`pkg/ebpf/bytecode/runtime/*.go`) are
 one locally: `bazel run //pkg/ebpf/bytecode:<name>_verify`.
 
 The eBPF target arch (x86_64 or aarch64) always comes from the target platform, never from a flag
-or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
-(also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
-install: `--platforms` would build the installer for that arch too, which cannot run on this host.
-`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+or the host. To stage objects for another arch, pass `--platforms` to the plain install, or run
+`//pkg/ebpf:install_object_files_{arm64,x86_64}` (also `_baloum` and `install_debug_object_files`),
+which `ebpf_pkg_install` generates. `pkg_install` always builds its installer for the host platform. On an arm64 host, `install_object_files_x86_64` and
 `install_object_files_baloum_x86_64` fail at analysis: they include the native
 `detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 

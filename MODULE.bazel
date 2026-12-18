@@ -212,9 +212,9 @@ single_version_override(
 # once they're all merged.
 archive_override(
     module_name = "rules_pkg",
-    sha256 = "7693085fbd0f31f2774110b630b9d5faaa5d1dfd7025919eab05adf22baf09b1",
-    strip_prefix = "rules_pkg-a38b5ef6059c5156ba7565b7f2aa01d585dd380f",
-    urls = ["https://github.com/chouquette/rules_pkg/archive/a38b5ef6059c5156ba7565b7f2aa01d585dd380f.tar.gz"],
+    sha256 = "f24f3118bd365aa481aabb490b27959fbc32eeb1d59f1d0b631f121b19b4d6b4",
+    strip_prefix = "rules_pkg-e7964cefd624dd9e493cde1996e996b08715826c",
+    urls = ["https://github.com/chouquette/rules_pkg/archive/e7964cefd624dd9e493cde1996e996b08715826c.tar.gz"],
 )
 
 single_version_override(
