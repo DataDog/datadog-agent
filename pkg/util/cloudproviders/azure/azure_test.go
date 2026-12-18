@@ -411,27 +411,30 @@ func TestVMIDPattern(t *testing.T) {
 func TestGetHostAliasesRejectsInvalidVMID(t *testing.T) {
 	const vmID = "5d33a910-a7a0-4443-9f01-6a807801b29b"
 
-	for name, body := range invalidVMIDBodies {
+	for name, invalidBody := range invalidVMIDBodies {
 		t.Run(name, func(t *testing.T) {
 			vmIDFetcher.Reset()
 			t.Cleanup(vmIDFetcher.Reset)
-			serveVMIDBody(t, func() string { return body })
+			// The test updates the response while the stub's goroutine reads it.
+			var body atomic.Value
+			body.Store(invalidBody)
+			serveVMIDBody(t, func() string { return body.Load().(string) })
 
 			aliases, err := GetHostAliases(context.Background())
 			require.ErrorIs(t, err, errInvalidVMID)
 			assert.Empty(t, aliases)
-			if body != "" {
-				assert.NotContains(t, err.Error(), body, "the error must not echo the response")
+			if invalidBody != "" {
+				assert.NotContains(t, err.Error(), invalidBody, "the error must not echo the response")
 			}
 
 			// The rejected response wasn't cached: a later valid response is returned.
-			body = vmID
+			body.Store(vmID)
 			aliases, err = GetHostAliases(context.Background())
 			require.NoError(t, err)
 			assert.Equal(t, []string{vmID}, aliases)
 
 			// A valid vmId survives a later invalid response.
-			body = invalidVMIDBodies["captive portal page"]
+			body.Store(invalidVMIDBodies["captive portal page"])
 			aliases, err = GetHostAliases(context.Background())
 			require.NoError(t, err)
 			assert.Equal(t, []string{vmID}, aliases)
