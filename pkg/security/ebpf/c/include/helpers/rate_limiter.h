@@ -16,7 +16,7 @@ static __always_inline u8 rate_limiter_allow_basic(u16 rate, u64 now, struct rat
         return rate_limiter_reset_period(now, rate_ctx_p);
     }
 
-    if (get_counter(rate_ctx_p) >= rate) { // if we already allowed more than rate
+    if (get_counter(rate_ctx_p) >= (u32)rate) { // if we already allowed more than rate
         return 0;
     } else {
         return 1;

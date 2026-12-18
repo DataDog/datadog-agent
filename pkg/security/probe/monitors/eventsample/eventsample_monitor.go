@@ -14,39 +14,79 @@ import (
 	manager "github.com/DataDog/ebpf-manager"
 	lib "github.com/cilium/ebpf"
 
-	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
-
 	"github.com/DataDog/datadog-go/v5/statsd"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/erpc"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 // Stats is used to collect kernel space metrics about event sampling.
 type Stats struct {
-	EventsTotal          uint64
-	EventsSampled        uint64
-	MaxPressure          uint64
-	SentBelowThreshold   uint64
-	AllowedBetween       uint64
-	DroppedBetween       uint64
-	DroppedAboveCritical uint64
+	EventsTotal           uint64
+	EventsSampled         uint64
+	MaxPressure           uint64
+	SentBelowThreshold    uint64
+	DroppedBelowThreshold uint64
+	AllowedBetween        uint64
+	DroppedBetween        uint64
+	DroppedAboveCritical  uint64
+}
+
+type statsIterator interface {
+	Next(keyOut, valueOut any) bool
+	Err() error
+}
+
+type statsMap interface {
+	Iterate() statsIterator
+	Put(key, value any) error
+}
+
+type selectorMap interface {
+	Put(key, value any) error
+}
+
+type ringbufUsageMap interface {
+	Lookup(key, valueOut any) error
+}
+
+type erpcRequester interface {
+	Request(req *erpc.Request) error
+}
+
+type ebpfStatsMap struct {
+	*lib.Map
+}
+
+func (m ebpfStatsMap) Iterate() statsIterator {
+	return m.Map.Iterate()
 }
 
 // Monitor defines an event sample monitor
 type Monitor struct {
-	statsdClient      statsd.ClientInterface
-	stats             [2]*lib.Map
-	bufferSelector    *lib.Map
-	statsZero         []Stats
-	activeStatsBuffer uint32
-	numCPU            int
+	statsdClient       statsd.ClientInterface
+	stats              [2]statsMap
+	bufferSelector     selectorMap
+	ringBufferStats    ringbufUsageMap
+	ringBufferCapacity uint64
+	eRPC               erpcRequester
+	statsZero          []Stats
+	activeStatsBuffer  uint32
+	numCPU             int
 }
 
 // SendStats sends stats to the statsd client
 func (m *Monitor) SendStats() error {
-	buffer := m.stats[1-m.activeStatsBuffer]
+	buffer := m.stats[m.activeStatsBuffer]
+	nextBuffer := 1 - m.activeStatsBuffer
+	if err := m.bufferSelector.Put(ebpf.BufferSelectorSampleMonitorKey, nextBuffer); err != nil {
+		return err
+	}
+	m.activeStatsBuffer = nextBuffer
+
 	iterator := buffer.Iterate()
 	statsAcrossAllCPUs := make([]Stats, m.numCPU)
 	statsByEventType := make([]Stats, model.MaxKernelEventType)
@@ -68,6 +108,7 @@ func (m *Monitor) SendStats() error {
 			statsByEventType[eventType].EventsTotal += stat.EventsTotal
 			statsByEventType[eventType].EventsSampled += stat.EventsSampled
 			statsByEventType[eventType].SentBelowThreshold += stat.SentBelowThreshold
+			statsByEventType[eventType].DroppedBelowThreshold += stat.DroppedBelowThreshold
 			statsByEventType[eventType].AllowedBetween += stat.AllowedBetween
 			statsByEventType[eventType].DroppedBetween += stat.DroppedBetween
 			statsByEventType[eventType].DroppedAboveCritical += stat.DroppedAboveCritical
@@ -79,8 +120,27 @@ func (m *Monitor) SendStats() error {
 			nonZeroEventTypes = append(nonZeroEventTypes, eventType)
 		}
 	}
+	if err := iterator.Err(); err != nil {
+		return fmt.Errorf("failed to iterate event sample stats: %w", err)
+	}
 
-	_ = m.statsdClient.Gauge(metrics.MetricSamplingPressureLevel, float64(maxPressure), []string{}, 1.0)
+	if m.ringBufferStats != nil && m.ringBufferCapacity > 0 {
+		erpcOK := true
+		if m.eRPC != nil {
+			req := erpc.NewERPCRequest(erpc.GetRingbufUsageOp)
+			erpcOK = m.eRPC.Request(req) == nil
+		}
+		if erpcOK {
+			var ringUsage uint64
+			if err := m.ringBufferStats.Lookup(uint32(0), &ringUsage); err == nil {
+				currentPressure := min((ringUsage*100+m.ringBufferCapacity/2)/m.ringBufferCapacity, 100)
+				if currentPressure > maxPressure {
+					maxPressure = currentPressure
+				}
+			}
+		}
+		_ = m.statsdClient.Gauge(metrics.MetricSamplingPressureLevel, float64(maxPressure), []string{}, 1.0)
+	}
 
 	for eventType, stats := range statsByEventType {
 		if stats == (Stats{}) {
@@ -102,6 +162,10 @@ func (m *Monitor) SendStats() error {
 			_ = m.statsdClient.Count(metrics.MetricEventSampleSentBelowThreshold, int64(stats.SentBelowThreshold), tags, 1.0)
 		}
 
+		if stats.DroppedBelowThreshold != 0 {
+			_ = m.statsdClient.Count(metrics.MetricEventSampleDroppedBelowThreshold, int64(stats.DroppedBelowThreshold), tags, 1.0)
+		}
+
 		if stats.AllowedBetween != 0 {
 			_ = m.statsdClient.Count(metrics.MetricEventSampleAllowedBetween, int64(stats.AllowedBetween), tags, 1.0)
 		}
@@ -120,12 +184,11 @@ func (m *Monitor) SendStats() error {
 		_ = buffer.Put(i, m.statsZero)
 	}
 
-	m.activeStatsBuffer = 1 - m.activeStatsBuffer
-	return m.bufferSelector.Put(ebpf.BufferSelectorSampleMonitorKey, m.activeStatsBuffer)
+	return nil
 }
 
 // NewEventSampleMonitor returns a new Monitor
-func NewEventSampleMonitor(manager *manager.Manager, statsdClient statsd.ClientInterface) (*Monitor, error) {
+func NewEventSampleMonitor(manager *manager.Manager, eRPC *erpc.ERPC, statsdClient statsd.ClientInterface, useRingBuffers bool) (*Monitor, error) {
 	numCPU, err := lib.PossibleCPU()
 	if err != nil {
 		return nil, fmt.Errorf("couldn't fetch the possible CPU count: %w", err)
@@ -136,24 +199,40 @@ func NewEventSampleMonitor(manager *manager.Manager, statsdClient statsd.ClientI
 		statsZero:    make([]Stats, numCPU),
 		numCPU:       numCPU,
 	}
+	if eRPC != nil {
+		monitor.eRPC = eRPC
+	}
 
 	statsFrontBuffer, err := managerhelper.Map(manager, "fb_event_sample_stats")
 	if err != nil {
 		return nil, err
 	}
-	monitor.stats[0] = statsFrontBuffer
+	monitor.stats[0] = ebpfStatsMap{statsFrontBuffer}
 
 	statsBackBuffer, err := managerhelper.Map(manager, "bb_event_sample_stats")
 	if err != nil {
 		return nil, err
 	}
-	monitor.stats[1] = statsBackBuffer
+	monitor.stats[1] = ebpfStatsMap{statsBackBuffer}
 
 	bufferSelector, err := managerhelper.Map(manager, "buffer_selector")
 	if err != nil {
 		return nil, err
 	}
 	monitor.bufferSelector = bufferSelector
+
+	if useRingBuffers {
+		ringBufferStats, err := managerhelper.Map(manager, "events_ringbuf_stats")
+		if err != nil {
+			return nil, err
+		}
+		eventsMap, err := managerhelper.Map(manager, "events")
+		if err != nil {
+			return nil, err
+		}
+		monitor.ringBufferStats = ringBufferStats
+		monitor.ringBufferCapacity = uint64(eventsMap.MaxEntries())
+	}
 
 	if err := monitor.bufferSelector.Put(ebpf.BufferSelectorSampleMonitorKey, monitor.activeStatsBuffer); err != nil {
 		return nil, fmt.Errorf("failed to initialize event sample buffer selector: %w", err)

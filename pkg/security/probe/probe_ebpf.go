@@ -3656,6 +3656,10 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingDynamicEnabled),
 		},
 		manager.ConstantEditor{
+			Name:  "dynamic_sampling_boost_factor",
+			Value: uint64(p.config.RuntimeSecurity.EventSamplingDynamicBoostFactor),
+		},
+		manager.ConstantEditor{
 			Name:  "security_profile_v2_enabled",
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled),
 		},

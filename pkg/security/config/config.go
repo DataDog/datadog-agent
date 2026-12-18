@@ -429,9 +429,9 @@ type RuntimeSecurityConfig struct {
 	// default_value: 500
 	EventSamplingOpenRate int
 
-	// description: EventSamplingOpenThreshold defines the ring buffer pressure percentage below which open events are always admitted when dynamic sampling is enabled
+	// description: EventSamplingOpenThreshold defines the ring buffer pressure percentage below which open events use the boosted rate when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 80
+	// default_value: 50
 	EventSamplingOpenThreshold int
 
 	// description: EventSamplingConnectEnabled defines if the agent should sample connect events
@@ -444,9 +444,9 @@ type RuntimeSecurityConfig struct {
 	// default_value: 500
 	EventSamplingConnectRate int
 
-	// description: EventSamplingConnectThreshold defines the ring buffer pressure percentage below which connect events are always admitted when dynamic sampling is enabled
+	// description: EventSamplingConnectThreshold defines the ring buffer pressure percentage below which connect events use the boosted rate when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 40
+	// default_value: 50
 	EventSamplingConnectThreshold int
 
 	// description: EventSamplingBindEnabled defines if the agent should sample bind events
@@ -459,15 +459,20 @@ type RuntimeSecurityConfig struct {
 	// default_value: 500
 	EventSamplingBindRate int
 
-	// description: EventSamplingBindThreshold defines the ring buffer pressure percentage below which bind events are always admitted when dynamic sampling is enabled
+	// description: EventSamplingBindThreshold defines the ring buffer pressure percentage below which bind events use the boosted rate when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 60
+	// default_value: 50
 	EventSamplingBindThreshold int
 
 	// description: EventSamplingDynamicEnabled defines if event sampling should adapt based on ring buffer pressure
 	// visibility: private
 	// default_value: true
 	EventSamplingDynamicEnabled bool
+
+	// description: EventSamplingDynamicBoostFactor defines the multiplier applied to per-event-type sampling rates below their pressure threshold (0 disables the low-pressure cap)
+	// visibility: private
+	// default_value: 5
+	EventSamplingDynamicBoostFactor int
 
 	// description: SecurityProfileEnabled defines if the Security Profile manager should be enabled
 	// visibility: private
@@ -1103,16 +1108,17 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		SysCtlSnapshotKernelCompilationFlags: map[string]uint8{},
 
 		// event sampling (per-type)
-		EventSamplingOpenEnabled:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.open.enabled"),
-		EventSamplingOpenRate:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.open.rate"),
-		EventSamplingOpenThreshold:    pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.open.threshold"),
-		EventSamplingConnectEnabled:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.connect.enabled"),
-		EventSamplingConnectRate:      pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.connect.rate"),
-		EventSamplingConnectThreshold: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.connect.threshold"),
-		EventSamplingBindEnabled:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.bind.enabled"),
-		EventSamplingBindRate:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.bind.rate"),
-		EventSamplingBindThreshold:    pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.bind.threshold"),
-		EventSamplingDynamicEnabled:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.dynamic.enabled"),
+		EventSamplingOpenEnabled:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.open.enabled"),
+		EventSamplingOpenRate:           pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.open.rate"),
+		EventSamplingOpenThreshold:      pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.open.threshold"),
+		EventSamplingConnectEnabled:     pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.connect.enabled"),
+		EventSamplingConnectRate:        pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.connect.rate"),
+		EventSamplingConnectThreshold:   pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.connect.threshold"),
+		EventSamplingBindEnabled:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.bind.enabled"),
+		EventSamplingBindRate:           pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.bind.rate"),
+		EventSamplingBindThreshold:      pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.bind.threshold"),
+		EventSamplingDynamicEnabled:     pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.event_sampling.dynamic.enabled"),
+		EventSamplingDynamicBoostFactor: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.event_sampling.dynamic.boost_factor"),
 
 		// security profiles
 		SecurityProfileEnabled:             pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.enabled"),
@@ -1392,6 +1398,10 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 		if threshold.value < 0 || threshold.value >= samplingPressureCritical {
 			return fmt.Errorf("invalid value for runtime_security_config.event_sampling.%s.threshold: %d, must be in [0, %d)", threshold.eventType, threshold.value, samplingPressureCritical)
 		}
+	}
+
+	if c.EventSamplingDynamicBoostFactor < 0 || c.EventSamplingDynamicBoostFactor >= math.MaxUint16 {
+		return fmt.Errorf("invalid value for runtime_security_config.event_sampling.dynamic.boost_factor: %d, must be in [0, %d)", c.EventSamplingDynamicBoostFactor, math.MaxUint16)
 	}
 
 	if c.SecurityProfileV2MaxSyscallsEventsPerSecond < 0 {
