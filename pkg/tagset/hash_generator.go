@@ -43,7 +43,7 @@ const blank = -1
 // NewHashGenerator creates a new HashGenerator
 func NewHashGenerator() *HashGenerator {
 	g := &HashGenerator{}
-	for i := 0; i < len(g.empty); i++ {
+	for i := range len(g.empty) {
 		g.empty[i] = blank
 	}
 	return g

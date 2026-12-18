@@ -584,9 +584,9 @@ func isPermissionErr(err error) bool {
 // the base address. In practice only scoped IPv6 link-local addresses carry a
 // zone, but the function matches any IP+zone for correctness.
 func isScopedIPLiteral(host string) bool {
-	idx := strings.IndexByte(host, '%')
-	if idx < 0 {
+	before, _, ok := strings.Cut(host, "%")
+	if !ok {
 		return false
 	}
-	return net.ParseIP(host[:idx]) != nil
+	return net.ParseIP(before) != nil
 }

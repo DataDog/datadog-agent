@@ -49,7 +49,7 @@ func buildCRIOLayerPaths(imgMeta *workloadmeta.ContainerImageMetadata, lowerDirs
 			imgMeta.ID, len(manifestDigests), n)
 	}
 	out := make([]ftypes.LayerPath, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		lp := ftypes.LayerPath{
 			DiffID: nonEmpty[i].DiffID,
 			Path:   lowerDirs[n-1-i],

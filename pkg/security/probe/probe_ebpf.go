@@ -719,13 +719,11 @@ func (p *EBPFProbe) Init() error {
 	p.processKiller.Start(p.ctx, &p.wg)
 
 	if p.config.RuntimeSecurity.ActivityDumpEnabled || p.config.RuntimeSecurity.SecurityProfileEnabled || p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			if p.profileManager != nil {
 				p.profileManager.Start(p.ctx)
 			}
-		}()
+		})
 	}
 
 	if err := p.initCgroupMountIDFilter(); err != nil {
@@ -860,7 +858,7 @@ func (p *EBPFProbe) setupRawPacketProgs(progSpecs []*lib.ProgramSpec, progKey ui
 		_, routerMap, err := p.getRawPacketMaps(writeInactiveBuffer)
 		if err == nil && routerMap != nil {
 			// Remove all potential tail call entries for this program key range
-			for i := 0; i < maxProgs; i++ {
+			for i := range maxProgs {
 				key := progKey + uint32(i)
 				_ = routerMap.Delete(key)
 			}
@@ -1061,15 +1059,13 @@ func (p *EBPFProbe) getDropActionRuleIDs() map[uint32]string {
 	defer p.dropActionRuleIDsLock.RUnlock()
 
 	out := make(map[uint32]string, len(p.dropActionRuleIDs))
-	for index, ruleID := range p.dropActionRuleIDs {
-		out[index] = ruleID
-	}
+	maps.Copy(out, p.dropActionRuleIDs)
 	return out
 }
 
 func (p *EBPFProbe) clearDroppedPacketsMap(droppedPacketsMap *lib.Map) {
 	zero := make([]uint32, p.numPossibleCPUs)
-	for i := uint32(0); i < rawpacket.MaxDropActionFilters; i++ {
+	for i := range uint32(rawpacket.MaxDropActionFilters) {
 		_ = droppedPacketsMap.Put(i, zero)
 	}
 }
@@ -1105,11 +1101,9 @@ func (p *EBPFProbe) Start() error {
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			p.startSysCtlSnapshotLoop()
-		}()
+		})
 	}
 
 	return p.eventStream.Start(&p.wg)

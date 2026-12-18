@@ -57,13 +57,8 @@ func (c *boundedDBusConn) Read(output []byte) (int, error) {
 		if remainingTotal <= 0 || remainingLine <= 0 {
 			return 0, fmt.Errorf("systemd manager D-Bus authentication response exceeds %d bytes", maxManagerDBusAuthBytes)
 		}
-		limit := len(output)
-		if limit > remainingTotal {
-			limit = remainingTotal
-		}
-		if limit > remainingLine {
-			limit = remainingLine
-		}
+		limit := min(len(output), remainingTotal)
+		limit = min(limit, remainingLine)
 		n, err := c.ReadWriteCloser.Read(output[:limit])
 		c.authBytes += n
 		for _, character := range output[:n] {

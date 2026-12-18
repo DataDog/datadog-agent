@@ -376,10 +376,10 @@ type snapshotterStat interface {
 // chain matches chainIDs, catching a snapshotter / image-config
 // disagreement before we pair LayerPaths off it.
 func verifyChainAgainstSnapshotter(ctx context.Context, s snapshotterStat, chainIDs []digest.Digest) error {
-	for i := len(chainIDs) - 1; i >= 0; i-- {
-		info, err := s.Stat(ctx, chainIDs[i].String())
+	for i, chainID := range slices.Backward(chainIDs) {
+		info, err := s.Stat(ctx, chainID.String())
 		if err != nil {
-			return fmt.Errorf("snapshotter stat for %s: %w", chainIDs[i], err)
+			return fmt.Errorf("snapshotter stat for %s: %w", chainID, err)
 		}
 		var wantParent string
 		if i > 0 {
@@ -387,7 +387,7 @@ func verifyChainAgainstSnapshotter(ctx context.Context, s snapshotterStat, chain
 		}
 		if info.Parent != wantParent {
 			return fmt.Errorf("%w: chainID %s has Parent=%q, expected %q",
-				errLayerChainMismatch, chainIDs[i], info.Parent, wantParent)
+				errLayerChainMismatch, chainID, info.Parent, wantParent)
 		}
 	}
 	return nil

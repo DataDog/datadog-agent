@@ -8,8 +8,8 @@
 //! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
-//! On Unix, stdio files opened for a spawn are closed through the detached discard path (or leaked
-//! if capacity is full or no thread can start), so closing them never blocks the manager thread.
+//! Stdio files opened for a spawn are closed through the detached discard path (or leaked if
+//! capacity is full or no thread can start), so closing them never blocks the manager thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 
 use log::{debug, error};
 
-/// Set by the early stop handler, and on Windows by the service stop handler. Never cleared.
+/// Set by the early SIGTERM and SIGINT handler, which tokio's handler chains to (on Unix), and by
+/// the Windows service stop and console control handlers. Never cleared, so it outlives any one
+/// `ProcessManager` run.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
@@ -37,10 +39,11 @@ pub(crate) fn request_stop(signal: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Records a stop request. Lock-free, so it is safe from the Windows service stop handler.
+/// Records a stop request and returns whether this call was the first. Only an atomic swap, so
+/// it is safe inside a service stop or console control handler.
 #[cfg(not(unix))]
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::SeqCst);
+pub(crate) fn request_stop() -> bool {
+    !STOP.swap(true, Ordering::SeqCst)
 }
 
 /// Name of the recorded stop signal, or `None` if no stop was recorded.
@@ -56,10 +59,10 @@ pub(crate) fn recorded_stop() -> Option<&'static str> {
         })
 }
 
-/// Non-Unix stops reach startup through the shutdown future, so none is reported here.
+/// Name of the recorded stop request, or `None` if no stop was recorded.
 #[cfg(not(unix))]
 pub(crate) fn recorded_stop() -> Option<&'static str> {
-    None
+    STOP.load(Ordering::SeqCst).then_some("stop request")
 }
 
 static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -174,11 +177,54 @@ impl Drop for Release {
     }
 }
 
-/// Reads `path` as a string under [`bounded`]. It does no file-type check, so a FIFO or device
-/// blocks until the deadline or a stop. Callers that need a regular file must check it themselves.
+/// Reads a regular file under [`bounded`]. A FIFO, device, or directory is refused without
+/// waiting for a writer, so it cannot stall a spawn or hold a helper thread.
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     let owned = path.to_path_buf();
-    bounded(path, move || std::fs::read_to_string(owned))?
+    bounded(path, move || read_regular_file(&owned))?
+}
+
+/// Reads `path` only when it is a regular file, checked by path and again on the open handle.
+pub(crate) fn read_regular_file(path: &Path) -> io::Result<String> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(not_regular_file());
+    }
+    read_open_file(path)
+}
+
+/// Opens `path` and reads it if the opened handle is a regular file.
+pub(crate) fn read_open_file(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+    let mut file = open_regular_file(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular_file());
+    }
+    #[cfg(unix)]
+    crate::platform::clear_nonblock(&file)?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+fn not_regular_file() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")
+}
+
+/// On Unix the open is nonblocking, so a FIFO is refused without waiting for a writer. `O_NOCTTY`
+/// keeps a terminal from becoming the controlling terminal. A file under another process's lease
+/// fails with `EWOULDBLOCK`.
+#[cfg(unix)]
+fn open_regular_file(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_regular_file(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
@@ -494,7 +540,6 @@ fn bounded_on<T: Send + 'static>(
 ///
 /// `files` names the files the value holds, so a discard counts toward [`MAX_BLOCKED_PER_PATH`] for
 /// each of them, the same as a read of that path.
-#[cfg(unix)]
 pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
     #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
@@ -629,7 +674,6 @@ fn reader_ended() -> io::Error {
 pub(crate) mod testing {
     use super::*;
     use std::cell::Cell;
-    #[cfg(unix)]
     use std::cell::RefCell;
     use std::marker::PhantomData;
 
@@ -644,12 +688,10 @@ pub(crate) mod testing {
         /// The type name and files of each value passed to [`drop_detached`] on this thread
         /// (including values that are leaked instead of closed on a thread), while a
         /// [`DetachedValues`] guard is alive. [`stopped_or`] does not pass through here.
-        #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
     /// One value passed to [`drop_detached`]: its type name and the files it holds.
-    #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
         pub(crate) name: &'static str,
@@ -657,16 +699,13 @@ pub(crate) mod testing {
     }
 
     /// Records every value this thread passes to [`drop_detached`] (including values that end
-    /// up leaked) until it drops. Thread-local, so tests running beside this
-    /// one do not add to it.
-    #[cfg(unix)]
+    /// up leaked) until it drops. Thread-local, so tests running beside this one do not add to it.
     #[must_use = "recording stops when the guard drops"]
     pub(crate) struct DetachedValues {
         previous: Option<Vec<Detached>>,
         _not_send: PhantomData<*const ()>,
     }
 
-    #[cfg(unix)]
     impl DetachedValues {
         /// Values detached so far, in order.
         pub(crate) fn values(&self) -> Vec<Detached> {
@@ -680,7 +719,6 @@ pub(crate) mod testing {
     }
 
     /// Restores whatever recording was set before, like [`ForcedStop`].
-    #[cfg(unix)]
     impl Drop for DetachedValues {
         fn drop(&mut self) {
             let previous = self.previous.take();
@@ -688,7 +726,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(crate) fn record_detached() -> DetachedValues {
         let previous = DETACHED.with(|detached| detached.borrow_mut().replace(Vec::new()));
         DetachedValues {
@@ -697,7 +734,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn note_detached(name: &'static str, files: &[&Path]) {
         DETACHED.with(|detached| {
             if let Some(values) = detached.borrow_mut().as_mut() {
@@ -805,7 +841,6 @@ pub(crate) mod testing {
 
     /// True while `BLOCKED` holds a given-up read for `path`, showing that a stalled call timed out
     /// rather than failing normally.
-    #[cfg(unix)]
     pub(crate) fn has_given_up_read(path: &Path) -> bool {
         lock_blocked(&BLOCKED)
             .reads
@@ -1020,6 +1055,23 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
         assert!(!ran.load(Ordering::SeqCst), "the call must not run");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_to_string_refuses_a_fifo_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("env.fifo");
+        crate::test_helpers::make_fifo(&fifo);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_to_string(&fifo));
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reading a FIFO must not wait for a writer")
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{err}");
     }
 
     #[test]

@@ -194,7 +194,7 @@ func (rw *rollingFileWriter) deleteOldRolls(history []string) error {
 
 	var err error
 	// In all cases (archive files or not) the files should be deleted.
-	for i := 0; i < rollsToDelete; i++ {
+	for i := range rollsToDelete {
 		// Try best to delete files without breaking the loop.
 		if err = tryRemoveFile(filepath.Join(rw.currentDirPath, history[i])); err != nil {
 			fmt.Fprintf(os.Stderr, "log: filewriter internal error: %v\n", err)

@@ -57,7 +57,7 @@ func (s *LogSourceSuite) TestDumpConcurrentWithProcessingInfo() {
 	})
 
 	wg.Go(func() {
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			source.Dump(true)
 		}
 		close(stop)
@@ -97,7 +97,7 @@ func TestConcurrentTailingModeAndStatusAccess(t *testing.T) {
 	})
 
 	// reader: mimics (*Builder).configToDictionary/getIntegrations reading the source concurrently.
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		_ = source.GetTailingMode()
 		_ = source.Status()
 	}

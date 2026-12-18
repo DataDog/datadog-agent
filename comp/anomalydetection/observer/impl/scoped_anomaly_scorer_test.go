@@ -456,9 +456,7 @@ func TestScopedAnomalyScorerConcurrentSubscribeRace(t *testing.T) {
 
 	stopCh := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stopCh:
@@ -470,7 +468,7 @@ func TestScopedAnomalyScorerConcurrentSubscribeRace(t *testing.T) {
 				runtime.Gosched()
 			}
 		}
-	}()
+	})
 
 	for ts := int64(100); ts < 160; ts++ {
 		svc := fmt.Sprintf("svc-%d", ts%8)

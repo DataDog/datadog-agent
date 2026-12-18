@@ -668,7 +668,7 @@ func (s *packageInUseSuite) workloadScans(t require.TestingT, d pkgInUseDistro, 
 	require.NotEmptyf(t, id, "no container ID for the %s workload", d.workload)
 
 	var scans []time.Time
-	for _, line := range strings.Split(s.systemProbeLog(t, since), "\n") {
+	for line := range strings.SplitSeq(s.systemProbeLog(t, since), "\n") {
 		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if !strings.Contains(msg, "new sbom generated for '"+id+"'") {
 			continue
@@ -1095,7 +1095,7 @@ func (s *packageInUseSuite) systemProbeLog(t require.TestingT, since int64) stri
 // with the timestamps of the kubelet, records a scan of the host packages.
 func hostScans(t require.TestingT, log string) []time.Time {
 	var scans []time.Time
-	for _, line := range strings.Split(log, "\n") {
+	for line := range strings.SplitSeq(log, "\n") {
 		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if !strings.Contains(msg, "Generating SBOM for ") || !strings.HasSuffix(msg, "/proc/1/root") {
 			continue

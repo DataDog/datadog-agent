@@ -40,7 +40,7 @@ func (mn *MountNode) addBaseNamespaceID(nsID uint32) {
 	if slices.Contains(mn.baseNamespaceIDs, nsID) {
 		return
 	}
-	mn.baseNamespaceIDs = append(mn.baseNamespaceIDs[:len(mn.baseNamespaceIDs):len(mn.baseNamespaceIDs)], nsID)
+	mn.baseNamespaceIDs = append(slices.Clip(mn.baseNamespaceIDs), nsID)
 }
 
 func (mn *MountNode) removeBaseNamespaceID(nsID uint32) bool {

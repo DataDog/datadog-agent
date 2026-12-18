@@ -253,10 +253,10 @@ func TestPreStatFilter_DefaultDropsPseudo(t *testing.T) {
 		{MountPoint: "/mnt/nfs", FSType: "nfs", Local: false},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(false),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string(nil)),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(false),
+		local:        new(false),
+		includeTypes: new([]string(nil)),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 2)
 	assert.Equal(t, "/", out[0].MountPoint)
@@ -269,10 +269,10 @@ func TestPreStatFilter_AllIncludesPseudo(t *testing.T) {
 		{MountPoint: "/proc", FSType: "proc", Pseudo: true},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string(nil)),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(true),
+		local:        new(false),
+		includeTypes: new([]string(nil)),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 2)
 }
@@ -283,10 +283,10 @@ func TestPreStatFilter_LocalDropsRemote(t *testing.T) {
 		{MountPoint: "/mnt/nfs", FSType: "nfs", Local: false},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(true),
-		includeTypes: ptrSlice([]string(nil)),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(true),
+		local:        new(true),
+		includeTypes: new([]string(nil)),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 1)
 	assert.Equal(t, "/", out[0].MountPoint)
@@ -305,10 +305,10 @@ func TestPreStatFilter_AllPlusLocalKeepsPseudo(t *testing.T) {
 		{MountPoint: "/mnt/nfs", FSType: "nfs", Local: false},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(true),
-		includeTypes: ptrSlice([]string(nil)),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(true),
+		local:        new(true),
+		includeTypes: new([]string(nil)),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 4, "-al must keep ext4 + proc + sysfs + cgroup2; only nfs drops")
 	for _, m := range out {
@@ -330,19 +330,19 @@ func TestPreStatFilter_TypeIncludeRespectsPseudoSuppression(t *testing.T) {
 	// -t proc without -a: pseudo filter still drops the proc mount,
 	// so the include-set match doesn't help.
 	out := keep(in, &flags{
-		all:          ptrBool(false),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"proc"}),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(false),
+		local:        new(false),
+		includeTypes: new([]string{"proc"}),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Empty(t, out, "-t proc alone must NOT expose pseudo proc mounts")
 
 	// -a -t proc: -a exempts pseudo, then -t filters by type.
 	out = keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"proc"}),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(true),
+		local:        new(false),
+		includeTypes: new([]string{"proc"}),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 1)
 	assert.Equal(t, "proc", out[0].FSType)
@@ -357,10 +357,10 @@ func TestPreStatFilter_TypeIncludeForNonPseudoWorksWithoutA(t *testing.T) {
 		{MountPoint: "/proc", FSType: "proc", Pseudo: true, Local: true},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(false),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"tmpfs"}),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(false),
+		local:        new(false),
+		includeTypes: new([]string{"tmpfs"}),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 1)
 	assert.Equal(t, "tmpfs", out[0].FSType)
@@ -377,10 +377,10 @@ func TestPreStatFilter_TypeExcludeWinsOverIncludeOnPseudo(t *testing.T) {
 		{MountPoint: "/dev/shm", FSType: "tmpfs", Pseudo: true},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(false),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"tmpfs"}),
-		excludeTypes: ptrSlice([]string{"tmpfs"}),
+		all:          new(false),
+		local:        new(false),
+		includeTypes: new([]string{"tmpfs"}),
+		excludeTypes: new([]string{"tmpfs"}),
 	})
 	assert.Empty(t, out)
 }
@@ -408,18 +408,18 @@ func TestPreStatFilter_TypeIncludeAndExclude(t *testing.T) {
 		{MountPoint: "/d", FSType: "xfs", Local: true},
 	}
 	out := keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"ext4", "xfs"}),
-		excludeTypes: ptrSlice([]string(nil)),
+		all:          new(true),
+		local:        new(false),
+		includeTypes: new([]string{"ext4", "xfs"}),
+		excludeTypes: new([]string(nil)),
 	})
 	assert.Len(t, out, 3) // both ext4 + xfs
 
 	out = keep(in, &flags{
-		all:          ptrBool(true),
-		local:        ptrBool(false),
-		includeTypes: ptrSlice([]string{"ext4", "xfs"}),
-		excludeTypes: ptrSlice([]string{"ext4"}),
+		all:          new(true),
+		local:        new(false),
+		includeTypes: new([]string{"ext4", "xfs"}),
+		excludeTypes: new([]string{"ext4"}),
 	})
 	assert.Len(t, out, 1)
 	assert.Equal(t, "xfs", out[0].FSType)
@@ -441,7 +441,7 @@ func TestFilterMounts_DedupByDevicePicksShortestMountpoint(t *testing.T) {
 		{Source: "/dev/sda1", DevID: "8:1", MountPoint: "/", FSType: "ext4"},
 	}
 	out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{
-		all: ptrBool(false),
+		all: new(false),
 	})
 	assert.Len(t, out, 2, "duplicate kataShared mounts collapsed to one")
 	// Find the kataShared survivor and confirm it is /etc/hosts.
@@ -463,7 +463,7 @@ func TestFilterMounts_DistinctDeviceSameSourceNotDeduped(t *testing.T) {
 		{Source: "overlay", DevID: "0:31", MountPoint: "/var/lib/pod-b"},
 	}
 	out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{
-		all: ptrBool(false),
+		all: new(false),
 	})
 	assert.Len(t, out, 2, "different DevIDs must not be collapsed")
 }
@@ -475,7 +475,7 @@ func TestFilterMounts_AllPreservesDuplicates(t *testing.T) {
 		{Source: "overlay", DevID: "0:25", MountPoint: "/etc/hostname"},
 	}
 	out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{
-		all: ptrBool(true),
+		all: new(true),
 	})
 	assert.Len(t, out, 2, "-a must preserve duplicates")
 }
@@ -489,7 +489,7 @@ func TestFilterMounts_EmptyDevIDNotDeduped(t *testing.T) {
 		{Source: "", DevID: "", MountPoint: "/b", FSType: "tmpfs"},
 	}
 	out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{
-		all: ptrBool(false),
+		all: new(false),
 	})
 	assert.Len(t, out, 2)
 }
@@ -573,9 +573,6 @@ func TestSelectColumns(t *testing.T) {
 	assert.Equal(t, uint64(10), b)
 	assert.Equal(t, uint64(40), c)
 }
-
-func ptrBool(v bool) *bool          { return &v }
-func ptrSlice(v []string) *[]string { return &v }
 
 // -h / -H share the unit-mode target via unitFlag, so argv order
 // picks the winner (last-set wins). Verify every interleaving emits
