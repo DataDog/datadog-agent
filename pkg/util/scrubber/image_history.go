@@ -156,10 +156,13 @@ func imageHistoryPairListBounds(createdBy string) (int, int, int) {
 }
 
 func scrubImageHistoryPairList(list string, pairs int) string {
-	keys := imageHistoryPairKeyPattern.FindAllStringSubmatchIndex(list, -1)
-	if len(keys) == 0 && pairs == 0 {
-		return scrubSpaceSeparatedPair(list)
+	if pairs == 0 {
+		trimmed := strings.TrimLeft(list, " \t")
+		if sep := strings.IndexAny(trimmed, " \t="); sep > 0 && trimmed[sep] != '=' {
+			return scrubSpaceSeparatedPair(list)
+		}
 	}
+	keys := imageHistoryPairKeyPattern.FindAllStringSubmatchIndex(list, -1)
 	ambiguous := len(keys) > 1 && len(keys) != pairs
 	var sb strings.Builder
 	last := 0

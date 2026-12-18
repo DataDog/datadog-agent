@@ -101,6 +101,11 @@ func TestImageHistoryCreatedByScrubbing(t *testing.T) {
 			want:  "- createdBy: /bin/sh -c #(nop)  ENV API_SECRET ********",
 		},
 		{
+			name:  "classic builder #(nop) space-separated ENV with base64 value containing =",
+			input: "- createdBy: /bin/sh -c #(nop)  ENV API_SECRET c2VjcmV0Cg==",
+			want:  "- createdBy: /bin/sh -c #(nop)  ENV API_SECRET ********",
+		},
+		{
 			name:  "classic builder #(nop) space-separated non-sensitive ENV is kept",
 			input: "- createdBy: /bin/sh -c #(nop)  ENV APP_VERSION 1.0",
 			want:  "- createdBy: /bin/sh -c #(nop)  ENV APP_VERSION 1.0",
