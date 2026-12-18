@@ -390,17 +390,9 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
 	}
 
-	var syscallsByImageTagID map[uint64][]uint32
-	if p.observedRollups {
-		syscallsByImageTagID = p.ActivityTree.SyscallsByImageTagID()
-	}
-
 	for key, ctx := range p.versionContexts {
+		// the syscalls of a version are recorded on insertion, and only grow
 		syscalls := ctx.Syscalls
-		if p.observedRollups {
-			imageTagID := p.ActivityTree.GetImageTagID(key)
-			syscalls = syscallsByImageTagID[imageTagID]
-		}
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,

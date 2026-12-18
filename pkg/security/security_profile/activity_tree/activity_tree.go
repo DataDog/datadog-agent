@@ -637,7 +637,15 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, err
 	}
 
-	// the binary of an exec, which makes its process node, is resolved before the event gets here
+	// an event that can't be inserted never modifies the tree, so that the header of the profile, only updated on a
+	// successful insertion, stays at least as recent as every node. The file stored by the tree is the only field
+	// that can fail an insertion: the binary of an exec is resolved before the event gets here, and the file of an
+	// open is resolved now, before the check (its path is cached, the full resolution below doesn't redo it). The
+	// other fields are only resolved once the process node exists, so that an event rejected by its lineage doesn't
+	// pay for them.
+	if event.GetEventType() == model.FileOpenEventType {
+		_ = event.FieldHandlers.ResolveFilePath(event, &event.Open.File)
+	}
 	if err := at.eventInsertionError(event); err != nil {
 		return false, nil, nil, err
 	}
@@ -655,11 +663,9 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, ErrProcessNodeNotCreated
 	}
 
+	// the event isn't checked again: an error raised here, on the path of its process for instance, doesn't concern
+	// the file stored by the tree, and the process node may already have been created
 	event.ResolveFieldsForAD()
-
-	if err := at.eventInsertionError(event); err != nil {
-		return false, nil, nil, err
-	}
 
 	if unattributed {
 		node = at.getOrCreateUnattributedActivity(generationType)
@@ -1651,10 +1657,20 @@ func (at *ActivityTree) SyncLastSeen() {
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
+	evicted, _ := at.EvictUnusedNodesAt(before, time.Now(), filepathsInProcessCache, profileImageName)
+	return evicted
+}
+
+// EvictUnusedNodesAt runs the eviction tick at now: once the tree is synced, the process cache refreshes the lineage of
+// the processes it still runs, as seen now, then every node evicts the image tags it last saw before the given timestamp. Returns
+// the number of process nodes evicted, and the image tags the process cache refreshed.
+func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, []string) {
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
+	var refreshedImageTags []string
 	if len(filepathsInProcessCache) > 0 {
+		refreshed := make(map[uint64]bool)
 		// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
 		// seen entry of a node, so map the IDs back to their tags once for the whole tree.
 		imageTags := make(map[uint64]string, len(at.imageTagIDs))
@@ -1664,9 +1680,11 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 			}
 		}
 		key := ImageProcessKey{ImageName: profileImageName}
-		now := time.Now()
 		for _, node := range at.ProcessNodes {
-			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
+			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, refreshed, at.Stats)
+		}
+		for imageTagID := range refreshed {
+			refreshedImageTags = append(refreshedImageTags, imageTags[imageTagID])
 		}
 	}
 
@@ -1700,5 +1718,5 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
 	at.recomputeSizeBytes()
 
-	return totalEvicted
+	return totalEvicted, refreshedImageTags
 }

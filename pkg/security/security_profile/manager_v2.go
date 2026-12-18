@@ -2114,11 +2114,14 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 		workloadID := getWorkloadIDFromEvent(event)
 		containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups
 		filepathsInProcessCache := m.GetNodesInProcessCache(workloadID, containersOnly)
-		evicted := secprof.ActivityTree.EvictUnusedNodes(
+		// the profile isn't shared yet, the lock only follows the contract of EvictUnusedNodesLocked
+		secprof.Lock()
+		evicted := secprof.EvictUnusedNodesLocked(
 			time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout),
 			filepathsInProcessCache,
 			selector.Image,
 		)
+		secprof.Unlock()
 		if evicted > 0 {
 			seclog.Debugf("evicted %d unused nodes from loaded profile [%s]", evicted, selector.String())
 			if purged := m.purgeOrphanedCookies(); purged > 0 {
@@ -2193,11 +2196,10 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 	secprof.SaveSecurityContext(key, sc)
 }
 
-// ensureVersionContext creates or refreshes a version context and evicts surplus versions.
+// ensureVersionContext creates a version context if needed and evicts surplus versions.
 // The tags of the workload that the version context doesn't hold yet are added to it.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, workloadTags []string) {
-	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
-	evictedVersions := secprof.PrepareNewVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
+	evictedVersions := secprof.EnsureVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags)
 	if len(evictedVersions) > 0 {
 		m.purgeCookiesForProfile(secprof, evictedVersions...)
 	}
@@ -2281,7 +2283,7 @@ func (m *ManagerV2) evictUnusedNodes() {
 			profile.Unlock()
 			continue
 		}
-		evicted := profile.ActivityTree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, selector.Image)
+		evicted := profile.EvictUnusedNodesLocked(evictionTime, filepathsInProcessCache, selector.Image)
 		if evicted > 0 {
 			totalEvicted += evicted
 			seclog.Debugf("evicted %d unused process nodes from profile [%s] ", evicted, selector.String())
@@ -2472,13 +2474,6 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	m.sampleRefreshHits.Inc()
 
-	now := time.Now()
-	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(now))
-	if !entry.profile.UpdateVersionContextLastSeen(entry.imageTag, nowNano) {
-		m.sampleCookieMap.Remove(cookie)
-		return
-	}
-
 	prof := entry.profile
 	prof.Lock()
 	defer prof.Unlock()
@@ -2494,9 +2489,17 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	imageTagID := entry.profile.ActivityTree.GetImageTagID(entry.imageTag)
 	if imageTagID == 0 {
+		// the image tag left the tree (version evicted, or profile disabled): release the cookie
+		m.sampleCookieMap.Remove(cookie)
 		return
 	}
 
+	// the version is seen with the nodes the refresh stamps
+	now := time.Now()
+	if !prof.RecordVersionSeenLocked(entry.imageTag, now) {
+		m.sampleCookieMap.Remove(cookie)
+		return
+	}
 	entry.profile.ActivityTree.Stats.SizeBytes += entry.processNode.AppendImageTagID(imageTagID, now)
 	if entry.eventNodeBase != nil {
 		entry.profile.ActivityTree.Stats.SizeBytes += entry.eventNodeBase.AppendImageTagID(imageTagID, now)
