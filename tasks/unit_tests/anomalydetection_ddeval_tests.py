@@ -280,6 +280,35 @@ class TestDDEvalAlignment(unittest.TestCase):
         with self.assertRaisesRegex(Exit, "must not specify different files"):
             eval_ddeval.body(None, config="one.json", testbench_config="two.json")
 
+    def test_scoped_flag_sets_executor_config(self):
+        submitted = self.submit(
+            env="staging",
+            workflow_test_drive="aad-scoped-test",
+            limit=1,
+            scoped=True,
+            scoped_host_and_workload=False,
+            scoped_host_max_severity="medium",
+        )
+        executor_config = submitted["config"]["executor_config"]
+        self.assertTrue(executor_config["scoped"])
+        self.assertFalse(executor_config["scoped_host_and_workload"])
+        self.assertEqual(executor_config["scoped_host_max_severity"], "medium")
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "scoped-high-severity-onset-recovery-v1",
+        )
+
+    def test_default_run_sets_global_scoring_notification_label(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad-global-test", limit=1)
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "high-severity-onset-recovery-v3",
+        )
+
+    def test_invalid_scoped_host_max_severity_fails_before_build(self):
+        with self.assertRaisesRegex(Exit, "--scoped-host-max-severity"):
+            eval_ddeval.body(None, scoped=True, scoped_host_max_severity="critical")
+
 
 if __name__ == "__main__":
     unittest.main()
