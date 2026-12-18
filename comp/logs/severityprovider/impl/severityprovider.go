@@ -51,12 +51,15 @@ type scopedState struct {
 type component struct {
 	reader          atomic.Pointer[readerState]
 	scoped          atomic.Pointer[scopedState]
+	watchMu         sync.Mutex
 	mu              sync.Mutex
 	active          bool
 	hostMaxSeverity severityeventsdef.SeverityLevel
 	staging         map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
 	stagingHost     severityeventsdef.SeverityLevel
 	stagingWorkload severityeventsdef.SeverityLevel
+	observer        observerdef.Component
+	watched         map[severityeventsdef.ScopeKey]int
 }
 
 const smartSeverityProfilesCooldownConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.cooldown"
@@ -73,7 +76,9 @@ func smartSeverityProfilesSubscriptionConfig(cfg config.Component) severityevent
 
 // NewComponent creates the severity provider component.
 func NewComponent(reqs Requires) (Provides, error) {
-	comp := &component{}
+	comp := &component{
+		watched: make(map[severityeventsdef.ScopeKey]int),
+	}
 	var unsubscribe func()
 
 	reqs.Lifecycle.Append(compdef.Hook{
@@ -88,7 +93,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 				return nil
 			}
 
-			if anomalydetectionconfig.AnomalyScorerScopedEnabled(reqs.Config) {
+			useScoped := anomalydetectionconfig.AnomalyScorerScopedEnabled(reqs.Config) || anomalydetectionconfig.SmartSeverityProfilesOptInOnly(reqs.Config)
+			if useScoped {
 				hostMaxSeverity := severityeventsdef.SeverityHigh
 				maxSevStr, validMaxSev := anomalydetectionconfig.AnomalyScorerScopedHostMaxSeverity(reqs.Config)
 				if !validMaxSev {
@@ -98,23 +104,44 @@ func NewComponent(reqs Requires) (Provides, error) {
 					hostMaxSeverity = severityeventsdef.SeverityMedium
 				}
 
+				comp.watchMu.Lock()
 				comp.mu.Lock()
 				comp.active = true
+				comp.observer = observer
 				comp.hostMaxSeverity = hostMaxSeverity
 				comp.staging = make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel)
 				comp.stagingHost = severityeventsdef.SeverityLow
 				comp.stagingWorkload = severityeventsdef.SeverityLow
+				preWatched := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+				for key := range comp.watched {
+					preWatched = append(preWatched, key)
+				}
 				comp.mu.Unlock()
+
+				for _, key := range preWatched {
+					observer.WatchScope(key)
+				}
+				comp.watchMu.Unlock()
 
 				subscription, err := observer.SubscribeScopedSeverityEvents(smartSeverityProfilesSubscriptionConfig(reqs.Config), comp)
 				if err != nil {
+					comp.watchMu.Lock()
 					comp.mu.Lock()
 					comp.active = false
+					comp.observer = nil
 					comp.staging = nil
 					comp.stagingHost = severityeventsdef.SeverityLow
 					comp.stagingWorkload = severityeventsdef.SeverityLow
 					comp.scoped.Store(nil)
+					toUnwatch := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+					for key := range comp.watched {
+						toUnwatch = append(toUnwatch, key)
+					}
 					comp.mu.Unlock()
+					for _, key := range toUnwatch {
+						observer.UnwatchScope(key)
+					}
+					comp.watchMu.Unlock()
 					return err
 				}
 
@@ -158,19 +185,71 @@ func NewComponent(reqs Requires) (Provides, error) {
 				unsubscribe()
 				unsubscribe = nil
 			}
+			comp.watchMu.Lock()
 			comp.mu.Lock()
 			comp.active = false
+			obs := comp.observer
+			comp.observer = nil
 			comp.staging = nil
 			comp.stagingHost = severityeventsdef.SeverityLow
 			comp.stagingWorkload = severityeventsdef.SeverityLow
 			comp.scoped.Store(nil)
+			toUnwatch := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+			for key := range comp.watched {
+				toUnwatch = append(toUnwatch, key)
+			}
 			comp.mu.Unlock()
+			if obs != nil {
+				for _, key := range toUnwatch {
+					obs.UnwatchScope(key)
+				}
+			}
+			comp.watchMu.Unlock()
 			comp.reader.Store(nil)
 			return nil
 		},
 	})
 
 	return Provides{Comp: comp}, nil
+}
+
+// AcquireScope increments the watch reference count for key and returns an idempotent release function.
+func (c *component) AcquireScope(key severityeventsdef.ScopeKey) func() {
+	if key == 0 {
+		return func() {}
+	}
+
+	c.watchMu.Lock()
+	c.mu.Lock()
+	c.watched[key]++
+	first := c.watched[key] == 1
+	obs := c.observer
+	c.mu.Unlock()
+
+	if first && obs != nil {
+		obs.WatchScope(key)
+	}
+	c.watchMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.watchMu.Lock()
+			c.mu.Lock()
+			c.watched[key]--
+			last := c.watched[key] <= 0
+			if last {
+				delete(c.watched, key)
+			}
+			obs := c.observer
+			c.mu.Unlock()
+
+			if last && obs != nil {
+				obs.UnwatchScope(key)
+			}
+			c.watchMu.Unlock()
+		})
+	}
 }
 
 // Current returns the current severity level, if available.

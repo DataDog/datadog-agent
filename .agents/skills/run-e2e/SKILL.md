@@ -69,9 +69,8 @@ from an SSH login: start every later command with the workspace prefix from
 python .agents/skills/run-e2e/scripts/devenv_e2e.py up --json
 ```
 
-This starts a dev env at id `e2e-run` if needed, gives it the host's E2E config and keypair,
-establishes Pulumi's backend, checks AWS access, and prints the `run_prefix` for step 5, as a list to
-join with spaces:
+This starts a dev env at id `e2e-run` if needed, gives it the host's E2E config and keypair, checks
+AWS access, and prints the `run_prefix` for step 5, as a list to join with spaces:
 
 ```json
 {"run_prefix": ["dda", "env", "dev", "run", "-t", "linux-container", "--id", "e2e-run", "--", "env", "E2E_STACK_NAME_SUFFIX=alice"]}
@@ -105,13 +104,11 @@ Azure and GCP targets are not handled — only AWS credentials reach the contain
 
 ```bash
 test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
-bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 ```
 
-`BACKEND_MISSING` → `dda inv -- e2e.setup --no-interactive`. `CONFIG_MISSING` → stop; this env
-has no E2E identity, so have them recreate it with `devenv_e2e.py up` from the host. Don't run the
-interactive `dda inv -- e2e.setup` here: it names a new keypair after the container user `dd`, which
-every container shares (`references/setup.md`).
+`CONFIG_MISSING` → stop; this env has no E2E identity, so have them recreate it with `devenv_e2e.py
+up` from the host. Don't run the interactive `dda inv -- e2e.setup` here: it names a new keypair
+after the container user `dd`, which every container shares (`references/setup.md`).
 
 This container needs its own AWS authorization, which nothing on the host provides. Have them run
 `aws-vault login sso-agent-sandbox-account-admin-8h`, the profile of the default `agent-sandbox`
@@ -130,17 +127,16 @@ line with the workspace prefix:
 
 ```bash
 test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
-bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 aws-vault exec sso-agent-sandbox-account-admin-8h -- aws sts get-caller-identity >/dev/null && echo AWS_OK || echo AWS_MISSING
 ```
 
 The last check covers the default `agent-sandbox` account; for a target in another account or
 cloud, check that provider's login instead.
 
-`CONFIG_MISSING` or `BACKEND_MISSING` → `references/setup.md`. `AWS_MISSING` → the command prints a
-sign-in URL: relay it, since the user has to complete it. Running directly is faster on a configured
-Linux or macOS machine, and Pulumi state survives there. It isn't the default for hosts because an
-unconfigured or Windows host fails in ways the dev env does not.
+`CONFIG_MISSING` → `references/setup.md`. `AWS_MISSING` → the command prints a sign-in URL: relay
+it, since the user has to complete it. Running directly is faster on a configured Linux or macOS
+machine, and Pulumi state survives there. It isn't the default for hosts because an unconfigured or
+Windows host fails in ways the dev env does not.
 
 ## Step 4 — Choose the Agent build, then confirm
 

@@ -305,6 +305,7 @@ dd_agent_go_test(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
+            "//pkg/privateactionrunner",
             "//pkg/proto/pbgo/procmgr",
             "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_google_grpc//:grpc",

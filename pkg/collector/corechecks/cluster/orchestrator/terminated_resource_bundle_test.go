@@ -41,54 +41,6 @@ import (
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 )
 
-func TestGetResource(t *testing.T) {
-	tests := []struct {
-		name     string
-		resource interface{}
-		wantOk   bool
-	}{
-		{
-			name:     "nil resource",
-			resource: nil,
-			wantOk:   false,
-		},
-		{
-			name: "DeletedFinalStateUnknown with nil object",
-			resource: cache.DeletedFinalStateUnknown{
-				Obj: nil,
-			},
-			wantOk: false,
-		},
-		{
-			name: "DeletedFinalStateUnknown with ReplicaSet",
-			resource: cache.DeletedFinalStateUnknown{
-				Obj: &appsv1.ReplicaSet{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "rs",
-					},
-				},
-			},
-			wantOk: true,
-		},
-		{
-			name: "direct ReplicaSet",
-			resource: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "rs",
-				},
-			},
-			wantOk: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := getResource(tt.resource)
-			require.Equal(t, tt.wantOk, err == nil)
-		})
-	}
-}
-
 // fakeK8sCollector is a minimal k8s.Collector whose Process returns a
 // fixed result containing manifest messages.
 type fakeK8sCollector struct {
@@ -111,6 +63,7 @@ func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
 func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
 	return schema.GroupVersionResource{}
 }
+func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
 func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable

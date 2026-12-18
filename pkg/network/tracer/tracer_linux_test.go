@@ -3663,7 +3663,7 @@ func TestConntrackerFallback(t *testing.T) {
 func testConfig() *config.Config {
 	cfg := config.New()
 	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {
-		// protocol classification not yet supported on fargate
+		// eBPF-less mode classifies only TLS, so the classification tests can't run in it
 		cfg.ProtocolClassificationEnabled = false
 	}
 	if ebpftest.GetBuildMode() == ebpftest.SK {
