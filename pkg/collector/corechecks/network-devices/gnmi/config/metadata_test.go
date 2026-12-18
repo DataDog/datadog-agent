@@ -83,3 +83,27 @@ func TestValidateMetadataConfigRejectsDuplicateKeyNames(t *testing.T) {
 	err := validateMetadataConfig(metadata)
 	require.EqualError(t, err, `metadata.device.keys: gNMI key "name" is used by both path segments "component" and "sub-component"`)
 }
+
+// Bindings come from the block that owns a field, so custom origins and
+// vendor paths keep their keys and get the same ambiguity checks.
+func TestMetadataConfigCustomPathsKeepBlockBindings(t *testing.T) {
+	metadata := DefaultOpenConfigMetadata()
+	metadata.Interface.IfIndex = "native:/vendor:interfaces/interface/state/ifindex"
+	metadata.Device.Hostname = "native:/system/state/hostname"
+
+	seen := make(map[string]PathSubscriptionConfig)
+	for _, path := range metadata.SubscriptionPaths() {
+		seen[path.Path] = path
+	}
+	assert.Equal(t, map[string]string{"interface": "name"}, seen[metadata.Interface.IfIndex].Tags)
+	assert.Nil(t, seen[metadata.Device.Hostname].Tags, "device keys apply only to segments present in the path")
+
+	parsed, err := ParsePath(seen[metadata.Interface.IfIndex].Path, seen[metadata.Interface.IfIndex].Tags)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"name": "*"}, parsed.Elem[1].Key)
+
+	metadata.Interface.IfIndex = "native:/vendor/interface/interface/ifindex"
+	err = validateMetadataConfig(metadata)
+	require.ErrorContains(t, err, "metadata.interface.ifindex")
+	assert.ErrorContains(t, err, `ambiguous key binding for repeated element "interface"`)
+}
