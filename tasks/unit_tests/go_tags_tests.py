@@ -219,6 +219,21 @@ class TestAgentGraph(unittest.TestCase):
             {"//a:a", "@@shared//b:b", "//pkg/dyninst/testprogs/progs_extra:lib"},
         )
 
+    def test_roots_are_go_rules(self):
+        nodes = go_tags.parse_graph(
+            "\n".join(
+                [
+                    _rule("//a:a", "go_library", importpath="ex/a", deps=["//a:b"]),
+                    _rule("//a:b", "alias", actual="//a:b_impl"),
+                    _rule("//a:b_impl", "go_library", importpath="ex/b"),
+                    _rule("//a:digest", "alias", actual="//a:digest_with_cfg"),
+                    _rule("//e:e_test", "_e2e_go_test", deps=["@@ext//c:c"]),
+                    _rule("@@ext//c:c", "go_library", importpath="ex/c"),
+                ]
+            )
+        )
+        self.assertEqual(set(go_tags.agent_graph(nodes)), {"//a:a", "//a:b", "//a:b_impl", "//e:e_test", "@@ext//c:c"})
+
     def test_missing_agent_dependency_fails(self):
         nodes = go_tags.parse_graph(_rule("//a:a", "go_library", importpath="ex/a", deps=["@@missing//b:b"]))
         with self.assertRaisesRegex(ValueError, "missing from the `bazel query` graph"):

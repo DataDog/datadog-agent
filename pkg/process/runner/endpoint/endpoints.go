@@ -14,7 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
 	apicfg "github.com/DataDog/datadog-agent/pkg/process/util/api/config"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 // GetAPIEndpoints returns the list of api endpoints from the config
@@ -73,7 +73,7 @@ func getAPIEndpointsWithKeys(config pkgconfigmodel.Reader, prefix, defaultEpKey,
 // would otherwise send the handle verbatim as the API key.
 func CheckAPIKeysResolved(eps []apicfg.Endpoint) error {
 	for _, ep := range eps {
-		if scrubber.IsEnc(ep.APIKey) {
+		if secret.IsEnc(ep.APIKey) {
 			return fmt.Errorf("%s is an unresolved secret handle (%q): this process can not resolve secret handles "+
 				"and expects to receive them from the core agent already resolved", ep.ConfigSettingPath, ep.APIKey)
 		}

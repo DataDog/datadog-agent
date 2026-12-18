@@ -16,11 +16,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 )
 
-// UsageConsumer is a minimal event consumer that brings up the security probe
-// (including the SBOM resolver) without the CWS rule engine or billing metrics.
-// It is active when runtime_security_config.sbom.enabled is true but
-// runtime_security_config.enabled is false, so that customers using only SBOM
-// enrichment are not billed for CWS.
+// UsageConsumer serves the core agent the files that ran in each workload, as
+// the usage recorder of the probe records them. It runs whenever
+// sbom.enrichment.usage.enabled is on, next to the CWS consumer where CWS
+// runs. Alone, it brings up the security probe and its usage recorder, and
+// leaves the rule engine and the billing metrics to the CWS consumer, so that
+// CWS billing covers the hosts that run CWS.
 type UsageConsumer struct {
 	*CommandServer
 	config *config.RuntimeSecurityConfig
@@ -45,7 +46,7 @@ func NewUsageConsumer(cmdServer *CommandServer, evm *eventmonitor.EventMonitor, 
 // finds the service missing and sends its SBOMs without waiting for usage.
 func registerSBOMCollector(registrar grpc.ServiceRegistrar, server *SBOMAPIServer) {
 	if !server.servesUsage() {
-		seclog.Warnf("the probe resolves no SBOMs, so system-probe serves no runtime usage of packages")
+		seclog.Warnf("the probe records no usage, so system-probe serves no runtime usage of packages")
 		return
 	}
 	seclog.Debugf("Registering SBOM collector server")

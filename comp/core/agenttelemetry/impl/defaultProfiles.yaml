@@ -25,10 +25,14 @@ profiles:
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.first_execution_time
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.delay
         preserve_tags:
           - check_name
@@ -382,6 +386,12 @@ profiles:
       zero_metric: true
     metrics:
       - name: runtime.running
+      # Reported by every process embedding agent telemetry (see process_telemetry.go): the process is the emitter.
+      # `install_method` / `install_method_version` come from install_info.
+      - name: runtime.process_running
+        preserve_tags:
+          - install_method
+          - install_method_version
 - name: hostname
   metric:
     exclude:
@@ -693,6 +703,10 @@ profiles:
       - name: injector.crashes_during_injection
         preserve_tags:
           - ddinjector_version
+      - name: injector.crashes_during_injection_by_exit_class
+        preserve_tags:
+          - ddinjector_version
+          - exit_class
       - name: injector.crashes_post_injection
         preserve_tags:
           - ddinjector_version
@@ -802,9 +816,10 @@ profiles:
       # of values that we expect to have for the `finding` tag.
       #
       # `source_file` and `source_line` are the Agent Data Plane source location that logged the problem, and are
-      # only populated for the `errors_in_log` and `warnings_in_log` findings; every other finding carries them
-      # empty. They are bounded on the producing side: the values come from ADP's `file!()`/`line!()` rather than
-      # from any log message, and the number of distinct locations reported per finding is capped.
+      # only populated for the `errors_in_log`, `warnings_in_log`, and `config_advisory` findings; every other
+      # finding carries them empty. They are bounded on the producing side: the values come from ADP's
+      # `file!()`/`line!()` rather than from any log message, and the number of distinct locations reported per
+      # finding is capped.
       #
       # `config_key` and `worker_name` say what the problem is about, for the few log sites where the location alone
       # cannot: the configuration key ADP's compatibility check warned about or rejected, and the name of the child

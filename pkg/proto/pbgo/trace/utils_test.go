@@ -14,9 +14,8 @@ func TestShallowCopy(t *testing.T) {
 	// These tests ensure that the ShallowCopy functions for Span and TraceChunk
 	// copy all of the available fields.
 	t.Run("span", func(_ *testing.T) {
-		typ := reflect.TypeOf(&Span{})
-		for i := 0; i < typ.Elem().NumField(); i++ {
-			field := typ.Elem().Field(i)
+		typ := reflect.TypeFor[*Span]()
+		for field := range typ.Elem().Fields() {
 			if field.PkgPath != `` {
 				continue
 			}
@@ -34,9 +33,8 @@ func TestShallowCopy(t *testing.T) {
 	})
 
 	t.Run("trace-chunk", func(_ *testing.T) {
-		typ := reflect.TypeOf(&TraceChunk{})
-		for i := 0; i < typ.Elem().NumField(); i++ {
-			field := typ.Elem().Field(i)
+		typ := reflect.TypeFor[*TraceChunk]()
+		for field := range typ.Elem().Fields() {
 			if field.PkgPath != `` {
 				continue
 			}

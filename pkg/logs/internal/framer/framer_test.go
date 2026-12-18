@@ -125,7 +125,7 @@ func TestLineBreaking(t *testing.T) {
 		input := []byte{}
 		lines := []string{}
 		lens := []int{}
-		for i := 0; i < 15; i++ {
+		for range 15 {
 			b := []byte("noheader\n")
 			input = append(input, b...)
 			lines = append(lines, string(b[:len(b)-1]))
@@ -133,7 +133,7 @@ func TestLineBreaking(t *testing.T) {
 		}
 		framing := DockerStream
 		t.Run("one chunk", test(framing, chunk(input, len(input)), lines, lens))
-		for size := 0; size < 20; size++ {
+		for size := range 20 {
 			t.Run(fmt.Sprintf("%d-byte chunks", size), test(framing, chunk(input, size), lines, lens))
 		}
 	})
@@ -142,7 +142,7 @@ func TestLineBreaking(t *testing.T) {
 		input := []byte{}
 		lines := []string{}
 		lens := []int{}
-		for i := 0; i < 15; i++ {
+		for range 15 {
 			b := dockerChunk(1, []byte("has-a-header\n"))
 			input = append(input, b...)
 			lines = append(lines, string(b[:len(b)-1]))
@@ -150,7 +150,7 @@ func TestLineBreaking(t *testing.T) {
 		}
 		framing := DockerStream
 		t.Run("one chunk", test(framing, chunk(input, len(input)), lines, lens))
-		for size := 0; size < 20; size++ {
+		for size := range 20 {
 			t.Run(fmt.Sprintf("%d-byte chunks", size), test(framing, chunk(input, size), lines, lens))
 		}
 	})
@@ -179,7 +179,7 @@ func TestLineBreaking(t *testing.T) {
 
 		framing := DockerStream
 		t.Run("one chunk", test(framing, chunk(input, len(input)), lines, lens))
-		for size := 0; size < 20; size++ {
+		for size := range 20 {
 			t.Run(fmt.Sprintf("%d-byte chunks", size), test(framing, chunk(input, size), lines, lens))
 		}
 	})
@@ -208,7 +208,7 @@ func TestLineBreaking(t *testing.T) {
 
 		framing := DockerStream
 		t.Run("one chunk", test(framing, chunk(input, len(input)), lines, lens))
-		for size := 0; size < 20; size++ {
+		for size := range 20 {
 			t.Run(fmt.Sprintf("%d-byte chunks", size), test(framing, chunk(input, size), lines, lens))
 		}
 	})

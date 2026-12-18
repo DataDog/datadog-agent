@@ -136,7 +136,7 @@ func testIndexedJournal(t *testing.T, payloads [][]byte, keyed bool) ([]byte, []
 	contents := testJournalContents(nextOffset, 0, 0)
 	if keyed {
 		binary.LittleEndian.PutUint32(contents[12:16], journalHeaderIncompatibleKeyedHash)
-		for index := 0; index < 16; index++ {
+		for index := range 16 {
 			contents[24+index] = byte(index)
 		}
 	}
