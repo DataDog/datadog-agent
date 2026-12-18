@@ -162,6 +162,12 @@ enum MONITOR_KEYS
     EVENT_SAMPLE_MONITOR_KEY
 };
 
+enum excluded_cgroup_flags
+{
+    EXCLUDED_CGROUP_HOST = 1 << 0,
+    EXCLUDED_CGROUP_PROFILE = 1 << 1,
+};
+
 enum tls_format
 {
     DEFAULT_TLS_FORMAT

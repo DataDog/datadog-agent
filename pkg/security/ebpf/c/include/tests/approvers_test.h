@@ -42,6 +42,19 @@ int test_flag_approver() {
     return 1;
 }
 
+static void __attribute__((always_inline)) set_test_pid_cgroup(u32 tgid, u64 cookie, u64 cgroup_ino) {
+    struct pid_cache_t pid_entry = { .cookie = cookie };
+    u32 scratch_key = 0;
+    struct proc_cache_t *proc_entry = bpf_map_lookup_elem(&process_event_gen, &scratch_key);
+    if (!proc_entry) {
+        return;
+    }
+    __builtin_memset(proc_entry, 0, sizeof(*proc_entry));
+    proc_entry->cgroup.path_key.ino = cgroup_ino;
+    bpf_map_update_elem(&pid_cache, &tgid, &pid_entry, BPF_ANY);
+    bpf_map_update_elem(&proc_cache, &cookie, proc_entry, BPF_ANY);
+}
+
 SEC("test/connect_bind_approvers")
 int test_connect_bind_approvers() {
     u8 approved = 1;
@@ -171,6 +184,132 @@ int test_connect_bind_approvers() {
 
     syscall.connect.pid_tgid = ((u64)(current_tgid + 100) << 32) | (current_tgid + 100);
     assert_equals(connect_approvers(&syscall), SAMPLED, "io_uring connect on kworker should sample for submitter tgid");
+
+    u64 host_cgroup = 7001;
+    u64 allowed_cgroup = 7002;
+    u64 excluded_cgroup = 7003;
+    u8 host_flag = EXCLUDED_CGROUP_HOST;
+    u8 profile_flag = EXCLUDED_CGROUP_PROFILE;
+    bpf_map_update_elem(&excluded_cgroups, &host_cgroup, &host_flag, BPF_ANY);
+    bpf_map_update_elem(&excluded_cgroups, &excluded_cgroup, &profile_flag, BPF_ANY);
+
+    set_test_pid_cgroup(current_tgid, 1, host_cgroup);
+    set_test_pid_cgroup(current_tgid + 100, 2, allowed_cgroup);
+    set_test_pid_cgroup(current_tgid + 101, 3, excluded_cgroup);
+
+    syscall.connect.port = htons(9005);
+    assert_equals(connect_approvers(&syscall), SAMPLED, "io_uring connect on excluded kworker cgroup should still sample allowed submitter");
+
+    syscall.connect.pid_tgid = ((u64)(current_tgid + 101) << 32) | (current_tgid + 101);
+    syscall.connect.port = htons(9006);
+    assert_equals(connect_approvers(&syscall), DISCARDED, "io_uring connect for submitter in excluded cgroup should be discarded");
+
+    bpf_map_delete_elem(&kernel_thread_pids, &current_tgid);
+    set_test_pid_cgroup(current_tgid, 4, excluded_cgroup);
+
+    u32 selector_key = EVENT_SAMPLE_MONITOR_KEY;
+    u32 zero = 0;
+    bpf_map_update_elem(&buffer_selector, &selector_key, &zero, BPF_ANY);
+
+    u32 connect_key = EVENT_CONNECT;
+    struct event_sample_stats_t *connect_stats = bpf_map_lookup_elem(&fb_event_sample_stats, &connect_key);
+    assert_not_zero(connect_stats != NULL, "fb_event_sample_stats connect entry missing");
+    u64 prev_connect_total = connect_stats->events_total;
+
+    syscall = (struct syscall_cache_t){
+        .type = EVENT_CONNECT,
+        .retval = 0,
+        .connect = {
+            .family = AF_INET,
+            .port = htons(9007),
+            .protocol = IPPROTO_TCP,
+            .addr = { 0x0100007f, 0 },
+        },
+    };
+    assert_equals(connect_approvers(&syscall), DISCARDED, "connect from excluded cgroup must not be sampled");
+    assert_equals(connect_stats->events_total, prev_connect_total, "excluded cgroup connect must not increment sample total");
+
+    syscall.connect.port = htons(443);
+    assert_equals(connect_approvers(&syscall), APPROVED, "rule-approved connect on excluded cgroup must remain approved");
+
+    syscall = (struct syscall_cache_t){
+        .type = EVENT_BIND,
+        .retval = 0,
+        .bind = {
+            .family = AF_INET,
+            .port = htons(9008),
+            .protocol = IPPROTO_TCP,
+            .addr = { 0x0100007f, 0 },
+        },
+    };
+    assert_equals(bind_approvers(&syscall), DISCARDED, "bind from excluded cgroup must not be sampled");
+
+    syscall.bind.port = htons(8080);
+    assert_equals(bind_approvers(&syscall), APPROVED, "rule-approved bind on excluded cgroup must remain approved");
+
+    return 1;
+}
+
+SEC("test/open_sample_excluded")
+int test_open_sample_excluded() {
+    u32 selector_key = EVENT_SAMPLE_MONITOR_KEY;
+    u32 zero = 0;
+    bpf_map_update_elem(&buffer_selector, &selector_key, &zero, BPF_ANY);
+
+    u32 pid = bpf_get_current_pid_tgid() >> 32;
+    struct path_key_t proc_path = { .ino = 111, .mount_id = 1 };
+    bpf_map_update_elem(&pid_path_keys, &pid, &proc_path, BPF_ANY);
+
+    u64 allowed_cgroup = 8001;
+    u64 host_cgroup = 8002;
+    u64 profile_cgroup = 8003;
+    u8 host_flag = EXCLUDED_CGROUP_HOST;
+    u8 profile_flag = EXCLUDED_CGROUP_PROFILE;
+    bpf_map_update_elem(&excluded_cgroups, &host_cgroup, &host_flag, BPF_ANY);
+    bpf_map_update_elem(&excluded_cgroups, &profile_cgroup, &profile_flag, BPF_ANY);
+
+    u64 dummy_sb = 0;
+    void *dummy_dentry = &dummy_sb;
+    struct file_t file = { .path_key = { .ino = 2001, .mount_id = 1 } };
+    u32 syscall_scratch_key = 1;
+    struct syscall_cache_t *syscall = bpf_map_lookup_elem(&process_event_gen, &syscall_scratch_key);
+    assert_not_zero(syscall != NULL, "process_event_gen scratch slot missing");
+    __builtin_memset(syscall, 0, sizeof(*syscall));
+    syscall->type = EVENT_OPEN;
+
+    set_test_pid_cgroup(pid, 10, allowed_cgroup);
+    assert_equals(approve_open_sample((struct dentry *)&dummy_dentry, &file, syscall), SAMPLED, "allowed cgroup open should be sampled");
+
+    u32 open_key = EVENT_OPEN;
+    struct event_sample_stats_t *open_stats = bpf_map_lookup_elem(&fb_event_sample_stats, &open_key);
+    assert_not_zero(open_stats != NULL, "fb_event_sample_stats open entry missing");
+    assert_equals(open_stats->events_total, 1, "allowed open sample should increment total to 1");
+
+    u64 sbom_mask = 0;
+    LOAD_CONSTANT("sbom_open_usage_mask", sbom_mask);
+
+    file.path_key.ino = 2002;
+    set_test_pid_cgroup(pid, 11, host_cgroup);
+    enum SYSCALL_STATE want_host = (sbom_mask & EXCLUDED_CGROUP_HOST) ? SAMPLED : DISCARDED;
+    assert_equals(approve_open_sample((struct dentry *)&dummy_dentry, &file, syscall), want_host, "unexpected open sample state for host cgroup");
+    if (want_host == DISCARDED) {
+        assert_equals(open_stats->events_total, 1, "skipped host open sample must not increment total");
+    }
+
+    file.path_key.ino = 2003;
+    set_test_pid_cgroup(pid, 12, profile_cgroup);
+    enum SYSCALL_STATE want_profile = (sbom_mask & EXCLUDED_CGROUP_PROFILE) ? SAMPLED : DISCARDED;
+    assert_equals(approve_open_sample((struct dentry *)&dummy_dentry, &file, syscall), want_profile, "unexpected open sample state for profile-excluded cgroup");
+
+    u8 rdonly_approver = 1;
+    bpf_map_update_elem(&open_flags_rdonly_approver, &zero, &rdonly_approver, BPF_ANY);
+    __builtin_memset(syscall, 0, sizeof(*syscall));
+    syscall->type = EVENT_OPEN;
+    syscall->open.dentry = (struct dentry *)&dummy_dentry;
+    syscall->open.file.path_key.ino = 2004;
+    syscall->open.file.path_key.mount_id = 1;
+    syscall->open.flags = O_RDONLY;
+    assert_equals(open_approvers(syscall), APPROVED, "rule-approved open on excluded cgroup must remain approved");
 
     return 1;
 }

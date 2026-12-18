@@ -118,6 +118,7 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//comp/core/tagger/types",
+            "//comp/core/workloadfilter/def",
             "//pkg/security/config",
             "//pkg/security/ebpf/kernel",
             "//pkg/security/metrics",
@@ -148,6 +149,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/tagger/types",
+            "//comp/core/workloadfilter/def",
             "//pkg/security/config",
             "//pkg/security/ebpf/kernel",
             "//pkg/security/metrics",

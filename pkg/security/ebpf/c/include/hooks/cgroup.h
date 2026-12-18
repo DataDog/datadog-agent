@@ -177,6 +177,7 @@ static __attribute__((always_inline)) int trace__cgroup_write_ret(ctx_t *ctx) {
     new_entry.cgroup.path_key = resolver->key;
 
     bpf_map_update_elem(&proc_cache, &cookie, &new_entry, BPF_ANY);
+    refresh_syscall_usage_cgroup(pid, resolver->key.ino);
 
     if (new_cookie) {
         struct pid_cache_t new_pid_entry = {
