@@ -1356,8 +1356,8 @@ func fileSubtreeSizeBytes(fn *FileNode) int64 {
 }
 
 // processNodeOwnActivitySize returns the size of all activity nodes directly owned by pn,
-// excluding child process nodes. Used when a process node is removed entirely and its
-// activity nodes were not individually evicted (early-return path in EvictUnusedNodes).
+// excluding child process nodes. Used when a process node is removed with its whole subtree,
+// whose activity nodes are not individually evicted.
 func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	var total int64
 	for _, fn := range pn.Files {
@@ -1387,14 +1387,16 @@ func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	return total
 }
 
-// processSubtreeSizeBytes returns the total size of pn plus all its descendants (activity nodes and child
-// process nodes recursively). Used when an entire process subtree is removed at once.
-func processSubtreeSizeBytes(pn *ProcessNode) int64 {
-	total := pn.size() + processNodeOwnActivitySize(pn)
+// processSubtreeSize returns the number of process nodes of the subtree of pn, pn included, and their total size
+// with their activity nodes. Used when an entire process subtree is removed at once.
+func processSubtreeSize(pn *ProcessNode) (int, int64) {
+	processes, total := 1, pn.size()+processNodeOwnActivitySize(pn)
 	for _, child := range pn.Children {
-		total += processSubtreeSizeBytes(child)
+		childProcesses, childTotal := processSubtreeSize(child)
+		processes += childProcesses
+		total += childTotal
 	}
-	return total
+	return processes, total
 }
 
 // FinalizePatterns runs a merge pass on every FileNode map in the tree
@@ -1452,12 +1454,9 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	// keeps the tag (and passes it to the next tag that reuses its ID)
 	at.SyncLastSeen()
 
-	// recompute also the full list of DNSNames and Syscalls when evicting nodes
-	DNSNames := utils.NewStringKeys(nil)
-	SyscallsMask := make(map[int]int)
 	newProcessNodes := []*ProcessNode{}
 	for _, node := range at.ProcessNodes {
-		shouldRemoveNode, _ := node.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemoveNode, _, _ := node.EvictImageTag(imageTagID)
 		if !shouldRemoveNode {
 			newProcessNodes = append(newProcessNodes, node)
 		}
@@ -1466,11 +1465,13 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	at.forgetEvictedProcessNodes()
 
 	if ua := at.UnattributedActivity; ua != nil {
-		shouldRemove, _ := ua.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemove, _, _ := ua.EvictImageTag(imageTagID)
 		if !shouldRemove && !ua.hasActivity() {
 			shouldRemove = true
 		}
 		if shouldRemove {
+			// the sample cookies that point to it must see it as orphaned
+			ua.clearSubtreeSeen()
 			at.UnattributedActivity = nil
 		}
 	}
@@ -1648,41 +1649,44 @@ func (at *ActivityTree) SyncLastSeen() {
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
+	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
+	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
+	if len(filepathsInProcessCache) > 0 {
+		// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
+		// seen entry of a node, so map the IDs back to their tags once for the whole tree.
+		imageTags := make(map[uint64]string, len(at.imageTagIDs))
+		for i, entry := range at.imageTagIDs {
+			if entry.inUse {
+				imageTags[uint64(i)+1] = entry.tag
+			}
+		}
+		key := ImageProcessKey{ImageName: profileImageName}
+		now := time.Now()
+		for _, node := range at.ProcessNodes {
+			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
+		}
+	}
+
 	totalEvicted := 0
-
-	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
-	// seen entry of a node, so map the IDs back to their tags once for the whole tree.
-	imageTags := make(map[uint64]string, len(at.imageTagIDs))
-	for i, entry := range at.imageTagIDs {
-		if entry.inUse {
-			imageTags[uint64(i)+1] = entry.tag
-		}
-	}
-
-	// Iterate through all process nodes and evict unused nodes
-	for i := len(at.ProcessNodes) - 1; i >= 0; i-- {
-		node := at.ProcessNodes[i]
-		if node == nil {
-			continue
-		}
-
-		evicted, _ := node.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
+	at.ProcessNodes = slices.DeleteFunc(at.ProcessNodes, func(node *ProcessNode) bool {
+		remove, evicted, _ := node.evictBefore(before)
 		totalEvicted += evicted
-
-		// If the process node itself has no image tags left after eviction, remove it entirely.
-		if node.SeenIsEmpty() {
-			at.ProcessNodes = append(at.ProcessNodes[:i], at.ProcessNodes[i+1:]...)
-			totalEvicted++
-		}
-	}
+		return remove
+	})
 
 	if ua := at.UnattributedActivity; ua != nil {
 		// without a process, there is no entry of the process cache that could keep it alive
-		_, _ = ua.EvictUnusedNodes(before, nil, profileImageName, imageTags)
-		if ua.SeenIsEmpty() || !ua.hasActivity() {
-			at.UnattributedActivity = nil
+		remove, evicted, _ := ua.evictBefore(before)
+		totalEvicted += evicted
+		if !remove && !ua.hasActivity() {
+			remove = true
 			totalEvicted++
+		}
+		if remove {
+			// the sample cookies that point to it must see it as orphaned
+			ua.clearSubtreeSeen()
+			at.UnattributedActivity = nil
 		}
 	}
 
