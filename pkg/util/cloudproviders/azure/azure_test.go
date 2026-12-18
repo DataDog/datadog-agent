@@ -133,7 +133,7 @@ func TestGetNTPHosts(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		io.WriteString(w, "test")
+		io.WriteString(w, "5d33a910-a7a0-4443-9f01-6a807801b29b")
 	}))
 	defer ts.Close()
 
@@ -362,4 +362,91 @@ func TestIsRunningOnFallsBackToDMI(t *testing.T) {
 	vmIDFetcher.Reset()
 	dmi.SetupMockChassisAssetTag(t, DMIChassisAssetTag)
 	assert.True(t, IsRunningOn(ctx))
+}
+
+// invalidVMIDBodies are 200 responses that must never be accepted as a vmId.
+// The JSON error and the captive portal page are the shapes reported in AGENTRUN-1668.
+var invalidVMIDBodies = map[string]string{
+	"empty":               "",
+	"whitespace only":     " \n",
+	"IMDS JSON error":     `{"error":"Unable to find metadata value by provided key vmId"}`,
+	"captive portal page": `<html><body><script language="JavaScript">window.location="http://192.0.2.1:1000/fgtauth?0123456789abcdef";</script></body></html>`,
+}
+
+// serveVMIDBody starts an IMDS stub that answers every request with a 200
+// status and the body returned by body, and points metadataURL to it.
+func serveVMIDBody(t *testing.T, body func() string) {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, body())
+	}))
+	t.Cleanup(ts.Close)
+
+	origURL := metadataURL
+	metadataURL = ts.URL
+	t.Cleanup(func() { metadataURL = origURL })
+}
+
+func TestVMIDPattern(t *testing.T) {
+	const vmID = "5d33a910-a7a0-4443-9f01-6a807801b29b"
+	assert.True(t, vmIDPattern.MatchString(vmID))
+	assert.True(t, vmIDPattern.MatchString(strings.ToUpper(vmID)))
+
+	for name, value := range map[string]string{
+		"braces":         "{" + vmID + "}",
+		"URN":            "urn:uuid:" + vmID,
+		"trailing space": vmID + " ",
+		"too short":      vmID[:35],
+		"not hex":        "zd33a910-a7a0-4443-9f01-6a807801b29b",
+		"no hyphens":     strings.ReplaceAll(vmID, "-", ""),
+	} {
+		assert.False(t, vmIDPattern.MatchString(value), name)
+	}
+	for name, body := range invalidVMIDBodies {
+		assert.False(t, vmIDPattern.MatchString(body), name)
+	}
+}
+
+func TestGetHostAliasesRejectsInvalidVMID(t *testing.T) {
+	const vmID = "5d33a910-a7a0-4443-9f01-6a807801b29b"
+
+	for name, body := range invalidVMIDBodies {
+		t.Run(name, func(t *testing.T) {
+			vmIDFetcher.Reset()
+			t.Cleanup(vmIDFetcher.Reset)
+			serveVMIDBody(t, func() string { return body })
+
+			aliases, err := GetHostAliases(context.Background())
+			require.ErrorIs(t, err, errInvalidVMID)
+			assert.Empty(t, aliases)
+			if body != "" {
+				assert.NotContains(t, err.Error(), body, "the error must not echo the response")
+			}
+
+			// The rejected response wasn't cached: a later valid response is returned.
+			body = vmID
+			aliases, err = GetHostAliases(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, []string{vmID}, aliases)
+
+			// A valid vmId survives a later invalid response.
+			body = invalidVMIDBodies["captive portal page"]
+			aliases, err = GetHostAliases(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, []string{vmID}, aliases)
+		})
+	}
+}
+
+func TestIsRunningOnRejectsInvalidVMID(t *testing.T) {
+	vmIDFetcher.Reset()
+	t.Cleanup(vmIDFetcher.Reset)
+	serveVMIDBody(t, func() string { return invalidVMIDBodies["IMDS JSON error"] })
+
+	cfg := configmock.New(t)
+	cfg.SetInTest("azure_use_dmi", true)
+	dmi.SetupMockChassisAssetTag(t, "")
+
+	assert.False(t, IsRunningOn(context.Background()))
 }
