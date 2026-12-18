@@ -31,7 +31,8 @@ Use `mcp__atlassian__searchJiraIssuesUsingJql` with:
 project = <BOARD>
   AND status = "<INITIAL_STATUS>"
   AND assignee is EMPTY
-  AND "Parent" is EMPTY
+  AND issuetype not in subTaskIssueTypes()
+  AND issuetype != Epic
   AND created <= "<BEFORE_DATE>"
   AND (labels is EMPTY OR labels != "do-not-autosolve")
 ORDER BY created ASC

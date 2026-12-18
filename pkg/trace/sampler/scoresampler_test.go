@@ -49,7 +49,7 @@ func TestExtraSampleRate(t *testing.T) {
 
 	testTime := time.Now()
 	// Feed the s with a signature so that it has a < 1 sample rate
-	for i := 0; i < int(1e6); i++ {
+	for range int(1e6) {
 		s.Sample(testTime, trace, root, defaultEnv)
 	}
 	// trigger rates update
@@ -96,7 +96,7 @@ func TestDisable(t *testing.T) {
 
 	s := getTestErrorsSampler(0)
 	trace, root := getTestTrace(rand.NewSource(3))
-	for i := 0; i < int(1e2); i++ {
+	for range int(1e2) {
 		assert.False(s.Sample(time.Now(), trace, root, defaultEnv))
 	}
 }

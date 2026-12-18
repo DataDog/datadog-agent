@@ -719,13 +719,11 @@ func (p *EBPFProbe) Init() error {
 	p.processKiller.Start(p.ctx, &p.wg)
 
 	if p.config.RuntimeSecurity.ActivityDumpEnabled || p.config.RuntimeSecurity.SecurityProfileEnabled || p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			if p.profileManager != nil {
 				p.profileManager.Start(p.ctx)
 			}
-		}()
+		})
 	}
 
 	if err := p.initCgroupMountIDFilter(); err != nil {
@@ -860,7 +858,7 @@ func (p *EBPFProbe) setupRawPacketProgs(progSpecs []*lib.ProgramSpec, progKey ui
 		_, routerMap, err := p.getRawPacketMaps(writeInactiveBuffer)
 		if err == nil && routerMap != nil {
 			// Remove all potential tail call entries for this program key range
-			for i := 0; i < maxProgs; i++ {
+			for i := range maxProgs {
 				key := progKey + uint32(i)
 				_ = routerMap.Delete(key)
 			}
@@ -1061,15 +1059,13 @@ func (p *EBPFProbe) getDropActionRuleIDs() map[uint32]string {
 	defer p.dropActionRuleIDsLock.RUnlock()
 
 	out := make(map[uint32]string, len(p.dropActionRuleIDs))
-	for index, ruleID := range p.dropActionRuleIDs {
-		out[index] = ruleID
-	}
+	maps.Copy(out, p.dropActionRuleIDs)
 	return out
 }
 
 func (p *EBPFProbe) clearDroppedPacketsMap(droppedPacketsMap *lib.Map) {
 	zero := make([]uint32, p.numPossibleCPUs)
-	for i := uint32(0); i < rawpacket.MaxDropActionFilters; i++ {
+	for i := range uint32(rawpacket.MaxDropActionFilters) {
 		_ = droppedPacketsMap.Put(i, zero)
 	}
 }
@@ -1105,11 +1101,9 @@ func (p *EBPFProbe) Start() error {
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			p.startSysCtlSnapshotLoop()
-		}()
+		})
 	}
 
 	return p.eventStream.Start(&p.wg)
@@ -2101,7 +2095,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 				seclog.Tracef("failed to decode DNS request: %s (offset %d, len %d, data %s)", err, offset, len(data), string(data[offset:]))
 				return false
 			}
-			seclog.Warnf("failed to decode DNS request: %s", err)
+			seclog.Debugf("failed to decode DNS request: %s", err)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2122,7 +2116,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			offset += read
 
 			if err := p.dnsLayer.DecodeFromBytes(data[offset:], gopacket.NilDecodeFeedback); err != nil {
-				seclog.Warnf("failed to decode the full DNS response: %s", err)
+				seclog.Debugf("failed to decode the full DNS response: %s", err)
 				event.Error = model.ErrFailedDNSPacketDecoding
 				event.FailedDNS = model.FailedDNSEvent{
 					Payload: trimRightZeros(data[offset:]),
@@ -2463,7 +2457,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 				return false
 			}
 
-			seclog.Warnf("failed to decode the short DNS response: %s", decodeErr)
+			seclog.Debugf("failed to decode the short DNS response: %s", decodeErr)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2799,11 +2793,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 
 	// extract probe to activate per the event types
-	selectorsPerEventType := probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing())
-	// The CWS file, mount and credential hooks are only needed when path resolution is enabled (CWS or
-	// SBOM usage). Taking them out first leaves only event types (and "*") for requestedEventTypes.
-	activatedProbes = append(activatedProbes, probes.TakePathResolutionSelectors(selectorsPerEventType, p.probe.Opts.PathResolutionEnabled, p.config.Probe.EnableAllProbes)...)
-	for eventType, selectors := range selectorsPerEventType {
+	for eventType, selectors := range probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing()) {
 		if (eventType == "*" || slices.Contains(requestedEventTypes, eventType) ||
 			p.isNeededForActivityDump(eventType) ||
 			p.isNeededForSecurityProfile(eventType) ||

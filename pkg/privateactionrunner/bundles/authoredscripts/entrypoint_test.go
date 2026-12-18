@@ -17,7 +17,7 @@ import (
 
 func TestAuthoredScriptsGetAction(t *testing.T) {
 	client := rcmock.New()
-	bundle, err := NewAuthoredScripts(client, http.DefaultClient)
+	bundle, err := NewAuthoredScripts(client, http.DefaultClient, 0)
 	require.NoError(t, err)
 	require.Positive(t, client.Subscribers(state.ProductUpdaterCatalogDD))
 

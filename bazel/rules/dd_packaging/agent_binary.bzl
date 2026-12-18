@@ -4,7 +4,7 @@ This macro centralizes the standard treatment a binary gets on its way into
 a distributable package.  For one binary it generates a three-target chain:
 
     <binary>
-      -> <name>_rpath      rewrite_rpath (enabled on linux_fips unless overridden)
+      -> <name>_rpath      rewrite_rpath; only when patch_rpath = True
       -> <name>_stripped   dd_strip_symbols: split into a stripped binary and
                            a debug-symbols file
       -> <name>            pkg_files installing the stripped binary
@@ -30,37 +30,35 @@ def _agent_binary_for_package_impl(
         target,
         prefix,
         attributes = None,
-        patch_rpath = None,
+        patch_rpath = False,
         use_relative_rpaths = False,
         target_compatible_with = None,
         visibility = None):
     """Packages one binary with the standard treatment chain.
 
-    The chain is: rpath rewrite -> strip/symbol-split -> pkg_files.
+    The chain is: rpath rewrite (opt-in) -> strip/symbol-split -> pkg_files.
     """
-    enabled = True if patch_rpath else select({
-        "//packages/agent:linux_fips": True,
-        "//conditions:default": False,
-    })
+    input = target
 
-    # pkg_files places the binary at <prefix>/<binary basename> (its
-    # strip_prefix defaults to files_only), so the directory it installs
-    # into is always <install_dir>/<prefix>; derive the rpath-relevant
-    # destination from the prefix instead of asking for it again.
-    rewrite_rpath(
-        name = name + "_rpath",
-        destination = "{install_dir}/" + prefix,
-        enabled = enabled,
-        inputs = [target],
-        tags = ["manual"],
-        target_compatible_with = target_compatible_with,
-        use_relative_rpaths = use_relative_rpaths,
-    )
+    if patch_rpath:
+        # pkg_files places the binary at <prefix>/<binary basename> (its
+        # strip_prefix defaults to files_only), so the directory it installs
+        # into is always <install_dir>/<prefix>; derive the rpath-relevant
+        # destination from the prefix instead of asking for it again.
+        rewrite_rpath(
+            name = name + "_rpath",
+            inputs = [input],
+            destination = "{install_dir}/" + prefix,
+            use_relative_rpaths = use_relative_rpaths,
+            tags = ["manual"],
+            target_compatible_with = target_compatible_with,
+        )
+        input = ":" + name + "_rpath"
 
     stripped_name = name + "_stripped"
     dd_strip_symbols(
         name = stripped_name,
-        src = ":" + name + "_rpath",
+        src = input,
         tags = ["manual"],
         target_compatible_with = target_compatible_with,
     )
@@ -77,7 +75,7 @@ def _agent_binary_for_package_impl(
 agent_binary_for_package = macro(
     doc = """Packages one binary with the standard treatment chain.
 
-The chain is: rpath rewrite -> strip/symbol-split -> pkg_files.
+The chain is: rpath rewrite (opt-in) -> strip/symbol-split -> pkg_files.
 """,
     attrs = {
         "target": attr.label(
@@ -94,8 +92,7 @@ The chain is: rpath rewrite -> strip/symbol-split -> pkg_files.
             default = pkg_attributes(mode = "0755"),
         ),
         "patch_rpath": attr.bool(
-            doc = """Whether to rewrite the binary's rpath for its install location.
-When False (the default), rewriting is still enabled on //packages/agent:linux_fips.""",
+            doc = "Whether to rewrite the binary's rpath for its install location.",
             default = False,
             configurable = False,
         ),

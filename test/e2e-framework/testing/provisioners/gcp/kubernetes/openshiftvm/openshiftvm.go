@@ -31,10 +31,10 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/argorollouts"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/vpa"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/gcp"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/gcp/compute"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/gcp/fakeintake"
+	openshiftvmscenario "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/gcp/openshiftvm"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
@@ -85,14 +85,10 @@ func OpenShiftVMRunFunc(ctx *pulumi.Context, env *environments.Kubernetes, param
 		return err
 	}
 
-	vm, err := compute.NewVM(gcpEnv, "openshift",
-		compute.WithImageName("rhel-9-v20260908-dd-ci-openshift"),
-		compute.WithOS(os.DescriptorFromString("redhat:9", os.RedHat9)),
-		compute.WithInstancetype("n2-standard-32"),
-		compute.WithNestedVirt(true),
+	vm, err := compute.NewVM(gcpEnv, "openshift", append(openshiftvmscenario.VMOptions(),
 		// this is used by the dumpCluster debug function
 		compute.WithLabels(map[string]string{"kube-provider": "openshift"}),
-	)
+	)...)
 	if err != nil {
 		return err
 	}

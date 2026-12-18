@@ -787,23 +787,31 @@ func (r *darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags 
 	return tags
 }
 
-// offeredPQGroups returns the post-quantum and hybrid groups of a ClientHello supported_groups extension, as
-// tlstags.OfferedPQGroup* bits, or 0 if the extension is absent, malformed or not read whole yet.
+// darwinMaxSupportedGroups is the number of supported_groups entries read, as eBPF's MAX_SUPPORTED_GROUPS.
+const darwinMaxSupportedGroups = 16
+
+// offeredPQGroups returns the post-quantum and hybrid groups among the first darwinMaxSupportedGroups entries of a
+// ClientHello supported_groups extension, as tlstags.OfferedPQGroup* bits, or 0 if the extension is absent, malformed
+// or those entries are not all read yet.
 func (r *darwinHelloReader) offeredPQGroups(supportedGroups darwinExtension) uint8 {
 	if !supportedGroups.found() {
 		return 0
 	}
-	data, status := r.read(supportedGroups.start, supportedGroups.end-supportedGroups.start, supportedGroups.end)
-	if status != darwinHelloParsed || len(data) < 2 {
+	header, status := r.read(supportedGroups.start, 2, supportedGroups.end)
+	if status != darwinHelloParsed {
 		return 0
 	}
-	length := int(binary.BigEndian.Uint16(data))
-	if length != len(data)-2 || length%2 != 0 {
+	length := int(binary.BigEndian.Uint16(header))
+	if supportedGroups.start+2+length != supportedGroups.end || length%2 != 0 {
+		return 0
+	}
+	list, status := r.read(supportedGroups.start+2, min(length, 2*darwinMaxSupportedGroups), supportedGroups.end)
+	if status != darwinHelloParsed {
 		return 0
 	}
 	var groups uint8
-	for pos := 2; pos < len(data); pos += 2 {
-		groups |= tlstags.OfferedPQGroupBit(binary.BigEndian.Uint16(data[pos:]))
+	for pos := 0; pos < len(list); pos += 2 {
+		groups |= tlstags.OfferedPQGroupBit(binary.BigEndian.Uint16(list[pos:]))
 	}
 	return groups
 }
@@ -815,7 +823,8 @@ func (r *darwinHelloReader) offeredPQGroups(supportedGroups darwinExtension) uin
 // stay merged into the flow.
 func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
 	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
-	if status != darwinHelloParsed {
+	// TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3).
+	if status != darwinHelloParsed || legacyVersion == tls.VersionTLS13 {
 		return tlstags.Tags{}
 	}
 	// cipher_suite(2) and compression_method(1)
@@ -836,6 +845,13 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	if walkStatus == darwinHelloMalformed {
 		return tlstags.Tags{}
 	}
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version or group in the extensions.
+	if legacyVersion != tls.VersionTLS12 {
+		if walkStatus == darwinHelloParsed {
+			tags.ChosenVersion = legacyVersion
+		}
+		return tags
+	}
 	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
 	if keyShare.found() {
 		group, status := r.read(keyShare.start, 2, keyShare.end)
@@ -852,7 +868,11 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 		}
 		version, status := r.read(supportedVersions.start, 2, supportedVersions.end)
 		if status == darwinHelloParsed {
-			tags.ChosenVersion = binary.BigEndian.Uint16(version)
+			// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1).
+			if binary.BigEndian.Uint16(version) != tls.VersionTLS13 {
+				return tlstags.Tags{}
+			}
+			tags.ChosenVersion = tls.VersionTLS13
 		}
 	} else if walkStatus == darwinHelloParsed {
 		tags.ChosenVersion = legacyVersion
@@ -860,9 +880,10 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	return tags
 }
 
-// isValidDarwinTLSVersion reports whether version is an SSL or TLS version a record or hello can carry.
+// isValidDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record
+// format, so a TLS record never carries it.
 func isValidDarwinTLSVersion(version uint16) bool {
-	return version == 0x0200 /* SSL 2.0 */ || offeredDarwinTLSVersion(version) != 0
+	return offeredDarwinTLSVersion(version) != 0
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {

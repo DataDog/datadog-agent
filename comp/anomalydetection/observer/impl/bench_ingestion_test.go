@@ -26,7 +26,7 @@ func buildSyntheticStorage(numSeries, numSeconds int) *timeSeriesStorage {
 	rng := rand.New(rand.NewSource(42))
 	storage := newTimeSeriesStorage()
 	for sec := int64(0); sec < int64(numSeconds); sec++ {
-		for s := 0; s < numSeries; s++ {
+		for s := range numSeries {
 			name := fmt.Sprintf("metric_%d", s)
 			value := 100.0 + rng.Float64()*10
 			if sec > int64(numSeconds*2/3) {
@@ -41,11 +41,10 @@ func buildSyntheticStorage(numSeries, numSeconds int) *timeSeriesStorage {
 // BenchmarkIngestion_SeriesCount ramps the number of series, measuring raw write cost.
 func BenchmarkIngestion_SeriesCount(b *testing.B) {
 	for _, numSeries := range []int{50, 200, 500, 2000} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			rng := rand.New(rand.NewSource(42))
 			obs := make([]*metricObs, numSeries)
-			for s := 0; s < numSeries; s++ {
+			for s := range numSeries {
 				obs[s] = &metricObs{
 					name:      fmt.Sprintf("metric_%d", s),
 					value:     100.0 + rng.Float64()*10,
@@ -140,9 +139,9 @@ func BenchmarkStorage_BucketCounts(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				storage := newTimeSeriesStorageWith(StorageConfig{PointRetentionSecs: numSeconds})
-				for sec := int64(0); sec < numSeconds; sec++ {
+				for sec := range int64(numSeconds) {
 					for series, name := range names {
-						for sample := 0; sample < samplesPerBucket; sample++ {
+						for sample := range samplesPerBucket {
 							storage.Add("ns", name, float64(series+sample), sec, nil)
 						}
 					}
@@ -235,7 +234,6 @@ func rejectedMetricNameForIteration(_ rejectedMetricTelemetryCase, iteration int
 
 func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 	for _, tc := range rejectedMetricTelemetryCases() {
-		tc := tc
 		b.Run(tc.name, func(b *testing.B) {
 			var telemetryComp telemetry.Component
 			withTelemetry := tc.name != "warm_handle_source/alternate_sources_no_telemetry"
