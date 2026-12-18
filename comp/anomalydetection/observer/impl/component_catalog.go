@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -492,9 +493,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	// when the detector does and any explicit toggle is ignored. Copy the map
 	// rather than mutate the caller's settings.
 	enabled := make(map[string]bool, len(settings.Enabled)+1)
-	for name, value := range settings.Enabled {
-		enabled[name] = value
-	}
+	maps.Copy(enabled, settings.Enabled)
 	enabled[LogErrorCountExtractorName] = settings.Enabled[LogFailureDetectorName]
 	settings.Enabled = enabled
 

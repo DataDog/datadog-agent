@@ -10,6 +10,7 @@ package severityproviderimpl
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -359,9 +360,7 @@ func (c *component) OnScopedSeverityTransition(evt severityeventsdef.ScopedSever
 	}
 
 	next := make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel, len(old.elevated)+1)
-	for key, val := range old.elevated {
-		next[key] = val
-	}
+	maps.Copy(next, old.elevated)
 	next[evt.ScopeKey] = level
 	c.scoped.Store(&scopedState{
 		elevated:   next,

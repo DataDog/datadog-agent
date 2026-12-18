@@ -7,6 +7,7 @@ package preprocessor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func genSamplerCall() *rapid.Generator[samplerCall] {
 		// TagAugmentationOnly's "preserve existing tags" half.
 		tagCount := rapid.IntRange(0, 2).Draw(t, "tagCount")
 		tags := make([]string, tagCount)
-		for i := 0; i < tagCount; i++ {
+		for i := range tagCount {
 			tags[i] = rapid.SampledFrom([]string{"env:prod", "service:web", "team:platform"}).Draw(t, "tag")
 		}
 		advance := rapid.IntRange(0, 5000).Draw(t, "advanceMs")
@@ -288,12 +289,7 @@ func TestAdaptiveSampler_ImportantLogProtection_Property(t *testing.T) {
 }
 
 func containsString(haystack []string, needle string) bool {
-	for _, s := range haystack {
-		if s == needle {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(haystack, needle)
 }
 
 func stringSlicesEqualAsSet(a, b []string) bool {

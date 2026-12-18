@@ -35,7 +35,7 @@ func TestHeaderFormat(t *testing.T) {
 	assert.Equal(t, v, int(datadogFileVersion))
 
 	// let's inspect the header
-	for i := 0; i < len(datadogHeader); i++ {
+	for i := range datadogHeader {
 		if i != versionIndex {
 			assert.Equal(t, b[i], datadogHeader[i])
 		} else {

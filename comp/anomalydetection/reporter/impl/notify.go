@@ -502,15 +502,15 @@ func extractImpactedServices(c observerdef.ActiveCorrelation) []map[string]any {
 	seen := make(map[string]bool)
 	for _, m := range c.Members {
 		m.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}
 	for _, a := range c.Anomalies {
 		a.Source.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}

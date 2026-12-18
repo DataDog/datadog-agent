@@ -17,9 +17,9 @@ go_library(
         "//comp/core/log/def",
         "//pkg/collector/corechecks/snmp",
         "//pkg/config/model",
+        "//pkg/networkdevice/namespace",
         "//pkg/networkdevice/profile/profiledefinition",
         "//pkg/snmp/snmpintegration",
-        "//pkg/snmp/utils",
         "@in_yaml_go_yaml_v2//:yaml",
     ],
 )

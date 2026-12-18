@@ -20,7 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/client"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/payload"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/report"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -251,11 +251,11 @@ func (c *CiscoSdwanCheck) Configure(senderManager sender.SenderManager, integrat
 	if c.config.Namespace == "" {
 		c.config.Namespace = "default"
 	} else {
-		namespace, err := utils.NormalizeNamespace(c.config.Namespace)
+		normalized, err := namespace.Normalize(c.config.Namespace)
 		if err != nil {
 			return err
 		}
-		c.config.Namespace = namespace
+		c.config.Namespace = normalized
 	}
 
 	if c.config.MinCollectionInterval != 0 {

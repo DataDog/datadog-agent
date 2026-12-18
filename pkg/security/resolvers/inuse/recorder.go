@@ -593,7 +593,7 @@ func overlayUpper(mnt *mountinfo.Info) string {
 	if mnt.FSType != "overlay" {
 		return ""
 	}
-	for _, opt := range strings.Split(mnt.VFSOptions, ",") {
+	for opt := range strings.SplitSeq(mnt.VFSOptions, ",") {
 		if upper, ok := strings.CutPrefix(opt, "upperdir="); ok {
 			return upper
 		}

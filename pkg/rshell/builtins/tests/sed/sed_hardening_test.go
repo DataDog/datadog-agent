@@ -30,7 +30,7 @@ func TestHardenLongLine(t *testing.T) {
 func TestHardenPatternSpaceLimit(t *testing.T) {
 	// Use N command to accumulate lines until pattern space limit is hit.
 	var sb strings.Builder
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		sb.WriteString(strings.Repeat("a", 600))
 		sb.WriteByte('\n')
 	}
@@ -45,7 +45,7 @@ func TestHardenPatternSpaceLimit(t *testing.T) {
 
 func TestHardenHoldSpaceLimit(t *testing.T) {
 	var sb strings.Builder
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		sb.WriteString(strings.Repeat("b", 600))
 		sb.WriteByte('\n')
 	}
