@@ -17,6 +17,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/slice"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -1140,6 +1141,21 @@ func (a *connectionAggregator) canAggregateProtocolStack(p1, p2 protocols.Stack)
 	return p1.IsUnknown() || p2.IsUnknown() || p1 == p2
 }
 
+// canAggregateTLSTags keeps connections with different TLS tags apart, so an aggregated connection never reports
+// a version from one connection and a cipher suite from another.
+func (a *connectionAggregator) canAggregateTLSTags(t1, t2 tls.Tags) bool {
+	return t1.IsEmpty() || t2.IsEmpty() || t1 == t2
+}
+
+// canAggregatePreexistingTLS keeps a TLS connection whose handshake was not observed apart from other connections,
+// so the aggregated connection keeps or lacks the tls.preexisting tag of all its members. It uses the encoders'
+// predicate on the connections' own static tags. The TLS library tags that the USM encoders add are only known at
+// encoding time, so two TCP connections that look non-TLS here can still roll up when only one of them was seen
+// established. The aggregate then has a nonzero TCPEstablished and is not tagged, even if USM marks it as TLS.
+func (a *connectionAggregator) canAggregatePreexistingTLS(c1, c2 *ConnectionStats) bool {
+	return c1.IsPreexistingTLS(c1.StaticTags) == c2.IsPreexistingTLS(c2.StaticTags)
+}
+
 func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.QueryType]dns.Stats {
 	key, isDNS := DNSKey(c, a.dnsMonitoringPorts)
 	if !isDNS {
@@ -1164,6 +1180,8 @@ func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.
 //   - the protocol stack is all unknown OR
 //   - the other connection's protocol stack is unknown
 //   - the other connection's protocol stack is not unknown AND equal
+//   - the TLS tags of either connection are empty OR equal
+//   - both or neither are TLS connections whose handshake was not observed
 func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	key, sportRolledUp, dportRolledUp := a.key(c)
 
@@ -1185,7 +1203,9 @@ func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 
 	for _, aggrConn := range aggrConns {
 		if !a.canAggregateIPTranslation(aggrConn.IPTranslation, c.IPTranslation, sportRolledUp, dportRolledUp) ||
-			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) {
+			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) ||
+			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) ||
+			!a.canAggregatePreexistingTLS(aggrConn.ConnectionStats, c) {
 			continue
 		}
 
@@ -1238,6 +1258,7 @@ func (ac *aggregateConnection) merge(c *ConnectionStats) {
 
 	ac.ProtocolStack.MergeWith(c.ProtocolStack)
 	ac.TLSTags.MergeWith(c.TLSTags)
+	ac.HandshakeObserved = ac.HandshakeObserved || c.HandshakeObserved
 
 	if ac.DNSStats == nil {
 		ac.DNSStats = c.DNSStats

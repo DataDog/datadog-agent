@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -278,7 +279,8 @@ type engine struct {
 
 	// metricFilter provides package-wide metric-type filtering for both external
 	// and log-derived metrics.
-	metricFilter *metricsFilterRules
+	metricFilter       *metricsFilterRules
+	pipelineTypeFilter atomic.Uint32
 	// normalizeCounters is enabled only for the opt-in metric pipeline.
 	normalizeCounters bool
 }
@@ -370,6 +372,7 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	if cfg.baseline.Enabled {
 		e.baseline = newBaselineController(cfg.baseline, baselineDetectorNames(cfg.detectors))
 	}
+	e.syncPipelineTypeFilter(cfg.detectors)
 
 	// Cache log observers from detectors.
 	for _, registration := range e.detectors {
@@ -434,15 +437,6 @@ func (e *engine) registerHandle(h *handle) {
 	e.handlesMu.Unlock()
 }
 
-func (e *engine) flushFilteredMetrics() {
-	e.handlesMu.Lock()
-	defer e.handlesMu.Unlock()
-
-	for _, h := range e.handles {
-		h.flushFilteredMetrics()
-	}
-}
-
 // sourceTagForIngest returns "observer_source:<source>" with memoisation so
 // IngestLog / IngestMetric don't allocate a fresh string per ingest. The
 // source set is small and bounded; a copy-on-write map indexed via an
@@ -476,9 +470,7 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 		old := e.sourceTagCache.Load()
 		newMap := make(map[string]cachedSourceTag, 4)
 		if old != nil {
-			for k, v := range *old {
-				newMap[k] = v
-			}
+			maps.Copy(newMap, *old)
 		}
 		newMap[source] = tag
 		if e.sourceTagCache.CompareAndSwap(old, &newMap) {
@@ -490,7 +482,10 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 
 // isMetricTypeAllowed reports whether mt is permitted by the configured metric-type filter.
 func (e *engine) isMetricTypeAllowed(mt metrics.MetricType) bool {
-	return e.metricFilter.isMetricTypeAllowed(mt)
+	if e.metricFilter != nil {
+		return e.metricFilter.isMetricTypeAllowed(mt)
+	}
+	return metricTypeFilter(e.pipelineTypeFilter.Load()).isTypeAllowed(mt)
 }
 
 // IngestMetric stores a metric observation and consults the scheduler policy
@@ -995,10 +990,12 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 	// to avoid map writes + eviction scans on every live Advance.
 	//
 	// Two accumulation paths:
-	//  1. ActiveCorrelations() before Advance — captures currently-open episodes and
-	//     live cluster state (works for all correlators including the scorer's open episode).
+	//  1. ActiveCorrelations() before and after Advance — captures currently-open
+	//     episodes and live cluster state, including in-place updates (such as
+	//     replay pulling back an open episode's HistoricalFirstSeen).
 	//  2. EpisodeStarted/EpisodeEnded PendingEvents after Advance — captures scorer
-	//     episodes that closed during this tick (closedEpisodes no longer buffered in scorer).
+	//     episodes that opened or closed during this tick (closed episodes are no
+	//     longer buffered in the scorer).
 	var allCorrelatorEvents []observerdef.CorrelatorEvent
 	for _, correlator := range correlators {
 		if e.trackCorrelationHistory {
@@ -1012,6 +1009,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 					e.accumulateCorrelations([]observerdef.ActiveCorrelation{ce.Correlation})
 				}
 			}
+			e.accumulateCorrelations(correlator.ActiveCorrelations())
 		}
 		allCorrelatorEvents = append(allCorrelatorEvents, evts...)
 		e.emit(engineEvent{
@@ -1182,7 +1180,8 @@ func (e *engine) UniqueAnomalySourceCount() int {
 }
 
 // accumulateCorrelations merges active correlations into the engine's historical set.
-// Existing entries are updated if the new version has more anomalies or a later timestamp.
+// Existing entries are updated if the new version has more anomalies, a later timestamp,
+// or an earlier HistoricalFirstSeen from scorer replay.
 const maxAccumulatedCorrelations = 500
 
 func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) {
@@ -1194,7 +1193,9 @@ func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) 
 	}
 	for _, ac := range active {
 		existing, ok := e.accumulatedCorrelations[ac.Pattern]
-		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated {
+		earlierHistorical := ac.HistoricalFirstSeen > 0 &&
+			(existing.HistoricalFirstSeen == 0 || ac.HistoricalFirstSeen < existing.HistoricalFirstSeen)
+		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated || earlierHistorical {
 			e.accumulatedCorrelations[ac.Pattern] = ac
 		}
 	}
@@ -1319,6 +1320,43 @@ func usesMetricPipeline(detectors []detectorRegistration) bool {
 	return false
 }
 
+func pipelineMetricTypeFilter(detectors []detectorRegistration) metricTypeFilter {
+	var mask metricTypeFilter
+	hasPipeline := false
+	hasLogFailure := false
+	for _, registration := range detectors {
+		switch d := registration.detector.(type) {
+		case *MetricPipeline:
+			hasPipeline = true
+			supported := d.supportedMetricTypes()
+			if supported == 0 {
+				return 0
+			}
+			mask |= supported
+		case *LogFailureDetector:
+			hasLogFailure = true
+		default:
+			// Legacy or custom detectors do not declare a per-type allowlist.
+			return 0
+		}
+	}
+	if !hasPipeline {
+		return 0
+	}
+	if hasLogFailure {
+		if bit, ok := metricTypeBit(metrics.CountType); ok {
+			mask |= metricTypeFilter(bit)
+		}
+	}
+	return mask
+}
+
+func (e *engine) syncPipelineTypeFilter(detectors []detectorRegistration) {
+	mask := pipelineMetricTypeFilter(detectors)
+	e.pipelineTypeFilter.Store(uint32(mask))
+	e.metricFilter.setPipelineTypeFilter(mask)
+}
+
 // SetDetectors replaces the engine's detectors. Used when testbench components
 // are toggled. Also refreshes the cached log observers list.
 func (e *engine) SetDetectors(detectors []detectorRegistration) {
@@ -1330,6 +1368,7 @@ func (e *engine) SetDetectors(detectors []detectorRegistration) {
 	}
 	e.detectors = withLogFailureFilters(detectors)
 	e.normalizeCounters = usesMetricPipeline(detectors)
+	e.syncPipelineTypeFilter(detectors)
 	e.emissionCounts = make(map[emissionKey]uint64)
 	e.logObservers = nil
 	for _, registration := range e.detectors {
@@ -1755,12 +1794,12 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			}
 			for j := range p.registrations {
 				inner := &p.registrations[j]
-				if stable, ok := inner.detector.(*StablePipeline); ok {
+				if gated, ok := inner.detector.(gatedPipelineDetector); ok {
 					t.recordGatedDetections(
 						inner.detector.Name(),
 						inner.kind.String(),
 						relativeChangeGateName,
-						stable.drainGatedRejections(),
+						gated.drainGatedRejections(),
 					)
 				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
@@ -1783,7 +1822,10 @@ func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
 		return
 	}
 	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
-	scoped, unscoped := scopedScorer.drainAnomalyCounts()
+	scoped, host, workload, ignored, unscoped := scopedScorer.drainDetailedAnomalyCounts()
 	t.recordScopedScorerAnomalies("scoped", scoped)
+	t.recordScopedScorerAnomalies("host", host)
+	t.recordScopedScorerAnomalies("workload", workload)
+	t.recordScopedScorerAnomalies("ignored", ignored)
 	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

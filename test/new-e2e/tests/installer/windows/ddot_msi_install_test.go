@@ -43,7 +43,7 @@ func (s *testDDOTExtensionMSI) TestInstallAndUninstallDDOTExtension() {
 		WithMSILogFile("install-ddot-extension.log"),
 		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	))
 
@@ -80,7 +80,7 @@ func (s *testDDOTExtensionMSI) TestUpgradeEnablesDDOTExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-enable-ddot.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	))
 
@@ -116,11 +116,6 @@ func (s *testDDOTExtensionMSI) installPreviousAgentVersion(opts ...MsiOption) {
 		})
 }
 
-const (
-	stableDDOTVersion      = "7.78.0-rc.4-1"
-	stableDDOTAgentVersion = "7.78.0-rc.4"
-)
-
 type testDDOTExtensionMSIUpgrade struct {
 	testDDOTExtensionMSI
 }
@@ -128,28 +123,7 @@ type testDDOTExtensionMSIUpgrade struct {
 // TestDDOTExtensionMSIUpgrade verifies that the DDOT extension persists
 // through an MSI upgrade from the previous stable version to the current pipeline version.
 func TestDDOTExtensionMSIUpgrade(t *testing.T) {
-	s := &testDDOTExtensionMSIUpgrade{}
-	s.CreateStableAgent = func() (*AgentVersionManager, error) {
-		oci, err := NewPackageConfig(
-			WithName(consts.AgentPackage),
-			WithVersion(stableDDOTVersion),
-			WithRegistry(consts.BetaS3OCIRegistry),
-		)
-		if err != nil {
-			return nil, err
-		}
-		msi, err := windowsagent.NewPackage(
-			windowsagent.WithProduct("datadog-agent"),
-			windowsagent.WithArch("x86_64"),
-			windowsagent.WithChannel("beta"),
-			windowsagent.WithVersion(stableDDOTVersion),
-		)
-		if err != nil {
-			return nil, err
-		}
-		return NewAgentVersionManager(stableDDOTAgentVersion, stableDDOTVersion, oci, msi)
-	}
-	e2e.Run(t, s,
+	e2e.Run(t, &testDDOTExtensionMSIUpgrade{},
 		e2e.WithProvisioner(
 			winawshost.ProvisionerNoAgentNoFakeIntake(),
 		))
@@ -161,20 +135,19 @@ func TestDDOTExtensionMSIUpgrade(t *testing.T) {
 func (s *testDDOTExtensionMSIUpgrade) TestUpgradePreservesDDOTExtension() {
 	// Arrange: install previous stable Agent with DDOT enabled
 	s.installPreviousAgentVersion(
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.BetaS3OCIRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	)
 
 	// Sanity: DDOT is running after the initial install
 	ddotExtDir := filepath.Join(consts.GetStableDirFor(consts.AgentPackage), "ext", "ddot")
 	s.Require().Host(s.Env().RemoteHost).DirExists(ddotExtDir, "ddot extension directory should exist after initial install")
-	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertManagedByProcmgr(ddotProcmgrProcess)
 
 	// Act: upgrade to current version without DD_OTELCOLLECTOR_ENABLED
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-to-current.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 	))
 
 	// Assert: DDOT extension persists through the upgrade
@@ -188,4 +161,55 @@ func (s *testDDOTExtensionMSIUpgrade) TestUpgradePreservesDDOTExtension() {
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"dd-procmgr-service"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 	s.Require().NoError(s.WaitForServicesWithBackoff("Stopped", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 	s.assertManagedByProcmgr(ddotProcmgrProcess)
+}
+
+type testDDOTExtensionUpgradeFromSCMService struct {
+	testDDOTExtensionMSI
+}
+
+// TestDDOTExtensionUpgradeFromSCMService verifies that an MSI upgrade moves a DDOT extension
+// running as the legacy datadog-otel-agent SCM service under dd-procmgr supervision.
+func TestDDOTExtensionUpgradeFromSCMService(t *testing.T) {
+	s := &testDDOTExtensionUpgradeFromSCMService{}
+	s.CreateStableAgent = func() (*AgentVersionManager, error) {
+		// 7.81.3 is the last release before DDOT moved under dd-procmgr in 7.82.0.
+		const agentVersion, packageVersion = "7.81.3", "7.81.3-1"
+		oci := packages.Package{Image: packages.AgentImage, Version: packageVersion, Registry: packages.StableRegistry}
+		msi, err := windowsagent.NewPackage(windowsagent.WithVersion(packageVersion))
+		if err != nil {
+			return nil, err
+		}
+		return NewAgentVersionManager(agentVersion, packageVersion, oci, msi)
+	}
+	e2e.Run(t, s,
+		e2e.WithProvisioner(
+			winawshost.ProvisionerNoAgentNoFakeIntake(),
+		))
+}
+
+func (s *testDDOTExtensionUpgradeFromSCMService) TestUpgradeMovesDDOTUnderProcmgr() {
+	s.installPreviousAgentVersion(
+		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
+	)
+	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertNoProcmgrConfig(ddotProcmgrProcess)
+
+	s.Require().NoError(s.Installer().Install(
+		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
+		WithMSILogFile("upgrade-from-scm-ddot.log"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
+	))
+
+	s.Require().Host(s.Env().RemoteHost).HasDatadogInstaller().Status().
+		HasPackage(consts.AgentPackage).
+		WithStableVersionMatchPredicate(func(version string) {
+			s.Require().Contains(version, s.CurrentAgentVersion().PackageVersion())
+		})
+	s.Require().Host(s.Env().RemoteHost).FileExists(
+		filepath.Join(consts.GetStableDirFor(consts.AgentPackage), "ext", "ddot", "embedded", "bin", "otel-agent.exe"),
+		"otel-agent.exe should be preserved by the upgrade",
+	)
+	s.assertManagedByProcmgr(ddotProcmgrProcess)
+	// The upgrade keeps the SCM service registered as a Manual-start fallback, so it is stopped, not removed.
+	s.Require().NoError(s.WaitForServicesWithBackoff("Stopped", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
 }

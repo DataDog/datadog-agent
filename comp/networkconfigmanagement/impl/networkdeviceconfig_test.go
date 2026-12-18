@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -80,6 +82,7 @@ type MockConnection struct {
 	Closed    bool
 	Calls     []string
 	Profile   *profile.NCMProfile
+	PushCtx   context.Context // the ctx passed to the last PushConfig
 }
 
 var _ ncmremote.Connection = (*MockConnection)(nil)
@@ -111,7 +114,8 @@ func (m *MockConnection) Verify(_ context.Context) error {
 	return err
 }
 
-func (m *MockConnection) PushConfig(_ context.Context, _ string) (*types.PushResult, types.TypedError) {
+func (m *MockConnection) PushConfig(ctx context.Context, _ string) (*types.PushResult, types.TypedError) {
+	m.PushCtx = ctx
 	return nil, types.InternalError(errors.New("not implemented"))
 }
 
@@ -133,7 +137,7 @@ type MockConnFactory struct {
 	conn            *MockConnection
 }
 
-func (m *MockConnFactory) Connect(_ *ncmconfig.DeviceInstance) (ncmremote.Connection, error) {
+func (m *MockConnFactory) Connect(_ context.Context, _ *ncmconfig.DeviceInstance) (ncmremote.Connection, error) {
 	if m.connectionError != nil {
 		return nil, m.connectionError
 	}
@@ -359,6 +363,84 @@ func findEventPlatformEventPayload(t *testing.T, m *mocksender.MockSender, event
 	return report.NCMPayload{}
 }
 
+func TestCheck_Run_NoStartupConfig(t *testing.T) {
+	tests := []struct {
+		profile profile.ProfileName
+		output  string
+	}{
+		{profile.ProfileFortiOS, "config system global\n    set hostname test-device\nend"},
+		{profile.ProfileJunos, "version 18.1R2.6;\nsystem { host-name test-device; }"},
+		{profile.ProfileAOSW, "Building Configuration...\nhostname test-device"},
+		{profile.ProfilePanOS, "<config><hostname>test-device</hostname></config>"},
+		{profile.ProfileTMOS, "sys global-settings { hostname test-device }"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.profile), func(t *testing.T) {
+			for _, withStore := range []bool{true, false} {
+				t.Run(fmt.Sprintf("store=%t", withStore), func(t *testing.T) {
+					comp, reqs := createTestComponent(t)
+					prof := profile.DefaultProfile(t, tt.profile)
+					require.Nil(t, prof.Commands.GetStartup)
+					comp.profiles = profile.Map{tt.profile: prof}
+					reqs.connFactory.conn.OutputMap[prof.Commands.GetRunning.Command] = ok(tt.output)
+					if !withStore {
+						comp.store = nil
+					}
+					device := createTestDevice()
+					device.Profile = string(tt.profile)
+					require.NoError(t, comp.RegisterDevice(device))
+
+					reqs.sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Times(2)
+					reqs.sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+					reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+					reqs.sender.On("Commit").Return()
+
+					require.NoError(t, comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender))
+
+					payload := findEventPlatformEventPayload(t, reqs.sender, eventplatform.EventTypeNetworkConfigManagement)
+					require.Len(t, payload.Configs, 1)
+					assert.Equal(t, types.RUNNING, payload.Configs[0].ConfigType)
+					assert.Equal(t, string(tt.profile), payload.Configs[0].ConfigProfile)
+					assert.Contains(t, payload.Configs[0].Content, "test-device")
+					assert.NotEmpty(t, payload.Configs[0].ConfigHash)
+					if withStore {
+						assert.Len(t, payload.Inventories, 1)
+						assert.NotEmpty(t, payload.Configs[0].ID)
+					} else {
+						assert.Empty(t, payload.Inventories)
+					}
+					dc, err := comp.devices.Get(device.DeviceID())
+					require.NoError(t, err)
+					assert.Equal(t, reqs.clock.Now(), dc.lastReportTime)
+					reqs.sender.AssertNotCalled(t, "Count", "datadog.ncm.check_failure", mock.Anything, mock.Anything, mock.Anything)
+					reqs.sender.AssertExpectations(t)
+				})
+			}
+		})
+	}
+}
+
+func TestCheck_Run_StartupConfigRetrievalFailure(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	reqs.connFactory.conn.OutputMap["show startup-config"] = fail("startup config command failed")
+	device := createTestDevice()
+	require.NoError(t, comp.RegisterDevice(device))
+
+	reqs.sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Times(2)
+	reqs.sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Commit").Return()
+
+	err := comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	require.ErrorContains(t, err, "failed to retrieve startup config")
+	payload := findEventPlatformEventPayload(t, reqs.sender, eventplatform.EventTypeNetworkConfigManagement)
+	require.Len(t, payload.Configs, 1)
+	assert.Equal(t, types.RUNNING, payload.Configs[0].ConfigType)
+	assert.Equal(t, runningOutput, payload.Configs[0].Content)
+	reqs.sender.AssertMetricTaggedWith(t, "Count", "datadog.ncm.check_failure", []string{"error:config_retrieval_failed"})
+	reqs.sender.AssertExpectations(t)
+}
+
 func TestCheck_Run_ConnectionFailure(t *testing.T) {
 	comp, reqs := createTestComponent(t)
 	reqs.connFactory.connectionError = errors.New("connection refused")
@@ -414,7 +496,7 @@ func TestCheck_Run_CachedNoProfileFailure_ReportsFailure(t *testing.T) {
 	dc, err := comp.devices.Get(device.DeviceID())
 	assert.NoError(t, err)
 
-	dc.noMatchingProfile = true
+	dc.noMatchingProfileUntil = reqs.clock.Now().Add(time.Hour)
 
 	reqs.sender.On("Count", "datadog.ncm.check_failure", 1.0, "test-agent-host", mock.Anything).Return()
 	reqs.sender.On("Commit").Return()
@@ -426,6 +508,43 @@ func TestCheck_Run_CachedNoProfileFailure_ReportsFailure(t *testing.T) {
 		return assert.Contains(t, tags, "error:no_profile")
 	}))
 	reqs.sender.AssertCalled(t, "Commit")
+}
+
+func TestCheck_Run_CachedNoProfileFailure_ExpiresAndRetries(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+
+	device := createTestDevice()
+	device.Profile = ""
+	assert.NoError(t, comp.RegisterDevice(device))
+	dc, err := comp.devices.Get(device.DeviceID())
+	assert.NoError(t, err)
+	dc.noMatchingProfileUntil = reqs.clock.Now().Add(time.Hour)
+
+	reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Commit").Return()
+
+	err = comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	assert.ErrorContains(t, err, "no matching NCM profile")
+	assert.False(t, reqs.connFactory.conn.Opened, "cached miss should not connect")
+
+	reqs.clock.Add(time.Hour + time.Second)
+	_ = comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	assert.True(t, reqs.connFactory.conn.Opened, "expired cache should trigger a new profile search")
+}
+
+func TestFindMatchingProfile_RetryableErrorNotDefinitive(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	conn := &retryableVerifyConn{MockConnection: reqs.connFactory.conn}
+	_, ok, retryErr := comp.findMatchingProfile(t.Context(), conn)
+	assert.False(t, ok)
+	assert.Error(t, retryErr)
+}
+
+// retryableVerifyConn fails every Verify with a connectivity error.
+type retryableVerifyConn struct{ *MockConnection }
+
+func (c *retryableVerifyConn) Verify(_ context.Context) error {
+	return types.WrapErrorf(types.ErrCannotConnect, "connection lost")
 }
 
 func TestCheck_Run_MultipleNonBlockingErrors_CountsOnce(t *testing.T) {
@@ -510,11 +629,11 @@ func TestCheck_FindMatchingProfile(t *testing.T) {
 	err := comp.RegisterDevice(device)
 	assert.NoError(t, err)
 
-	conn, err := reqs.connFactory.Connect(device)
+	conn, err := reqs.connFactory.Connect(t.Context(), device)
 	require.NoError(t, err)
 
 	// Run the profile matching function
-	actual, ok := comp.findMatchingProfile(t.Context(), conn)
+	actual, ok, _ := comp.findMatchingProfile(t.Context(), conn)
 	assert.True(t, ok)
 	if assert.NotNil(t, actual) {
 		assert.Equal(t, "p2", string(actual.Name))
@@ -529,12 +648,13 @@ func TestCheck_FindMatchingProfile_Failure(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Remove the version command for the test to fail
-	conn, err := reqs.connFactory.Connect(device)
+	conn, err := reqs.connFactory.Connect(t.Context(), device)
 	require.NoError(t, err)
 
 	// Run the profile matching function
-	_, ok := comp.findMatchingProfile(t.Context(), conn)
+	_, ok, retryErr := comp.findMatchingProfile(t.Context(), conn)
 	assert.False(t, ok)
+	assert.NoError(t, retryErr, "a non-matching device is a definitive miss")
 }
 
 func TestRetrieveConfig_HashWithoutStore(t *testing.T) {
@@ -554,4 +674,65 @@ func TestRetrieveConfig_HashWithoutStore(t *testing.T) {
 	assert.Equal(t, a.Content, b.Content, "redacted content should be identical")
 	assert.NotEmpty(t, a.ConfigHash)
 	assert.NotEqual(t, a.ConfigHash, b.ConfigHash, "hash must reflect redacted values")
+}
+
+// countingConn is a Connection that counts how often it is closed.
+type countingConn struct {
+	ncmremote.Connection
+	closes atomic.Int32
+}
+
+func (c *countingConn) Close() error {
+	c.closes.Add(1)
+	return nil
+}
+
+func TestCloseOnDone_ClosesWhenContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := &countingConn{}
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := newCloseOnDone(ctx, inner)
+		synctest.Wait()
+		assert.Zero(t, inner.closes.Load(), "connection closed before ctx ended")
+
+		cancel()
+		synctest.Wait()
+		assert.EqualValues(t, 1, inner.closes.Load())
+
+		// A later Close doesn't close the connection again.
+		assert.NoError(t, conn.Close())
+		assert.EqualValues(t, 1, inner.closes.Load())
+	})
+}
+
+func TestCloseOnDone_CloseBeforeContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := &countingConn{}
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := newCloseOnDone(ctx, inner)
+		assert.NoError(t, conn.Close())
+		assert.NoError(t, conn.Close())
+		cancel()
+		synctest.Wait()
+		assert.EqualValues(t, 1, inner.closes.Load())
+	})
+}
+
+func TestRollbackConfig_HasDeadline(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	device := createTestDevice()
+	require.NoError(t, comp.RegisterDevice(device))
+	raw := "interface GigabitEthernet0/1"
+	version, _, err := reqs.store.StoreConfig(device.DeviceID(), types.RUNNING, raw, ncmstore.HashConfig(raw))
+	require.NoError(t, err)
+
+	start := time.Now()
+	_, rberr := comp.RollbackConfig(t.Context(), device.DeviceID(), version, ncmstore.HashConfig(raw))
+	// The mock connection can't push, so the rollback fails after connecting.
+	require.Error(t, rberr)
+	require.NotNil(t, reqs.connFactory.conn.PushCtx, "rollback should have tried to push")
+	deadline, ok := reqs.connFactory.conn.PushCtx.Deadline()
+	require.True(t, ok, "rollback should run with a deadline")
+	assert.WithinDuration(t, start.Add(rollbackTimeout), deadline, time.Minute)
+	assert.True(t, reqs.connFactory.conn.Closed)
 }

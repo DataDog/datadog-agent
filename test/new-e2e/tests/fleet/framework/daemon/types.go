@@ -3,8 +3,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package daemon contains the payloads the fleet and installer e2e tests exchange with the installer daemon.
+// Package daemon runs installer daemon commands for the fleet and installer e2e tests, and holds
+// the payloads they exchange with the daemon.
 package daemon
+
+import "encoding/json"
 
 // PackageEntry is a package entry in the catalog passed to `datadog-installer daemon set-catalog`.
 type PackageEntry struct {
@@ -35,22 +38,6 @@ type PackageStatus struct {
 type InstallerStatus struct {
 	Version  string        `json:"version"`
 	Packages PackageStatus `json:"packages"`
-}
-
-// PackageStatusLegacy is the state of a package, as reported by the daemon /status endpoint of
-// older installers.
-type PackageStatusLegacy struct {
-	Version StableExperimentStatus `json:"Version"`
-	Config  StableExperimentStatus `json:"Config"`
-
-	LegacyVersionStable     string `json:"Stable"`
-	LegacyVersionExperiment string `json:"Experiment"`
-}
-
-// InstallerStatusLegacy is the output of the daemon /status endpoint of older installers.
-type InstallerStatusLegacy struct {
-	Version  string                         `json:"version"`
-	Packages map[string]PackageStatusLegacy `json:"packages"`
 }
 
 // RemoteConfigState is the state of the remote config.
@@ -93,3 +80,28 @@ const (
 	TaskStateDone  = 2
 	TaskStateError = 4
 )
+
+// FileOperationType is the type of operation to perform on the config.
+type FileOperationType string
+
+const (
+	// FileOperationMergePatch merges the config at the given path with the given JSON merge patch (RFC 7396).
+	FileOperationMergePatch FileOperationType = "merge-patch"
+	// FileOperationJQ transforms the config at the given path by running a jq transform over it.
+	FileOperationJQ FileOperationType = "jq"
+)
+
+// ConfigOperations is the list of operations to perform on the config.
+type ConfigOperations struct {
+	DeploymentID   string          `json:"deployment_id"`
+	FileOperations []FileOperation `json:"file_operations"`
+}
+
+// FileOperation is the operation to perform on a config.
+type FileOperation struct {
+	FileOperationType FileOperationType `json:"file_op"`
+	FilePath          string            `json:"file_path"`
+	Patch             json.RawMessage   `json:"patch,omitempty"`
+	Transform         string            `json:"transform,omitempty"`
+	Arguments         json.RawMessage   `json:"arguments,omitempty"`
+}

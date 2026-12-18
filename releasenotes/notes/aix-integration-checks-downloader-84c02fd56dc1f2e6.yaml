@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    On AIX, ship the ``datadog-checks-downloader`` package in the embedded
+    Python so that ``agent integration install <package>==<version>`` can
+    download and verify integration wheels instead of failing because the
+    ``datadog_checks.downloader`` module is missing.

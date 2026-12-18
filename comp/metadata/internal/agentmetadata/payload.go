@@ -28,7 +28,7 @@ type Payload struct {
 	Hostname      string             `json:"hostname"`
 	Timestamp     int64              `json:"timestamp"`
 	Metadata      agentMetadata      `json:"agent_metadata"`
-	FilesMetadata map[string]RawFile `json:"files_metadata,omitempty"`
+	FilesMetadata map[string]RawFile `json:"agent_files_metadata,omitempty"`
 	UUID          string             `json:"uuid"`
 }
 

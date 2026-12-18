@@ -103,13 +103,41 @@ func TestCacheGroupIsolationAndHotPath(t *testing.T) {
 	a, _ := c.Match(Group{Host: "a"}, "abc 123", 1)
 	b, _ := c.Match(Group{Host: "b"}, "abc 123", 1)
 	require.NotEqual(t, a.SeriesName, b.SeriesName)
+	require.NotEmpty(t, a.SignatureString())
 	allocs := testing.AllocsPerRun(1000, func() {
 		got, evicted := c.Match(Group{Host: "a"}, "abc 123", 2)
-		if got != a || len(evicted) != 0 {
+		if got != a || len(evicted) != 0 || got.SignatureString() == "" {
 			t.Fatal("warm lookup changed identity")
 		}
 	})
 	require.Zero(t, allocs, "warm lookup must not allocate tokens or signature strings")
+}
+
+func TestCacheMinEmitCountSuppressesUnemittedEvictions(t *testing.T) {
+	cfg := cacheTestConfig()
+	cfg.MaxPatternsPerGroup = 2
+	cfg.MinEmitCount = 3
+	c := NewCache(cfg)
+
+	unemitted, _ := c.Match(Group{}, "alpha", 1)
+	require.Equal(t, uint64(1), unemitted.Count())
+
+	emitted, _ := c.Match(Group{}, "123456", 2)
+	c.Match(Group{}, "123456", 3)
+	c.Match(Group{}, "123456", 4)
+	require.Equal(t, uint64(3), emitted.Count())
+
+	// Evicting the unemitted pattern (count 1 < 3) must not report an eviction.
+	third, evicted := c.Match(Group{}, "--- :::", 5)
+	require.NotSame(t, unemitted, third)
+	require.NotSame(t, emitted, third)
+	require.Empty(t, evicted)
+
+	// Evicting the emitted pattern (count 3 >= 3) must report its SeriesName.
+	fourth, evicted := c.Match(Group{}, "/// ???", 6)
+	require.NotSame(t, emitted, fourth)
+	require.NotSame(t, third, fourth)
+	require.Equal(t, []string{emitted.SeriesName}, evicted)
 }
 
 func TestCacheInputWindowAndChurn(t *testing.T) {
@@ -120,7 +148,7 @@ func TestCacheInputWindowAndChurn(t *testing.T) {
 	a, _ := c.Match(Group{}, prefix+" 123", 1)
 	b, _ := c.Match(Group{}, prefix+" xyz", 1)
 	require.Same(t, a, b)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		c.Match(Group{Host: strings.Repeat("x", i%20)}, strings.Repeat("a", i%10+1), int64(i+2))
 		require.LessOrEqual(t, c.Len(), cfg.MaxPatterns)
 		require.LessOrEqual(t, len(c.groups), cfg.MaxGroups)

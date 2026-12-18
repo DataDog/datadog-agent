@@ -22,6 +22,7 @@ If the board is not found in `.ddqa/config.toml`, default to `"To Do"` and log a
 Use `mcp__atlassian__searchJiraIssuesUsingJql` with:
 - `cloudId`: `datadoghq.atlassian.net`
 - `fields`: `["summary", "description", "status", "assignee", "labels", "issuetype", "created", "priority", "parent"]`
+- `view`: `"evidence"` (the default compact view drops `description` and `parent`)
 - `maxResults`: 50
 
 ### JQL template
@@ -30,7 +31,8 @@ Use `mcp__atlassian__searchJiraIssuesUsingJql` with:
 project = <BOARD>
   AND status = "<INITIAL_STATUS>"
   AND assignee is EMPTY
-  AND "Parent" is EMPTY
+  AND issuetype not in subTaskIssueTypes()
+  AND issuetype != Epic
   AND created <= "<BEFORE_DATE>"
   AND (labels is EMPTY OR labels != "do-not-autosolve")
 ORDER BY created ASC
@@ -42,13 +44,18 @@ The JQL gets you candidates. You still must evaluate each one before claiming.
 
 ## Evaluating a Candidate
 
-For each candidate, fetch full details:
+For each candidate, fetch full details and comments:
 ```
 mcp__atlassian__getJiraIssue(
   cloudId="datadoghq.atlassian.net",
   issueIdOrKey="<KEY>",
   fields=["summary", "description", "status", "assignee", "labels",
-          "comment", "priority", "issuetype", "parent", "created"]
+          "priority", "issuetype", "parent", "created"],
+  view="evidence"
+)
+mcp__atlassian__listJiraIssueComments(
+  cloudId="datadoghq.atlassian.net",
+  issueIdOrKey="<KEY>"
 )
 ```
 
@@ -84,52 +91,52 @@ Save your `accountId` for subsequent calls.
 mcp__atlassian__editJiraIssue(
   cloudId="datadoghq.atlassian.net",
   issueIdOrKey="<KEY>",
-  fields={"assignee": {"accountId": "<YOUR_ACCOUNT_ID>"}}
+  assignee={"id": "<YOUR_ACCOUNT_ID>"}
 )
 ```
 
-POST-ACTION verify: re-fetch the issue and confirm `assignee.accountId` matches yours.
+POST-ACTION verify: re-fetch the issue with `view="evidence"` and confirm `assignee.accountId` matches yours.
 
 ### Step 3: Add to the current sprint
 
-Fetch your active sprint ID and move the ticket into it:
+Fetch your active sprint ID and move the ticket into it. The site has more than one custom field named Sprint, so the JQL names the field by its ID, `cf[10020]`:
 
 ```
 mcp__atlassian__searchJiraIssuesUsingJql(
   cloudId="datadoghq.atlassian.net",
-  jql='project = <BOARD> AND sprint in openSprints() AND sprint not in futureSprints()',
-  fields=["summary", "sprint"],
+  jql='project = <BOARD> AND cf[10020] in openSprints() AND cf[10020] not in futureSprints()',
+  fields=["summary", "customfield_10020"],
   maxResults=1
 )
 ```
 
-Extract the `sprint.id` from the result, then:
+Take the `id` of the sprint whose `state` is `active` from `fields.customFields.Sprint.value`, then:
 
 ```
-mcp__atlassian__editJiraIssue(
+mcp__atlassian__transitionJiraIssue(
   cloudId="datadoghq.atlassian.net",
   issueIdOrKey="<KEY>",
-  fields={"customfield_10020": <SPRINT_ID>}
+  sprint={"id": "<SPRINT_ID>"}
 )
 ```
 
-**IMPORTANT:** Pass `<SPRINT_ID>` as a bare integer (e.g. `50028`), NOT as an object (`{"id": 50028}`). The API returns "Number value expected" if you pass an object.
+Pass `<SPRINT_ID>` as a string (e.g. `"50028"`).
 
-POST-ACTION verify: re-fetch the issue and confirm the sprint field is set.
+POST-ACTION verify: re-fetch the issue with `fields=["customfield_10020"]` and confirm the sprint is set.
 
-If no open sprint is found or the edit fails, log a warning in `AUTO_JIRA.md` and continue — this is non-blocking.
+If no open sprint is found or the move fails, log a warning in `AUTO_JIRA.md` and continue.
 
 ### Step 4: Add a start comment
 
 ```
-mcp__atlassian__addCommentToJiraIssue(
+mcp__atlassian__addOrEditJiraIssueComment(
   cloudId="datadoghq.atlassian.net",
   issueIdOrKey="<KEY>",
-  body="Starting autonomous implementation.\n\n— Auto-JIRA (https://github.com/DataDog/datadog-agent/blob/main/.agents/skills/auto-jira/SKILL.md)"
+  commentBody="Starting autonomous implementation.\n\n— Auto-JIRA (https://github.com/DataDog/datadog-agent/blob/main/.agents/skills/auto-jira/SKILL.md)"
 )
 ```
 
-POST-ACTION verify: fetch the issue comments and confirm the comment appears.
+POST-ACTION verify: call `listJiraIssueComments` with `orderBy="-created"` and confirm the comment appears.
 
 Update `AUTO_JIRA.md`:
 ```markdown

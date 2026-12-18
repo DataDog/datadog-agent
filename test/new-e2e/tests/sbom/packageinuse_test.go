@@ -242,9 +242,9 @@ type usageOnlyKubeadmSuite struct {
 }
 
 // packageInUseProvisioner provisions the RHEL 10 single-node kubeadm cluster of
-// TestSBOMKubeadmSuite with the SBOM workloads, and the Agent with
-// packageInUseHelmValues and helmValues. The fake intake keeps an hour of SBOMs,
-// and each query reads them all.
+// TestSBOMKubeadmSuite with the SBOM workloads and the SBOM targets that run
+// their application, and the Agent with packageInUseHelmValues and helmValues.
+// The fake intake keeps an hour of SBOMs, and each query reads them all.
 func packageInUseProvisioner(helmValues string) provisioners.TypedProvisioner[environments.Kubernetes] {
 	return provkubeadm.Provisioner(
 		provkubeadm.WithRunOptions(
@@ -254,8 +254,8 @@ func packageInUseProvisioner(helmValues string) provisioners.TypedProvisioner[en
 				scenec2.WithOS(e2eos.RedHat10),
 				scenec2.WithInstanceType("t3.2xlarge"),
 			),
-			scenkubeadm.WithFakeintakeOptions(fakeintake.WithCPU(2048), fakeintake.WithMemory(4096), fakeintake.WithRetentionPeriod(sbomHostRetentionPeriod)),
-			scenkubeadm.WithDeploySBOMWorkloads(),
+			scenkubeadm.WithFakeintakeOptions(fakeintake.WithCPU(4096), fakeintake.WithMemory(8192), fakeintake.WithRetentionPeriod(sbomHostRetentionPeriod)),
+			scenkubeadm.WithDeploySBOMApps(),
 			scenkubeadm.WithAgentOptions(
 				kubernetesagentparams.WithDualShipping(),
 				kubernetesagentparams.WithTimeout(900),
@@ -328,6 +328,35 @@ func (s *packageInUseSuite) assertUsageOnlyDeployment() {
 		assert.Falsef(c, strings.Contains(log, "event monitoring cws consumer initialized"), "system-probe logged the CWS consumer")
 		assert.NotEmpty(c, hostScans(c, log), "system-probe logged no scan of the host packages through the root of init")
 	}, 5*time.Minute, 10*time.Second, "system-probe never ran the usage enrichment alone")
+}
+
+// TestApplicationTargets checks the targets that run their application, which
+// the usage of application packages starts from: their applications run from
+// their first start, and their SBOMs list the jars of Tomcat, and the Debian
+// packages the distroless image lists in status.d alone.
+func (s *packageInUseSuite) TestApplicationTargets() {
+	for _, tc := range []struct{ workload, repo, purl string }{
+		{"sbom-tomcat", "tomcat", "pkg:maven/"},
+		{"sbom-distroless-python", "python3-debian12", "pkg:deb/debian/"},
+	} {
+		s.Run(tc.repo, func() {
+			s.EventuallyWithTf(func(c *assert.CollectT) {
+				status := s.mainContainerStatus(c, tc.workload)
+				require.NotNilf(c, status.State.Running, "the %s container waits to run", tc.workload)
+				sboms := s.repoUsageSBOMs(c, tc.repo)
+				require.NotEmptyf(c, sboms, "no %s SBOM yet", tc.repo)
+				newest := lo.MaxBy(sboms, func(a, b usageSBOM) bool { return a.collected.After(b.collected) })
+				s.T().Logf("PKG-IN-USE[%s] application: %d components in the newest of %d SBOMs", tc.repo, len(newest.components), len(sboms))
+				assert.Truef(c, hasComponentWithPurlPrefix(newest.components, tc.purl), "the %s SBOM lists no %s component", tc.repo, tc.purl)
+				// 15m: run on its own, the subtest waits out the first scans of
+				// the images, which land ~10-15m into the run.
+			}, 15*time.Minute, 30*time.Second, "the %s SBOM never listed %s components", tc.repo, tc.purl)
+			// An application that fails, or that the memory limit kills,
+			// restarts its container.
+			restarts := s.mainContainerStatus(s.T(), tc.workload).RestartCount
+			s.Zerof(restarts, "the %s container restarted %d times", tc.workload, restarts)
+		})
+	}
 }
 
 // TestPackageInUse drives the full not-in-use -> in-use -> stale -> security ->
@@ -639,7 +668,7 @@ func (s *packageInUseSuite) workloadScans(t require.TestingT, d pkgInUseDistro, 
 	require.NotEmptyf(t, id, "no container ID for the %s workload", d.workload)
 
 	var scans []time.Time
-	for _, line := range strings.Split(s.systemProbeLog(t, since), "\n") {
+	for line := range strings.SplitSeq(s.systemProbeLog(t, since), "\n") {
 		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if !strings.Contains(msg, "new sbom generated for '"+id+"'") {
 			continue
@@ -1066,7 +1095,7 @@ func (s *packageInUseSuite) systemProbeLog(t require.TestingT, since int64) stri
 // with the timestamps of the kubelet, records a scan of the host packages.
 func hostScans(t require.TestingT, log string) []time.Time {
 	var scans []time.Time
-	for _, line := range strings.Split(log, "\n") {
+	for line := range strings.SplitSeq(log, "\n") {
 		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if !strings.Contains(msg, "Generating SBOM for ") || !strings.HasSuffix(msg, "/proc/1/root") {
 			continue
@@ -1863,6 +1892,21 @@ func systemProbeStatus(t require.TestingT, agent corev1.Pod) corev1.ContainerSta
 		return status.Name == "system-probe"
 	})
 	require.Truef(t, ok, "the Agent pod %s runs no system-probe", agent.Name)
+	return status
+}
+
+// mainContainerStatus returns the status of the main container of the pod of
+// workload.
+func (s *packageInUseSuite) mainContainerStatus(t require.TestingT, workload string) corev1.ContainerStatus {
+	pods, err := s.Env().KubernetesCluster.Client().CoreV1().Pods(sbomtargets.Namespace).List(s.T().Context(), metav1.ListOptions{
+		LabelSelector: fields.OneTermEqualSelector("app", workload).String(),
+	})
+	require.NoErrorf(t, err, "failed to list the %s pods", workload)
+	require.NotEmptyf(t, pods.Items, "no %s pod", workload)
+	status, ok := lo.Find(pods.Items[0].Status.ContainerStatuses, func(status corev1.ContainerStatus) bool {
+		return status.Name == "main"
+	})
+	require.Truef(t, ok, "the %s pod runs no main container", workload)
 	return status
 }
 

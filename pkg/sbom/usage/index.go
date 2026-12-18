@@ -118,6 +118,10 @@ func Join(x *Index, r *Report) []Usage {
 
 // A Builder builds an Index. The zero value is ready to use.
 type Builder struct {
+	// MergedSbin gives a path under /usr/sbin or /sbin the key of its
+	// /usr/bin form as well, for a root that links /usr/sbin to bin.
+	MergedSbin bool
+
 	components []Component
 	keys       []uint64
 	owners     []uint32
@@ -156,20 +160,46 @@ func (b *Builder) add(key uint64, p string, owner uint32) {
 // Build returns the index of the components added, for the BOM with the serial
 // number serial that a scan from scanStart to scanEnd produced. It leaves out
 // a key that two paths share, which would credit a component for the run of
-// another path. A path under one of mergedDirs also gets the key of its
-// usr-merged alias under /usr, and back, when no component claims the alias,
-// since processes reach either through the other on a usr-merged root.
+// another path. A path under one of mergedDirs also gets the keys of its
+// usr-merged aliases, under /usr and back, and from sbin to /usr/bin with
+// MergedSbin, when no component claims them, since processes reach either
+// through the other on a usr-merged root. An alias of paths of two
+// components, as /usr/bin/X is of /bin/X and /sbin/X, credits neither.
 func (b *Builder) Build(serial string, scanStart, scanEnd time.Time) *Index {
-	for i, n := 0, len(b.keys); i < n; i++ {
+	// alias is what an alias key stands for: its first path and owner, and
+	// whether others differ.
+	type alias struct {
+		path                  string
+		owner                 uint32
+		morePaths, moreOwners bool
+	}
+	aliases := make(map[uint64]*alias)
+	var aliasKeys []uint64
+	var aliasOwners []uint32
+	for i := range b.keys {
 		p := b.paths[b.keys[i]]
-		alias := pathAlias(p)
-		if p == "" || alias == "" {
+		if p == "" {
 			continue
 		}
-		key := Key(alias)
-		if _, claimed := b.paths[key]; !claimed {
+		for _, other := range pathAliases(p, b.MergedSbin) {
+			key := Key(other)
+			if _, claimed := b.paths[key]; claimed {
+				continue
+			}
+			if a, ok := aliases[key]; !ok {
+				aliases[key] = &alias{path: p, owner: b.owners[i]}
+			} else {
+				a.morePaths = a.morePaths || a.path != p
+				a.moreOwners = a.moreOwners || a.owner != b.owners[i]
+			}
+			aliasKeys = append(aliasKeys, key)
+			aliasOwners = append(aliasOwners, b.owners[i])
+		}
+	}
+	for i, key := range aliasKeys {
+		if a := aliases[key]; !a.morePaths || !a.moreOwners {
 			b.keys = append(b.keys, key)
-			b.owners = append(b.owners, b.owners[i])
+			b.owners = append(b.owners, aliasOwners[i])
 		}
 	}
 

@@ -103,7 +103,7 @@ func NewActivityTreeNodeStats() *Stats {
 	}
 
 	// generate counters
-	for i := model.EventType(0); i < model.MaxKernelEventType; i++ {
+	for i := range model.MaxKernelEventType {
 		spet := &statsPerEventType{
 			processedCount: atomic.NewUint64(0),
 			addedCount: map[NodeGenerationType]*atomic.Uint64{
@@ -143,10 +143,7 @@ func (stats *Stats) ApproximateSize() int64 {
 // backings, map buckets, struct headers). Used by V2 callers for max-size checks and
 // the profile_size RAM metric.
 func (stats *Stats) HeapSize() int64 {
-	if stats.SizeBytes == 0 {
-		return stats.ApproximateSize()
-	}
-	return stats.SizeBytes
+	return max(0, stats.SizeBytes)
 }
 
 // SendStats sends metrics to Datadog. extraTags are added to the per-profile v2 metrics.

@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"errors"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -95,6 +96,8 @@ func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
 	return &LogFailureDetector{config: cfg, lastRead: make(map[observer.SeriesRef]seriesStatus)}
 }
 
+func (d *LogFailureDetector) effectiveConfig() any { return d.config }
+
 func (d *LogFailureDetector) DetectorPointWindow() observer.DetectorPointWindow {
 	return observer.DetectorPointWindow{MinPoints: logFailureMinIntervals, MaxPoints: int(logFailureWindowSeconds / defaultLogCountBucketSeconds)}
 }
@@ -110,10 +113,8 @@ func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) {
 }
 func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	var out observer.DetectionResult
-	for _, namespace := range filter.ExcludeNamespaces {
-		if namespace == LogErrorCountExtractorName {
-			return out
-		}
+	if slices.Contains(filter.ExcludeNamespaces, LogErrorCountExtractorName) {
+		return out
 	}
 	aggs, n := detectorAggregations(filter.Aggregations)
 	aggs, n = detectorTypeAggregations(metrics.CountType, filter, aggs, n)
@@ -179,8 +180,8 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 // newestQualifiedBucket returns the newest positive bucket after newAfter
 // whose window, ending at that bucket, satisfies the rule. Points are ascending.
 func (d *LogFailureDetector) newestQualifiedBucket(points []observer.Point, newAfter int64) (int64, float64, bool) {
-	for i := len(points) - 1; i >= 0; i-- {
-		candidate := points[i]
+	for i, candidate := range slices.Backward(points) {
+
 		if candidate.Timestamp <= newAfter {
 			break
 		}

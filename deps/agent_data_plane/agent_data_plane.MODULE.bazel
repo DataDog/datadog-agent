@@ -1,26 +1,30 @@
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-VERSION = "1.9.3"
+VERSION = "1.9.6"
 
 SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki"
 
-# FIXME(experiment) DO NOT MERGE: Linux artifacts point to an unreleased saluki dev build
-# (pipeline 158600488, commit 71d428a27cd4dfb2258c243917899cebe1d322c2 on
-# oscar.le.dauphin/truncate-spans-and-cache-sql-obfuscation-d53cd402).
-# darwin/windows still use the VERSION release above.
-DEV_VERSION = "v158600488-71d428a2"
+# FIXME(experiment) DO NOT MERGE: linux-amd64 and linux-arm64 point to an unreleased saluki dev build of main
+# (pipeline 162656583, commit 6c557460357cd0a68fa25504190db01e9081d1f3), which has the native trace intake.
+# FIPS, darwin and windows keep the VERSION release above: saluki publishes no dev tarball for them.
+DEV_VERSION = "v162656583-6c557460"
 
 DEV_SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki/dev"
 
+DEV_HASHES = {
+    "linux-amd64": "b4b5b99b49f33358a01dbc2d166a3faeaeb318d943fe1f7a84ab9adc0d2f7b2f",
+    "linux-arm64": "d46242cad90123b53a5c5d744a0fb076ce3038a22bc7776dd36d431c6e1a7bbc",
+}
+
 HASHES = {
-    "linux-amd64": "efe894cefa612d56f43acf5512285db00803d7a343f4c9023483839b84ca6b25",
-    "linux-arm64": "500dce567f433d574081ff497c72438feff168eb0ebf3ef0fbb13cd31b8c05e5",
-    "fips-linux-amd64": "640370d4e937b40b5fed9f6d6a87ebf6ec7f0b6db01823698a7c3447a6004c96",
-    "fips-linux-arm64": "71dae90eaac7d2ccca1ebd519e6a74e19ab48dc3b304cccf0ec49b1da998b9de",
-    "darwin-amd64": "f9ad4e1024f8bc1ae5561a4756b50b70672e08ac2b7760753e51e4f6b8c6b6c8",
-    "darwin-arm64": "7ff440748db5ac462bf3cf6934868f0e7148398da22ebc32d256e0f98f2d6f0d",
-    "windows-amd64": "b6e2ec0f7fc62560b7168a9aa40f99c6f89bec58305e5c3786b6bce7dd95a9e3",
-    "windows-amd64-fips": "5351016ece6104e1555b82a10797fa7dcaed7ad4e535e4feac162ce628e4fe44",
+    "linux-amd64": "b69595201959bfb9d052fd9704bb09a141d016d2f343f3793f20b3311a891a1f",
+    "linux-arm64": "ad726efe7a3e6401d2ab6cf22c9767875f3ff703fd9fe0744f2d1cdf48277e3d",
+    "fips-linux-amd64": "5155dd5f226c67c99e71bc0a2092479d977a19480936b8c3d9184b8847ff9cb9",
+    "fips-linux-arm64": "91256d7d3bfa1b2784e97b4c14acb5d4032736190ded066fe3a98ab22988f238",
+    "darwin-amd64": "3f3b9c02c33947c89ea2dd7c4ffa081a86f1d12e2e6f28750b2d966dad3f94be",
+    "darwin-arm64": "132576f8254c21772fc704f150c0d68fd05c664050f3680bb163dfb0a030a32b",
+    "windows-amd64": "7bbee2febeed7b7f697a6a8bd39f2591b13da5798b1950a982439ecafb449aa4",
+    "windows-amd64-fips": "f25c28c20a73f2776258cc1c2ce4afe0ffab23aed82e3fc07d2a4d74e008a142",
 }
 
 _BUILD_FILE_CONTENT = """\
@@ -61,12 +65,15 @@ _ARTIFACTS = {
         build_file_content = _BUILD_FILE_CONTENT.format(
             binary_name = "agent-data-plane.exe" if os == "windows" else "agent-data-plane",
         ),
-        sha256 = HASHES[hash_key],
+        sha256 = DEV_HASHES.get(
+            hash_key,
+            HASHES[hash_key],
+        ),
         url = "{base}/agent-data-plane-{version}-{target}.{ext}".format(
-            base = DEV_SOURCE_URL_BASE if os == "linux" else SOURCE_URL_BASE,
+            base = DEV_SOURCE_URL_BASE if hash_key in DEV_HASHES else SOURCE_URL_BASE,
             ext = "zip" if os == "windows" else "tar.gz",
             target = hash_key,
-            version = DEV_VERSION if os == "linux" else VERSION,
+            version = DEV_VERSION if hash_key in DEV_HASHES else VERSION,
         ),
     )
     for hash_key, os in _ARTIFACTS.items()

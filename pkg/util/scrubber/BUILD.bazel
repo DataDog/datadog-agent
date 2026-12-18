@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "config_secrets.go",
         "default.go",
+        "image_history.go",
         "json_scrubber.go",
         "scrubber.go",
         "yaml_scrubber.go",
@@ -23,11 +24,13 @@ dd_agent_go_test(
     srcs = [
         "config_secrets_test.go",
         "default_test.go",
+        "image_history_test.go",
         "json_scrubber_test.go",
+        "schema_sensitive_keys_test.go",
         "scrubber_test.go",
         "yaml_scrubber_test.go",
     ],
-    data = glob(["test/**"]),
+    data = glob(["test/**"]) + ["//tasks/schema:sensitive_keys.yaml"],
     embed = [":scrubber"],
     deps = [
         "@com_github_stretchr_testify//assert",
