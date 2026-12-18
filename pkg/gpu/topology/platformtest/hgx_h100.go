@@ -49,15 +49,22 @@ func HGXH100() *Platform {
 	var switches []nvml.PciInfo
 	for s := range 4 {
 		busID := fmt.Sprintf("0000:%02x:00.0", 0xc1+s)
-		b.Device(switchRC, busID, 0x10de, 0x068000)
-		switches = append(switches, MustParseBusID(busID))
+		switches = append(switches, b.NVSwitch(
+			switchRC,
+			busID,
+			fmt.Sprintf("SWX-00000000-0000-0000-0000-00000000000%d", s),
+			"96.10.6d.00.01",
+			fmt.Sprintf("%04x", s),
+		))
 	}
 	linksPerSwitch := []int{5, 4, 4, 5}
+	nextSwitchPort := make([]uint32, len(switches))
 	for _, gpu := range gpus {
 		port := 0
 		for s, n := range linksPerSwitch {
 			for range n {
-				b.SwitchLink(gpu, port, switches[s])
+				b.SwitchLinkPort(gpu, port, switches[s], nextSwitchPort[s])
+				nextSwitchPort[s]++
 				port++
 			}
 		}
