@@ -48,7 +48,7 @@ our (%unified_info, %config, %target);
 configdata->import();
 
 my (%sources, %defines, %generated);
-my @modules = grep { !m{^test/} } @{$unified_info{modules}};
+my @modules = grep { !m{^test/} && !$unified_info{attributes}{modules}{$_}{noinst} } @{$unified_info{modules}};
 for my $unit ('libcrypto', 'libssl', 'apps/openssl', 'apps/libapps.a',
               'providers/libdefault.a', 'providers/libcommon.a',
               'providers/liblegacy.a', @modules) {

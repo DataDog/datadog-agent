@@ -111,20 +111,10 @@ SOURCES = {
             "engines/e_capi.c",
         ],
     },
-    "engines/dasync": {
-        "common": [
-            "engines/e_dasync.c",
-        ],
-    },
     "engines/loader_attic": {
         "common": [
             "crypto/pem/pvkfmt.c",
             "engines/e_loader_attic.c",
-        ],
-    },
-    "engines/ossltest": {
-        "common": [
-            "engines/e_ossltest.c",
         ],
     },
     "engines/padlock": {
@@ -1548,16 +1538,10 @@ DEFINES = {
     "engines/capi": {
         "common": [],
     },
-    "engines/dasync": {
-        "common": [],
-    },
     "engines/loader_attic": {
         "common": [
             "OPENSSL_NO_PROVIDER_CODE",
         ],
-    },
-    "engines/ossltest": {
-        "common": [],
     },
     "engines/padlock": {
         "common": [],

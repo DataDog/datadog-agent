@@ -169,6 +169,7 @@ def _win_resource(unit):
             "-o",
             "$@",
         ],
+        tags = ["manual"],
         target_compatible_with = [_WIN],
     )
 
@@ -244,6 +245,7 @@ def native_openssl(name):
         _generate(platform, target)
     for unit in _RESOURCES:
         _win_resource(unit)
+    # OpenSSL build.info lists compilation units only, not internal headers or #include'd .inc/.c fragments.
     headers = native.glob([
         "apps/**/*.h",
         "providers/**/*.inc",
@@ -261,6 +263,7 @@ def native_openssl(name):
     cc_library(
         name = "internal_headers",
         textual_hdrs = headers + _select({p: [_prefix(p) + f for f in _generated(p) if f.endswith(".h")] for p in TARGETS}),
+        tags = ["manual"],
     )
     for unit in SOURCES:
         _objects(unit)
@@ -268,15 +271,18 @@ def native_openssl(name):
         native.filegroup(
             name = unit + "_exports",
             srcs = _select({p: _export_files(unit, p) for p in TARGETS}),
+            tags = ["manual"],
         )
     for unit, alias_name in [("libcrypto", "crypto_file"), ("libssl", "ssl_file")]:
         native.alias(
             name = alias_name,
             actual = select({os: _binary(unit, os) for os in [_LINUX, _MAC, _WIN]}),
+            tags = ["manual"],
         )
     native.alias(
         name = "cli_file",
         actual = _binary("apps/openssl", None),
+        tags = ["manual"],
     )
     for folder in ["engines-3", "ossl-modules"]:
         copy_to_directory(
@@ -287,6 +293,7 @@ def native_openssl(name):
             }),
             root_paths = ["plugins/lib/" + folder],
             out = "openssl/lib/" + folder,
+            tags = ["manual"],
         )
     _install(name)
 
@@ -300,12 +307,19 @@ def _install(name):
         srcs = headers,
         root_paths = ["include"] + [_prefix(p) + "include" for p in TARGETS],
         out = "openssl/include",
+        tags = ["manual"],
+    )
+    cc_library(
+        name = "headers",
+        hdrs = headers,
+        includes = ["include"] + _select({p: [_prefix(p) + "include"] for p in TARGETS}),
+        tags = ["manual"],
     )
     cc_library(
         name = "native_libs",
         srcs = [":ssl_file", ":crypto_file"],
-        hdrs = headers,
-        includes = ["include"] + _select({p: [_prefix(p) + "include"] for p in TARGETS}),
+        deps = [":headers"],
+        tags = ["manual"],
     )
 
     # Generate deterministic COFF import libraries usable by both MinGW and
@@ -318,11 +332,13 @@ def _install(name):
             tool = "@llvm//tools:llvm-dlltool",
             args = ["-m", "i386:x86-64", "-d", "$(location " + exports + ")", "-D", "lib" + lib + "-3-x64.dll", "-l", "$@"],
             outs = ["openssl/lib/lib" + lib + ".lib"],
+            tags = ["manual"],
             target_compatible_with = [_WIN],
         )
         native.alias(
             name = lib + "_link",
             actual = select({_WIN: ":" + lib + "_import", _DEFAULT: ":" + lib + "_file"}),
+            tags = ["manual"],
         )
         for os, suffix in [(_LINUX, ".so"), (_MAC, ".dylib")]:
             copy_file(
@@ -330,6 +346,7 @@ def _install(name):
                 src = ":" + lib + "_file",
                 out = "openssl/lib/lib" + lib + suffix,
                 allow_symlink = True,
+                tags = ["manual"],
                 target_compatible_with = [os],
             )
     copy_to_directory(
@@ -337,6 +354,7 @@ def _install(name):
         srcs = ["apps/openssl.cnf", "apps/ct_log_list.cnf"],
         root_paths = ["apps"],
         out = "openssl/ssl",
+        tags = ["manual"],
     )
     extras = [":public_headers"] + select({
         _WIN: [":ssl_import", ":crypto_import"],
@@ -353,6 +371,7 @@ def _install(name):
         }),
         root_paths = ["openssl"],
         out = "install",
+        tags = ["manual"],
     )
     _installation(
         name = name,
@@ -361,6 +380,7 @@ def _install(name):
         extras = extras,
         modules = [":engines-3", ":ossl-modules"],
         prefix = ":native_prefix",
+        tags = ["manual"],
     )
 
 def _installation_impl(ctx):

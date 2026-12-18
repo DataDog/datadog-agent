@@ -56,6 +56,9 @@ cc_test(
         "@platforms//os:linux": [],
         "@platforms//os:macos": [],
         "//conditions:default": ["@platforms//:incompatible"],
+    }) + select({
+        "@platforms//cpu:armv7": ["@platforms//:incompatible"],
+        "//conditions:default": [],
     }),
-    deps = ["@openssl"],
+    deps = ["@openssl//:headers"],
 )

@@ -29,6 +29,11 @@ class OpenSSLTest(unittest.TestCase):
         )
         self.assertIn("legacy", output)
 
+        engines = [p.name for p in (prefix / "lib" / "engines-3").iterdir()]
+        self.assertTrue(engines)
+        for forbidden in ("ossltest", "dasync"):
+            self.assertFalse(any(name.startswith(forbidden) for name in engines), engines)
+
 
 if __name__ == "__main__":
     unittest.main()
