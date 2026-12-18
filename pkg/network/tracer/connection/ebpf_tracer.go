@@ -116,7 +116,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_record_longer_than_skb", "Counter measuring the number of TLS hellos whose handshake record continues past the end of the packet", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_truncated", "Counter measuring the number of TLS hellos that continue in a later packet before the socket filter could read their versions", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
-	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields, or ServerHellos with a version no real ServerHello carries", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS Client/Server Hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),

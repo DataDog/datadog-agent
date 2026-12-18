@@ -18,7 +18,7 @@ func newComponent(ch chan string, name string) *component {
 
 func newComponents(num int) (ch chan string, components []*component) {
 	ch = make(chan string, 20) // large enough to cache all events in a test
-	for i := 0; i < num; i++ {
+	for i := range num {
 		name := fmt.Sprintf("c%d", i)
 		components = append(components, newComponent(ch, name))
 	}

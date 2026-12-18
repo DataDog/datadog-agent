@@ -21,7 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -218,11 +218,11 @@ func (ic *InitConfig) applyDefaults() {
 
 // Validate checks that the InitConfig has all required fields and applies defaults where needed
 func (ic *InitConfig) Validate() error {
-	namespace, err := utils.NormalizeNamespace(ic.Namespace)
+	normalized, err := namespace.Normalize(ic.Namespace)
 	if err != nil {
 		return err
 	}
-	ic.Namespace = namespace
+	ic.Namespace = normalized
 
 	if ic.MinCollectionInterval <= 0 {
 		return errors.New("min_collection_interval must be greater than zero")

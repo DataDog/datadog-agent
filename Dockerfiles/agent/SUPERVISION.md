@@ -102,7 +102,7 @@ A closed gate shows as `Skipped` with the reason.
 | `datadog-agent-trace` | `trace-loader`, then `trace-agent` | `apm_config.enabled` or `apm_config.error_tracking_standalone.enabled` |
 | `datadog-agent-process` | `process-agent` | Any `process_config` collection or discovery setting, or `network_config.enabled` or `system_probe_config.enabled` in `system-probe.yaml` |
 | `datadog-agent-sysprobe` | `system-probe` | `network_config.enabled`, `system_probe_config.enabled` or `runtime_security_config.enabled` in `system-probe.yaml`, or `software_inventory.enabled`, unless `system_probe_config.external` is set |
-| `datadog-agent-security` | `security-agent` | `compliance_config.enabled`, or `runtime_security_config.enabled` in `system-probe.yaml` |
+| `datadog-agent-security` | `security-agent` | `compliance_config.enabled` or `runtime_security_config.enabled` |
 | `datadog-agent-otel` | `otel-agent` | `otelcollector.enabled` |
 | `datadog-agent-data-plane` | `agent-data-plane` | `data_plane.enabled` |
 | `datadog-agent-par` | `privateactionrunner` | `private_action_runner.enabled` |

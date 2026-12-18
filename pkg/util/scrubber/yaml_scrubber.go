@@ -262,10 +262,8 @@ func containsReplacement(data interface{}) bool {
 			}
 		}
 	case []interface{}:
-		for _, vv := range v {
-			if containsReplacement(vv) {
-				return true
-			}
+		if slices.ContainsFunc(v, containsReplacement) {
+			return true
 		}
 	}
 	return false
@@ -476,12 +474,7 @@ func containsYamlAlias(node *yaml.Node) bool {
 	if node.Kind == yaml.AliasNode {
 		return true
 	}
-	for _, child := range node.Content {
-		if containsYamlAlias(child) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(node.Content, containsYamlAlias)
 }
 
 func replaceYamlNode(node *yaml.Node, value interface{}) {

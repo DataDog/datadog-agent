@@ -1203,7 +1203,7 @@ func requireHostPID(t require.TestingT, pid string) {
 
 func environHas(environ, name string) bool {
 	prefix := name + "="
-	for _, entry := range strings.Split(environ, "\x00") {
+	for entry := range strings.SplitSeq(environ, "\x00") {
 		if strings.HasPrefix(entry, prefix) {
 			return true
 		}
@@ -1213,7 +1213,7 @@ func environHas(environ, name string) bool {
 
 func environValue(environ, name string) string {
 	prefix := name + "="
-	for _, entry := range strings.Split(environ, "\x00") {
+	for entry := range strings.SplitSeq(environ, "\x00") {
 		if value, ok := strings.CutPrefix(entry, prefix); ok {
 			return value
 		}

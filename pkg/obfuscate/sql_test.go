@@ -1923,7 +1923,7 @@ func BenchmarkQueryCacheTippingPoint(b *testing.B) {
 			var idx atomic.Uint64
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				for n := 0; n < hitcount; n++ {
+				for range hitcount {
 					if _, err := fn(o, fmt.Sprintf(queryfmt, -1)); err != nil {
 						b.Fatal(err)
 					}

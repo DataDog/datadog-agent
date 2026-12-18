@@ -823,7 +823,8 @@ func (r *darwinHelloReader) offeredPQGroups(supportedGroups darwinExtension) uin
 // stay merged into the flow.
 func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
 	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
-	if status != darwinHelloParsed {
+	// TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3).
+	if status != darwinHelloParsed || legacyVersion == tls.VersionTLS13 {
 		return tlstags.Tags{}
 	}
 	// cipher_suite(2) and compression_method(1)
@@ -844,6 +845,13 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	if walkStatus == darwinHelloMalformed {
 		return tlstags.Tags{}
 	}
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version or group in the extensions.
+	if legacyVersion != tls.VersionTLS12 {
+		if walkStatus == darwinHelloParsed {
+			tags.ChosenVersion = legacyVersion
+		}
+		return tags
+	}
 	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
 	if keyShare.found() {
 		group, status := r.read(keyShare.start, 2, keyShare.end)
@@ -860,7 +868,11 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 		}
 		version, status := r.read(supportedVersions.start, 2, supportedVersions.end)
 		if status == darwinHelloParsed {
-			tags.ChosenVersion = binary.BigEndian.Uint16(version)
+			// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1).
+			if binary.BigEndian.Uint16(version) != tls.VersionTLS13 {
+				return tlstags.Tags{}
+			}
+			tags.ChosenVersion = tls.VersionTLS13
 		}
 	} else if walkStatus == darwinHelloParsed {
 		tags.ChosenVersion = legacyVersion
@@ -868,9 +880,10 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	return tags
 }
 
-// isValidDarwinTLSVersion reports whether version is an SSL or TLS version a record or hello can carry.
+// isValidDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record
+// format, so a TLS record never carries it.
 func isValidDarwinTLSVersion(version uint16) bool {
-	return version == 0x0200 /* SSL 2.0 */ || offeredDarwinTLSVersion(version) != 0
+	return offeredDarwinTLSVersion(version) != 0
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {
