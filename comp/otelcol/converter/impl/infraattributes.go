@@ -6,10 +6,12 @@
 // Package converterimpl provides the implementation of the otel-agent converter.
 package converterimpl
 
+import "github.com/DataDog/datadog-agent/pkg/util/confmaputils"
+
 var (
 	// infraattributes
 	infraAttributesName         = "infraattributes"
-	infraAttributesEnhancedName = infraAttributesName + "/" + ddAutoconfiguredSuffix
+	infraAttributesEnhancedName = infraAttributesName + "/" + confmaputils.AutoConfiguredSuffix
 	infraAttributesConfig       any
 
 	// component

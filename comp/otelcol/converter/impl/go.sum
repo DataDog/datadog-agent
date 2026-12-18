@@ -86,6 +86,8 @@ go.opentelemetry.io/collector/confmap/provider/httpsprovider v1.72.0 h1:rP5ss1+b
 go.opentelemetry.io/collector/confmap/provider/httpsprovider v1.72.0/go.mod h1:BsfiB6FwcenKk6lqNaVknKqgeMMW1PnwfK4oiD+ujjk=
 go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.72.0 h1:uTjPkgb0+JFw2+5tO+MLKUhQoTg/w+yA684/XErl4qU=
 go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.72.0/go.mod h1:5kDBQ2wp4Z8mfANZJUYprEGbYlV+puhadtjOPdswhu4=
+go.opentelemetry.io/collector/confmap/xconfmap v0.166.0 h1:Y2VdZctiZ4NhmS83zHf9DVEek+F/wpeeO0mC7ANc0Es=
+go.opentelemetry.io/collector/confmap/xconfmap v0.166.0/go.mod h1:krWcdlCZrv43YWL/qYKW2VLKLuBmMlZLkBIK1S097K4=
 go.opentelemetry.io/collector/featuregate v1.72.0 h1:4DzXzx56ygZWwRsThlFFB7DaGoHBAWtPQE+4cHd/uLs=
 go.opentelemetry.io/collector/featuregate v1.72.0/go.mod h1:dRYifiJa2vQ6LWpPwHny4mL82mnGWsWEVeVWw+DhYJw=
 go.opentelemetry.io/collector/internal/testutil v0.166.0 h1:mLGz8ZitS2fx52+Sk60+Jmb9F8DsMDg4I1UIdfEwtS0=

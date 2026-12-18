@@ -20,6 +20,7 @@ go_library(
         "//comp/core/log/def",
         "//comp/otelcol/converter/def",
         "//pkg/config/model",
+        "//pkg/util/confmaputils",
         "//pkg/util/hostport",
         "//pkg/util/log/zap",
         "@io_opentelemetry_go_collector_confmap//:confmap",

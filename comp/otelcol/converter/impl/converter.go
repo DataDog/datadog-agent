@@ -67,6 +67,8 @@ func NewComponent(reqs Requires) (converter.Component, error) {
 
 // Convert autoconfigures conf and stores both the provided and enhanced conf.
 func (c *ddConverter) Convert(ctx context.Context, conf *confmap.Conf) error {
-	c.enhanceConfig(ctx, conf)
+	m := conf.ToStringMap() // Extract as confmaputils.ConfMap (map[string]any)
+	c.enhanceConfig(ctx, m)
+	*conf = *confmap.NewFromStringMap(m)
 	return nil
 }

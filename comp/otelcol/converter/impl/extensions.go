@@ -11,14 +11,15 @@ import (
 	"errors"
 	"fmt"
 
-	"go.opentelemetry.io/collector/confmap"
 	"go.uber.org/zap"
+
+	"github.com/DataDog/datadog-agent/pkg/util/confmaputils"
 )
 
 var (
 	// pprof
 	pProfName         = "pprof"
-	pProfEnhancedName = pProfName + "/" + ddAutoconfiguredSuffix
+	pProfEnhancedName = pProfName + "/" + confmaputils.AutoConfiguredSuffix
 	pProfConfig       any
 	pProfComponent    = component{
 		Name:         pProfName,
@@ -29,7 +30,7 @@ var (
 
 	// zpages
 	zpagesName         = "zpages"
-	zpagesEnhancedName = zpagesName + "/" + ddAutoconfiguredSuffix
+	zpagesEnhancedName = zpagesName + "/" + confmaputils.AutoConfiguredSuffix
 	zpagesConfig       = map[string]any{
 		"endpoint": "localhost:55679",
 	}
@@ -42,7 +43,7 @@ var (
 
 	// healthcheck
 	healthCheckName         = "health_check"
-	healthCheckEnhancedName = healthCheckName + "/" + ddAutoconfiguredSuffix
+	healthCheckEnhancedName = healthCheckName + "/" + confmaputils.AutoConfiguredSuffix
 	healthCheckConfig       any
 	healthCheckComponent    = component{
 		Name:         healthCheckName,
@@ -53,7 +54,7 @@ var (
 
 	// datadog
 	ddflareName         = "ddflare"
-	ddflareEnhancedName = ddflareName + "/" + ddAutoconfiguredSuffix
+	ddflareEnhancedName = ddflareName + "/" + confmaputils.AutoConfiguredSuffix
 	ddflareConfig       any
 	ddflareComponent    = component{
 		Name:         ddflareName,
@@ -64,7 +65,7 @@ var (
 
 	// datadog OSS
 	datadogName         = "datadog"
-	datadogEnhancedName = datadogName + "/" + ddAutoconfiguredSuffix
+	datadogEnhancedName = datadogName + "/" + confmaputils.AutoConfiguredSuffix
 	datadogConfig       any
 	datadogComponent    = component{
 		Name:         datadogName,
@@ -75,7 +76,7 @@ var (
 
 	// opamp (standalone mode only; mutually exclusive with the datadog extension)
 	opampName         = "opamp"
-	opampEnhancedName = opampName + "/" + ddAutoconfiguredSuffix
+	opampEnhancedName = opampName + "/" + confmaputils.AutoConfiguredSuffix
 	opampConfig       any
 	opampComponent    = component{
 		Name:         opampName,
@@ -86,7 +87,7 @@ var (
 
 	// dogtel (standalone mode only)
 	dogtelName         = "dogtel"
-	dogtelEnhancedName = dogtelName + "/" + ddAutoconfiguredSuffix
+	dogtelEnhancedName = dogtelName + "/" + confmaputils.AutoConfiguredSuffix
 	dogtelConfig       any
 	dogtelComponent    = component{
 		Name:         dogtelName,
@@ -116,13 +117,8 @@ func createExtensions(enabledFeatures []string) []component {
 	return components
 }
 
-func extensionIsInServicePipeline(conf *confmap.Conf, comp component) bool {
-	pipelineExtensions := conf.Get("service::extensions")
-	if pipelineExtensions == nil {
-		return false
-	}
-
-	extensionsSlice, ok := pipelineExtensions.([]any)
+func extensionIsInServicePipeline(conf confmaputils.ConfMap, comp component) bool {
+	extensionsSlice, ok := confmaputils.Get[[]any](conf, "service::extensions")
 	if !ok {
 		return false
 	}
@@ -135,7 +131,6 @@ func extensionIsInServicePipeline(conf *confmap.Conf, comp component) bool {
 			return true
 		}
 	}
-
 	return false
 }
 
@@ -143,9 +138,9 @@ func extensionIsInServicePipeline(conf *confmap.Conf, comp component) bool {
 // component name equals compName, or "" if none exists. When several instances
 // share the base name it is deterministic: the canonical instance (ID == base
 // name) wins, otherwise the lexicographically-first ID.
-func findExistingExtensionID(conf *confmap.Conf, compName string) string {
+func findExistingExtensionID(conf confmaputils.ConfMap, compName string) string {
 	minID := ""
-	for id := range findComps(conf.ToStringMap(), compName, "extensions") {
+	for id := range findComps(conf, compName, "extensions") {
 		// Canonical instance wins; its ID is unique, so return early.
 		if id == compName {
 			return id
@@ -160,32 +155,23 @@ func findExistingExtensionID(conf *confmap.Conf, compName string) string {
 // wireExtensionIDToPipeline appends extensionID verbatim to service::extensions.
 // It returns an error when conf has no usable service section to wire into, so
 // callers can surface the failure instead of silently dropping the extension.
-func wireExtensionIDToPipeline(conf *confmap.Conf, extensionID string) error {
-	stringMapConf := conf.ToStringMap()
-	service, ok := stringMapConf["service"]
+func wireExtensionIDToPipeline(conf confmaputils.ConfMap, extensionID string) error {
+	serviceMap, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service")
 	if !ok {
 		return errors.New("config has no service section")
 	}
-	serviceMap, ok := service.(map[string]any)
-	if !ok {
-		return fmt.Errorf("service section is not a map (got %T)", service)
+	exts, err := confmaputils.Ensure[[]any](serviceMap, "extensions")
+	if err != nil {
+		return fmt.Errorf("service::extensions is not a list: %w", err)
 	}
-	if _, ok = serviceMap["extensions"]; !ok {
-		serviceMap["extensions"] = []any{}
-	}
-	extensionsSlice, ok := serviceMap["extensions"].([]any)
-	if !ok {
-		return fmt.Errorf("service::extensions is not a list (got %T)", serviceMap["extensions"])
-	}
-	serviceMap["extensions"] = append(extensionsSlice, extensionID)
-	*conf = *confmap.NewFromStringMap(stringMapConf)
+	serviceMap["extensions"] = append(exts, extensionID)
 	return nil
 }
 
 // addExtensionToPipeline wires comp's autoconfigured instance into
 // service::extensions. It is best-effort: a config with no usable service section
 // is left untouched, with a warning logged.
-func (c *ddConverter) addExtensionToPipeline(conf *confmap.Conf, comp component) {
+func (c *ddConverter) addExtensionToPipeline(conf confmaputils.ConfMap, comp component) {
 	if err := wireExtensionIDToPipeline(conf, comp.EnhancedName); err != nil && c.logger != nil {
 		c.logger.Warn("Could not wire autoconfigured extension into service::extensions",
 			zap.String("extension", comp.EnhancedName), zap.Error(err))
@@ -196,8 +182,8 @@ func (c *ddConverter) addExtensionToPipeline(conf *confmap.Conf, comp component)
 // in conf that leaves hostname empty; an explicit hostname wins. Without it, the
 // extension runs its own detection chain and can report a host that differs from
 // the one the rest of DDOT uses (e.g. <node> instead of <node>-<cluster>).
-func (c *ddConverter) setDatadogExtensionHostname(ctx context.Context, conf *confmap.Conf) {
-	extensions := findComps(conf.ToStringMap(), datadogName, "extensions")
+func (c *ddConverter) setDatadogExtensionHostname(ctx context.Context, conf confmaputils.ConfMap) {
+	extensions := findComps(conf, datadogName, "extensions")
 	if len(extensions) == 0 || c.hostname == nil {
 		return
 	}
@@ -209,18 +195,16 @@ func (c *ddConverter) setDatadogExtensionHostname(ctx context.Context, conf *con
 		}
 		return
 	}
-	for id, cfg := range extensions {
-		if value, ok := cfg["hostname"]; ok && value != nil && value != "" {
+	for id := range extensions {
+		// Use Ensure so a nil (config-less) extension gets a map created for it.
+		extCfg, err := confmaputils.Ensure[confmaputils.ConfMap](conf, "extensions::"+id)
+		if err != nil {
 			continue
 		}
-		if err := conf.Merge(confmap.NewFromStringMap(map[string]any{
-			"extensions": map[string]any{
-				id: map[string]any{"hostname": hostname},
-			},
-		})); err != nil && c.logger != nil {
-			c.logger.Warn("Could not set the hostname on the datadog extension",
-				zap.String("extension", id), zap.Error(err))
+		if value, ok := extCfg["hostname"]; ok && value != nil && value != "" {
+			continue
 		}
+		extCfg["hostname"] = hostname
 	}
 }
 
@@ -228,7 +212,7 @@ func (c *ddConverter) setDatadogExtensionHostname(ctx context.Context, conf *con
 // given base component name. When one exists it is wired into service::extensions
 // so the caller can reuse it instead of adding a duplicate <name>/dd-autoconfigured
 // copy.
-func (c *ddConverter) reuseExtension(conf *confmap.Conf, compName string) bool {
+func (c *ddConverter) reuseExtension(conf confmaputils.ConfMap, compName string) bool {
 	existingID := findExistingExtensionID(conf, compName)
 	if existingID == "" {
 		return false
