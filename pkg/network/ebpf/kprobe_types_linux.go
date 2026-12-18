@@ -206,6 +206,10 @@ const SizeofConn = 0xa8
 
 const TLSTagsClientHelloParsed = 0x2
 
+const TLSServerHelloSeenAny = 0x4
+
+const TLSServerHelloSeenFinal = 0x8
+
 const SizeofQUICInitialEvent = 0x40
 
 type ClassificationProgram = uint32

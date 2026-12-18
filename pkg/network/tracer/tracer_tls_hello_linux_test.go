@@ -81,9 +81,9 @@ const (
 	ssl30CipherSuite = 0x000a
 )
 
-// serverHelloSeenFinal is TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL in tls_info_wrapper_t's flags: a
-// ServerHello that isn't a HelloRetryRequest has been seen.
-const serverHelloSeenFinal = 1<<2 | 1<<3
+// serverHelloSeenFinal is set in tls_info_wrapper_t's flags once a ServerHello that isn't a HelloRetryRequest has been
+// seen.
+const serverHelloSeenFinal = netebpf.TLSServerHelloSeenAny | netebpf.TLSServerHelloSeenFinal
 
 // helloRetryRequestRandom is the random of a HelloRetryRequest (RFC 8446 Section 4.1.3)
 var helloRetryRequestRandom = []byte{
