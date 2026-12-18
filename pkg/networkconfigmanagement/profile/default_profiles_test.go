@@ -380,12 +380,13 @@ func Test_UniFiOSRedactionPreservesValidJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, json.Valid(result.Redacted), "redacted UniFi OS state must remain valid JSON")
 
-	// Verify escaped quotes and compact JSON edge cases.
-	raw := []byte(`{"password":"my\"secret\\pass","publicKey":"pub123","secret":"","token":"tok123"}`)
+	// Verify sibling secret-key names, non-secret lookalikes, escaped quotes,
+	// and the intentional nested escaped-JSON boundary.
+	raw := []byte(`{"password":"my\"secret\\pass","passwd":"p1","secretKey":"s1","clientSecret":"s2","accessToken":"t1","refreshToken":"t2","wireguardPrivateKey":"w1","communityName":"c1","snmpCommunity":"c2","private_key":"k1","authKey":"a1","privKey":"pr1","publicKey":"pub123","keychain":"default","secret":"","note":"literal \"password\": \"not-a-nested-field\""}`)
 	redacted, err := Redact(raw, p.Redactions)
 	require.NoError(t, err)
 	assert.True(t, json.Valid(redacted))
-	assert.Equal(t, `{"password":"<secret hidden>","publicKey":"pub123","secret":"","token":"<secret hidden>"}`, string(redacted))
+	assert.Equal(t, `{"password":"<secret hidden>","passwd":"<secret hidden>","secretKey":"<secret hidden>","clientSecret":"<secret hidden>","accessToken":"<secret hidden>","refreshToken":"<secret hidden>","wireguardPrivateKey":"<secret hidden>","communityName":"<secret hidden>","snmpCommunity":"<secret hidden>","private_key":"<secret hidden>","authKey":"<secret hidden>","privKey":"<secret hidden>","publicKey":"pub123","keychain":"default","secret":"","note":"literal \"password\": \"not-a-nested-field\""}`, string(redacted))
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {
