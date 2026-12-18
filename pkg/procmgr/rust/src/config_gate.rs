@@ -758,9 +758,8 @@ impl std::ops::BitOr for Tri {
     }
 }
 
-/// system-probe does not resolve secrets (`secretsnoopfx`), so an unresolved handle in
-/// its config is the same as `GetBool` reading false. `datadog.yaml` handles stay
-/// [`Tri::Unknown`].
+/// `LoadSystemProbe` never calls `resolveSecrets`, so an unresolved handle in
+/// system-probe config reads as `false` in Go (`GetBool`).
 fn interpret_system_probe_secret(fleet_policy_files: &[&str], key: &str, state: Tri) -> Tri {
     if state == Tri::Unknown && fleet_policy_files.contains(&SYSPROBE_POLICY) {
         log::warn!(
@@ -883,12 +882,6 @@ impl YamlCache {
         ))
     }
 
-    /// `GetBool` for a key present in `path`; `None` when the key is not set there.
-    #[cfg(test)]
-    pub(super) fn bool_at(&mut self, path: &str, key: &str) -> Option<bool> {
-        self.tri_at(path, key).map(Tri::possibly)
-    }
-
     fn string_at(&mut self, path: &str, key: &str) -> Option<String> {
         self.value(path, key).and_then(agent_yaml::scalar_as_string)
     }
@@ -908,11 +901,10 @@ impl YamlCache {
     /// Resolves `key` as a [`Tri`] in the Go priority order. `None` when no source sets `key`.
     ///
     /// For `datadog.yaml`, a winning pre-fleet `ENC[...]` handle (env, then the gated file)
-    /// resolves at `SourceSecret`
-    /// (priority 7) before `MergeFleetPolicy` (priority 5), so it outranks fleet policy and
-    /// stays [`Tri::Unknown`]. Handles inside a fleet policy file (`MergeFleetPolicy` never
-    /// resolves secrets) or in system-probe config (`LoadSystemProbe` never calls
-    /// `resolveSecrets`) read as [`Tri::False`].
+    /// resolves at `SourceSecret` (priority 7) before `MergeFleetPolicy` (priority 5), so it
+    /// outranks fleet policy and stays [`Tri::Unknown`]. Handles inside a fleet policy file
+    /// (`MergeFleetPolicy` never resolves secrets) or in system-probe config (`LoadSystemProbe`
+    /// never calls `resolveSecrets`) read as [`Tri::False`].
     pub(super) fn resolve_tri(
         &mut self,
         base_path: &str,
@@ -972,18 +964,6 @@ impl YamlCache {
             .or_else(|| env_tri_for_key(key))
             .or_else(|| self.tri_at(base_path, key));
         state.map(|state| interpret_system_probe_secret(fleet_policy_files, key, state))
-    }
-
-    /// [`Self::resolve_tri`] as a plain bool, where [`Tri::Unknown`] counts as true. `None`
-    /// when no source sets `key`.
-    pub(super) fn resolve_bool(
-        &mut self,
-        base_path: &str,
-        key: &str,
-        fleet_policy_file: &str,
-    ) -> Option<bool> {
-        self.resolve_tri(base_path, key, fleet_policy_file)
-            .map(Tri::possibly)
     }
 
     /// Fleet policies (highest priority first), then env, then the gated file itself.
@@ -1070,6 +1050,12 @@ impl YamlCache {
         if let Some(path) = self.fleet_policy_path(AGENT_POLICY, agent_path)
             && let Some(text) = self.string_at(&path, "infrastructure_mode")
         {
+            if agent_yaml::is_secret_handle(&text) {
+                log::warn!(
+                    "config gate: infrastructure_mode in fleet policy {path} is an unresolved secret handle; treating as false"
+                );
+                return Tri::False;
+            }
             return Tri::from_bool(text == "end_user_device");
         }
         Tri::from_bool(pre_fleet.as_deref() == Some("end_user_device"))
@@ -1757,7 +1743,7 @@ process_config:
 
         let mut cache = YamlCache::default();
         for key in [PROCESS_COLLECTION_KEY, PROCESS_DISCOVERY_KEY] {
-            cache.bool_at(&path, key);
+            cache.tri_at(&path, key);
         }
         assert_eq!(cache.loaded_file_count(), 1);
     }
@@ -3730,6 +3716,166 @@ process_config:
             let fx = Gate::on(HostOs::Linux);
             let sysprobe = fx.sysprobe("system_probe_config:\n  external: true\n");
             assert!(!fx.veto_clear_for(&sysprobe, "system_probe_config.external"));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_precedence_with_security_agent_policies() {
+        // Pre-fleet ENC[...] in datadog.yaml outranks false in both security-agent.yaml
+        // and datadog.yaml fleet policies (SourceSecret > SourceFleetPolicies).
+        for (yaml, key) in [
+            (
+                "compliance_config:\n  enabled: ENC[compliance]\n",
+                COMPLIANCE_CONFIG_KEY,
+            ),
+            (
+                "runtime_security_config:\n  enabled: ENC[cws]\n",
+                RUNTIME_SECURITY_KEY,
+            ),
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent(yaml);
+            let off = yaml
+                .replace("ENC[compliance]", "false")
+                .replace("ENC[cws]", "false");
+            fx.fleet(AGENT_POLICY, &off);
+            fx.fleet(SECURITY_AGENT_POLICY, &off);
+            fx.assert_key(&agent, key, true);
+        }
+
+        // Pre-fleet ENC[...] in env outranks fleet security-agent.yaml: false.
+        for (env_var, fleet_yaml, key) in [
+            (
+                "DD_COMPLIANCE_CONFIG_ENABLED",
+                "compliance_config:\n  enabled: false\n",
+                COMPLIANCE_CONFIG_KEY,
+            ),
+            (
+                "DD_RUNTIME_SECURITY_CONFIG_ENABLED",
+                "runtime_security_config:\n  enabled: false\n",
+                RUNTIME_SECURITY_KEY,
+            ),
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent("# empty\n");
+            fx.env(env_var, "ENC[sec-enabled]");
+            fx.fleet(SECURITY_AGENT_POLICY, fleet_yaml);
+            fx.assert_key(&agent, key, true);
+        }
+
+        // Explicit env false masks a local YAML ENC[...] before resolveSecrets, so the
+        // pre-fleet handle does not win over fleet policy.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("compliance_config:\n  enabled: ENC[compliance]\n");
+            fx.env("DD_COMPLIANCE_CONFIG_ENABLED", "false");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+
+        // Fleet security-agent.yaml: ENC[...] resolves to false and shadows fleet
+        // datadog.yaml: true (higher-priority fleet file does not fall through).
+        for (fleet_true, fleet_enc, key) in [
+            (
+                "compliance_config:\n  enabled: true\n",
+                "compliance_config:\n  enabled: ENC[compliance]\n",
+                COMPLIANCE_CONFIG_KEY,
+            ),
+            (
+                "runtime_security_config:\n  enabled: true\n",
+                "runtime_security_config:\n  enabled: ENC[cws]\n",
+                RUNTIME_SECURITY_KEY,
+            ),
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent("# empty\n");
+            fx.fleet(AGENT_POLICY, fleet_true);
+            fx.fleet(SECURITY_AGENT_POLICY, fleet_enc);
+            fx.assert_key(&agent, key, false);
+        }
+
+        // Fleet security-agent.yaml: true overrides fleet datadog.yaml: ENC[...].
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("# empty\n");
+            fx.fleet(
+                AGENT_POLICY,
+                "runtime_security_config:\n  enabled: ENC[cws]\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+        }
+
+        // runtime_security_config.enabled gated on system-probe.yaml routes to
+        // SYSPROBE_POLICY, so ENC[...] in YAML or env resolves to false.
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("runtime_security_config:\n  enabled: ENC[cws]\n");
+            fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
+        }
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("# empty\n");
+            fx.env("DD_RUNTIME_SECURITY_CONFIG_ENABLED", "ENC[cws]");
+            fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
+        }
+
+        // With configstream consumer enabled, security-agent.yaml fleet policy is ignored,
+        // so an ENC[...] there does not shadow local datadog.yaml: true.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: ENC[compliance]\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_additional_gate_branches() {
+        // transform_time_bool: process_config.enabled: disabled does not shadow an explicit
+        // process_collection.enabled: ENC[...] when evaluating process_config.enabled.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "process_config:\n  enabled: disabled\n  process_collection:\n    enabled: ENC[proc-coll]\n",
+            );
+            assert!(fx.key(&agent, "process_config.enabled"));
+        }
+
+        // Kleene conjunction Unknown & False == False: compliance_config.enabled: ENC[...]
+        // does not open system-probe when run_in_system_probe is explicitly false.
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.agent(
+                "compliance_config:\n  enabled: ENC[compliance]\n  run_in_system_probe: false\n",
+            );
+            assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
+        }
+
+        // Windows VDI module: vdi.enabled: ENC[...] opens system-probe on Windows, not Linux.
+        {
+            let fx = Gate::on(HostOs::Windows);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.agent("vdi:\n  enabled: ENC[vdi]\n");
+            assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+        }
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.agent("vdi:\n  enabled: ENC[vdi]\n");
+            assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
         }
     }
 }
