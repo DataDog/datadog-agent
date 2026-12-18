@@ -363,6 +363,8 @@ bool test_unique_ids(char *name) {
  * gentime.der has a UTCTime notBefore in 1960, which RFC 5280 reads as 19YY for YY of 50 or more,
  * and a GeneralizedTime notAfter, which it requires from 2050. baddate.der is gentime.der with the
  * notAfter tag patched to PrintableString (13): the parser keeps the cert and leaves that date empty.
+ * cutoff.der has UTCTime dates on each side of the century cutoff, -startdate 500101000000Z
+ * -enddate 491231235959Z, which are 1950 and 2049.
  */
 bool test_dates(char *name, const char *not_before, const char *not_after) {
     cert_t expected = {0};
@@ -474,6 +476,7 @@ int main(int argc, char **argv) {
     // such serials for certificates the parser must reject.
     fails += !rejected("longserial", "longserial.bad");
     fails += !test_dates("gentime", "19600101000000", "20510101000000");
+    fails += !test_dates("cutoff", "19500101000000", "20491231235959");
     fails += !test_dates("baddate", "19600101000000", "\0\0\0\0\0\0\0\0\0\0\0\0\0");
     // the unique IDs as primitive tags (81 02 00 AA, 82 02 00 BB)
     fails += !test_unique_ids("uniqueids");

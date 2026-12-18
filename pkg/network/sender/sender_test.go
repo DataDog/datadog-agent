@@ -468,7 +468,7 @@ func TestNetworkConnectionTags(t *testing.T) {
 }
 
 func TestNetworkConnectionCertTags(t *testing.T) {
-	p := makeConnections(3)
+	p := makeConnections(4)
 	p[0].CertInfo = unique.Make(network.CertInfo{
 		SerialNumber: "0a03",
 		Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
@@ -478,6 +478,10 @@ func TestNetworkConnectionCertTags(t *testing.T) {
 		IssuerAKI:  "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
 	})
 	// p[2] has no certificate
+	// p[3] has TLS tags too, so both certs' tags are merged into the TLS tags' map
+	p[3].TLSTags = tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301}
+	p[3].CertInfo = p[0].CertInfo
+	p[3].PeerCertInfo = p[1].PeerCertInfo
 
 	d := mockDirectSender(t, nil)
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
@@ -487,7 +491,7 @@ func TestNetworkConnectionCertTags(t *testing.T) {
 	require.NoError(t, err)
 	c, ok := m.Body.(*model.CollectorConnections)
 	require.True(t, ok)
-	require.Len(t, c.Connections, 3)
+	require.Len(t, c.Connections, 4)
 
 	assert.ElementsMatch(t, []string{
 		"tls_cert_serial:0a03",
@@ -503,6 +507,19 @@ func TestNetworkConnectionCertTags(t *testing.T) {
 		"tls_peer_chain_algs:rsa-2048_sha256-rsa",
 	}, c.GetConnectionsTags(c.Connections[1].TagsIdx))
 	assert.Empty(t, c.GetConnectionsTags(c.Connections[2].TagsIdx))
+	assert.ElementsMatch(t, []string{
+		"tls.version:tls_1.3",
+		"tls.cipher_suite_id:0x1301",
+		"tls_cert_serial:0a03",
+		"tls_cert_key_algorithm:ecdsa",
+		"tls_cert_curve:p256",
+		"tls_cert_signature_algorithm:ecdsa-sha384",
+		"tls_peer_cert_key_algorithm:rsa",
+		"tls_peer_cert_key_size:2048",
+		"tls_peer_cert_signature_algorithm:sha256-rsa",
+		"tls_peer_cert_issuer_aki:e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+		"tls_peer_chain_algs:rsa-2048_sha256-rsa",
+	}, c.GetConnectionsTags(c.Connections[3].TagsIdx))
 }
 
 func TestNetworkConnectionTagsTLSPreexisting(t *testing.T) {
