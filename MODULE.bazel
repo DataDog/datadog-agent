@@ -548,19 +548,19 @@ aix_toolchain = use_repo_rule("//bazel/toolchains/aix:toolchain.bzl", "aix_toolc
 aix_toolchain(
     name = "aix_toolchain_aarch64",
     build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
-    compiler_sha256 = "ed9a929aeece94c2b268ba48d31031e115462ddad1b464ab2ea872ba19a7531a",
-    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/aarch64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
-    sysroot_sha256 = "bf331c8b359dc130655ffd78eb0df5aa85270f6b93adcd57593cbd425ad34871",
-    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/aarch64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+    compiler_sha256 = "a0ed89de40dfbd531642a50e2b6b1356a891f91bebfd9a2a761e443bb7e756d8",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/8658624a560be124fd742ad6b5bd5f7e96c3dfb0294eb626b924419a4c9184a9/aarch64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "f0e4d6e08bb8b45911dd1d907b55aa0cf4b0818c27077516008e247936bda56d",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/8658624a560be124fd742ad6b5bd5f7e96c3dfb0294eb626b924419a4c9184a9/aarch64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
 )
 
 aix_toolchain(
     name = "aix_toolchain_x86_64",
     build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
-    compiler_sha256 = "8e1597935b2a63983a7687002f212aa1ecc0207f6c6675f4e1b55a99fc969ba8",
-    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/x86_64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
-    sysroot_sha256 = "9b0d30c9f56614c0b1961b5d7245c4a4a889238971b1de6008cfc2d3eabb81a1",
-    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/x86_64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+    compiler_sha256 = "59f9c34c78b74cc031515fa75f643726776f7dc321c1d9de9914153ac2c173a1",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/8658624a560be124fd742ad6b5bd5f7e96c3dfb0294eb626b924419a4c9184a9/x86_64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "0e04ac395efe8c4af40a87a1dbfcab3679f69ceacd8a146c4241cd5616bf1092",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/8658624a560be124fd742ad6b5bd5f7e96c3dfb0294eb626b924419a4c9184a9/x86_64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
 )
 
 # TODO{agent-build}: Find a way to register platform-specific toolchains dynamically
