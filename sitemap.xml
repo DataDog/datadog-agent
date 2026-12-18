@@ -130,6 +130,9 @@
         <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/writing/</loc>
       </url>
       <url>
+        <loc>https://datadoghq.dev/datadog-agent/how-to/test/log-processing-ottl/</loc>
+      </url>
+      <url>
         <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/</loc>
       </url>
       <url>
@@ -179,6 +182,9 @@
       </url>
       <url>
         <loc>https://datadoghq.dev/datadog-agent/reference/images/dev/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/reference/logs/ottl-processing/</loc>
       </url>
       <url>
         <loc>https://datadoghq.dev/datadog-agent/setup/manual/</loc>
