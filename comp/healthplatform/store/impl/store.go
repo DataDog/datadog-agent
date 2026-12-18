@@ -100,7 +100,7 @@ type healthPlatformImpl struct {
 	// here and return; the worker applies them. See pendingState.
 	pendingMu    sync.Mutex
 	pendingState pendingState
-	closing      bool          // stop began: no change is admitted any more
+	phase        storePhase    // guarded by pendingMu
 	wake         chan struct{} // capacity 1: changes are pending
 	workerStop   chan struct{}
 	workerDone   chan struct{}
@@ -134,6 +134,19 @@ type telemetryMetrics struct {
 
 // IssueState is a type alias for the proto enum healthplatform.IssueState.
 type IssueState = healthplatform.IssueState
+
+// storePhase is the store-wide phase that admission and the worker depend on. It only moves forward.
+type storePhase int
+
+const (
+	// phaseLoading: the saved state isn't restored yet. Admission can't tell a saved issue from an unknown one, and
+	// the worker applies nothing, so changes wait for restore.
+	phaseLoading storePhase = iota
+	// phaseLoaded: restore ran, or failed. Admission knows every issue the store holds, and the worker applies changes.
+	phaseLoaded
+	// phaseStopping: stop began. Admission refuses every change, and the worker applies what is still pending.
+	phaseStopping
+)
 
 const (
 	IssueStateActive   = healthplatform.IssueState_ISSUE_STATE_ACTIVE
@@ -411,7 +424,8 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 	if err := h.loadPersistedState(ctx); err != nil {
 		h.log.Warn("Failed to restore persisted issues: " + err.Error())
 	}
-	h.markStarted()
+	// Whatever the outcome, admission now knows every issue the store holds.
+	h.markRestored(nil, nil)
 	// Start resolving this agent's identity now so the first issues get stamped.
 	h.selfIdent.DeploymentIDNonBlocking()
 	h.selfIdent.ClusterIDNonBlocking()
@@ -424,10 +438,10 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 func (h *healthPlatformImpl) stop(ctx context.Context) error {
 	h.log.Info("Stopping health platform component")
 	// Close admission before signalling the worker: a change is admitted under
-	// pendingMu, so once closing is set every admitted change is pending, and
+	// pendingMu, so once stopping every admitted change is pending, and
 	// the worker's drain applies it. Later changes are refused.
 	h.pendingMu.Lock()
-	h.closing = true
+	h.phase = phaseStopping
 	h.pendingMu.Unlock()
 	close(h.workerStop)
 	select {
@@ -456,11 +470,14 @@ func (h *healthPlatformImpl) stop(ctx context.Context) error {
 // nothing.
 func (h *healthPlatformImpl) runWorker() {
 	defer close(h.workerDone)
-	h.applyPending()
+	for h.applyPending() {
+	}
 	for {
 		select {
 		case <-h.wake:
-			h.applyPending()
+			// Each call takes a bounded batch: keep going until nothing is pending.
+			for h.applyPending() {
+			}
 		case <-h.workerStop:
 			for h.applyPending() {
 			}
@@ -1010,13 +1027,15 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		if persisted.State != IssueStateResolved {
 			// resolveIssue resolves it, whether it has an IssueType or not.
 			activeIDs[issueID] = persisted.IssueType
+		} else {
+			// A retry resends its resolution, whether it has an IssueType or not.
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 		}
 		if persisted.IssueType == "" {
 			continue
 		}
 
 		if persisted.State == IssueStateResolved {
-			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,
