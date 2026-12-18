@@ -516,7 +516,8 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 				// enrich the known question with the answers of this response. This deliberately still reports
 				// "nothing new": see DNSNode.mergeDNSResponse.
 				sizeBefore := dnsNode.size()
-				stats.recordImageTagAdded(&req.NodeBase, req.AppendImageTagID(imageTagID, evt.ResolveEventTime()))
+				_, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				stats.recordImageTagAdded(&req.NodeBase, added)
 				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
 				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase

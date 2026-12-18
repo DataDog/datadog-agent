@@ -35,6 +35,7 @@ import (
 const (
 	wpTag1 = "7.2"
 	wpTag2 = "7.4"
+	wpTag3 = "7.6"
 )
 
 // The comment at the start of a test draws the tree it builds, one node per line below its parent:
@@ -2609,6 +2610,13 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 			assert.True(t, tree.NewForImageTag(), "7.4 didn't have the activity yet")
 			wpInsert(t, tree, wpTag2, tc.event(wpAt(4)))
 			assert.False(t, tree.NewForImageTag(), "7.4 now has the activity")
+
+			// the eviction of 7.2 shortens the seen of the nodes without releasing its capacity
+			tree.EvictImageTag(wpTag1)
+			wpInsert(t, tree, wpTag3, tc.event(wpAt(5)))
+			assert.True(t, tree.NewForImageTag(), "7.6 didn't have the activity yet, after the eviction of 7.2")
+			wpInsert(t, tree, wpTag3, tc.event(wpAt(6)))
+			assert.False(t, tree.NewForImageTag(), "7.6 now has the activity")
 			tree.SyncLastSeen()
 			requireWPInvariants(t, tree)
 		})

@@ -50,10 +50,10 @@ type Stats struct {
 	counts map[model.EventType]*statsPerEventType
 }
 
-// recordImageTagAdded notes that node got an image tag it didn't have, when an AppendImageTagID returned a positive
-// delta, while an insertion records the tagged nodes.
-func (stats *Stats) recordImageTagAdded(node *NodeBase, delta int64) {
-	if stats == nil || !stats.recordTaggedNodes || delta <= 0 {
+// recordImageTagAdded notes that node got an image tag it didn't have, as reported by AppendImageTagID, while an
+// insertion records the tagged nodes.
+func (stats *Stats) recordImageTagAdded(node *NodeBase, added bool) {
+	if stats == nil || !stats.recordTaggedNodes || !added {
 		return
 	}
 	stats.taggedNodes = append(stats.taggedNodes, node)

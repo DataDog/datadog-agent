@@ -38,7 +38,7 @@ func NewFlowNode(flow model.Flow, event *model.Event, generationType NodeGenerat
 }
 
 func (fn *FlowNode) addFlow(flow model.Flow, event *model.Event, imageTagID uint64) int64 {
-	delta := fn.AppendImageTagID(imageTagID, event.ResolveEventTime())
+	delta, _ := fn.AppendImageTagID(imageTagID, event.ResolveEventTime())
 
 	// add metrics
 	fn.Flow.Egress.Add(flow.Egress)
