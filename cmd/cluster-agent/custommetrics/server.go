@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -23,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/custommetrics"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/externalmetrics"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	as "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
@@ -245,7 +247,7 @@ func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
 	if !a.FlagSet.Lookup("cert-dir").Changed {
 		// Ensure backward compatibility. Was hardcoded before.
 		// Config flag is now to be added to the map `external_metrics_provider.config` as, `cert-dir`.
-		a.SecureServing.ServerCert.CertDirectory = "/etc/datadog-agent/certificates"
+		a.SecureServing.ServerCert.CertDirectory = defaultCertDir()
 	}
 	if !a.FlagSet.Lookup("secure-port").Changed {
 		// Ensure backward compatibility. 443 by default, but will error out if incorrectly set.
@@ -258,6 +260,10 @@ func (a *DatadogMetricsAdapter) Config() (*apiserver.Config, error) {
 	}
 
 	return a.AdapterBase.Config()
+}
+
+func defaultCertDir() string {
+	return filepath.Join(defaultpaths.GetDefaultConfPath(), "certificates")
 }
 
 // clearServerResources closes the connection and the server

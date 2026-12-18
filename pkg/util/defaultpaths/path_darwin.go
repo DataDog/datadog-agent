@@ -232,3 +232,8 @@ func GetDefaultDataPlaneLogFile() string {
 func GetDefaultDataPlaneBin() string {
 	return filepath.Join(GetEmbeddedBinPath(), "agent-data-plane")
 }
+
+// CommonRootEnabled reports whether DD_COMMON_ROOT remaps the default paths.
+func CommonRootEnabled() bool {
+	return false
+}

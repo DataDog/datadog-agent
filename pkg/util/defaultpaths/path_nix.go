@@ -72,6 +72,9 @@ const (
 	defaultStatsdSocket = "/var/run/datadog/dsd.socket"
 	// defaultStatsdSocket is the default trace agent socket path, it is at /var/run/datadog for historical reasons
 	defaultReceiverSocket = "/var/run/datadog/apm.socket"
+
+	// defaultAnomalyDetectionRecordingDir is the default output directory of the anomaly detection recorder
+	defaultAnomalyDetectionRecordingDir = "/var/run/datadog/anomaly_detection"
 )
 
 var (
@@ -138,6 +141,16 @@ func GetDefaultStatsdSocket() string {
 // GetDefaultReceiverSocket returns the path to the APM receiver Unix socket
 func GetDefaultReceiverSocket() string {
 	return commonRootOrPath(commonRoot, defaultReceiverSocket)
+}
+
+// GetDefaultAnomalyDetectionRecordingDir returns the default output directory of the anomaly detection recorder
+func GetDefaultAnomalyDetectionRecordingDir() string {
+	return commonRootOrPath(commonRoot, defaultAnomalyDetectionRecordingDir)
+}
+
+// CommonRootEnabled reports whether DD_COMMON_ROOT remaps the default paths.
+func CommonRootEnabled() bool {
+	return commonRoot != ""
 }
 
 // GetDefaultJMXFlareDirectory returns the path to the JMX flare directory

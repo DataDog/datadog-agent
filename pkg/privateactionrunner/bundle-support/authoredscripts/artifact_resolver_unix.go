@@ -12,12 +12,16 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 )
 
 const datadogAgentCacheDirectory = "datadog-agent"
 
 func defaultArtifactStoreRoot() (string, error) {
+	if defaultpaths.CommonRootEnabled() {
+		return filepath.Join(defaultpaths.GetDefaultRunPath(), authoredScriptCacheDirectory), nil
+	}
 	if flavor.GetFlavor() == flavor.ClusterAgent {
 		if xdgCacheHome := os.Getenv("XDG_CACHE_HOME"); xdgCacheHome != "" {
 			return filepath.Join(xdgCacheHome, datadogAgentCacheDirectory, authoredScriptCacheDirectory), nil

@@ -11,6 +11,7 @@ go_library(
         "//pkg/clusteragent/autoscaling/custommetrics",
         "//pkg/clusteragent/autoscaling/externalmetrics",
         "//pkg/config/setup",
+        "//pkg/util/defaultpaths",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/kubernetes/autoscalers",
@@ -29,7 +30,10 @@ go_library(
 
 dd_agent_go_test(
     name = "custommetrics_test",
-    srcs = ["server_test.go"],
+    srcs = [
+        "server_commonroot_test.go",
+        "server_test.go",
+    ],
     embed = [":custommetrics"],
     gotags_sets = [[
         "cel",
@@ -40,5 +44,15 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "@io_k8s_apimachinery//pkg/util/wait",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//pkg/util/defaultpaths",
+            "@com_github_stretchr_testify//assert",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/util/defaultpaths",
+            "@com_github_stretchr_testify//assert",
+        ],
+        "//conditions:default": [],
+    }),
 )
