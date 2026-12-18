@@ -203,10 +203,7 @@ py_binary(
 - **A `py_binary` that runs `bazel` itself under `bazel run`** (e.g. `//tasks:write_go_tag_manifest`): run it in
   `$BUILD_WORKSPACE_DIRECTORY` and drop `BAZEL_REAL` / `BAZELISK_SKIP_WRAPPER` from its environment. `bazel run`
   passes them on, so the nested bazelisk would skip `tools/bazel` and lose the flags it adds (`--config=ci`, caches).
-- **Copying Bazel outputs into a directory:** wrap them in `pkg_files` + `pkg_install` next to the target and call
-  `bazel("run", "//pkg:install_x", "--", f"--destdir={dest}")`, instead of resolving output paths in Python
-  (e.g. `//pkg/fleet/installer/cmd/msi-options-codegen:install_msi_option_catalog`).
-- **Staging Bazel outputs:** when a task needs the output paths themselves, use `cquery --output=files` with the same configuration/repository flags as the build,
+- **Staging Bazel outputs:** use `cquery --output=files` with the same configuration/repository flags as the build,
   and resolve its paths against `bazel info execution_root`. Do not depend on `bazel-bin`: CI disables convenience
   symlinks with `--symlink_prefix=/dev/null`. Request `--remote_download_outputs=toplevel` when copying outputs:
   `--config=rbe` otherwise enables minimal downloads, which can leave those files only in the remote cache.
