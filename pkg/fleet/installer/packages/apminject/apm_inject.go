@@ -138,6 +138,19 @@ func (a *InjectorInstaller) Finish(err error) {
 	}
 }
 
+const dotnetLogDir = "/var/log/datadog/dotnet"
+
+// setDotnetLogDirPermissions makes the dotnet log directory world-writable with the
+// sticky bit, so a local user cannot delete or replace another user's log file.
+// A umask 0022 is frequently set by default, so the permissions are set by hand.
+// The sticky bit must be passed as os.ModeSticky: os.Chmod drops a raw 0o1000.
+func setDotnetLogDirPermissions(dir string) error {
+	if err := os.Chmod(dir, 0o777|os.ModeSticky); err != nil {
+		return fmt.Errorf("error changing permissions on %s: %w", dir, err)
+	}
+	return nil
+}
+
 // Setup sets up the APM injector
 func (a *InjectorInstaller) Setup(ctx context.Context) error {
 	var err error
@@ -147,17 +160,12 @@ func (a *InjectorInstaller) Setup(ctx context.Context) error {
 	}
 
 	// Create mandatory dirs
-	err = os.MkdirAll("/var/log/datadog/dotnet", 0755)
+	err = os.MkdirAll(dotnetLogDir, 0755)
 	if err != nil && !os.IsExist(err) {
-		return fmt.Errorf("error creating /var/log/datadog/dotnet: %w", err)
+		return fmt.Errorf("error creating %s: %w", dotnetLogDir, err)
 	}
-	// a umask 0022 is frequently set by default, so we need to change the permissions by hand.
-	// Set the sticky bit so a local user cannot delete or replace another user's log
-	// file in this shared directory, matching the macOS installer which already uses
-	// 0o777|ModeSticky for its equivalent shared directory.
-	err = os.Chmod("/var/log/datadog/dotnet", 0o1777)
-	if err != nil {
-		return fmt.Errorf("error changing permissions on /var/log/datadog/dotnet: %w", err)
+	if err = setDotnetLogDirPermissions(dotnetLogDir); err != nil {
+		return err
 	}
 	err = os.Mkdir("/etc/datadog-agent/inject", 0755)
 	if err != nil && !os.IsExist(err) {
