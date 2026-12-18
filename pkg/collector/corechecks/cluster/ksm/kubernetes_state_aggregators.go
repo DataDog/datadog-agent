@@ -237,11 +237,12 @@ func (a *lastCronJobAggregator) accumulate(metric ksmstore.DDMetric, state servi
 }
 
 func (a *counterAggregator) flush(sender sender.Sender, k *KSMCheck, labelJoiner *labelJoiner) {
+	lMapperOverride := labelsMapperOverride(a.ksmMetricName)
 	for labelValues, count := range a.accumulator {
 
 		labels := aggregatedLabels(a.allowedLabels, labelValues)
 
-		hostname, tags := k.hostnameAndTags(a.ksmMetricName, labels, labelJoiner, labelsMapperOverride(a.ksmMetricName))
+		hostname, tags := k.hostnameAndTags(a.ksmMetricName, labels, labelJoiner, lMapperOverride)
 
 		sender.Gauge(ksmMetricPrefix+a.ddMetricName, count, hostname, tags)
 	}
@@ -250,12 +251,13 @@ func (a *counterAggregator) flush(sender sender.Sender, k *KSMCheck, labelJoiner
 }
 
 func (a *resourceAggregator) flush(sender sender.Sender, k *KSMCheck, labelJoiner *labelJoiner) {
+	lMapperOverride := labelsMapperOverride(a.ksmMetricName)
 	for _, resource := range a.allowedResources {
 		metricName := fmt.Sprintf("%s%s.%s_%s", ksmMetricPrefix, a.ddMetricPrefix, resource, a.ddMetricSuffix)
 		for labelValues, count := range a.accumulators[resource] {
 			labels := aggregatedLabels(a.allowedLabels, labelValues)
 
-			hostname, tags := k.hostnameAndTags(a.ksmMetricName, labels, labelJoiner, labelsMapperOverride(a.ksmMetricName))
+			hostname, tags := k.hostnameAndTags(a.ksmMetricName, labels, labelJoiner, lMapperOverride)
 			sender.Gauge(metricName, count, hostname, tags)
 		}
 		a.accumulators[resource] = make(map[[maxNumberOfAllowedLabels]string]float64)
