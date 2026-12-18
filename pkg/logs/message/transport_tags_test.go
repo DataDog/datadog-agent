@@ -49,3 +49,17 @@ func TestTransportTagsFiltersWithoutChangingStoredTags(t *testing.T) {
 	assert.Equal(t, []string{"baz", "sourcecategory:cat", "cfg:tag", "e"}, filtered)
 	assert.Equal(t, []string{"foo:bar", "baz", "sourcecategory:cat", "cfg:tag", "e"}, origin.Tags())
 }
+
+func TestTransportTagsLen(t *testing.T) {
+	joinedLen := func(o *Origin) int { return len(strings.Join(o.TransportTags(), ",")) }
+	cfg := &config.LogsConfig{SourceCategory: "cat", Tags: []string{"cfg:tag", "foo:cfg"}}
+	source := sources.NewLogSource("", cfg)
+	plain := NewOrigin(source)
+	plain.SetTags([]string{"foo:bar", "baz"})
+
+	assert.Equal(t, joinedLen(plain), plain.TransportTagsLen(func(s string) int { return len(s) }))
+
+	source.SetTagFilterIfUnset(&fakeTagFilter{drop: map[string]bool{"foo": true, "sourcecategory": true}})
+	assert.Equal(t, joinedLen(plain), plain.TransportTagsLen(func(s string) int { return len(s) }))
+	assert.Zero(t, (*Origin)(nil).TransportTagsLen(func(s string) int { return len(s) }))
+}
