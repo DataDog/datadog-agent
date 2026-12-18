@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,8 @@ type Builder struct {
 
 	callbackEnabledResources map[string]bool // resource types that should have callbacks enabled
 
+	extraFamilyGenerators map[reflect.Type][]generator.FamilyGenerator
+
 	eventCallbacks map[string]map[store.StoreEventType]store.StoreEventCallback
 	eventMutex     sync.RWMutex
 }
@@ -90,6 +93,13 @@ func (b *Builder) WithNamespaces(nss options.NamespaceList) {
 func (b *Builder) WithFamilyGeneratorFilter(l generator.FamilyGeneratorFilter) {
 	b.allowDenyList = l
 	b.ksmBuilder.WithFamilyGeneratorFilter(l)
+}
+
+// WithExtraFamilyGenerators adds metric family generators to the built-in
+// store of the given type, so they run on the objects of its reflector instead
+// of requiring a second store and reflector for the same resource.
+func (b *Builder) WithExtraFamilyGenerators(extra map[reflect.Type][]generator.FamilyGenerator) {
+	b.extraFamilyGenerators = extra
 }
 
 // WithCallbacksForResources configures which resource types should have event callbacks enabled
@@ -303,6 +313,9 @@ func (b *Builder) GenerateStores(
 	useAPIServerCache bool,
 	_ int64,
 ) []cache.Store {
+	if extra := b.extraFamilyGenerators[reflect.TypeOf(expectedType)]; len(extra) > 0 {
+		metricFamilies = append(slices.Clip(metricFamilies), extra...)
+	}
 	return GenerateStores(b, metricFamilies, expectedType, b.kubeClient, listWatchFunc, useAPIServerCache)
 }
 
