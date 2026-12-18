@@ -63,6 +63,11 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
 // the common softirq case, is excluded by the caller. The cert reported is whatever uretprobe/i2d_X509
 // recorded for the SSL, which can be the peer's leaf (see there).
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
+#if defined(COMPILE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
+    // Cert collection needs 5.4+ (bounded loops). Compiled out below that, since it inlines into
+    // every TCP send and receive probe, and 4.4's verifier rejects tcp_recvmsg's with it.
+    return;
+#else
     // Runs on every TCP send and receive; without the cert uprobes the map below is always empty.
     __u64 cert_collection_enabled = 0;
     LOAD_CONSTANT("cert_collection_enabled", cert_collection_enabled);
@@ -81,6 +86,7 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // nothing captures peer certificates yet, so the peer side's lookup would always miss; the
     // peer hook adds SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_PEER) here
     SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_LOCAL);
+#endif
 }
 
 
