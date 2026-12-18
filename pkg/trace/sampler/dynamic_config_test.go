@@ -177,14 +177,14 @@ func TestRateByServiceConcurrency(t *testing.T) {
 
 	rbc.SetAll(map[ServiceSignature]float64{{"mcnulty", "test"}: 1})
 	go func() {
-		for i := 0; i < n; i++ {
+		for i := range n {
 			rate := float64(i) / float64(n)
 			rbc.SetAll(map[ServiceSignature]float64{{"mcnulty", "test"}: rate})
 		}
 		wg.Done()
 	}()
 	go func() {
-		for i := 0; i < n; i++ {
+		for range n {
 			rates := rbc.GetNewState("").Rates
 			_, ok := rates["service:mcnulty,env:test"]
 			assert.True(ok, "key should be here")

@@ -302,7 +302,7 @@ func TestDeserializedTransactionAPIKeyIndexPreserved(t *testing.T) {
 	require.NoError(t, err)
 	serializer := NewHTTPTransactionsSerializer(log, res)
 
-	for wantIdx := 0; wantIdx < 3; wantIdx++ {
+	for wantIdx := range 3 {
 		tr := createHTTPTransactionTests(domain)
 		tr.APIKeyIndex = uint(wantIdx)
 
@@ -498,7 +498,7 @@ func TestV2IndexExtraction(t *testing.T) {
 	require.NoError(t, err)
 	serializer := NewHTTPTransactionsSerializer(log, res)
 
-	for wantIdx := 0; wantIdx < 3; wantIdx++ {
+	for wantIdx := range 3 {
 		tr := createHTTPTransactionTests(domain)
 		tr.APIKeyIndex = uint(wantIdx)
 		require.NoError(t, serializer.Add(tr))

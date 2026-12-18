@@ -5,7 +5,8 @@ args:
   - '\\.\pipe\dd-par-executor'
   - --ipc-cert-file
   - '{{.EtcDir}}/ipc_cert.pem'
-auto_start: true
+# Core Agent authorizes the initial launch; keep crash recovery after that handoff.
+auto_start: false
 stop_timeout: 70
 condition_path_exists: '{{.InstallDir}}/bin/agent/par-control.exe'
 restart: on-failure

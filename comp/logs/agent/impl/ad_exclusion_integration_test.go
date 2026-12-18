@@ -75,7 +75,7 @@ func (a *adExclusionTest) write(service, phase string, lines int) {
 	f, err := os.OpenFile(a.dir+"/"+service+".log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	require.NoError(a.t, err)
 	defer f.Close()
-	for i := 0; i < lines; i++ {
+	for i := range lines {
 		_, err := fmt.Fprintf(f, "phase=%s line=%d\n", phase, i)
 		require.NoError(a.t, err)
 	}

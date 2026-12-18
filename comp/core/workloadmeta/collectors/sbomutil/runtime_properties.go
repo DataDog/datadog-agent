@@ -125,32 +125,8 @@ func MergeRuntimeProperties(existingBom, newBom *cyclonedx_v1_4.Bom) *cyclonedx_
 
 		// Copy all fields so we do not mutate the original BOM. The property
 		// slice is cloned because updateProperty replaces entries in place.
-		mergedComp := &cyclonedx_v1_4.Component{
-			Type:               existingComp.Type,
-			MimeType:           existingComp.MimeType,
-			BomRef:             existingComp.BomRef,
-			Supplier:           existingComp.Supplier,
-			Author:             existingComp.Author,
-			Publisher:          existingComp.Publisher,
-			Group:              existingComp.Group,
-			Name:               existingComp.Name,
-			Version:            existingComp.Version,
-			Description:        existingComp.Description,
-			Scope:              existingComp.Scope,
-			Hashes:             existingComp.Hashes,
-			Licenses:           existingComp.Licenses,
-			Copyright:          existingComp.Copyright,
-			Cpe:                existingComp.Cpe,
-			Purl:               existingComp.Purl,
-			Swid:               existingComp.Swid,
-			Modified:           existingComp.Modified,
-			Pedigree:           existingComp.Pedigree,
-			ExternalReferences: existingComp.ExternalReferences,
-			Components:         existingComp.Components,
-			Properties:         slices.Clone(existingComp.Properties),
-			Evidence:           existingComp.Evidence,
-			ReleaseNotes:       existingComp.ReleaseNotes,
-		}
+		mergedComp := copyComponent(existingComp)
+		mergedComp.Properties = slices.Clone(existingComp.Properties)
 
 		// Add or update runtime properties from newBom. The report describes the
 		// dpkg, rpm and apk databases, so a component whose purl sits elsewhere
@@ -203,6 +179,37 @@ func MergeRuntimeProperties(existingBom, newBom *cyclonedx_v1_4.Bom) *cyclonedx_
 	}
 
 	return mergedBom
+}
+
+// copyComponent returns a copy of comp that shares its fields, which the
+// caller replaces rather than edits.
+func copyComponent(comp *cyclonedx_v1_4.Component) *cyclonedx_v1_4.Component {
+	return &cyclonedx_v1_4.Component{
+		Type:               comp.Type,
+		MimeType:           comp.MimeType,
+		BomRef:             comp.BomRef,
+		Supplier:           comp.Supplier,
+		Author:             comp.Author,
+		Publisher:          comp.Publisher,
+		Group:              comp.Group,
+		Name:               comp.Name,
+		Version:            comp.Version,
+		Description:        comp.Description,
+		Scope:              comp.Scope,
+		Hashes:             comp.Hashes,
+		Licenses:           comp.Licenses,
+		Copyright:          comp.Copyright,
+		Cpe:                comp.Cpe,
+		Purl:               comp.Purl,
+		Swid:               comp.Swid,
+		Modified:           comp.Modified,
+		Pedigree:           comp.Pedigree,
+		ExternalReferences: comp.ExternalReferences,
+		Components:         comp.Components,
+		Properties:         comp.Properties,
+		Evidence:           comp.Evidence,
+		ReleaseNotes:       comp.ReleaseNotes,
+	}
 }
 
 // reportEntries finds the entry of a report of system-probe for a component of an

@@ -85,7 +85,7 @@ func misalignedMonitorAtomics(t reflect.Type) []string {
 }
 
 func TestTelemetryUtilizationMonitorAtomicAlignment(t *testing.T) {
-	assert.Empty(t, misalignedMonitorAtomics(reflect.TypeOf(TelemetryUtilizationMonitor{})),
+	assert.Empty(t, misalignedMonitorAtomics(reflect.TypeFor[TelemetryUtilizationMonitor]()),
 		"inline 64-bit atomics must be 8-byte aligned on ARM32")
 }
 
