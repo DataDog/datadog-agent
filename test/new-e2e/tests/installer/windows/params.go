@@ -57,6 +57,7 @@ type MsiParams struct {
 	Params
 	msiArgs        []string
 	msiLogFilename string
+	msiLogFlag     string
 }
 
 // MsiOption is an optional function parameter type for the Datadog Installer Install command
@@ -82,6 +83,14 @@ func WithMSIArg(arg string) MsiOption {
 func WithMSILogFile(filename string) MsiOption {
 	return func(params *MsiParams) error {
 		params.msiLogFilename = filename
+		return nil
+	}
+}
+
+// WithMSIVerboseLog enables verbose Windows Installer logging for the install.
+func WithMSIVerboseLog() MsiOption {
+	return func(params *MsiParams) error {
+		params.msiLogFlag = "/l*v"
 		return nil
 	}
 }
