@@ -284,7 +284,7 @@ func TestWPAController(t *testing.T) {
 
 		hctrl.runControllerLoop(stop)
 
-		res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+		res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 		require.NoError(t, err)
 
 		wpaDecoded := &v1alpha1.WatermarkPodAutoscaler{}
@@ -328,7 +328,7 @@ func TestWPAController(t *testing.T) {
 		require.Equal(t, map[string]string{"foo": "bar"}, storedExternal.External[0].Labels)
 
 		retrier := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 			require.NoError(t, errWPA)
 
 			metrics, found, err := unstructured.NestedSlice(resWPA.Object, "spec", "metrics")
@@ -358,7 +358,7 @@ func TestWPAController(t *testing.T) {
 			err = unstructured.SetNestedField(resWPA.Object, annotations["kubectl.kubernetes.io/last-applied-configuration"], "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
 			require.NoError(t, err)
 
-			res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(context.TODO(), resWPA, metav1.UpdateOptions{})
+			res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(t.Context(), resWPA, metav1.UpdateOptions{})
 			err = UnstructuredIntoWPA(res, wpaDecoded)
 			require.NoError(t, err)
 
@@ -412,7 +412,7 @@ func TestWPAController(t *testing.T) {
 		require.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
 
 		// Verify that a Delete removes the Data from the Global Store
-		err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(context.TODO(), wpaName, metav1.DeleteOptions{})
+		err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(t.Context(), wpaName, metav1.DeleteOptions{})
 		require.NoError(t, err)
 		synctest.Wait()
 		storedExternal, err = store.ListAllExternalMetricValues()
@@ -524,7 +524,7 @@ func TestWPAGC(t *testing.T) {
 			hctrl, _ := newFakeAutoscalerController(t, client, alwaysLeader, datadogClientComp)
 			hctrl.wpaEnabled = true
 			inf := wpa_informers.NewDynamicSharedInformerFactory(wpaCl, 0)
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 			defer cancel()
 			inf.WaitForCacheSync(ctx.Done())
 			hctrl.enableWPA(inf)

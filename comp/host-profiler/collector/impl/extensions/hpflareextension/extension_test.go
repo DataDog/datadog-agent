@@ -9,7 +9,6 @@
 package hpflareextension
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +70,7 @@ func getResponseToHandlerRequest(t *testing.T, ipc ipc.Component, tokenOverride 
 
 	host := componenttest.NewNopHost()
 
-	ddExt.Start(context.TODO(), host)
+	ddExt.Start(t.Context(), host)
 
 	conf := confmap.NewFromStringMap(map[string]any{
 		"extensions": []any{"hpflare"},

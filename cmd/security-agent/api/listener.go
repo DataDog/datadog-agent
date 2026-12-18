@@ -6,9 +6,10 @@
 package api
 
 import (
-	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	"net"
 	"strconv"
+
+	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 )

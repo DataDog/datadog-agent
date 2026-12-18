@@ -222,7 +222,7 @@ func TestOpenTree(t *testing.T) {
 
 		test.DrainProbeEvents()
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			fd, err := unix.OpenTree(0, dir, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE)
 			if err != nil {
 				t.Fatal(err)
@@ -267,7 +267,7 @@ func TestOpenTree(t *testing.T) {
 
 		test.DrainProbeEvents()
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			fd, err := unix.OpenTree(0, dir, unix.OPEN_TREE_CLONE)
 			if err != nil {
 				t.Fatal(err)

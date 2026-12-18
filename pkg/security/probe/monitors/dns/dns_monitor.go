@@ -10,6 +10,7 @@ package dns
 
 import (
 	"fmt"
+
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 
 	"github.com/DataDog/datadog-go/v5/statsd"

@@ -8,7 +8,6 @@
 package http2
 
 import (
-	"context"
 	"io"
 	"net"
 	"net/http"
@@ -62,5 +61,5 @@ func StartH2CServer(t *testing.T, address string, isTLS bool) func() {
 		}()
 	}
 
-	return func() { _ = srv.Shutdown(context.Background()) }
+	return func() { _ = srv.Shutdown(t.Context()) }
 }

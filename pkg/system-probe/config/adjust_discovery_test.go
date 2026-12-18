@@ -6,8 +6,9 @@
 package config
 
 import (
-	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	"testing"
+
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

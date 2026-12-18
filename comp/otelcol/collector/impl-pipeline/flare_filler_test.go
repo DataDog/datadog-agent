@@ -10,7 +10,6 @@ package pipelineimpl
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -100,7 +99,7 @@ func fillTestFlare(t *testing.T) *helpers.FlareBuilderMock {
 		Client: ipcmock.New(t).GetClient(),
 	})
 	f := helpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, provs.Comp.(*collectorImpl).fillFlare(context.Background(), f))
+	require.NoError(t, provs.Comp.(*collectorImpl).fillFlare(t.Context(), f))
 	return f
 }
 

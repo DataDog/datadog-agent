@@ -181,7 +181,7 @@ func newScheduleTestComponent(t *testing.T) (ndmdiscovery.Component, *compdef.Te
 	provides, err := NewComponent(reqs)
 	require.NoError(t, err)
 	require.NoError(t, lc.Start(t.Context()))
-	t.Cleanup(func() { require.NoError(t, lc.Stop(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, lc.Stop(context.Background())) }) //nolint:usetesting
 	return provides.Comp, lc
 }
 
@@ -259,7 +259,7 @@ func TestScheduleOnADisabledComponentRejectsEveryRange(t *testing.T) {
 
 func TestScheduleRetiresOnlyTheCursorsOfRangesOutsideTheConfiguration(t *testing.T) {
 	d, cursors := newStatusTestDiscovery(t, 10)
-	d.sched.start(context.Background())
+	d.sched.start(t.Context())
 	defer d.sched.stop()
 	now := time.Now()
 	d.sched.now = func() time.Time { return now }
@@ -275,7 +275,7 @@ func TestScheduleRetiresOnlyTheCursorsOfRangesOutsideTheConfiguration(t *testing
 
 func TestScheduleClearsTheMarkOfARejectedRangeBackInTheConfiguration(t *testing.T) {
 	d, cursors := newStatusTestDiscovery(t, 10)
-	d.sched.start(context.Background())
+	d.sched.start(t.Context())
 	defer d.sched.stop()
 	require.NoError(t, cursors.Save("rejected", cursorState{RunID: "rejected", UnscheduledAtMs: 1}))
 

@@ -97,7 +97,7 @@ func StartGPUBurner(t *testing.T, visibleDevices string, workers int, targetSM i
 	command := strings.Fields(requireGPUBurner(t))
 	require.NotEmpty(t, command)
 	port := reserveLoopbackPort(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	burner := &GPUBurner{
 		statusURL: "http://127.0.0.1:" + strconv.Itoa(port) + "/status",
 		done:      make(chan error, 1),

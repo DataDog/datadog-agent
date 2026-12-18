@@ -2339,6 +2339,11 @@
           "importpath": "k8s.io/code-generator",
           "sum": "h1:6srbwwP2dD2/vYHdcOEds0eTqUsvba8klQRtHPGtoz8=",
           "version": "v0.37.4"
+        },
+        {
+          "importpath": "github.com/ldez/usetesting",
+          "sum": "h1:QR0HCphHq3+xHOC4OAjENktRLsONLr3jcKgtKBKNJ3A=",
+          "version": "v0.5.1"
         }
       ],
       "required_mod_files_v1": [
@@ -7476,11 +7481,6 @@
           "importpath": "github.com/ldez/tagliatelle",
           "sha256": "bd16b1cd02980c63fa7346066de2f4d374ef39dae45cde490ea9f62f3f2fbba5",
           "version": "v0.8.0"
-        },
-        {
-          "importpath": "github.com/ldez/usetesting",
-          "sha256": "7ddd3a49a241ffcd0842bba28890b7fbd5988efbfb9a91ac6afeb731437f2a44",
-          "version": "v0.5.0"
         },
         {
           "importpath": "github.com/leonklingele/grouper",

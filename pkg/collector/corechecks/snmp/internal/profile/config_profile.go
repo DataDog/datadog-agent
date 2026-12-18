@@ -6,8 +6,9 @@
 package profile
 
 import (
-	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 )
 
 // Provider is an interface that provides profiles by name

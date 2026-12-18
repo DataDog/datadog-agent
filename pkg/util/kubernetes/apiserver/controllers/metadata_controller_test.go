@@ -8,7 +8,6 @@
 package controllers
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -693,7 +692,7 @@ func TestMetadataController(t *testing.T) {
 		},
 	}
 	node.Name = "ip-172-31-119-125"
-	_, err := c.Nodes().Create(context.TODO(), node, metav1.CreateOptions{})
+	_, err := c.Nodes().Create(t.Context(), node, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	pod := &corev1.Pod{
@@ -712,7 +711,7 @@ func TestMetadataController(t *testing.T) {
 	}
 	pod.Name = "nginx"
 	pod.Labels = map[string]string{"app": "nginx"}
-	pendingPod, err := c.Pods("default").Create(context.TODO(), pod, metav1.CreateOptions{})
+	pendingPod, err := c.Pods("default").Create(t.Context(), pod, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	pendingPod.Status = corev1.PodStatus{
@@ -735,7 +734,7 @@ func TestMetadataController(t *testing.T) {
 			},
 		},
 	}
-	_, err = c.Pods("default").UpdateStatus(context.TODO(), pendingPod, metav1.UpdateOptions{})
+	_, err = c.Pods("default").UpdateStatus(t.Context(), pendingPod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
 	svc := &corev1.Service{
@@ -747,7 +746,7 @@ func TestMetadataController(t *testing.T) {
 		},
 	}
 	svc.Name = "nginx-1"
-	_, err = c.Services("default").Create(context.TODO(), svc, metav1.CreateOptions{})
+	_, err = c.Services("default").Create(t.Context(), svc, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	ep := &corev1.Endpoints{
@@ -776,16 +775,16 @@ func TestMetadataController(t *testing.T) {
 		},
 	}
 	ep.Name = "nginx-1"
-	_, err = c.Endpoints("default").Create(context.TODO(), ep, metav1.CreateOptions{})
+	_, err = c.Endpoints("default").Create(t.Context(), ep, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	// Add a new service/endpoint on the nginx Pod
 	svc.Name = "nginx-2"
-	_, err = c.Services("default").Create(context.TODO(), svc, metav1.CreateOptions{})
+	_, err = c.Services("default").Create(t.Context(), svc, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	ep.Name = "nginx-2"
-	_, err = c.Endpoints("default").Create(context.TODO(), ep, metav1.CreateOptions{})
+	_, err = c.Endpoints("default").Create(t.Context(), ep, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	metaController, informerFactory := newFakeMetadataController(client, newMockWorkloadMeta(t), false)

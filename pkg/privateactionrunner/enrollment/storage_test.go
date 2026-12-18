@@ -6,7 +6,6 @@
 package enrollment
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"os"
 	"path/filepath"
@@ -108,7 +107,7 @@ func TestFileIdentityStorage_EncryptionKey(t *testing.T) {
 			URN:        "urn:dd:runner:us1:123:test-runner",
 		}
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("persisting an identity generates a key", func(t *testing.T) {
 		storage, result := newIdentity(t)

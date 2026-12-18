@@ -201,7 +201,7 @@ func newBlockingForwardingTransport(t *testing.T) (*forwardingTransport, *blocki
 func TestForwardingTransport_AdditionalSurvivesClientCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft, fake, release := newBlockingForwardingTransport(t)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost:8080/debugger/v1/input", strings.NewReader("payload"))
 		if err != nil {
@@ -256,7 +256,7 @@ func TestForwardingTransport_AdditionalKeepsDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft, fake, _ := newBlockingForwardingTransport(t)
 		const timeout = 200 * time.Millisecond
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost:8080/debugger/v1/input", strings.NewReader("payload"))
 		if err != nil {

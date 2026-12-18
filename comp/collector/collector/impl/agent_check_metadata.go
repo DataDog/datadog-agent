@@ -9,10 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 
 	autodiscoveryimpl "github.com/DataDog/datadog-agent/comp/core/autodiscovery/impl"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"

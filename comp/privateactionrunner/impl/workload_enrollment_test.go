@@ -78,7 +78,7 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 		return "workload-token", nil
 	}}
 	runner := &PrivateActionRunner{coreConfig: cfg, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: storage}
-	enrolled, err := runner.getRunnerIdentity(context.Background())
+	enrolled, err := runner.getRunnerIdentity(t.Context())
 	require.NoError(t, err)
 	got := <-received
 	require.Equal(t, "/api/unstable/on_prem_runners/workload_token", got.path)
@@ -98,7 +98,7 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, jwk.KeyID, signedRequest.JWKThumbprint)
 	require.True(t, enrolled.privateKey.PublicKey.Equal(publicKey))
-	saved, err := storage.Load(context.Background())
+	saved, err := storage.Load(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, saved)
 	require.Equal(t, enrolled.urn, saved.URN)
@@ -115,7 +115,7 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 		restartConfig := coreconfig.NewMockWithOverrides(t, overrides)
 		restartStorage := enrollment.NewIdentityStorage(restartConfig, nil)
 		restarted := &PrivateActionRunner{coreConfig: restartConfig, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: restartStorage}
-		recovered, err := restarted.getRunnerIdentity(context.Background())
+		recovered, err := restarted.getRunnerIdentity(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, enrolled.urn, recovered.urn)
 		require.True(t, enrolled.privateKey.Equal(recovered.privateKey))
@@ -169,10 +169,10 @@ func TestWIFEnrollmentFailuresDoNotFallBackOrPersist(t *testing.T) {
 			}
 			if scenario == "unsupported flavor" {
 				// Exercise the enrollment guard directly for a non-runner flavor.
-				_, err := enrollment.EnrollWithWorkloadToken(context.Background(), cfg, auth, &enrollment.AgentIdentifier{})
+				_, err := enrollment.EnrollWithWorkloadToken(t.Context(), cfg, auth, &enrollment.AgentIdentifier{})
 				require.ErrorContains(t, err, "only supported for node Agent")
 			} else {
-				_, err := runner.getRunnerIdentity(context.Background())
+				_, err := runner.getRunnerIdentity(t.Context())
 				require.Error(t, err)
 			}
 			expectedPosts, expectedTokens := 0, 0
@@ -217,7 +217,7 @@ func TestPrimaryWIFKeepsExplicitRunnerIdentity(t *testing.T) {
 		return "", nil
 	}}
 	runner := &PrivateActionRunner{coreConfig: cfg, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: storage}
-	resolved, err := runner.getRunnerIdentity(context.Background())
+	resolved, err := runner.getRunnerIdentity(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, urn, resolved.urn)
 	require.True(t, resolved.privateKey.Equal(key.Key))

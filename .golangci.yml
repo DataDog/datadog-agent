@@ -23,7 +23,9 @@ linters:
     - revive                    # Revive is a replacement for golint, a coding style checker
     - staticcheck               # staticcheck is a go vet on steroids, applying a ton of static analysis checks
     - unconvert                 # Remove unnecessary type conversions
-    - unused                    # Checks Go code for unused constants, variables, functions and types
+    - unused                    # Checks Go code for unused constants, variables, functions and 
+    # TODO: Re-enable this rule once we have migrated to t.Context() over context.Background()/TODO() in tests and types
+    # - usetesting                # Enforces t.Context() over context.Background()/TODO() in tests
   settings:
     depguard:
       rules:
@@ -418,6 +420,14 @@ linters:
         - pattern: ^.*\.SetSensitive$
           msg: "SetSensitive must only be called by the code generated from the config schema: set `sensitive: true` on the setting in pkg/config/schema/yaml instead."
       analyze-types: true
+    usetesting:
+      context-background: true
+      context-todo: true
+      os-create-temp: false
+      os-mkdir-temp: false
+      os-setenv: false
+      os-temp-dir: false
+      os-chdir: false
 
   exclusions:
     generated: lax

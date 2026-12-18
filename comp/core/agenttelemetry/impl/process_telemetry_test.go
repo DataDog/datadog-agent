@@ -95,7 +95,7 @@ func TestDefaultProfilesExportProcessRunning(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, getCommonYAMLConfig(true, ""))
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, nil, getCommonYAMLConfig(true, ""), sender, nil, runner)
 	require.True(t, a.enabled)
 	a.localEmitter = localEmitterName(cfg)

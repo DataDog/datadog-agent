@@ -6,6 +6,7 @@
 package hpflareextension
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -60,7 +61,11 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	}), m)
 	require.NoError(t, err)
 	go func() { _ = srv.start() }()
-	t.Cleanup(func() { _ = srv.shutdown(t.Context()) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
+		defer cancel()
+		_ = srv.shutdown(ctx)
+	})
 
 	url := "https://" + srv.listener.Addr().String()
 	authHeader := http.Header{"Authorization": []string{"Bearer " + m.GetAuthToken()}}

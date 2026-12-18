@@ -74,7 +74,7 @@ func TestBundleDependencies(t *testing.T) {
 				PythonVersionGetFunc: python.GetPythonVersion,
 			},
 		),
-		fx.Provide(func() context.Context { return context.TODO() }),
+		fx.Provide(func() context.Context { return t.Context() }),
 		rdnsquerier.MockModule(),
 		npcollectormock.MockModule(),
 		statsdimpl.MockModule(),

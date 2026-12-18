@@ -109,7 +109,7 @@ func TestSetupSystemdPreloadUnit(t *testing.T) {
 			}
 			a := &InjectorInstaller{}
 
-			useTmpfs := a.setupSystemdPreloadUnit(context.TODO(), fake)
+			useTmpfs := a.setupSystemdPreloadUnit(t.Context(), fake)
 
 			assert.Equal(t, tt.wantUseTmpfs, useTmpfs, "useTmpfs return")
 			assert.Equal(t, tt.wantSetup, fake.setupCalls, "Setup call count")
@@ -161,7 +161,7 @@ func TestSetLDPreloadConfig(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			output, err := a.setLDPreloadConfigContent(context.TODO(), tc.input)
+			output, err := a.setLDPreloadConfigContent(t.Context(), tc.input)
 			assert.Nil(t, err)
 			assert.Equal(t, tc.expected, output)
 			if len(tc.input) > 0 {
@@ -200,7 +200,7 @@ func TestRemoveLDPreloadConfig(t *testing.T) {
 		// File contains a dynamic entry
 		"/tmp/stable/inject/$lib/launcher.preload.so": "",
 	} {
-		output, err := a.deleteLDPreloadConfigContent(context.TODO(), []byte(input))
+		output, err := a.deleteLDPreloadConfigContent(t.Context(), []byte(input))
 		assert.Nil(t, err)
 		assert.Equal(t, expected, string(output))
 	}
@@ -217,13 +217,13 @@ func TestSetLDPreloadConfig_TmpfsMigratesPersistentPath(t *testing.T) {
 		launcherDir:    "/run/datadog-apm-inject",
 	}
 
-	out, err := a.setLDPreloadConfigContent(context.TODO(),
+	out, err := a.setLDPreloadConfigContent(t.Context(),
 		[]byte("/opt/datadog-packages/datadog-apm-inject/stable/inject/launcher.preload.so\n"))
 	require.NoError(t, err)
 	assert.Equal(t, "/run/datadog-apm-inject/launcher.preload.so\n", string(out))
 
 	// Idempotent: the tmpfs entry already present returns unchanged.
-	out, err = a.setLDPreloadConfigContent(context.TODO(), out)
+	out, err = a.setLDPreloadConfigContent(t.Context(), out)
 	require.NoError(t, err)
 	assert.Equal(t, "/run/datadog-apm-inject/launcher.preload.so\n", string(out))
 }
@@ -239,7 +239,7 @@ func TestRemoveLDPreloadConfig_TmpfsPath(t *testing.T) {
 		"/run/datadog-apm-inject/$lib/launcher.preload.so":                           "",
 		"/opt/datadog-packages/datadog-apm-inject/stable/inject/launcher.preload.so": "",
 	} {
-		output, err := a.deleteLDPreloadConfigContent(context.TODO(), []byte(input))
+		output, err := a.deleteLDPreloadConfigContent(t.Context(), []byte(input))
 		assert.NoError(t, err)
 		assert.Equal(t, expected, string(output))
 	}
@@ -309,7 +309,7 @@ func TestSetLDPreloadConfigMigratesToMultilibTmpfsPath(t *testing.T) {
 		goArch:         "amd64",
 	}
 
-	out, err := a.setLDPreloadConfigContent(context.TODO(), []byte(filepath.Join(installPath, "inject", "launcher.preload.so")+"\n"))
+	out, err := a.setLDPreloadConfigContent(t.Context(), []byte(filepath.Join(installPath, "inject", "launcher.preload.so")+"\n"))
 	require.NoError(t, err)
 	assert.Equal(t, "/run/datadog-apm-inject/$LIB/launcher.preload.so\n", string(out))
 }
@@ -355,7 +355,7 @@ func TestVerifySharedLib_Missing(t *testing.T) {
 	a := &InjectorInstaller{
 		installPath: "/nonexistent/path",
 	}
-	err := a.verifySharedLib(context.TODO(), "/nonexistent/path/launcher.preload.so")
+	err := a.verifySharedLib(t.Context(), "/nonexistent/path/launcher.preload.so")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "launcher library not found")
 }
@@ -366,7 +366,7 @@ func TestInstrumentLDPreload_MissingLibrary(t *testing.T) {
 
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 
-	err := a.InstrumentLDPreload(context.TODO(), ViaPersistentPath)
+	err := a.InstrumentLDPreload(t.Context(), ViaPersistentPath)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "launcher library not found")
 
@@ -382,7 +382,7 @@ func TestUninstrumentLDPreload_NoPreloadFile(t *testing.T) {
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 
 	// File doesn't exist: UninstrumentLDPreload should succeed (idempotent)
-	err := a.UninstrumentLDPreload(context.TODO())
+	err := a.UninstrumentLDPreload(t.Context())
 	assert.NoError(t, err)
 }
 
@@ -396,7 +396,7 @@ func TestUninstrumentLDPreload_RemovesEntry(t *testing.T) {
 
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 
-	err = a.UninstrumentLDPreload(context.TODO())
+	err = a.UninstrumentLDPreload(t.Context())
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(preloadFile)

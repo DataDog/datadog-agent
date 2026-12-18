@@ -21,7 +21,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rdnsquerier "github.com/DataDog/datadog-agent/comp/rdnsquerier/def"
@@ -100,7 +100,7 @@ func testSetup(t *testing.T, overrides map[string]interface{}, start bool, fakeI
 	assert.NoError(t, err)
 	assert.NotNil(t, provides.Comp)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	telemetryMock, ok := telemetryComp.(telemetry.Mock)
 	assert.True(t, ok)
 	ts := testState{lc, provides.Comp, ctx, telemetryMock, logComp}

@@ -81,7 +81,7 @@ func TestRunPodWatcherWhenReady(t *testing.T) {
 	gate := autoscalinggate.New()
 	ran := make(chan struct{})
 
-	go runPodWatcherWhenReady(context.TODO(), gate, func(context.Context) {
+	go runPodWatcherWhenReady(t.Context(), gate, func(context.Context) {
 		close(ran)
 	})
 

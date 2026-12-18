@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	eventplatformimpl "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/impl"
 	"github.com/DataDog/datadog-agent/comp/syntheticstestscheduler/common"
@@ -56,7 +56,7 @@ func Test_SyntheticsTestScheduler_StartAndStop(t *testing.T) {
 	assert.Nil(t, err)
 	assert.False(t, scheduler.running)
 
-	ctx := context.TODO()
+	ctx := t.Context()
 	err = scheduler.start(ctx)
 	assert.Nil(t, err)
 
@@ -121,7 +121,7 @@ func Test_SyntheticsTestScheduler_TriggeredPollPreservesEnrichment(t *testing.T)
 		healthy:         true,
 	}
 
-	tests, err := poller.fetchTests(context.Background())
+	tests, err := poller.fetchTests(t.Context())
 	require.NoError(t, err)
 	require.Len(t, tests, 1)
 	require.Equal(t, common.RunTypeTriggered, tests[0].RunType)
@@ -165,7 +165,7 @@ func Test_SyntheticsTestScheduler_TriggeredPollPreservesEnrichment(t *testing.T)
 		return "generated-result-id", nil
 	}
 
-	require.NoError(t, scheduler.start(context.Background()))
+	require.NoError(t, scheduler.start(t.Context()))
 	t.Cleanup(scheduler.stop)
 	schedulerPoller.TestsChan <- SyntheticsTestCtx{nextRun: fixedTime, cfg: tests[0]}
 
@@ -263,7 +263,7 @@ func Test_SyntheticsTestScheduler_Processing(t *testing.T) {
 			defer ctrl.Finish()
 			mockEpForwarder := eventplatformimpl.NewMockEventPlatformForwarder(ctrl)
 
-			ctx := context.TODO()
+			ctx := t.Context()
 			poller := newStubPoller(t, l)
 			scheduler := newSyntheticsTestScheduler(configs, mockEpForwarder, l, &mockHostname{}, timeNowFn, &teststatsd.Client{}, &tracerouteRunner{tc.expectedRunTraceroute}, poller)
 			assert.False(t, scheduler.running)
@@ -318,7 +318,7 @@ func Test_SyntheticsTestScheduler_RunWorker_ProcessesTestCtxAndSendsResult(t *te
 	l, err := utillog.LoggerFromWriterWithMinLevelAndLvlFuncMsgFormat(w, utillog.DebugLvl)
 	assert.Nil(t, err)
 	utillog.SetupLogger(l, "debug")
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 
 	scheduler := &syntheticsTestScheduler{
 		syntheticsTestProcessingChan: make(chan SyntheticsTestCtx, 1),
@@ -415,7 +415,7 @@ func TestFlushEnqueuesDueTests(t *testing.T) {
 		log:           l,
 	}
 
-	scheduler.flush(context.Background(), now)
+	scheduler.flush(t.Context(), now)
 
 	select {
 	case ctx := <-scheduler.syntheticsTestProcessingChan:
@@ -457,7 +457,7 @@ func TestFlush_NoOpWhenPollerHealthy(t *testing.T) {
 		testPoller:    &testPoller{healthy: true},
 	}
 
-	scheduler.flush(context.Background(), now)
+	scheduler.flush(t.Context(), now)
 
 	select {
 	case <-scheduler.syntheticsTestProcessingChan:
@@ -503,7 +503,7 @@ func TestFlushEnqueueExhaustion(t *testing.T) {
 		log:           tl,
 	}
 
-	scheduler.flush(context.Background(), now)
+	scheduler.flush(t.Context(), now)
 
 	select {
 	case ctx := <-scheduler.syntheticsTestProcessingChan:

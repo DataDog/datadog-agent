@@ -246,7 +246,7 @@ func (c *assertedRule) AssertError() *assertedRule {
 }
 
 func (c *assertedRule) run(t *testing.T, options compliance.ResolverOptions) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	for _, setup := range c.setups {

@@ -9,11 +9,12 @@ package goroutinesdump
 import (
 	"context"
 	"fmt"
-	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	"io"
 	"net"
 	"net/http"
 	"time"
+
+	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 )

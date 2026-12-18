@@ -23,7 +23,7 @@ func TestEnable(t *testing.T) {
 	gate.Enable()
 	gate.Enable() // can be called multiple times safely
 
-	assert.True(t, gate.WaitForEnable(context.TODO()))
+	assert.True(t, gate.WaitForEnable(t.Context()))
 }
 
 func TestMarkPodCollectionSynced(t *testing.T) {
@@ -32,7 +32,7 @@ func TestMarkPodCollectionSynced(t *testing.T) {
 	gate.MarkPodCollectionSynced()
 	gate.MarkPodCollectionSynced() // can be called multiple times safely
 
-	assert.True(t, gate.WaitForPodCollectionSynced(context.TODO()))
+	assert.True(t, gate.WaitForPodCollectionSynced(t.Context()))
 }
 
 func TestWaitForEnable(t *testing.T) {
@@ -41,7 +41,7 @@ func TestWaitForEnable(t *testing.T) {
 
 		done := make(chan bool, 1)
 		go func() {
-			done <- gate.WaitForEnable(context.TODO())
+			done <- gate.WaitForEnable(t.Context())
 		}()
 
 		gate.Enable()
@@ -57,7 +57,7 @@ func TestWaitForEnable(t *testing.T) {
 	t.Run("returns false on cancelled context", func(t *testing.T) {
 		gate := New()
 
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		assert.False(t, gate.WaitForEnable(ctx))
@@ -70,7 +70,7 @@ func TestWaitForPodCollectionSynced(t *testing.T) {
 
 		done := make(chan bool, 1)
 		go func() {
-			done <- gate.WaitForPodCollectionSynced(context.TODO())
+			done <- gate.WaitForPodCollectionSynced(t.Context())
 		}()
 
 		gate.MarkPodCollectionSynced()
@@ -86,7 +86,7 @@ func TestWaitForPodCollectionSynced(t *testing.T) {
 	t.Run("returns false on cancelled context", func(t *testing.T) {
 		gate := New()
 
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		assert.False(t, gate.WaitForPodCollectionSynced(ctx))

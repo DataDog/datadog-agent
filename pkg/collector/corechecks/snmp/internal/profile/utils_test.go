@@ -6,9 +6,10 @@
 package profile
 
 import (
+	"testing"
+
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/stretchr/testify/assert"
-	"testing"
 )
 
 func Test_mergeProfiles(t *testing.T) {

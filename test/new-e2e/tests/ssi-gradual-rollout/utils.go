@@ -6,7 +6,6 @@
 package ssigradualrollout
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -81,7 +80,7 @@ func deployTestWorkload(e config.Env, kubeProvider *kubernetes.Provider, namespa
 }
 
 func getPodsInNamespace(t *testing.T, client kubeClient.Interface, namespace string) []corev1.Pod {
-	res, err := client.CoreV1().Pods(namespace).List(context.Background(), metav1.ListOptions{})
+	res, err := client.CoreV1().Pods(namespace).List(t.Context(), metav1.ListOptions{})
 	require.NoError(t, err, "received an error fetching pods")
 	return res.Items
 }

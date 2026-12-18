@@ -8,7 +8,6 @@
 package apminject
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -65,7 +64,7 @@ func TestSetDockerConfig(t *testing.T) {
     }
 }`,
 	} {
-		output, err := a.setDockerConfigContent(context.TODO(), []byte(input))
+		output, err := a.setDockerConfigContent(t.Context(), []byte(input))
 		assert.Nil(t, err)
 		assert.Equal(t, expected, string(output))
 	}
@@ -158,7 +157,7 @@ func TestSetDockerConfigWithSanitizedJSON(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			output, err := a.setDockerConfigContent(context.TODO(), []byte(tc.input))
+			output, err := a.setDockerConfigContent(t.Context(), []byte(tc.input))
 			assert.NoError(t, err)
 			assert.Equal(t, tc.expected, string(output))
 		})
@@ -292,7 +291,7 @@ func TestRemoveDockerConfig(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			output, err := a.deleteDockerConfigContent(context.TODO(), []byte(tc.input))
+			output, err := a.deleteDockerConfigContent(t.Context(), []byte(tc.input))
 			assert.NoError(t, err)
 			assert.Equal(t, tc.expected, string(output))
 		})
@@ -324,11 +323,11 @@ func TestDockerConfigInvalidJSONError(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("setDockerConfigContent", func(t *testing.T) {
-				_, err := a.setDockerConfigContent(context.TODO(), tc.input)
+				_, err := a.setDockerConfigContent(t.Context(), tc.input)
 				assertInvalidDockerConfigError(t, err)
 			})
 			t.Run("deleteDockerConfigContent", func(t *testing.T) {
-				_, err := a.deleteDockerConfigContent(context.TODO(), tc.input)
+				_, err := a.deleteDockerConfigContent(t.Context(), tc.input)
 				assertInvalidDockerConfigError(t, err)
 			})
 		})

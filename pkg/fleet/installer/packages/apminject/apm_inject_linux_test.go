@@ -8,7 +8,6 @@
 package apminject
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +47,7 @@ func TestVerifySharedLib_BuggyLibrary(t *testing.T) {
 	so := crasherSO(t, tmpDir)
 
 	a := &InjectorInstaller{installPath: tmpDir}
-	err := a.verifySharedLib(context.TODO(), so)
+	err := a.verifySharedLib(t.Context(), so)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to verify injected lib")
 }
@@ -70,7 +69,7 @@ func TestInstrumentLDPreload_BuggyLibrary(t *testing.T) {
 	preloadFile := filepath.Join(tmpDir, "ld.so.preload")
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 
-	err := a.InstrumentLDPreload(context.TODO(), ViaPersistentPath)
+	err := a.InstrumentLDPreload(t.Context(), ViaPersistentPath)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to verify injected lib")
 
@@ -97,7 +96,7 @@ func TestInstrumentLDPreload_AlreadyInstalled(t *testing.T) {
 
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 
-	err := a.InstrumentLDPreload(context.TODO(), ViaPersistentPath)
+	err := a.InstrumentLDPreload(t.Context(), ViaPersistentPath)
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(preloadFile)
@@ -133,7 +132,7 @@ func TestUninstrumentLDPreload_WithActiveBuggyPreload(t *testing.T) {
 	// Step 1: instrument with a harmless library — verifySharedLib passes and
 	// the launcher path is written to ld.so.preload.
 	require.NoError(t, buildHarmlessSO(t, tmpDir, launcherPath))
-	require.NoError(t, a.InstrumentLDPreload(context.TODO(), ViaPersistentPath))
+	require.NoError(t, a.InstrumentLDPreload(t.Context(), ViaPersistentPath))
 
 	content, err := os.ReadFile(preloadFile)
 	require.NoError(t, err)
@@ -148,7 +147,7 @@ func TestUninstrumentLDPreload_WithActiveBuggyPreload(t *testing.T) {
 	// launcherPath now crashes on load.  UninstrumentLDPreload performs only
 	// file I/O and never spawns a subprocess, so it is immune to the broken
 	// preload entry.
-	require.NoError(t, a.UninstrumentLDPreload(context.TODO()))
+	require.NoError(t, a.UninstrumentLDPreload(t.Context()))
 
 	// Step 4: the launcher entry must be gone from ld.so.preload.
 	content, err = os.ReadFile(preloadFile)
@@ -175,7 +174,7 @@ func TestInstrumentLDPreload_TmpfsSymlink(t *testing.T) {
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 	a.tmpfsInjectDir = tmpfsDir
 
-	require.NoError(t, a.InstrumentLDPreload(context.TODO(), ViaTmpfsLink))
+	require.NoError(t, a.InstrumentLDPreload(t.Context(), ViaTmpfsLink))
 
 	// The symlink resolves to the persistent payload (so AppArmor and the
 	// launcher's sibling resolution keep working through /opt).
@@ -209,7 +208,7 @@ func TestInstrumentLDPreload_TmpfsBrokenDoesNotLink(t *testing.T) {
 	a := newInstallerWithPaths(tmpDir, preloadFile)
 	a.tmpfsInjectDir = tmpfsDir
 
-	err := a.InstrumentLDPreload(context.TODO(), ViaTmpfsLink)
+	err := a.InstrumentLDPreload(t.Context(), ViaTmpfsLink)
 	assert.Error(t, err)
 
 	_, statErr := os.Lstat(tmpfsDir)
@@ -240,14 +239,14 @@ func TestInstrumentLDPreload_TmpfsModeNoPersistentEntry(t *testing.T) {
 	// Step 1: the systemd service process writes the tmpfs entry.
 	svc := newInstallerWithPaths(tmpDir, preloadFile)
 	svc.tmpfsInjectDir = tmpfsDir
-	require.NoError(t, svc.InstrumentLDPreload(context.TODO(), ViaTmpfsLink))
+	require.NoError(t, svc.InstrumentLDPreload(t.Context(), ViaTmpfsLink))
 
 	// Step 2: the installer process does its own direct write over the same
 	// file. On a systemd-managed host Instrument passes ViaTmpfsLink to this
 	// call, so it must remain on the tmpfs path.
 	inst := newInstallerWithPaths(tmpDir, preloadFile)
 	inst.tmpfsInjectDir = tmpfsDir
-	require.NoError(t, inst.InstrumentLDPreload(context.TODO(), ViaTmpfsLink))
+	require.NoError(t, inst.InstrumentLDPreload(t.Context(), ViaTmpfsLink))
 
 	content, err := os.ReadFile(preloadFile)
 	require.NoError(t, err)
