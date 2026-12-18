@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -469,9 +470,7 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 		old := e.sourceTagCache.Load()
 		newMap := make(map[string]cachedSourceTag, 4)
 		if old != nil {
-			for k, v := range *old {
-				newMap[k] = v
-			}
+			maps.Copy(newMap, *old)
 		}
 		newMap[source] = tag
 		if e.sourceTagCache.CompareAndSwap(old, &newMap) {

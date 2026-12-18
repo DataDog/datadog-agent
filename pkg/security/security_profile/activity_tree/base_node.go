@@ -9,6 +9,7 @@
 package activitytree
 
 import (
+	"slices"
 	"time"
 )
 
@@ -54,7 +55,7 @@ func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int6
 	before := seenBytes(*b)
 	// Three-index slice sets cap == len before append so Go allocates exactly one new slot,
 	// avoiding the default doubling strategy for a structure that stays small (typically ≤5 entries).
-	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
+	b.seen = append(slices.Clip(b.seen), seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
 	return seenBytes(*b) - before
 }
 
@@ -72,7 +73,7 @@ func (b *NodeBase) RecordWithTimestamps(imageTagID uint64, firstSeen, lastSeen t
 			return
 		}
 	}
-	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: fs, lastSeen: ls})
+	b.seen = append(slices.Clip(b.seen), seenEntry{id: imageTagID, firstSeen: fs, lastSeen: ls})
 }
 
 // EvictImageTag removes the entry for imageTagID and returns true if the slice is now empty.
@@ -205,7 +206,7 @@ func (b *NodeBase) mergeSeen(other *NodeBase) {
 			}
 		}
 		if !merged {
-			b.seen = append(b.seen[:len(b.seen):len(b.seen)], entry)
+			b.seen = append(slices.Clip(b.seen), entry)
 		}
 	}
 }

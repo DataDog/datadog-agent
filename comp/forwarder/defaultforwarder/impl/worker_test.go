@@ -206,7 +206,7 @@ func TestWorkerCancelsWaitingTransactions(t *testing.T) {
 		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(requests, requests), 10, server.transport())
 
 		w.Start()
-		for i := 0; i < requests; i++ {
+		for i := range requests {
 			w.high <- newTestHTTPTransaction(fmt.Sprintf("http://held%d", i), 1)
 		}
 		w.high <- newTestHTTPTransaction("http://waiting", 1)
@@ -216,7 +216,7 @@ func TestWorkerCancelsWaitingTransactions(t *testing.T) {
 
 		w.Stop(true)
 
-		for i := 0; i < requests; i++ {
+		for i := range requests {
 			assert.Equal(t, 1, server.requestCount(fmt.Sprintf("held%d", i)))
 		}
 		// The semaphore wait is canceled, so the fourth transaction is

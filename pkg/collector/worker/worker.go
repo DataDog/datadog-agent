@@ -212,15 +212,13 @@ func (w *Worker) Run(ctx context.Context) {
 		var watchdogWG sync.WaitGroup
 		if w.watchdogWarningTimeout > 0 {
 			watchdogCancel = make(chan struct{})
-			watchdogWG.Add(1)
-			go func() {
-				defer watchdogWG.Done()
+			watchdogWG.Go(func() {
 				select {
 				case <-time.After(w.watchdogWarningTimeout):
 					log.Warnf("Check %s is running for longer than the watchdog warning timeout of %s", check.ID(), w.watchdogWarningTimeout)
 				case <-watchdogCancel:
 				}
-			}()
+			})
 		}
 
 		checkStartTime := time.Now()

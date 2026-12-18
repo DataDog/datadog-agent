@@ -662,7 +662,7 @@ func TestCheckOutputMatchesModel(t *testing.T) {
 			for seed := int64(0); seed < int64(seeds); seed++ {
 				t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
 					r := newModelRun(t, seed, cfg)
-					for i := 0; i < steps; i++ {
+					for range steps {
 						r.step()
 					}
 					r.finish()

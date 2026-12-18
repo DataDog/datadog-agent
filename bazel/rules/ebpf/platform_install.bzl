@@ -23,11 +23,22 @@ _platform_transition = transition(
 )
 
 def _platform_pkg_files_impl(ctx):
+    pkg_files = []
+    pkg_dirs = []
+    pkg_symlinks = []
+    for src in ctx.attr.srcs:
+        if PackageFilesInfo in src:
+            pkg_files.append((src[PackageFilesInfo], src.label))
+        elif PackageFilegroupInfo in src:
+            pfg = src[PackageFilegroupInfo]
+            pkg_files.extend(pfg.pkg_files)
+            pkg_dirs.extend(pfg.pkg_dirs)
+            pkg_symlinks.extend(pfg.pkg_symlinks)
     return [
         PackageFilegroupInfo(
-            pkg_files = [(src[PackageFilesInfo], src.label) for src in ctx.attr.srcs],
-            pkg_dirs = [],
-            pkg_symlinks = [],
+            pkg_files = pkg_files,
+            pkg_dirs = pkg_dirs,
+            pkg_symlinks = pkg_symlinks,
         ),
         DefaultInfo(files = depset(transitive = [src[DefaultInfo].files for src in ctx.attr.srcs])),
     ]
@@ -37,9 +48,9 @@ _platform_pkg_files = rule(
     attrs = {
         "srcs": attr.label_list(
             mandatory = True,
-            providers = [PackageFilesInfo],
+            providers = [[PackageFilesInfo], [PackageFilegroupInfo]],
             cfg = _platform_transition,
-            doc = "pkg_files targets, built for `platform`.",
+            doc = "pkg_files or pkg_filegroup targets, built for `platform`.",
         ),
         "platform": attr.label(
             mandatory = True,

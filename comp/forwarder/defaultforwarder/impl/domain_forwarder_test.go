@@ -9,6 +9,7 @@ package defaultforwarderimpl
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -492,13 +493,8 @@ func TestDomainForwarderStopFlushesRetryQueueAndChannelsToDisk(t *testing.T) {
 
 	forwarder.Stop(false)
 
-	hasTx := func(target *transaction.HTTPTransaction) bool {
-		for _, tx := range storage.allStored {
-			if tx == target {
-				return true
-			}
-		}
-		return false
+	hasTx := func(target transaction.Transaction) bool {
+		return slices.Contains(storage.allStored, target)
 	}
 	require.Len(t, storage.allStored, 3)
 	assert.True(t, hasTx(tr1), "transaction from retry queue should be flushed to disk")

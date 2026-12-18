@@ -816,7 +816,7 @@ func TestReplayUniqueAnomalySourcesAreBounded(t *testing.T) {
 	})
 
 	// Generate 1000 unique anomaly sources across many advance cycles.
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		det.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -840,7 +840,7 @@ func TestFindingM4_UnboundedGrowthOfAccumulatedCorrelations(t *testing.T) {
 		correlators: []observerdef.Correlator{corr},
 	})
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		corr.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -871,7 +871,7 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine A: Advance in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
@@ -879,7 +879,7 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine B: SetDetectors in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetDetectors([]detectorRegistration{{detector: &mockDetector{name: fmt.Sprintf("det_%d", i)}}})
 		}
 	}()
@@ -901,14 +901,14 @@ func TestFindingM9_SetCorrelatorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetCorrelators([]observerdef.Correlator{
 				&mockCorrelator{name: fmt.Sprintf("corr_%d", i)},
 			})
@@ -936,14 +936,14 @@ func TestFindingM10_ResetRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			e.Reset()
 		}
 	}()
