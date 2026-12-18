@@ -209,7 +209,7 @@ func (f *Filters) decide(key, value string) decision {
 	if f == nil {
 		return noDecision
 	}
-	kr := f.rulesFor(key)
+	kr := f.byKey[asciiLower(key)]
 	if kr == nil {
 		return noDecision
 	}
@@ -220,18 +220,6 @@ func (f *Filters) decide(key, value string) decision {
 		return dropDecision
 	}
 	return noDecision
-}
-
-// rulesFor looks key up case-insensitively, folding short keys on the stack instead of allocating.
-func (f *Filters) rulesFor(key string) *keyRules {
-	var buf [64]byte
-	if len(key) > len(buf) {
-		return f.byKey[asciiLower(key)]
-	}
-	for i := 0; i < len(key); i++ {
-		buf[i] = foldByte(key[i])
-	}
-	return f.byKey[string(buf[:len(key)])]
 }
 
 func matchesGlob(globs []valueGlob, value string) bool {
