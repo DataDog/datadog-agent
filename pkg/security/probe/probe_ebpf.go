@@ -3608,6 +3608,10 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType)),
 		},
 		manager.ConstantEditor{
+			Name:  "sbom_open_usage_mask",
+			Value: uint64(p.config.RuntimeSecurity.SBOMOpenUsageMask()),
+		},
+		manager.ConstantEditor{
 			Name:  "event_sampling_open_rate",
 			Value: uint64(p.config.RuntimeSecurity.EventSamplingOpenRate),
 		},
