@@ -910,6 +910,16 @@ type KubernetesPod struct {
 	DeletionTimestamp          *time.Time         `proto:"ignore"`
 	ReadyTimestamp             *time.Time         `proto:"ignore"`
 
+	// The host namespace fields are only set by the kubelet and node
+	// orchestrator collectors. Pods from the kube-apiserver collector leave
+	// them at their zero value, whatever the pod spec says.
+	HostNetwork bool
+	HostPID     bool
+	HostIPC     bool
+	// HostUsers is nil when spec.hostUsers is unset, which Kubernetes reads
+	// as true: the pod shares the host user namespace.
+	HostUsers *bool
+
 	// The following fields are only needed for the kubelet check or KSM check
 	// when configured to emit pod metrics from the node agent. That means only
 	// the node agent needs them, so for now they're not added to the protobufs.
@@ -917,7 +927,6 @@ type KubernetesPod struct {
 	StartTime                  *time.Time                  `proto:"ignore"`
 	NodeName                   string                      `proto:"ignore"`
 	HostIP                     string                      `proto:"ignore"`
-	HostNetwork                bool                        `proto:"ignore"`
 	InitContainerStatuses      []KubernetesContainerStatus `proto:"ignore"`
 	ContainerStatuses          []KubernetesContainerStatus `proto:"ignore"`
 	EphemeralContainerStatuses []KubernetesContainerStatus `proto:"ignore"`
@@ -1026,6 +1035,11 @@ func (p KubernetesPod) String(verbose bool) string {
 		}
 
 		_, _ = fmt.Fprintln(&sb, "Host Network:", p.HostNetwork)
+		_, _ = fmt.Fprintln(&sb, "Host PID:", p.HostPID)
+		_, _ = fmt.Fprintln(&sb, "Host IPC:", p.HostIPC)
+		if p.HostUsers != nil {
+			_, _ = fmt.Fprintln(&sb, "Host Users:", *p.HostUsers)
+		}
 
 		if len(p.InitContainerStatuses) > 0 {
 			_, _ = fmt.Fprintln(&sb, "----------- Init Container Statuses -----------")
