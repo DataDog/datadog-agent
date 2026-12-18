@@ -331,3 +331,18 @@ func TestSeccompLocalhostPathDroppedForNonLocalhost(t *testing.T) {
 	assert.Equal(t, adprotov1.SeccompProfile_TYPE_RUNTIME_DEFAULT, got.GetType())
 	assert.Nil(t, got.LocalhostProfile)
 }
+
+func TestSecDumpCapabilitiesMonitoringRoundtrip(t *testing.T) {
+	for _, monitored := range []bool{true, false} {
+		in := newProfileWithSelector(t)
+		in.CapabilitiesMonitoring = monitored
+
+		buf, err := in.EncodeSecDumpProtobuf()
+		require.NoError(t, err)
+
+		out := newProfileWithSelector(t)
+		out.CapabilitiesMonitoring = !monitored
+		require.NoError(t, out.DecodeSecDumpProtobuf(bytes.NewReader(buf.Bytes())))
+		assert.Equal(t, monitored, out.CapabilitiesMonitoring)
+	}
+}

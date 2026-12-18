@@ -589,6 +589,18 @@ func (p *EBPFProbe) VerifyEnvironment() *multierror.Error {
 	return err
 }
 
+// areHostUserNSCapabilitiesHooksRunning reports whether all the hooks collecting the capabilities checked against the
+// initial user namespace are attached
+func (p *EBPFProbe) areHostUserNSCapabilitiesHooksRunning() bool {
+	for _, funcName := range probes.HostUserNSCapabilitiesHooks {
+		probe, ok := p.Manager.Get().GetProbe(manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: funcName})
+		if !ok || !probe.IsRunning() {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *EBPFProbe) initEBPFManager() error {
 	loader := ebpf.NewProbeLoader(p.config.Probe, p.useSyscallWrapper, p.useRingBuffers, p.useFentry, p.useSyscallTaskStorage)
 	defer loader.Close()
@@ -623,6 +635,10 @@ func (p *EBPFProbe) initEBPFManager() error {
 	if err := p.updateProbes(defaultEventTypes, needRawSyscalls); err != nil {
 		return err
 	}
+
+	// these hooks are best-effort, so the kernel symbols being there doesn't mean they were attached. Checked once
+	// updateProbes retried the selected probes that failed to attach at start.
+	p.config.Probe.CapabilitiesMonitoringHostUserNSEnabled = p.config.Probe.CapabilitiesMonitoringEnabled && p.areHostUserNSCapabilitiesHooksRunning()
 
 	return nil
 

@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
+	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
@@ -2762,4 +2763,25 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+}
+
+func TestCapabilitiesMonitored(t *testing.T) {
+	newManager := func(enabled, hostUserNS bool, eventTypes ...model.EventType) *ManagerV2 {
+		return &ManagerV2{config: &config.Config{
+			Probe: &pconfig.Config{
+				CapabilitiesMonitoringEnabled:           enabled,
+				CapabilitiesMonitoringHostUserNSEnabled: hostUserNS,
+			},
+			RuntimeSecurity: &config.RuntimeSecurityConfig{
+				SecurityProfileV2Enabled:    true,
+				SecurityProfileV2EventTypes: eventTypes,
+			},
+		}}
+	}
+
+	assert.True(t, newManager(true, true, model.CapabilitiesEventType).capabilitiesMonitored())
+	assert.False(t, newManager(false, true, model.CapabilitiesEventType).capabilitiesMonitored(), "monitoring disabled or unsupported")
+	assert.False(t, newManager(true, false, model.CapabilitiesEventType).capabilitiesMonitored(), "capable or netlink_capable can't be hooked")
+	assert.False(t, newManager(true, true, model.ExecEventType).capabilitiesMonitored(), "capabilities not profiled")
+	assert.False(t, (&ManagerV2{}).capabilitiesMonitored(), "no config")
 }
