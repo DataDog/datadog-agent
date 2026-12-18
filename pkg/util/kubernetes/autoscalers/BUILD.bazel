@@ -22,6 +22,7 @@ go_library(
         "//pkg/config/setup",
         "//pkg/util/kubernetes/apiserver/leaderelection/metrics",
         "//pkg/util/log",
+        "@com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
         "@com_github_datadog_watermarkpodautoscaler_apis//datadoghq/v1alpha1",
         "@in_gopkg_zorkian_go_datadog_api_v2//:go-datadog-api_v2",
         "@io_k8s_api//autoscaling/v2:autoscaling",

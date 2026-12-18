@@ -101,7 +101,7 @@ func TestMetricRequestsInflight(t *testing.T) {
 	assert.Zero(t, ddRequestsInflight.WithValues(le.JoinLeaderValue).Get())
 
 	resultsCh := make(chan map[string]Point, 1)
-	go func() { resultsCh <- p.QueryExternalMetric(queries, time.Minute) }()
+	go func() { resultsCh <- p.QueryExternalMetric(t.Context(), queries, time.Minute) }()
 	for range 2 {
 		select {
 		case <-entered:
@@ -247,7 +247,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 			})
 			hpaCl := &Processor{datadogClient: datadogClientComp, externalMaxAge: testMaxAge, parallelQueries: testParallelQueries}
 
-			externalMetrics := hpaCl.UpdateExternalMetrics(tt.metrics)
+			externalMetrics := hpaCl.UpdateExternalMetrics(t.Context(), tt.metrics)
 			fmt.Println(externalMetrics)
 			// Timestamps are always set to time.Now() so we cannot assert the value
 			// in a unit test.
@@ -282,7 +282,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 	})
 
 	hpaCl := &Processor{datadogClient: datadogClientComp, externalMaxAge: testMaxAge, parallelQueries: testParallelQueries}
-	invList := hpaCl.UpdateExternalMetrics(emList)
+	invList := hpaCl.UpdateExternalMetrics(t.Context(), emList)
 	require.Len(t, invList, len(emList))
 	for _, i := range invList {
 		require.False(t, i.Valid)
@@ -430,7 +430,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 			})
 			p := &Processor{datadogClient: datadogClientComp, parallelQueries: testParallelQueries}
 
-			_ = p.QueryExternalMetric(tt.in, GetDefaultTimeWindow())
+			_ = p.QueryExternalMetric(t.Context(), tt.in, GetDefaultTimeWindow())
 			assert.Equal(t, tt.batchCalls, res.bc)
 		})
 	}
