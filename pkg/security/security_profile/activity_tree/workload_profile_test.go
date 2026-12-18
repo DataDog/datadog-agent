@@ -727,6 +727,38 @@ var wpActivities = []wpActivity{
 	}},
 }
 
+// The first seen of a node is set once, to the timestamp of the event that created it. The last seen is the
+// timestamp of the most recent event that refreshed the node.
+func TestWorkloadProfile_BaseNodeSeen(t *testing.T) {
+	// For each activity (see wpActivities), inserted at t10, t20, then at t5 (late):
+	//
+	//	<node of the activity>      7.2[t10-t20]
+
+	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newWPTree()
+			node := activity.insert(t, tree, wpTag1, wpAt(10))
+			firstSeen, lastSeen := wpSeen(t, tree, node, wpTag1)
+			assert.Equal(t, wpNs(10), firstSeen, "the first seen is the timestamp of the event that created the node")
+			assert.Equal(t, wpNs(10), lastSeen)
+
+			again := activity.insert(t, tree, wpTag1, wpAt(20))
+			require.Same(t, node, again, "the same activity reaches the same node")
+			firstSeen, lastSeen = wpSeen(t, tree, node, wpTag1)
+			assert.Equal(t, wpNs(10), firstSeen, "a later event does not move the first seen")
+			assert.Equal(t, wpNs(20), lastSeen, "the last seen is the timestamp of the most recent event")
+
+			assert.Equal(t, []string{wpTag1}, wpTags(tree, node), "the seen element holds the tag of the profile")
+
+			// an event that arrives late doesn't move the last seen back, nor the first seen
+			activity.insert(t, tree, wpTag1, wpAt(5))
+			firstSeen, lastSeen = wpSeen(t, tree, node, wpTag1)
+			assert.Equal(t, wpNs(10), firstSeen, "the first seen is set once")
+			assert.Equal(t, wpNs(20), lastSeen, "the last seen is the timestamp of the most recent event")
+		})
+	}
+}
+
 // The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
 func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 	// For each activity (see wpActivities):
