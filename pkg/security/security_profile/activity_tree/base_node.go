@@ -57,6 +57,12 @@ func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats 
 	}
 }
 
+// clearSeen removes every seen element of the node, as when the node is removed from the tree: a reference that
+// outlives the node, such as a sample cookie, then sees it as orphaned.
+func (b *NodeBase) clearSeen() {
+	b.seen = nil
+}
+
 // syncSeenFrom makes the node carry every image tag of child, with a last seen at least as recent as the child's,
 // and returns the change in seenBytes(b). A tag the node misses is added with the first and last seen of the child.
 func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
@@ -155,6 +161,24 @@ func (b *NodeBase) HasImageTag(imageTagID uint64) bool {
 		}
 	}
 	return false
+}
+
+// expiredImageTags returns the image tags whose last seen is before the given timestamp
+func (b *NodeBase) expiredImageTags(before time.Time) []uint64 {
+	beforeNs := timeToNanos(before)
+	var expired []uint64
+	for _, entry := range b.seen {
+		if entry.lastSeen < beforeNs {
+			expired = append(expired, entry.id)
+		}
+	}
+	return expired
+}
+
+// evictLeafBefore runs the eviction tick on a node without children. Returns whether it has no image tag left.
+func (b *NodeBase) evictLeafBefore(before time.Time) bool {
+	b.EvictBeforeTimestamp(before)
+	return b.SeenIsEmpty()
 }
 
 // SeenIsEmpty returns true if no image tags are recorded.
