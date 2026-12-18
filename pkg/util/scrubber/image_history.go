@@ -102,13 +102,23 @@ func scrubImageHistoryBlocks(content []byte) []byte {
 		}
 
 		// Accumulate multi-line createdBy entries (e.g. PEM blocks) until the
-		// next workload-list History field or section delimiter.
+		// next workload-list History field or section delimiter. Keep blank
+		// lines while inside a PEM block (encrypted PEMs have a blank line
+		// between headers and base64 body).
 		var block strings.Builder
-		block.WriteString(strings.TrimPrefix(lines[i], imageHistoryCreatedByPrefix))
+		first := strings.TrimPrefix(lines[i], imageHistoryCreatedByPrefix)
+		block.WriteString(first)
+		inPEM := strings.Contains(first, "-----BEGIN ") && !strings.Contains(first, "-----END ")
 		i++
-		for i < len(lines) && !isImageHistoryBoundaryLine(lines[i]) {
+		for i < len(lines) && !isImageHistoryBoundaryLine(lines[i], inPEM) {
 			block.WriteByte('\n')
 			block.WriteString(lines[i])
+			if strings.Contains(lines[i], "-----BEGIN ") {
+				inPEM = true
+			}
+			if strings.Contains(lines[i], "-----END ") {
+				inPEM = false
+			}
 			i++
 		}
 
@@ -119,9 +129,11 @@ func scrubImageHistoryBlocks(content []byte) []byte {
 	return []byte(out.String())
 }
 
-func isImageHistoryBoundaryLine(line string) bool {
-	return line == "" ||
-		strings.HasPrefix(line, "- createdAt: ") ||
+func isImageHistoryBoundaryLine(line string, inPEM bool) bool {
+	if line == "" {
+		return !inPEM
+	}
+	return strings.HasPrefix(line, "- createdAt: ") ||
 		strings.HasPrefix(line, "- author: ") ||
 		strings.HasPrefix(line, "- createdBy: ") ||
 		strings.HasPrefix(line, "- comment: ") ||

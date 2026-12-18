@@ -156,6 +156,11 @@ func TestImageHistoryCreatedByScrubbing(t *testing.T) {
 			want:  "- createdBy: ENV API_SECRET=********",
 		},
 		{
+			name:  "ENV secret before masked AWS access key ID is still scrubbed",
+			input: "- createdBy: ENV NPM_AUTH_TOKEN=npm_secret AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+			want:  "- createdBy: ENV NPM_AUTH_TOKEN=********",
+		},
+		{
 			name:  "AWS access key ID keeps prefix and last 4 alongside other secrets",
 			input: "- createdBy: RUN |3 AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY NPM_AUTH_TOKEN=npm_secret /bin/sh -c build # buildkit",
 			want:  "- createdBy: RUN |3 AWS_ACCESS_KEY_ID=AKIA************MPLE AWS_SECRET_ACCESS_KEY=******** NPM_AUTH_TOKEN=******** /bin/sh -c build # buildkit",
@@ -206,13 +211,26 @@ func TestImageHistoryMultilinePEMBlocks(t *testing.T) {
 				"- emptyLayer: true",
 		},
 		{
-			name: "multiline encrypted PEM key with non-sensitive variable name",
+			name: "multiline encrypted PEM key with blank line between headers and body",
 			input: "History:\n" +
 				"- createdBy: ARG DEPLOY_KEY=-----BEGIN RSA PRIVATE KEY-----\n" +
 				"Proc-Type: 4,ENCRYPTED\n" +
 				"DEK-Info: AES-128-CBC,0123456789ABCDEF\n" +
+				"\n" +
 				"b3BlbnNzaC1rZXktdjEAAAAA\n" +
 				"-----END RSA PRIVATE KEY-----\n" +
+				"- comment: buildkit.dockerfile.v0",
+			want: "History:\n" +
+				"- createdBy: ARG DEPLOY_KEY=********\n" +
+				"- comment: buildkit.dockerfile.v0",
+		},
+		{
+			name: "multiline PEM key with internal blank line",
+			input: "History:\n" +
+				"- createdBy: ARG DEPLOY_KEY=-----BEGIN PRIVATE KEY-----\n" +
+				"\n" +
+				"QUJDRA==\n" +
+				"-----END PRIVATE KEY-----\n" +
 				"- comment: buildkit.dockerfile.v0",
 			want: "History:\n" +
 				"- createdBy: ARG DEPLOY_KEY=********\n" +
