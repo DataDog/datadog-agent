@@ -90,26 +90,26 @@ bazel:package:fips:linux-amd64:
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/iot-agent
     DD_PROJECT: iot-agent
 
-bazel:package:iot:linux-amd64:
+iot-agent-x64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   variables:
     PACKAGE_ARCH: amd64
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_amd64"
 
-bazel:package:iot:linux-arm64:
+iot-agent-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
   variables:
     PACKAGE_ARCH: arm64
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_arm64"
 
-bazel:package:iot:linux-armhf:
+iot-agent-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
   variables:
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --platforms=//bazel/platforms:linux_armv7"
     PACKAGE_ARCH: armhf
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_armhf"
 
-bazel:package:iot:suse-amd64:
+iot_agent_suse-x64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   variables:
     BAZEL_PACKAGE_DIR: omnibus/suse/pkg

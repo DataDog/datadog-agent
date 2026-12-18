@@ -13,7 +13,7 @@ files_inventory_check:
     GIT_STRATEGY: clone
   needs:
     - agent_deb-x64-a7
-    - bazel:package:iot:linux-amd64
+    - iot-agent-x64
   before_script:
     - !reference [.setup_github_token_comment_pr]
   script:

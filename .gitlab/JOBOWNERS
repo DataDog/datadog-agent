@@ -70,6 +70,7 @@ datadog-agent-*                      @DataDog/agent-build
 datadog-ot-agent-*                   @DataDog/agent-build
 dogstatsd-*                          @DataDog/agent-build
 installer_*                          @DataDog/agent-build
+iot-agent-*                          @DataDog/agent-build
 agent_suse*                          @DataDog/agent-build
 windows-installer*                   @DataDog/windows-products
 windows_*                            @DataDog/windows-products
@@ -82,6 +83,7 @@ agent_heroku_deb*                    @DataDog/agent-build
 updater_deb*                         @DataDog/agent-build
 agent_rpm*                           @DataDog/agent-build
 dogstatsd_rpm*                       @DataDog/agent-build
+iot_agent_suse*                      @DataDog/agent-build
 dogstatsd_suse*                      @DataDog/agent-build
 agent_oci*                           @DataDog/agent-build
 agent_win_oci*                       @DataDog/windows-products

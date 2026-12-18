@@ -33,11 +33,11 @@ send_pkg_size:
       optional: true
     - job: dogstatsd_suse-x64
       optional: true
-    - job: "bazel:package:iot:linux-amd64"
+    - job: iot-agent-x64
       optional: true
-    - job: "bazel:package:iot:linux-arm64"
+    - job: iot-agent-arm64
       optional: true
-    - job: "bazel:package:iot:suse-amd64"
+    - job: iot_agent_suse-x64
       optional: true
   script:
     # Get API key to send metrics
@@ -94,9 +94,9 @@ check_pkg_size:
     - agent_deb-arm64-a7
     - dogstatsd_deb-arm64
     - agent_rpm-arm64-a7
-    - bazel:package:iot:linux-amd64
-    - bazel:package:iot:linux-arm64
-    - bazel:package:iot:suse-amd64
+    - iot-agent-x64
+    - iot-agent-arm64
+    - iot_agent_suse-x64
   variables:
     GIT_DEPTH: 0  # Full history: package.check-size uses git merge-base
   script:

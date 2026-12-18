@@ -59,7 +59,7 @@ deploy_deb_testing-a7_x64:
     - "agent_deb-x64-a7"
     - "agent_deb-x64-a7-fips"
     - "agent_heroku_deb-x64-a7"
-    - "bazel:package:iot:linux-amd64"
+    - "iot-agent-x64"
     - "dogstatsd_deb-x64"
     - "ddot_deb-x64"
     # deb-s3 rewrites the repository index, so uploads to it must not overlap. The job below only
@@ -122,7 +122,7 @@ deploy_rpm_testing-a7_x64:
   needs:
     - "agent_rpm-x64-a7"
     - "agent_rpm-x64-a7-fips"
-    - "bazel:package:iot:linux-amd64"
+    - "iot-agent-x64"
     - "dogstatsd_rpm-x64"
     - "ddot_rpm-x64"
     # rpm-s3 rewrites the repository metadata, so uploads to it must not overlap. The job below only
@@ -164,7 +164,7 @@ deploy_suse_rpm_testing_x64-a7:
   needs:
     [
       "agent_suse-x64-a7",
-      "bazel:package:iot:suse-amd64",
+      "iot_agent_suse-x64",
       "dogstatsd_suse-x64",
       "agent_suse-x64-a7-fips",
       "ddot_suse_rpm-x64",
