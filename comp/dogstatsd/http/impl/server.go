@@ -18,6 +18,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/tracker"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
@@ -61,6 +62,16 @@ func (s *server) start(ctx context.Context) error {
 		return fmt.Errorf("error opening the dogstatsd http spool at %q: %w", path, err)
 	}
 
+	tr, err := tracker.New(
+		s.config.GetInt("dogstatsd_experimental_http.aggregation.max_inflight_clients"),
+		s.config.GetInt("dogstatsd_experimental_http.aggregation.max_inflight_per_client"),
+	)
+	if err != nil {
+		_ = s.spool.Close()
+		s.spool = nil
+		return fmt.Errorf("dogstatsd http: %w", err)
+	}
+
 	// One semaphore shared by every handler, so the limit applies to the process
 	// rather than to each endpoint.
 	sem := newSemaphore(s.config.GetInt("dogstatsd_experimental_http.max_concurrent_requests"))
@@ -81,7 +92,7 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
-	mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool})
+	mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool, tracker: tr})
 
 	var p http.Protocols
 	p.SetHTTP1(true)

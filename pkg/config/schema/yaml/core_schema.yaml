@@ -7896,6 +7896,26 @@ properties:
                   Maximum size, in bytes, of the payloads stored in the spool.
                   Payloads beyond it are rejected with 503. Defaults to 128MiB.
                   Set to 0 to disable the limit.
+          max_inflight_clients:
+            node_type: setting
+            type: integer
+            default: 1000
+            comment: |-
+              Maximum number of clients whose payloads the aggregation
+              endpoint keeps track of at once. A payload is tracked while it is
+              being received, and after a failed upload until the client sends
+              it again or its aggregation window closes. Payloads from further
+              clients are turned away, and those clients send them again later.
+          max_inflight_per_client:
+            node_type: setting
+            type: integer
+            default: 100
+            comment: |-
+              Maximum number of payloads of one client that the aggregation
+              endpoint keeps track of at once: payloads being received, and
+              payloads whose upload failed, until the client sends them again
+              or their aggregation window closes. Further payloads of the
+              client are turned away, and the client sends them again later.
   dogstatsd_expiry_seconds:
     node_type: setting
     type: integer

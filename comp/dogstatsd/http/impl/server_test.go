@@ -94,6 +94,21 @@ func TestServerSpool(t *testing.T) {
 	})
 }
 
+func TestServerTracker(t *testing.T) {
+	t.Run("default limits", func(t *testing.T) {
+		cfg := config.NewMock(t)
+		require.Equal(t, 1000, cfg.GetInt("dogstatsd_experimental_http.aggregation.max_inflight_clients"))
+		require.Equal(t, 100, cfg.GetInt("dogstatsd_experimental_http.aggregation.max_inflight_per_client"))
+	})
+
+	t.Run("invalid limit closes the spool", func(t *testing.T) {
+		s := newServer(t, map[string]interface{}{"dogstatsd_experimental_http.aggregation.max_inflight_per_client": 0})
+		require.ErrorContains(t, s.start(context.Background()), "tracker limits must be positive")
+		require.Nil(t, s.spool)
+		require.NoError(t, s.stop(context.Background()))
+	})
+}
+
 func TestServerReadTimeout(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		s := startServer(t, map[string]interface{}{})
