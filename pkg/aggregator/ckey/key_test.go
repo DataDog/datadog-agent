@@ -30,7 +30,7 @@ func TestGenerateReproductible(t *testing.T) {
 	firstKey := generator.Generate(name, hostname, tags)
 	assert.Equal(t, ContextKey(0x1e923504c1aad3ad), firstKey)
 
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		t.Run(fmt.Sprintf("iteration %d:", n), func(t *testing.T) {
 			key := generator.Generate(name, hostname, tags)
 			assert.Equal(t, firstKey, key)
@@ -55,7 +55,7 @@ func TestGenerateReproductible2(t *testing.T) {
 	assert.Equal(t, TagsKey(0x437b13a371a1c7d3), tagsKey1)
 	assert.Equal(t, TagsKey(0), tagsKey2)
 
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		t.Run(fmt.Sprintf("iteration %d:", n), func(t *testing.T) {
 			key, t1, t2 := generator.GenerateWithTags2(name, hostname, tags1, tags2)
 			assert.Equal(t, firstKey, key)
@@ -105,7 +105,7 @@ func TestCompare(t *testing.T) {
 func genTags(count int, div int) ([]string, []string) {
 	var tags []string
 	uniqMap := make(map[string]struct{})
-	for i := 0; i < count; i++ {
+	for i := range count {
 		tag := fmt.Sprintf("tag%d:value%d", i/div, i/div)
 		tags = append(tags, tag)
 		uniqMap[tag] = struct{}{}

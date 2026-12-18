@@ -90,8 +90,8 @@ func extractCommonTags(members []seriesCompact) (common map[string]string, resid
 
 // splitTag splits a "key:value" tag into its parts.
 func splitTag(tag string) (key, value string) {
-	if idx := strings.Index(tag, ":"); idx >= 0 {
-		return tag[:idx], tag[idx+1:]
+	if before, after, ok := strings.Cut(tag, ":"); ok {
+		return before, after
 	}
 	return tag, ""
 }

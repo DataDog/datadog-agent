@@ -73,7 +73,7 @@ func TestRunningChecksTrackerAddAndDeleteLocking(t *testing.T) {
 
 	start := make(chan struct{})
 
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		wg.Add(1)
 
 		go func(idx int) {
@@ -102,7 +102,7 @@ func TestRunningChecksTrackerWithRunningChecks(t *testing.T) {
 
 	checks := make(map[checkid.ID]check.Check)
 
-	for idx := 0; idx < 50; idx++ {
+	for idx := range 50 {
 		testCheck := newTestCheck(fmt.Sprintf("testcheck %d", idx))
 		tracker.AddCheck(testCheck)
 		checks[testCheck.ID()] = testCheck
@@ -132,7 +132,7 @@ func TestRunningChecksTrackerRunningChecks(t *testing.T) {
 	tracker := NewRunningChecksTracker()
 	checks := make([]check.Check, 0)
 
-	for idx := 0; idx < 50; idx++ {
+	for idx := range 50 {
 		testCheck := newTestCheck(fmt.Sprintf("testcheck %d", idx))
 		tracker.AddCheck(testCheck)
 
@@ -152,7 +152,7 @@ func TestRunningChecksTrackerRunningChecks(t *testing.T) {
 func TestRunningChecksTrackerRunningChecksValueClone(t *testing.T) {
 	tracker := NewRunningChecksTracker()
 
-	for idx := 0; idx < 50; idx++ {
+	for idx := range 50 {
 		testCheck := newTestCheck(fmt.Sprintf("testcheck %d", idx))
 		tracker.AddCheck(testCheck)
 	}
@@ -177,7 +177,7 @@ func TestRunningChecksTrackerWithCheck(t *testing.T) {
 
 	start := make(chan struct{})
 
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		wg.Add(1)
 
 		go func(idx int) {

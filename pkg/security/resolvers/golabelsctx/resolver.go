@@ -95,10 +95,7 @@ func (r *Resolver) Resolve(ctxID uint32) (spanID uint64, traceID utils.TraceID, 
 // labelString returns the label bytes as a string, clamped to the buffer size
 // (the kernel stores the real, possibly-truncated length).
 func labelString(buf []byte, length uint16) string {
-	l := int(length)
-	if l > len(buf) {
-		l = len(buf)
-	}
+	l := min(int(length), len(buf))
 	return string(buf[:l])
 }
 

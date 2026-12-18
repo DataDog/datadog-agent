@@ -166,8 +166,8 @@ func isArchivedJournalName(name string) bool {
 	if strings.IndexByte(name, '/') >= 0 || strings.IndexByte(name, 0) >= 0 {
 		return false
 	}
-	if strings.HasSuffix(name, ".journal~") {
-		return validJournalArchiveStem(strings.TrimSuffix(name, ".journal~"), 2)
+	if before, ok := strings.CutSuffix(name, ".journal~"); ok {
+		return validJournalArchiveStem(before, 2)
 	}
 	if !strings.HasSuffix(name, ".journal") {
 		return false
