@@ -21,9 +21,9 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
-	"github.com/DataDog/datadog-agent/comp/core/secrets/utils"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 	"github.com/DataDog/datadog-agent/pkg/util/slices"
 
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
@@ -253,7 +253,7 @@ func createNewAutoConfig(schedulerController *scheduler.Controller, secretResolv
 			return
 		}
 
-		isEnc, _ := utils.IsEnc(oldValueStr)
+		isEnc := secret.IsEnc(oldValueStr)
 		// An unresolved ([ENC]) value implies this secret was triggered by a cache hit,
 		// not a refresh. An empty old value is actionable: it means a previously
 		// unresolved handle succeeded during a secret refresh.
