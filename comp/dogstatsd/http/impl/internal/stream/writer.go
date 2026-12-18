@@ -23,8 +23,13 @@ type Metric struct {
 	Name       string
 	ClientTags []string
 	TaggerTags []string
-	Resources  []Resource
-	Origin     OriginInfo
+	// ClientTagset and TaggerTagset identify the tagsets of ClientTags and
+	// TaggerTags when nonzero, in one id space: until Reset, metrics with the
+	// same id have the same tags, which the writer then encodes once per
+	// chunk. Ids are at most the maxTagsetID given to NewWriter.
+	ClientTagset, TaggerTagset uint32
+	Resources                  []Resource
+	Origin                     OriginInfo
 }
 
 // ErrMetricTooLarge reports a metric that does not fit in a chunk on its own.
@@ -68,6 +73,9 @@ type Writer struct {
 	// tagsets maps the encoded tagsets to their refs. Its keys alias the bytes
 	// of ColDictTagsets, as the keys of a strDict alias its column.
 	tagsets map[string]int64
+	// tagsetIDs holds the refs of the tagsets by the ids of Metric, or 0. Its
+	// length is fixed by NewWriter.
+	tagsetIDs []int64
 	// resSets maps the encoded resource sets to their refs.
 	resSets map[string]int64
 	origins map[OriginInfo]int64
@@ -98,20 +106,22 @@ var refCols = [numRefs]Column{
 
 // NewWriter returns a writer of chunks of at most maxSize bytes to out, which
 // must not be nil. maxSize is the limit the chunks are read back with, at most
-// MaxMetricData.
-func NewWriter(out io.Writer, maxSize int) (*Writer, error) {
+// MaxMetricData. maxTagsetID is the largest tagset id of the metrics, which
+// the writer holds a table of.
+func NewWriter(out io.Writer, maxSize int, maxTagsetID uint32) (*Writer, error) {
 	if maxSize <= 0 || maxSize > MaxMetricData {
 		return nil, fmt.Errorf("maximum chunk size %d is not in [1, %d]", maxSize, MaxMetricData)
 	}
 	w := &Writer{
-		out:     out,
-		maxSize: maxSize,
-		names:   newStrDict(ColDictName),
-		tags:    newStrDict(ColDictTags),
-		resStrs: newStrDict(ColDictResourceStr),
-		tagsets: map[string]int64{},
-		resSets: map[string]int64{},
-		origins: map[OriginInfo]int64{},
+		out:       out,
+		maxSize:   maxSize,
+		names:     newStrDict(ColDictName),
+		tags:      newStrDict(ColDictTags),
+		resStrs:   newStrDict(ColDictResourceStr),
+		tagsets:   map[string]int64{},
+		tagsetIDs: make([]int64, int(maxTagsetID)+1),
+		resSets:   map[string]int64{},
+		origins:   map[OriginInfo]int64{},
 	}
 	return w, nil
 }
@@ -303,6 +313,7 @@ func (w *Writer) clear() {
 	w.tags.clear()
 	w.resStrs.clear()
 	clear(w.tagsets)
+	clear(w.tagsetIDs)
 	clear(w.resSets)
 	clear(w.origins)
 }
@@ -310,8 +321,8 @@ func (w *Writer) clear() {
 func (w *Writer) writeKey(m *Metric, mt pb.MetricType, vt pb.ValueType) {
 	w.appendUvarint(ColTypes, uint64(mt)|uint64(vt))
 	w.writeRef(refName, w.names.intern(w, m.Name))
-	w.writeRef(refTagset, w.internTagset(m.ClientTags))
-	w.writeRef(refTaggerTagset, w.internTagset(m.TaggerTags))
+	w.writeRef(refTagset, w.internTagsetID(m.ClientTagset, m.ClientTags))
+	w.writeRef(refTaggerTagset, w.internTagsetID(m.TaggerTagset, m.TaggerTags))
 	w.writeRef(refResources, w.internResources(m.Resources))
 	w.writeRef(refOriginInfo, w.internOrigin(m.Origin))
 }
@@ -338,6 +349,20 @@ func (w *Writer) appendValue(vt pb.ValueType, v float64) {
 	case pb.ValueType_Float64:
 		w.cols[ColValsFloat64] = binary.LittleEndian.AppendUint64(w.cols[ColValsFloat64], math.Float64bits(v))
 	}
+}
+
+// internTagsetID returns the ref of a tagset of the given id, adding it to the
+// dictionary unless a tagset of the id is in it.
+func (w *Writer) internTagsetID(id uint32, tags []string) int64 {
+	if id == 0 {
+		return w.internTagset(tags)
+	}
+	if ref := w.tagsetIDs[id]; ref != 0 {
+		return ref
+	}
+	ref := w.internTagset(tags)
+	w.tagsetIDs[id] = ref
+	return ref
 }
 
 // internTagset returns the ref of a tagset, adding it to the dictionary.

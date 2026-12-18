@@ -46,6 +46,9 @@ type endpointTelemetry struct {
 	requestReadError    telemetry.SimpleCounter
 	requestParseError   telemetry.SimpleCounter
 	requestProcessError telemetry.SimpleCounter
+	requestNotOpen      telemetry.SimpleCounter
+	requestSpoolFull    telemetry.SimpleCounter
+	requestSpoolError   telemetry.SimpleCounter
 
 	requestBytes    telemetry.SimpleCounter
 	requestDuration telemetry.SimpleCounter
@@ -66,6 +69,9 @@ func (s *telemetryStore) forEndpoint(endpoint string) endpointTelemetry {
 		requestReadError:    s.requests.WithValues(endpoint, "read_error"),
 		requestParseError:   s.requests.WithValues(endpoint, "parse_error"),
 		requestProcessError: s.requests.WithValues(endpoint, "process_error"),
+		requestNotOpen:      s.requests.WithValues(endpoint, "window_not_open"),
+		requestSpoolFull:    s.requests.WithValues(endpoint, "spool_full"),
+		requestSpoolError:   s.requests.WithValues(endpoint, "spool_error"),
 
 		requestBytes:    s.requestBytes.WithValues(endpoint),
 		requestDuration: s.requestDuration.WithValues(endpoint),

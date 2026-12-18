@@ -7,6 +7,8 @@ package httpimpl
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,16 +21,21 @@ import (
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 )
 
-// startServer runs a server against the given config overrides and returns it
-// once its http.Server has been built.
-func startServer(t *testing.T, overrides map[string]interface{}) *server {
+// newServer returns a server with the given config overrides, a listener on a
+// free port and a spool in a temporary directory, unless overridden.
+func newServer(t *testing.T, overrides map[string]interface{}) *server {
 	t.Helper()
 
 	overrides["dogstatsd_experimental_http.enabled"] = true
-	overrides["dogstatsd_experimental_http.listen_address"] = "127.0.0.1:0"
+	if _, ok := overrides["dogstatsd_experimental_http.listen_address"]; !ok {
+		overrides["dogstatsd_experimental_http.listen_address"] = "127.0.0.1:0"
+	}
+	if _, ok := overrides["dogstatsd_experimental_http.aggregation.spool.path"]; !ok {
+		overrides["dogstatsd_experimental_http.aggregation.spool.path"] = t.TempDir()
+	}
 
 	hn, _ := hostnamemock.NewMock("my-hostname")
-	s := &server{
+	return &server{
 		config:     config.NewMockWithOverrides(t, overrides),
 		log:        logmock.New(t),
 		tagger:     newFakeTagger(t),
@@ -37,12 +44,54 @@ func startServer(t *testing.T, overrides map[string]interface{}) *server {
 		telemetry:  newTelemetryStore(telemetrymock.New(t)),
 		out:        &drainingSerializer{},
 	}
+}
 
+// startServer runs a server against the given config overrides and returns it
+// once its http.Server has been built.
+func startServer(t *testing.T, overrides map[string]interface{}) *server {
+	t.Helper()
+	s := newServer(t, overrides)
 	ctx := context.Background()
 	require.NoError(t, s.start(ctx))
 	t.Cleanup(func() { require.NoError(t, s.stop(ctx)) })
-
 	return s
+}
+
+func TestServerSpool(t *testing.T) {
+	t.Run("started and stopped", func(t *testing.T) {
+		s := newServer(t, map[string]interface{}{})
+		ctx := context.Background()
+		require.NoError(t, s.start(ctx))
+		require.NotNil(t, s.spool)
+		sp := s.spool
+		require.NoError(t, s.stop(ctx))
+		_, err := sp.CreateTmp("0f8fad5b-d9cb-469f-a165-70867728950e")
+		require.ErrorIs(t, err, os.ErrClosed, "the spool is closed")
+	})
+
+	t.Run("default capacity", func(t *testing.T) {
+		cfg := config.NewMock(t)
+		require.EqualValues(t, 128<<20, cfg.GetInt64("dogstatsd_experimental_http.aggregation.spool.capacity"))
+	})
+
+	t.Run("negative capacity", func(t *testing.T) {
+		s := newServer(t, map[string]interface{}{"dogstatsd_experimental_http.aggregation.spool.capacity": -1})
+		require.ErrorContains(t, s.start(context.Background()), "spool capacity -1 is negative")
+	})
+
+	t.Run("path is a file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		s := newServer(t, map[string]interface{}{"dogstatsd_experimental_http.aggregation.spool.path": file})
+		require.ErrorContains(t, s.start(context.Background()), "error opening the dogstatsd http spool")
+	})
+
+	t.Run("listen failure closes the spool", func(t *testing.T) {
+		s := newServer(t, map[string]interface{}{"dogstatsd_experimental_http.listen_address": "256.0.0.1:0"})
+		require.Error(t, s.start(context.Background()))
+		require.Nil(t, s.spool)
+		require.NoError(t, s.stop(context.Background()))
+	})
 }
 
 func TestServerReadTimeout(t *testing.T) {

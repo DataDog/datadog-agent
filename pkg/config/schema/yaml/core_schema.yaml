@@ -7872,6 +7872,30 @@ properties:
         node_type: setting
         type: string
         default: 127.0.0.1:8125
+      aggregation:
+        node_type: section
+        type: object
+        properties:
+          spool:
+            node_type: section
+            type: object
+            properties:
+              path:
+                node_type: setting
+                type: string
+                default: ${run_path}/dogstatsd_http_spool
+                comment: |-
+                  Directory where the aggregation endpoint stores accepted
+                  payloads until their window is aggregated. Point it at a tmpfs
+                  to keep them in memory.
+              capacity:
+                node_type: setting
+                type: integer
+                default: 134217728
+                comment: |-
+                  Maximum size, in bytes, of the payloads stored in the spool.
+                  Payloads beyond it are rejected with 503. Defaults to 128MiB.
+                  Set to 0 to disable the limit.
   dogstatsd_expiry_seconds:
     node_type: setting
     type: integer

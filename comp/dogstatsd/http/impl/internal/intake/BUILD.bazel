@@ -10,6 +10,7 @@ go_library(
         "rank.go",
         "sort.go",
         "tagsets.go",
+        "write.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake",
     visibility = ["//comp/dogstatsd/http/impl:__subpackages__"],
@@ -24,6 +25,7 @@ dd_agent_go_test(
     srcs = [
         "card_test.go",
         "payload_test.go",
+        "process_test.go",
         "rank_test.go",
         "sort_test.go",
         "tagsets_test.go",
