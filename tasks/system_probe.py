@@ -94,8 +94,6 @@ CURRENT_ARCH = arch_mapping.get(platform.machine(), "x64")
 # this version should be kept in sync with the one in the agent omnibus build
 LIBPCAP_VERSION = "1.10.5"
 
-TEST_HELPER_CBINS = ["cudasample"]
-
 RUST_BINARIES = [
     "pkg/discovery/module/rust",
 ]
@@ -1263,61 +1261,6 @@ def check_for_ninja(ctx):
     else:
         ctx.run("which ninja")
     ctx.run("ninja --version")
-
-
-def compute_go_parallelism(debug: bool = False, ci: bool | None = None) -> int:
-    """
-    Compute Go build parallelism.
-
-    Uses platform-specific heuristics: macOS=1 (due to Go bugs), CI=4,
-    local=(CPU_count/2)+1. Can be overridden with NINJA_GO_PARALLELISM env var.
-
-    Args:
-        debug: Enable debug logging
-        ci: Force CI mode (conservative defaults)
-
-    Returns:
-        Number of parallel Go builds to run (>= 1)
-    """
-
-    def log(message: str):
-        print(message, flush=True, file=sys.stderr)
-
-    def debug_log(message: str):
-        if debug:
-            log(message)
-
-    # We want to bound the number of go builds to run concurrently to be well
-    # below the core count to avoid OOMing the system.
-    env_override = os.environ.get("NINJA_GO_PARALLELISM")
-    go_parallelism = None
-    if env_override:
-        try:
-            go_parallelism = int(env_override)
-            log(f"[+] Using parallelism of {go_parallelism} for Go builds (NINJA_GO_PARALLELISM)")
-        except ValueError:
-            log(f"Invalid value for NINJA_GO_PARALLELISM: {env_override}. Using parallelism of 1.")
-            go_parallelism = 1
-    else:
-        if sys.platform == "darwin":
-            # On macOS there's some bug with running Go builds in parallel.
-            reason = "on macOS, see https://github.com/golang/go/issues/59657"
-            go_parallelism = 1
-        elif ci:
-            # Arbitrary, but high enough for a win and low enough to not OOM.
-            reason = "CI"
-            go_parallelism = 4
-        else:
-            # This heuristic is okay but it runs into trouble in containers
-            # in docker or k8s where the limits on CPU are much lower than the
-            # host has cores. This is the situation in CI
-            reason = "derived from host CPU count"
-            go_parallelism = (os.cpu_count() / 2) + 1
-        debug_log(
-            f"[+] Using parallelism of {go_parallelism} for Go builds ({reason});"
-            + " override with NINJA_GO_PARALLELISM"
-        )
-    return go_parallelism
 
 
 @task
