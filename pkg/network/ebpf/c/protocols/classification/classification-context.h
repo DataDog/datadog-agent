@@ -27,6 +27,9 @@ typedef struct {
     // for the TLS client and server programs (see classify_tls_layer)
     __u8 tls_upgrade_budget;
     bool tls_layer_known;
+    // Where the supported_groups extension of a continued ClientHello is in the packet, for the program that reads it
+    __u32 tls_groups_start;
+    __u32 tls_groups_end;
 } classification_context_t;
 
 // Kernels before 4.7 do not know about per-cpu array maps.

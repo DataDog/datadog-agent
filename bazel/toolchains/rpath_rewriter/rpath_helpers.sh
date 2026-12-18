@@ -50,13 +50,6 @@ needs_rpath() {
     local readelf="$2"
     local file="$3"
 
-    # Statically linked binaries have no PT_DYNAMIC segment and never need an rpath.
-    local phdrs
-    phdrs="$("$readelf" --program-headers --wide "$file")" || exit 1
-    if ! printf '%s\n' "$phdrs" | grep -E '^ *DYNAMIC ' > /dev/null; then
-        return 1
-    fi
-
     local rpath needed symbols
     rpath="$("$patchelf" --print-rpath "$file")" || exit 1
     needed="$("$patchelf" --print-needed "$file")" || exit 1

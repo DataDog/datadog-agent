@@ -923,3 +923,84 @@ func TestReportYieldsAReportWhenTheCallerIsAlmostOutOfTime(t *testing.T) {
 	assert.Len(t, report.Services, len(migratableServices),
 		"the catalog is read from disk, so it survives a daemon that never answered")
 }
+
+func TestSelectProcmgrSocketPath(t *testing.T) {
+	t.Run("env override wins without probing", func(t *testing.T) {
+		probed := false
+		got := selectProcmgrSocketPath("/custom/dd-procmgrd.sock", "linux", func(string) bool {
+			probed = true
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, "/custom/dd-procmgrd.sock", got)
+		assert.False(t, probed, "explicit DD_PM_SOCKET_PATH must not probe candidate paths")
+	})
+
+	t.Run("windows returns named pipe without probing", func(t *testing.T) {
+		probed := false
+		got := selectProcmgrSocketPath("", "windows", func(string) bool {
+			probed = true
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketWin, got)
+		assert.False(t, probed, "probing a Windows named pipe opens it")
+	})
+
+	t.Run("unix prefers primary socket when both exist", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(string) bool {
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketLinux, got)
+	})
+
+	t.Run("unix falls back to AIO socket when only fallback exists", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(path string) bool {
+			return path == aioProcmgrSocketLinux
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, aioProcmgrSocketLinux, got)
+	})
+
+	t.Run("unix returns primary socket when neither exists", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(string) bool {
+			return false
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketLinux, got)
+	})
+}
+
+func TestSelectProcmgrSocketPathWithRealFiles(t *testing.T) {
+	dir := t.TempDir()
+	primary := filepath.Join(dir, "primary.sock")
+	fallback := filepath.Join(dir, "fallback.sock")
+	statExists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+
+	// Neither exists: returns primary.
+	assert.Equal(t, primary, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+
+	// Only fallback exists: returns fallback.
+	require.NoError(t, os.WriteFile(fallback, nil, 0o600))
+	assert.Equal(t, fallback, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+
+	// Both exist: prefers primary.
+	require.NoError(t, os.WriteFile(primary, nil, 0o600))
+	assert.Equal(t, primary, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+}
+
+func TestDefaultClientResolvesSocketPathAtConnectTime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix os.Stat path check does not apply on Windows")
+	}
+
+	t.Setenv("DD_PM_SOCKET_PATH", "")
+	client := newDefaultClient()
+
+	lateSocket := filepath.Join(t.TempDir(), "late.sock")
+	t.Setenv("DD_PM_SOCKET_PATH", lateSocket)
+
+	_, err := client.Connect(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), lateSocket,
+		"default client must resolve the socket path at Connect time rather than freezing it at NewCollector time")
+}

@@ -2581,6 +2581,71 @@ runtime_success_sec: 5
         proc.set_last_status(status);
     }
 
+    /// A stop requested before the restart decision returns before the gate is
+    /// read, so the read is never attempted and the restart state is untouched.
+    #[tokio::test]
+    async fn test_handle_restart_under_stop_does_not_read_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("gate");
+        std::fs::write(&gate, b"").unwrap();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            condition_gated_config(&gate),
+        );
+        run_to_exit(&mut proc).await;
+
+        let _stop = crate::stop::testing::force_stop();
+        let before = crate::stop::testing::reads_of(&gate);
+        assert!(proc.handle_restart().is_none());
+
+        assert_eq!(
+            crate::stop::testing::reads_of(&gate) - before,
+            0,
+            "a restart decided under stop must not read the path condition"
+        );
+        assert_eq!(proc.restart_count(), 0);
+        assert!(!proc.restart_blocked_by_conditions());
+        assert!(proc.skip_reasons().is_empty());
+    }
+
+    /// A stop that lands during the gate read makes the read come back
+    /// interrupted. That is not a closed gate, so the restart must not be
+    /// recorded as blocked by a condition.
+    #[tokio::test]
+    async fn test_handle_restart_stop_during_gate_read_is_not_a_closed_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("gate");
+        std::fs::write(&gate, b"").unwrap();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            condition_gated_config(&gate),
+        );
+        run_to_exit(&mut proc).await;
+
+        // The first check passes, and the stop lands on the gate read.
+        let _stop = crate::stop::testing::stop_after(1);
+        let before = crate::stop::testing::reads_of(&gate);
+        assert!(proc.handle_restart().is_none());
+        assert_eq!(
+            crate::stop::testing::reads_of(&gate) - before,
+            1,
+            "the stop must land on the gate read"
+        );
+
+        assert_eq!(
+            proc.restart_count(),
+            0,
+            "a refused restart must not consume budget"
+        );
+        assert!(
+            !proc.restart_blocked_by_conditions(),
+            "a read interrupted by a stop must not block the restart"
+        );
+        assert!(proc.skip_reasons().is_empty());
+    }
+
     #[tokio::test]
     async fn test_spawn_clears_restart_blocked_flag() {
         let dir = tempfile::tempdir().unwrap();

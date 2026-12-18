@@ -667,12 +667,15 @@ func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 // container, so a drop-in of its unit sets both to scan another root.
 const hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
 
-// TestZZHostRootEmpty checks that a host scan of an empty root, as a /host
-// whose mount failed, fails, so that the inventory of the host stays as it was.
+// TestZZHostRootEmpty checks that a host scan of an empty root fails, keeping
+// the inventory of the host, and that a flare notes the wait for a host SBOM.
 func (s *hostInstallUsageSuite) TestZZHostRootEmpty() {
 	const root = "/srv/sbom-empty"
 	hostname, stopped := s.restartOnHostRoot(root, "sudo install -d -m 0755 "+root)
-	s.hostScansFail(hostname, root, "holds no os-release file", stopped)
+	if !s.hostScansFail(hostname, root, "holds no os-release file", stopped) {
+		return
+	}
+	s.assertFlareBeforeFirstSBOM(root, stopped)
 }
 
 // TestZZHostRootUnreadable checks that a host scan of a root the Agent cannot

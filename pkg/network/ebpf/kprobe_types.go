@@ -79,6 +79,7 @@ const (
 	ClassificationTLSServer                  ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG
+	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG
 	ClassificationQUIC                       ClassificationTLSProgram = C.CLASSIFICATION_QUIC_PROG
 	ClassificationQueues                     ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
 	ClassificationDBs                        ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
