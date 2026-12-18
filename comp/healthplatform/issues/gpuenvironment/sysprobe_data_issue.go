@@ -42,6 +42,8 @@ const (
 	SystemProbeSourcePRM = "prm"
 	// SystemProbeSourceDriverEvents is the NVIDIA driver events read from the kernel log (/gpu/driver-events).
 	SystemProbeSourceDriverEvents = "driver_events"
+	// SystemProbeSourceNVSDM is the NVSwitch topology discovered through NVSDM (/gpu/nvlink-switch-topology).
+	SystemProbeSourceNVSDM = "nvsdm"
 )
 
 // Error classes for a failing system-probe data source.
@@ -84,6 +86,10 @@ var systemProbeSources = map[string]systemProbeSourceInfo{
 	SystemProbeSourceDriverEvents: {
 		description: "XID errors reported in the kernel log (gpu.errors.xid)",
 		configKey:   "gpu_monitoring.driver_events_enabled",
+	},
+	SystemProbeSourceNVSDM: {
+		description: "NVSwitch topology discovered via NVSDM",
+		configKey:   "gpu_monitoring.nvsdm_topology_enabled",
 	},
 }
 

@@ -1,0 +1,47 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "nvsdm",
+    srcs = [
+        "ca.go",
+        "discover.go",
+        "stub.go",
+        "types.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/nvsdm",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/gpu/safenvsdm",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/gpu/safenvsdm",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "nvsdm_test",
+    srcs = ["discover_test.go"],
+    gotags_sets = [["nvml"]],
+    include_default = False,
+    deps = select({
+        "@rules_go//go/platform:android": [
+            ":nvsdm",
+            "//pkg/gpu/safenvsdm",
+            "//pkg/gpu/safenvsdm/testutil",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            ":nvsdm",
+            "//pkg/gpu/safenvsdm",
+            "//pkg/gpu/safenvsdm/testutil",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)

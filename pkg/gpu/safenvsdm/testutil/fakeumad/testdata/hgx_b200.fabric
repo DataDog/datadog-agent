@@ -1,0 +1,15 @@
+# Minimal HGX B200-style NVLink management fabric for fakeumad replay.
+# ca <name> <numports> <node_guid> <lid> <sm_lid> <state>
+ca mlx5_0 1 0x1000000000000001 1 1 4
+
+# node <dr_path> <node_type(1=CA,2=SW,3=RTR)> <num_ports> <node_guid> <port_guid> <dev_id> <vendor_id> <desc>
+node 0 1 1 0x1000000000000001 0x1000000000000001 0x1021 0x02c9 mlx5_0
+node 0,1 2 72 0x3c6d6603002f6800 0x3c6d6603002f6800 0x2900 0x02c9 NVSwitch-0
+node 0,1,2 1 18 0x2000000000000001 0x2000000000000001 0x2901 0x10de NVIDIA-B200-0
+
+switch 0,1 1024 72
+
+port 0 1 1 4 5 4 8
+port 0,1 1 2 4 5 4 8
+port 0,1 2 2 4 5 4 8
+port 0,1,2 1 3 4 5 4 8

@@ -55,6 +55,16 @@ func TestBuildSystemProbeDataIssue(t *testing.T) {
 			expectedDesc:            []string{"XID"},
 		},
 		{
+			name: "nvsdm source unavailable",
+			failures: []SystemProbeSourceFailure{
+				{Source: SystemProbeSourceNVSDM, ErrorClass: SystemProbeErrorSourceDisabled, Error: "status_code: 501"},
+			},
+			expectedTitle:           "GPU monitoring is not receiving data from system-probe for: nvsdm",
+			expectedSteps:           4,
+			expectedDeploymentSteps: 2,
+			expectedDesc:            []string{"NVSwitch topology discovered via NVSDM"},
+		},
+		{
 			name: "source unavailable in system-probe",
 			failures: []SystemProbeSourceFailure{
 				{Source: SystemProbeSourceDriverEvents, ErrorClass: SystemProbeErrorSourceUnavailable, Error: "status_code: 503"},

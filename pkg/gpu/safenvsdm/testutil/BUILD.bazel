@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "testutil",
+    srcs = [
+        "mock.go",
+        "stub.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/gpu/safenvsdm/testutil",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/gpu/safenvsdm",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/gpu/safenvsdm",
+        ],
+        "//conditions:default": [],
+    }),
+)

@@ -117,9 +117,16 @@ var GPUMonitoring = &module.Factory{
 			log.Errorf("unable to start GPU driver event subscriber due to device cache refresh error %v", deviceCacheRefreshErr)
 		}
 
+		var nvsdmCache *nvsdmTopologyCache
+		if c.NVSDMTopologyEnabled {
+			nvsdmCache = newNVSDMTopologyCache(defaultNVSDMDiscover, defaultNVSDMRefreshInterval)
+			nvsdmCache.Start(ctx)
+		}
+
 		mod := &GPUMonitoringModule{
 			Probe:                 p,
 			driverEventSubscriber: driverEventSubscriber,
+			nvsdmCache:            nvsdmCache,
 			prmHandler: prm.NewHandler(func(uuid string) (prm.Device, error) {
 				// Gate the device access: the release monitor can shut NVML
 				// down concurrently with an active PRM request.
@@ -152,6 +159,7 @@ type GPUMonitoringModule struct {
 	*gpu.Probe
 	driverEventSubscriber driverEventSubscriber
 	prmHandler            *prm.Handler
+	nvsdmCache            *nvsdmTopologyCache
 	cfg                   *gpuconfig.Config
 	context               context.Context    // Context associated with the module
 	contextCancel         context.CancelFunc // Cancel function associated with the context
@@ -254,8 +262,13 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 			http.Error(w, "GPU driver event subscriber stopped", http.StatusServiceUnavailable)
 			return
 		}
+		if len(events) > 0 && t.nvsdmCache != nil {
+			t.nvsdmCache.TriggerRefresh()
+		}
 		utils.WriteAsJSON(req, w, events, utils.CompactOutput)
 	}))
+
+	httpMux.HandleFunc("/nvlink-switch-topology", utils.WithConcurrencyLimit(1, t.nvlinkSwitchTopologyHandler))
 
 	httpMux.HandleFunc("/prm-metrics", utils.WithConcurrencyLimit(1, func(w http.ResponseWriter, req *http.Request) {
 		if t.cfg == nil || !t.cfg.PRMEndpointEnabled || t.prmHandler == nil {
@@ -346,6 +359,9 @@ func (t *GPUMonitoringModule) releaseNVMLForLease() {
 func (t *GPUMonitoringModule) reacquireNVMLForLease() {
 	// samples stored between the release and here belong to the previous NVML session: drop them without freeing
 	t.dropMigGrSamples(false)
+	if t.nvsdmCache != nil {
+		t.nvsdmCache.TriggerRefresh()
+	}
 	if t.Probe != nil {
 		t.Probe.ReacquireForNvmlLease()
 		return
@@ -538,6 +554,9 @@ func (t *GPUMonitoringModule) Close() {
 	}
 	t.dropMigGrSamples(true)
 	t.contextCancel()
+	if t.nvsdmCache != nil {
+		t.nvsdmCache.Wait()
+	}
 	if t.driverEventSubscriber != nil {
 		t.driverEventSubscriber.Stop()
 	}
