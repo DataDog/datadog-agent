@@ -27,8 +27,8 @@ require (
 	github.com/docker/cli v29.10.1+incompatible
 	github.com/google/gofuzz v1.2.0
 	github.com/google/uuid v1.6.0
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/pkg/sftp v1.13.13
 	github.com/pulumi/pulumi-aws/sdk/v7 v7.56.0
 	github.com/pulumi/pulumi-awsx/sdk/v3 v3.15.0
