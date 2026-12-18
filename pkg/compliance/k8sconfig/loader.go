@@ -307,7 +307,7 @@ func (l *loader) loadMeta(name string, loadContent bool) (os.FileInfo, []byte, b
 	var b []byte
 	const maxSize = 512 * 1024
 	if loadContent && info.Size() < maxSize {
-		f, err := os.Open(name)
+		f, _, err := utils.OpenRegularFile(name)
 		if err != nil {
 			l.pushError(err)
 		} else {

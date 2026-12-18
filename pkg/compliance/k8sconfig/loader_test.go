@@ -16,7 +16,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/moby/sys/mountinfo"
 	"github.com/stretchr/testify/assert"
@@ -2477,6 +2479,45 @@ func TestKubeletConfigLargerThanReadLimit(t *testing.T) {
 	assert.Nil(t, config.Content)
 	assert.Equal(t, uint32(0644), config.Mode)
 	assert.NotEmpty(t, config.User)
+}
+
+// A flag naming a FIFO reports its path, leaves its content unread, and does
+// not wait for a writer.
+func TestFIFOFlagFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	for _, name := range []string{"/etc/kubernetes/pki/ca.crt", "/var/lib/kubelet/config.yaml"} {
+		path := filepath.Join(tmpDir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, syscall.Mkfifo(path, 0o644))
+	}
+	table := `
+kube-apiserver --client-ca-file=/etc/kubernetes/pki/ca.crt
+kubelet --config=/var/lib/kubelet/config.yaml
+`
+	done := make(chan *K8sNodeConfig, 1)
+	go func() { done <- loadTestConfiguration(t, tmpDir, table) }()
+	var conf *K8sNodeConfig
+	select {
+	case conf = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("loading the configuration did not return")
+	}
+
+	require.NotNil(t, conf.Components.KubeApiserver)
+	caFile := conf.Components.KubeApiserver.ClientCaFile
+	require.NotNil(t, caFile)
+	assert.Equal(t, "/etc/kubernetes/pki/ca.crt", caFile.Path)
+	assert.Empty(t, caFile.Certificate.Fingerprint)
+
+	require.NotNil(t, conf.Components.Kubelet)
+	config := conf.Components.Kubelet.Config
+	require.NotNil(t, config)
+	assert.Equal(t, "/var/lib/kubelet/config.yaml", config.Path)
+	assert.Nil(t, config.Content)
+
+	errs := strings.Join(conf.Errors, "\n")
+	assert.Contains(t, errs, "ca.crt is not a regular file")
+	assert.Contains(t, errs, "config.yaml is not a regular file")
 }
 
 // A flag without an equal sign takes its value from the next argument, and

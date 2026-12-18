@@ -6,6 +6,8 @@ go_library(
     srcs = [
         "inputs_files.go",
         "inputs_files_nounix.go",
+        "open_flags_nounix.go",
+        "open_flags_unix.go",
         "proc_check_perms_nounix.go",
         "proc_check_perms_unix.go",
         "proc_read_file.go",

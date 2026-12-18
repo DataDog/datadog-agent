@@ -10,7 +10,9 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -420,4 +422,60 @@ func TestReadProcessFileLimit_PathHandling(t *testing.T) {
 			}
 		})
 	}
+}
+
+// within fails the test when f does not return within 10 seconds.
+func within(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("call did not return")
+	}
+}
+
+func TestOpenRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "regular")
+	require.NoError(t, os.WriteFile(regular, []byte("content"), 0o644))
+	fifo := filepath.Join(dir, "fifo")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o644))
+
+	f, fi, err := OpenRegularFile(regular)
+	require.NoError(t, err)
+	defer f.Close()
+	assert.Equal(t, int64(7), fi.Size())
+	b := make([]byte, 16)
+	n, err := f.Read(b)
+	require.NoError(t, err)
+	assert.Equal(t, "content", string(b[:n]))
+
+	for _, name := range []string{fifo, dir} {
+		within(t, func() {
+			f, fi, err := OpenRegularFile(name)
+			assert.ErrorContains(t, err, "is not a regular file")
+			assert.Nil(t, f)
+			assert.Nil(t, fi)
+		})
+	}
+}
+
+func TestReadProcessFileLimitFIFO(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	within(t, func() {
+		b, fi, err := ReadProcessFileLimit(newMockProcess(1000, 1000), root, "fifo", 1024)
+		assert.ErrorContains(t, err, "is not a regular file")
+		assert.Nil(t, b)
+		assert.Nil(t, fi)
+	})
 }
