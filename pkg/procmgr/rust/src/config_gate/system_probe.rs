@@ -156,7 +156,7 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
     }
 
     // VDIModule is Windows-only and reads the core Agent configuration.
-    if os == HostOs::Windows && cfg.agent_bool("vdi.enabled") {
+    if os == HostOs::Windows && cfg.agent_bool("vdi.enabled").possibly() {
         return true;
     }
 
