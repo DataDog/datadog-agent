@@ -1,0 +1,49 @@
+# Matches Go string literals that start with one of the Linux default Agent
+# paths that `DD_COMMON_ROOT` remaps (`/etc/datadog-agent`, `/var/log/datadog`,
+# `/var/run/datadog`, `/opt/datadog-agent/run`), outside `pkg/util/defaultpaths`.
+# A hardcoded default ignores `DD_COMMON_ROOT` and breaks the Agent container
+# with a read-only root filesystem, where only `/opt/datadog-agent/{etc,logs,run}`
+# are writable (CONTP-2201).
+#
+# Scope: non-test Go code that can build on Linux. Test files, the `test/` tree,
+# and files whose name pins them to Windows or macOS are ignored; files that
+# carry a non-Linux build tag without the file-name suffix go in the allowlist.
+# Syntax-only: matches literals that start with the path, so concatenations
+# (`"/etc/" + "datadog-agent"`) and paths embedded mid-string are not caught.
+#
+# Intentional literals live in `allowlists/no-hardcoded-default-paths-go.yaml`
+# (categorized, with strict per-file counts). Prefer fixing over allowlisting.
+id: no-hardcoded-default-paths-go
+language: go
+severity: error
+files:
+  - "**/*.go"
+ignores:
+  - "**/*_test.go"
+  - "**/*_windows.go"
+  - "**/*_windows_*.go"
+  - "**/*_darwin.go"
+  - "**/*_darwin_*.go"
+  - "pkg/util/defaultpaths/**"
+  - "**/pkg/util/defaultpaths/**"
+  - "test/**"
+  - "**/test/**"
+  - "third_party/**"
+  - "**/third_party/**"
+message: >-
+  Hardcoded Linux default Agent path: it ignores DD_COMMON_ROOT and breaks the
+  read-only-root-filesystem container. Resolve it through
+  `pkg/util/defaultpaths` instead: use a getter such as
+  `defaultpaths.GetDefaultConfPath()`, `GetDefaultLogPath()`,
+  `GetDefaultRunPath()` or `GetInstallPath()` (add one there if none fits), or,
+  for a config default declared in `pkg/config/schema/yaml`, the
+  `${conf_path}`, `${run_path}`, `${log_path}` or `${install_path}` macros.
+  If the literal must stay (e.g. a host socket path shared with app pods, or a
+  path mounted into another container), add the file under the matching
+  category in `internal/tools/ast-grep/allowlists/no-hardcoded-default-paths-go.yaml`
+  with a one-line reason.
+rule:
+  any:
+    - kind: interpreted_string_literal
+    - kind: raw_string_literal
+  regex: "^[\"`](?:/etc/datadog-agent|/var/log/datadog|/var/run/datadog|/opt/datadog-agent/run)"

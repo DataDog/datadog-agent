@@ -1025,7 +1025,8 @@ def ast_grep(_ctx, path=None):
 
     Enforces tree-only per-file allowlist ceilings under
     `internal/tools/ast-grep/allowlists/`: unlisted files have ceiling 0, legacy
-    files cannot grow, and lowered/cleared counts must shrink the allowlist.
+    files cannot grow, and lowered/cleared counts must shrink the allowlist
+    (YAML allowlists with `stale: warn` only print a warning for those).
     """
     from tasks.libs.linter.ast_grep import (
         AST_GREP_ALLOWLIST_DIR,
@@ -1033,6 +1034,7 @@ def ast_grep(_ctx, path=None):
         AST_GREP_DIR,
         AstGrepError,
         evaluate_allowlists,
+        load_allowlist_policies,
         load_allowlists,
         normalize_repo_path,
         run_ast_grep_scan,
@@ -1044,6 +1046,7 @@ def ast_grep(_ctx, path=None):
 
     try:
         allowlists = load_allowlists(AST_GREP_ALLOWLIST_DIR)
+        policies = load_allowlist_policies(AST_GREP_ALLOWLIST_DIR)
     except AstGrepError as exc:
         print(color_message(str(exc), "red"), file=sys.stderr)
         raise Exit(code=1) from exc
@@ -1075,12 +1078,24 @@ def ast_grep(_ctx, path=None):
         print(color_message(str(exc), "red"), file=sys.stderr)
         raise Exit(code=1) from exc
 
+    warnings: list[str] = []
     errors = evaluate_allowlists(
         findings,
         allowlists,
         scoped_files=scoped_files,
         repo_root=repo_root if scoped_files is None else None,
+        policies=policies,
+        warnings=warnings,
     )
+    if warnings:
+        print(
+            color_message(
+                f"ast-grep: {len(warnings)} stale allowlist entr(y/ies), not fatal; please clean up:", "orange"
+            ),
+            file=sys.stderr,
+        )
+        for warning in warnings:
+            print(f"  {warning}", file=sys.stderr)
     if errors:
         print(color_message("ast-grep issues found:", "red"), file=sys.stderr)
         for err in errors:

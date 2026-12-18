@@ -1,0 +1,37 @@
+# Overlay merged into the e2e framework's agent compose manifest (same `agent`
+# service) by TestReadOnlyRootfsSuite.
+#
+# It mirrors a Kubernetes pod with `readOnlyRootFilesystem: true` and
+# DD_COMMON_ROOT="": only these paths are writable in the Agent container:
+#   - /opt/datadog-agent/{etc,logs,run}: the DD_COMMON_ROOT layout
+#   - /tmp, /var/run/s6: scratch space and the s6-overlay runtime dir
+#   - /var/run/datadog: the DogStatsD/APM socket dir, a host bind mount the
+#     framework's base manifest already declares and the senders below share.
+version: "3.9"
+services:
+  agent:
+    read_only: true
+    tmpfs:
+      - /opt/datadog-agent/etc
+      - /opt/datadog-agent/logs
+      - /opt/datadog-agent/run
+      - /tmp:exec
+      - /var/run/s6:exec
+    volumes:
+      # The image declares `VOLUME /var/log/datadog`, which Docker (unlike
+      # Kubernetes) backs with a writable anonymous volume. Mask it read-only so a
+      # write to the legacy log dir fails loudly instead of silently succeeding.
+      - /var/lib/datadog-e2e-readonly-rootfs/empty:/var/log/datadog:ro
+
+  tracegen-uds:
+    image: ${DD_APPS_REGISTRY:-ghcr.io/datadog}/apps-tracegen:{APPS_VERSION}
+    container_name: tracegen-uds
+    volumes:
+      - /var/run/datadog:/var/run/datadog:ro
+    environment:
+      DD_TRACE_AGENT_URL: "unix:///var/run/datadog/apm.socket"
+      DD_SERVICE: "{TRACEGEN_SERVICE}"
+      # Lets the agent resolve the container's tags before the first span.
+      TRACEGEN_WAITTIME: "5s"
+    depends_on:
+      - agent

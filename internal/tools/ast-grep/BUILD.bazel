@@ -11,6 +11,7 @@ filegroup(
     name = "rule_files",
     srcs = glob([
         "allowlists/*.json",
+        "allowlists/*.yaml",
         "rules/*.yml",
         "tests/*.yml",
     ]) + ["sgconfig.yml"],

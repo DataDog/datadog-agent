@@ -1,0 +1,54 @@
+id: no-hardcoded-default-paths-go
+valid:
+  - |
+    package sample
+
+    // A comment mentioning /etc/datadog-agent/datadog.yaml is ignored.
+    func confFile() string {
+        return filepath.Join(defaultpaths.GetDefaultConfPath(), "datadog.yaml")
+    }
+  - |
+    package sample
+
+    const installDir = "/opt/datadog-agent/embedded/bin"
+  - |
+    package sample
+
+    const packagesRun = "/opt/datadog-packages/run"
+  - |
+    package sample
+
+    const confd = "${conf_path}/conf.d"
+  - |
+    package sample
+
+    const relative = "etc/datadog-agent/datadog.yaml"
+invalid:
+  - |
+    package sample
+
+    const confDir = "/etc/datadog-agent"
+  - |
+    package sample
+
+    var certDir = "/etc/datadog-agent/certificates"
+  - |
+    package sample
+
+    func logFile() string { return "/var/log/datadog/agent.log" }
+  - |
+    package sample
+
+    const sock = "/var/run/datadog/dsd.socket"
+  - |
+    package sample
+
+    const procmgrd = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
+  - |
+    package sample
+
+    const runDir = "/opt/datadog-agent/run"
+  - |
+    package sample
+
+    const raw = `/etc/datadog-agent/system-probe.yaml`
