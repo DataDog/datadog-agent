@@ -81,7 +81,7 @@ func createNetworkTracerModule(_ *sysconfigtypes.Config, deps module.FactoryDepe
 		}
 
 		if !events.Initialized() {
-			// we must create the poller here because eventmonitor is not supported
+			// we must create the poller here because eventmonitor is not supported/enabled
 			dsConsumer, err = sender.NewDirectSenderPoller(deps.Log, deps.SysprobeConfig)
 			if err != nil {
 				t.Stop()
