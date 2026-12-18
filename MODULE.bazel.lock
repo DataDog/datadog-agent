@@ -3448,8 +3448,8 @@
         },
         {
           "importpath": "go.mongodb.org/mongo-driver/v2",
-          "sha256": "e9185393816b5c1f3f46978fd72e22fcf0d7cd3e936fcd6c84c6744a63442d95",
-          "version": "v2.10.1"
+          "sha256": "9324aaa39c122170a2b88b6f47244e6c81e5117f8d51178f6774c51d463251ea",
+          "version": "v2.11.0"
         },
         {
           "importpath": "go.opentelemetry.io/collector/component",
