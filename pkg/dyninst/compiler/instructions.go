@@ -69,6 +69,23 @@ func makeInstruction(functionID FunctionID, op Op) codeFragment {
 			bytes:  bytes,
 		}
 
+	case ExprLocationInitOp:
+		bytes := []byte{byte(op.Kind), op.Register}
+		bytes = binary.LittleEndian.AppendUint64(bytes, op.Offset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprLocationInit, bytes: bytes}
+
+	case ExprLocationDerefOp:
+		bytes := binary.LittleEndian.AppendUint32([]byte{op.PointerSize}, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprLocationDeref, bytes: bytes}
+
+	case ExprLocationReadOp:
+		bytes := binary.LittleEndian.AppendUint32(nil, op.Offset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.Len)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.OutputOffset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprLocationRead, bytes: bytes}
+
 	case ExprReadRegisterOp:
 		bytes := make([]byte, 0, 6)
 		bytes = append(bytes, op.Register, op.Size)
@@ -418,7 +435,7 @@ func makeInstruction(functionID FunctionID, op Op) codeFragment {
 		// kind (u8) + u32 cfa_offset + u32 pointer_bias
 		bytes := make([]byte, 0, 9)
 		bytes = append(bytes, uint8(op.LocationKind))
-		bytes = binary.LittleEndian.AppendUint32(bytes, op.CfaOffset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.Offset)
 		bytes = binary.LittleEndian.AppendUint32(bytes, op.PointerBias)
 		return staticInstruction{
 			opcode: OpcodeExprLoadAddress,

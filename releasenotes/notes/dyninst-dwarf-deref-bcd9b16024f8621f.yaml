@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Dynamic Instrumentation can now capture heap-escaped Go variables whose debug
+    information uses indirect memory locations, including locations emitted by Go
+    1.25 and later.
