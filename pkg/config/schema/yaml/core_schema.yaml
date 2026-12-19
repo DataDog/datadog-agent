@@ -9823,6 +9823,15 @@ properties:
                 node_type: setting
                 type: boolean
                 default: false
+              shadow:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    comment: While remote_agent.configstream.consumer.enabled is false, remote agents compare the core Agent's streamed config with their own, without applying it, and report the settings that differ to agent telemetry.
           sleep_interval:
             node_type: setting
             type: string
