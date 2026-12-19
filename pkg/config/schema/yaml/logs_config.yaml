@@ -65,6 +65,28 @@ properties:
           name: <RULE_NAME>
           pattern: <RULE_PATTERN>
     comment: add global processing rules that are applied on all logs
+    items:
+      type: object
+      properties:
+        type:
+          type: string
+          description: Type of processing rule to apply.
+          enum:
+          - exclude_at_match
+          - include_at_match
+          - mask_sequences
+          - multi_line
+          - exclude_truncated
+          - remap_source
+        name:
+          type: string
+          description: Descriptive name for the processing rule.
+        replace_placeholder:
+          type: string
+          description: Placeholder text to replace matched sequences.
+        pattern:
+          type: string
+          description: Regex pattern to match against log content.
   auto_multi_line_detection:
     node_type: setting
     type: boolean
@@ -866,10 +888,14 @@ properties:
         type: array
         items:
           type: string
+          pattern: "^[^:*]+:"
+        description: key:value patterns for tags to keep even when an exclude pattern matches them. Keys match exactly and case-insensitively; values may contain * wildcards.
       exclude:
         type: array
         items:
           type: string
+          pattern: "^[^:*]+:"
+        description: key:value patterns for tags to remove from logs. Keys match exactly and case-insensitively; values may contain * wildcards.
     description: |-
       Filter tags from logs before sending them to Datadog. Each pattern must use "key:value"
       syntax. Keys are matched exactly; values may contain "*" to match zero or more characters.
