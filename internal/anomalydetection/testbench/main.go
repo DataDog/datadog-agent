@@ -73,7 +73,7 @@ func main() {
 	enableStr := flag.String("enable", "", "Comma-separated components to enable (overrides defaults)")
 	disableStr := flag.String("disable", "", "Comma-separated components to disable (overrides defaults)")
 	onlyStr := flag.String("only", "", "Enable ONLY these components (plus extractors); disable everything else. Mutually exclusive with --enable/--disable.")
-	useMetricPipeline := flag.Bool("use-metric-pipeline", false, "Use the kind-routed metric workflow instead of legacy detectors")
+	useMetricPipeline := flag.Bool("use-metric-pipeline", true, "Use the kind-routed metric workflow (default true; legacy detectors are deprecated)")
 	configFile := flag.String("config", "", "Path to JSON params file for component enabled state and hyperparameters (for Bayesian optimization). Overrides --enable/--disable/--only.")
 	headless := flag.String("headless", "", "Run scenario in headless mode (no HTTP server) and exit")
 	output := flag.String("output", "", "Path for eval JSON output (headless mode only)")
@@ -440,9 +440,9 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 				}
 			}
 		}
-		componentSettings = observerimpl.ComponentSettings{Enabled: overrides}
+		componentSettings = observerimpl.ComponentSettings{Enabled: overrides, UseMetricPipeline: useMetricPipeline}
 	}
 
-	componentSettings.UseMetricPipeline = componentSettings.UseMetricPipeline || useMetricPipeline
+	componentSettings.UseMetricPipeline = true
 	return componentSettings, nil
 }

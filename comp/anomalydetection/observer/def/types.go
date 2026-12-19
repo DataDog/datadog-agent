@@ -646,12 +646,12 @@ type KindTransition struct {
 // MetricKindMatcherConfig configures the metric kind matcher window and transition confirmation threshold.
 type MetricKindMatcherConfig struct {
 	// MinPoints is the minimum number of visible points before classification runs.
-	MinPoints int
+	MinPoints int `json:"min_points"`
 	// MaxPoints bounds the history window used for classification.
-	MaxPoints int
+	MaxPoints int `json:"max_points"`
 	// TransitionConfirmations is the number of consecutive fresh-data-backed
 	// predictions required to replace an already-assigned kind.
-	TransitionConfirmations int
+	TransitionConfirmations int `json:"transition_confirmations"`
 }
 
 // MetricKindMatcher evaluates series windows and manages transition confirmation state.
