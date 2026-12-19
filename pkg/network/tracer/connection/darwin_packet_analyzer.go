@@ -13,7 +13,6 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"math"
-	"math/bits"
 	"slices"
 	"sync"
 
@@ -52,6 +51,15 @@ const (
 	tlsKeyShare          = 51
 	// Largest TLSCiphertext fragment (RFC 5246 Section 6.2.3)
 	tlsMaxCiphertextLength = 1<<14 + 2048
+)
+
+// ECParameters curve types for explicit curves, and the NamedCurve code points that stand for them (RFC 8422
+// Section 5.1.1)
+const (
+	tlsExplicitPrimeCurve           = 1
+	tlsExplicitChar2Curve           = 2
+	tlsArbitraryExplicitPrimeCurves = 0xFF01
+	tlsArbitraryExplicitChar2Curves = 0xFF02
 )
 
 type darwinPacketAnalysis struct {
@@ -983,11 +991,22 @@ func parseDarwinServerKeyExchange(data []byte, tags *tlstags.Tags) int {
 func parseDarwinServerKeyExchangeParams(kind darwinKeyExchange, body []byte, tags *tlstags.Tags) {
 	switch kind {
 	case darwinKeyExchangeECDHE:
-		// curve_type, named curve, then a non-empty public point
-		if len(body) < 5 || body[0] != tlsNamedCurve || body[3] == 0 || 4+int(body[3]) > len(body) {
+		if len(body) < 4 {
 			return
 		}
-		tags.KeyExchangeGroup = binary.BigEndian.Uint16(body[1:3])
+		switch body[0] {
+		case tlsNamedCurve:
+			// curve_type, named curve, then a non-empty public point
+			if len(body) < 5 || body[3] == 0 || 4+int(body[3]) > len(body) {
+				return
+			}
+			tags.KeyExchangeGroup = binary.BigEndian.Uint16(body[1:3])
+		// Explicit curves get the NamedCurve code points that stand for them (RFC 8422 Section 5.1.1), as on Linux.
+		case tlsExplicitPrimeCurve:
+			tags.KeyExchangeGroup = tlsArbitraryExplicitPrimeCurves
+		case tlsExplicitChar2Curve:
+			tags.KeyExchangeGroup = tlsArbitraryExplicitChar2Curves
+		}
 	case darwinKeyExchangeDHE:
 		if len(body) < 2 {
 			return
@@ -996,12 +1015,15 @@ func parseDarwinServerKeyExchangeParams(kind darwinKeyExchange, body []byte, tag
 		if 2+length > len(body) {
 			return
 		}
-		prime := bytes.TrimLeft(body[2:2+length], "\x00")
-		if len(prime) == 0 {
-			return
+		// As parse_server_key_exchange computes it on Linux, which keeps it in a byte of 64-bit units: 8 times the
+		// byte length without a leading zero byte, rounded down to a multiple of 64. A prime under 64 bits, or over
+		// 255 units, is left unknown.
+		prime := body[2 : 2+length]
+		if len(prime) > 0 && prime[0] == 0 {
+			prime = prime[1:]
 		}
-		if primeBits := 8*len(prime) - bits.LeadingZeros8(prime[0]); primeBits <= math.MaxUint16 {
-			tags.DHEPrimeBits = uint16(primeBits)
+		if units := len(prime) / 8; units > 0 && units <= math.MaxUint8 {
+			tags.DHEPrimeBits = uint16(units * 64)
 		}
 	}
 }

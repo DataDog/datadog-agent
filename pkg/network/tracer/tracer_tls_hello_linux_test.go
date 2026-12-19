@@ -696,19 +696,23 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
-			// The same with another handshake's TLS 1.2 tags, and a continuation that walks MAX_EXTENSIONS extensions
-			// before supported_versions, so it ends without a version: it must not keep the other handshake's.
+			// The same with another handshake's TLS 1.2 tags, with a DHE prime size, and a continuation that walks
+			// MAX_EXTENSIONS extensions before supported_versions, so it ends without a version: it must not keep the
+			// other handshake's version or DHE prime size.
 			name: "ServerHello-Continuation-Extension-Limit-After-Another-Handshakes-TLS12-ServerHello",
 			run: func(t *testing.T) uint16 {
 				view, port := rawServerHelloContinuationAfterOtherHandshake(t, tr, extLimitServerHello, extLimitSplit, netebpf.TLSTags{
 					Chosen_version: tls.VersionTLS12,
 					Cipher_suite:   tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+					// 2,048 bits
+					Dhe_prime_size: 32,
 				})
 				require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the continuation kept another handshake's cipher suite")
 				require.Zero(t, view.Info.Chosen_version, "the continuation kept another handshake's version")
+				require.Zero(t, view.Info.Dhe_prime_size, "the continuation kept another handshake's DHE prime size")
 				return port
 			},
-			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, tls12CipherTag}, cipherPresent),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, tls12CipherTag, ddtls.TagTLSDHEPrimeBits + "2048"}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloExtLimitCounter},
 		},
 		{
@@ -3660,7 +3664,7 @@ func keyShareFirstContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, trun
 	key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
 	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
 	require.NoError(t, err)
-	continuationMap, err := tr.GetMap(probes.TLSHelloContinuationMap)
+	continuationMap, err := tr.GetMap(probes.TLSHandshakeContinuationMap)
 	require.NoError(t, err)
 
 	_, err = conn.Write(hello[:split])
@@ -3720,7 +3724,7 @@ func rawServerHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, hel
 	key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
 	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
 	require.NoError(t, err)
-	continuationMap, err := tr.GetMap(probes.TLSHelloContinuationMap)
+	continuationMap, err := tr.GetMap(probes.TLSHandshakeContinuationMap)
 	require.NoError(t, err)
 	pending := make([]byte, continuationMap.ValueSize())
 
@@ -3735,6 +3739,7 @@ func rawServerHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, hel
 	view.Info.Chosen_version = other.Chosen_version
 	view.Info.Cipher_suite = other.Cipher_suite
 	view.Info.Key_exchange_group = other.Key_exchange_group
+	view.Info.Dhe_prime_size = other.Dhe_prime_size
 	view.Info.Alert_description = other.Alert_description
 	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
 
@@ -3781,14 +3786,14 @@ const (
 // replaced the pending hello, and otherwise after filler bytes up to where the parse has reached, as the stale
 // segments a retransmit resends would be. It returns the server's port.
 func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, split int, c retransmitCase) uint16 {
-	// tls_hello_continuation_t: expected_seq at 0, resume (at 8) with publish at 29, start_seq at 40, and
-	// first_end_seq at 44
+	// tls_handshake_continuation_t, whose union holds the hello's resume
+	var layout netebpf.TLSHandshakeContinuation
 	const (
-		continuationSize  = 48
-		expectedSeqOffset = 0
-		publishOffset     = 8 + 29
-		startSeqOffset    = 40
-		firstEndSeqOffset = 44
+		continuationSize  = int(unsafe.Sizeof(layout))
+		expectedSeqOffset = int(unsafe.Offsetof(layout.Expected_seq))
+		publishOffset     = int(unsafe.Offsetof(layout.Resume) + unsafe.Offsetof(layout.Resume.Publish))
+		startSeqOffset    = int(unsafe.Offsetof(layout.Start_seq))
+		firstEndSeqOffset = int(unsafe.Offsetof(layout.First_end_seq))
 	)
 	addr := startSinkServer(t)
 	conn, err := tracertestutil.DialTCP("tcp", addr)
@@ -3796,9 +3801,9 @@ func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, sp
 	defer tracertestutil.GracefulCloseTCP(conn)
 	tracertestutil.SetTestDeadline(conn)
 	key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
-	continuationMap, err := tr.GetMap(probes.TLSHelloContinuationMap)
+	continuationMap, err := tr.GetMap(probes.TLSHandshakeContinuationMap)
 	require.NoError(t, err)
-	require.Equal(t, uint32(continuationSize), continuationMap.ValueSize(), "tls_hello_continuation_t changed")
+	require.Equal(t, uint32(continuationSize), continuationMap.ValueSize(), "tls_handshake_continuation_t changed")
 	pending := make([]byte, continuationSize)
 	seqAt := func(offset int) uint32 { return binary.NativeEndian.Uint32(pending[offset:]) }
 
@@ -4000,7 +4005,7 @@ func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.
 		conn, err := dialer.Dial("tcp", addr)
 		require.NoError(t, err)
 		tracertestutil.SetTestDeadline(conn)
-		var clientConn net.Conn = conn
+		clientConn := conn
 		if split != nil {
 			clientConn = &splitFirstWriteConn{Conn: conn, splitAt: split}
 		}

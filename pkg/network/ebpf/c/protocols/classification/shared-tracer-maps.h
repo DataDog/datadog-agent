@@ -94,19 +94,23 @@ __maybe_unused static __always_inline void update_protocol_stack(conn_tuple_t* s
     set_protocol(stack, cur_fragment_protocol);
 }
 
-__maybe_unused static __always_inline void delete_protocol_stack(conn_tuple_t* normalized_tuple, protocol_stack_t *stack, u8 deletion_flag) {
+// delete_protocol_stack returns whether the stack had FLAG_TLS_CONTINUATION set. The TLS programs store a
+// tls_handshake_continuation entry only together with that flag, so the caller deletes the entry only then. An entry
+// whose stack was deleted first is removed by the userspace map cleaner when it expires.
+__maybe_unused static __always_inline bool delete_protocol_stack(conn_tuple_t* normalized_tuple, protocol_stack_t *stack, u8 deletion_flag) {
     if (!normalized_tuple) {
-        return;
+        return false;
     }
 
     if (!stack) {
         protocol_stack_wrapper_t *wrapper = bpf_map_lookup_elem(&connection_protocol, normalized_tuple);
         if (!wrapper) {
-            return;
+            return false;
         }
         barrier_var(wrapper); // prevent compiler from putting access before NULL check
         stack = &wrapper->stack;
     }
+    const bool tls_continuation = stack->flags & FLAG_TLS_CONTINUATION;
 
     if (!(stack->flags&FLAG_USM_ENABLED) || !(stack->flags&FLAG_NPM_ENABLED)) {
         // If either USM is disabled or NPM is disabled, we can move right away
@@ -153,7 +157,7 @@ __maybe_unused static __always_inline void delete_protocol_stack(conn_tuple_t* n
     stack->flags |= deletion_flag;
     if (!(stack->flags&FLAG_TCP_CLOSE_DELETION) ||
         !(stack->flags&FLAG_SOCKET_FILTER_DELETION)) {
-        return;
+        return tls_continuation;
     }
  deletion:
     if (stack->flags&FLAG_SERVER_SIDE && stack->flags&FLAG_CLIENT_SIDE) {
@@ -164,9 +168,10 @@ __maybe_unused static __always_inline void delete_protocol_stack(conn_tuple_t* n
         // defers the deletion of protocol data to the last one to reach this
         // code path.
         stack->flags = stack->flags & ~(FLAG_SERVER_SIDE|FLAG_CLIENT_SIDE);
-        return;
+        return tls_continuation;
     }
     bpf_map_delete_elem(&connection_protocol, normalized_tuple);
+    return tls_continuation;
 }
 
 #endif

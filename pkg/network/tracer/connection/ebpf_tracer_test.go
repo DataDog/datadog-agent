@@ -508,6 +508,25 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 	}
 }
 
+func TestTLSContinuationExpired(t *testing.T) {
+	now := 10 * tlsHandshakeContinuationTTL
+	for _, tt := range []struct {
+		name    string
+		started int64
+		expired bool
+	}{
+		{"older-than-ttl", now - tlsHandshakeContinuationTTL - 1, true},
+		{"at-ttl", now - tlsHandshakeContinuationTTL, false},
+		{"fresh", now - 1, false},
+		{"no-start-time", 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			val := netebpf.TLSHandshakeContinuation{Started: uint64(tt.started)}
+			assert.Equal(t, tt.expired, tlsContinuationExpired(now, val))
+		})
+	}
+}
+
 // TestLookupCertOnce checks that a connections check refreshes each cert once, on its first lookup
 func TestLookupCertOnce(t *testing.T) {
 	type call struct {
@@ -681,6 +700,90 @@ func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
 	_, _, _, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true"}, loads)
+}
+
+// A kernel whose verifier rejects the TLS server flight walk program still gets the fentry tracer, loaded without it,
+// and one that also rejects the QUIC program gets it without both.
+func TestTLSServerFlightRejectionLoadsWithoutWalk(t *testing.T) {
+	prevFentryLoader := fentryTracerLoader
+	prevKprobeLoader := kprobeTracerLoader
+	t.Cleanup(func() {
+		fentryTracerLoader = prevFentryLoader
+		kprobeTracerLoader = prevKprobeLoader
+	})
+
+	walkRejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierTLSServerFlightSocketFilter, &ebpf.VerifierError{Cause: unix.E2BIG})
+	quicRejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierQUICSocketFilter, &ebpf.VerifierError{Cause: unix.EINVAL})
+	var loads []string
+	var fentryErr func(*config.Config) error
+	fentryTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		loads = append(loads, fmt.Sprintf("fentry quic=%t walk=%t", c.EnableQUICTLSTags, c.EnableTLSServerKeyExchange))
+		if err := fentryErr(c); err != nil {
+			return nil, nil, err
+		}
+		return &ddebpf.Manager{}, func() {}, nil
+	}
+	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, fmt.Sprintf("kprobe quic=%t walk=%t", c.EnableQUICTLSTags, c.EnableTLSServerKeyExchange))
+		return &ddebpf.Manager{}, func() {}, kprobe.TracerTypeCORE, nil
+	}
+	newConfig := func(quic bool) *config.Config {
+		cfg := config.New()
+		require.True(t, cfg.EnableTLSServerKeyExchange, "the walk is on by default")
+		cfg.EnableQUICTLSTags = quic
+		cfg.AllowKprobeFallback = true
+		return cfg
+	}
+
+	t.Run("Walk-Rejected", func(t *testing.T) {
+		loads = nil
+		fentryErr = func(c *config.Config) error {
+			if c.EnableTLSServerKeyExchange {
+				return walkRejection
+			}
+			return nil
+		}
+		cfg := newConfig(false)
+		_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, TracerTypeFentry, tracerType)
+		assert.Equal(t, []string{"fentry quic=false walk=true", "fentry quic=false walk=false"}, loads)
+		assert.False(t, cfg.EnableTLSServerKeyExchange)
+	})
+
+	t.Run("QUIC-And-Walk-Rejected", func(t *testing.T) {
+		loads = nil
+		fentryErr = func(c *config.Config) error {
+			if c.EnableQUICTLSTags {
+				return quicRejection
+			}
+			if c.EnableTLSServerKeyExchange {
+				return walkRejection
+			}
+			return nil
+		}
+		cfg := newConfig(true)
+		_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, TracerTypeFentry, tracerType)
+		assert.Equal(t, []string{
+			"fentry quic=true walk=true", "fentry quic=true walk=false",
+			"fentry quic=false walk=true", "fentry quic=false walk=false",
+		}, loads)
+		assert.False(t, cfg.EnableQUICTLSTags)
+		assert.False(t, cfg.EnableTLSServerKeyExchange)
+	})
+
+	t.Run("Unrelated-Failure-Is-Not-Retried", func(t *testing.T) {
+		loads = nil
+		fentryErr = func(*config.Config) error { return assert.AnError }
+		cfg := newConfig(false)
+		_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, TracerType(kprobe.TracerTypeCORE), tracerType)
+		assert.Equal(t, []string{"fentry quic=false walk=true", "kprobe quic=false walk=true"}, loads)
+		assert.True(t, cfg.EnableTLSServerKeyExchange)
+	})
 }
 
 // The manager installs tail calls in Start, so a tracer whose QUIC monitor failed must clear the QUIC slot after it.

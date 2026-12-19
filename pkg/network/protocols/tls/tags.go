@@ -22,7 +22,8 @@ const (
 	// TagTLSClientOfferedGroup is a post-quantum or hybrid group the client offered in its ClientHello
 	// supported_groups extension, as a NamedGroup code point
 	TagTLSClientOfferedGroup = "tls.client_offered_group:"
-	// TagTLSDHEPrimeBits is the bit length of the TLS 1.0 to 1.2 DHE prime, in decimal
+	// TagTLSDHEPrimeBits is the size of the TLS 1.0 to 1.2 DHE prime in bits, in decimal: 8 times its byte length
+	// without a leading zero byte, rounded down to a multiple of 64 (see DHEPrimeBits)
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
 	// TagTLSAlert is the description code of a plaintext fatal alert sent during the handshake, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
@@ -124,9 +125,13 @@ type Tags struct {
 	CipherSuite     uint16
 	OfferedVersions uint8
 	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
-	// the ServerKeyExchange named curve for a TLS 1.0 to 1.2 ECDHE suite
+	// the ServerKeyExchange named curve for a TLS 1.0 to 1.2 ECDHE suite. Explicit curves are reported as 0xFF01
+	// (prime) and 0xFF02 (characteristic 2).
 	KeyExchangeGroup uint16
-	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite
+	// DHEPrimeBits is the size in bits of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite: 8 times its
+	// byte length without a leading zero byte, rounded down to a multiple of 64, so a 1020-bit prime in 128 bytes is
+	// 1024 and a 1000-bit prime in 125 bytes is 960. It is 0 for a prime under 64 bits, or of 2,048 bytes (16,384
+	// bits) or more after a leading zero byte.
 	DHEPrimeBits uint16
 	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8

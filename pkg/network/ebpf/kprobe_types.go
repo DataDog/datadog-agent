@@ -34,6 +34,9 @@ type ProtocolStack C.protocol_stack_t
 type ProtocolStackWrapper C.protocol_stack_wrapper_t
 type TLSTags C.tls_info_t
 type TLSTagsWrapper C.tls_info_wrapper_t
+type TLSHelloResume C.tls_hello_resume_t
+type TLSFlightProgress C.tls_flight_progress_t
+type TLSHandshakeContinuation C.tls_handshake_continuation_t
 type QUICFlowBudget C.quic_flow_budget_t
 type QUICInitialEvent C.quic_initial_event_t
 type CertItem C.cert_item_t
@@ -71,6 +74,9 @@ const CertIDNone uint64 = C.CERT_ID_NONE
 
 const SizeofConn = C.sizeof_conn_t
 
+// TLSTagsServerFlightWalked is a bit of TLSTagsWrapper.Flags
+const TLSTagsServerFlightWalked = C.TLS_TAGS_SERVER_FLIGHT_WALKED
+
 // TLSTagsClientHelloParsed is a bit of TLSTagsWrapper.Flags
 const TLSTagsClientHelloParsed = C.TLS_TAGS_CLIENT_HELLO_PARSED
 
@@ -91,6 +97,7 @@ const (
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG
 	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG
+	ClassificationTLSServerFlight            ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_FLIGHT_PROG
 	ClassificationQUIC                       ClassificationTLSProgram = C.CLASSIFICATION_QUIC_PROG
 	ClassificationQueues                     ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
 	ClassificationDBs                        ClassificationProgram    = C.CLASSIFICATION_DBS_PROG

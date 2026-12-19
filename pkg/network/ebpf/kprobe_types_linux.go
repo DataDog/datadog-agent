@@ -84,6 +84,13 @@ type Telemetry struct {
 	Tls_alert_before_server_hello    uint64
 	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
+	Tls_ske_parsed                   uint64
+	Tls_ske_absent                   uint64
+	Tls_ske_truncated                uint64
+	Tls_ske_limit                    uint64
+	Tls_ske_malformed                uint64
+	Tls_server_flight_continued      uint64
+	Tls_continuation_insert_failed   uint64
 	Tls_cert_info_update_failed      uint64
 	Tls_cert_handshake_update_failed uint64
 }
@@ -132,6 +139,49 @@ type TLSTagsWrapper struct {
 	Info            TLSTags
 	Flags           uint8
 	Encrypted_sides uint8
+}
+type TLSHelloResume struct {
+	Skip                 uint32
+	Remaining            uint32
+	Versions_end         uint32
+	Mode                 uint8
+	Header_length        uint8
+	Header               [3]uint8
+	Versions_need_length uint8
+	Versions_read        uint8
+	Versions_has_carry   uint8
+	Versions_carry       uint8
+	Offered_versions     uint8
+	Server_hello         uint8
+	Groups_only          uint8
+	Key_exchange_group   uint16
+	Cipher_suite         uint16
+	Groups_seen          uint8
+	Publish              uint8
+	X_pad                [2]uint8
+}
+type TLSFlightProgress struct {
+	Rec_acc          uint64
+	Walked           uint32
+	Record_remaining uint32
+	Msg_remaining    uint32
+	Hs_acc           uint32
+	Phase            uint8
+	Hs_read          uint8
+	Rec_read         uint8
+	Key_exchange     uint8
+	Pad_cgo_0        [4]byte
+}
+type TLSHandshakeContinuation struct {
+	Started       uint64
+	Expected_seq  uint32
+	Sport         uint16
+	Segments      uint16
+	Start_seq     uint32
+	First_end_seq uint32
+	Kind          uint8
+	X_pad         [7]uint8
+	Resume        TLSHelloResume
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -225,6 +275,8 @@ const CertIDNone uint64 = 0xffffffffffffffff
 
 const SizeofConn = 0xb0
 
+const TLSTagsServerFlightWalked = 0x1
+
 const TLSTagsClientHelloParsed = 0x2
 
 const TLSServerHelloSeenAny = 0x4
@@ -242,6 +294,7 @@ const (
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
 	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
 	ClassificationTLSClientHelloGroups       ClassificationTLSProgram = 0x8
+	ClassificationTLSServerFlight            ClassificationTLSProgram = 0x9
 	ClassificationQUIC                       ClassificationTLSProgram = 0x6
 	ClassificationQueues                     ClassificationProgram    = 0x2
 	ClassificationDBs                        ClassificationProgram    = 0x3

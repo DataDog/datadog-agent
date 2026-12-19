@@ -181,6 +181,20 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			},
 		},
 		{
+			// A TLS 1.2 ECDHE curve shares the TLS 1.3 group tag.
+			name: "TLS12_ECDHE_Curve",
+			tlsTags: &Tags{
+				ChosenVersion:    tls.VersionTLS12,
+				CipherSuite:      tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+				KeyExchangeGroup: uint16(tls.CurveP384),
+			},
+			expected: map[string]struct{}{
+				"tls.version:tls_1.2":           {},
+				"tls.cipher_suite_id:0xC02F":    {},
+				"tls.key_exchange_group:0x0018": {},
+			},
+		},
+		{
 			name: "Alert_Padded_To_Two_Digits",
 			tlsTags: &Tags{
 				AlertDescription: 10,

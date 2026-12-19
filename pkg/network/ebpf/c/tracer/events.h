@@ -36,9 +36,11 @@ static __always_inline void clean_protocol_classification(tcp_close_args_t *args
     conn_tuple.pid = 0;
     conn_tuple.netns = 0;
     normalize_tuple(&conn_tuple);
-    delete_protocol_stack(&conn_tuple, NULL, FLAG_TCP_CLOSE_DELETION);
+    // Only when the stack has a continuation: nearly every close would otherwise miss.
+    if (delete_protocol_stack(&conn_tuple, NULL, FLAG_TCP_CLOSE_DELETION)) {
+        bpf_map_delete_elem(&tls_handshake_continuation, &conn_tuple);
+    }
     bpf_map_delete_elem(&tls_enhanced_tags, &conn_tuple);
-    bpf_map_delete_elem(&tls_hello_continuation, &conn_tuple);
 
     conn_tuple_t skb_tup;
     if (args->has_skb_tup) {
@@ -49,9 +51,10 @@ static __always_inline void clean_protocol_classification(tcp_close_args_t *args
         return;
     }
 
-    delete_protocol_stack(&skb_tup, NULL, FLAG_TCP_CLOSE_DELETION);
+    if (delete_protocol_stack(&skb_tup, NULL, FLAG_TCP_CLOSE_DELETION)) {
+        bpf_map_delete_elem(&tls_handshake_continuation, &skb_tup);
+    }
     bpf_map_delete_elem(&tls_enhanced_tags, &skb_tup);
-    bpf_map_delete_elem(&tls_hello_continuation, &skb_tup);
     bpf_map_delete_elem(&conn_tuple_to_socket_skb_conn_tuple, &conn_tuple);
 }
 
@@ -71,9 +74,10 @@ static __always_inline void clean_skb_tuple_protocol_classification(conn_tuple_t
     if (!get_skb_tuple(t, &norm, &skb_tup, NULL)) {
         return;
     }
-    delete_protocol_stack(&skb_tup, NULL, FLAG_TCP_CLOSE_DELETION);
+    if (delete_protocol_stack(&skb_tup, NULL, FLAG_TCP_CLOSE_DELETION)) {
+        bpf_map_delete_elem(&tls_handshake_continuation, &skb_tup);
+    }
     bpf_map_delete_elem(&tls_enhanced_tags, &skb_tup);
-    bpf_map_delete_elem(&tls_hello_continuation, &skb_tup);
 }
 
 __maybe_unused static __always_inline __u64 get_ringbuf_flags(size_t data_size) {

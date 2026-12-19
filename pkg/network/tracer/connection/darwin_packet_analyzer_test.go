@@ -1513,11 +1513,26 @@ func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
 		{"ECDHE-X25519", tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, testDarwinECDHEParams(tls.X25519, 32), tls.X25519, 0},
 		{"DHE-2048", 0x009E, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
 		{"DHE-1024", 0x0033, testDarwinDHEParams(testDarwinPrime(128)), 0, 1024},
-		// Leading zero bytes are not part of the prime's size
+		// The size is 8 times the byte length without a leading zero byte, rounded down to a multiple of 64, as on
+		// Linux.
 		{"DHE-1024-Zero-Padded", 0x0033, testDarwinDHEParams(append([]byte{0, 0}, testDarwinPrime(128)...)), 0, 1024},
-		{"DHE-Odd-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 9},
-		// Explicit curves are not a NamedGroup
-		{"ECDHE-Explicit-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, 0, 0},
+		// Only one leading zero byte is dropped, as on Linux
+		{"DHE-2040-Leading-Zero-Rounds-Down", 0x0033, testDarwinDHEParams(append([]byte{0}, testDarwinPrime(255)...)), 0, 1984},
+		{"DHE-2048-Leading-Zero", 0x0033, testDarwinDHEParams(append([]byte{0}, testDarwinPrime(256)...)), 0, 2048},
+		{"DHE-Zero-Prefix-Drops-One-Byte", 0x0033, testDarwinDHEParams(append(make([]byte, 8), bytes.Repeat([]byte{0xFF}, 120)...)), 0, 960},
+		{"DHE-Zero-Prefix-Keeps-Later-Zeros", 0x0033, testDarwinDHEParams(append(make([]byte, 8), bytes.Repeat([]byte{0xFF}, 121)...)), 0, 1024},
+		{"DHE-Size-Is-Byte-Length", 0x0033, testDarwinDHEParams(append([]byte{0x0F}, testDarwinPrime(127)...)), 0, 1024},
+		{"DHE-1000-Rounds-Down", 0x0033, testDarwinDHEParams(testDarwinPrime(125)), 0, 960},
+		{"DHE-Under-64-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 0},
+		{"DHE-Largest-Reported", 0x0033, testDarwinDHEParams(testDarwinPrime(2040)), 0, 16320},
+		{"DHE-Too-Large-To-Report", 0x0033, testDarwinDHEParams(testDarwinPrime(2048)), 0, 0},
+		// Anonymous suites send the same parameters, without a signature
+		{"DH-Anon", 0x0034, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
+		{"ECDH-Anon", 0xC018, testDarwinECDHEParams(tls.CurveP256, 65), tls.CurveP256, 0},
+		// Explicit curves get the NamedCurve code points that stand for them, as on Linux
+		{"ECDHE-Explicit-Prime-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, tls.CurveID(0xFF01), 0},
+		{"ECDHE-Explicit-Char2-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{2, 0, 23, 1, 4}, tls.CurveID(0xFF02), 0},
+		{"ECDHE-Unknown-Curve-Type", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{4, 0, 23, 1, 4}, 0, 0},
 		{"ECDHE-Empty-Point", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{tlsNamedCurve, 0, 23, 0}, 0, 0},
 		{"DHE-Empty-Prime", 0x0033, []byte{0, 0}, 0, 0},
 		{"DHE-Prime-Overruns-Message", 0x0033, []byte{0xFF, 0xFF, 0x80}, 0, 0},

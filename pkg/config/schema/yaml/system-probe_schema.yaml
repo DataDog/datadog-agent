@@ -791,6 +791,14 @@ properties:
         default: true
         env_vars:
         - DD_SYSTEM_PROBE_NETWORK_ENABLE_FAILED_CONNS
+      enable_tls_server_key_exchange:
+        node_type: setting
+        type: boolean
+        default: true
+        comment: |-
+          Whether the socket filter walks the server flight of TLS 1.0 to 1.2 handshakes to
+          their ServerKeyExchange, to tag connections with its (EC)DHE curve and DHE prime
+          size. When false, the walk program isn't loaded.
       http_max_request_fragment:
         node_type: setting
         type: integer
