@@ -9,7 +9,6 @@ package defaultforwarderimpl
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -30,7 +29,7 @@ import (
 func TestNewDomainForwarder(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 120*time.Second, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 120*time.Second, false, nil)
 
 	assert.NotNil(t, forwarder)
 	assert.Equal(t, 1, forwarder.concurrency.numWorkers())
@@ -49,7 +48,7 @@ func TestNewDomainForwarder(t *testing.T) {
 func TestDomainForwarderStart(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	err := forwarder.Start()
 
 	assert.NoError(t, err)
@@ -106,7 +105,7 @@ func TestDomainForwarderSemaphorePerPolicy(t *testing.T) {
 func TestDomainForwarderInit(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
 	assert.Len(t, forwarder.workers, 0)
 	requireLenForwarderRetryQueue(t, forwarder, 0)
@@ -115,7 +114,7 @@ func TestDomainForwarderInit(t *testing.T) {
 func TestDomainForwarderStop(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.Stop(false) // this should be a noop
 	forwarder.Start()
 	assert.Equal(t, Started, forwarder.State())
@@ -128,7 +127,7 @@ func TestDomainForwarderStop(t *testing.T) {
 func TestDomainForwarderStop_WithConnectionReset(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 120*time.Second, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 120*time.Second, false, nil)
 	forwarder.Stop(false) // this should be a noop
 	forwarder.Start()
 	assert.Equal(t, Started, forwarder.State())
@@ -141,8 +140,8 @@ func TestDomainForwarderStop_WithConnectionReset(t *testing.T) {
 func TestDomainForwarderSendHTTPTransactions(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
-	tr := newTestTransactionDomainForwarder()
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
+	tr := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
 
 	// fw is stopped, we should get an error
 	forwarder.sendHTTPTransactions(tr)
@@ -173,9 +172,9 @@ func syncTestDomainForwarderHAPreFailover(t *testing.T) {
 
 	log := logmock.New(t)
 	// HA forwarder
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, true)
-	trSeries := newTestTransactionWithKindDomainForwarder(transaction.Series)
-	trMeta := newTestTransactionWithKindDomainForwarder(transaction.Metadata)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, true, nil)
+	trSeries := newTestTransactionWithKind(transaction.Series)
+	trMeta := newTestTransactionWithKind(transaction.Metadata)
 
 	// fw is stopped, we should get an error
 	forwarder.sendHTTPTransactions(trMeta)
@@ -186,9 +185,6 @@ func syncTestDomainForwarderHAPreFailover(t *testing.T) {
 
 	// Stopping the worker
 	forwarder.workers[0].Stop(false)
-
-	trSeries.On("Process", forwarder.workers[0].Client).Return(nil).Times(1)
-	trMeta.On("Process", forwarder.workers[0].Client).Return(nil).Times(1)
 
 	forwarder.sendHTTPTransactions(trMeta)
 	transactionToProcess := <-forwarder.highPrio
@@ -218,9 +214,9 @@ func TestDomainForwarderHAFailover(t *testing.T) {
 
 	log := logmock.New(t)
 	// HA forwarder
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, true)
-	trSeries := newTestTransactionWithKindDomainForwarder(transaction.Series)
-	trMeta := newTestTransactionWithKindDomainForwarder(transaction.Metadata)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, true, nil)
+	trSeries := newTestTransactionWithKind(transaction.Series)
+	trMeta := newTestTransactionWithKind(transaction.Metadata)
 
 	// fw is stopped, we should get an error
 	forwarder.sendHTTPTransactions(trMeta)
@@ -231,9 +227,6 @@ func TestDomainForwarderHAFailover(t *testing.T) {
 
 	// Stopping the worker
 	forwarder.workers[0].Stop(false)
-
-	trSeries.On("Process", forwarder.workers[0].Client).Return(nil).Times(1)
-	trMeta.On("Process", forwarder.workers[0].Client).Return(nil).Times(1)
 
 	forwarder.sendHTTPTransactions(trMeta)
 	transactionToProcess := <-forwarder.highPrio
@@ -258,7 +251,7 @@ func TestDomainForwarderHAFailover(t *testing.T) {
 func TestRequeueTransaction(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	tr := transaction.NewHTTPTransaction()
 	requireLenForwarderRetryQueue(t, forwarder, 0)
 	forwarder.requeueTransaction(tr)
@@ -268,7 +261,7 @@ func TestRequeueTransaction(t *testing.T) {
 func TestRetryTransactions(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
 
 	// Default value should be 0
@@ -306,93 +299,73 @@ func TestRetryTransactions(t *testing.T) {
 func TestForwarderRetry(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
-	forwarder.Start()
-	defer forwarder.Stop(false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
+	// init without Start: no worker drains lowPrio or re-checks the block list.
+	forwarder.init()
 
-	forwarder.blockedList.close("blocked", time.Now())
-	forwarder.blockedList.errorPerEndpoint["blocked"].until = time.Now().Add(1 * time.Hour)
-	forwarder.blockedList.errorPerEndpoint["blocked"].state = blocked
+	ready := newTestHTTPTransactionWithPayloadSize("http://ready", 1)
+	notReady := newTestHTTPTransactionWithPayloadSize("http://blocked", 1)
 
-	ready := newTestTransactionDomainForwarder()
-	notReady := newTestTransactionDomainForwarder()
+	forwarder.blockedList.close(notReady.GetTarget(), time.Now())
+	forwarder.blockedList.errorPerEndpoint[notReady.GetTarget()].until = time.Now().Add(1 * time.Hour)
+	forwarder.blockedList.errorPerEndpoint[notReady.GetTarget()].state = blocked
 
 	forwarder.requeueTransaction(ready)
 	forwarder.requeueTransaction(notReady)
 	requireLenForwarderRetryQueue(t, forwarder, 2)
 
-	ready.On("Process", forwarder.workers[0].Client.GetClient()).Return(nil).Times(1)
-	ready.On("GetTarget").Return("").Times(2)
-	ready.On("GetCreatedAt").Return(time.Now()).Times(1)
-	notReady.On("GetCreatedAt").Return(time.Now()).Times(1)
-	notReady.On("GetTarget").Return("blocked").Times(1)
-
 	forwarder.retryTransactions(time.Now())
-	<-ready.processed
 
-	ready.AssertExpectations(t)
-	notReady.AssertExpectations(t)
-	notReady.AssertNumberOfCalls(t, "Process", 0)
-	notReady.AssertNumberOfCalls(t, "GetTarget", 1)
+	require.Len(t, forwarder.lowPrio, 1, "only the transaction for the unblocked endpoint is retried")
+	assert.Same(t, ready, <-forwarder.lowPrio)
 	trs, err := forwarder.retryQueue.ExtractTransactions()
 	require.NoError(t, err)
 	require.Len(t, trs, 1)
-	assert.Equal(t, trs[0], notReady)
+	assert.Same(t, notReady, trs[0])
 }
 
 func TestForwarderRetryLifo(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
 
-	transaction1 := newTestTransactionDomainForwarder()
-	transaction2 := newTestTransactionDomainForwarder()
+	transaction1 := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
+	transaction1.CreatedAt = time.Now()
+	transaction2 := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
+	transaction2.CreatedAt = time.Now().Add(1 * time.Minute)
 
 	forwarder.requeueTransaction(transaction1)
 	forwarder.requeueTransaction(transaction2)
 
-	transaction1.On("GetCreatedAt").Return(time.Now()).Times(1)
-	transaction1.On("GetTarget").Return("").Times(1)
-
-	transaction2.On("GetCreatedAt").Return(time.Now().Add(1 * time.Minute)).Times(1)
-	transaction2.On("GetTarget").Return("").Times(1)
-
 	forwarder.retryTransactions(time.Now())
 
 	firstOut := <-forwarder.lowPrio
-	assert.Equal(t, firstOut, transaction2)
+	assert.Same(t, transaction2, firstOut)
 
 	secondOut := <-forwarder.lowPrio
-	assert.Equal(t, secondOut, transaction1)
+	assert.Same(t, transaction1, secondOut)
 
-	transaction1.AssertExpectations(t)
-	transaction2.AssertExpectations(t)
 	requireLenForwarderRetryQueue(t, forwarder, 0)
 }
 
 func TestForwarderRetryLimitQueue(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
-	forwarder.blockedList.close("blocked", time.Now())
-	forwarder.blockedList.errorPerEndpoint["blocked"].until = time.Now().Add(1 * time.Minute)
 
-	var transactions []*testTransaction
+	var transactions []*transaction.HTTPTransaction
 	for _, v := range []time.Time{time.Now(), time.Now().Add(1 * time.Minute), time.Now().Add(2 * time.Minute)} {
-		transaction := newTestTransactionDomainForwarder()
-
-		forwarder.requeueTransaction(transaction)
-		transaction.On("GetCreatedAt").Return(v).Maybe()
-		transaction.On("GetTarget").Return("blocked").Maybe()
-		transactions = append(transactions, transaction)
+		tr := newTestHTTPTransactionWithPayloadSize("http://blocked", 1)
+		tr.CreatedAt = v
+		forwarder.requeueTransaction(tr)
+		transactions = append(transactions, tr)
 	}
+	forwarder.blockedList.close(transactions[0].GetTarget(), time.Now())
+	forwarder.blockedList.errorPerEndpoint[transactions[0].GetTarget()].until = time.Now().Add(1 * time.Minute)
 
 	forwarder.retryTransactions(time.Now())
-	for _, tr := range transactions {
-		tr.AssertExpectations(t)
-	}
 
 	require.Len(t, forwarder.highPrio, 0)
 	require.Len(t, forwarder.lowPrio, 0)
@@ -401,8 +374,8 @@ func TestForwarderRetryLimitQueue(t *testing.T) {
 	require.Len(t, trs, 2)
 
 	// assert that the oldest transaction was dropped (transactions[0] has time=Now)
-	assert.Equal(t, transactions[2], trs[0])
-	assert.Equal(t, transactions[1], trs[1])
+	assert.Same(t, transactions[2], trs[0])
+	assert.Same(t, transactions[1], trs[1])
 }
 
 func TestDomainForwarderRetryQueueAllPayloadsMaxSize(t *testing.T) {
@@ -421,19 +394,18 @@ func TestDomainForwarderRetryQueueAllPayloadsMaxSize(t *testing.T) {
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
 	forwarder := newDomainForwarder(mockConfig, log, secrets, "test", false, false, transactionRetryQueue, newTestConcurrencyDomain(0, 1), 10, retry.NewPointCountTelemetry("domain"), nil)
-	forwarder.blockedList.close("blocked", time.Now())
-	forwarder.blockedList.errorPerEndpoint["blocked"].until = time.Now().Add(1 * time.Minute)
-
 	defer forwarder.Stop(true)
 	forwarder.Start()
 
+	var target string
 	for _, payloadSize := range []int{4, 3, 2, 1} {
-		tr := newTestTransaction()
-		tr.On("GetPayloadSize").Return(payloadSize)
-		tr.On("GetTarget").Return("blocked")
-		tr.On("GetCreatedAt").Return(time.Now().Add(time.Duration(-payloadSize) * time.Second))
+		tr := newTestHTTPTransactionWithPayloadSize("http://blocked", payloadSize)
+		tr.CreatedAt = time.Now().Add(time.Duration(-payloadSize) * time.Second)
+		target = tr.GetTarget()
 		transactionRetryQueue.Add(tr)
 	}
+	forwarder.blockedList.close(target, time.Now())
+	forwarder.blockedList.errorPerEndpoint[target].until = time.Now().Add(1 * time.Minute)
 
 	forwarder.retryTransactions(time.Now())
 
@@ -448,7 +420,7 @@ func TestDomainForwarderInitConfigs(t *testing.T) {
 	// Test default values
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
 	assert.Equal(t, 100, cap(forwarder.highPrio))
 	assert.Equal(t, 100, cap(forwarder.lowPrio))
@@ -462,7 +434,7 @@ forwarder_requeue_buffer_size: 1300
 `
 	mockConfig = mock.NewFromYAML(t, datadogYaml)
 
-	forwarder = newDomainForwarderForTest(t, mockConfig, log, 0, false)
+	forwarder = newDomainForwarderForTest(t, mockConfig, log, 0, false, nil)
 	forwarder.init()
 	assert.Equal(t, 1100, cap(forwarder.highPrio))
 	assert.Equal(t, 1200, cap(forwarder.lowPrio))
@@ -510,16 +482,13 @@ func TestDomainForwarderStopFlushesRetryQueueAndChannelsToDisk(t *testing.T) {
 	forwarder.workers[0].Stop(false)
 	forwarder.workers = nil
 
-	tr1 := newTestTransactionDomainForwarder()
-	tr1.On("GetCreatedAt").Return(time.Now()).Maybe()
+	tr1 := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
 	forwarder.requeueTransaction(tr1)
 
-	tr2 := newTestTransactionDomainForwarder()
-	tr2.On("GetCreatedAt").Return(time.Now()).Maybe()
+	tr2 := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
 	forwarder.lowPrio <- tr2
 
-	tr3 := newTestTransactionDomainForwarder()
-	tr3.On("GetCreatedAt").Return(time.Now()).Maybe()
+	tr3 := newTestHTTPTransactionWithPayloadSize("http://intake", 1)
 	forwarder.highPrio <- tr3
 
 	forwarder.Stop(false)
@@ -534,48 +503,40 @@ func TestDomainForwarderStopFlushesRetryQueueAndChannelsToDisk(t *testing.T) {
 }
 
 func TestDomainForwarderStopFlushesCanceledInflightTransactionToDisk(t *testing.T) {
-	oldFlushInterval := flushInterval
-	defer func() { flushInterval = oldFlushInterval }()
-	flushInterval = time.Hour
+	synctest.Test(t, func(t *testing.T) {
+		oldFlushInterval := flushInterval
+		defer func() { flushInterval = oldFlushInterval }()
+		flushInterval = time.Hour
 
-	requestEntered := make(chan struct{})
-	releaseHandler := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(requestEntered)
-		select {
-		case <-r.Context().Done():
-		case <-releaseHandler:
-		}
-	}))
-	defer server.Close()
+		server := newTestServer(holdUntilCanceled)
+		storage := &mockDiskStorage{}
+		retryQueue := retry.NewTransactionRetryQueue(
+			storage,
+			100,
+			0,
+			retry.NewTransactionRetryQueueTelemetry("domain"),
+			retry.NewPointCountTelemetryMock())
 
-	storage := &mockDiskStorage{}
-	retryQueue := retry.NewTransactionRetryQueue(
-		storage,
-		100,
-		0,
-		retry.NewTransactionRetryQueueTelemetry("domain"),
-		retry.NewPointCountTelemetryMock())
+		mockConfig := mock.New(t)
+		log := logmock.New(t)
+		secrets := secretsmock.New(t)
+		forwarder := newDomainForwarder(mockConfig, log, secrets, "test", false, false, retryQueue, newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), server.transport())
+		forwarder.Start()
 
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	forwarder := newDomainForwarder(mockConfig, log, secrets, "test", false, false, retryQueue, newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), server.Client().Transport)
-	forwarder.Start()
+		txn := newTestHTTPTransaction("http://intake", 1)
+		forwarder.sendHTTPTransactions(txn)
+		synctest.Wait()
+		require.Equal(t, 1, server.requestCount("intake"))
 
-	txn := newTestHTTPTransaction(server.URL, 1)
-	forwarder.sendHTTPTransactions(txn)
-	<-requestEntered
+		forwarder.Stop(false)
 
-	forwarder.Stop(false)
-	close(releaseHandler)
-
-	require.Len(t, storage.allStored, 1, "canceled in-flight transaction must reach retry queue before shutdown FlushToDisk")
-	assert.Equal(t, txn, storage.allStored[0])
-	assert.Equal(t, 0, forwarder.retryQueue.GetTransactionCount(), "FlushToDisk should empty the in-memory retry queue")
+		require.Len(t, storage.allStored, 1, "canceled in-flight transaction must reach retry queue before shutdown FlushToDisk")
+		assert.Same(t, txn, storage.allStored[0])
+		assert.Equal(t, 0, forwarder.retryQueue.GetTransactionCount(), "FlushToDisk should empty the in-memory retry queue")
+	})
 }
 
-func newDomainForwarderForTest(t *testing.T, config config.Component, log log.Component, connectionResetInterval time.Duration, ha bool) *domainForwarder {
+func newDomainForwarderForTest(t *testing.T, config config.Component, log log.Component, connectionResetInterval time.Duration, ha bool, transport http.RoundTripper) *domainForwarder {
 	telemetry := retry.NewTransactionRetryQueueTelemetry("domain")
 	transactionRetryQueue := retry.NewTransactionRetryQueue(
 		nil,
@@ -585,22 +546,15 @@ func newDomainForwarderForTest(t *testing.T, config config.Component, log log.Co
 		retry.NewPointCountTelemetryMock())
 
 	secrets := secretsmock.New(t)
-	return newDomainForwarder(config, log, secrets, "test", ha, false, transactionRetryQueue, newTestConcurrencyDomain(1, 1), connectionResetInterval, retry.NewPointCountTelemetry("domain"), nil)
+	return newDomainForwarder(config, log, secrets, "test", ha, false, transactionRetryQueue, newTestConcurrencyDomain(1, 1), connectionResetInterval, retry.NewPointCountTelemetry("domain"), transport)
 }
 
 func requireLenForwarderRetryQueue(t *testing.T, forwarder *domainForwarder, expectedValue int) {
 	require.Equal(t, expectedValue, forwarder.retryQueue.GetTransactionCount())
 }
 
-func newTestTransactionDomainForwarder() *testTransaction {
-	tr := newTestTransaction()
-	tr.On("GetPayloadSize").Return(1)
-	return tr
-}
-
-func newTestTransactionWithKindDomainForwarder(kind transaction.Kind) *testTransaction {
-	tr := newTestTransactionWithKind(kind)
-	tr.On("GetPayloadSize").Return(1)
-	tr.On("GetTarget").Return("foo.ddhq.com")
+func newTestTransactionWithKind(kind transaction.Kind) *transaction.HTTPTransaction {
+	tr := newTestHTTPTransactionWithPayloadSize("http://foo.ddhq.com", 1)
+	tr.Kind = kind
 	return tr
 }
