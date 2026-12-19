@@ -10,7 +10,11 @@ package ciscosdwan
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -527,4 +531,112 @@ max_requests_per_second: 0.02
 		require.Zero(t, time.Since(start))
 		require.Equal(t, int32(1), transport.Requests.Load())
 	})
+}
+
+// pathCountingTransport counts the requests sent to each path
+type pathCountingTransport struct {
+	next  http.RoundTripper
+	mu    sync.Mutex
+	paths map[string]int
+}
+
+func (rt *pathCountingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.mu.Lock()
+	rt.paths[req.URL.Path]++
+	rt.mu.Unlock()
+	return rt.next.RoundTrip(req)
+}
+
+func (rt *pathCountingTransport) count(path string) int {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.paths[path]
+}
+
+func TestRunReusesClientAndLogsOut(t *testing.T) {
+	deps := createDeps(t)
+	senderManager := deps.Demultiplexer
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+vmanage_endpoint: sdwan.test
+username: admin
+password: 'test-password'
+use_http: true
+`)
+
+	id := checkid.BuildID(CheckName, integration.FakeConfigHash, rawInstanceConfig, []byte(``))
+	sender := mocksender.NewMockSenderWithSenderManager(id, senderManager)
+	sender.SetupAcceptAll()
+
+	transport := &pathCountingTransport{next: client.NewMockAPITransport(), paths: map[string]int{}}
+	clientsCreated := 0
+	originalNewClient := newClient
+	newClient = func(endpoint, username, password string, useHTTP bool, options ...client.ClientOptions) (*client.Client, error) {
+		clientsCreated++
+		return client.NewClient(endpoint, username, password, useHTTP, append(options, client.WithTransport(transport))...)
+	}
+	defer func() { newClient = originalNewClient }()
+
+	chk := newCheck()
+	err := chk.Configure(senderManager, integration.FakeConfigHash, rawInstanceConfig, []byte(``), "test", "provider")
+	require.NoError(t, err)
+
+	for run := 1; run <= 3; run++ {
+		require.NoError(t, chk.Run())
+		// Every run opens a single session and closes it
+		require.Equal(t, run, transport.count("/j_security_check"))
+		require.Equal(t, run, transport.count("/logout"))
+	}
+	require.Equal(t, 1, clientsCreated)
+}
+
+func TestRunRecreatesClientWhenCAFileChanges(t *testing.T) {
+	deps := createDeps(t)
+	senderManager := deps.Demultiplexer
+
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, []byte("first CA"), 0o600))
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+vmanage_endpoint: sdwan.test
+username: admin
+password: 'test-password'
+use_http: true
+ca_file: ` + caFile + `
+`)
+
+	id := checkid.BuildID(CheckName, integration.FakeConfigHash, rawInstanceConfig, []byte(``))
+	sender := mocksender.NewMockSenderWithSenderManager(id, senderManager)
+	sender.SetupAcceptAll()
+
+	transport := client.NewMockAPITransport()
+	clientsCreated := 0
+	originalNewClient := newClient
+	newClient = func(endpoint, username, password string, useHTTP bool, options ...client.ClientOptions) (*client.Client, error) {
+		clientsCreated++
+		return client.NewClient(endpoint, username, password, useHTTP, append(options, client.WithTransport(transport))...)
+	}
+	defer func() { newClient = originalNewClient }()
+
+	chk := newCheck()
+	err := chk.Configure(senderManager, integration.FakeConfigHash, rawInstanceConfig, []byte(``), "test", "provider")
+	require.NoError(t, err)
+
+	require.NoError(t, chk.Run())
+	require.NoError(t, chk.Run())
+	require.Equal(t, 1, clientsCreated)
+
+	// The CA is rotated in place
+	require.NoError(t, os.WriteFile(caFile, []byte("second CA"), 0o600))
+	require.NoError(t, chk.Run())
+	require.Equal(t, 2, clientsCreated)
+
+	require.NoError(t, chk.Run())
+	require.Equal(t, 2, clientsCreated)
+
+	// A CA file that cannot be read fails the run, as it did before the client was reused
+	require.NoError(t, os.Remove(caFile))
+	require.Error(t, chk.Run())
 }
