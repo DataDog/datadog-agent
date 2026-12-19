@@ -4164,8 +4164,8 @@
         },
         {
           "importpath": "sigs.k8s.io/gateway-api",
-          "sha256": "4da8f322c37b759da73380dc7737697e6fcd1b3b7d35262ddaf5640a3cbc6839",
-          "version": "v1.6.3"
+          "sha256": "ded5fcbe54acbd28808e3fedb55acd0d1735f1de3b74d2047772733171edfaac",
+          "version": "v1.7.0"
         },
         {
           "importpath": "sigs.k8s.io/karpenter",
