@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix JSON obfuscation of ``null`` values in keys listed in
+    ``obfuscate_sql_values``, such as SQL execution plans. They were replaced
+    with an obfuscation error message (or an empty string in
+    ``obfuscate_only`` mode) instead of ``?``.
