@@ -28,6 +28,7 @@ go_library(
         "//pkg/util/log",
         "//pkg/util/option",
         "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
         "@com_github_datadog_watermarkpodautoscaler_apis//datadoghq/v1alpha1",
         "@com_github_patrickmn_go_cache//:go-cache",
         "@io_k8s_api//core/v1:core",
