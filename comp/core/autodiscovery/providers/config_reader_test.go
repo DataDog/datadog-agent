@@ -606,3 +606,161 @@ instances:
 	require.Equal(t, 0, len(configs))
 	require.Equal(t, 0, len(errors))
 }
+
+func TestCollectDirSkipsRetiredCheckDefault(t *testing.T) {
+	const shippedDefault = "ad_identifiers:\n  - _discovery\ninstances:\n  - {}\n"
+
+	tests := []struct {
+		name         string
+		dir          string
+		file         string
+		content      string
+		wantDefaults int
+		wantConfs    int
+		wantActions  int
+	}{
+		{
+			name:    "shipped default of the retired service_discovery check is skipped",
+			dir:     "service_discovery.d",
+			file:    "conf.yaml.default",
+			content: shippedDefault,
+		},
+		{
+			name:        "user-written config for the retired check is still loaded",
+			dir:         "service_discovery.d",
+			file:        "conf.yaml",
+			content:     shippedDefault,
+			wantConfs:   1,
+			wantActions: 1,
+		},
+		{
+			name:         "default with other ad_identifiers under the retired name is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      "ad_identifiers:\n  - _custom\ninstances:\n  - {}\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:    "shipped content under another default file name in the retired check folder is skipped",
+			dir:     "service_discovery.d",
+			file:    "other.yaml.default",
+			content: shippedDefault,
+		},
+		{
+			name:         "default edited to add logs is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault + "logs:\n  - type: file\n    path: /var/log/app.log\n    service: app\n    source: app\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default edited to configure the instance is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      "ad_identifiers:\n  - _discovery\ninstances:\n  - min_collection_interval: 30\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default edited to add init_config is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      "init_config:\n  service: app\n" + shippedDefault,
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:    "shipped default with comments is skipped",
+			dir:     "service_discovery.d",
+			file:    "conf.yaml.default",
+			content: "# leftover from an older Agent\n" + shippedDefault,
+		},
+		{
+			name:         "default edited with a key that parses to its zero value is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault + "cluster_check: false\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default edited with a key the reader discards is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault + "docker_images:\n  - custom\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default edited with an unknown key is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault + "custom_setting: true\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default with a duplicated key is still loaded",
+			dir:          "service_discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault + "ad_identifiers:\n  - _discovery\n",
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default of another integration with the same template is still loaded",
+			dir:          "custom_check.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault,
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+		{
+			name:         "default of the discovery check sharing the identifier is still loaded",
+			dir:          "discovery.d",
+			file:         "conf.yaml.default",
+			content:      shippedDefault,
+			wantDefaults: 1,
+			wantActions:  1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configmock.New(t)
+			parent := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(parent, tt.dir), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(parent, tt.dir, tt.file), []byte(tt.content), 0600))
+
+			entries, err := os.ReadDir(parent)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+
+			configs, actions := collectDir(parent, entries[0], false)
+			assert.Len(t, configs.defaults, tt.wantDefaults)
+			assert.Len(t, configs.confs, tt.wantConfs)
+			assert.Empty(t, configs.others)
+			assert.Len(t, actions, tt.wantActions)
+			for _, action := range actions {
+				assert.True(t, action.clear, "a loaded config only clears previous errors")
+			}
+		})
+	}
+}
+
+func TestCollectEntrySkipsRetiredCheckDefaultAtRoot(t *testing.T) {
+	configmock.New(t)
+	parent := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "service_discovery.yaml.default"), []byte("ad_identifiers:\n  - _discovery\ninstances:\n  - {}\n"), 0600))
+
+	entries, err := os.ReadDir(parent)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+
+	entry, action := collectEntry(entries[0], parent, "", false)
+	assert.Error(t, entry.err)
+	assert.Equal(t, "service_discovery", entry.name)
+	assert.Nil(t, action, "a skipped retired default must not record an integration error")
+}
