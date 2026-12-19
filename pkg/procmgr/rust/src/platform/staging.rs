@@ -5,7 +5,8 @@
 
 //! Removal of the per-launch staging directory that `procmgr-all-in-one` creates.
 //!
-//! The directory sits in a parent that other containers can share (`/var/run/s6`), so a path
+//! The directory sits in a parent that other containers can share (for example the
+//! `/var/run/datadog-procmgr-staging` volume), so a path
 //! checked once can name a different object when it is used again. The checks and the removal
 //! therefore act on one directory descriptor opened without following links. Every entry is
 //! then opened and unlinked relative to its parent descriptor, and the directory itself is

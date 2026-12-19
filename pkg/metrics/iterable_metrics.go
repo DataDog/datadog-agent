@@ -123,21 +123,17 @@ func Serialize(
 	var sketchesSink SketchesSink = noOpSketchesSink{}
 	if iterableSeries != nil {
 		serieSink = iterableSeries
-		waitGroup.Add(1)
-		go func() {
-			defer waitGroup.Done()
+		waitGroup.Go(func() {
 			serieConsumer(iterableSeries)
 			iterableSeries.iterationStopped()
-		}()
+		})
 	}
 	if iterableSketches != nil {
 		sketchesSink = iterableSketches
-		waitGroup.Add(1)
-		go func() {
-			defer waitGroup.Done()
+		waitGroup.Go(func() {
 			sketchesConsumer(iterableSketches)
 			iterableSketches.iterationStopped()
-		}()
+		})
 	}
 	producer(serieSink, sketchesSink)
 	if iterableSeries != nil {

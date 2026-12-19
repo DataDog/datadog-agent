@@ -5,6 +5,7 @@
 
 use anyhow::{Result, bail};
 use log::warn;
+use std::path::Path;
 use std::ptr;
 use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT,
@@ -26,27 +27,64 @@ use super::logon::{logon_user_credentials, logon_user_token, with_impersonated_t
 /// Map a processes.d stdio setting to an inheritable Win32 handle for the child.
 ///
 /// On Windows, children inherit stdio via HANDLEs, not file descriptors. We impersonate the
-/// spawn account when opening log paths so ACLs match that user. Falls back to inherit or NUL.
+/// spawn account when opening log paths so ACLs match that user. Refuses the spawn on a stop
+/// (`ErrorKind::Interrupted`); any other bounded-call failure or open error warns and falls back
+/// to inherit or NUL, as on Unix.
+///
+/// Returns the handle along with the path if a log file was actually opened.
 pub(super) fn map_stdio_setting(
     process_name: &str,
     setting: &StdioSetting,
     kind: u32,
     credential: &SpawnCredential,
-) -> Result<MappedStdioHandle> {
+) -> Result<(MappedStdioHandle, Option<std::path::PathBuf>)> {
     match setting {
-        StdioSetting::Null => MappedStdioHandle::nul(),
-        StdioSetting::Inherit => map_stdio_inherit(kind),
+        StdioSetting::Null => Ok((MappedStdioHandle::nul()?, None)),
+        StdioSetting::Inherit => Ok((map_stdio_inherit(kind)?, None)),
         StdioSetting::File(path) => {
-            let path = path.to_string_lossy();
-            match open_stdio_file_as_account(process_name, path.as_ref(), credential) {
-                Ok(handle) => Ok(handle),
-                Err(e) => {
-                    warn!(
-                        "[{process_name}] failed to open stdio file {path}: {e:#}, falling back to inherit"
-                    );
-                    map_stdio_inherit(kind)
-                }
+            let path_str = path.to_string_lossy();
+            match open_log_file(
+                process_name,
+                path_str.as_ref(),
+                credential,
+                open_stdio_file_as_account,
+            )? {
+                Some(handle) => Ok((handle, Some(path.clone()))),
+                None => Ok((map_stdio_inherit(kind)?, None)),
             }
+        }
+    }
+}
+
+/// Opens a stdio log file through `open`. `None` means fall back to inherit. Refuses the spawn
+/// only when [`crate::stop::bounded`] returns `ErrorKind::Interrupted` (a stop was requested).
+/// Any other bounded failure (timeout, admission refusal, thread spawn failure, or helper panic)
+/// or open error warns and falls back, as on Unix.
+fn open_log_file(
+    process_name: &str,
+    path: &str,
+    credential: &SpawnCredential,
+    open: OpenFn,
+) -> Result<Option<MappedStdioHandle>> {
+    let process = process_name.to_owned();
+    let owned_path = path.to_owned();
+    let credential = credential.clone();
+    let opened = match crate::stop::bounded(Path::new(path), move || {
+        OpenOutcome(open(&process, &owned_path, credential))
+    }) {
+        Ok(outcome) => outcome.0,
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+            return Err(anyhow::Error::new(e).context(format!("[{process_name}] {path}")));
+        }
+        Err(e) => Err(anyhow::Error::new(e)),
+    };
+    match opened {
+        Ok(handle) => Ok(Some(handle)),
+        Err(e) => {
+            warn!(
+                "[{process_name}] failed to open stdio file {path}: {e:#}, falling back to inherit"
+            );
+            Ok(None)
         }
     }
 }
@@ -100,16 +138,46 @@ impl Drop for MappedStdioHandle {
     }
 }
 
+/// Carries a handle to another thread. `HANDLE` is not `Send` on its own.
+struct OpenOutcome(Result<MappedStdioHandle>);
+
+// SAFETY: the handle is owned solely by this value.
+unsafe impl Send for OpenOutcome {}
+
+/// Carries handles to a discard thread. `HANDLE` is not `Send` on its own.
+struct DiscardedHandles {
+    _handles: Vec<MappedStdioHandle>,
+}
+
+// SAFETY: each handle is owned solely by this value.
+unsafe impl Send for DiscardedHandles {}
+
+/// Closes `handles` together on a detached thread, as the caller holds the process table write
+/// lock. `files` names the deduplicated files the handles hold, so the discard counts toward each
+/// file's per-path limit.
+pub(super) fn discard_off_thread(handles: Vec<MappedStdioHandle>, files: &[&Path]) {
+    crate::stop::drop_detached(files, DiscardedHandles { _handles: handles });
+}
+
+/// Takes the credential by value, so the open can drop it before it blocks.
+type OpenFn = fn(&str, &str, SpawnCredential) -> Result<MappedStdioHandle>;
+
 fn open_stdio_file_as_account(
     process_name: &str,
     path: &str,
-    credential: &SpawnCredential,
+    credential: SpawnCredential,
 ) -> Result<MappedStdioHandle> {
     if credential.reuses_supervisor_token() {
+        // Zeroes a logon password before the open, which can block for good on a dead share.
+        drop(credential);
         return Ok(MappedStdioHandle(open_append_file(path)?));
     }
-    let creds = logon_user_credentials(credential.account());
-    let token = logon_user_token(process_name, &creds)?;
+    let token = {
+        let creds = logon_user_credentials(credential.account());
+        logon_user_token(process_name, &creds)?
+    };
+    // Zeroes a logon password before the open, which can block for good on a dead share.
+    drop(credential);
     with_impersonated_token(process_name, token.raw(), || {
         Ok(MappedStdioHandle(open_append_file(path)?))
     })
@@ -129,10 +197,8 @@ fn open_append_file(path: &str) -> Result<HANDLE> {
         )
     };
     if h == INVALID_HANDLE_VALUE || h.is_null() {
-        bail!(
-            "CreateFileW({path}) failed: {}",
-            std::io::Error::last_os_error()
-        );
+        let error = std::io::Error::last_os_error();
+        return Err(anyhow::Error::new(error).context(format!("CreateFileW({path}) failed")));
     }
     if let Err(e) = set_handle_inheritable(h) {
         unsafe {
@@ -217,7 +283,112 @@ fn duplicate_inheritable_handle(source: HANDLE) -> Result<HANDLE> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE;
+
+    fn system_credential() -> SpawnCredential {
+        SpawnCredential::from_account(
+            crate::platform::windows::local_agent_account::AgentAccount::LocalSystem,
+        )
+        .expect("build credential")
+    }
+
+    /// Set if the refused-path opener ever runs. An opener is a plain function, so this is a static.
+    static REFUSED_OPENER_CALLED: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_stalled_stdio_open_falls_back_to_inherit() {
+        fn refused_open(_: &str, _: &str, _: SpawnCredential) -> Result<MappedStdioHandle> {
+            REFUSED_OPENER_CALLED.store(true, Ordering::SeqCst);
+            bail!("refused path must not run the opener")
+        }
+        let path = r"C:\unused\stalled-stdio.log";
+        let stall = crate::stop::testing::stall(Path::new(path));
+        let credential = system_credential();
+        let timed_out = open_log_file("test-proc", path, &credential, |_, _, _| {
+            bail!("opener returned after the deadline")
+        });
+        assert!(
+            matches!(timed_out, Ok(None)),
+            "a stalled open falls back to inherit"
+        );
+        assert!(
+            crate::stop::testing::has_given_up_read(Path::new(path)),
+            "the fallback must come from a timed-out read, not a normal open error"
+        );
+
+        REFUSED_OPENER_CALLED.store(false, Ordering::SeqCst);
+        let refused = open_log_file("test-proc", path, &credential, refused_open);
+        assert!(
+            matches!(refused, Ok(None)),
+            "a refused open falls back to inherit"
+        );
+        // Unpark and wait for every helper on `path` so a wrongly admitted read would have run
+        // `refused_open` before this check.
+        drop(stall);
+        assert!(
+            !REFUSED_OPENER_CALLED.load(Ordering::SeqCst),
+            "refused path must not run the opener"
+        );
+    }
+
+    #[test]
+    fn a_stop_refuses_the_stdio_open() {
+        let credential = system_credential();
+        let _stop = crate::stop::testing::force_stop();
+        let err = match open_log_file(
+            "test-proc",
+            r"C:\unused\stopped-stdio.log",
+            &credential,
+            |_, _, _| panic!("stopped call must not run the opener"),
+        ) {
+            Ok(_) => panic!("a stop must refuse the stdio open"),
+            Err(err) => err,
+        };
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(format!("{err:#}").contains("stopped-stdio.log"), "{err:#}");
+    }
+
+    #[test]
+    fn an_open_error_falls_back_to_inherit() {
+        let credential = system_credential();
+        let cases: &[(&str, OpenFn)] = &[
+            ("timed out", |_, _, _| {
+                Err(
+                    anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut))
+                        .context("CreateFileW failed"),
+                )
+            }),
+            ("interrupted", |_, _, _| {
+                Err(
+                    anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::Interrupted))
+                        .context("CreateFileW failed"),
+                )
+            }),
+            ("permission denied", |_, _, _| {
+                Err(
+                    anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                        .context("CreateFileW failed"),
+                )
+            }),
+            ("untyped", |_, _, _| bail!("logon failed")),
+        ];
+        for (label, open) in cases {
+            let res = open_log_file(
+                "test-proc",
+                r"C:\unused\failed-stdio.log",
+                &credential,
+                *open,
+            );
+            assert!(
+                matches!(res, Ok(None)),
+                "{label} error from the opener falls back to inherit"
+            );
+        }
+    }
 
     #[test]
     fn unusable_inheritance_source_falls_back_to_nul() {
@@ -242,8 +413,50 @@ mod tests {
             crate::platform::windows::local_agent_account::AgentAccount::LocalSystem,
         )
         .expect("build credential");
-        let handle = map_stdio_setting("test-proc", &bad_path, STD_OUTPUT_HANDLE, &credential)
-            .expect("map_stdio_setting should fall back instead of failing spawn");
+        let (handle, opened_file) =
+            map_stdio_setting("test-proc", &bad_path, STD_OUTPUT_HANDLE, &credential)
+                .expect("map_stdio_setting should fall back instead of failing spawn");
         assert!(!handle.raw().is_null());
+        assert!(
+            opened_file.is_none(),
+            "fallback handle must not record an opened log file"
+        );
+    }
+
+    #[test]
+    fn a_discarded_handle_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("discard.log");
+        let path_w = wide::null_terminated(path.to_str().unwrap());
+        // Share mode 0: a second open succeeds only once the first handle is closed.
+        let open_exclusive = || unsafe {
+            CreateFileW(
+                path_w.as_ptr(),
+                FILE_GENERIC_WRITE,
+                0,
+                ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                ptr::null_mut(),
+            )
+        };
+        let handle = open_exclusive();
+        assert_ne!(handle, INVALID_HANDLE_VALUE);
+        assert_eq!(open_exclusive(), INVALID_HANDLE_VALUE, "still held");
+
+        discard_off_thread(vec![MappedStdioHandle(handle)], &[path.as_path()]);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let reopened = open_exclusive();
+            if reopened != INVALID_HANDLE_VALUE {
+                unsafe {
+                    CloseHandle(reopened);
+                }
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "handle never closed");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }

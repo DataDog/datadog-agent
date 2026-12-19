@@ -122,11 +122,11 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 	tel := newObserverTelemetry(telComp)
 	e.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
 	// Non-error logs take no pending state, so they cannot crowd out errors.
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "info", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:quiet%d", i)}})
 	}
 	require.Empty(t, e.errorCounts.series)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:s%d", i)}})
 	}
 	require.Len(t, e.errorCounts.series, 256)

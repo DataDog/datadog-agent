@@ -72,7 +72,7 @@ func TestColumn(t *testing.T) {
 	assert.Equal(t, 39, cc.outputLength)
 
 	txn.Reset()
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		txn.Uint64(i, ^uint64(0))
 	}
 

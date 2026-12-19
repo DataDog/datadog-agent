@@ -36,7 +36,7 @@ func (temperatureMetricsSender *temperatureMetricsSender) SendMetrics(sender sen
 		return errors.New("could not parse temperature fields")
 	}
 
-	for i := 0; i < len(temperatureFields); i++ {
+	for i := range temperatureFields {
 		tempValue, err := strconv.ParseFloat(temperatureFields[i][regexSubexpIndex(r, "tempValue")], 64)
 		if err != nil {
 			return err

@@ -21,6 +21,6 @@ func (o *Obfuscator) ObfuscateMemcachedString(cmd string) string {
 	// to obfuscate the values is to remove everything that follows
 	// a new line. For non-storage commands, this will have no effect.
 	// [1]: https://github.com/memcached/memcached/blob/master/doc/protocol.txt
-	truncated := strings.SplitN(cmd, "\r\n", 2)[0]
+	truncated, _, _ := strings.Cut(cmd, "\r\n")
 	return strings.TrimSpace(truncated)
 }

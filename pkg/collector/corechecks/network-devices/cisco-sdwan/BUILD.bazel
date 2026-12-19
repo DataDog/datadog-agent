@@ -14,7 +14,7 @@ go_library(
         "//pkg/collector/corechecks/network-devices/cisco-sdwan/client",
         "//pkg/collector/corechecks/network-devices/cisco-sdwan/payload",
         "//pkg/collector/corechecks/network-devices/cisco-sdwan/report",
-        "//pkg/snmp/utils",
+        "//pkg/networkdevice/namespace",
         "//pkg/util/log",
         "//pkg/util/option",
         "@in_yaml_go_yaml_v3//:yaml",

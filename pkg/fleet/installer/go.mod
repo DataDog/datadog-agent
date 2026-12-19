@@ -31,6 +31,7 @@ require (
 
 require (
 	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
 	github.com/docker/cli v29.10.1+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.9 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
@@ -115,3 +116,5 @@ replace github.com/DataDog/datadog-agent/pkg/util/testutil => ../../util/testuti
 replace github.com/DataDog/datadog-agent/pkg/trace => ../../trace
 
 replace github.com/DataDog/datadog-agent/pkg/zstd => ../../zstd
+
+replace github.com/DataDog/datadog-agent/pkg/util/secret => ../../../pkg/util/secret

@@ -92,7 +92,7 @@ func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig,
 		// A null policy must not become an omitted (unrestricted) policy. Also
 		// avoid the config helper's weak conversions of scalars into lists.
 		DecodeHook: func(from, to reflect.Value) (any, error) {
-			if to.Type() == reflect.TypeOf([]string(nil)) && (from.Kind() != reflect.Slice || from.IsNil()) {
+			if to.Type() == reflect.TypeFor[[]string]() && (from.Kind() != reflect.Slice || from.IsNil()) {
 				return nil, errors.New("credential restrictions must be non-null lists")
 			}
 			return from.Interface(), nil

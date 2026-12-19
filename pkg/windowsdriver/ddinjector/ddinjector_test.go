@@ -26,6 +26,7 @@ var (
 	mockCountersV1            DDInjectorCountersV1
 	mockCountersV2            DDInjectorCountersV2
 	mockCountersV3            DDInjectorCountersV3
+	mockCountersV4            DDInjectorCountersV4
 	mockQueryCountersError    error
 	mockBytesReturnedOverride uint32 // if non-zero, returned instead of the full struct size
 	mockRequestedVersion      uint32 // records the version the caller requested
@@ -107,6 +108,10 @@ func createCounters() *InjectorCounters {
 		ProcessesSkippedSignaturePolicy:       &mockSimpleGauge{},
 		ProcessesSignaturePolicyUnknown:       &mockSimpleGauge{},
 		ProcessesSkippedShortName:             &mockSimpleGauge{},
+		CrashesDuringInjectionLoaderError:     &mockSimpleGauge{},
+		CrashesDuringInjectionAccessDenied:    &mockSimpleGauge{},
+		CrashesDuringInjectionTerminated:      &mockSimpleGauge{},
+		CrashesDuringInjectionOther:           &mockSimpleGauge{},
 	}
 }
 
@@ -136,7 +141,11 @@ func testQueryDriverCounters(_ windows.Handle, request *DDInjectorCounterRequest
 	}
 
 	var bytesReturned uint32
-	if mockRequestedVersion >= CountersVersion3 {
+	if mockRequestedVersion >= CountersVersion4 {
+		assert.GreaterOrEqual(currentTest, bufferSize, uint32(DDInjectorCountersV4Size))
+		*(*DDInjectorCountersV4)(buffer) = mockCountersV4
+		bytesReturned = uint32(DDInjectorCountersV4Size)
+	} else if mockRequestedVersion == CountersVersion3 {
 		assert.GreaterOrEqual(currentTest, bufferSize, uint32(DDInjectorCountersV3Size))
 		*(*DDInjectorCountersV3)(buffer) = mockCountersV3
 		bytesReturned = uint32(DDInjectorCountersV3Size)
@@ -179,6 +188,7 @@ func resetMockState() {
 	mockCountersV1 = DDInjectorCountersV1{}
 	mockCountersV2 = DDInjectorCountersV2{}
 	mockCountersV3 = DDInjectorCountersV3{}
+	mockCountersV4 = DDInjectorCountersV4{}
 	mockQueryCountersError = nil
 	mockBytesReturnedOverride = 0
 	mockRequestedVersion = 0
@@ -234,8 +244,85 @@ func fillMockCountersV3() {
 	mockCountersV3.v3.ProcessesSkippedShortName = 206
 }
 
+// fillMockCountersV4 populates mockCountersV4 (V3 head + V4 tail) with deterministic values.
+func fillMockCountersV4() {
+	fillMockCountersV3()
+	mockCountersV4 = DDInjectorCountersV4{}
+	// The V3 counters are an exact binary prefix of the V4 struct; copy them via a pointer reinterpret.
+	*(*DDInjectorCountersV3)(unsafe.Pointer(&mockCountersV4)) = mockCountersV3
+	// The V2 total of 100 crashes during injection splits into 30 + 20 + 40, leaving 10 as other.
+	mockCountersV4.v4.CrashesDuringInjectionLoaderError = 30
+	mockCountersV4.v4.CrashesDuringInjectionAccessDenied = 20
+	mockCountersV4.v4.CrashesDuringInjectionTerminated = 40
+}
+
+// crashClasses is the expected value of each crashes during injection exit class.
+type crashClasses struct {
+	loaderError, accessDenied, terminated, other float64
+}
+
+// v4Crashes is the split that fillMockCountersV4 sets.
+var v4Crashes = crashClasses{loaderError: 30, accessDenied: 20, terminated: 40, other: 10}
+
+// TestQueryCountersV4 covers a driver that supports V4 counters: V1 to V3
+// gauges are populated, crashes during injection are split by exit class, and
+// the negotiated request version is 4.
+func TestQueryCountersV4(t *testing.T) {
+	currentTest = t
+	overrideDriverCallbacks()
+	defer restoreDriverCallbacks()
+	resetMockState()
+
+	inj, err := NewInjector()
+	assert.NoError(t, err)
+	assert.NotNil(t, inj)
+
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
+
+	counters := createCounters()
+	err = inj.GetCounters(counters)
+	assert.NoError(t, err)
+
+	assert.Equal(t, CountersVersion4, mockRequestedVersion)
+	assertV1CountersEqual(t, &mockCountersV1, counters)
+	assertV2CountersEqual(t, &mockCountersV2, counters)
+	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, v4Crashes)
+
+	inj.Close()
+}
+
+// TestQueryCountersV4ClampsOtherCrashes covers a V4 read where the exit classes
+// exceed the total, as non-atomic reads allow: other is clamped at 0 and the
+// total is reported as read.
+func TestQueryCountersV4ClampsOtherCrashes(t *testing.T) {
+	currentTest = t
+	overrideDriverCallbacks()
+	defer restoreDriverCallbacks()
+	resetMockState()
+
+	inj, err := NewInjector()
+	assert.NoError(t, err)
+	assert.NotNil(t, inj)
+
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
+	mockCountersV4.v4.CrashesDuringInjectionTerminated = 60 // 30 + 20 + 60 > 100
+
+	counters := createCounters()
+	err = inj.GetCounters(counters)
+	assert.NoError(t, err)
+
+	assertV2CountersEqual(t, &mockCountersV2, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{loaderError: 30, accessDenied: 20, terminated: 60})
+
+	inj.Close()
+}
+
 // TestQueryCountersV3 covers a driver that supports V3 counters: V1, V2 and V3
-// gauges are populated and the negotiated request version is 3.
+// gauges are populated, the crash exit classes stay at 0, and the negotiated
+// request version is 3.
 func TestQueryCountersV3(t *testing.T) {
 	currentTest = t
 	overrideDriverCallbacks()
@@ -257,13 +344,14 @@ func TestQueryCountersV3(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersEqual(t, &mockCountersV2, counters)
 	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
 
 // TestQueryCountersV2 covers a driver that supports V2 counters: V1 and V2
-// gauges are populated, V3 gauges stay at 0, and the negotiated request version
-// is 2.
+// gauges are populated, V3 gauges and the crash exit classes stay at 0, and the
+// negotiated request version is 2.
 func TestQueryCountersV2(t *testing.T) {
 	currentTest = t
 	overrideDriverCallbacks()
@@ -285,12 +373,14 @@ func TestQueryCountersV2(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersEqual(t, &mockCountersV2, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
 
 // TestQueryCountersV1Only covers a driver that only supports V1: V1 gauges are
-// populated, V2 gauges stay at 0, and the negotiated request version is 1.
+// populated, V2 gauges, V3 gauges and the crash exit classes stay at 0, and the
+// negotiated request version is 1.
 func TestQueryCountersV1Only(t *testing.T) {
 	currentTest = t
 	overrideDriverCallbacks()
@@ -312,6 +402,7 @@ func TestQueryCountersV1Only(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
@@ -339,12 +430,13 @@ func TestQueryCountersCapabilitiesUnsupported(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
 
 // TestQueryCountersFallbackToV1ClearsV2Counters covers a long-lived system-probe
-// process observing a V3 driver first, then falling back to the V1 contract.
+// process observing a V4 driver first, then falling back to the V1 contract.
 func TestQueryCountersFallbackToV1ClearsV2Counters(t *testing.T) {
 	currentTest = t
 	overrideDriverCallbacks()
@@ -355,14 +447,15 @@ func TestQueryCountersFallbackToV1ClearsV2Counters(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, inj)
 
-	mockCapabilitiesVersion = CountersVersion3
-	fillMockCountersV3()
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
 
 	counters := createCounters()
 	err = inj.GetCounters(counters)
 	assert.NoError(t, err)
 	assertV2CountersEqual(t, &mockCountersV2, counters)
 	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, v4Crashes)
 
 	mockCapabilitiesVersion = 0
 	mockCapabilitiesError = errors.New("capabilities IOCTL not supported")
@@ -375,13 +468,50 @@ func TestQueryCountersFallbackToV1ClearsV2Counters(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
+
+	inj.Close()
+}
+
+// TestQueryCountersDowngradeToV3ClearsExitClasses covers a long-lived
+// system-probe process observing a V4 driver first, then a V3 driver: the crash
+// exit classes are cleared while the crashes during injection total stays.
+func TestQueryCountersDowngradeToV3ClearsExitClasses(t *testing.T) {
+	currentTest = t
+	overrideDriverCallbacks()
+	defer restoreDriverCallbacks()
+	resetMockState()
+
+	inj, err := NewInjector()
+	assert.NoError(t, err)
+	assert.NotNil(t, inj)
+
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
+
+	counters := createCounters()
+	err = inj.GetCounters(counters)
+	assert.NoError(t, err)
+	assertCrashesByExitClass(t, counters, v4Crashes)
+
+	mockCapabilitiesVersion = CountersVersion3
+	fillMockCountersV3()
+
+	err = inj.GetCounters(counters)
+	assert.NoError(t, err)
+
+	assert.Equal(t, CountersVersion3, mockRequestedVersion)
+	assertV1CountersEqual(t, &mockCountersV1, counters)
+	assertV2CountersEqual(t, &mockCountersV2, counters)
+	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
 
 // TestQueryCountersDriverNewerThanAgent covers a driver advertising a version
 // beyond what the agent understands: the negotiated version is clamped to
-// maxKnownVersion (V3).
+// maxKnownVersion (V4).
 func TestQueryCountersDriverNewerThanAgent(t *testing.T) {
 	currentTest = t
 	overrideDriverCallbacks()
@@ -392,8 +522,8 @@ func TestQueryCountersDriverNewerThanAgent(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, inj)
 
-	mockCapabilitiesVersion = CountersVersion3 + 1 // driver claims V4
-	fillMockCountersV3()
+	mockCapabilitiesVersion = CountersVersion4 + 1 // driver claims V5
+	fillMockCountersV4()
 
 	counters := createCounters()
 	err = inj.GetCounters(counters)
@@ -403,6 +533,7 @@ func TestQueryCountersDriverNewerThanAgent(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersEqual(t, &mockCountersV2, counters)
 	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, v4Crashes)
 
 	inj.Close()
 }
@@ -433,12 +564,13 @@ func TestQueryCountersDriverBelowV1(t *testing.T) {
 	assertV1CountersZero(t, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
 
 // TestQueryCountersDriverBelowV1ClearsCounters covers a long-lived system-probe
-// process that first observes a V3 driver, then a driver reporting no supported
+// process that first observes a V4 driver, then a driver reporting no supported
 // version: all previously collected gauges are cleared and no query is issued.
 func TestQueryCountersDriverBelowV1ClearsCounters(t *testing.T) {
 	currentTest = t
@@ -450,8 +582,8 @@ func TestQueryCountersDriverBelowV1ClearsCounters(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, inj)
 
-	mockCapabilitiesVersion = CountersVersion3
-	fillMockCountersV3()
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
 
 	counters := createCounters()
 	err = inj.GetCounters(counters)
@@ -459,6 +591,7 @@ func TestQueryCountersDriverBelowV1ClearsCounters(t *testing.T) {
 	assertV1CountersEqual(t, &mockCountersV1, counters)
 	assertV2CountersEqual(t, &mockCountersV2, counters)
 	assertV3CountersEqual(t, &mockCountersV3, counters)
+	assertCrashesByExitClass(t, counters, v4Crashes)
 
 	// Driver now reports no supported version.
 	mockCapabilitiesVersion = 0
@@ -471,6 +604,7 @@ func TestQueryCountersDriverBelowV1ClearsCounters(t *testing.T) {
 	assertV1CountersZero(t, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
@@ -488,10 +622,10 @@ func TestQueryCountersShortRead(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, inj)
 
-	mockCapabilitiesVersion = CountersVersion3
-	fillMockCountersV3()
-	// Driver returns only a V2-sized payload for a negotiated V3 read.
-	mockBytesReturnedOverride = uint32(DDInjectorCountersV2Size)
+	mockCapabilitiesVersion = CountersVersion4
+	fillMockCountersV4()
+	// Driver returns only a V3-sized payload for a negotiated V4 read.
+	mockBytesReturnedOverride = uint32(DDInjectorCountersV3Size)
 
 	counters := createCounters()
 	err = inj.GetCounters(counters)
@@ -502,6 +636,7 @@ func TestQueryCountersShortRead(t *testing.T) {
 	assertV1CountersZero(t, counters)
 	assertV2CountersZero(t, counters)
 	assertV3CountersZero(t, counters)
+	assertCrashesByExitClass(t, counters, crashClasses{})
 
 	inj.Close()
 }
@@ -564,6 +699,13 @@ func assertV3CountersEqual(t *testing.T, expected *DDInjectorCountersV3, actual 
 	assert.Equal(t, float64(expected.v3.ProcessesSkippedSignaturePolicy), actual.ProcessesSkippedSignaturePolicy.Get())
 	assert.Equal(t, float64(expected.v3.ProcessesSignaturePolicyUnknown), actual.ProcessesSignaturePolicyUnknown.Get())
 	assert.Equal(t, float64(expected.v3.ProcessesSkippedShortName), actual.ProcessesSkippedShortName.Get())
+}
+
+func assertCrashesByExitClass(t *testing.T, actual *InjectorCounters, expected crashClasses) {
+	assert.Equal(t, expected.loaderError, actual.CrashesDuringInjectionLoaderError.Get(), "loader_error")
+	assert.Equal(t, expected.accessDenied, actual.CrashesDuringInjectionAccessDenied.Get(), "access_denied")
+	assert.Equal(t, expected.terminated, actual.CrashesDuringInjectionTerminated.Get(), "terminated")
+	assert.Equal(t, expected.other, actual.CrashesDuringInjectionOther.Get(), "other")
 }
 
 func assertV1CountersZero(t *testing.T, actual *InjectorCounters) {

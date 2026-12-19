@@ -43,7 +43,7 @@ func GeneratePayload(n int, tc *TraceConfig, sc *SpanConfig) pb.Traces {
 		return pb.Traces{}
 	}
 	out := make(pb.Traces, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		out = append(out, GenerateTrace(tc, sc))
 	}
 	return out
@@ -131,7 +131,7 @@ func GenerateSpan(c *SpanConfig) *pb.Span {
 		nmetrics = len(spanMetrics)
 	}
 	nmeta := min(ntags-nmetrics, len(metas))
-	for i := 0; i < nmeta; i++ {
+	for range nmeta {
 		for k := range metas {
 			if _, ok := s.Meta[k]; ok {
 				continue
@@ -169,7 +169,7 @@ func GeneratePayloadV1(n int, tc *TraceConfig, sc *SpanConfig) *idx.InternalTrac
 	}
 	strings := idx.NewStringTable()
 	out := make([]*idx.InternalTraceChunk, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		out = append(out, GenerateTraceV1(strings, tc, sc))
 	}
 	payload := &idx.InternalTracerPayload{
@@ -292,7 +292,7 @@ func GenerateSpanV1(strings *idx.StringTable, c *SpanConfig) *idx.InternalSpan {
 		nmetrics = len(spanMetrics)
 	}
 	nmeta := min(ntags-nmetrics, len(metas))
-	for i := 0; i < nmeta; i++ {
+	for range nmeta {
 		for k := range metas {
 			if _, ok := s.GetAttributeAsString(k); ok {
 				continue

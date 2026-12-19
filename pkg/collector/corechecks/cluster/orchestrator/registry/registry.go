@@ -108,8 +108,6 @@ type Processing struct {
 	Processor processors.ListProcessor
 	// IsMetadataProducer reports whether the processor sends a structured metadata payload.
 	IsMetadataProducer bool
-	// IsGeneric reports whether the resource is sent as an unstructured object, without a payload envelope.
-	IsGeneric bool
 }
 
 // LegacyProcessing returns how the existing pipeline processes a version of the resource. A resource without a
@@ -119,8 +117,7 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 	if r.NewProcessor != nil {
 		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
-	isGeneric := !r.IsCustomResource()
-	return Processing{Processor: processors.NewHandlerListProcessor(&k8sProcessors.CRHandlers{IsGenericResource: isGeneric}), IsGeneric: isGeneric}
+	return Processing{Processor: processors.NewHandlerListProcessor(k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource()))}
 }
 
 // NewInformer returns the informer that watches a version of the resource.

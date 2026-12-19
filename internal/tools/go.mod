@@ -16,7 +16,7 @@ require (
 	github.com/uber-go/gopatch v0.4.0
 	github.com/vektra/mockery/v3 v3.9.2
 	github.com/wadey/gocovmerge v0.0.0-20160331181800-b5bfa59ec0ad
-	golang.org/x/perf v0.0.0-20250909190841-7e13e04d9366
+	golang.org/x/perf v0.0.0-20261209194708-331cfee220ce
 	golang.org/x/tools v0.54.0
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc v1.6.2
 	gotest.tools/gotestsum v1.13.0
@@ -290,7 +290,7 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	gonum.org/v1/gonum v0.17.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
-	google.golang.org/grpc v1.85.0 // indirect
+	google.golang.org/grpc v1.85.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/neurosnap/sentences.v1 v1.0.7 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
