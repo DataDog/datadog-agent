@@ -2151,3 +2151,46 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 func boolPtr(b bool) *bool {
 	return &b
 }
+
+// The Kueue and KAI Scheduler settings moved under gpu.schedulers; their former names must keep working.
+var gpuSchedulersRenames = []struct {
+	oldName, oldEnv, newName string
+	value                    bool
+}{
+	{"cluster_agent.kueue.enabled", "DD_CLUSTER_AGENT_KUEUE_ENABLED", "gpu.schedulers.kueue.enabled", true},
+	{"cluster_agent.kueue.events.enabled", "DD_CLUSTER_AGENT_KUEUE_EVENTS_ENABLED", "gpu.schedulers.kueue.events.enabled", true},
+	{"cluster_agent.kueue.pod_template_tags", "DD_CLUSTER_AGENT_KUEUE_POD_TEMPLATE_TAGS", "gpu.schedulers.kueue.pod_template_tags", false},
+	{"cluster_agent.kai_scheduler.enabled", "DD_CLUSTER_AGENT_KAI_SCHEDULER_ENABLED", "gpu.schedulers.kai.enabled", true},
+	{"cluster_agent.kai_scheduler.events.enabled", "DD_CLUSTER_AGENT_KAI_SCHEDULER_EVENTS_ENABLED", "gpu.schedulers.kai.events.enabled", true},
+	{"gpu.kai_scheduler.enabled", "DD_GPU_KAI_SCHEDULER_ENABLED", "gpu.schedulers.kai.gpu_sharing.enabled", true},
+}
+
+func TestGPUSchedulersRenamedFromYAML(t *testing.T) {
+	for _, r := range gpuSchedulersRenames {
+		t.Run(r.oldName, func(t *testing.T) {
+			// Turn the dotted former name into nested YAML.
+			parts := strings.Split(r.oldName, ".")
+			var sb strings.Builder
+			for i, p := range parts {
+				sb.WriteString(strings.Repeat("  ", i) + p + ":")
+				if i < len(parts)-1 {
+					sb.WriteString("\n")
+				}
+			}
+			sb.WriteString(" " + strconv.FormatBool(r.value) + "\n")
+
+			cfg := confFromYAML(t, sb.String())
+			assert.Equal(t, r.value, cfg.GetBool(r.newName))
+		})
+	}
+}
+
+func TestGPUSchedulersRenamedFromEnv(t *testing.T) {
+	for _, r := range gpuSchedulersRenames {
+		t.Run(r.oldEnv, func(t *testing.T) {
+			t.Setenv(r.oldEnv, strconv.FormatBool(r.value))
+			cfg := newTestConf(t)
+			assert.Equal(t, r.value, cfg.GetBool(r.newName))
+		})
+	}
+}

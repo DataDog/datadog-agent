@@ -1074,11 +1074,11 @@ properties:
           Collect in the Cluster Agent the data needed to report how GPUs are used across the
           Kueue or KAI Scheduler topology levels (block, rack, host...): Kueue Topologies and
           ResourceFlavors, KAI Scheduler Topologies, node GPU capacity, and the pods with their
-          GPU requests. Requires cluster_agent.kueue.enabled or
-          cluster_agent.kai_scheduler.enabled, and leader_election: only the leader reports.
+          GPU requests. Requires gpu.schedulers.kueue.enabled or
+          gpu.schedulers.kai.enabled, and leader_election: only the leader reports.
         comment: |-
-          Cluster Agent only. It reuses the pod store that cluster_agent.kueue.enabled or
-          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each
+          Cluster Agent only. It reuses the pod store that gpu.schedulers.kueue.enabled or
+          gpu.schedulers.kai.enabled starts, and adds the GPU requests of each
           container. Without leader election no replica is the leader, as for the
           job_scheduler_events check.
       assumed_tolerations:

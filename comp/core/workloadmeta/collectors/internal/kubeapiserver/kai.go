@@ -32,7 +32,7 @@ func kaiPodGroupGVRStrings() []string {
 }
 
 func shouldHaveKAIMetadata(cfg config.Reader) bool {
-	return cfg.GetBool("cluster_agent.kai_scheduler.enabled")
+	return cfg.GetBool("gpu.schedulers.kai.enabled")
 }
 
 func newKAIPodGroupStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource, cfg config.Reader) (*cache.Reflector, *reflectorStore) {
@@ -56,7 +56,7 @@ func newKAIPodGroupStore(wlmetaStore workloadmeta.Component, client dynamic.Inte
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKAIPodGroupParser(cfg.GetBool("cluster_agent.kai_scheduler.events.enabled")),
+		parser:      kubernetesresourceparsers.NewKAIPodGroupParser(cfg.GetBool("gpu.schedulers.kai.events.enabled")),
 	}
 	reflector := cache.NewNamedReflector(
 		componentName,

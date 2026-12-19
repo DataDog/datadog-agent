@@ -58,32 +58,32 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 		{
 			name: "schedulers without gpu_topology",
 			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled":         true,
-				"cluster_agent.kai_scheduler.enabled": true,
+				"gpu.schedulers.kueue.enabled": true,
+				"gpu.schedulers.kai.enabled":   true,
 			},
 		},
 		{
 			name: "with Kueue",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":        true,
-				"cluster_agent.kueue.enabled": true,
+				"gpu_topology.enabled":         true,
+				"gpu.schedulers.kueue.enabled": true,
 			},
 			expectedData: true,
 		},
 		{
 			name: "with KAI",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":                true,
-				"cluster_agent.kai_scheduler.enabled": true,
+				"gpu_topology.enabled":       true,
+				"gpu.schedulers.kai.enabled": true,
 			},
 			expectedData: true,
 		},
 		{
 			name: "with Kueue and KAI",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":                true,
-				"cluster_agent.kueue.enabled":         true,
-				"cluster_agent.kai_scheduler.enabled": true,
+				"gpu_topology.enabled":         true,
+				"gpu.schedulers.kueue.enabled": true,
+				"gpu.schedulers.kai.enabled":   true,
 			},
 			expectedData: true,
 		},
@@ -338,9 +338,9 @@ func TestKAINodePoolLabelConfig(t *testing.T) {
 // The GPU requests are only parsed when a leader can report them
 func TestPodParserOptions(t *testing.T) {
 	gpuTopology := map[string]interface{}{
-		"gpu_topology.enabled":        true,
-		"cluster_agent.kueue.enabled": true,
-		"leader_election":             true,
+		"gpu_topology.enabled":         true,
+		"gpu.schedulers.kueue.enabled": true,
+		"leader_election":              true,
 	}
 	assert.True(t, podParserOptions(config.NewMockWithOverrides(t, gpuTopology)).GPUTopology)
 
@@ -351,16 +351,16 @@ func TestPodParserOptions(t *testing.T) {
 
 	// KAI only
 	assert.True(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu_topology.enabled":                true,
-		"cluster_agent.kai_scheduler.enabled": true,
-		"leader_election":                     true,
+		"gpu_topology.enabled":       true,
+		"gpu.schedulers.kai.enabled": true,
+		"leader_election":            true,
 	})).GPUTopology)
 	// Schedulers without gpu_topology: unchanged
 	assert.False(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu_topology.enabled":                false,
-		"cluster_agent.kueue.enabled":         true,
-		"cluster_agent.kai_scheduler.enabled": true,
-		"leader_election":                     true,
+		"gpu_topology.enabled":         false,
+		"gpu.schedulers.kueue.enabled": true,
+		"gpu.schedulers.kai.enabled":   true,
+		"leader_election":              true,
 	})).GPUTopology)
 }
 

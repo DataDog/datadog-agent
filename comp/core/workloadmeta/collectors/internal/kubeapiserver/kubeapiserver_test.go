@@ -141,7 +141,7 @@ func TestShouldHaveKueueMetadata(t *testing.T) {
 		{
 			name: "kueue enabled",
 			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled": true,
+				"gpu.schedulers.kueue.enabled": true,
 			},
 			expected: true,
 		},
@@ -149,7 +149,7 @@ func TestShouldHaveKueueMetadata(t *testing.T) {
 			name: "kubernetes tags collection does not enable kueue collection",
 			cfg: map[string]interface{}{
 				"cluster_agent.collect_kubernetes_tags": true,
-				"cluster_agent.kueue.enabled":           false,
+				"gpu.schedulers.kueue.enabled":          false,
 			},
 			expected: false,
 		},
@@ -157,7 +157,7 @@ func TestShouldHaveKueueMetadata(t *testing.T) {
 			name: "metadata collection disabled does not disable kueue collection",
 			cfg: map[string]interface{}{
 				"cluster_agent.kube_metadata_collection.enabled": false,
-				"cluster_agent.kueue.enabled":                    true,
+				"gpu.schedulers.kueue.enabled":                   true,
 			},
 			expected: true,
 		},
@@ -213,14 +213,14 @@ func TestPodsRequiredAtStartup(t *testing.T) {
 		{
 			name: "Kueue",
 			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled": true,
+				"gpu.schedulers.kueue.enabled": true,
 			},
 			expected: true,
 		},
 		{
 			name: "KAI Scheduler",
 			cfg: map[string]interface{}{
-				"cluster_agent.kai_scheduler.enabled": true,
+				"gpu.schedulers.kai.enabled": true,
 			},
 			expected: true,
 		},
