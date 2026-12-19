@@ -50,6 +50,15 @@ pub(crate) use signaling_helper::{
     Delivery, SignalingHelper, send_graceful_stop, wait_for_graceful_stop,
 };
 
+/// Windows daemon entry point: handles the internal signaling-helper mode first (bypassing SCM),
+/// then runs as an SCM service with interactive console fallback.
+pub(crate) fn run_daemon() -> anyhow::Result<i32> {
+    if let Some(code) = dispatch_internal_console_signal() {
+        return Ok(code);
+    }
+    crate::service::run_as_service()
+}
+
 static SHUTDOWN_NOTIFY: OnceLock<Notify> = OnceLock::new();
 
 pub fn shutdown_notify() -> &'static Notify {

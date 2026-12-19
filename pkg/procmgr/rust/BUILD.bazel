@@ -86,9 +86,6 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":dd-procmgrd-lib",
-        "@crates//:anyhow",
-        "@crates//:log",
-        "@crates//:tokio",
     ],
 )
 
