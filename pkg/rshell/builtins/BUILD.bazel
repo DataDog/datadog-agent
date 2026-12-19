@@ -10,6 +10,7 @@ go_library(
         "is_broken_pipe_windows.go",
         "proc_provider.go",
         "system_service.go",
+        "windows_service.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/rshell/builtins",
     visibility = ["//visibility:public"],
