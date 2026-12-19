@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build linux || (windows && npm)
+//go:build linux || (windows && npm) || darwin
 
 package sender
 
@@ -30,6 +30,7 @@ import (
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggernoop "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
@@ -559,6 +560,13 @@ func (f *fakeEventMonitor) AddEventConsumerHandler(_ eventmonitor.EventConsumerH
 	return nil
 }
 
+func testDirectSenderConsumer(log log.Component, syscfg sysprobeconfig.Component) (eventmonitor.EventConsumer, error) {
+	if runtime.GOOS == "darwin" {
+		return NewDirectSenderPoller(log, syscfg)
+	}
+	return NewDirectSenderConsumer(&fakeEventMonitor{}, log, syscfg)
+}
+
 func TestNetworkConnectionTagsWithService(t *testing.T) {
 	p := makeConnections(1)
 	tags := []string{"tag0"}
@@ -567,26 +575,23 @@ func TestNetworkConnectionTagsWithService(t *testing.T) {
 	// Have to be sorted with the usage of tags encoder v3
 	expectedTags := []string{"process_context:my-server", "process_name:my-server.sh", "tag0"}
 
-	var dsch eventmonitor.EventConsumerHandler
 	d := mockDirectSender(t, map[string]interface{}{
 		"network_config.enabled":                                true, // necessary to prevent Adjust from undoing the setting below
 		"system_probe_config.process_service_inference.enabled": true,
 	})
-	evm := &fakeEventMonitor{}
-	dsc, err := NewDirectSenderConsumer(evm, d.log, d.sysprobeconfig)
+	dsc, err := testDirectSenderConsumer(d.log, d.sysprobeconfig)
 	require.NoError(t, err)
 	t.Cleanup(func() { directSenderConsumerInstance.Store(nil) })
-	dsch = dsc.(eventmonitor.EventConsumerHandler)
-	e := evmodel.NewFakeEvent()
-	e.Type = uint32(evmodel.ExecEventType)
-	e.ProcessContext = &evmodel.ProcessContext{Process: evmodel.Process{PIDContext: evmodel.PIDContext{Pid: p[0].Pid}}}
-	e.Exec.Process = &e.ProcessContext.Process
-	copiedEvent := dsch.Copy(e)
-	proc := copiedEvent.(*process)
-	proc.Cmdline = []string{"my-server.sh"}
-	proc.Cwd = t.TempDir()
-	proc.Comm = "my-server.sh"
-	proc.Exe = "/usr/bin/bash"
+	dsch := dsc.(eventmonitor.EventConsumerHandler)
+
+	proc := &process{
+		Pid:       p[0].Pid,
+		Cmdline:   []string{"my-server.sh"},
+		Cwd:       t.TempDir(),
+		Comm:      "my-server.sh",
+		Exe:       "/usr/bin/bash",
+		EventType: evmodel.ExecEventType,
+	}
 	dsch.HandleEvent(proc)
 
 	d.maxConnsPerMessage = 1

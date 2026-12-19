@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build linux || (windows && npm)
+//go:build linux || (windows && npm) || darwin
 
 package sender
 
@@ -35,23 +35,12 @@ var _ eventmonitor.EventConsumer = &directSenderConsumer{}
 // this is necessary due to the out-of-order initialization between CNM and Event Monitor.
 var directSenderConsumerInstance atomic.Pointer[directSenderConsumer]
 
-// NewDirectSenderConsumer creates the direct sender consumer and returns it for event monitor registration
-func NewDirectSenderConsumer(em EventConsumerRegistry, log log.Component, sysprobeconfig sysprobeconfig.Component) (eventmonitor.EventConsumer, error) {
-	dsc := newDirectSenderConsumer(log, sysprobeconfig)
-	err := em.AddEventConsumerHandler(dsc)
-	if err != nil {
-		return nil, err
-	}
-	directSenderConsumerInstance.Store(dsc)
-	return dsc, nil
-}
-
 // NewDirectSenderPoller creates the direct sender consumer using manual process polling
-func NewDirectSenderPoller(log log.Component, sysprobeconfig sysprobeconfig.Component) error {
+func NewDirectSenderPoller(log log.Component, sysprobeconfig sysprobeconfig.Component) (eventmonitor.EventConsumer, error) {
 	dsc := newDirectSenderConsumer(log, sysprobeconfig)
 	dsc.fetchProcesses = true
 	directSenderConsumerInstance.Store(dsc)
-	return nil
+	return dsc, nil
 }
 
 // ID implements eventmonitor.EventConsumer and eventmonitor.EventConsumerHandler
@@ -85,7 +74,11 @@ func (d *directSenderConsumer) EventTypes() []model.EventType {
 
 // Start implements eventmonitor.EventConsumer
 func (d *directSenderConsumer) Start() error {
-	return d.loadCurrentProcesses()
+	d.log.Debug("direct sender consumer started")
+	if err := d.loadCurrentProcesses(); err != nil {
+		d.log.Warnf("error loading current processes: %s", err)
+	}
+	return nil
 }
 
 // Stop implements eventmonitor.EventConsumer

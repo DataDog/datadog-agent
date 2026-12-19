@@ -697,6 +697,7 @@ properties:
         platform_default:
           linux: true
           windows: true
+          darwin: true
           other: false
       dns_recorded_query_types:
         node_type: setting
