@@ -183,6 +183,14 @@ int BPF_PROG(tcp_connect_entry, struct sock *sk) {
     return 0;
 }
 
+static __always_inline void count_accept_drop() {
+    __u32 key = 0;
+    __u64 *drops = bpf_map_lookup_elem(&sk_accept_drops, &key);
+    if (drops) {
+        __sync_fetch_and_add(drops, 1);
+    }
+}
+
 SEC("fexit/inet_csk_accept")
 int BPF_PROG(inet_csk_accept_exit_pre_6_10_0, struct sock *orig_sk, int flags, int *err, bool kern, struct sock *sk) {
     if (!is_tcp_family_enabled(sk)) {
@@ -190,6 +198,7 @@ int BPF_PROG(inet_csk_accept_exit_pre_6_10_0, struct sock *orig_sk, int flags, i
     }
     sk_tcp_stats_t *sk_stats = bpf_sk_storage_get_or_create(sk_tcp_stats, sk, 0);
     if (!sk_stats) {
+        count_accept_drop();
         return 0;
     }
     log_debug("inet_csk_accept: sk=%p", sk);
@@ -207,6 +216,7 @@ int BPF_PROG(inet_csk_accept_exit, struct sock *orig_sk, struct proto_accept_arg
     }
     sk_tcp_stats_t *sk_stats = bpf_sk_storage_get_or_create(sk_tcp_stats, sk, 0);
     if (!sk_stats) {
+        count_accept_drop();
         return 0;
     }
     log_debug("inet_csk_accept: sk=%p", sk);

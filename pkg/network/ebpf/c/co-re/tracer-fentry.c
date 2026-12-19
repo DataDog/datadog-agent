@@ -564,6 +564,7 @@ static __always_inline int handle_inet_csk_accept_exit(struct sock *sk) {
 
     conn_tuple_t t = {};
     if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+        increment_telemetry_count(tcp_accept_failed_tuple);
         return 0;
     }
     handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
