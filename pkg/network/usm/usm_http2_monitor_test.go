@@ -10,12 +10,14 @@ package usm
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -26,6 +28,7 @@ import (
 	"time"
 	"unsafe"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1918,6 +1921,328 @@ func TestHTTP2InFlightMapCleaner(t *testing.T) {
 		err := http2InFLightMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&newVal))
 		return errors.Is(err, ebpf.ErrKeyNotExist)
 	}, 3*cfg.HTTP2DynamicTableMapCleanerInterval, time.Millisecond*100)
+}
+
+// TestHTTP2StreamAfterTupleReuse checks that a stream left open by a reset connection is not continued by a later
+// connection on the same 4-tuple.
+func TestHTTP2StreamAfterTupleReuse(t *testing.T) {
+	skipIfKernelNotSupported(t, usmhttp2.MinimumKernelVersion, "HTTP2")
+	ebpftest.TestBuildModes(t, usmtestutil.SupportedBuildModes(), "", func(t *testing.T) {
+		cfg := NewUSMEmptyConfig()
+		cfg.EnableHTTP2Monitoring = true
+		monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+
+		t.Run("headers", func(t *testing.T) {
+			l := listenTCPLocalhost(t)
+			port := leaveStreamOpenAndReset(t, l, "/first")
+
+			client, server := openRawHTTP2Conn(t, l, port)
+			sendFully(t, client, server, newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/second"),
+				EndStream: true,
+			})).bytes())
+			sendFully(t, server, client, newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, uint16(l.Addr().(*net.TCPAddr).Port), "/second")
+			assert.Equal(t, map[string]map[uint16]int{"/second": {http.StatusNoContent: 1}}, res)
+		})
+
+		t.Run("end of stream only", func(t *testing.T) {
+			l := listenTCPLocalhost(t)
+			port := leaveStreamOpenAndReset(t, l, "/first")
+
+			client, server := openRawHTTP2Conn(t, l, port)
+			sendFully(t, client, server, newFramer().writeData(t, 1, endStream, emptyBody).bytes())
+			sendFully(t, client, server, newFramer().writeHeaders(t, withStream(3), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/second"),
+				EndStream: true,
+			})).bytes())
+			sendFully(t, server, client, newFramer().writeHeaders(t, withStream(3), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, uint16(l.Addr().(*net.TCPAddr).Port), "/second")
+			assert.Equal(t, map[string]map[uint16]int{"/second": {http.StatusNoContent: 1}}, res)
+		})
+
+		// The subtests below feed hand-built segments to the socket filter so they control TCP sequence numbers.
+		t.Run("retransmitted preface", func(t *testing.T) {
+			flow := newSyntheticHTTP2Flow(t, monitor, 18082, 1000)
+			first := flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/first"),
+				EndStream: true,
+			})).bytes())
+			flow.run(first)
+			flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/first")
+			assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
+		})
+
+		// A DATA frame continues over later segments, the last of which starts with payload bytes that look like a
+		// client preface.
+		for i, tc := range []struct {
+			name string
+			// filler is the payload carried before the preface-like bytes.
+			filler   int
+			segments func(headers, data []byte) [][]byte
+		}{
+			{"preface bytes in data payload", 0, func(h, d []byte) [][]byte { return [][]byte{h, d[:9], d[9:]} }},
+			{"preface bytes in data payload after headers", 0, func(h, d []byte) [][]byte {
+				return [][]byte{usmhttp2.ComposeMessage(h, d[:9]), d[9:]}
+			}},
+			{"preface bytes in data payload after three segments", 16, func(h, d []byte) [][]byte {
+				return [][]byte{usmhttp2.ComposeMessage(h, d[:9]), d[9:25], d[25:]}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				flow := newSyntheticHTTP2Flow(t, monitor, uint16(18090+i), 1000)
+				flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+				headers := newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers: getRequestHeaders("/first"),
+				})).bytes()
+				data := newFramer().writeData(t, 1, endStream, []byte(strings.Repeat("x", tc.filler)+http2.ClientPreface+"payload")).bytes()
+				for _, segment := range tc.segments(headers, data) {
+					flow.sendClient(segment)
+				}
+				flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+					EndStream: true,
+				})).bytes())
+
+				res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/first")
+				assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
+			})
+		}
+
+		// The new connection's HEADERS frame either starts a segment or follows other frames in it.
+		for i, tc := range []struct {
+			name     string
+			segments func(start, headers []byte) [][]byte
+		}{
+			{"end of previous connection not seen", func(s, h []byte) [][]byte { return [][]byte{s, h} }},
+			{"end of previous connection not seen with headers after other frames", func(s, h []byte) [][]byte {
+				return [][]byte{usmhttp2.ComposeMessage(s, h)}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				port := uint16(18083 + i)
+				previous := newSyntheticHTTP2Flow(t, monitor, port, 1000)
+				previous.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+				previous.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers:   getRequestHeaders("/first"),
+					EndStream: true,
+				})).bytes())
+				previous.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers: []hpack.HeaderField{{Name: ":status", Value: "200"}},
+				})).bytes())
+
+				// Same 4-tuple, new sequence numbers, and no FIN or RST in between.
+				flow := newSyntheticHTTP2Flow(t, monitor, port, 5000000)
+				start := usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes())
+				headers := newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers:   getRequestHeaders("/second"),
+					EndStream: true,
+				})).bytes()
+				for _, segment := range tc.segments(start, headers) {
+					flow.sendClient(segment)
+				}
+				flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+					EndStream: true,
+				})).bytes())
+
+				res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/second")
+				assert.Equal(t, map[string]map[uint16]int{"/second": {http.StatusNoContent: 1}}, res)
+			})
+		}
+
+		t.Run("end of previous connection not seen in the middle of a frame", func(t *testing.T) {
+			previous := newSyntheticHTTP2Flow(t, monitor, 18085, 1000)
+			previous.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			previous.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/first"),
+				EndStream: true,
+			})).bytes())
+			previous.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers: []hpack.HeaderField{{Name: ":status", Value: "200"}},
+			})).bytes())
+			// Only the header of a DATA frame, so the rest of the frame is expected in the next segment.
+			const frameHeaderLen = 9
+			previous.sendClient(newFramer().writeData(t, 3, endStream, make([]byte, 4096)).bytes()[:frameHeaderLen])
+
+			// Same 4-tuple, new sequence numbers, and no FIN or RST in between.
+			flow := newSyntheticHTTP2Flow(t, monitor, 18085, 5000000)
+			flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/second"),
+				EndStream: true,
+			})).bytes())
+			flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/second")
+			assert.Equal(t, map[string]map[uint16]int{"/second": {http.StatusNoContent: 1}}, res)
+		})
+	})
+}
+
+func listenTCPLocalhost(t *testing.T) net.Listener {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	return l
+}
+
+func getRequestHeaders(path string) []hpack.HeaderField {
+	return generateTestHeaderFields(headersGenerationOptions{pathTypeValue: pathOverride, overrideEndpoint: path, overrideMethod: http.MethodGet})
+}
+
+// openRawHTTP2Conn connects to l from localPort (0 lets the kernel choose) and sends the client preface.
+func openRawHTTP2Conn(t *testing.T, l net.Listener, localPort int) (client, server net.Conn) {
+	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: localPort}}
+	client, err := dialer.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	server, err = l.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = server.Close() })
+	sendFully(t, client, server, usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+	return client, server
+}
+
+// sendFully writes msg on from and reads all of it on to, so the next write is parsed after msg.
+func sendFully(t *testing.T, from, to net.Conn, msg []byte) {
+	_, err := from.Write(msg)
+	require.NoError(t, err)
+	require.NoError(t, to.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = io.ReadFull(to, make([]byte, len(msg)))
+	require.NoError(t, err)
+}
+
+// leaveStreamOpenAndReset ends the request of stream 1 with path, answers it with response headers without
+// END_STREAM, and resets the connection. It returns the client port.
+func leaveStreamOpenAndReset(t *testing.T, l net.Listener, path string) int {
+	client, server := openRawHTTP2Conn(t, l, 0)
+	sendFully(t, client, server, newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+		Headers:   getRequestHeaders(path),
+		EndStream: true,
+	})).bytes())
+	sendFully(t, server, client, newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+		Headers: []hpack.HeaderField{{Name: ":status", Value: "200"}},
+	})).bytes())
+
+	port := client.LocalAddr().(*net.TCPAddr).Port
+	require.NoError(t, client.(*net.TCPConn).SetLinger(0))
+	require.NoError(t, client.Close())
+	// Wait for the reset to arrive so the 4-tuple is free.
+	require.NoError(t, server.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err := server.Read(make([]byte, 1))
+	require.Error(t, err)
+	require.False(t, errors.Is(err, os.ErrDeadlineExceeded), "connection was not reset")
+	require.NoError(t, server.Close())
+	return port
+}
+
+// syntheticHTTP2Flow runs hand-built IPv4 TCP segments of one 4-tuple through the USM socket filter program with
+// BPF_PROG_TEST_RUN.
+type syntheticHTTP2Flow struct {
+	t          *testing.T
+	prog       *ebpf.Program
+	clientPort uint16
+	serverPort uint16
+	clientSeq  uint32
+	serverSeq  uint32
+}
+
+// newSyntheticHTTP2Flow returns a flow from 192.0.2.1:40000 to 192.0.2.2:serverPort whose segments start at
+// sequence number isn in both directions.
+func newSyntheticHTTP2Flow(t *testing.T, monitor *Monitor, serverPort uint16, isn uint32) *syntheticHTTP2Flow {
+	probe, ok := monitor.ebpfProgram.GetProbe(manager.ProbeIdentificationPair{EBPFFuncName: protocolDispatcherSocketFilterFunction, UID: probeUID})
+	require.True(t, ok, "socket filter not found")
+	return &syntheticHTTP2Flow{t: t, prog: probe.Program(), clientPort: 40000, serverPort: serverPort, clientSeq: isn, serverSeq: isn}
+}
+
+// sendClient runs a client segment carrying payload and returns it so it can be run again unchanged.
+func (f *syntheticHTTP2Flow) sendClient(payload []byte) []byte {
+	frame := buildIPv4TCPFrame([4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}, f.clientPort, f.serverPort, f.clientSeq, payload)
+	f.clientSeq += uint32(len(payload))
+	f.run(frame)
+	return frame
+}
+
+// sendServer runs a server segment carrying payload.
+func (f *syntheticHTTP2Flow) sendServer(payload []byte) {
+	frame := buildIPv4TCPFrame([4]byte{192, 0, 2, 2}, [4]byte{192, 0, 2, 1}, f.serverPort, f.clientPort, f.serverSeq, payload)
+	f.serverSeq += uint32(len(payload))
+	f.run(frame)
+}
+
+func (f *syntheticHTTP2Flow) run(frame []byte) {
+	// BPF_PROG_TEST_RUN consumes a 14 byte Ethernet header for socket filters, so the program sees the frame at
+	// offset 0 as on a packet socket. Its zero ethertype keeps the kernel from validating the payload.
+	_, err := f.prog.Run(&ebpf.RunOptions{Data: append(make([]byte, 14), frame...)})
+	if errors.Is(err, ebpf.ErrNotSupported) {
+		f.t.Skip("BPF_PROG_TEST_RUN not supported for socket filters")
+	}
+	require.NoError(f.t, err)
+}
+
+// buildIPv4TCPFrame returns an Ethernet, IPv4 and TCP (PSH|ACK) frame carrying payload. Checksums are left zero; the
+// socket filter does not check them.
+func buildIPv4TCPFrame(src, dst [4]byte, sport, dport uint16, seq uint32, payload []byte) []byte {
+	const ethLen, ipLen, tcpLen = 14, 20, 20
+	frame := make([]byte, ethLen+ipLen+tcpLen+len(payload))
+	binary.BigEndian.PutUint16(frame[12:], 0x0800)
+	ip := frame[ethLen:]
+	ip[0] = 0x45
+	binary.BigEndian.PutUint16(ip[2:], uint16(ipLen+tcpLen+len(payload)))
+	ip[8] = 64
+	ip[9] = 6
+	copy(ip[12:16], src[:])
+	copy(ip[16:20], dst[:])
+	tcp := ip[ipLen:]
+	binary.BigEndian.PutUint16(tcp[0:], sport)
+	binary.BigEndian.PutUint16(tcp[2:], dport)
+	binary.BigEndian.PutUint32(tcp[4:], seq)
+	binary.BigEndian.PutUint32(tcp[8:], 1)
+	tcp[12] = (tcpLen / 4) << 4
+	tcp[13] = 0x18
+	binary.BigEndian.PutUint16(tcp[14:], 0xffff)
+	copy(tcp[tcpLen:], payload)
+	return frame
+}
+
+// collectHTTP2StatusesUntil returns path -> status code -> count of the HTTP2 transactions on srvPort, once path is
+// among them.
+func collectHTTP2StatusesUntil(t *testing.T, monitor *Monitor, srvPort uint16, path string) map[string]map[uint16]int {
+	res := make(map[string]map[uint16]int)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		for key, stats := range getHTTPLikeProtocolStats(t, monitor, protocols.HTTP2) {
+			if key.SrcPort != srvPort && key.DstPort != srvPort {
+				continue
+			}
+			p := key.Path.Content.Get()
+			if res[p] == nil {
+				res[p] = make(map[uint16]int)
+			}
+			for status, stat := range stats.Data {
+				res[p][status] += stat.Count
+			}
+		}
+		assert.Contains(c, res, path)
+	}, 5*time.Second, 100*time.Millisecond)
+	return res
 }
 
 // validateStats validates that the stats we get from the monitor are as expected.
