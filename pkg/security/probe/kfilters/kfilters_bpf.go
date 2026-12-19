@@ -11,9 +11,13 @@ package kfilters
 import (
 	"encoding"
 	"encoding/hex"
+	"fmt"
 
-	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	manager "github.com/DataDog/ebpf-manager"
+
+	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters/regexdfa"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 )
 
 type kFilter interface {
@@ -205,4 +209,76 @@ func (e *hashKFilter) Apply(manager *manager.Manager) error {
 		return err
 	}
 	return table.Put(e.tableKey, e.value)
+}
+
+// regexKFilter is a regular expression approver of an event type. The regular
+// expressions of all the event types are merged into one automaton, written by
+// ApplyRegexDFA: applying or removing one of them does nothing.
+type regexKFilter struct {
+	pattern   string
+	eventMask uint64
+}
+
+func (e *regexKFilter) Key() any {
+	return makeKFilterKey(regexApproversFrontBuffer, e.pattern)
+}
+
+func (e *regexKFilter) GetTableName() string {
+	return regexApproversFrontBuffer
+}
+
+func (e *regexKFilter) GetApproverType() string {
+	return RegexApproverType
+}
+
+func (e *regexKFilter) Remove(_ *manager.Manager) error {
+	return nil
+}
+
+func (e *regexKFilter) Apply(_ *manager.Manager) error {
+	return nil
+}
+
+const (
+	regexApproversFrontBuffer = "fb_regex_approvers"
+	regexApproversBackBuffer  = "bb_regex_approvers"
+)
+
+// ApplyRegexDFA writes the automaton of the regular expression approvers to the
+// inactive buffer, then makes it the active one, so that the kernel never walks
+// an automaton being written. A nil automaton approves nothing.
+func ApplyRegexDFA(m *manager.Manager, dfa *regexdfa.DFA) error {
+	if dfa == nil {
+		dfa = &regexdfa.DFA{Accept: make([]uint64, 1), Next: make([][256]uint16, 1)}
+	}
+	data, err := dfa.MarshalBinary(RegexDFAMaxStates)
+	if err != nil {
+		return err
+	}
+
+	selector, err := managerhelper.Map(m, "buffer_selector")
+	if err != nil {
+		return err
+	}
+	var active uint32
+	if err := selector.Lookup(ebpf.BufferSelectorRegexApproverKey, &active); err != nil {
+		return fmt.Errorf("couldn't read the active regex approvers buffer: %w", err)
+	}
+
+	next, name := uint32(1), regexApproversBackBuffer
+	if active != 0 {
+		next, name = 0, regexApproversFrontBuffer
+	}
+
+	table, err := managerhelper.Map(m, name)
+	if err != nil {
+		return err
+	}
+	if size := int(table.ValueSize()); size != len(data) {
+		return fmt.Errorf("the regex approvers automaton has %d bytes, %s expects %d", len(data), name, size)
+	}
+	if err := table.Put(ebpf.ZeroUint32MapItem, data); err != nil {
+		return fmt.Errorf("couldn't write the regex approvers automaton: %w", err)
+	}
+	return selector.Put(ebpf.BufferSelectorRegexApproverKey, next)
 }

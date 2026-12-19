@@ -36,6 +36,8 @@ static void __attribute__((always_inline)) monitor_event_approved(u64 event_type
         __sync_fetch_and_add(&stats->event_approved_by_auid, 1);
     } else if (approver_type == IN_UPPER_LAYER_APPROVER_TYPE) {
         __sync_fetch_and_add(&stats->event_approved_by_in_upper_layer, 1);
+    } else if (approver_type == REGEX_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_regex, 1);
     }
 }
 
@@ -313,6 +315,64 @@ static int __attribute__((always_inline)) is_basename_in_map(struct basename_t *
     return filter && filter->event_mask & (1 << (event_type - 1));
 }
 
+#ifdef USE_FENTRY
+// approve_by_regex walks the automaton of the regular expression approvers over a basename, built in userspace by
+// pkg/security/probe/kfilters/regexdfa. The automaton may approve more names than the regular expressions match,
+// never fewer. len is the length of the name, 0 if unknown: a name longer than BASENAME_FILTER_SIZE - 1 bytes is
+// truncated in basename, and is approved unless its first bytes already lead to the dead state.
+// It is only built with fentry: the loop isn't unrolled, which would make the kprobe programs exceed the
+// instruction limit of the kernels before 5.2, the ones without bounded loops.
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_regex(struct basename_t *basename, u32 len, u64 event_type) {
+    u64 regex_approvers_enabled = 0;
+    LOAD_CONSTANT("regex_approvers_enabled", regex_approvers_enabled);
+    if (!regex_approvers_enabled) {
+        return DISCARDED;
+    }
+
+    struct bpf_map_def *buffer = select_buffer(&fb_regex_approvers, &bb_regex_approvers, REGEX_APPROVER_KEY);
+    if (buffer == NULL) {
+        return DISCARDED;
+    }
+    u32 key = 0;
+    struct regex_dfa_t *dfa = bpf_map_lookup_elem(buffer, &key);
+    u64 mask = 1ULL << (event_type - 1);
+    if (dfa == NULL || !(dfa->event_mask & mask)) {
+        return DISCARDED;
+    }
+
+    u32 state = dfa->start & (REGEX_DFA_MAX_STATES - 1);
+    if (dfa->accept[state] & mask) {
+        goto approved;
+    }
+
+    for (int i = 0; i < BASENAME_FILTER_SIZE; i++) {
+        u8 c = basename->value[i];
+        // bpf_probe_read_str writes a NUL at the last byte of a truncated name: only the NUL of a name of
+        // exactly BASENAME_FILTER_SIZE - 1 bytes is its end
+        if (c == 0 && i == BASENAME_FILTER_SIZE - 1 && len != BASENAME_FILTER_SIZE - 1) {
+            goto approved;
+        }
+
+        // byte 0 is the end of the name, on which the `$` of the regular expressions transition
+        state = dfa->next[state][c] & (REGEX_DFA_MAX_STATES - 1);
+        if (state == 0) {
+            return DISCARDED;
+        }
+        if (dfa->accept[state] & mask) {
+            goto approved;
+        }
+        if (c == 0) {
+            return DISCARDED;
+        }
+    }
+    return DISCARDED;
+
+approved:
+    monitor_event_approved(event_type, REGEX_APPROVER_TYPE);
+    return APPROVED;
+}
+#endif
+
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(struct dentry *dentry, u64 event_type) {
     struct basename_t basename = {
         .type = LEAF_BASENAME,
@@ -361,6 +421,12 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
             return APPROVED;
         }
     }
+
+#ifdef USE_FENTRY
+    if (approve_by_regex(&basename, len, event_type) == APPROVED) {
+        return APPROVED;
+    }
+#endif
 
     struct dentry *d_parent = NULL;
     read_dentry_parent(dentry, &d_parent);

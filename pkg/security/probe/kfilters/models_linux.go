@@ -8,26 +8,43 @@
 package kfilters
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
-// fileApprovers approves the paths, the names and the extensions of the files of
+// newFileApprovers approves the paths, the names and the extensions of the files of
 // an event type on their basename, and the paths on the basename of their parent
-// directory with parent.
-func fileApprovers(event model.EventType, parent bool, files ...string) rules.ApproverModel {
+// directory with parent. With regex, it approves the names on the regular
+// expressions they match too.
+func newFileApprovers(event model.EventType, parent bool, regex bool, files ...string) rules.ApproverModel {
 	var models []rules.ApproverModel
 	for _, file := range files {
 		prefix := event.String() + "." + file
+		name := Basename(false)
+		if regex {
+			name = rules.Any(name, Regex)
+		}
 		models = append(models,
 			rules.On(Basename(parent), prefix+".path"),
-			rules.On(Basename(false), prefix+".name"),
+			rules.On(name, prefix+".name"),
 			rules.On(Extension, prefix+".extension"))
 	}
 	return rules.Any(models...)
 }
 
 func init() {
+	addModels(models, false)
+	addModels(regexModels, true)
+}
+
+// addModels adds the approver models of the event types the kernel approves,
+// with regex the models approving the regular expressions of the file names.
+func addModels(models map[eval.EventType]rules.ApproverModel, regex bool) {
+	fileApprovers := func(event model.EventType, parent bool, files ...string) rules.ApproverModel {
+		return newFileApprovers(event, parent, regex, files...)
+	}
+
 	// the kernel approves on the audit uid the events of these event types only
 	auid := rules.On(AUID, "process.auid")
 	for _, event := range []model.EventType{model.FileChmodEventType, model.FileChownEventType, model.FileMkdirEventType,

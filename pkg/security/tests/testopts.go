@@ -20,6 +20,7 @@ import (
 type testOpts struct {
 	disableFilters                          bool
 	disableApprovers                        bool
+	enableRegexApprovers                    bool
 	disableEnvVarsResolution                bool
 	enableSecurityProfile                   bool
 	securityProfileNodeEvictionTimeout      time.Duration

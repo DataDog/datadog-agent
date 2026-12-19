@@ -133,6 +133,7 @@ enum APPROVER_TYPE
     FLAG_APPROVER_TYPE,
     AUID_APPROVER_TYPE,
     IN_UPPER_LAYER_APPROVER_TYPE,
+    REGEX_APPROVER_TYPE,
 };
 
 // values must mirror pkg/security/probe/kfilters/approvers.go
@@ -159,7 +160,8 @@ enum MONITOR_KEYS
     DISCARDER_MONITOR_KEY,
     APPROVER_MONITOR_KEY,
     DNS_FILTERED_KEY,
-    EVENT_SAMPLE_MONITOR_KEY
+    EVENT_SAMPLE_MONITOR_KEY,
+    REGEX_APPROVER_KEY,
 };
 
 enum tls_format
