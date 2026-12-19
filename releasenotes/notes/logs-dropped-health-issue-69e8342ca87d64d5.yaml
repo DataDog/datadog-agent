@@ -1,0 +1,23 @@
+---
+features:
+  - |
+    The Agent now reports an Agent Health issue when it drops logs it has already
+    read instead of delivering them: the intake rejected them (for example an
+    invalid API key or an oversized payload), a destination failed for good, or a
+    log line could not be batched or encoded. The issue is reported once per host
+    and covers every affected log source, with the number of logs and bytes
+    dropped since the drops started (over the last 24 hours at most), why and
+    where they were dropped, and remediation steps for each cause. When the
+    endpoint is an Observability Pipelines Worker, the steps point at the Worker
+    rather than at a Datadog API key. The issue is reported as broken from the
+    first log the main endpoint refuses because of a rejected or missing API key,
+    and once the main endpoint has kept refusing logs as too large or as a bad
+    request (HTTP 400, which often comes from a proxy) for 5 minutes. A one-off
+    refusal, logs dropped because an endpoint fell behind, a send failed and was
+    not retried or the Agent could not encode logs, and losses limited to
+    additional endpoints are reported as warnings. A refusal ends as soon as the
+    same endpoint accepts logs again, so 413 or 400 refusals mixed with accepted
+    uploads stay a warning, and the issue resolves within 30 minutes after that.
+    Otherwise it resolves within an hour after the Agent stops dropping logs.
+    Event platform data such as Database Monitoring samples is not counted.
+    Drops recorded before an Agent restart are not carried across the restart.

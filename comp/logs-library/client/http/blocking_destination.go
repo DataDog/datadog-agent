@@ -45,10 +45,12 @@ func (d *BlockingDestination) Send(ctx context.Context, payload *message.Payload
 		if errors.Is(err, errClient) {
 			metrics.DestinationLogsDropped.Add(d.destination.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.destination.host)
+			d.destination.drops.Drop(payload, dropReasonFor(err))
 		}
 		return err
 	}
 	metrics.LogsSent.Add(payload.Count())
 	metrics.TlmLogsSent.Add(float64(payload.Count()))
+	d.destination.drops.Delivered()
 	return nil
 }
