@@ -1,0 +1,24 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    On Linux, system-probe now starts its event monitor, and with it CWS
+    and the process events of USM, CNM and GPU monitoring, even when it
+    fails to set up the runtime usage enrichment of SBOMs
+    (``sbom.enrichment.usage.enabled``) or the SBOM resolver of CWS
+    (``runtime_security_config.sbom.enabled``). Each fails where
+    system-probe is denied access to ``/proc/1/root``, and stays off
+    until system-probe restarts. Without the enrichment, SBOMs go out
+    without their runtime usage. Without the resolver, CWS events go
+    out without their package fields, and systemd services take the tag
+    ``version:latest``. The event monitor also starts when the SBOM
+    resolver fails its first scan of the host packages, which it
+    retries. Until a retry succeeds, CWS events of host processes go
+    without their package fields, and the systemd services running
+    meanwhile keep ``version:latest`` until they restart.
