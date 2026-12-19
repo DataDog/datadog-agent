@@ -308,14 +308,27 @@ by `data_plane.standalone_mode`; the list is `expectedWarnings` in `capture.go`,
 target plus a message substring so that an unrelated component cannot suppress a real
 warning by wording.
 
-Some warnings report an operator configuration problem that the Core Agent has too, so they say
-nothing about whether ADP can replace it. These are reported as `config_advisory`, with their log
-site, instead of `warnings_in_log`, and an advisory never becomes the run's result: a run whose
-only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`,
-matched like `expectedWarnings`. Today it holds the warning ADP logs when Multi-Region Failover is
-enabled without `multi_region_failover.api_key`, or without a failover site or `dd_url`. The Core
-Agent does not start without a failover site or `dd_url`, and with an empty failover API key it
-sends failover traffic with an empty key, so failover is broken on both.
+Some warnings and errors report an operator configuration choice or problem that the Core Agent
+handles the same way, or that ADP handles safely, so they say nothing about whether ADP can
+replace the Core Agent. These are reported as `config_advisory`, with their log site, instead of
+`warnings_in_log` or `errors_in_log`, and an advisory never becomes the run's result: a run whose
+only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`.
+Each entry matches on level, target, and a message substring, like `expectedWarnings`. An entry
+for the configuration compatibility check also matches on the config key, because the check logs
+every key from one site with one message. Today the list holds:
+
+- Multi-Region Failover enabled without `multi_region_failover.api_key`, or without a failover
+  site or `dd_url`. The Core Agent does not start without a failover site or `dd_url`, and with an
+  empty failover API key it sends failover traffic with an empty key, so failover is broken on
+  both.
+- `skip_ssl_validation` enabled. ADP honors it, as the Core Agent does.
+- Invalid `dogstatsd_mapper_profiles`. Like the Core Agent, ADP keeps running without mapping.
+- Unknown `histogram_aggregates` or `histogram_percentiles` entries, which ADP logs at ERROR. Like
+  the Core Agent, ADP skips them.
+- `min_tls_version`. ADP applies it, and uses TLS 1.2 when it asks for an older version, which
+  logs a second warning.
+- `forwarder_low_prio_buffer_size`. ADP does not implement it, but bounds low-priority retries by
+  payload size instead.
 
 > When choosing a fake API key for testing, avoid one character repeated 32 times
 > (`00000000...`). ADP treats those as placeholders and skips validation entirely, so no
