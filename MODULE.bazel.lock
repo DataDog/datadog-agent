@@ -4169,8 +4169,8 @@
         },
         {
           "importpath": "sigs.k8s.io/karpenter",
-          "sha256": "b97601cbe9164dc82fc23ed662db821068a49a2a569d9b06358852a01b657f69",
-          "version": "v1.14.0"
+          "sha256": "0d07e39b7501a0f5df50f27e18544a2f2e14794056d4232a9c213819705751dc",
+          "version": "v1.15.2"
         },
         {
           "importpath": "sigs.k8s.io/yaml",
@@ -4485,7 +4485,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg",
           "sha256": "f036e2466beb0dc8d7e7fe9535228502e0f0042179cab516042a1170e573e24f",
-          "version": "v0.0.0-20260708223819-4da4c353c5fa"
+          "version": "v0.0.0-20261002163259-5e8ed3699dea"
         },
         {
           "importpath": "github.com/bahlo/generic-list-go",
@@ -9376,11 +9376,6 @@
           "importpath": "github.com/armon/go-socks5",
           "sha256": "787f5f98ab21174f71164cab8eea65125e60aa72f5d7517e12e08e7b8eecccd2",
           "version": "v0.0.0-20160902184237-e75332964ef5"
-        },
-        {
-          "importpath": "github.com/avast/retry-go",
-          "sha256": "ef86f9f88b100febbbe877bd272cfd88073639f00ed0ca595afde6a34cb63139",
-          "version": "v3.0.0+incompatible"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/arczonalshift",
