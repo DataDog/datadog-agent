@@ -28,3 +28,20 @@ func TestKubeCacheHits(t *testing.T) {
 	skip = SkipKubernetesResource(types.UID(uid), newResourceVersion, K8sPod)
 	assert.False(t, skip)
 }
+
+// TestKubeManifestCache checks that the cache of the dedicated manifest pipeline is independent of the existing one, and
+// keeps entries per collector for the cluster and the kube-system namespace, which share their UID.
+func TestKubeManifestCache(t *testing.T) {
+	KubernetesResourceCache.Flush()
+	KubernetesManifestCache().Flush()
+	uid := types.UID("kube-system-uid")
+
+	got := []bool{
+		SkipKubernetesResource(uid, "1", K8sNamespace),
+		SkipKubernetesManifest("/namespaces", uid, "1"),
+		SkipKubernetesManifest("/clusters", uid, "1"),
+		SkipKubernetesManifest("/namespaces", uid, "1"),
+		SkipKubernetesManifest("/namespaces", uid, "2"),
+	}
+	assert.Equal(t, []bool{false, false, false, true, false}, got)
+}

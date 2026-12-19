@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
@@ -50,6 +51,9 @@ type Resource struct {
 	// NewProcessor creates the processor of a version. Nil processes the resource as an unstructured object, which only
 	// has a manifest.
 	NewProcessor func(d Dependencies, version string) processors.ListProcessor
+	// NewManifestHandlers, when set, creates the handlers of the dedicated manifest pipeline instead of those of the
+	// kind, like the cluster handlers that aggregate the nodes.
+	NewManifestHandlers func() manifest.Handlers
 
 	// Enabled reports whether the resource is collected when the check configuration does not select collectors. Nil
 	// means always.
@@ -118,6 +122,15 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
 	return Processing{Processor: processors.NewHandlerListProcessor(k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource()))}
+}
+
+// ManifestHandlers returns the handlers of the resource in the dedicated manifest pipeline: its own, or those of its
+// kind.
+func (r Resource) ManifestHandlers(d Dependencies) manifest.Handlers {
+	if r.NewManifestHandlers != nil {
+		return r.NewManifestHandlers()
+	}
+	return manifest.HandlersFor(schema.GroupKind{Group: r.Group, Kind: r.Kind}, r.IsCustomResource(), d.Config, d.Store, d.Tagger)
 }
 
 // NewInformer returns the informer that watches a version of the resource.
@@ -215,6 +228,13 @@ func withHandlerFunc(newHandlers func(d Dependencies, version string) processors
 		r.NewProcessor = func(d Dependencies, version string) processors.ListProcessor {
 			return processors.NewHandlerListProcessor(newHandlers(d, version))
 		}
+	}
+}
+
+// withManifestHandlers prepares the manifests of the resource with its own handlers, which need no dependency.
+func withManifestHandlers[H manifest.Handlers](newHandlers func() H) resourceOption {
+	return func(r *Resource) {
+		r.NewManifestHandlers = func() manifest.Handlers { return newHandlers() }
 	}
 }
 

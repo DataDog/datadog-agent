@@ -8,10 +8,13 @@
 package k8s
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/benbjohnson/clock"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -24,7 +27,9 @@ import (
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 )
 
@@ -38,7 +43,8 @@ const (
 )
 
 // TestModelHandlersWiring checks the ModelSpec of each kind: its tagger entity, YAML field, scrubbed pod template and
-// message body. The shared behavior of the handlers is tested in the common package.
+// message body, and that the generic handlers of the dedicated manifest pipeline give the same manifests.
+// The shared behavior of the handlers is tested in the common package.
 func TestModelHandlersWiring(t *testing.T) {
 	deploymentTemplate := func(r metav1.Object) *corev1.PodTemplateSpec { return &r.(*appsv1.Deployment).Spec.Template }
 	for _, tc := range []struct {
@@ -89,16 +95,24 @@ func TestModelHandlersWiring(t *testing.T) {
 			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 			cfg.KubeClusterName = "cluster"
 			cfg.IsScrubbingEnabled = true
+			cfg.IsManifestCollectionEnabled = true
 			group, kind := groupAndKindOf(tc.scope)
 			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
-				CollectorGroup: group, CollectorName: tc.name, Kind: kind,
+				CollectorGroup: group, CollectorName: tc.name, Kind: kind, Clock: clock.New(), ManifestProducer: true,
+				// The existing processing records cache statistics by node type.
+				NodeType: orchestrator.K8sDeployment,
 			}}
 			if tc.podTemplate != nil {
 				tc.podTemplate(tc.resource).Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
 			}
+			// These labels give the unified service tags and the team tag, which some kinds leave out.
+			labels := map[string]string{"tags.datadoghq.com/service": "service", "team": "team"}
+			maps.Copy(labels, tc.resource.GetLabels())
+			tc.resource.SetLabels(labels)
 			fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{expectedEntity(tc.scope, ctx, tc.resource): {"tagger:tag"}})
 			h := tc.newHandlers(fakeTagger)
+			assertSameManifests(t, ctx, h, manifest.NewHandlers(fakeTagger), tc.resource)
 
 			m := h.ExtractResource(ctx, tc.resource)
 			extractedTags := slices.Clone(h.GetMetadataTags(ctx, m))
@@ -127,6 +141,67 @@ func TestModelHandlersWiring(t *testing.T) {
 
 func handlersOf[H processors.Handlers](newHandlers func(tagger.Component) H) func(tagger.Component) processors.Handlers {
 	return func(t tagger.Component) processors.Handlers { return newHandlers(t) }
+}
+
+// assertSameManifests checks that the manifest handlers of a kind send the manifest payloads of its handlers in the
+// existing processing.
+func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h processors.Handlers, m manifest.Handlers, resource metav1.Object) {
+	t.Helper()
+	orchestrator.KubernetesResourceCache.Flush()
+	orchestrator.KubernetesManifestCache().Flush()
+	list := []interface{}{resource}
+	existing, _, processed := processors.NewProcessor(h).Process(ctx, list)
+	if processed != 1 {
+		t.Fatalf("the existing processing processed %d resources", processed)
+	}
+	processor := manifest.NewProcessor(m)
+	manifests, err := processor.Process(ctx, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(existing.ManifestMessages, processor.Messages(ctx, manifests)); diff != "" {
+		t.Errorf("manifest payloads mismatch (-existing +dedicated pipeline):\n%s", diff)
+	}
+}
+
+// TestPlainHandlersManifests checks that the generic handlers of the dedicated manifest pipeline give the manifests of
+// the kinds without a structured payload: no tags, no field-manager history, and the envelope of the custom resource
+// definitions.
+func TestPlainHandlersManifests(t *testing.T) {
+	helmRelease := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1"},
+		Data:       map[string]string{"release": "payload"},
+	}
+	for _, tc := range []struct {
+		name       string
+		kind       string
+		scope      entityScope
+		existing   processors.Handlers
+		newGeneric func(tagger.Component) manifest.Handlers
+		resource   metav1.Object
+	}{
+		{name: "customresourcedefinitions", kind: "CustomResourceDefinition", scope: clusterMetadata, existing: NewCRDHandlers(),
+			newGeneric: manifest.NewCustomResourceDefinitionHandlers, resource: createTestCustomResourceDefinition("crd")},
+		{name: "configmaps", kind: "ConfigMap", existing: NewConfigMapHandlers(), newGeneric: manifest.NewHandlers, resource: createTestConfigMap("configmap")},
+		{name: "secrets", kind: "Secret", existing: NewSecretHandlers(), newGeneric: manifest.NewHandlers, resource: createTestSecret("secret")},
+		{name: "helmreleases", kind: "ConfigMap", existing: NewHelmReleaseConfigMapHandlers(), newGeneric: manifest.NewHandlers, resource: helmRelease},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
+			cfg.IsScrubbingEnabled = true
+			cfg.IsManifestCollectionEnabled = true
+			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
+				CollectorGroup: "group", CollectorName: tc.name, Kind: tc.kind, Clock: clock.New(), ManifestProducer: true,
+				NodeType: orchestrator.K8sConfigMap,
+			}}
+			// The labels, the tagger tags and the field-manager history that the manifests of these kinds leave out.
+			tc.resource.SetLabels(map[string]string{"tags.datadoghq.com/service": "service", "team": "team"})
+			tc.resource.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl"}})
+			fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{expectedEntity(tc.scope, ctx, tc.resource): {"tagger:tag"}})
+			assertSameManifests(t, ctx, tc.existing, tc.newGeneric(fakeTagger), tc.resource)
+		})
+	}
 }
 
 // withoutNamespace clears the namespace of a cluster-scoped fixture, as the API server never sets one.

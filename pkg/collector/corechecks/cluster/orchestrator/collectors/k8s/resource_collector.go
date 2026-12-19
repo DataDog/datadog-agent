@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -43,6 +44,8 @@ type Collector interface {
 	GVR() schema.GroupVersionResource
 	// ClusterScoped reports whether the collected resource is cluster-scoped, when discovery knows it.
 	ClusterScoped() bool
+	// NewManifestHandlers returns the handlers of the resources in the dedicated manifest pipeline.
+	NewManifestHandlers() manifest.Handlers
 }
 
 // ResourceCollector collects one version of a resource of the registry, from its source.
@@ -55,6 +58,8 @@ type ResourceCollector struct {
 	source sources.EventSource
 	// initErr is the informer error. The collector then sends nothing.
 	initErr error
+	// deps are the dependencies of the handlers of the resource.
+	deps registry.Dependencies
 }
 
 // NewResourceCollector creates the collector of a version of a resource of the registry.
@@ -77,6 +82,7 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 			MaxMessageBytes:                      resource.MaxMessageBytes,
 		},
 		processor: processing.Processor,
+		deps:      d,
 	}
 }
 
@@ -185,6 +191,11 @@ func (c *ResourceCollector) Process(rcfg *collectors.CollectorRunConfig, list in
 	}, nil
 }
 
+// NewManifestHandlers returns the handlers of the resources in the dedicated manifest pipeline.
+func (c *ResourceCollector) NewManifestHandlers() manifest.Handlers {
+	return c.resource.ManifestHandlers(c.deps)
+}
+
 // NewProcessorContext creates the processor context of a run of a collector.
 func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collectors.CollectorMetadata) *processors.K8sProcessorContext {
 	return &processors.K8sProcessorContext{
@@ -192,7 +203,7 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			Cfg:                 rcfg.Config,
 			MsgGroupID:          rcfg.MsgGroupRef.Inc(),
 			NodeType:            metadata.NodeType,
-			ManifestProducer:    true,
+			ManifestProducer:    !rcfg.Config.ManifestPipelineEnabled, // The dedicated manifest pipeline sends the manifests.
 			ClusterID:           rcfg.ClusterID,
 			Kind:                metadata.Kind,
 			APIVersion:          metadata.GroupVersion(),

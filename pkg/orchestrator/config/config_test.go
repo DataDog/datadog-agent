@@ -577,3 +577,30 @@ func (suite *YamlConfigTestSuite) TestExtractOrchestratorPendingMarkerKeepsConfi
 	suite.True(ed.HasPendingDelegatedAuth)
 	suite.Equal("//orchestrator.second-org.datadoghq.com", ed.ConfigName)
 }
+
+func (suite *YamlConfigTestSuite) TestManifestPipelineNeedsManifestCollection() {
+	got := map[string]bool{}
+	for name, manifestCollection := range map[string]bool{"with manifest collection": true, "without manifest collection": false} {
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", manifestCollection)
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.enabled", true)
+
+		orchestratorCfg := NewDefaultOrchestratorConfig(nil)
+		suite.NoError(orchestratorCfg.Load())
+		got[name] = orchestratorCfg.ManifestPipelineEnabled
+	}
+	suite.Equal(map[string]bool{"with manifest collection": true, "without manifest collection": false}, got)
+}
+
+func (suite *YamlConfigTestSuite) TestManifestsOnlyNeedsManifestPipeline() {
+	got := map[string]bool{}
+	for name, manifestPipeline := range map[string]bool{"with the dedicated pipeline": true, "without the dedicated pipeline": false} {
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", true)
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.enabled", manifestPipeline)
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.manifests_only", true)
+
+		orchestratorCfg := NewDefaultOrchestratorConfig(nil)
+		suite.NoError(orchestratorCfg.Load())
+		got[name] = orchestratorCfg.ManifestsOnly
+	}
+	suite.Equal(map[string]bool{"with the dedicated pipeline": true, "without the dedicated pipeline": false}, got)
+}

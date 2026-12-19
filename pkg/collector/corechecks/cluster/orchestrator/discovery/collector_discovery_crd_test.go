@@ -22,6 +22,7 @@ import (
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -490,9 +491,11 @@ func TestDiscoverCRDResourceKind(t *testing.T) {
 			}},
 		},
 	}}
-	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, nil))
+	fakeTagger := processorstest.NewFakeTagger(nil)
+	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, fakeTagger))
 	if assert.NoError(t, err) {
 		assert.Equal(t, "Person", collector.Metadata().Kind)
+		assert.Equal(t, manifest.NewCustomResourceHandlers(fakeTagger), collector.NewManifestHandlers(), "the handlers get the tagger of the inventory")
 	}
 }
 
