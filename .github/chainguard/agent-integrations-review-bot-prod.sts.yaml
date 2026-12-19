@@ -1,0 +1,41 @@
+# Trust policy for the agent_integrations_review_bot Rapid Slack review bot (prod)
+#
+# Grants a scoped, ephemeral token to the review bot's Kubernetes pod. The bot
+# coordinates PR reviews in Slack: it reads a PR's draft state, labels, body, changed
+# files, CI status and mergeability (readiness), and its reviews (to find the one the
+# review skill published). Its only writes: when it hands a PR to a human reviewer in
+# Slack, it also requests and assigns that person on the PR, and when the PR moves to
+# another reviewer or is marked not for review, it withdraws that request and
+# assignment. It never pushes code or posts reviews: people run the review skill
+# locally and publish with their own credentials.
+#
+# Permissions:
+#   pull_requests: PR details, changed files, reviews, mergeability (read); requesting,
+#                  withdrawing and assigning a reviewer (write)
+#   members: withdrawing a review request; GitHub refuses it (422) while the PR has a
+#            pending team review request (e.g. from CODEOWNERS) the token can't see
+#   checks, statuses: the PR's CI status (GraphQL statusCheckRollup covers both)
+#   contents: the head commit the CI status hangs off
+#
+# Naming convention:
+#   Repo-local policy (per octo-sts): only DataDog/datadog-agent can grant this
+#   identity access, and it's implicitly scoped to this repo -- no `repositories:`
+#   list needed.
+#
+# Identity: rapid-agent-integrations/agent-integrations-review-bot k8s service
+# account, prod datacenter (us1.prod.dog; the bot runs as one pod there). Authenticates
+# via the sycamore (Ticino) OIDC issuer, not GitHub Actions.
+
+issuer: https://ticino.identity.local-cluster.local-dc.fabric.dog:8443/v1/issuer/sycamore
+subject_pattern: "rapid-agent-integrations\\.agent-integrations-review-bot@kubernetes\\.us1\\.prod\\.dog"
+
+claim_pattern:
+  email: "rapid-agent-integrations\\.agent-integrations-review-bot@kubernetes\\.us1\\.prod\\.dog"
+
+permissions:
+  checks: read
+  contents: read
+  members: read
+  metadata: read
+  pull_requests: write
+  statuses: read
