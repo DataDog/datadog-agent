@@ -1,4 +1,3 @@
 {
-  "test/new-e2e/tests/installer/host/host.go": 1,
-  "test/new-e2e/tests/ssi-gradual-rollout/registry.go": 1
+  "test/new-e2e/tests/installer/host/host.go": 1
 }
