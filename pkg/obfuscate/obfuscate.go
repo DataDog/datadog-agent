@@ -357,7 +357,7 @@ func NewObfuscator(cfg Config) *Obfuscator {
 	o := Obfuscator{
 		opts:              &cfg,
 		sqlOptsStr:        optsStr,
-		queryCache:        newMeasuredCache(cacheOptions{On: cfg.Cache.Enabled, Statsd: cfg.Statsd, MaxSize: cfg.Cache.MaxSize}),
+		queryCache:        newMeasuredCache(cacheOptions{On: cfg.Cache.Enabled, Statsd: cfg.Statsd, MaxSize: cfg.Cache.MaxSize, Log: cfg.FullLogger}),
 		sqlLiteralEscapes: atomic.NewBool(false),
 		log:               cfg.FullLogger,
 	}
