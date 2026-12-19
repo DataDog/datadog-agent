@@ -2728,6 +2728,11 @@
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
         },
         {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261216143248-9d6661fd0f4d"
+        },
+        {
           "importpath": "github.com/0intro/trivy-db",
           "sha256": "af0fa396aa85a5d7ef29a58b2f8c40a6000deb94e7c8bc4fa43287f6bd76261a",
           "version": "v0.0.0-20261104154053-a7b31d4c0932"
@@ -4655,7 +4660,7 @@
         {
           "importpath": "github.com/docker/cli",
           "sha256": "c43f3501c5704f110a12749dbcfb94f7c7a5b0d5fd5facb978626d31ce0cb821",
-          "version": "v29.10.1+incompatible"
+          "version": "v29.10.2+incompatible"
         },
         {
           "importpath": "github.com/docker/docker",
@@ -5728,6 +5733,11 @@
           "version": "v0.166.0"
         },
         {
+          "importpath": "github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl",
+          "sha256": "71f4716e6331627a39e507bd4d0bdd74aa70bcbccefc802291c768cbf58c10da",
+          "version": "v0.0.0-20261208213147-27f45fdc02d1"
+        },
+        {
           "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile",
           "sha256": "79a7e502bdabd435a793e89ae421767565ba746be59ef2179027143049b7e66c",
           "version": "v0.166.0"
@@ -6413,6 +6423,11 @@
           "version": "v0.166.0"
         },
         {
+          "importpath": "go.opentelemetry.io/collector/connector/forwardconnector",
+          "sha256": "369f9a54763a7a8e22fda7990c4813ddcd55bf8fefcd025fd051f7c55db6cd11",
+          "version": "v0.166.0"
+        },
+        {
           "importpath": "go.opentelemetry.io/collector/connector/xconnector",
           "sha256": "afee589b1f0e983d1ab8116fcb92dba6cbf7553dad166f4543908933ba63dfbf",
           "version": "v0.166.0"
@@ -6966,6 +6981,11 @@
           "importpath": "sigs.k8s.io/structured-merge-diff/v6",
           "sha256": "7a7ab164fd592cdd515af7f0e556d2a5e9277652506943ba98e3d6ee035abe2c",
           "version": "v6.4.2"
+        },
+        {
+          "importpath": "github.com/DataDog/fastjq",
+          "sha256": "54a4284f7906d30e7e63903bc4f7acb777c9850460087e33f4fc23e74db0adbc",
+          "version": "v0.0.0-20260506145947-c3336f252fa2"
         },
         {
           "importpath": "github.com/alecthomas/repr",
