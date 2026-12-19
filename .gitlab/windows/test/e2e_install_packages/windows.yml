@@ -99,6 +99,9 @@
 ## full tests
 new-e2e-windows-agent-msi-windows-server-a7-x86_64:
   stage: e2e_install_packages
+  variables:
+    E2E_BAZEL_GRPC_DIAG: "1"
+    DYNAMIC_TESTS_FLAG: ""
   extends:
     - .new-e2e_windows_a7_x86_64
     - .new-e2e_windows_installer_v7_tests
@@ -252,6 +255,8 @@ new-e2e-installer-windows:
     TEAM: windows-products
     FLEET_INSTALL_METHOD: "windows"
     E2E_USE_AWS_PROFILE: "false"
+    E2E_BAZEL_GRPC_DIAG: "1"
+    DYNAMIC_TESTS_FLAG: ""
     # FIXME(agent-devx): The retry script incorrectly runs the entire suite upon retry, not just the --run test
     MAX_RETRIES_FLAG: "--max-retries=0"
   parallel:
