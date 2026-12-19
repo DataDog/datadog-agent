@@ -8,6 +8,8 @@
 package redact
 
 import (
+	"encoding/json"
+	"io"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,6 +17,9 @@ import (
 
 // ScrubCRManifest scrubs sensitive information from a Custom Resource Manifest
 func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	if r.GroupVersionKind().GroupKind().String() == "DatadogGenericResource.datadoghq.com" {
+		scrubDatadogGenericResourceJSONSpec(r, scrubber)
+	}
 	// Custom resources can store configuration outside spec, such as Kong's config.
 	// Metadata is processed separately. Preserve resource identity fields.
 	fields := make(map[string]interface{}, len(r.Object))
@@ -30,6 +35,39 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	for key, value := range fields {
 		r.Object[key] = value
 	}
+}
+
+// scrubDatadogGenericResourceJSONSpec applies normal CR scrubbing to the JSON
+// encoded inside jsonSpec, retaining its string type and numeric precision.
+func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	spec, ok := r.Object["spec"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	raw, ok := spec["jsonSpec"].(string)
+	if !ok {
+		return
+	}
+
+	// Do not retain opaque input unless the entire JSON document can be scrubbed.
+	spec["jsonSpec"] = redactedSecret
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var value interface{}
+	if err := decoder.Decode(&value); err != nil {
+		return
+	}
+	if err := decoder.Decode(new(interface{})); err != io.EOF {
+		return
+	}
+	scrubValue(value, scrubber)
+	var encoded strings.Builder
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return
+	}
+	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
 }
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.
