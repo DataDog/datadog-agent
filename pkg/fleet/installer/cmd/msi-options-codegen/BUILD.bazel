@@ -1,0 +1,63 @@
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "msi_options_codegen_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/cmd/msi-options-codegen",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/fleet/installer",
+        "//pkg/fleet/installer/env",
+        "//pkg/fleet/installer/oci",
+    ],
+)
+
+go_binary(
+    name = "msi-options-codegen",
+    embed = [":msi_options_codegen_lib"],
+    visibility = ["//visibility:private"],
+)
+
+run_binary(
+    name = "msi_option_catalog",
+    outs = [
+        "MsiOptionCatalog.cs",
+        "MsiOptionCatalog.json",
+    ],
+    args = [
+        "-output",
+        "$(execpath MsiOptionCatalog.cs)",
+        "-manifest-output",
+        "$(execpath MsiOptionCatalog.json)",
+    ],
+    tool = ":msi-options-codegen",
+    visibility = ["//visibility:public"],
+)
+
+pkg_files(
+    name = "msi_option_catalog_files",
+    srcs = [":msi_option_catalog"],
+)
+
+# Stages the generated catalog into the MSI installer sources:
+# bazel run //pkg/fleet/installer/cmd/msi-options-codegen:install_msi_option_catalog -- --destdir=<AgentCustomActions dir>
+pkg_install(
+    name = "install_msi_option_catalog",
+    srcs = [":msi_option_catalog_files"],
+)
+
+dd_agent_go_test(
+    name = "msi-options-codegen_test",
+    srcs = ["main_test.go"],
+    embed = [":msi_options_codegen_lib"],
+    deps = [
+        "//pkg/fleet/installer",
+        "//pkg/fleet/installer/env",
+        "//pkg/fleet/installer/oci",
+        "@com_github_stretchr_testify//require",
+    ],
+)

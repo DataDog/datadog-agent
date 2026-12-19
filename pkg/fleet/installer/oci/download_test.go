@@ -414,10 +414,11 @@ func TestPackageURL(t *testing.T) {
 	tests := []test{
 		{site: "datad0g.com", pkg: "datadog-agent", version: "latest", expected: "oci://install.datad0g.com/agent-package:latest"},
 		{site: "datadoghq.com", pkg: "datadog-agent", version: "1.2.3", expected: "oci://install.datadoghq.com/agent-package:1.2.3"},
+		{site: "datadoghq.com", pkg: "datadog-apm-inject", version: "latest", expected: "oci://install.datadoghq.com/apm-inject-package:latest"},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.site, func(t *testing.T) {
+		t.Run(tt.pkg+"-"+tt.version, func(t *testing.T) {
 			actual := PackageURL(&env.Env{Site: tt.site}, tt.pkg, tt.version)
 			if actual != tt.expected {
 				t.Errorf("expected %s, got %s", tt.expected, actual)
