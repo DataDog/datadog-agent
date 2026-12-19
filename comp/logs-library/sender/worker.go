@@ -120,10 +120,15 @@ func (s *worker) run() {
 			sent := false
 			for !sent {
 				for _, destSender := range reliableDestinations {
-					// Drop non-MRF payloads to MRF destinations
+					// Never send non-MRF payloads to MRF destinations. While failover is
+					// off, skipping must not mark the payload as sent, so the worker waits
+					// for main as it does without MRF instead of dropping the payload.
 					if destSender.destination.IsMRF() && !payload.IsMRF() {
-						log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-						sent = true
+						// During an active failover main may be down for good: do not hold
+						// the MRF payloads queued behind this one on main.
+						if s.config.GetBool("multi_region_failover.failover_logs") {
+							sent = true
+						}
 						continue
 					}
 
@@ -165,16 +170,15 @@ func (s *worker) run() {
 			}
 
 			for i, destSender := range reliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
 					continue
 				}
 				// If an endpoint is stuck in the previous step, try to buffer the payloads if we have room to mitigate
 				// loss on intermittent failures.
 				if !destSender.lastSendSucceeded {
 					if !destSender.NonBlockingSend(payload) {
+						log.Debugf("Dropping payload for destination %s: its buffer is full while it retries", destSender.destination.Target())
 						tlmPayloadsDropped.Inc("true", strconv.Itoa(i))
 						tlmMessagesDropped.Add(float64(payload.Count()), "true", strconv.Itoa(i))
 					}
@@ -183,10 +187,8 @@ func (s *worker) run() {
 
 			// Attempt to send to unreliable destinations
 			for i, destSender := range unreliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
 					continue
 				}
 				if !destSender.NonBlockingSend(payload) {
