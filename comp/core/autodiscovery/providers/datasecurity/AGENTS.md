@@ -9,9 +9,9 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
   `cmd/agent/subcommands/run/command.go` when `configUtils.IsDataSecurityEnabled` is true.
   - It subscribes to the RC product once a DBM integration config for a supported platform
     exists, and re-checks every 10s until then.
-  - `update` receives the full set of RC paths on each call. It unschedules paths that are gone. For
-    every received path that builds, it unschedules the path's previous config, if any, and schedules
-    the new one, even when the payload is unchanged.
+  - `update` receives the full set of RC paths on each call. It unschedules every config the
+    previous call scheduled, then schedules one config per received path that builds, even when the
+    payload is unchanged. A path whose payload fails to decode or build is left unscheduled.
   - `buildCheckInstance` handles each sub task by its `entity.platform`. For a supported platform, it
     resolves the connection from the local DBM integration config whose host matches the entity's
     `database_host_name` (`resolveConnection`). Sub tasks with an unsupported platform or no matching
