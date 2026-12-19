@@ -9,10 +9,10 @@ package compliance
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/DataDog/datadog-agent/pkg/compliance/utils"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.yaml.in/yaml/v3"
 )
@@ -63,13 +63,12 @@ func findKubeletCRIEndpoint(ctx context.Context, hostroot string) string {
 // the kubelet config YAML at path, or "" if unset or unreadable.
 func readCRIEndpointFromConfig(path string) string {
 	const maxConfigSize = 1 << 19 // 512 KiB
-	f, err := os.Open(path)
+	f, info, err := utils.OpenRegularFile(path)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() > maxConfigSize {
+	if info.Size() > maxConfigSize {
 		return ""
 	}
 	var cfg struct {

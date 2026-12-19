@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The compliance module of the Security Agent, System Probe, and Cluster
+    Agent no longer stops responding when a Kubernetes component or database
+    command-line flag names a FIFO or another non-regular file. The content
+    of such files is no longer read.

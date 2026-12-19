@@ -7,7 +7,13 @@
 
 package compliance
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
 
 func TestCRIRuntimeFromEndpoint(t *testing.T) {
 	tests := []struct {
@@ -29,5 +35,31 @@ func TestCRIRuntimeFromEndpoint(t *testing.T) {
 				t.Errorf("criRuntimeFromEndpoint(%q) = %q, want %q", tt.endpoint, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReadCRIEndpointFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(config, []byte("containerRuntimeEndpoint: unix:///run/containerd/containerd.sock\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := readCRIEndpointFromConfig(config); got != "unix:///run/containerd/containerd.sock" {
+		t.Errorf("readCRIEndpointFromConfig(config) = %q", got)
+	}
+	done := make(chan string, 1)
+	go func() { done <- readCRIEndpointFromConfig(fifo) }()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Errorf("readCRIEndpointFromConfig(fifo) = %q, want empty", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("readCRIEndpointFromConfig(fifo) did not return")
 	}
 }

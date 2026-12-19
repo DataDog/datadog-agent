@@ -39,7 +39,7 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 	if len(uids) < 2 || len(gids) < 2 {
 		return nil, nil, errors.New("invalid process IDs")
 	}
-	f, err := root.Open(name)
+	f, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,6 +67,25 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 		return nil, nil, err
 	}
 	return b, fi, nil
+}
+
+// OpenRegularFile opens name for reading and fails unless it is a regular
+// file. Opening a FIFO returns at once instead of waiting for a writer.
+func OpenRegularFile(name string) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fmt.Errorf("file %s is not a regular file", name)
+	}
+	return f, fi, nil
 }
 
 func RootedGlob(hostroot string, glob string) []string {
