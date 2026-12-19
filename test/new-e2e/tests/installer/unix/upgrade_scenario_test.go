@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
@@ -68,7 +69,7 @@ func (s *upgradeScenarioSuite) testCatalog() daemon.Catalog {
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -84,7 +85,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 }
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript()
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
@@ -127,7 +128,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 	}
 
 	s.RunInstallScript("DD_AGENT_FLAVOR=datadog-fips-agent", "DD_OTELCOLLECTOR_ENABLED=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByPackageManager("datadog-fips-agent")
 	// The legacy install script does not forward the pipeline version to the DDOT download.
 	s.Env().RemoteHost.MustExecute("sudo datadog-installer extension install oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID() + " ddot")
@@ -176,7 +177,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 }
 
 func (s *upgradeScenarioSuite) TestBackendFailure() {
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
@@ -198,7 +199,7 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 }
 
 func (s *upgradeScenarioSuite) TestExperimentFailure() {
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
@@ -223,7 +224,7 @@ func (s *upgradeScenarioSuite) TestExperimentFailure() {
 
 func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -251,7 +252,7 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 }
 
 func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
@@ -270,7 +271,7 @@ func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
 
 func (s *upgradeScenarioSuite) TestPromoteWithoutExperiment() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -305,7 +306,7 @@ func (s *upgradeScenarioSuite) TestUpgradeWithProxy() {
 	}
 
 	s.RunInstallScript("DD_REMOTE_UPDATES=true") // No proxy during install, to avoid setting up the APT proxy
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 
 	// Set proxy config
@@ -331,7 +332,7 @@ func (s *upgradeScenarioSuite) TestUpgradeWithProxy() {
 
 func (s *upgradeScenarioSuite) TestRemoteInstallUninstall() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -485,7 +486,7 @@ func (s *upgradeScenarioSuite) TestUpgradeKeepsProcessManagerOptOut() {
 		s.T().Skip("The Ansible install method may not forward DD_PROCESS_MANAGER_ENABLED")
 	}
 
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.runInstallScriptAsRootWithOptOut()
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
