@@ -752,6 +752,8 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	}
 
 	imageName := c.images.UpdateImageName(imgInspect.ID, imgInspect.RepoTags, imgInspect.RepoDigests)
+	repoTags := docker.TagRefs(imgInspect.RepoTags)
+	repoDigests := docker.DigestRefs(imgInspect.RepoTags, imgInspect.RepoDigests)
 
 	sbom := newSBOM
 	existingImg, err := c.store.GetImage(imgInspect.ID)
@@ -776,7 +778,7 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	// not be able to inject them. For example, if we use the scanner from filesystem or
 	// if the `imgMeta` object does not contain all the metadata when it is sent.
 	// We add them here to make sure they are present.
-	sbom = sbomutil.UpdateSBOMRepoMetadata(sbom, imgInspect.RepoTags, imgInspect.RepoDigests)
+	sbom = sbomutil.UpdateSBOMRepoMetadata(sbom, repoTags, repoDigests)
 	csbom, err := sbomutil.CompressSBOM(sbom)
 	if err != nil {
 		log.Errorf("Failed to compress SBOM for image %s: %v", imgInspect.ID, err)
@@ -800,8 +802,8 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 			Name:   imageName,
 			Labels: labels,
 		},
-		RepoTags:     imgInspect.RepoTags,
-		RepoDigests:  imgInspect.RepoDigests,
+		RepoTags:     repoTags,
+		RepoDigests:  repoDigests,
 		SizeBytes:    imgInspect.Size,
 		OS:           imgInspect.Os,
 		OSVersion:    imgInspect.OsVersion,
