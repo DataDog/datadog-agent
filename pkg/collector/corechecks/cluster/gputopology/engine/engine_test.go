@@ -1016,3 +1016,40 @@ func TestStateStrings(t *testing.T) {
 	}
 	assert.Equal(t, []string{"unhealthy", "node_unavailable", "tainted", "no_allocatable", "missing_labels"}, got)
 }
+
+// TestHasGPU checks that HasGPU is true exactly for the nodes Compute
+// reports.
+func TestHasGPU(t *testing.T) {
+	for name, n := range map[string]Node{
+		"cpu":                {Name: "n"},
+		"cpu with other ext": {Name: "n", Capacity: map[string]int{"example.com/fpga": 2}},
+		"whole gpu":          {Name: "n", Capacity: map[string]int{"nvidia.com/gpu": 4}},
+		"plugin zeroed":      {Name: "n", Capacity: map[string]int{"amd.com/gpu": 0}},
+		"presence label":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.present": "true"}},
+		"presence false":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.present": "false"}},
+		"mig mixed":          {Name: "n", Capacity: map[string]int{"nvidia.com/mig-1g.10gb": 7}},
+		"mig keys at 0":      {Name: "n", Capacity: map[string]int{"nvidia.com/mig-1g.10gb": 0}},
+		"mig single label":   {Name: "n", Labels: map[string]string{labelGPUProduct: "NVIDIA-A100-SXM4-40GB-MIG-1g.5gb"}},
+		"shared renamed":     {Name: "n", Capacity: map[string]int{"nvidia.com/gpu.shared": 16}},
+		"shared at 0":        {Name: "n", Capacity: map[string]int{"nvidia.com/gpu.shared": 0}},
+		"replicas label":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.replicas": "4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reported := len(Compute(Topology{Levels: []string{HostnameLabel}}, []Node{n}, nil).Nodes) > 0
+			assert.Equal(t, reported, HasGPU(n))
+		})
+	}
+}
+
+func TestUntoleratedTaints(t *testing.T) {
+	n := Node{Name: "n", Capacity: map[string]int{"nvidia.com/gpu": 4}, Taints: []Taint{
+		{Key: "nvidia.com/gpu", Effect: EffectNoSchedule},
+		{Key: "nvidia.com/gpu", Effect: EffectNoExecute},
+		{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+		{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+		{Key: "soft", Effect: EffectPreferNoSchedule},
+	}}
+	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2], n.Taints[3]}, UntoleratedTaints(n, nil))
+	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2]}, UntoleratedTaints(n, []Toleration{{Key: "dedicated", Value: "gpu"}}))
+	assert.Empty(t, UntoleratedTaints(Node{Name: "cpu", Taints: n.Taints}, nil), "no GPU resource")
+}

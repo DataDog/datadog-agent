@@ -58,6 +58,37 @@ func TestDetectJobSchedulerEvents(t *testing.T) {
 	}
 }
 
+func TestDetectGPUTopology(t *testing.T) {
+	tests := []struct {
+		name       string
+		kubernetes bool
+		values     map[string]bool
+		want       bool
+	}{
+		{"all off", true, nil, false},
+		{"gpu topology without a scheduler", true, map[string]bool{"gpu_topology.enabled": true}, false},
+		{"gpu topology and kueue", true, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, true},
+		{"gpu topology and kai", true, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, true},
+		{"kueue only", true, map[string]bool{"cluster_agent.kueue.enabled": true}, false},
+		{"kai only", true, map[string]bool{"cluster_agent.kai_scheduler.enabled": true}, false},
+		{"not kubernetes", false, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.kubernetes {
+				t.Setenv("KUBERNETES", "yes")
+			} else {
+				t.Setenv("KUBERNETES", "")
+				t.Setenv("KUBERNETES_SERVICE_PORT", "")
+			}
+			features := FeatureMap{}
+			detectKubernetes(features, boolReader{values: tt.values})
+			_, got := features[GPUTopology]
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func Test_merge(t *testing.T) {
 	tests := []struct {
 		name string

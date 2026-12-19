@@ -49,6 +49,7 @@ func init() {
 	registerFeature(KubeOrchestratorExplorer)
 	registerFeature(KubeletConfigOrchestratorCheck)
 	registerFeature(JobSchedulerEvents)
+	registerFeature(GPUTopology)
 	registerFeature(ECSOrchestratorExplorer)
 	registerFeature(CloudFoundry)
 	registerFeature(Podman)
@@ -106,6 +107,9 @@ func detectKubernetes(features FeatureMap, cfg model.Reader) {
 		if (cfg.GetBool("cluster_agent.kueue.enabled") && cfg.GetBool("cluster_agent.kueue.events.enabled")) ||
 			(cfg.GetBool("cluster_agent.kai_scheduler.enabled") && cfg.GetBool("cluster_agent.kai_scheduler.events.enabled")) {
 			features[JobSchedulerEvents] = struct{}{}
+		}
+		if cfg.GetBool("gpu_topology.enabled") && (cfg.GetBool("cluster_agent.kueue.enabled") || cfg.GetBool("cluster_agent.kai_scheduler.enabled")) {
+			features[GPUTopology] = struct{}{}
 		}
 	}
 }

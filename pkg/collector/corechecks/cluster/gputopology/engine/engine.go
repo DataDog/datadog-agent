@@ -8,6 +8,7 @@ package engine
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -315,9 +316,13 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 			res.Nodes = append(res.Nodes, k)
 		}
 	}
-	slices.SortFunc(res.Nodes, func(a, b NodeCount) int {
+	// sort.Slice rather than slices.SortFunc, to keep the binary small: every
+	// generic instantiation over a value struct adds code. The comparators are
+	// total orders, so stability doesn't matter.
+	sort.Slice(res.Nodes, func(i, j int) bool {
+		a, b := res.Nodes[i], res.Nodes[j]
 		return cmp.Or(cmp.Compare(a.State, b.State), cmp.Compare(a.GPUResource, b.GPUResource),
-			cmp.Compare(a.GPUType, b.GPUType), cmp.Compare(a.SlicingMode, b.SlicingMode), cmp.Compare(a.SharingMode, b.SharingMode))
+			cmp.Compare(a.GPUType, b.GPUType), cmp.Compare(a.SlicingMode, b.SlicingMode), cmp.Compare(a.SharingMode, b.SharingMode)) < 0
 	})
 
 	for _, u := range units(all) {
@@ -326,8 +331,9 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 		res.Resources = append(res.Resources, rr)
 		res.Overcommits = append(res.Overcommits, overcommits...)
 	}
-	slices.SortFunc(res.Overcommits, func(a, b Overcommit) int {
-		return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Resource, b.Resource))
+	sort.Slice(res.Overcommits, func(i, j int) bool {
+		a, b := res.Overcommits[i], res.Overcommits[j]
+		return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Resource, b.Resource)) < 0
 	})
 	return res
 }
@@ -435,7 +441,9 @@ func computeLevel(hosts []host, depth int, sizes []int) LevelResult {
 		}
 		lvl.DomainStats = append(lvl.DomainStats, *d)
 	}
-	slices.SortFunc(lvl.DomainStats, func(a, b Domain) int { return slices.Compare(a.Path, b.Path) })
+	sort.Slice(lvl.DomainStats, func(i, j int) bool {
+		return slices.Compare(lvl.DomainStats[i].Path, lvl.DomainStats[j].Path) < 0
+	})
 	return lvl
 }
 
@@ -458,6 +466,6 @@ func units(nodes []classified) []unit {
 			}
 		}
 	}
-	slices.SortFunc(out, compareUnits)
+	sort.Slice(out, func(i, j int) bool { return compareUnits(out[i], out[j]) < 0 })
 	return out
 }

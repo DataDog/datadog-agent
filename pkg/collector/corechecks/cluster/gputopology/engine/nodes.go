@@ -124,7 +124,19 @@ type classified struct {
 	path             []string // label values for every level, nil if missing_labels
 }
 
-// classify returns the node's states, or false for a node with no GPU at all.
+// HasGPU tells whether Compute reports the node at all: it has a modelled GPU
+// resource in capacity (at any value), a GPU presence label, or NVIDIA MIG or
+// GPU sharing (reported as unsupported). It is the cheap test for a node with
+// no GPU, which Compute ignores.
+func HasGPU(n Node) bool {
+	if r, _, _ := unsupported(n); r != "" {
+		return true
+	}
+	return len(attributedResources(n)) > 0
+}
+
+// classify returns the node's states, or false for a node with no GPU at all
+// (see HasGPU).
 func classify(n Node, levels []string, implicit bool, tols []Toleration) (classified, bool) {
 	c := classified{node: n, states: map[string]NodeState{}, gpuTypes: map[string]string{}}
 	resources := attributedResources(n)
@@ -387,6 +399,23 @@ func (t Toleration) tolerates(taint Taint) bool {
 		return t.Value == taint.Value
 	}
 	return false
+}
+
+// UntoleratedTaints returns the NoSchedule and NoExecute taints of a node that
+// a pod requesting one of its GPU resources doesn't tolerate, with the same
+// rule Compute uses for the tainted state.
+func UntoleratedTaints(n Node, tols []Toleration) []Taint {
+	resources := attributedResources(n)
+	var out []Taint
+	for _, taint := range n.Taints {
+		for _, r := range resources {
+			if !tolerated([]Taint{taint}, tols, r) {
+				out = append(out, taint)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // tolerated reports whether every NoSchedule/NoExecute taint is tolerated by
