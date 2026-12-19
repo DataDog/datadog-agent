@@ -12,15 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dockeragentparams"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 	scendocker "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2docker"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	awsdocker "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
-
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dockeragentparams"
-
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +29,7 @@ var clusterAgentDockerCompose string
 
 // buildClusterAgentImagePath constructs the cluster agent FIPS image path
 // following the same logic as dockerClusterAgentFullImagePath()
-func buildClusterAgentImagePath() string {
+func buildClusterAgentImagePath(registry string) string {
 	pipelineID := os.Getenv("E2E_PIPELINE_ID")
 	commitSHA := os.Getenv("E2E_COMMIT_SHA")
 
@@ -38,7 +37,6 @@ func buildClusterAgentImagePath() string {
 		panic("E2E_PIPELINE_ID and E2E_COMMIT_SHA must be set for FIPS cluster agent tests")
 	}
 	tag := fmt.Sprintf("%s-%s-fips", pipelineID, commitSHA)
-	registry := "669783387624.dkr.ecr.us-east-1.amazonaws.com"
 
 	return fmt.Sprintf("%s/cluster-agent-qa:%s", registry, tag)
 }
@@ -52,15 +50,17 @@ func TestFIPSCiphersClusterAgentSuite(t *testing.T) {
 	require.NotEmpty(t, os.Getenv("E2E_COMMIT_SHA"), "E2E_COMMIT_SHA must be set")
 	require.NotEmpty(t, os.Getenv("E2E_PIPELINE_ID"), "E2E_PIPELINE_ID must be set")
 
-	// Build cluster agent image path for provisioning (needed by docker-compose)
-	clusterAgentImage := buildClusterAgentImagePath()
-
 	e2e.Run(
 		t,
 		&fipsServerClusterAgentSuite{},
 		e2e.WithProvisioner(
-			awsdocker.Provisioner(
-				awsdocker.WithRunOptions(
+			provisioners.NewTypedPulumiProvisioner("aws-ec2docker-fips-cluster-agent", func(ctx *pulumi.Context, env *environments.DockerHost) error {
+				awsEnv, err := aws.NewEnvironment(ctx)
+				if err != nil {
+					return err
+				}
+				clusterAgentImage := buildClusterAgentImagePath(awsEnv.InternalRegistry())
+				runParams := scendocker.GetParams(
 					scendocker.WithoutFakeIntake(),
 					scendocker.WithAgentOptions(
 						dockeragentparams.WithFIPS(),
@@ -69,8 +69,9 @@ func TestFIPSCiphersClusterAgentSuite(t *testing.T) {
 							"CLUSTER_AGENT_IMAGE": pulumi.String(clusterAgentImage),
 						}),
 					),
-				),
-			),
+				)
+				return scendocker.Run(ctx, awsEnv, env, runParams)
+			}, nil),
 		),
 		e2e.WithSkipDeleteOnFailure(),
 	)
