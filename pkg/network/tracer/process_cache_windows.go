@@ -9,6 +9,10 @@ package tracer
 
 import "github.com/DataDog/datadog-agent/pkg/network/events"
 
+// defaultProcfsResolver is nil: Windows has no procfs to recover processes
+// missing from the process cache from
+var defaultProcfsResolver func(pid uint32) *events.Process
+
 func rescueEventWithProcfs(_ *events.Process) *events.Process {
 	return nil
 }

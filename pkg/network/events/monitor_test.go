@@ -362,3 +362,20 @@ func TestEventHandleTracerTags(t *testing.T) {
 		assert.Empty(t, receivedProc.Tags, "should have no tags")
 	})
 }
+
+func TestTagsFromEnv(t *testing.T) {
+	tags := TagsFromEnv([]string{
+		"PATH=/usr/bin",
+		"DD_SERVICE=web",
+		"DD_ENV=prod",
+		"DD_VERSION=",
+		"DD_AGENT_HOST=localhost",
+	})
+	assert.ElementsMatch(t, []*intern.Value{
+		intern.GetByString("service:web"),
+		intern.GetByString("env:prod"),
+	}, tags)
+
+	assert.Empty(t, TagsFromEnv([]string{"PATH=/usr/bin"}))
+	assert.Empty(t, TagsFromEnv(nil))
+}
