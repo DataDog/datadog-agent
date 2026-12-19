@@ -995,6 +995,7 @@ require (
 	go.opentelemetry.io/collector/config/configtls v1.72.0 // indirect
 	go.opentelemetry.io/collector/connector v0.166.0 // indirect
 	go.opentelemetry.io/collector/connector/connectortest v0.166.0 // indirect
+	go.opentelemetry.io/collector/connector/forwardconnector v0.166.0 // indirect
 	go.opentelemetry.io/collector/connector/xconnector v0.166.0 // indirect
 	go.opentelemetry.io/collector/consumer/consumererror v0.166.0 // indirect
 	go.opentelemetry.io/collector/consumer/consumererror/xconsumererror v0.166.0 // indirect
