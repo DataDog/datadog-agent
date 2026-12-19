@@ -37,7 +37,7 @@ replace (
 )
 
 require (
-	cel.dev/cel-go v0.32.0
+	cel.dev/cel-go v0.33.4
 	code.cloudfoundry.org/bbs v1.30.0
 	code.cloudfoundry.org/bbs/models v1.37.0
 	code.cloudfoundry.org/garden v0.15.0
