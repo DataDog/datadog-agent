@@ -108,6 +108,7 @@ pkg_filegroup(
     srcs = [
         ":dirs",
         ":example_config",
+        ":secret_generic_connector_binary",
         "//cmd/agent/dist:all_files",
         "//cmd/agent/dist:all_python_files",
         "//packages/agent/python-scripts:all_files",
