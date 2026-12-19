@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    A distribution sample with a very small sample rate, or a check histogram
+    bucket with a very large count, no longer makes memory grow with that
+    weight. A distribution now counts at most 268,431,360 weighted values per
+    context and interval; further weighted samples in that interval count once.
+    This applies to DogStatsD in the Agent, standalone DogStatsD, the IoT Agent
+    and serverless-init, and to check histogram buckets in the Agent and the
+    Cluster Agent.
