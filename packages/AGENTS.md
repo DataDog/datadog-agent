@@ -92,13 +92,13 @@ hardcoding; it reads the pipeline-injected compression level when available.
 |---|---|---|---|
 | Main agent (Linux) | `omnibus/config/projects/agent.rb` | `//packages/agent/linux` | Mostly complete |
 | Agent product bundle | `omnibus/config/software/datadog-agent.rb` | `//packages/agent/product` | In progress — many TODO comments |
-| Agent dependencies | `omnibus/config/software/datadog-agent-dependencies.rb` | `//packages/agent/dependencies` | In progress |
+| Agent dependencies | `omnibus/config/software/datadog-agent.rb` | `//packages/agent/dependencies` | In progress |
 | DogStatsD | `omnibus/config/projects/dogstatsd.rb` | `//packages/dogstatsd` | Skeleton only |
 | IoT Agent | `omnibus/config/projects/iot-agent.rb` | `//packages/iot` | Skeleton only |
 | DDot / OTel | `omnibus/config/projects/ddot.rb` | `//packages/ddot` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | Installer | `omnibus/config/projects/installer.rb` | *(not started)* | Not started |
 | Agent binaries | `omnibus/config/projects/agent-binaries.rb` | *(not started)* | Not started |
-| Embedded runtime | `omnibus/config/software/python3.rb` + others | `//packages/install_dir/embedded` | In progress |
+| Embedded runtime | `omnibus/config/software/datadog-agent-integrations-py3.rb` + others | `//packages/install_dir/embedded` | In progress |
 
 ## Migration Playbook
 
