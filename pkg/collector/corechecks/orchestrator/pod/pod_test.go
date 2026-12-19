@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,8 +34,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
@@ -115,6 +118,7 @@ type PodTestSuite struct {
 	sender       *fakeSender
 	kubeUtil     kubelet.KubeUtilInterface
 	tagger       taggermock.Mock
+	podHandlers  processors.Handlers
 }
 
 func (suite *PodTestSuite) SetupSuite() {
@@ -151,10 +155,11 @@ func (suite *PodTestSuite) SetupSuite() {
 	fakeTagger := taggerfxmock.SetupFakeTagger(suite.T())
 	suite.tagger = fakeTagger
 
+	suite.podHandlers = k8sProcessors.NewPodHandlers(mockConfig, mockStore, fakeTagger)
 	suite.check = &Check{
 		cfg:       mockConfig,
 		sender:    sender,
-		processor: processors.NewProcessor(k8sProcessors.NewPodHandlers(mockConfig, mockStore, fakeTagger)),
+		processor: processors.NewProcessor(suite.podHandlers),
 		hostName:  testHostName,
 		config:    oconfig.NewDefaultOrchestratorConfig(nil),
 		tagger:    fakeTagger,
@@ -213,6 +218,52 @@ func TestNewCheckInfraTags(t *testing.T) {
 			require.Equal(t, tc.expected, check.config.ExtraTags)
 		})
 	}
+}
+
+// TestPodCheckManifestPipeline checks that, with the dedicated manifest pipeline, the pod check sends the same pods and
+// manifests as without it.
+func (suite *PodTestSuite) TestPodCheckManifestPipeline() {
+	cacheKey := cache.BuildAgentKey(constants.ClusterIDCacheKey)
+	cachedClusterID, found := cache.Cache.Get(cacheKey)
+	if !found {
+		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
+	}
+	config := suite.check.config
+	defer func() {
+		cache.Cache.Set(cacheKey, cachedClusterID, cache.NoExpiration)
+		suite.check.config, suite.check.manifestProcessor = config, nil
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache().Flush()
+	}()
+
+	// run runs the check with empty caches, and returns what it sent without the group IDs, which each run changes.
+	run := func(manifestPipeline bool) (pods, manifests []process.MessageBody) {
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache().Flush()
+		suite.sender.pods, suite.sender.manifests = nil, nil
+		pipelineConfig := *config
+		pipelineConfig.IsManifestCollectionEnabled = true
+		pipelineConfig.ManifestPipelineEnabled = manifestPipeline
+		suite.check.config, suite.check.manifestProcessor = &pipelineConfig, nil
+		if manifestPipeline {
+			suite.check.manifestProcessor = manifest.NewProcessor(suite.podHandlers)
+		}
+		require.NoError(suite.T(), suite.check.Run())
+		for _, message := range append(slices.Clone(suite.sender.pods), suite.sender.manifests...) {
+			switch m := message.(type) {
+			case *process.CollectorPod:
+				m.GroupId = 0
+			case *process.CollectorManifest:
+				m.GroupId = 0
+			}
+		}
+		return suite.sender.pods, suite.sender.manifests
+	}
+
+	wantPods, wantManifests := run(false)
+	gotPods, gotManifests := run(true)
+	require.Equal(suite.T(), wantPods, gotPods)
+	require.Equal(suite.T(), wantManifests, gotManifests)
 }
 
 func (suite *PodTestSuite) TestPodCheck() {

@@ -10,6 +10,7 @@ package pod
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/benbjohnson/clock"
 	"go.uber.org/atomic"
@@ -25,6 +26,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -62,6 +64,9 @@ type Check struct {
 	cfg          config.Component
 	tagger       tagger.Component
 	agentVersion *model.AgentVersion
+
+	// manifestProcessor processes the pods in the dedicated manifest pipeline, when it is enabled.
+	manifestProcessor *manifest.Processor
 }
 
 // Factory creates a new check factory
@@ -117,7 +122,11 @@ func (c *Check) Configure(
 	}
 
 	if c.processor == nil {
-		c.processor = processors.NewProcessor(k8sProcessors.NewPodHandlers(c.cfg, c.store, c.tagger))
+		podHandlers := k8sProcessors.NewPodHandlers(c.cfg, c.store, c.tagger)
+		c.processor = processors.NewProcessor(podHandlers)
+		if c.config.ManifestPipelineEnabled {
+			c.manifestProcessor = manifest.NewProcessor(podHandlers)
+		}
 	}
 
 	if c.sender == nil {
@@ -186,7 +195,7 @@ func (c *Check) Run() error {
 			MsgGroupID:       groupID,
 			NodeType:         orchestrator.K8sPod,
 			ClusterID:        c.clusterID,
-			ManifestProducer: true,
+			ManifestProducer: c.manifestProcessor == nil,
 			Kind:             kubernetes.PodKind,
 			APIVersion:       utilTypes.PodVersion,
 			CollectorGroup:   utilTypes.PodGroup,
@@ -206,7 +215,16 @@ func (c *Check) Run() error {
 	orchestrator.SetCacheStats(listed, processed, ctx.NodeType)
 
 	c.sender.OrchestratorMetadata(processResult.MetadataMessages, c.clusterID, int(orchestrator.K8sPod))
-	c.sender.OrchestratorManifest(processResult.ManifestMessages, c.clusterID)
+	manifestMessages := processResult.ManifestMessages
+	if c.manifestProcessor != nil {
+		// The dedicated manifest pipeline processes the pods again, with its own cache of sent pods.
+		manifests, err := c.manifestProcessor.Process(ctx, podList)
+		if err != nil {
+			return fmt.Errorf("unable to process pod manifests: %w", err)
+		}
+		manifestMessages = c.manifestProcessor.Messages(ctx, manifests)
+	}
+	c.sender.OrchestratorManifest(manifestMessages, c.clusterID)
 
 	return nil
 }
