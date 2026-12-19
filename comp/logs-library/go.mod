@@ -37,7 +37,7 @@ require (
 	github.com/DataDog/fastjq v0.0.0-20260506145947-c3336f252fa2
 	github.com/benbjohnson/clock v1.3.5
 	github.com/go-json-experiment/json v1.27.2
-	github.com/gobwas/glob v0.2.3
+	github.com/gobwas/glob v1.0.0
 	github.com/goccy/go-json v0.12.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v1.5.0
 	github.com/stretchr/testify v1.12.1
