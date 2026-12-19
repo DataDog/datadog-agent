@@ -124,7 +124,12 @@ func (f *OTelSyncForwarder) sendHTTPTransactions(ctx context.Context, transactio
 			}
 			origHandler(tx, statusCode, body, err)
 		}
-		if err := txn.Process(ctx, f.config, f.log, f.secrets, f.client, nil); err != nil {
+		err := txn.Process(ctx, f.config, f.log, f.secrets, f.client, nil)
+		if errors.Is(err, transaction.ErrCancelledNotRetried) {
+			errs = multierr.Append(errs, ctx.Err())
+			break
+		}
+		if err != nil {
 			errs = multierr.Append(errs, err)
 		} else if permanentErr != nil {
 			errs = multierr.Append(errs, permanentErr)
