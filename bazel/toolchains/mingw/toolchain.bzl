@@ -36,7 +36,6 @@ _TOOL_NAMES = [
 def _impl(ctx):
     gpp_tool = tool(path = "bin/g++.exe")
     gcc_tool = tool(path = "bin/gcc.exe")
-    as_tool = tool(path = "bin/as.exe")
     ar_tool = tool(path = "bin/ar.exe")
 
     tool_paths = [
@@ -122,11 +121,11 @@ def _impl(ctx):
                     enabled = True,
                     tools = [gcc_tool],
                 ),
-                # .s files (pure assembly) go straight to as.
+                # .s files go through gcc so compiler flags (-O2, -g, -D..., -c) are accepted by the driver.
                 action_config(
                     action_name = ACTION_NAMES.assemble,
                     enabled = True,
-                    tools = [as_tool],
+                    tools = [gcc_tool],
                 ),
                 # g++ for linking covers both C and C++ link cases.
                 action_config(

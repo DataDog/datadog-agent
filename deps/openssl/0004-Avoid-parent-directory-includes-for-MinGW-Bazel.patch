@@ -1,0 +1,574 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Datadog Agent Build <agent-build@datadoghq.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Avoid parent-directory includes for MinGW Bazel builds
+
+On Windows, MinGW GCC resolves '..' include paths via GetFinalPathNameByHandle,
+dereferencing Bazel's external/<repo> junction to an absolute path outside the
+execroot and failing Bazel's header inclusion check. Rewrite parent-directory
+includes to repo-root-relative paths already covered by -I.
+---
+diff --git a/apps/lib/cmp_mock_srv.c b/apps/lib/cmp_mock_srv.c
+--- a/apps/lib/cmp_mock_srv.c
++++ b/apps/lib/cmp_mock_srv.c
+@@ -10,7 +10,7 @@
+ 
+ #include "apps.h"
+ #include "cmp_mock_srv.h"
+-#include "../../crypto/cmp/cmp_local.h" /* for access to msg->protection */
++#include "crypto/cmp/cmp_local.h" /* for access to msg->protection */
+ 
+ #include <openssl/cmp.h>
+ #include <openssl/err.h>
+diff --git a/crypto/async/arch/async_null.c b/crypto/async/arch/async_null.c
+--- a/crypto/async/arch/async_null.c
++++ b/crypto/async/arch/async_null.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ /* This must be the first #include file */
+-#include "../async_local.h"
++#include "crypto/async/async_local.h"
+ 
+ #ifdef ASYNC_NULL
+ int ASYNC_is_capable(void)
+diff --git a/crypto/async/arch/async_posix.c b/crypto/async/arch/async_posix.c
+--- a/crypto/async/arch/async_posix.c
++++ b/crypto/async/arch/async_posix.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ /* This must be the first #include file */
+-#include "../async_local.h"
++#include "crypto/async/async_local.h"
+ 
+ #ifdef ASYNC_POSIX
+ 
+diff --git a/crypto/async/arch/async_win.c b/crypto/async/arch/async_win.c
+--- a/crypto/async/arch/async_win.c
++++ b/crypto/async/arch/async_win.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ /* This must be the first #include file */
+-#include "../async_local.h"
++#include "crypto/async/async_local.h"
+ 
+ #ifdef ASYNC_WIN
+ 
+diff --git a/crypto/bn/asm/x86_64-gcc.c b/crypto/bn/asm/x86_64-gcc.c
+--- a/crypto/bn/asm/x86_64-gcc.c
++++ b/crypto/bn/asm/x86_64-gcc.c
+@@ -7,10 +7,10 @@
+  * https://www.openssl.org/source/license.html
+  */
+ 
+-#include "../bn_local.h"
++#include "crypto/bn/bn_local.h"
+ #if !(defined(__GNUC__) && __GNUC__ >= 2)
+ /* clang-format off */
+-# include "../bn_asm.c"         /* kind of dirty hack for Sun Studio */
++# include "crypto/bn/bn_asm.c"         /* kind of dirty hack for Sun Studio */
+ /* clang-format on */
+ #else
+ /*-
+diff --git a/crypto/dso/dso_vms.c b/crypto/dso/dso_vms.c
+--- a/crypto/dso/dso_vms.c
++++ b/crypto/dso/dso_vms.c
+@@ -19,7 +19,7 @@
+ #include <stsdef.h>
+ #include <descrip.h>
+ #include <starlet.h>
+-#include "../vms_rms.h"
++#include "crypto/vms_rms.h"
+ 
+ /* Some compiler options may mask the declaration of "_malloc32". */
+ #define DSO_MALLOC OPENSSL_malloc
+diff --git a/crypto/ec/curve448/arch_32/f_impl32.c b/crypto/ec/curve448/arch_32/f_impl32.c
+--- a/crypto/ec/curve448/arch_32/f_impl32.c
++++ b/crypto/ec/curve448/arch_32/f_impl32.c
+@@ -19,7 +19,7 @@
+ NON_EMPTY_TRANSLATION_UNIT
+ #else
+ 
+-#include "../field.h"
++#include "crypto/ec/curve448/field.h"
+ 
+ void ossl_gf_mul(gf_s *RESTRICT cs, const gf as, const gf bs)
+ {
+diff --git a/crypto/ec/curve448/arch_64/f_impl64.c b/crypto/ec/curve448/arch_64/f_impl64.c
+--- a/crypto/ec/curve448/arch_64/f_impl64.c
++++ b/crypto/ec/curve448/arch_64/f_impl64.c
+@@ -19,7 +19,7 @@
+ NON_EMPTY_TRANSLATION_UNIT
+ #else
+ 
+-#include "../field.h"
++#include "crypto/ec/curve448/field.h"
+ 
+ void ossl_gf_mul(gf_s *RESTRICT cs, const gf as, const gf bs)
+ {
+diff --git a/crypto/ocsp/v3_ocsp.c b/crypto/ocsp/v3_ocsp.c
+--- a/crypto/ocsp/v3_ocsp.c
++++ b/crypto/ocsp/v3_ocsp.c
+@@ -14,7 +14,7 @@
+ #include <openssl/ocsp.h>
+ #include "ocsp_local.h"
+ #include <openssl/x509v3.h>
+-#include "../x509/ext_dat.h"
++#include "crypto/x509/ext_dat.h"
+ 
+ /*
+  * OCSP extensions and a couple of CRL entry extensions
+diff --git a/crypto/sm3/legacy_sm3.c b/crypto/sm3/legacy_sm3.c
+--- a/crypto/sm3/legacy_sm3.c
++++ b/crypto/sm3/legacy_sm3.c
+@@ -9,7 +9,7 @@
+  */
+ 
+ #include "crypto/evp.h"
+-#include "../evp/legacy_meth.h"
++#include "crypto/evp/legacy_meth.h"
+ #include "internal/sm3.h"
+ 
+ IMPLEMENT_LEGACY_EVP_MD_METH_LC(sm3_int, ossl_sm3)
+diff --git a/engines/e_padlock.c b/engines/e_padlock.c
+--- a/engines/e_padlock.c
++++ b/engines/e_padlock.c
+@@ -153,7 +153,7 @@
+ #define AES_set_encrypt_key padlock_aes_set_encrypt_key
+ #define AES_set_decrypt_key padlock_aes_set_decrypt_key
+ /* clang-format off */
+-#   include "../crypto/aes/aes_core.c"
++#   include "crypto/aes/aes_core.c"
+ /* clang-format on */
+ #endif
+ 
+diff --git a/ssl/quic/quic_channel.c b/ssl/quic/quic_channel.c
+--- a/ssl/quic/quic_channel.c
++++ b/ssl/quic/quic_channel.c
+@@ -19,7 +19,7 @@
+ #include "internal/quic_txp.h"
+ #include "internal/quic_tls.h"
+ #include "internal/quic_ssl.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "quic_channel_local.h"
+ #include "quic_port_local.h"
+ #include "quic_engine_local.h"
+diff --git a/ssl/quic/quic_engine.c b/ssl/quic/quic_engine.c
+--- a/ssl/quic/quic_engine.c
++++ b/ssl/quic/quic_engine.c
+@@ -11,7 +11,7 @@
+ #include "internal/quic_port.h"
+ #include "quic_engine_local.h"
+ #include "quic_port_local.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ /*
+  * QUIC Engine
+diff --git a/ssl/quic/quic_local.h b/ssl/quic/quic_local.h
+--- a/ssl/quic/quic_local.h
++++ b/ssl/quic/quic_local.h
+@@ -22,7 +22,7 @@
+ #include "internal/quic_channel.h"
+ #include "internal/quic_reactor.h"
+ #include "internal/quic_thread_assist.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "quic_obj_local.h"
+ 
+ #ifndef OPENSSL_NO_QUIC
+diff --git a/ssl/quic/quic_obj_local.h b/ssl/quic/quic_obj_local.h
+--- a/ssl/quic/quic_obj_local.h
++++ b/ssl/quic/quic_obj_local.h
+@@ -13,7 +13,7 @@
+ #include <openssl/ssl.h>
+ #include "internal/quic_predef.h"
+ #include "internal/quic_engine.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ #ifndef OPENSSL_NO_QUIC
+ 
+diff --git a/ssl/quic/quic_port.c b/ssl/quic/quic_port.c
+--- a/ssl/quic/quic_port.c
++++ b/ssl/quic/quic_port.c
+@@ -17,7 +17,7 @@
+ #include "quic_channel_local.h"
+ #include "quic_engine_local.h"
+ #include "quic_local.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include <openssl/rand.h>
+ 
+ /*
+diff --git a/ssl/quic/quic_record_rx.c b/ssl/quic/quic_record_rx.c
+--- a/ssl/quic/quic_record_rx.c
++++ b/ssl/quic/quic_record_rx.c
+@@ -13,7 +13,7 @@
+ #include "quic_record_rx_local.h"
+ #include "internal/common.h"
+ #include "internal/list.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ /*
+  * Mark a packet in a bitfield.
+diff --git a/ssl/quic/quic_record_shared.c b/ssl/quic/quic_record_shared.c
+--- a/ssl/quic/quic_record_shared.c
++++ b/ssl/quic/quic_record_shared.c
+@@ -1,7 +1,7 @@
+ #include "quic_record_shared.h"
+ #include "internal/quic_record_util.h"
+ #include "internal/common.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ /* Constants used for key derivation in QUIC v1. */
+ static const unsigned char quic_v1_iv_label[] = {
+diff --git a/ssl/quic/quic_record_tx.c b/ssl/quic/quic_record_tx.c
+--- a/ssl/quic/quic_record_tx.c
++++ b/ssl/quic/quic_record_tx.c
+@@ -13,7 +13,7 @@
+ #include "internal/common.h"
+ #include "quic_record_shared.h"
+ #include "internal/list.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ /*
+  * TXE
+diff --git a/ssl/quic/quic_record_util.c b/ssl/quic/quic_record_util.c
+--- a/ssl/quic/quic_record_util.c
++++ b/ssl/quic/quic_record_util.c
+@@ -11,7 +11,7 @@
+ #include "internal/quic_record_rx.h"
+ #include "internal/quic_record_tx.h"
+ #include "internal/quic_wire_pkt.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include <openssl/kdf.h>
+ #include <openssl/core_names.h>
+ 
+diff --git a/ssl/quic/quic_rx_depack.c b/ssl/quic/quic_rx_depack.c
+--- a/ssl/quic/quic_rx_depack.c
++++ b/ssl/quic/quic_rx_depack.c
+@@ -20,7 +20,7 @@
+ 
+ #include "quic_local.h"
+ #include "quic_channel_local.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ /*
+  * Helper functions to process different frame types.
+diff --git a/ssl/quic/quic_tls.c b/ssl/quic/quic_tls.c
+--- a/ssl/quic/quic_tls.c
++++ b/ssl/quic/quic_tls.c
+@@ -9,7 +9,7 @@
+ #include <openssl/ssl.h>
+ #include "internal/recordmethod.h"
+ #include "internal/quic_tls.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "internal/quic_record_util.h"
+ #include "internal/quic_error.h"
+ #include "internal/quic_types.h"
+diff --git a/ssl/quic/quic_tls_api.c b/ssl/quic/quic_tls_api.c
+--- a/ssl/quic/quic_tls_api.c
++++ b/ssl/quic/quic_tls_api.c
+@@ -10,7 +10,7 @@
+ #include <openssl/ssl.h>
+ #include "internal/ssl_unwrap.h"
+ #include "internal/quic_tls.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ 
+ static int crypto_send_cb(const unsigned char *buf, size_t buf_len,
+     size_t *consumed, void *arg)
+diff --git a/ssl/quic/quic_trace.c b/ssl/quic/quic_trace.c
+--- a/ssl/quic/quic_trace.c
++++ b/ssl/quic/quic_trace.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ #include <openssl/bio.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "internal/quic_trace.h"
+ #include "internal/quic_ssl.h"
+ #include "internal/quic_channel.h"
+diff --git a/ssl/record/rec_layer_d1.c b/ssl/record/rec_layer_d1.c
+--- a/ssl/record/rec_layer_d1.c
++++ b/ssl/record/rec_layer_d1.c
+@@ -9,7 +9,7 @@
+ 
+ #include <stdio.h>
+ #include <errno.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include <openssl/evp.h>
+ #include <openssl/buffer.h>
+ #include "record_local.h"
+diff --git a/ssl/record/rec_layer_s3.c b/ssl/record/rec_layer_s3.c
+--- a/ssl/record/rec_layer_s3.c
++++ b/ssl/record/rec_layer_s3.c
+@@ -13,8 +13,8 @@
+ #include <limits.h>
+ #include <errno.h>
+ #include <assert.h>
+-#include "../ssl_local.h"
+-#include "../quic/quic_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/quic/quic_local.h"
+ #include <openssl/evp.h>
+ #include <openssl/buffer.h>
+ #include <openssl/rand.h>
+diff --git a/ssl/record/methods/dtls_meth.c b/ssl/record/methods/dtls_meth.c
+--- a/ssl/record/methods/dtls_meth.c
++++ b/ssl/record/methods/dtls_meth.c
+@@ -8,8 +8,8 @@
+  */
+ 
+ #include <assert.h>
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ /* mod 128 saturating subtract of two 64-bit values in big-endian order */
+diff --git a/ssl/record/methods/ktls_meth.c b/ssl/record/methods/ktls_meth.c
+--- a/ssl/record/methods/ktls_meth.c
++++ b/ssl/record/methods/ktls_meth.c
+@@ -10,8 +10,8 @@
+ #include <openssl/evp.h>
+ #include <openssl/core_names.h>
+ #include <openssl/rand.h>
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ #include "internal/ktls.h"
+ 
+diff --git a/ssl/record/methods/recmethod_local.h b/ssl/record/methods/recmethod_local.h
+--- a/ssl/record/methods/recmethod_local.h
++++ b/ssl/record/methods/recmethod_local.h
+@@ -10,8 +10,8 @@
+ #include <openssl/bio.h>
+ #include <openssl/ssl.h>
+ #include <openssl/err.h>
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ 
+ typedef struct dtls_bitmap_st {
+     /* Track 64 packets */
+diff --git a/ssl/record/methods/ssl3_meth.c b/ssl/record/methods/ssl3_meth.c
+--- a/ssl/record/methods/ssl3_meth.c
++++ b/ssl/record/methods/ssl3_meth.c
+@@ -10,8 +10,8 @@
+ #include <openssl/evp.h>
+ #include <openssl/core_names.h>
+ #include "internal/ssl3_cbc.h"
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ static int ssl3_set_crypto_state(OSSL_RECORD_LAYER *rl, int level,
+diff --git a/ssl/record/methods/tls13_meth.c b/ssl/record/methods/tls13_meth.c
+--- a/ssl/record/methods/tls13_meth.c
++++ b/ssl/record/methods/tls13_meth.c
+@@ -9,8 +9,8 @@
+ 
+ #include <openssl/evp.h>
+ #include <openssl/core_names.h>
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ static int tls13_set_crypto_state(OSSL_RECORD_LAYER *rl, int level,
+diff --git a/ssl/record/methods/tls1_meth.c b/ssl/record/methods/tls1_meth.c
+--- a/ssl/record/methods/tls1_meth.c
++++ b/ssl/record/methods/tls1_meth.c
+@@ -12,8 +12,8 @@
+ #include <openssl/rand.h>
+ #include <openssl/ssl.h>
+ #include "internal/ssl3_cbc.h"
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ static int tls1_set_crypto_state(OSSL_RECORD_LAYER *rl, int level,
+diff --git a/ssl/record/methods/tls_common.c b/ssl/record/methods/tls_common.c
+--- a/ssl/record/methods/tls_common.c
++++ b/ssl/record/methods/tls_common.c
+@@ -17,8 +17,8 @@
+ #include "internal/e_os.h"
+ #include "internal/packet.h"
+ #include "internal/ssl3_cbc.h"
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ static void tls_int_free(OSSL_RECORD_LAYER *rl);
+diff --git a/ssl/record/methods/tls_multib.c b/ssl/record/methods/tls_multib.c
+--- a/ssl/record/methods/tls_multib.c
++++ b/ssl/record/methods/tls_multib.c
+@@ -7,8 +7,8 @@
+  * https://www.openssl.org/source/license.html
+  */
+ 
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ #if defined(OPENSSL_SMALL_FOOTPRINT) \
+diff --git a/ssl/record/methods/tlsany_meth.c b/ssl/record/methods/tlsany_meth.c
+--- a/ssl/record/methods/tlsany_meth.c
++++ b/ssl/record/methods/tlsany_meth.c
+@@ -8,8 +8,8 @@
+  */
+ 
+ #include <openssl/evp.h>
+-#include "../../ssl_local.h"
+-#include "../record_local.h"
++#include "ssl/ssl_local.h"
++#include "ssl/record/record_local.h"
+ #include "recmethod_local.h"
+ 
+ #define MIN_SSL2_RECORD_LEN 9
+diff --git a/ssl/rio/poll_immediate.c b/ssl/rio/poll_immediate.c
+--- a/ssl/rio/poll_immediate.c
++++ b/ssl/rio/poll_immediate.c
+@@ -12,7 +12,7 @@
+ #include "internal/quic_reactor_wait_ctx.h"
+ #include <openssl/ssl.h>
+ #include <openssl/err.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "poll_builder.h"
+ 
+ #if defined(_AIX)
+diff --git a/ssl/statem/extensions.c b/ssl/statem/extensions.c
+--- a/ssl/statem/extensions.c
++++ b/ssl/statem/extensions.c
+@@ -16,7 +16,7 @@
+ #include "internal/nelem.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ 
+ static int final_renegotiate(SSL_CONNECTION *s, unsigned int context, int sent);
+diff --git a/ssl/statem/extensions_clnt.c b/ssl/statem/extensions_clnt.c
+--- a/ssl/statem/extensions_clnt.c
++++ b/ssl/statem/extensions_clnt.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ #include <openssl/ocsp.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+ #include "statem_local.h"
+diff --git a/ssl/statem/extensions_cust.c b/ssl/statem/extensions_cust.c
+--- a/ssl/statem/extensions_cust.c
++++ b/ssl/statem/extensions_cust.c
+@@ -10,7 +10,7 @@
+ /* Custom extension utility functions */
+ 
+ #include <openssl/ct.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+ #include "statem_local.h"
+diff --git a/ssl/statem/extensions_srvr.c b/ssl/statem/extensions_srvr.c
+--- a/ssl/statem/extensions_srvr.c
++++ b/ssl/statem/extensions_srvr.c
+@@ -8,7 +8,7 @@
+  */
+ 
+ #include <openssl/ocsp.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+diff --git a/ssl/statem/statem.c b/ssl/statem/statem.c
+--- a/ssl/statem/statem.c
++++ b/ssl/statem/statem.c
+@@ -17,7 +17,7 @@
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+ #include <openssl/rand.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include <assert.h>
+ 
+diff --git a/ssl/statem/statem_clnt.c b/ssl/statem/statem_clnt.c
+--- a/ssl/statem/statem_clnt.c
++++ b/ssl/statem/statem_clnt.c
+@@ -12,7 +12,7 @@
+ #include <stdio.h>
+ #include <time.h>
+ #include <assert.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include <openssl/buffer.h>
+ #include <openssl/rand.h>
+diff --git a/ssl/statem/statem_dtls.c b/ssl/statem/statem_dtls.c
+--- a/ssl/statem/statem_dtls.c
++++ b/ssl/statem/statem_dtls.c
+@@ -11,7 +11,7 @@
+ #include <limits.h>
+ #include <string.h>
+ #include <stdio.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+diff --git a/ssl/statem/statem_lib.c b/ssl/statem/statem_lib.c
+--- a/ssl/statem/statem_lib.c
++++ b/ssl/statem/statem_lib.c
+@@ -11,7 +11,7 @@
+ #include <limits.h>
+ #include <string.h>
+ #include <stdio.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include "internal/cryptlib.h"
+ #include "internal/ssl_unwrap.h"
+diff --git a/ssl/statem/statem_srvr.c b/ssl/statem/statem_srvr.c
+--- a/ssl/statem/statem_srvr.c
++++ b/ssl/statem/statem_srvr.c
+@@ -12,7 +12,7 @@
+ #include "internal/e_os.h"
+ 
+ #include <stdio.h>
+-#include "../ssl_local.h"
++#include "ssl/ssl_local.h"
+ #include "statem_local.h"
+ #include "internal/constant_time.h"
+ #include "internal/cryptlib.h"

@@ -20,12 +20,16 @@ http_archive(
     build_file = "//deps/openssl:openssl.BUILD.bazel",
     files = {
         "datadog-aix.conf": "//deps/openssl:datadog-aix.conf",
+        "native.bzl": "//deps/openssl:overlay/native.bzl",
+        "sources.bzl": "//deps/openssl:overlay/sources.bzl",
+        "generate.pl": "//deps/openssl:overlay/generate.pl",
     },
     patch_strip = 1,
     patches = [
         "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
         "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
         "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
+        "//deps/openssl:0004-Avoid-parent-directory-includes-for-MinGW-Bazel.patch",
     ],
     sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
     strip_prefix = "openssl-{}".format(OPENSSL_VERSION),
