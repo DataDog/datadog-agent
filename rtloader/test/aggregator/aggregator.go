@@ -26,7 +26,7 @@ extern void submitServiceCheck(char *, char *, int, char **, char *, char *);
 extern void submitEvent(char*, event_t*);
 extern void submitHistogramBucket(char *, char *, long long, float, float, int, char *, char **, bool);
 extern void submitHistogramBucketMulti(char *, char *, long long, double, double, int, char *, char **, bool);
-extern void submitEventPlatformEvent(char *, char *, int, char *);
+extern int submitEventPlatformEvent(char *, char *, int, char *);
 
 static void initAggregatorTests(rtloader_t *rtloader) {
    set_submit_metric_cb(rtloader, submitMetric);
@@ -58,11 +58,13 @@ var (
 	scMessage       string
 	rawEvent        []byte
 	eventType       string
-	_event          *event
-	intValue        int
-	lowerBound      float64
-	upperBound      float64
-	monotonic       bool
+	// eventPlatformStatus is what submitEventPlatformEvent returns to rtloader.
+	eventPlatformStatus int
+	_event              *event
+	intValue            int
+	lowerBound          float64
+	upperBound          float64
+	monotonic           bool
 )
 
 type event struct {
@@ -251,8 +253,9 @@ func recordHistogramBucket(callback string, id *C.char, cMetricName *C.char, cVa
 }
 
 //export submitEventPlatformEvent
-func submitEventPlatformEvent(id *C.char, _rawEventPtr *C.char, _rawEventSize C.int, _eventType *C.char) {
+func submitEventPlatformEvent(id *C.char, _rawEventPtr *C.char, _rawEventSize C.int, _eventType *C.char) C.int {
 	checkID = C.GoString(id)
 	rawEvent = C.GoBytes(unsafe.Pointer(_rawEventPtr), _rawEventSize)
 	eventType = C.GoString(_eventType)
+	return C.int(eventPlatformStatus)
 }

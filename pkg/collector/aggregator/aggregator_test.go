@@ -48,3 +48,11 @@ func TestSubmitHistogramBucket(t *testing.T) {
 func TestSubmitEventPlatformEvent(t *testing.T) {
 	testSubmitEventPlatformEvent(t)
 }
+
+func TestSubmitEventPlatformEventStatus(t *testing.T) {
+	testSubmitEventPlatformEventStatus(t)
+}
+
+func TestSubmitEventPlatformEventNoCheckContext(t *testing.T) {
+	testSubmitEventPlatformEventNoCheckContext(t)
+}

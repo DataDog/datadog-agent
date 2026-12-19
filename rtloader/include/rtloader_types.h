@@ -48,6 +48,15 @@ typedef enum {
     DATADOG_AGENT_RTLOADER_HISTORATE
 } metric_type_t;
 
+// Status returned by cb_submit_event_platform_event_t, and to Python by aggregator.submit_event_platform_event.
+typedef enum {
+    DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED = 0,
+    // The pipeline is full: nothing was sent and the caller may retry later.
+    DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_FULL,
+    // The event could not be sent and retrying will not help.
+    DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR
+} event_platform_status_t;
+
 typedef enum {
     DATADOG_AGENT_RTLOADER_TAGGER_LOW = 0,
     DATADOG_AGENT_RTLOADER_TAGGER_ORCHESTRATOR,
@@ -104,8 +113,8 @@ typedef void (*cb_submit_histogram_bucket_t)(char *, char *, long long, float, f
 // what tells those buckets apart, and a float can round adjacent bounds to the same value.
 typedef void (*cb_submit_histogram_bucket_multi_t)(char *, char *, long long, double, double, int, char *, char **,
                                                    bool);
-// (id, event, event_type)
-typedef void (*cb_submit_event_platform_event_t)(char *, char *, int, char *);
+// (id, event, event_type) -> event_platform_status_t
+typedef int (*cb_submit_event_platform_event_t)(char *, char *, int, char *);
 
 // datadog_agent
 //
