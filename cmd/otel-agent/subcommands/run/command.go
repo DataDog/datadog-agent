@@ -22,6 +22,8 @@ import (
 	"github.com/DataDog/datadog-agent/cmd/otel-agent/subcommands"
 	agenttelemetryfx "github.com/DataDog/datadog-agent/comp/core/agenttelemetry/fx"
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
+	configstreamconsumer "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def"
+	configstreamconsumerfx "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/fx"
 	configsync "github.com/DataDog/datadog-agent/comp/core/configsync/def"
 	configsyncfx "github.com/DataDog/datadog-agent/comp/core/configsync/fx"
 	delegatedauthnoopfx "github.com/DataDog/datadog-agent/comp/core/delegatedauth/fx-noop"
@@ -36,6 +38,7 @@ import (
 	pid "github.com/DataDog/datadog-agent/comp/core/pid/def"
 	pidfx "github.com/DataDog/datadog-agent/comp/core/pid/fx"
 	pidimpl "github.com/DataDog/datadog-agent/comp/core/pid/impl"
+	remoteagentfx "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-otelagent"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secretsfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx"
 	secretsnoopfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx-noop"
@@ -332,6 +335,13 @@ func connectedAgentFxOptions(params *cliParams) fx.Option {
 		configsyncfx.Module(configsync.NewParams(params.SyncTimeout, true, params.SyncOnInitTimeout)),
 		// Remote tagger proxying tag lookups to core agent
 		remoteTaggerFx.Module(tagger.OptionalRemoteParams{Disable: isCmdPortNegative}, tagger.NewRemoteParams()),
+		// Register with the core agent, and compare this process's config with its streamed one
+		remoteagentfx.Module(),
+		// Shadow only: the config is built before fx, so the stream can't be applied to it
+		fx.Supply(configstreamconsumer.NewParams("otel-agent", params.CoreConfPath, configstreamconsumer.WithShadowOnly())),
+		configstreamconsumerfx.Module(),
+		// The prebuilt config doesn't depend on the consumer, so nothing else constructs it
+		fx.Invoke(func(_ configstreamconsumer.Component) {}),
 	)
 }
 

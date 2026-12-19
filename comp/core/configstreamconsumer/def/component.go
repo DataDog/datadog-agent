@@ -18,6 +18,8 @@ type Params struct {
 	CLIConfigPath string
 	// ReadyTimeout caps NewComponent's wait for the first snapshot. Defaults to 60s.
 	ReadyTimeout time.Duration
+	// ShadowOnly keeps the consumer in shadow mode even when config streaming is enabled.
+	ShadowOnly bool
 }
 
 // Option mutates Params.
@@ -26,6 +28,11 @@ type Option func(*Params)
 // WithReadyTimeout overrides the default first-snapshot timeout.
 func WithReadyTimeout(d time.Duration) Option {
 	return func(p *Params) { p.ReadyTimeout = d }
+}
+
+// WithShadowOnly never applies the stream, for processes whose config isn't loaded by the config component.
+func WithShadowOnly() Option {
+	return func(p *Params) { p.ShadowOnly = true }
 }
 
 // NewParams returns Params with the required fields set; apply Options for the rest.

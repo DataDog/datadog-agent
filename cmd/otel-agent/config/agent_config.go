@@ -46,7 +46,8 @@ const ddotZstdCompressionLevel = 3
 // ErrNoDDExporter indicates there is no Datadog exporter in the configs
 var ErrNoDDExporter = errors.New("no datadog exporter found")
 
-// NewConfigComponent creates a new config component from the given URIs
+// NewConfigComponent creates a new config component from the given URIs. Settings derived from the OTel collector
+// config are set at SourceAdditionalConfigFile: they're this process's own, like an additional config file.
 func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (config.Component, error) {
 	if len(uris) == 0 {
 		return nil, errors.New("no URIs provided for configs")
@@ -142,7 +143,7 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 		activeLogLevelString = telemetryLogMapping.String()
 	}
 	fmt.Printf("using log level %v\n", activeLogLevelString)
-	pkgconfig.Set("log_level", activeLogLevelString, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("log_level", activeLogLevelString, pkgconfigmodel.SourceAdditionalConfigFile)
 
 	// Standalone mode runs without a core Datadog Agent on the same host, so
 	// every client that would otherwise contact it over IPC (trace-agent
@@ -190,7 +191,7 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 		}
 		if extcfg != nil {
 			if extcfg.EnableMetadataCollection != nil {
-				pkgconfig.Set("enable_metadata_collection", *extcfg.EnableMetadataCollection, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("enable_metadata_collection", *extcfg.EnableMetadataCollection, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			// MetadataInterval configures the interval of the host aliases the dogtel
 			// extension sends, which it reads from the "metadata_providers" list entry
@@ -235,40 +236,40 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 						"interval": extcfg.MetadataInterval,
 					})
 				}
-				pkgconfig.Set("metadata_providers", providers, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("metadata_providers", providers, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.Hostname != "" {
-				pkgconfig.Set("hostname", extcfg.Hostname, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("hostname", extcfg.Hostname, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.SecretBackendCommand != "" {
-				pkgconfig.Set("secret_backend_command", extcfg.SecretBackendCommand, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("secret_backend_command", extcfg.SecretBackendCommand, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if len(extcfg.SecretBackendArguments) > 0 {
-				pkgconfig.Set("secret_backend_arguments", extcfg.SecretBackendArguments, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("secret_backend_arguments", extcfg.SecretBackendArguments, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.SecretBackendTimeout > 0 {
-				pkgconfig.Set("secret_backend_timeout", extcfg.SecretBackendTimeout, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("secret_backend_timeout", extcfg.SecretBackendTimeout, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.SecretBackendOutputMaxSize > 0 {
-				pkgconfig.Set("secret_backend_output_max_size", extcfg.SecretBackendOutputMaxSize, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("secret_backend_output_max_size", extcfg.SecretBackendOutputMaxSize, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.KubernetesKubeletHost != "" {
-				pkgconfig.Set("kubernetes_kubelet_host", extcfg.KubernetesKubeletHost, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("kubernetes_kubelet_host", extcfg.KubernetesKubeletHost, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.KubeletTLSVerify != nil {
-				pkgconfig.Set("kubelet_tls_verify", *extcfg.KubeletTLSVerify, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("kubelet_tls_verify", *extcfg.KubeletTLSVerify, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.KubernetesHTTPKubeletPort > 0 {
-				pkgconfig.Set("kubernetes_http_kubelet_port", extcfg.KubernetesHTTPKubeletPort, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("kubernetes_http_kubelet_port", extcfg.KubernetesHTTPKubeletPort, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.KubernetesHTTPSKubeletPort > 0 {
-				pkgconfig.Set("kubernetes_https_kubelet_port", extcfg.KubernetesHTTPSKubeletPort, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("kubernetes_https_kubelet_port", extcfg.KubernetesHTTPSKubeletPort, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.UseKubeletCollector != nil {
-				pkgconfig.Set("otelcollector.standalone.use_kubelet_collector", *extcfg.UseKubeletCollector, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("otelcollector.standalone.use_kubelet_collector", *extcfg.UseKubeletCollector, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 			if extcfg.NodeFromEnvVar != "" {
-				pkgconfig.Set("otelcollector.standalone.node_from_env_var", extcfg.NodeFromEnvVar, pkgconfigmodel.SourceFile)
+				pkgconfig.Set("otelcollector.standalone.node_from_env_var", extcfg.NodeFromEnvVar, pkgconfigmodel.SourceAdditionalConfigFile)
 			}
 		}
 
@@ -277,7 +278,7 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 		// collector config, next to the Kubernetes attributes the
 		// opentelemetry-collector Helm chart puts there.
 		if clusterName := telemetryResourceAttribute(sc.Telemetry, "k8s.cluster.name"); clusterName != "" {
-			pkgconfig.Set("otelcollector.standalone.telemetry_resource_cluster_name", clusterName, pkgconfigmodel.SourceFile)
+			pkgconfig.Set("otelcollector.standalone.telemetry_resource_cluster_name", clusterName, pkgconfigmodel.SourceAdditionalConfigFile)
 		}
 
 		// Resolve ENC[] secrets after dogtelextension config is applied so that
@@ -299,13 +300,13 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 	if err != nil {
 		return nil, err
 	}
-	pkgconfig.Set("api_key", string(ddc.API.Key), pkgconfigmodel.SourceFile)
-	pkgconfig.Set("site", ddc.API.Site, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("api_key", string(ddc.API.Key), pkgconfigmodel.SourceAdditionalConfigFile)
+	pkgconfig.Set("site", ddc.API.Site, pkgconfigmodel.SourceAdditionalConfigFile)
 
 	ddURL := ddc.Metrics.Endpoint
-	pkgconfig.Set("dd_url", ddURL, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("dd_url", ddURL, pkgconfigmodel.SourceAdditionalConfigFile)
 	if ddc.ClientConfig.TLS.InsecureSkipVerify {
-		pkgconfig.Set("skip_ssl_validation", ddc.ClientConfig.TLS.InsecureSkipVerify, pkgconfigmodel.SourceFile)
+		pkgconfig.Set("skip_ssl_validation", ddc.ClientConfig.TLS.InsecureSkipVerify, pkgconfigmodel.SourceAdditionalConfigFile)
 	}
 
 	// Compression: the otel-agent (DDOT) uses zstd for every signal (metrics, traces,
@@ -325,13 +326,13 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 	// Log configs
 	pkgconfig.Set("logs_enabled", true, pkgconfigmodel.SourceDefault)
 	pkgconfig.Set("logs_config.force_use_http", true, pkgconfigmodel.SourceDefault)
-	pkgconfig.Set("logs_config.logs_dd_url", ddc.Logs.Endpoint, pkgconfigmodel.SourceFile)
-	pkgconfig.Set("logs_config.batch_wait", ddc.Logs.BatchWait, pkgconfigmodel.SourceFile)
-	pkgconfig.Set("logs_config.use_compression", ddc.Logs.UseCompression, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("logs_config.logs_dd_url", ddc.Logs.Endpoint, pkgconfigmodel.SourceAdditionalConfigFile)
+	pkgconfig.Set("logs_config.batch_wait", ddc.Logs.BatchWait, pkgconfigmodel.SourceAdditionalConfigFile)
+	pkgconfig.Set("logs_config.use_compression", ddc.Logs.UseCompression, pkgconfigmodel.SourceAdditionalConfigFile)
 	// logs_config.compression_level carries the exporter's logs::compression_level
 	// (a gzip level, 0-9); it only applies when the active log compressor is gzip.
-	pkgconfig.Set("logs_config.compression_level", ddc.Logs.CompressionLevel, pkgconfigmodel.SourceFile)
-	// DDOT logs use zstd to match metrics/traces. compression_kind is set at SourceFile
+	pkgconfig.Set("logs_config.compression_level", ddc.Logs.CompressionLevel, pkgconfigmodel.SourceAdditionalConfigFile)
+	// DDOT logs use zstd to match metrics/traces. compression_kind is set at SourceAdditionalConfigFile
 	// (not SourceDefault) so config.IsConfigured() is true, which bypasses the logs
 	// pipeline's fallback to gzip when logs_config.additional_endpoints is set. That
 	// fallback is a conservative default for non-Datadog intakes (PR #35625), but
@@ -341,7 +342,7 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 	// every log endpoint use zstd. Override with DD_LOGS_CONFIG_COMPRESSION_KIND=gzip
 	// if a non-Datadog log endpoint is ever added. The zstd level defaults to 3,
 	// overridable via DD_LOGS_CONFIG_ZSTD_COMPRESSION_LEVEL.
-	pkgconfig.Set("logs_config.compression_kind", constants.DefaultLogCompressionKind, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("logs_config.compression_kind", constants.DefaultLogCompressionKind, pkgconfigmodel.SourceAdditionalConfigFile)
 	pkgconfig.Set("logs_config.zstd_compression_level", ddotZstdCompressionLevel, pkgconfigmodel.SourceDefault)
 
 	// APM & OTel trace configs
@@ -351,16 +352,16 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 	pkgconfig.Set("apm_config.debug.port", 0, pkgconfigmodel.SourceDefault)      // Disabled in the otel-agent
 	pkgconfig.Set(pkgconfigsetup.OTLPTracePort, 0, pkgconfigmodel.SourceDefault) // Disabled in the otel-agent
 
-	pkgconfig.Set("otlp_config.traces.span_name_as_resource_name", ddc.Traces.SpanNameAsResourceName, pkgconfigmodel.SourceFile)
-	pkgconfig.Set("otlp_config.traces.span_name_remappings", ddc.Traces.SpanNameRemappings, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("otlp_config.traces.span_name_as_resource_name", ddc.Traces.SpanNameAsResourceName, pkgconfigmodel.SourceAdditionalConfigFile)
+	pkgconfig.Set("otlp_config.traces.span_name_remappings", ddc.Traces.SpanNameRemappings, pkgconfigmodel.SourceAdditionalConfigFile)
 
 	pkgconfig.Set("apm_config.receiver_enabled", false, pkgconfigmodel.SourceDefault) // disable HTTP receiver
-	pkgconfig.Set("apm_config.ignore_resources", ddc.Traces.IgnoreResources, pkgconfigmodel.SourceFile)
+	pkgconfig.Set("apm_config.ignore_resources", ddc.Traces.IgnoreResources, pkgconfigmodel.SourceAdditionalConfigFile)
 	if v := ddc.Traces.TraceBuffer; v > 0 {
-		pkgconfig.Set("apm_config.trace_buffer", v, pkgconfigmodel.SourceFile)
+		pkgconfig.Set("apm_config.trace_buffer", v, pkgconfigmodel.SourceAdditionalConfigFile)
 	}
 	if addr := ddc.Traces.Endpoint; addr != "" {
-		pkgconfig.Set("apm_config.apm_dd_url", addr, pkgconfigmodel.SourceFile)
+		pkgconfig.Set("apm_config.apm_dd_url", addr, pkgconfigmodel.SourceAdditionalConfigFile)
 	}
 
 	if !pkgconfig.IsConfigured("apm_config.features") {
@@ -383,11 +384,11 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 		pkgconfig.Set("proxy.https", ddc.ClientConfig.ProxyURL, pkgconfigmodel.SourceLocalConfigProcess)
 	}
 
-	// Always load proxy env vars (DD_PROXY_HTTP, DD_PROXY_HTTPS, DD_PROXY_NO_PROXY,
-	// HTTP_PROXY, HTTPS_PROXY, NO_PROXY) regardless of whether --core-config was provided.
-	// Without this, LoadDatadog is never called when no core config is given, and proxy
-	// env vars are silently ignored.
-	pkgconfigsetup.LoadProxyFromEnv(pkgconfig)
+	// LoadDatadog already loaded the proxy env vars, and a second pass would append the cloud metadata hosts to
+	// proxy.no_proxy again.
+	if len(ddCfg) == 0 {
+		pkgconfigsetup.LoadProxyFromEnv(pkgconfig)
+	}
 
 	return pkgconfig, nil
 }

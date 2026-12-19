@@ -633,6 +633,7 @@
 /comp/core/remoteagent/impl-trace         @DataDog/agent-runtimes @DataDog/agent-apm
 /comp/core/remoteagent/impl-securityagent @DataDog/agent-runtimes @DataDog/agent-security
 /comp/core/remoteagent/impl-privateactionrunner @DataDog/agent-runtimes @DataDog/action-platform
+/comp/core/remoteagent/impl-otelagent      @DataDog/agent-runtimes @DataDog/opentelemetry-agent
 
 # serverless-init metadata shares these with serverless-azure-and-gcp
 /comp/metadata/internal/agentmetadata/     @DataDog/fleet-automation @DataDog/serverless-azure-and-gcp

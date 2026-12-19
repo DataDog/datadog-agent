@@ -603,6 +603,15 @@ func (suite *ConfigTestSuite) TestProxyDDEnvVarsWithoutCoreConfig() {
 	assert.ElementsMatch(t, []string{"localhost", "127.0.0.1", "169.254.169.254", "100.100.100.200"}, pkgconfig.GetStringSlice("proxy.no_proxy"))
 }
 
+func (suite *ConfigTestSuite) TestProxyNoProxyNotDuplicatedWithCoreConfig() {
+	t := suite.T()
+
+	pkgconfig, err := NewConfigComponent(context.Background(), "testdata/datadog.yaml", []string{"testdata/config.yaml"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"169.254.169.254", "100.100.100.200"}, pkgconfig.Get("proxy.no_proxy"))
+}
+
 func (suite *ConfigTestSuite) TestProxyHTTPEnvVarsWithoutCoreConfig() {
 	t := suite.T()
 	t.Setenv("HTTP_PROXY", "http://proxy.example.com:8080")

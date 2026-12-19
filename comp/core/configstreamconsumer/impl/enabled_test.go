@@ -136,3 +136,17 @@ remote_agent:
 	require.IsType(t, noopConsumer{}, provides.Comp)
 	lc.AssertHooksNumber(0)
 }
+
+func TestNewComponentShadowOnlyNeverEnforces(t *testing.T) {
+	t.Setenv(enabledEnvVar, "true")
+	os.Unsetenv(shadowEnabledEnvVar)
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Telemetry: telemetrymock.New(t),
+		Params:    configstreamconsumer.NewParams("otel-agent", writeYAML(t, ""), configstreamconsumer.WithShadowOnly()),
+	})
+	require.NoError(t, err)
+	require.IsType(t, &consumer{}, provides.Comp)
+	require.True(t, provides.Comp.(*consumer).shadow)
+}
