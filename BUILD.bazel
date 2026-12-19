@@ -10,7 +10,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@buildozer//:buildozer.bzl", "BUILDOZER_LABEL")
 load("@dd_release_json//:release_json.bzl", "release_json")
-load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle", "gazelle_binary")
+load("@gazelle//:def.bzl", "gazelle")
 load("@llvm//toolchain:selects.bzl", "platform_llvm_binary")
 load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
@@ -112,23 +112,9 @@ gazelle(
     prefix = "github.com/DataDog/datadog-agent",
 )
 
-# Our dd_agent_go_test extension wraps the built-in Go extension and must replace it,
-# not extend it, to avoid duplicate rule generation.
-_LANGUAGES_WITHOUT_GO = [
-    lang
-    for lang in DEFAULT_LANGUAGES
-    if "//language/go" not in str(lang)
-]
-
-gazelle_binary(
+alias(
     name = "gazelle_binary",
-    languages = _LANGUAGES_WITHOUT_GO + [
-        "//bazel/rules/cws_codegen:gazelle_extension",
-        "//bazel/rules/go:gazelle_extension",
-        "//bazel/rules/go_msgp:gazelle_extension",
-        "//bazel/rules/go_stringer:gazelle_extension",
-        "//bazel/rules/write_pb_go:gazelle_extension",
-    ],
+    actual = "//bazel/tools/gazelle:binary",
 )
 
 # bazel run //:buildozer -- ...
