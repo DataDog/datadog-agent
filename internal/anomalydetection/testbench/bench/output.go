@@ -14,7 +14,12 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
+
+// MainBaseCommit is the merge-base commit with main stamped into the testbench
+// binary at build time via -ldflags.
+var MainBaseCommit string
 
 // ObserverOutput is the top-level JSON structure produced by headless mode.
 type ObserverOutput struct {
@@ -36,9 +41,15 @@ type ObserverMetadata struct {
 	TotalAnomalyPeriods int      `json:"total_anomaly_periods"`
 	// TotalDetectorAnomalies is present when detector output recording was requested.
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
-	// ComponentConfigs holds the active configuration of every component.
-	ComponentConfigs map[string]map[string]any `json:"component_configs,omitempty"`
-	Stats            *ReplayStats              `json:"stats,omitempty"`
+	// GitCommit is the Git commit SHA stamped into the testbench binary at build time
+	// (suffixed with "-dirty" for local builds with uncommitted changes).
+	GitCommit string `json:"git_commit,omitempty"`
+	// MainBaseCommit is the merge-base commit with main stamped at build time.
+	MainBaseCommit string `json:"main_base_commit,omitempty"`
+	// EffectiveConfig is the complete, directly runnable --config snapshot
+	// capturing every Observer and replay setting that produced this output.
+	EffectiveConfig *EffectiveConfig `json:"effective_config,omitempty"`
+	Stats           *ReplayStats     `json:"stats,omitempty"`
 }
 
 // DetectorOutputAnomaly is a detector return value captured before baseline
@@ -115,15 +126,12 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		correlatorNames = append(correlatorNames, observerimpl.TestbenchPassthroughComponentName)
 	}
 
-	// Build component configs from catalog + settings.
-	entries := tb.catalogEntries()
-	componentConfigs := make(map[string]map[string]any, len(entries))
-	for _, e := range entries {
-		enabled := e.DefaultEnabled
-		if v, ok := tb.settings.Enabled[e.Name]; ok {
-			enabled = v
-		}
-		componentConfigs[e.Name] = map[string]any{"enabled": enabled}
+	// Read effective config from the immutable run-scoped snapshot captured when
+	// this replay executed.
+	useMetricPipeline := tb.settings.UseMetricPipeline
+	effectiveConfig := tb.runEffectiveConfig
+	if effectiveConfig != nil {
+		useMetricPipeline = effectiveConfig.UseMetricPipeline
 	}
 
 	replayStats := tb.replayStats
@@ -197,14 +205,16 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	metadata := ObserverMetadata{
-		UseMetricPipeline:   tb.settings.UseMetricPipeline,
+		UseMetricPipeline:   useMetricPipeline,
 		Scenario:            scenario,
 		TimelineStart:       timelineStart,
 		TimelineEnd:         timelineEnd,
 		DetectorsEnabled:    detectorNames,
 		CorrelatorsEnabled:  correlatorNames,
 		TotalAnomalyPeriods: len(outCorrelations),
-		ComponentConfigs:    componentConfigs,
+		GitCommit:           resolvedGitCommit(),
+		MainBaseCommit:      MainBaseCommit,
+		EffectiveConfig:     effectiveConfig,
 		Stats:               replayStats,
 	}
 	output := ObserverOutput{
@@ -241,4 +251,11 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	return nil
+}
+
+func resolvedGitCommit() string {
+	if version.FullCommit != "" {
+		return version.FullCommit
+	}
+	return version.Commit
 }

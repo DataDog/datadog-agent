@@ -21,14 +21,13 @@ type ObserverOutput struct {
 
 // ObserverMetadata describes the scenario and pipeline configuration.
 type ObserverMetadata struct {
-	Scenario            string                    `json:"scenario"`
-	TimelineStart       int64                     `json:"timeline_start"`
-	TimelineEnd         int64                     `json:"timeline_end"`
-	DetectorsEnabled    []string                  `json:"detectors_enabled"`
-	CorrelatorsEnabled  []string                  `json:"correlators_enabled"`
-	TotalAnomalyPeriods int                       `json:"total_anomaly_periods"`
-	ComponentConfigs    map[string]map[string]any `json:"component_configs,omitempty"`
-	Stats               json.RawMessage           `json:"stats,omitempty"`
+	Scenario            string          `json:"scenario"`
+	TimelineStart       int64           `json:"timeline_start"`
+	TimelineEnd         int64           `json:"timeline_end"`
+	DetectorsEnabled    []string        `json:"detectors_enabled"`
+	CorrelatorsEnabled  []string        `json:"correlators_enabled"`
+	TotalAnomalyPeriods int             `json:"total_anomaly_periods"`
+	Stats               json.RawMessage `json:"stats,omitempty"`
 }
 
 // ObserverCorrelation is one correlation cluster.
