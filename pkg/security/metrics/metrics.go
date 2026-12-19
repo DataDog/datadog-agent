@@ -755,6 +755,10 @@ var (
 	// Tags: event_type
 	MetricEventSampleSentBelowThreshold = newRuntimeMetric(".event_sample.sent_below_threshold")
 
+	// MetricEventSampleDroppedBelowThreshold is the name of the metric used to report events dropped by the rate limiter below the pressure threshold
+	// Tags: event_type
+	MetricEventSampleDroppedBelowThreshold = newRuntimeMetric(".event_sample.dropped_below_threshold")
+
 	// MetricEventSampleAllowedBetween is the name of the metric used to report events allowed by the rate limiter between the pressure thresholds
 	// Tags: event_type
 	MetricEventSampleAllowedBetween = newRuntimeMetric(".event_sample.allowed_between")
@@ -767,7 +771,7 @@ var (
 	// Tags: event_type
 	MetricEventSampleDroppedAboveCritical = newRuntimeMetric(".event_sample.dropped_above_critical")
 
-	// MetricSamplingPressureLevel is the name of the metric used to report the current sampling pressure level
+	// MetricSamplingPressureLevel is the name of the metric used to report the peak ring-buffer pressure percentage observed over the reporting interval
 	// Tags: -
 	MetricSamplingPressureLevel = newRuntimeMetric(".event_sample.pressure_level")
 

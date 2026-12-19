@@ -34,6 +34,10 @@ type testOpts struct {
 	profilingStartupDelay                   time.Duration
 	profileReportingWaitPersistence         bool
 	eventSamplingOpenRateUnlimited          bool
+	eventSamplingBindRate                   int
+	eventSamplingBindThreshold              int
+	eventSamplingDynamicBoostFactor         int
+	eventStreamBufferSize                   int
 	disableEventSampling                    bool
 	disableDiscarders                       bool
 	disableERPCDentryResolution             bool

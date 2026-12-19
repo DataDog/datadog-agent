@@ -89,13 +89,23 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
 
         if (ring_buffer_size > 0) {
             u64 usage = bpf_ringbuf_query(&events, 0);
-            u8 pressure_pct = (u8)(usage * 100 / ring_buffer_size);
+            u64 raw_pct = (usage * 100 + ring_buffer_size / 2) / ring_buffer_size;
+            u8 pressure_pct = raw_pct > 100 ? 100 : (u8)raw_pct;
             u8 allowed = 0;
 
-            if (pressure_pct < threshold) {
-                allowed = 1;
-            } else if (pressure_pct < SAMPLING_PRESSURE_CRITICAL) {
-                allowed = (rate == 0) || global_limiter_allow(limiter_key, rate, 1);
+            if (pressure_pct < SAMPLING_PRESSURE_CRITICAL) {
+                u16 effective_rate = rate;
+                if (pressure_pct < threshold) {
+                    u64 boost_factor = 5;
+                    LOAD_CONSTANT("dynamic_sampling_boost_factor", boost_factor);
+                    if (boost_factor == 0) {
+                        effective_rate = 0;
+                    } else {
+                        u64 boosted = (u64)rate * boost_factor;
+                        effective_rate = boosted > 65534 ? 65534 : (u16)boosted;
+                    }
+                }
+                allowed = (effective_rate == 0) || global_limiter_allow(limiter_key, effective_rate, 1);
             }
 
             // Look up the per-CPU stats entry after all helper calls so Clang never spills
@@ -108,7 +118,11 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
                 if (pressure_pct >= SAMPLING_PRESSURE_CRITICAL) {
                     __sync_fetch_and_add(&event_stats->dropped_above_critical, 1);
                 } else if (pressure_pct < threshold) {
-                    __sync_fetch_and_add(&event_stats->sent_below_threshold, 1);
+                    if (allowed) {
+                        __sync_fetch_and_add(&event_stats->sent_below_threshold, 1);
+                    } else {
+                        __sync_fetch_and_add(&event_stats->dropped_below_threshold, 1);
+                    }
                 } else if (allowed) {
                     __sync_fetch_and_add(&event_stats->allowed_between, 1);
                 } else {
@@ -245,7 +259,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_connect_sample(
     LOAD_CONSTANT("event_sampling_connect_enabled", enabled);
     u64 rate = 0;
     LOAD_CONSTANT("event_sampling_connect_rate", rate);
-    u64 threshold = 40;
+    u64 threshold = 50;
     LOAD_CONSTANT("event_sampling_connect_threshold", threshold);
 
     return approve_bind_connect_sample(
@@ -260,7 +274,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_sample(str
     LOAD_CONSTANT("event_sampling_bind_enabled", enabled);
     u64 rate = 0;
     LOAD_CONSTANT("event_sampling_bind_rate", rate);
-    u64 threshold = 60;
+    u64 threshold = 50;
     LOAD_CONSTANT("event_sampling_bind_threshold", threshold);
 
     return approve_bind_connect_sample(
@@ -558,7 +572,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     u64 event_sampling_open_rate = 0;
     LOAD_CONSTANT("event_sampling_open_rate", event_sampling_open_rate);
-    u64 event_sampling_open_threshold = 80;
+    u64 event_sampling_open_threshold = 50;
     LOAD_CONSTANT("event_sampling_open_threshold", event_sampling_open_threshold);
 
     u64 sample_refresh_period_ns = 0;
