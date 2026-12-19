@@ -282,8 +282,8 @@ type Config struct {
 	// CertCollectionMaxTrackedCerts is the maximum number of distinct TLS certificates tracked at once
 	CertCollectionMaxTrackedCerts uint32
 
-	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, and key exchange group by decrypting
-	// their Initial packets
+	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, key exchange group, and the post-quantum
+	// groups the client offers, by decrypting their Initial packets
 	EnableQUICTLSTags bool
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
