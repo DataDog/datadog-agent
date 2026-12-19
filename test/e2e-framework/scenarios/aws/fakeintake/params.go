@@ -18,6 +18,7 @@ type Params struct {
 	Memory              int
 	DDDevForwarding     bool
 	RetentionPeriod     string
+	Port                int
 }
 
 type Option = func(*Params) error
@@ -52,6 +53,15 @@ func WithLoadBalancer() Option {
 func WithTaskFamilyName(name string) Option {
 	return func(p *Params) error {
 		p.TaskFamilyName = name
+		return nil
+	}
+}
+
+// WithPort sets a fixed listening port for the fakeintake instead of a random one.
+// Only use this when a test must share a single port across multiple fakeintakes (e.g. hostname failover).
+func WithPort(port int) Option {
+	return func(p *Params) error {
+		p.Port = port
 		return nil
 	}
 }
