@@ -8,10 +8,8 @@
 package procutil
 
 import (
-	"fmt"
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -147,6 +145,13 @@ func TestScrubArgs(t *testing.T) {
 		{[]string{"app", "-secret", "password='V x", "'W"}, []string{"app", "-secret", "********", "********"}},
 		{[]string{"psql", "host=db user=app password=hunter2", "-l"}, []string{"psql", "host=db user=app password=********", "-l"}},
 		{[]string{"git", "commit", "-m", "fix the build", "--amend"}, []string{"git", "commit", "-m", "fix the build", "--amend"}},
+		{[]string{"sh", "-c", "mysql --password --api_key KEY"}, []string{"sh", "-c", "mysql --password ******** ********"}},
+		{[]string{"sh", "-c", "mysql --password --api_key\tKEY"}, []string{"sh", "-c", "mysql --password ********\t********"}},
+		{[]string{"sh", "-c", "mysql --password '--api_key' KEY"}, []string{"sh", "-c", "mysql --password ******** ********"}},
+		{[]string{"sh", "-c", "mysql --password\t--api_key\tKEY"}, []string{"sh", "-c", "mysql --password\t********\t********"}},
+		{[]string{"app", "x --password --api_key apikey", "next"}, []string{"app", "x --password ******** ********", "********"}},
+		{[]string{"app", "--password", "--secret", "apikey", "KEY"}, []string{"app", "--password", "********", "********", "********"}},
+		{[]string{"app", "--password=--api_key", "input.txt"}, []string{"app", "--password=********", "input.txt"}},
 		{[]string{"app", "x --password --api_key", "KEY"}, []string{"app", "x --password ********", "********"}},
 		{[]string{"app", "--secret", "x --password --api_key", "KEY"}, []string{"app", "--secret", "********", "********"}},
 		{[]string{"app", "-no_cache", "password my secret"}, []string{"app", "-no_cache", "password ********"}},
@@ -192,56 +197,19 @@ func TestScrubArgsReportsStars(t *testing.T) {
 }
 
 // TestScrubArgsKeepsScrubCommand checks that scrubArgs hides each marker that
-// ScrubCommand hides in the same command line.
+// ScrubCommand or scrubCommandLoop hides in the same command line.
 func TestScrubArgsKeepsScrubCommand(t *testing.T) {
 	scrubber := NewDefaultDataScrubber()
-	words := []string{"--password", "password=", "password", "--api_key", "apikey", "-secret", "--\u017fecret", "--credentials", "-c", "sh", "x", "'", "\"", "=", ":", " ", "\t", "\n"}
-	r := rand.New(rand.NewPCG(1, 2))
+	r := rand.New(rand.NewPCG(3, 4))
 	for n := 0; n < 5000; n++ {
-		cmdline := make([]string, 1+r.IntN(5))
-		var markers []string
-		for i := range cmdline {
-			var b strings.Builder
-			for range 1 + r.IntN(5) {
-				if r.IntN(3) == 0 {
-					m := fmt.Sprintf("M%dZ", len(markers))
-					markers = append(markers, m)
-					b.WriteString(m)
-				} else {
-					b.WriteString(words[r.IntN(len(words))])
-				}
-				if r.IntN(2) == 0 {
-					b.WriteByte(' ')
-				}
-			}
-			cmdline[i] = b.String()
-		}
+		cmdline, markers := randomCmdline(r)
 		want, wantChanged := scrubber.ScrubCommand(cmdline)
+		loop, _, _ := scrubCommandLoop(scrubber, cmdline)
 		got, gotChanged := scrubber.scrubArgs(cmdline)
 		if wantChanged && !gotChanged {
 			t.Fatalf("scrubArgs(%q) reports no change, which ScrubCommand reports", cmdline)
 		}
-		joinedWant, joinedGot := strings.Join(want, " "), strings.Join(got, " ")
-		shown := 0
-		for _, m := range markers {
-			if !strings.Contains(joinedGot, m) {
-				continue
-			}
-			if !strings.Contains(joinedWant, m) {
-				t.Fatalf("scrubArgs(%q) = %q shows %s, which ScrubCommand hides in %q", cmdline, got, m, want)
-			}
-			shown += len(m)
-		}
-		// Only markers hold M, Z and digits, so any more of them in the
-		// output belong to a marker shown in part.
-		kept := strings.Map(func(r rune) rune {
-			if r == 'M' || r == 'Z' || '0' <= r && r <= '9' {
-				return r
-			}
-			return -1
-		}, joinedGot)
-		if len(kept) != shown {
-			t.Fatalf("scrubArgs(%q) = %q shows part of a marker", cmdline, got)
-		}
+		assertHidesMarkers(t, "scrubArgs", cmdline, got, want, markers)
+		assertHidesMarkers(t, "scrubArgs", cmdline, got, loop, markers)
 	}
 }
