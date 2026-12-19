@@ -54,9 +54,14 @@ func (r *RuntimeMutexProfileFraction) Set(config config.Component, value interfa
 
 	err = checkProfilingNeedsRestart(profiling.GetMutexProfileFraction(), rate)
 
-	profiling.SetMutexProfileFraction(rate)
-
-	config.Set(r.ConfigPrefix+"internal_profiling.mutex_profile_fraction", rate, source)
+	config.Set(r.configKey(), rate, source)
+	profilingMu.Lock()
+	applyMutexProfileFraction(config, r.configKey())
+	profilingMu.Unlock()
 
 	return err
+}
+
+func (r *RuntimeMutexProfileFraction) configKey() string {
+	return r.ConfigPrefix + "internal_profiling.mutex_profile_fraction"
 }

@@ -55,8 +55,7 @@ func (s *DsdStatsRuntimeSetting) Set(config config.Component, v interface{}, sou
 		return fmt.Errorf("DsdStatsRuntimeSetting: %v", err)
 	}
 
-	s.ServerDebug.SetMetricStatsEnabled(newValue)
-
+	// The dogstatsd debug component follows the setting.
 	config.Set("dogstatsd_metrics_stats_enable", newValue, source)
 	return nil
 }

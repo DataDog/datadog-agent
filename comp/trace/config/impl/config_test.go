@@ -2853,6 +2853,22 @@ func TestMultiRegionFailoverConfig(t *testing.T) {
 		assert.Equal(t, "https://trace.agent.mrf.site2", cfg.Endpoints[1].Host)
 	})
 
+	t.Run("follows-config-updates", func(t *testing.T) {
+		coreConfig := configcomp.NewMock(t)
+		coreConfig.SetInTest("multi_region_failover.site", "site2")
+		coreConfig.SetInTest("multi_region_failover.enabled", true)
+		cfg := buildComponent(t, true, coreConfig).Object()
+		require.False(t, cfg.MRFFailoverAPM())
+
+		// As streamed from the core Agent, where `agent config set` or remote config changed it.
+		coreConfig.Set("multi_region_failover.failover_apm", true, configmodel.SourceLocalConfigProcess)
+		assert.True(t, cfg.MRFFailoverAPM())
+
+		// Remote config received by the trace-agent itself still wins.
+		cfg.SetMRFFailoverAPMRC(new(bool))
+		assert.False(t, cfg.MRFFailoverAPM())
+	})
+
 	t.Run("default-true-config", func(t *testing.T) {
 		overrides := map[string]interface{}{
 			"multi_region_failover.site":         "site2",

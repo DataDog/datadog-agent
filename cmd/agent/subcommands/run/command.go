@@ -679,7 +679,7 @@ func startAgent(
 	}
 
 	// Setup Internal Profiling
-	common.SetupInternalProfiling(settings, cfg, "")
+	common.SetupInternalProfiling(settings, cfg, "", "datadog-agent")
 
 	ctx, _ := pkgcommon.GetMainCtxCancel()
 	procmgrcoat.StartReporter(ctx, tlm)

@@ -108,6 +108,12 @@ func TestDogstatsdMetricsStats(t *testing.T) {
 	v, err = s.Get(deps.Config)
 	assert.Nil(err)
 	assert.Equal(v, true)
+
+	// a value another source, such as config streaming, writes to the config is applied
+
+	deps.Debug.SetMetricStatsEnabled(false)
+	deps.Config.Set("dogstatsd_metrics_stats_enable", true, model.SourceLocalConfigProcess)
+	assert.True(deps.Debug.IsDebugEnabled())
 }
 
 func TestMultiRegionFailoverAllowlistRuntimeSettings(t *testing.T) {
