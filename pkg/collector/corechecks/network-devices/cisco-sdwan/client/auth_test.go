@@ -9,6 +9,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -212,8 +213,50 @@ func TestLogoutError(t *testing.T) {
 	client, err := testClient(server)
 	require.NoError(t, err)
 	client.token = "testtoken"
+	client.sessionOpen = true
 
 	require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
 	// Auth state is cleared anyway so the next call logs in again
 	require.Empty(t, client.token)
+}
+
+func TestLogoutPartialLogin(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/j_security_check", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "session", Path: "/"})
+		w.WriteHeader(http.StatusOK)
+	})
+	// Fetching the CSRF token fails after the session was opened
+	mux.HandleFunc("/dataservice/client/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	logoutHandler := newHandler(func(w http.ResponseWriter, r *http.Request, _ int32) {
+		// The session is identified by its cookie, there is no CSRF token to send
+		cookie, err := r.Cookie("JSESSIONID")
+		require.NoError(t, err)
+		require.Equal(t, "session", cookie.Value)
+		require.Empty(t, r.Header.Get("X-XSRF-TOKEN"))
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/logout", logoutHandler.Func)
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := testClient(server, WithMaxAttempts(1))
+	require.NoError(t, err)
+
+	_, err = client.GetDevices(context.Background())
+	require.ErrorContains(t, err, "failed to retrieve csrf prevention token")
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	require.NotEmpty(t, client.httpClient.Jar.Cookies(serverURL))
+
+	require.NoError(t, client.Logout(context.Background()))
+	require.Equal(t, 1, logoutHandler.numberOfCalls())
+	// The next login starts without the cookie of the closed session
+	require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
+
+	require.NoError(t, client.Logout(context.Background()))
+	require.Equal(t, 1, logoutHandler.numberOfCalls())
 }

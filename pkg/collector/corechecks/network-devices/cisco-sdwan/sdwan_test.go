@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -587,4 +589,54 @@ use_http: true
 		require.Equal(t, run, transport.count("/logout"))
 	}
 	require.Equal(t, 1, clientsCreated)
+}
+
+func TestRunRecreatesClientWhenCAFileChanges(t *testing.T) {
+	deps := createDeps(t)
+	senderManager := deps.Demultiplexer
+
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, []byte("first CA"), 0o600))
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+vmanage_endpoint: sdwan.test
+username: admin
+password: 'test-password'
+use_http: true
+ca_file: ` + caFile + `
+`)
+
+	id := checkid.BuildID(CheckName, integration.FakeConfigHash, rawInstanceConfig, []byte(``))
+	sender := mocksender.NewMockSenderWithSenderManager(id, senderManager)
+	sender.SetupAcceptAll()
+
+	transport := client.NewMockAPITransport()
+	clientsCreated := 0
+	originalNewClient := newClient
+	newClient = func(endpoint, username, password string, useHTTP bool, options ...client.ClientOptions) (*client.Client, error) {
+		clientsCreated++
+		return client.NewClient(endpoint, username, password, useHTTP, append(options, client.WithTransport(transport))...)
+	}
+	defer func() { newClient = originalNewClient }()
+
+	chk := newCheck()
+	err := chk.Configure(senderManager, integration.FakeConfigHash, rawInstanceConfig, []byte(``), "test", "provider")
+	require.NoError(t, err)
+
+	require.NoError(t, chk.Run())
+	require.NoError(t, chk.Run())
+	require.Equal(t, 1, clientsCreated)
+
+	// The CA is rotated in place
+	require.NoError(t, os.WriteFile(caFile, []byte("second CA"), 0o600))
+	require.NoError(t, chk.Run())
+	require.Equal(t, 2, clientsCreated)
+
+	require.NoError(t, chk.Run())
+	require.Equal(t, 2, clientsCreated)
+
+	// A CA file that cannot be read fails the run, as it did before the client was reused
+	require.NoError(t, os.Remove(caFile))
+	require.Error(t, chk.Run())
 }

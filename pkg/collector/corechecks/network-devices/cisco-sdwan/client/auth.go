@@ -83,6 +83,8 @@ func (client *Client) login(ctx context.Context) error {
 	if len(bodyBytes) > 0 {
 		return errors.New("invalid credentials")
 	}
+	// The session exists from here, even if fetching the CSRF token below fails
+	client.sessionOpen = true
 
 	// Request to /dataservice/client/token to obtain csrf prevention token
 	req, err = client.newRequest(ctx, "GET", "/dataservice/client/token", nil)
@@ -130,24 +132,29 @@ func (client *Client) authenticate(ctx context.Context) error {
 // Logout closes the Cisco SD-WAN API session opened by the last login, so sessions do not
 // accumulate on the Cisco Manager until they time out, which can exhaust its maximum number
 // of sessions per user. The local auth state is cleared even if the logout request fails,
-// so the next API call logs in again. It does nothing if the client is not logged in.
+// so the next API call logs in again. Sessions of partial logins, where fetching the CSRF
+// token failed, are closed too. It sends no request if no session was opened.
 func (client *Client) Logout(ctx context.Context) error {
 	client.authenticationMutex.Lock()
 	defer client.authenticationMutex.Unlock()
 
-	if client.token == "" {
-		return nil
-	}
+	// Always start the next login from a clean state, even if no session was fully opened
+	defer client.resetCookies()
 	token := client.token
 	client.token = ""
-	defer client.resetCookies()
+	if !client.sessionOpen {
+		return nil
+	}
+	client.sessionOpen = false
 
 	// The nocache param prevents the logout response from being served from a cache
 	req, err := client.newRequest(ctx, "GET", "/logout?nocache="+strconv.FormatInt(timeNow().UnixNano(), 10), nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-XSRF-TOKEN", token)
+	if token != "" {
+		req.Header.Set("X-XSRF-TOKEN", token)
+	}
 
 	res, err := client.httpClient.Do(req)
 	if err != nil {

@@ -44,6 +44,7 @@ type Client struct {
 	endpoint            string
 	token               string
 	tokenExpiry         time.Time
+	sessionOpen         bool // a session was opened by a login and not logged out yet
 	username            string
 	password            string
 	authenticationMutex *sync.Mutex
