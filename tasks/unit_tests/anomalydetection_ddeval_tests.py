@@ -58,6 +58,30 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
         self.assertEqual(command, [executable])
         self.assertIsNone(command_dir)
 
+    def test_installed_ddeval_is_used_by_default(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value="/opt/dogbrew/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["/opt/dogbrew/bin/ddeval"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    def test_ddsource_is_used_when_ddeval_is_missing(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=None),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    def test_missing_ddsource_reports_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "dd-source checkout does not contain"):
+            _local_ddeval_command("", "/tmp/does-not-exist")
+
     def test_sha256_file_streams_file(self):
         with tempfile.NamedTemporaryFile() as testbench:
             testbench.write(b"testbench")
