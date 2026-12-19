@@ -1,0 +1,93 @@
+[
+  {
+    "event_uid": "e-fixture-1",
+    "event_type": "session.started",
+    "source": "eventlog",
+    "observed_at": 1760000000444,
+    "time_quality": "exact",
+    "occurred_at": 1760000000123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true
+  },
+  {
+    "event_uid": "e-fixture-5",
+    "event_type": "session.active",
+    "source": "wts",
+    "observed_at": 1760000060444,
+    "time_quality": "exact",
+    "occurred_at": 1760000060123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_state": "connected",
+    "activity_state": "active",
+    "lock_state": "unlocked"
+  },
+  {
+    "event_uid": "e-fixture-7",
+    "event_type": "session.ended",
+    "source": "eventlog",
+    "observed_at": 1760000062444,
+    "time_quality": "exact",
+    "occurred_at": 1760000062123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "ended_at": 1760000062123,
+    "end_source": "eventlog",
+    "connection_count": 2,
+    "connected_duration_ms": 59000
+  },
+  {
+    "event_uid": "e-fixture-8",
+    "event_type": "session.discovered",
+    "source": "reconciliation",
+    "observed_at": 1760000063123,
+    "time_quality": "unknown",
+    "session_uid": "s-fixture-2",
+    "user": {
+      "name": "fixture-unverified"
+    }
+  },
+  {
+    "event_uid": "e-fixture-9",
+    "event_type": "session.ended",
+    "source": "reconciliation",
+    "observed_at": 1760000070123,
+    "time_quality": "bounded",
+    "occurred_lower_bound": 1760000064123,
+    "occurred_upper_bound": 1760000070123,
+    "session_uid": "s-fixture-2",
+    "end_source": "reconciliation"
+  },
+  {
+    "event_uid": "e-fixture-10",
+    "event_type": "session.ended",
+    "source": "eventlog",
+    "observed_at": 1760000080444,
+    "time_quality": "exact",
+    "occurred_at": 1760000080123,
+    "session_uid": "s-fixture-3",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "ended_at": 1760000080123,
+    "end_source": "eventlog"
+  }
+]
