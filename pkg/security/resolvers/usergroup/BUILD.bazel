@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "usergroup",
     srcs = [
+        "resolver_darwin.go",
         "resolver_linux.go",
         "resolver_windows.go",
     ],
@@ -19,6 +20,12 @@ go_library(
             "//pkg/security/utils",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@org_golang_x_time//rate",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "@com_github_hashicorp_golang_lru_v2//:golang-lru",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@com_github_hashicorp_golang_lru_v2//:golang-lru",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/security/common/usergrouputils",
@@ -41,7 +48,10 @@ go_library(
 
 dd_agent_go_test(
     name = "usergroup_test",
-    srcs = ["resolver_linux_test.go"],
+    srcs = [
+        "resolver_darwin_test.go",
+        "resolver_linux_test.go",
+    ],
     embed = [":usergroup"],
     deps = select({
         "@rules_go//go/platform:android": [
@@ -49,6 +59,14 @@ dd_agent_go_test(
             "//pkg/security/secl/containerutils",
             "//pkg/security/secl/model",
             "//pkg/security/utils",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:ios": [
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
