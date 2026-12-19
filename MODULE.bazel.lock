@@ -1866,21 +1866,6 @@
           "version": "v1.13.3"
         },
         {
-          "importpath": "github.com/go-fonts/liberation",
-          "sum": "h1:jAkAWJP4S+OsrPLZM4/eC9iW7CtHy+HBXrEwZXWo5VM=",
-          "version": "v0.2.0"
-        },
-        {
-          "importpath": "github.com/go-latex/latex",
-          "sum": "h1:6zl3BbBhdnMkpSj2YY30qV3gDcVBGtFgVsV3+/i+mKQ=",
-          "version": "v0.0.0-20210823091927-c0d11ff05a81"
-        },
-        {
-          "importpath": "github.com/go-pdf/fpdf",
-          "sum": "h1:MlgtGIfsdMEEQJr2le6b/HNr1ZlQwxyWr77r2aj2U/8=",
-          "version": "v0.6.0"
-        },
-        {
           "importpath": "code.cloudfoundry.org/debugserver",
           "sum": "h1:70Z+UyRTpDNCbGAAXf2O/vSBJjsITEgcDkAn0KQW62g=",
           "version": "v0.119.0"
@@ -2096,11 +2081,6 @@
           "version": "v1.4.12"
         },
         {
-          "importpath": "github.com/gin-gonic/gin",
-          "sum": "h1:T0ujvqyCSqRopADpgPgiTT63DUQVSfojyME59Ei63pQ=",
-          "version": "v1.10.1"
-        },
-        {
           "importpath": "github.com/go-asn1-ber/asn1-ber",
           "sum": "h1:DTX+lbVTWaTw1hQ+PbZPlnDZPEIs0SS/GCZAl535dDk=",
           "version": "v1.5.7"
@@ -2134,16 +2114,6 @@
           "importpath": "github.com/itchyny/go-yaml",
           "sum": "h1:X7iuXci4INlAT1PZPPDtJfTSUZQRcc+kRTJ2rH5n5aQ=",
           "version": "v0.0.0-20261030110000-18a91f8189a6"
-        },
-        {
-          "importpath": "github.com/labstack/echo/v4",
-          "sum": "h1:S9keusg26gZpjMmPqB5hOEvNKnmd1lNmcHrbbH2lnFs=",
-          "version": "v4.15.1"
-        },
-        {
-          "importpath": "github.com/labstack/gommon",
-          "sum": "h1:F8qTUNXgG1+6WQmqoUWnz8WiEU60mXVVw0P4ht1WRA0=",
-          "version": "v0.4.2"
         },
         {
           "importpath": "github.com/ledongthuc/pdf",
@@ -2186,11 +2156,6 @@
           "version": "v0.0.0-20260423020818-08305fa668d2"
         },
         {
-          "importpath": "github.com/microcosm-cc/bluemonday",
-          "sum": "h1:xbqSvqzQMeEHCqMi64VAs4d8uy6Mequs3rQ0k/Khz58=",
-          "version": "v1.0.26"
-        },
-        {
           "importpath": "github.com/miekg/pkcs11",
           "sum": "h1:/VxmeAX5qU6Q3EwafypogwWbYryHFmF2RpkJmw3m4MQ=",
           "version": "v1.1.2"
@@ -2199,11 +2164,6 @@
           "importpath": "github.com/mrunalp/fileutils",
           "sum": "h1:F+S7ZlNKnrwHfSwdlgNSkKo67ReVf8o9fel6C3dkm/Q=",
           "version": "v0.5.1"
-        },
-        {
-          "importpath": "github.com/oapi-codegen/runtime",
-          "sum": "h1:RJzEgQSJQADEPaG1cYuSCKYai/cCVRE2xnkrqhJs/3c=",
-          "version": "v1.8.0"
         },
         {
           "importpath": "github.com/ohler55/ojg",
@@ -4621,11 +4581,6 @@
           "importpath": "github.com/jcmturner/gofork",
           "sha256": "bfa533d23c9c5746d2ad9f16f3d3e8613d669903b4f202641b1fa24e3acb93b1",
           "version": "v1.7.6"
-        },
-        {
-          "importpath": "github.com/jcmturner/goidentity/v6",
-          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
-          "version": "v6.0.1"
         },
         {
           "importpath": "github.com/jcmturner/gokrb5/v8",
@@ -7886,6 +7841,11 @@
           "importpath": "github.com/in-toto/in-toto-golang",
           "sha256": "edd4381968c99e594857146ef464c723159170023024740c09642189d3cde076",
           "version": "v0.11.0"
+        },
+        {
+          "importpath": "github.com/jcmturner/goidentity/v6",
+          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
+          "version": "v6.0.1"
         },
         {
           "importpath": "github.com/jmespath/go-jmespath/internal/testify",
