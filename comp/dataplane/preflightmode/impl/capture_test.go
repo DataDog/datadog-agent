@@ -75,6 +75,24 @@ const (
 	realWarnStandalone181 = `{"timestamp":"2026-11-23T21:46:24.149655Z","level":"WARN","message":"Running in standalone mode. Origin detection/enrichment and other features dependent upon the Datadog Agent will not be available.","target":"datadog_agent_runtime::env","filename":"lib/datadog-agent/runtime/src/env/mod.rs","line_number":159}`
 )
 
+// The fixtures below are verbatim output from agent-data-plane 1.8.3 and 1.9.5
+// (datadog/agent-data-plane:<version>), run with data_plane.stop_timeout set to 1 and dd_url
+// pointed at an unroutable address, then sent SIGINT while the forwarder had a request in flight.
+// ADP halts each worker that overruns its shutdown timeout, and then each worker that the halted
+// one owns. worker_name is the full process name. The endpoint worker's name ends with the dd_url
+// host, which is why the capture collapses it.
+const (
+	realWarnWorkerOverdue183 = `{"timestamp":"2026-12-17T20:19:46.099853Z","level":"WARN","message":"Worker didn't stop within its shutdown timeout; halting it.","worker_id":16,"worker_name":"topology.primary.forwarders.dd_out","target":"saluki_core::runtime::worker_state","filename":"lib/saluki-core/src/runtime/worker_state.rs","line_number":409}`
+
+	realWarnOwnerOverdue183 = `{"timestamp":"2026-12-17T20:19:46.099890Z","level":"WARN","message":"Halting worker: its owner didn't stop within its shutdown timeout.","worker_id":3,"worker_name":"topology.primary.forwarders.dd_out.io_loop","target":"saluki_core::runtime::worker_state","filename":"lib/saluki-core/src/runtime/worker_state.rs","line_number":451}`
+
+	realWarnOwnerOverdueEndpoint183 = `{"timestamp":"2026-12-17T20:19:46.099973Z","level":"WARN","message":"Halting worker: its owner didn't stop within its shutdown timeout.","worker_id":0,"worker_name":"topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop_10_255_255_1","target":"saluki_core::runtime::worker_state","filename":"lib/saluki-core/src/runtime/worker_state.rs","line_number":451}`
+
+	realWarnWorkerOverdue195 = `{"timestamp":"2026-12-17T20:20:23.410462Z","level":"WARN","message":"Worker didn't stop within its shutdown timeout; halting it.","worker_id":15,"worker_name":"topology.primary.encoders.dd_metrics_encode","target":"saluki_core::runtime::worker_state","filename":"lib/saluki-core/src/runtime/worker_state.rs","line_number":409}`
+
+	realWarnOwnerOverdueEndpoint195 = `{"timestamp":"2026-12-17T20:20:23.410851Z","level":"WARN","message":"Halting worker: its owner didn't stop within its shutdown timeout.","worker_id":0,"worker_name":"topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop_10_255_255_1","target":"saluki_core::runtime::worker_state","filename":"lib/saluki-core/src/runtime/worker_state.rs","line_number":451}`
+)
+
 // captureOf feeds whole lines through a capture and returns what it retained. The tests go
 // through Write rather than calling parseRecord directly wherever the property under test is
 // about the retained set, because ingest is where deduplication and the caps live.
@@ -461,6 +479,71 @@ func TestParseRecordRealRecords(t *testing.T) {
 				configKey: "heroku_dyno",
 			},
 		},
+		{
+			name:            "WARN for a worker that overran its shutdown timeout (ADP 1.8.3)",
+			line:            realWarnWorkerOverdue183,
+			wantOK:          true,
+			wantLevel:       levelWarn,
+			wantTarget:      "saluki_core::runtime::worker_state",
+			wantSigContains: "Worker didn't stop within its shutdown timeout",
+			wantLocation: sourceLocation{
+				file:       "lib/saluki-core/src/runtime/worker_state.rs",
+				line:       "409",
+				workerName: "topology.primary.forwarders.dd_out",
+			},
+		},
+		{
+			name:            "WARN for a worker whose owner overran its shutdown timeout (ADP 1.8.3)",
+			line:            realWarnOwnerOverdue183,
+			wantOK:          true,
+			wantLevel:       levelWarn,
+			wantTarget:      "saluki_core::runtime::worker_state",
+			wantSigContains: "its owner didn't stop within its shutdown timeout",
+			wantLocation: sourceLocation{
+				file:       "lib/saluki-core/src/runtime/worker_state.rs",
+				line:       "451",
+				workerName: "topology.primary.forwarders.dd_out.io_loop",
+			},
+		},
+		{
+			name:            "WARN for an endpoint worker keeps no host (ADP 1.8.3)",
+			line:            realWarnOwnerOverdueEndpoint183,
+			wantOK:          true,
+			wantLevel:       levelWarn,
+			wantTarget:      "saluki_core::runtime::worker_state",
+			wantSigContains: "its owner didn't stop within its shutdown timeout",
+			wantLocation: sourceLocation{
+				file:       "lib/saluki-core/src/runtime/worker_state.rs",
+				line:       "451",
+				workerName: "topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop",
+			},
+		},
+		{
+			name:            "WARN for a worker that overran its shutdown timeout (ADP 1.9.5)",
+			line:            realWarnWorkerOverdue195,
+			wantOK:          true,
+			wantLevel:       levelWarn,
+			wantTarget:      "saluki_core::runtime::worker_state",
+			wantSigContains: "Worker didn't stop within its shutdown timeout",
+			wantLocation: sourceLocation{
+				file:       "lib/saluki-core/src/runtime/worker_state.rs",
+				line:       "409",
+				workerName: "topology.primary.encoders.dd_metrics_encode",
+			},
+		},
+		{
+			name:            "WARN for an endpoint worker keeps no host (ADP 1.9.5)",
+			line:            realWarnOwnerOverdueEndpoint195,
+			wantOK:          true,
+			wantLevel:       levelWarn,
+			wantTarget:      "saluki_core::runtime::worker_state",
+			wantSigContains: "its owner didn't stop within its shutdown timeout",
+			wantLocation: sourceLocation{
+				file:       "lib/saluki-core/src/runtime/worker_state.rs",
+				line:       "451",
+				workerName: "topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -672,8 +755,9 @@ func TestCaptureKeepsOneRecordPerLogSite(t *testing.T) {
 // from a closed set, and only when the value looks like one.
 func TestParseRecordSubject(t *testing.T) {
 	const (
-		compat     = `"target":"agent_data_plane_config_system::compatibility"`
-		supervisor = `"target":"saluki_core::runtime::supervisor"`
+		compat      = `"target":"agent_data_plane_config_system::compatibility"`
+		supervisor  = `"target":"saluki_core::runtime::supervisor"`
+		workerState = `"target":"saluki_core::runtime::worker_state"`
 	)
 	tests := []struct {
 		name           string
@@ -703,8 +787,63 @@ func TestParseRecordSubject(t *testing.T) {
 			wantWorkerName: "ctrl-pln/privileged-api",
 		},
 		{
+			name:           "a process name from the worker state is kept",
+			fields:         workerState + `,"worker_name":"topology.primary.forwarders.dd_out"`,
+			wantWorkerName: "topology.primary.forwarders.dd_out",
+		},
+		{
+			// worker_id is a runtime counter, not a name, so it is never reported.
+			name:   "a worker id is not a worker name",
+			fields: workerState + `,"worker_id":16`,
+		},
+		{
 			name:   "a worker name from any other target is dropped",
-			fields: `"target":"saluki_core::runtime::worker_state","worker_name":"primary"`,
+			fields: `"target":"saluki_core::runtime::scope","worker_name":"primary"`,
+		},
+		{
+			// The host comes from dd_url or additional_endpoints, so it must never be shipped.
+			name:           "the host in an endpoint worker name is dropped",
+			fields:         workerState + `,"worker_name":"topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop_intake_corp_example_net"`,
+			wantWorkerName: "topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop",
+		},
+		{
+			name:           "an endpoint worker name with no parent is collapsed",
+			fields:         workerState + `,"worker_name":"endpoint_io_loop_app_datadoghq_com"`,
+			wantWorkerName: "endpoint_io_loop",
+		},
+		{
+			// Not that ADP nests anything under it today, but a child must not carry the host.
+			name:           "an endpoint segment in the middle of a name is collapsed",
+			fields:         workerState + `,"worker_name":"dd_out.io_loop.endpoint_io_loop_10_0_0_1.child"`,
+			wantWorkerName: "dd_out.io_loop.endpoint_io_loop.child",
+		},
+		{
+			name:           "an endpoint segment in a supervisor child name is collapsed",
+			fields:         supervisor + `,"worker_name":"io_loop/endpoint_io_loop_10_0_0_1"`,
+			wantWorkerName: "io_loop/endpoint_io_loop",
+		},
+		{
+			name:           "surrounding whitespace does not keep the host",
+			fields:         workerState + `,"worker_name":"  endpoint_io_loop_10_0_0_1  "`,
+			wantWorkerName: "endpoint_io_loop",
+		},
+		{
+			// ADP keeps any Unicode letter or digit in the host, which the character set rejects.
+			// The host is dropped before that check, so the worker is still named.
+			name:           "an endpoint host that is not ASCII is still collapsed",
+			fields:         workerState + `,"worker_name":"dd_out.io_loop.endpoint_io_loop_bücher_example"`,
+			wantWorkerName: "dd_out.io_loop.endpoint_io_loop",
+		},
+		{
+			name:           "an overlong endpoint host is still collapsed",
+			fields:         workerState + `,"worker_name":"dd_out.io_loop.endpoint_io_loop_` + strings.Repeat("x", maxSubjectLen) + `"`,
+			wantWorkerName: "dd_out.io_loop.endpoint_io_loop",
+		},
+		{
+			// Only a segment that starts with the prefix is the endpoint worker.
+			name:           "a segment that only contains the prefix is kept",
+			fields:         workerState + `,"worker_name":"dd_out.my_endpoint_io_loop_x"`,
+			wantWorkerName: "dd_out.my_endpoint_io_loop_x",
 		},
 		{
 			name:   "a worker name is not a config key",
@@ -754,6 +893,30 @@ func TestCaptureKeepsOneRecordPerSubject(t *testing.T) {
 	}
 	assert.Equal(t, []sourceLocation{withKey("heroku_dyno"), withKey("use_dogstatsd")},
 		locationsOf(records, isError))
+}
+
+// TestCaptureSlowStopNamesTheWorkers pins what a slow stop reports now that the Agent no longer
+// kills ADP the moment data_plane.stop_timeout expires: an unexpected warning per halted worker,
+// tagged with the worker's name and never with the endpoint host.
+func TestCaptureSlowStopNamesTheWorkers(t *testing.T) {
+	// The same endpoint worker behind a different dd_url. With the host collapsed it is the same
+	// location, so a fleet of distinct hosts does not add distinct tag values.
+	otherHost := strings.Replace(realWarnOwnerOverdueEndpoint183,
+		"endpoint_io_loop_10_255_255_1", "endpoint_io_loop_intake_corp_example_net", 1)
+
+	records, dropped := captureOf(t, realWarnStandalone181, realWarnWorkerOverdue183, realWarnOwnerOverdue183,
+		realWarnOwnerOverdueEndpoint183, otherHost)
+	assert.Zero(t, dropped)
+	require.True(t, hasUnexpectedWarnings(records), "a halted worker must report warnings_in_log")
+
+	at := func(line, worker string) sourceLocation {
+		return sourceLocation{file: "lib/saluki-core/src/runtime/worker_state.rs", line: line, workerName: worker}
+	}
+	assert.Equal(t, []sourceLocation{
+		at("409", "topology.primary.forwarders.dd_out"),
+		at("451", "topology.primary.forwarders.dd_out.io_loop"),
+		at("451", "topology.primary.forwarders.dd_out.io_loop.endpoint_io_loop"),
+	}, locationsOf(records, isUnexpectedWarning))
 }
 
 // TestLocationsOfIsFirstSeenOrder matters because the cap on how many locations a finding is

@@ -361,7 +361,12 @@ func parseRecord(line string) (logRecord, bool) {
 //     The check moved into the config system in ADP 1.7; before that it lived in the run command.
 //   - workerName: ADP's supervisor logs the name of a child that fails to initialize, or that
 //     exits and is restarted. Child names are string constants in ADP's source, joined with "/"
-//     when the failure comes from a nested supervisor.
+//     when the failure comes from a nested supervisor. ADP's worker state logs the full process
+//     name of a worker it halts because the worker, or its owner, overran its shutdown timeout:
+//     "Worker didn't stop within its shutdown timeout; halting it." and "Halting worker: its
+//     owner didn't stop within its shutdown timeout." A process name is constant segments joined
+//     with ".", such as "topology.primary.forwarders.dd_out". The one exception is the segment
+//     that endpointIOLoopSegment matches, which normalizeSubject collapses.
 //
 // The field names alone are not enough, because "key" in particular is generic: another log site
 // could use it for something an operator controls. Scoping by target keeps a new log site from
@@ -376,21 +381,40 @@ var subjectTargets = struct {
 	},
 	workerName: []string{
 		"saluki_core::runtime::supervisor",
+		"saluki_core::runtime::worker_state",
 	},
 }
 
 // subjectPattern is what a subject has to match to be reported. Config keys are dotted paths of
-// lowercase words, and worker names are words joined by "-" and "/". The set excludes tag
+// lowercase words, and worker names are words joined by "-", "/" and ".". The set excludes tag
 // punctuation for the same reason as sourceFilePattern.
 var subjectPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// endpointIOLoopSegment matches the name segment of the forwarder's worker for one endpoint.
+//
+// ADP names that worker "endpoint_io_loop_" followed by the endpoint's host, folded into one
+// segment: dd_url "https://app.datadoghq.com" gives "endpoint_io_loop_app_datadoghq_com". The host
+// comes from dd_url or additional_endpoints, so it is operator-controlled, unbounded, and can be
+// an internal hostname. normalizeSubject replaces the segment with endpointIOLoopName, which is
+// enough to name the worker. A segment ends at "." (process names nest with it) or "/" (the
+// supervisor joins nested child names with it).
+var endpointIOLoopSegment = regexp.MustCompile(`(^|[./])endpoint_io_loop_[^./]*`)
+
+// endpointIOLoopName is what endpointIOLoopSegment is replaced with.
+const endpointIOLoopName = "endpoint_io_loop"
+
 // normalizeSubject returns the subject a record names, empty if the record is not from one of
 // targets or carries no subject, or sourceUnknown if the value it carries cannot be reported.
+//
+// The endpoint segment of a worker name is collapsed before the checks, so that a host that is
+// long or not ASCII still reports as endpointIOLoopName, not as sourceUnknown. The collapse
+// applies to config keys as well. No config key has such a segment, so it does not change them.
 func normalizeSubject(value subjectField, target string, targets []string) subjectField {
 	if !slices.Contains(targets, target) {
 		return ""
 	}
 	v := strings.TrimSpace(string(value))
+	v = endpointIOLoopSegment.ReplaceAllString(v, "${1}"+endpointIOLoopName)
 	if v == "" {
 		return ""
 	}
