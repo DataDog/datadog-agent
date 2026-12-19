@@ -26,6 +26,7 @@ func TestParsePod(t *testing.T) {
 	creationTimestamp := time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)
 	conditionTransitionTime := creationTimestamp.Add(30 * time.Second)
 	controller := true
+	hostUsers := false
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -48,6 +49,9 @@ func TestParsePod(t *testing.T) {
 		Spec: corev1.PodSpec{
 			NodeName:          "test-node",
 			HostNetwork:       true,
+			HostPID:           true,
+			HostIPC:           true,
+			HostUsers:         &hostUsers,
 			PriorityClassName: "priorityClass",
 			Volumes: []corev1.Volume{
 				{
@@ -143,6 +147,10 @@ func TestParsePod(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", podEntity.IP)
 	assert.Equal(t, "192.168.1.10", podEntity.HostIP)
 	assert.True(t, podEntity.HostNetwork)
+	assert.True(t, podEntity.HostPID)
+	assert.True(t, podEntity.HostIPC)
+	require.NotNil(t, podEntity.HostUsers)
+	assert.False(t, *podEntity.HostUsers)
 	assert.Equal(t, "priorityClass", podEntity.PriorityClass)
 	assert.Equal(t, "Guaranteed", podEntity.QOSClass)
 	assert.Equal(t, "test-node", podEntity.NodeName)
