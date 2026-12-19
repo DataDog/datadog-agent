@@ -68,6 +68,7 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
+	mux.Handle(aggregateURLPattern, &aggregateHandler{newBase("aggregate")})
 
 	var p http.Protocols
 	p.SetHTTP1(true)
