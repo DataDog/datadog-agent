@@ -28,7 +28,9 @@ type ddInfra struct {
 	defaultGKENodeCount     int
 	defaultNetworkName      string
 	defaultSubnetName       string
-	defaultVMServiceAccount string
+	defaultInternalRegistry         string
+	defaultPullThroughCacheRegistry string
+	defaultVMServiceAccount         string
 	gke                     ddInfraGKE
 	openshift               ddInfraOpenShift
 }
@@ -71,6 +73,7 @@ func agentSandboxDefault() environmentDefault {
 			defaultGKENodeCount:     1,
 			defaultNetworkName:      "datadog-agent-sandbox-us-central1",
 			defaultSubnetName:       "datadog-agent-sandbox-us-central1-private",
+			defaultInternalRegistry: "us-central1-docker.pkg.dev/datadog-agent-qa/agent-qa",
 			defaultVMServiceAccount: "vmserviceaccount@datadog-agent-sandbox.iam.gserviceaccount.com",
 			gke:                     ddInfraGKE{autopilot: false},
 			openshift:               ddInfraOpenShift{nestedVirtualization: false},
@@ -90,6 +93,7 @@ func agentQaDefault() environmentDefault {
 			defaultGKENodeCount:     1,
 			defaultNetworkName:      "datadog-agent-qa-us-central1",
 			defaultSubnetName:       "datadog-agent-qa-us-central1-private",
+			defaultInternalRegistry: "us-central1-docker.pkg.dev/datadog-agent-qa/agent-qa",
 			defaultVMServiceAccount: "vmserviceaccount@datadog-agent-qa.iam.gserviceaccount.com",
 			gke:                     ddInfraGKE{autopilot: false},
 			openshift:               ddInfraOpenShift{nestedVirtualization: false},
