@@ -95,30 +95,46 @@ func (c *ntmConfig) EnvVarSettings() map[string][]string {
 	return settings
 }
 
+func isProxyKey(key string) bool {
+	return key == "fips.enabled" ||
+		key == "proxy.http" ||
+		key == "proxy.https" ||
+		key == "proxy.no_proxy"
+}
+
 // GetProxies returns the proxy settings from the configuration
 func (c *ntmConfig) GetProxies() *model.Proxy {
-	c.Lock()
-	hasProxies := c.proxies
-	c.Unlock()
-	if hasProxies != nil {
-		return hasProxies
+	c.maybeRebuild()
+
+	c.RLock()
+	p := c.proxies
+	c.RUnlock()
+	if p != nil {
+		return p
 	}
-	if c.GetBool("fips.enabled") {
+
+	c.Lock()
+	defer c.Unlock()
+	if c.proxies != nil {
+		return c.proxies
+	}
+	if c.getBoolLocked("fips.enabled") {
 		return nil
 	}
 
-	if c.GetString("proxy.http") == "" && c.GetString("proxy.https") == "" && len(c.GetStringSlice("proxy.no_proxy")) == 0 {
+	httpProxy := c.getStringLocked("proxy.http")
+	httpsProxy := c.getStringLocked("proxy.https")
+	noProxy := c.getStringSliceLocked("proxy.no_proxy")
+	if httpProxy == "" && httpsProxy == "" && len(noProxy) == 0 {
 		return nil
 	}
-	p := &model.Proxy{
-		HTTP:    c.GetString("proxy.http"),
-		HTTPS:   c.GetString("proxy.https"),
-		NoProxy: c.GetStringSlice("proxy.no_proxy"),
+	p = &model.Proxy{
+		HTTP:    httpProxy,
+		HTTPS:   httpsProxy,
+		NoProxy: noProxy,
 	}
-	c.Lock()
 	c.proxies = p
-	c.Unlock()
-	return c.proxies
+	return p
 }
 
 func (c *ntmConfig) getNodeValue(key string) interface{} {
@@ -189,6 +205,10 @@ func (c *ntmConfig) GetString(key string) string {
 
 	c.RLock()
 	defer c.RUnlock()
+	return c.getStringLocked(key)
+}
+
+func (c *ntmConfig) getStringLocked(key string) string {
 	c.checkKnownKey(key)
 	str, err := cast.ToStringE(c.getNodeValue(key))
 	if err != nil {
@@ -203,6 +223,10 @@ func (c *ntmConfig) GetBool(key string) bool {
 
 	c.RLock()
 	defer c.RUnlock()
+	return c.getBoolLocked(key)
+}
+
+func (c *ntmConfig) getBoolLocked(key string) bool {
 	c.checkKnownKey(key)
 	b, err := cast.ToBoolE(c.getNodeValue(key))
 	if err != nil {
@@ -312,6 +336,10 @@ func (c *ntmConfig) GetStringSlice(key string) []string {
 
 	c.RLock()
 	defer c.RUnlock()
+	return c.getStringSliceLocked(key)
+}
+
+func (c *ntmConfig) getStringSliceLocked(key string) []string {
 	c.checkKnownKey(key)
 	val, err := cast.ToStringSliceE(c.getNodeValue(key))
 	if err != nil {
