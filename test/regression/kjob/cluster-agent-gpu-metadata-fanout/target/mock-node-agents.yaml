@@ -1,0 +1,233 @@
+# Mock Node Agents. Each one opens the gRPC stream StreamKubeMetadata to the Cluster Agent, with its own TLS
+# connection, and reads the stream, as the kubemetadata collector of a Node Agent does. It does nothing else.
+# NODES streams use fake Node names: they get only the metadata that the Cluster Agent sends to every Node, the Kueue
+# LocalQueues (and in 7.86, all Kueue Workloads). JOB_NODE_STREAMS streams use the name of the Node where the metadata
+# generator runs the Pods of the GPU jobs and of the inference Deployments: they also get the Kueue Workloads, KAI
+# PodGroups and autoscalers of these Pods, and their changes. Each of them stands for one GPU Node.
+# curl speaks gRPC over HTTP/2 here: a POST of one length-prefixed KubeMetadataStreamRequest message.
+# One curl process opens STREAMS_PER_CURL streams in parallel. A distinct host name per stream keeps curl
+# from sharing one HTTP/2 connection between streams.
+# The scripts do not use double braces, because KJob renders the manifests as templates.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mock-node-agents
+---
+# configure.py reads the Node of the metadata generator Pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mock-node-agents
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mock-node-agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mock-node-agents
+subjects:
+  - kind: ServiceAccount
+    name: mock-node-agents
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mock-node-agents
+data:
+  configure.py: |
+    """Writes the gRPC requests of mock Node Agents and their curl configuration files.
+
+    "configure.py fake" writes the streams of the fake Nodes. "configure.py node" waits until the metadata generator Pod
+    is on a Node, then writes the streams of this Node.
+    """
+
+    import json
+    import os
+    import ssl
+    import struct
+    import sys
+    import time
+    import urllib.request
+
+    NODES = int(os.environ["NODES"])
+    JOB_NODE_STREAMS = int(os.environ["JOB_NODE_STREAMS"])
+    STREAMS_PER_CURL = int(os.environ["STREAMS_PER_CURL"])
+    PORT = os.environ["CLUSTER_AGENT_PORT"]
+    TARGET = os.environ["CLUSTER_AGENT_HOST"] + ":" + PORT
+    TOKEN = os.environ["CLUSTER_AGENT_AUTH_TOKEN"]
+    WORK_DIR = "/tmp/mock"
+    RPC_PATH = "/datadog.api.v1.AgentSecure/StreamKubeMetadata"
+    SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+
+    def find_job_node():
+        """Returns the Node of the metadata generator Pod, where it runs the Pods of the jobs and Deployments."""
+        namespace = open(SA_DIR + "/namespace").read().strip()
+        url = "https://%s:%s/api/v1/namespaces/%s/pods?labelSelector=app%%3Dmetadata-generator" % (
+            os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"], namespace)
+        context = ssl.create_default_context(cafile=SA_DIR + "/ca.crt")
+        while True:
+            with open(SA_DIR + "/token") as f:
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + f.read().strip()})
+            try:
+                with urllib.request.urlopen(req, context=context, timeout=30) as resp:
+                    for pod in json.load(resp)["items"]:
+                        node = pod.get("spec", dict()).get("nodeName")
+                        if node:
+                            return node
+            except OSError as err:
+                print("listing the metadata generator Pod failed: %s" % err, flush=True)
+            time.sleep(2)
+
+
+    def write_streams(prefix, first, node_names):
+        """Writes one request per Node name, and curl configurations of STREAMS_PER_CURL streams each."""
+        shards = dict()
+        for offset, name in enumerate(node_names):
+            stream_id = "stream-%05d" % (first + offset)
+            # KubeMetadataStreamRequest { string node_name = 1; } is field 1, wire type 2, then the length and the bytes.
+            encoded = name.encode()
+            message = bytes([0x0A, len(encoded)]) + encoded
+            # A gRPC message has a 1-byte compression flag and a 4-byte big-endian length.
+            request = os.path.join(WORK_DIR, "requests", stream_id + ".bin")
+            with open(request, "wb") as f:
+                f.write(struct.pack(">BI", 0, len(message)) + message)
+            # The options of each transfer, because "next" resets them.
+            host = stream_id + ".mock"
+            shards.setdefault(offset // STREAMS_PER_CURL, []).append(
+                "\n".join(
+                    [
+                        'url = "https://%s:%s%s"' % (host, PORT, RPC_PATH),
+                        'connect-to = "%s:%s:%s"' % (host, PORT, TARGET),
+                        "http2",
+                        "insecure",
+                        "no-buffer",
+                        "silent",
+                        "show-error",
+                        # Reconnect this stream alone when it fails, as a real Node Agent does.
+                        "retry = 100000",
+                        "retry-delay = 2",
+                        "retry-all-errors",
+                        'header = "Content-Type: application/grpc"',
+                        'header = "TE: trailers"',
+                        'header = "Authorization: Bearer %s"' % TOKEN,
+                        'data-binary = "@%s"' % request,
+                        'output = "%s"' % os.path.join(WORK_DIR, "streams", stream_id),
+                        'write-out = "%%{stderr}%s (%s): stream ended: HTTP %%{http_code}, grpc-status %%header{grpc-status}, '
+                        '%%header{grpc-message}\\n"' % (stream_id, name),
+                    ]
+                )
+            )
+        for shard, transfers in shards.items():
+            with open(os.path.join(WORK_DIR, "curl", "%s-%03d.conf" % (prefix, shard)), "w") as f:
+                f.write("\nnext\n".join(transfers) + "\n")
+        return len(shards)
+
+
+    for directory in ("requests", "streams", "curl"):
+        os.makedirs(os.path.join(WORK_DIR, directory), exist_ok=True)
+
+    if sys.argv[1] == "fake":
+        shards = write_streams("fake", 0, ["smp-gpu-node-%05d" % i for i in range(NODES)])
+        print("wrote %d streams of fake Nodes in %d curl configurations" % (NODES, shards), flush=True)
+    else:
+        job_node = find_job_node()
+        shards = write_streams("node", NODES, [job_node] * JOB_NODE_STREAMS)
+        with open(os.path.join(WORK_DIR, "node-streams"), "w") as f:
+            f.write(" ".join("stream-%05d" % s for s in range(NODES, NODES + JOB_NODE_STREAMS)))
+        print("Node %s: wrote %d streams in %d curl configurations" % (job_node, JOB_NODE_STREAMS, shards), flush=True)
+  run.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    PYTHON=/opt/datadog-agent/embedded/bin/python3
+    CURL=/opt/datadog-agent/embedded/bin/curl
+
+    # Wait until the Cluster Agent accepts connections.
+    until "$CURL" -sk -o /dev/null --max-time 2 "https://$CLUSTER_AGENT_HOST:$CLUSTER_AGENT_PORT/"; do
+      echo "$(date +%T) waiting for the Cluster Agent"
+      sleep 2
+    done
+
+    # curl retries a stream that fails. A stream that the Cluster Agent closes ends without an error, so a curl
+    # process reconnects when all its streams have ended.
+    run_shard() {
+      while true; do
+        "$CURL" --parallel --parallel-immediate --parallel-max "$STREAMS_PER_CURL" --config "$1" || true
+        echo "$(date +%T) $1: all streams ended, reconnecting in 5 seconds"
+        sleep 5
+      done
+    }
+
+    start_shards() {
+      for config in /tmp/mock/curl/"$1"-*.conf; do
+        run_shard "$config" &
+        sleep "$SECONDS_BETWEEN_CURL_STARTS"
+      done
+    }
+
+    "$PYTHON" /scripts/configure.py fake
+    start_shards fake
+    "$PYTHON" /scripts/configure.py node
+    start_shards node
+
+    # The streams that got data, and the bytes of all streams and of the streams of the Node of the jobs.
+    while true; do
+      sleep 30
+      streaming=$(find /tmp/mock/streams -type f -size +0 | wc -l)
+      total=$(du -sb /tmp/mock/streams | cut -f1)
+      node=0
+      for stream in $(cat /tmp/mock/node-streams); do
+        if [[ -f "/tmp/mock/streams/$stream" ]]; then
+          node=$((node + $(stat -c %s "/tmp/mock/streams/$stream")))
+        fi
+      done
+      echo "$(date +%T) $streaming streams got data, $total bytes in total, $node bytes in the streams of the Node of the jobs"
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-node-agents
+spec:
+  selector:
+    matchLabels:
+      app: mock-node-agents
+  template:
+    metadata:
+      labels:
+        app: mock-node-agents
+    spec:
+      serviceAccountName: mock-node-agents
+      containers:
+        - name: mock-node-agents
+          # The image only provides curl and Python. It does not run the Agent.
+          image: "{{overrides.mock_agent_image}}"
+          command: ["/bin/bash", "/scripts/run.sh"]
+          env:
+            - name: NODES
+              value: "500"
+            - name: JOB_NODE_STREAMS
+              value: "50"
+            - name: STREAMS_PER_CURL
+              value: "110"
+            - name: SECONDS_BETWEEN_CURL_STARTS
+              value: "2"
+            - name: CLUSTER_AGENT_HOST
+              value: datadog-cluster-agent
+            - name: CLUSTER_AGENT_PORT
+              value: "5005"
+            - name: CLUSTER_AGENT_AUTH_TOKEN
+              value: "smpkjobgpumetadatafanoutauthtoken0000000"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: mock-node-agents

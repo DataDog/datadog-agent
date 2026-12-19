@@ -38,6 +38,8 @@ With `smp-run-k8s-experiments-with-build`, know these effects:
 | `operator-helm-with-load` | The same as `operator-helm-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
 | `cluster-agent-idle` | The Cluster Agent alone, from a minimal manifest | None |
 | `cluster-agent-with-load` | The same as `cluster-agent-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
+| `cluster-agent-metadata-fanout` | The Cluster Agent alone, with a Service for its API | 500 mock Node Agents stream Kubernetes metadata from the Cluster Agent: the Services of 30 Pods per Node, with rollouts every 10 seconds and a Namespace change every 30 seconds. |
+| `cluster-agent-gpu-metadata-fanout` | The Cluster Agent alone, with Kueue, KAI and autoscaler metadata on | 550 mock Node Agents stream GPU scheduling metadata: 100 Kueue LocalQueues, 300 pending Workloads, and Kueue jobs, KAI jobs and inference Deployments with HPAs on one Node. Jobs start and finish every 10 seconds. |
 
 The README of each case gives the details.
 

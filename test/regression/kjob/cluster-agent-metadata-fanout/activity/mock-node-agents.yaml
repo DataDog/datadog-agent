@@ -1,0 +1,144 @@
+# Mock Node Agents. Each one opens the gRPC stream StreamKubeMetadata to the Cluster Agent, with its own TLS
+# connection, and reads the stream, as the kubemetadata collector of a Node Agent does. It does nothing else.
+# curl speaks gRPC over HTTP/2 here: a POST of one length-prefixed KubeMetadataStreamRequest message.
+# One curl process opens STREAMS_PER_CURL streams in parallel. A distinct host name per stream keeps curl
+# from sharing one HTTP/2 connection between streams.
+# The scripts do not use double braces, because KJob renders the manifests as templates.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mock-node-agents
+data:
+  configure.py: |
+    """Writes the gRPC request of every mock Node Agent and the curl configuration files."""
+
+    import os
+    import struct
+
+    NODES = int(os.environ["NODES"])
+    STREAMS_PER_CURL = int(os.environ["STREAMS_PER_CURL"])
+    TARGET = os.environ["CLUSTER_AGENT_HOST"] + ":" + os.environ["CLUSTER_AGENT_PORT"]
+    TOKEN = os.environ["CLUSTER_AGENT_AUTH_TOKEN"]
+    WORK_DIR = "/tmp/mock"
+    PATH = "/datadog.api.v1.AgentSecure/StreamKubeMetadata"
+
+    for directory in ("requests", "streams", "curl"):
+        os.makedirs(os.path.join(WORK_DIR, directory), exist_ok=True)
+
+    shards = {}
+    for node in range(NODES):
+        # The metadata generator uses the same names.
+        name = "smp-node-%05d" % node
+        # KubeMetadataStreamRequest { string node_name = 1; } is field 1, wire type 2, then the length and the bytes.
+        message = bytes([0x0A, len(name)]) + name.encode()
+        # A gRPC message has a 1-byte compression flag and a 4-byte big-endian length.
+        request = os.path.join(WORK_DIR, "requests", name + ".bin")
+        with open(request, "wb") as f:
+            f.write(struct.pack(">BI", 0, len(message)) + message)
+        # The options of each transfer, because "next" resets them.
+        host = name + ".mock"
+        shards.setdefault(node // STREAMS_PER_CURL, []).append(
+            "\n".join(
+                [
+                    'url = "https://%s:%s%s"' % (host, os.environ["CLUSTER_AGENT_PORT"], PATH),
+                    'connect-to = "%s:%s:%s"' % (host, os.environ["CLUSTER_AGENT_PORT"], TARGET),
+                    "http2",
+                    "insecure",
+                    "no-buffer",
+                    "silent",
+                    "show-error",
+                    # Reconnect this stream alone when it fails, as a real Node Agent does.
+                    "retry = 100000",
+                    "retry-delay = 2",
+                    "retry-all-errors",
+                    'header = "Content-Type: application/grpc"',
+                    'header = "TE: trailers"',
+                    'header = "Authorization: Bearer %s"' % TOKEN,
+                    'data-binary = "@%s"' % request,
+                    'output = "%s"' % os.path.join(WORK_DIR, "streams", name),
+                    'write-out = "%%{stderr}%s: stream ended: HTTP %%{http_code}, grpc-status %%header{grpc-status}, '
+                    '%%header{grpc-message}\\n"' % name,
+                ]
+            )
+        )
+
+    for shard, transfers in shards.items():
+        with open(os.path.join(WORK_DIR, "curl", "shard-%03d.conf" % shard), "w") as f:
+            f.write("\nnext\n".join(transfers) + "\n")
+    print("wrote %d requests in %d curl configurations" % (NODES, len(shards)), flush=True)
+  run.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    PYTHON=/opt/datadog-agent/embedded/bin/python3
+    CURL=/opt/datadog-agent/embedded/bin/curl
+
+    "$PYTHON" /scripts/configure.py
+
+    # Wait until the Cluster Agent accepts connections.
+    until "$CURL" -sk -o /dev/null --max-time 2 "https://$CLUSTER_AGENT_HOST:$CLUSTER_AGENT_PORT/"; do
+      echo "$(date +%T) waiting for the Cluster Agent"
+      sleep 2
+    done
+
+    # curl retries a stream that fails. A stream that the Cluster Agent closes ends without an error, so a curl
+    # process reconnects when all its streams have ended.
+    run_shard() {
+      while true; do
+        "$CURL" --parallel --parallel-immediate --parallel-max "$STREAMS_PER_CURL" --config "$1" || true
+        echo "$(date +%T) $1: all streams ended, reconnecting in 5 seconds"
+        sleep 5
+      done
+    }
+
+    for config in /tmp/mock/curl/shard-*.conf; do
+      run_shard "$config" &
+      sleep "$SECONDS_BETWEEN_CURL_STARTS"
+    done
+
+    # The streams that got data, and the bytes that all streams got.
+    while true; do
+      sleep 30
+      streaming=$(find /tmp/mock/streams -type f -size +0 | wc -l)
+      bytes=$(du -sb /tmp/mock/streams | cut -f1)
+      echo "$(date +%T) $streaming of $NODES streams got data, $bytes bytes in total"
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-node-agents
+spec:
+  selector:
+    matchLabels:
+      app: mock-node-agents
+  template:
+    metadata:
+      labels:
+        app: mock-node-agents
+    spec:
+      containers:
+        - name: mock-node-agents
+          # The image only provides curl and Python. It does not run the Agent.
+          image: "{{overrides.mock_agent_image}}"
+          command: ["/bin/bash", "/scripts/run.sh"]
+          env:
+            # The metadata generator in target/ uses the same NODES value.
+            - name: NODES
+              value: "500"
+            - name: STREAMS_PER_CURL
+              value: "100"
+            - name: SECONDS_BETWEEN_CURL_STARTS
+              value: "2"
+            - name: CLUSTER_AGENT_HOST
+              value: datadog-cluster-agent
+            - name: CLUSTER_AGENT_PORT
+              value: "5005"
+            - name: CLUSTER_AGENT_AUTH_TOKEN
+              value: "smpkjobmetadatafanoutauthtoken0000000000"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: mock-node-agents

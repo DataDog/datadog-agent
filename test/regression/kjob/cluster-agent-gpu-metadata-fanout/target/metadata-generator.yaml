@@ -1,0 +1,396 @@
+# The GPU scheduling metadata that the Cluster Agent streams to the mock Node Agents.
+# A Python script writes, in the namespace of the case: Kueue LocalQueues and Workloads, KAI PodGroups, inference
+# Deployments with HPAs, and the Pods of the running jobs. The Cluster Agent sends a Kueue Workload, a KAI PodGroup or
+# an autoscaler only to the Nodes of its Pods, so the Pods run on a real Node: the Node of this Pod, the target worker.
+# They run `sleep` in the Node Agent image, which the Node already has. The Pod becomes ready when the data exists, so
+# the measurement starts with the full data set. Then the script changes the data: jobs finish and start, Deployments
+# roll out, and queues, Deployments and HPAs are replaced.
+# KJob admission policies stop Pods of the case from writing resources outside the case (kjob-controller-ownership)
+# and from assigning Pods to another Node than the target worker (kjob-placement). So the script writes only in the
+# namespace of the case, and puts its Pods on its own Node. No Kueue or KAI controller runs: the script also writes the
+# status of the Workloads.
+# The script does not use double braces, because KJob renders the manifests as templates.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metadata-generator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metadata-generator
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [kueue.x-k8s.io]
+    resources: [localqueues, workloads]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [scheduling.run.ai]
+    resources: [podgroups]
+    verbs: [get, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metadata-generator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metadata-generator
+subjects:
+  - kind: ServiceAccount
+    name: metadata-generator
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metadata-generator
+data:
+  generator.py: |
+    """Writes the GPU scheduling metadata of a cluster, then changes it.
+
+    On the Node of this Pod: NODE_KUEUE_JOBS Kueue Workloads and NODE_KAI_JOBS KAI PodGroups, with one Pod each, and
+    NODE_DEPLOYMENTS inference Deployments of DEPLOYMENT_REPLICAS Pods, each with an HPA. In the cluster:
+    LOCAL_QUEUES Kueue LocalQueues and PENDING_WORKLOADS Workloads that wait in the queues and have no Pod.
+    """
+
+    import hashlib
+    import http.client
+    import json
+    import os
+    import ssl
+    import time
+    from collections import deque
+
+
+    def env_int(name, default):
+        return int(os.environ.get(name, default))
+
+
+    LOCAL_QUEUES = env_int("LOCAL_QUEUES", 100)
+    CLUSTER_QUEUES = env_int("CLUSTER_QUEUES", 20)
+    PENDING_WORKLOADS = env_int("PENDING_WORKLOADS", 300)
+    NODE_KUEUE_JOBS = env_int("NODE_KUEUE_JOBS", 4)
+    NODE_KAI_JOBS = env_int("NODE_KAI_JOBS", 4)
+    NODE_DEPLOYMENTS = env_int("NODE_DEPLOYMENTS", 10)
+    DEPLOYMENT_REPLICAS = env_int("DEPLOYMENT_REPLICAS", 2)
+    CHURN_INTERVAL_SECONDS = env_int("CHURN_INTERVAL_SECONDS", 10)
+    PENDING_TURNOVER_PER_INTERVAL = env_int("PENDING_TURNOVER_PER_INTERVAL", 5)
+    ROLLOUT_EVERY_INTERVALS = env_int("ROLLOUT_EVERY_INTERVALS", 3)
+    REPLACE_EVERY_INTERVALS = env_int("REPLACE_EVERY_INTERVALS", 6)
+    READY_FILE = os.environ.get("READY_FILE", "/tmp/seeded")
+    POD_IMAGE = os.environ["POD_IMAGE"]
+    NS = os.environ["POD_NAMESPACE"]
+    NODE = os.environ["NODE_NAME"]
+
+    FIELD_MANAGER = "smp-gpu-metadata-generator"
+    TEAMS = ["research", "vision", "nlp", "speech", "recsys", "robotics", "search", "ads", "safety", "infra"]
+    GPU_FLAVORS = ["h100-80gb", "a100-80gb", "a100-40gb", "l40s", "l4"]
+
+    SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API_HOST = os.environ["KUBERNETES_SERVICE_HOST"]
+    API_PORT = int(os.environ.get("KUBERNETES_SERVICE_PORT", "443"))
+    TLS = ssl.create_default_context(cafile=SA_DIR + "/ca.crt")
+    CONN = [None]
+
+
+    class RequestError(Exception):
+        def __init__(self, message, status=0):
+            super().__init__(message)
+            self.status = status
+
+
+    def log(message):
+        print(time.strftime("%H:%M:%S"), message, flush=True)
+
+
+    def short_hash(*parts, length=10):
+        return hashlib.sha1("/".join(str(p) for p in parts).encode()).hexdigest()[:length]
+
+
+    def request(method, path, obj=None, content_type="application/json"):
+        """Sends a request. Retries connection errors, HTTP 429 and HTTP 5xx. Returns the decoded body."""
+        body = None if obj is None else json.dumps(obj)
+        for attempt in range(6):
+            if CONN[0] is None:
+                CONN[0] = http.client.HTTPSConnection(API_HOST, API_PORT, context=TLS, timeout=30)
+            try:
+                with open(SA_DIR + "/token") as f:
+                    token = f.read().strip()
+                headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+                if body is not None:
+                    headers["Content-Type"] = content_type
+                CONN[0].request(method, path, body=body, headers=headers)
+                resp = CONN[0].getresponse()
+                data = resp.read()
+            except (OSError, http.client.HTTPException) as err:
+                CONN[0] = None
+                log("retrying %s %s after error: %s" % (method, path, err))
+                time.sleep(1 + attempt)
+                continue
+            if resp.status < 300:
+                return json.loads(data) if data else None
+            if resp.status == 429 or resp.status >= 500:
+                log("retrying %s %s after HTTP %d" % (method, path, resp.status))
+                time.sleep(1 + attempt)
+                continue
+            message = "%s %s: HTTP %d: %s" % (method, path, resp.status, data[:500].decode(errors="replace"))
+            raise RequestError(message, resp.status)
+        raise RequestError("%s %s: too many retries" % (method, path))
+
+
+    def apply(path, obj):
+        """Server-side applies obj, so that the script can run again after a restart."""
+        request("PATCH", path + "?fieldManager=" + FIELD_MANAGER + "&force=true", obj, "application/apply-patch+yaml")
+
+
+    def delete(path):
+        try:
+            request("DELETE", path + "?gracePeriodSeconds=0")
+        except RequestError as err:
+            if err.status != 404:
+                raise
+
+
+    def path(api, resource, name):
+        prefix = "/api/v1" if api == "v1" else "/apis/" + api
+        return "%s/namespaces/%s/%s/%s" % (prefix, NS, resource, name)
+
+
+    def metadata(name, labels=None, annotations=None):
+        meta = dict(name=name, namespace=NS, labels=labels or dict())
+        if annotations:
+            meta["annotations"] = annotations
+        return meta
+
+
+    def queue_name(i):
+        return "lq-%s-%03d" % (TEAMS[i % len(TEAMS)], i)
+
+
+    def cluster_queue_name(i):
+        return "cq-%s-%02d" % (GPU_FLAVORS[i % len(GPU_FLAVORS)], i % CLUSTER_QUEUES)
+
+
+    def apply_local_queue(i):
+        labels = {"team": TEAMS[i % len(TEAMS)], "kueue.x-k8s.io/default-queue": "false"}
+        obj = dict(
+            apiVersion="kueue.x-k8s.io/v1beta1",
+            kind="LocalQueue",
+            metadata=metadata(queue_name(i), labels),
+            spec=dict(clusterQueue=cluster_queue_name(i)),
+        )
+        apply(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(i)), obj)
+
+
+    def apply_workload(name, queue, flavor=None):
+        """A Workload with one pod set. With a flavor, Kueue has admitted it to a ClusterQueue."""
+        template = dict(metadata=dict(labels={"app": name}), spec=dict(containers=[container("trainer")]))
+        pod_set = dict(name="main", count=1, template=template)
+        labels = {"kueue.x-k8s.io/queue-name": queue}
+        obj = dict(
+            apiVersion="kueue.x-k8s.io/v1beta1",
+            kind="Workload",
+            metadata=metadata(name, labels),
+            spec=dict(queueName=queue, podSets=[pod_set]),
+        )
+        if flavor:
+            flavors = {"nvidia.com/gpu": flavor, "cpu": "default-flavor", "memory": "default-flavor"}
+            assignment = dict(name="main", count=1, flavors=flavors)
+            obj["status"] = dict(admission=dict(clusterQueue=cluster_queue_name(int(short_hash(queue), 16)), podSetAssignments=[assignment]))
+        apply(path("kueue.x-k8s.io/v1beta1", "workloads", name), obj)
+
+
+    def container(name):
+        """A container that only sleeps, with small requests."""
+        requests = dict(cpu="1m", memory="4Mi")
+        return dict(name=name, image=POD_IMAGE, command=["sleep", "infinity"], resources=dict(requests=requests))
+
+
+    def apply_pod(name, labels, annotations, node):
+        obj = dict(
+            apiVersion="v1",
+            kind="Pod",
+            metadata=metadata(name, labels, annotations),
+            spec=dict(nodeName=node, containers=[container("main")], terminationGracePeriodSeconds=0),
+        )
+        apply(path("v1", "pods", name), obj)
+
+
+    def apply_pod_group(name, queue):
+        obj = dict(
+            apiVersion="scheduling.run.ai/v2alpha2",
+            kind="PodGroup",
+            metadata=metadata(name, {"kai.scheduler/queue": queue}),
+            spec=dict(queue=queue, minMember=1, priorityClassName="train"),
+        )
+        apply(path("scheduling.run.ai/v2alpha2", "podgroups", name), obj)
+
+
+    def apply_deployment(name, node, restart=0):
+        labels = {"app": name, "team": TEAMS[int(short_hash(name), 16) % len(TEAMS)]}
+        pod_spec = dict(nodeName=node, containers=[container("server")], terminationGracePeriodSeconds=0)
+        annotations = {"smp.datadoghq.com/restart": str(restart)}
+        template = dict(metadata=dict(labels=labels, annotations=annotations), spec=pod_spec)
+        spec = dict(replicas=DEPLOYMENT_REPLICAS, selector=dict(matchLabels={"app": name}), template=template)
+        obj = dict(apiVersion="apps/v1", kind="Deployment", metadata=metadata(name, labels), spec=spec)
+        apply(path("apps/v1", "deployments", name), obj)
+
+
+    def apply_hpa(name):
+        target = dict(apiVersion="apps/v1", kind="Deployment", name=name)
+        utilization = dict(type="Utilization", averageUtilization=70)
+        metric = dict(type="Resource", resource=dict(name="cpu", target=utilization))
+        spec = dict(scaleTargetRef=target, minReplicas=DEPLOYMENT_REPLICAS, maxReplicas=8, metrics=[metric])
+        obj = dict(apiVersion="autoscaling/v2", kind="HorizontalPodAutoscaler", metadata=metadata(name), spec=spec)
+        apply(path("autoscaling/v2", "horizontalpodautoscalers", name), obj)
+
+
+    class Jobs:
+        """Running jobs on the Node. A job is a Kueue Workload or a KAI PodGroup, with one Pod."""
+
+        def __init__(self, kind, node):
+            self.kind = kind
+            self.node = node
+            self.running = deque()
+            self.started = 0
+
+        def start(self):
+            self.started += 1
+            queue = queue_name(self.started)
+            name = "%s-%s-%s" % (self.kind, TEAMS[self.started % len(TEAMS)], short_hash(self.kind, self.started, length=8))
+            pod = name + "-0"
+            if self.kind == "kueue":
+                apply_workload(name, queue, GPU_FLAVORS[self.started % len(GPU_FLAVORS)])
+                apply_pod(pod, {"kueue.x-k8s.io/queue-name": queue}, {"kueue.x-k8s.io/workload": name}, self.node)
+            else:
+                apply_pod_group(name, queue)
+                apply_pod(pod, {"kai.scheduler/queue": queue}, {"pod-group-name": name}, self.node)
+            self.running.append(name)
+
+        def finish_oldest(self):
+            name = self.running.popleft()
+            delete(path("v1", "pods", name + "-0"))
+            if self.kind == "kueue":
+                delete(path("kueue.x-k8s.io/v1beta1", "workloads", name))
+            else:
+                delete(path("scheduling.run.ai/v2alpha2", "podgroups", name))
+
+
+    def main():
+        log(
+            "Node %s: %d Kueue jobs, %d KAI jobs, %d Deployments with HPAs; %d LocalQueues, %d pending Workloads"
+            % (NODE, NODE_KUEUE_JOBS, NODE_KAI_JOBS, NODE_DEPLOYMENTS, LOCAL_QUEUES, PENDING_WORKLOADS)
+        )
+        start = time.monotonic()
+        queues = deque(range(LOCAL_QUEUES))
+        for i in queues:
+            apply_local_queue(i)
+        pending = deque()
+        for i in range(PENDING_WORKLOADS):
+            name = "pending-%06d" % i
+            apply_workload(name, queue_name(i))
+            pending.append(name)
+        deployments = deque("inference-%03d" % i for i in range(NODE_DEPLOYMENTS))
+        for name in deployments:
+            apply_deployment(name, NODE)
+            apply_hpa(name)
+        jobs = [Jobs("kueue", NODE), Jobs("kai", NODE)]
+        for _ in range(NODE_KUEUE_JOBS):
+            jobs[0].start()
+        for _ in range(NODE_KAI_JOBS):
+            jobs[1].start()
+        log("wrote the metadata in %.0f seconds" % (time.monotonic() - start))
+        open(READY_FILE, "w").close()
+
+        next_pending = PENDING_WORKLOADS
+        next_queue = LOCAL_QUEUES
+        next_deployment = NODE_DEPLOYMENTS
+        restarts = 0
+        interval = 0
+        while True:
+            time.sleep(CHURN_INTERVAL_SECONDS)
+            interval += 1
+            # A Kueue job and a KAI job finish on the Node, and new ones start.
+            for job in jobs:
+                job.finish_oldest()
+                job.start()
+            # Workloads wait in the queues and leave them, with no Pod on the Node.
+            for _ in range(PENDING_TURNOVER_PER_INTERVAL):
+                delete(path("kueue.x-k8s.io/v1beta1", "workloads", pending.popleft()))
+                name = "pending-%06d" % next_pending
+                apply_workload(name, queue_name(next_pending))
+                pending.append(name)
+                next_pending += 1
+            # An inference Deployment rolls out: its Pods are replaced on the Node.
+            if ROLLOUT_EVERY_INTERVALS > 0 and interval % ROLLOUT_EVERY_INTERVALS == 0:
+                restarts += 1
+                apply_deployment(deployments[restarts % len(deployments)], NODE, restarts)
+            # A Deployment and its HPA are replaced, and a LocalQueue is replaced. The new queue goes to every stream.
+            if REPLACE_EVERY_INTERVALS > 0 and interval % REPLACE_EVERY_INTERVALS == 0:
+                old = deployments.popleft()
+                delete(path("autoscaling/v2", "horizontalpodautoscalers", old))
+                delete(path("apps/v1", "deployments", old))
+                name = "inference-%03d" % next_deployment
+                apply_deployment(name, NODE)
+                apply_hpa(name)
+                deployments.append(name)
+                next_deployment += 1
+                delete(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(queues.popleft())))
+                apply_local_queue(next_queue)
+                queues.append(next_queue)
+                next_queue += 1
+            if interval % 6 == 0:
+                log("interval %d: %d Kueue jobs and %d KAI jobs started" % (interval, jobs[0].started, jobs[1].started))
+
+    main()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metadata-generator
+spec:
+  selector:
+    matchLabels:
+      app: metadata-generator
+  template:
+    metadata:
+      labels:
+        app: metadata-generator
+    spec:
+      serviceAccountName: metadata-generator
+      containers:
+        - name: metadata-generator
+          # The Node Agent image has Python, and the Node already has it for the mock Node Agents.
+          image: "{{overrides.mock_agent_image}}"
+          command: ["/opt/datadog-agent/embedded/bin/python3", "-u", "/scripts/generator.py"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # The Pods of the jobs and Deployments run on the Node of this Pod, with the image of this Pod.
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_IMAGE
+              value: "{{overrides.mock_agent_image}}"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/seeded"]
+            periodSeconds: 5
+      volumes:
+        - name: scripts
+          configMap:
+            name: metadata-generator
