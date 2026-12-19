@@ -459,9 +459,11 @@ func postInstallDDOTExtension(ctx HookContext) error {
 	return nil
 }
 
-// preRemoveDDOTExtension removes DDOT process manager config, reloads dd-procmgrd (or restarts the
-// Windows service as fallback) so supervised DDOT stops before extension files are removed, then
-// stops/removes the legacy SCM entry and disables otelcollector in datadog.yaml.
+// preRemoveDDOTExtension removes DDOT process manager config, then reloads dd-procmgrd (stopping
+// only DDOT on a refused reload, or restarting the Windows service as fallback on other failures)
+// so supervised DDOT stops before extension files are removed. If a refused reload's targeted DDOT
+// stop fails, it returns an error so removal aborts before deleting files. Otherwise it stops and
+// removes the legacy SCM entry and disables otelcollector in datadog.yaml.
 func preRemoveDDOTExtension(ctx HookContext) error {
 	packagePath := ctx.PackagePath
 	if resolved, err := filepath.EvalSymlinks(ctx.PackagePath); err == nil {
@@ -471,7 +473,9 @@ func preRemoveDDOTExtension(ctx HookContext) error {
 		log.Warnf("failed to remove DDOT process manager config: %v", err)
 	}
 	if env.FromEnv().ProcessManagerEnabled {
-		processmanager.ReloadOrRestartProcmgr()
+		if err := processmanager.ReloadOrRestartProcmgr(); err != nil {
+			return fmt.Errorf("failed to stop DDOT via process manager: %w", err)
+		}
 	}
 	if err := stopServiceIfExists(otelServiceName); err != nil {
 		log.Warnf("failed to stop DDOT service: %s", err)
