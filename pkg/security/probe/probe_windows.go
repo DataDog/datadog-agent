@@ -377,22 +377,8 @@ func (p *WindowsProbe) reconfigureProvider() error {
 		// given the current requirements, I think we can _probably_ just do create_new_file
 		cfg.MatchAnyKeyword = 0xF7E3
 
-		regIDs := []uint16{}
 		// reconfigureProvider should be called with the enabledEventTypesLock held for reading
-		if p.enabledEventTypes[model.CreateRegistryKeyEventType.String()] {
-			regIDs = append(regIDs, idRegCreateKey)
-		}
-		if p.enabledEventTypes[model.OpenRegistryKeyEventType.String()] {
-			regIDs = append(regIDs, idRegOpenKey)
-		}
-		if p.enabledEventTypes[model.DeleteRegistryKeyEventType.String()] {
-			regIDs = append(regIDs, idRegDeleteKey)
-		}
-		if p.enabledEventTypes[model.SetRegistryKeyValueEventType.String()] {
-			regIDs = append(regIDs, idRegSetValueKey)
-		}
-
-		cfg.EnabledIDs = regIDs
+		cfg.EnabledIDs = registryEventIDs(p.enabledEventTypes)
 	})
 
 	if p.auditSession != nil {
@@ -791,16 +777,12 @@ func (p *WindowsProbe) startFrimTracing(ecb etwCallback) error {
 					log.Tracef("Unable to parse idRegFlushKey event %d %s", e.EventHeader.EventDescriptor.ID, err)
 				}
 			case idRegCloseKey:
-				if dka, err := p.parseCloseKeyArgs(e); err == nil {
-					seclog.Tracef("Got idRegCloseKey %s", dka)
-
-					p.regPathResolver.Remove(dka.keyObject)
-					p.stats.rpnLock.Lock()
-					p.stats.regProcessedNotifications[e.EventHeader.EventDescriptor.ID]++
-					p.stats.rpnLock.Unlock()
-				} else {
-					log.Tracef("Unable to parse idRegCloseKey event %d %s", e.EventHeader.EventDescriptor.ID, err)
-				}
+				// close is the highest-volume registry event and only the key object
+				// is needed to evict it, so skip parsing the rest of the event
+				p.regPathResolver.Remove(parseCloseKeyObject(e))
+				p.stats.rpnLock.Lock()
+				p.stats.regProcessedNotifications[e.EventHeader.EventDescriptor.ID]++
+				p.stats.rpnLock.Unlock()
 			case idQuerySecurityKey:
 				if dka, err := p.parseQuerySecurityKeyArgs(e); err == nil {
 					seclog.Tracef("Got idQuerySecurityKey %v", dka.keyName)
