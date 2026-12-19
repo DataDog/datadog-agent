@@ -77,8 +77,7 @@ github.com/ashanbrown/forbidigo/v2 v2.3.1 h1:KAZijvQ7zeIBKbhikT4jCm0TLYXC4u78bTi
 github.com/ashanbrown/forbidigo/v2 v2.3.1/go.mod h1:2QDkLTzU6TV937eFROamXrW92M3paehdae4HCDCOZCM=
 github.com/ashanbrown/makezero/v2 v2.2.1 h1:A7uU8dgB1PA9aelTxHMfHIQ8Qev8AB3JLxJUBUsejqM=
 github.com/ashanbrown/makezero/v2 v2.2.1/go.mod h1:aEGT/9q3S8DHeE57C88z2a6xydvgx8J5hgXIGWgo0MY=
-github.com/bazelbuild/bazelisk v1.29.0 h1:BZewovOJIl5bZ7SRILTWllmqbVcfJ6UHDopxh8PSi9k=
-github.com/bazelbuild/bazelisk v1.29.0/go.mod h1:FnIb0hyRVnsVLnnv7uEi6XmQNScp/yxe0fYqNtDn4dE=
+github.com/bazelbuild/bazelisk v1.31.0 h1:+vig7Jj8c8Tea20604NiwkgKfkODzWYdbMKcQdk9VHY=
 github.com/bazelbuild/bazelisk v1.31.0/go.mod h1:JEocvRihtSsIU4G73bH0Yn4PxskVFGRk9lGKEFGyZgQ=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=

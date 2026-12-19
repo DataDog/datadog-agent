@@ -7019,8 +7019,8 @@
         },
         {
           "importpath": "github.com/bazelbuild/bazelisk",
-          "sha256": "da45fec61c64bac18db18b1762b0422ed8769ffaf8ff075d769d72c600fa83fd",
-          "version": "v1.29.0"
+          "sha256": "94f12bc8b4c580a527858f0fa923fa891cd0ce1c4790644b8fcb759db8c02db3",
+          "version": "v1.31.0"
         },
         {
           "importpath": "github.com/favadi/protoc-go-inject-tag",
