@@ -93,17 +93,24 @@ type ContainerdUtil struct {
 // NewContainerdUtil creates the Containerd util containing the Containerd client and implementing the ContainerdItf
 // Errors are handled in the retrier.
 func NewContainerdUtil() (ContainerdItf, error) {
+	socketPath := pkgconfigsetup.Datadog().GetString("cri_socket_path")
+	if socketPath == "" {
+		log.Info("No socket path was specified, defaulting to /var/run/containerd/containerd.sock")
+		socketPath = containerdDefaultSocketPath
+	}
+	return NewContainerdUtilWithSocket(socketPath)
+}
+
+// NewContainerdUtilWithSocket is NewContainerdUtil for the containerd
+// listening on socketPath.
+func NewContainerdUtilWithSocket(socketPath string) (ContainerdItf, error) {
 	// A singleton does not work because different parts of the code
 	// (workloadmeta, checks, etc.) might need to fetch info from different
 	// namespaces at the same time.
 	containerdUtil := &ContainerdUtil{
 		queryTimeout:      pkgconfigsetup.Datadog().GetDuration("cri_query_timeout") * time.Second,
 		connectionTimeout: pkgconfigsetup.Datadog().GetDuration("cri_connection_timeout") * time.Second,
-		socketPath:        pkgconfigsetup.Datadog().GetString("cri_socket_path"),
-	}
-	if containerdUtil.socketPath == "" {
-		log.Info("No socket path was specified, defaulting to /var/run/containerd/containerd.sock")
-		containerdUtil.socketPath = containerdDefaultSocketPath
+		socketPath:        socketPath,
 	}
 	// Initialize the client in the connect method
 	containerdUtil.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck
