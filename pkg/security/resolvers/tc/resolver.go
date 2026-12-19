@@ -173,6 +173,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 	defer tcr.Unlock()
 
 	var combinedErr multierror.Error
+	var staleFiltersChecked bool
 	for _, tcProbe := range probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled) {
 		// make sure we're not overriding an existing network probe
 		progKey := ProgramKey{
@@ -227,6 +228,13 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 
 			// do not use dynamic program name here, it explodes cardinality
 			ddebpf.AddProgramNameMapping(entry.programID, entry.probe.EBPFFuncName, "cws")
+
+			if tcr.attachMode == manager.TCAttachModeTCX && !staleFiltersChecked {
+				staleFiltersChecked = true
+				if err := removeStaleLegacyFilters(device, netnsHandle, m); err != nil {
+					seclog.Warnf("couldn't remove the stale legacy filters of %+v: %v", device, err)
+				}
+			}
 		}
 	}
 	return combinedErr.ErrorOrNil()
