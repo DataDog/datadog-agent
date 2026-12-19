@@ -3,7 +3,7 @@
 
 package driver
 
-const Signature = 0xddfd00000018
+const Signature = 0xddfd00000019
 
 const (
 	GetStatsIOCTL             = 0x122004
@@ -138,6 +138,8 @@ type PerFlowData struct {
 	Protocol_u               [36]byte
 	InterfaceIndex           uint32
 	Tls_cipher_suite         uint16
+	Tls_alert                uint8
+	Reserved_alert_pad       uint8
 }
 type TCPFlowData struct {
 	IRTT             uint64
@@ -150,7 +152,7 @@ type UDPFlowData struct {
 	Reserved uint64
 }
 
-const PerFlowDataSize = 0xc2
+const PerFlowDataSize = 0xc4
 
 const (
 	FlowDirectionMask     = 0x300
