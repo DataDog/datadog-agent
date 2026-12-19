@@ -48,7 +48,7 @@ func fetchECSTaskARN(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("failed to build ECS task metadata request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := metadataHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch ECS task metadata: %w", err)
 	}

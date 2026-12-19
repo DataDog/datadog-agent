@@ -353,6 +353,95 @@ func TestAddRunningMetric_AzureContainerApps_MissingReplicaFallsBackToHost(t *te
 	assert.Equal(t, "agent-hostname", c.series[0].Host)
 }
 
+// Hostless, for the same reason as TestAddRunningMetric_Fargate.
+func TestAddRunningMetric_AzureAppService(t *testing.T) {
+	c := newTestSerializerConsumer(ddot, true)
+	c.sawMetric = true
+
+	c.addRunningMetric("agent-hostname", workloadIdentity{azureAppService: &azureAppServiceIdentity{
+		name:           "my-site",
+		subscriptionID: "sub-123",
+		resourceGroup:  "my-rg",
+		instance:       "lw0sdlwk000001",
+	}})
+
+	require.Len(t, c.series, 1)
+	assert.Equal(t, "otel.ddot_collector.metrics.running.azureappservices", c.series[0].Name)
+	assert.Empty(t, c.series[0].Host)
+	tags := c.series[0].Tags.UnsafeToReadOnlySliceString()
+	assert.Contains(t, tags, "name:my-site")
+	assert.Contains(t, tags, "subscription_id:sub-123")
+	assert.Contains(t, tags, "resource_group:my-rg")
+	assert.Contains(t, tags, "instance:lw0sdlwk000001")
+}
+
+func TestAddRunningMetric_AzureAppService_IncompleteIdentityFallsBackToHost(t *testing.T) {
+	for name, app := range map[string]azureAppServiceIdentity{
+		"missing name":            {subscriptionID: "sub-123", resourceGroup: "my-rg", instance: "i"},
+		"missing subscription_id": {name: "my-site", resourceGroup: "my-rg", instance: "i"},
+		"missing resource_group":  {name: "my-site", subscriptionID: "sub-123", instance: "i"},
+		"missing instance":        {name: "my-site", subscriptionID: "sub-123", resourceGroup: "my-rg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestSerializerConsumer(ddot, true)
+			c.ConsumeHost("otel-host")
+			c.sawMetric = true
+
+			c.addRunningMetric("agent-hostname", workloadIdentity{azureAppService: &app})
+
+			require.Len(t, c.series, 1)
+			assert.Equal(t, "otel.ddot_collector.metrics.running", c.series[0].Name)
+			assert.Equal(t, "agent-hostname", c.series[0].Host)
+		})
+	}
+}
+
+// Hostless, for the same reason as TestAddRunningMetric_Fargate.
+func TestAddRunningMetric_GCPServerless(t *testing.T) {
+	for _, tc := range []struct {
+		isFunction bool
+		wantName   string
+	}{
+		{false, "otel.ddot_collector.metrics.running.cloudrun"},
+		{true, "otel.ddot_collector.metrics.running.cloudrunfunctions"},
+	} {
+		t.Run(tc.wantName, func(t *testing.T) {
+			c := newTestSerializerConsumer(ddot, true)
+			c.sawMetric = true
+
+			c.addRunningMetric("agent-hostname", workloadIdentity{gcpServerless: &gcpServerlessIdentity{
+				isFunction:  tc.isFunction,
+				instance:    "instance-abc",
+				serviceName: "my-service",
+				projectID:   "my-project",
+				location:    "us-central1",
+			}})
+
+			require.Len(t, c.series, 1)
+			assert.Equal(t, tc.wantName, c.series[0].Name)
+			assert.Empty(t, c.series[0].Host)
+			tags := c.series[0].Tags.UnsafeToReadOnlySliceString()
+			assert.Contains(t, tags, "instance:instance-abc")
+			assert.Contains(t, tags, "service_name:my-service")
+			assert.Contains(t, tags, "project_id:my-project")
+			assert.Contains(t, tags, "location:us-central1")
+		})
+	}
+}
+
+func TestAddRunningMetric_GCPServerless_IncompleteIdentityWithoutHostEmitsNothing(t *testing.T) {
+	c := newTestSerializerConsumer(ddot, true)
+	c.sawMetric = true
+
+	c.addRunningMetric("agent-hostname", workloadIdentity{gcpServerless: &gcpServerlessIdentity{
+		serviceName: "my-service",
+		projectID:   "my-project",
+		location:    "us-central1",
+	}})
+
+	assert.Empty(t, c.series)
+}
+
 // histogramPointsWriter records what a distribution writes.
 type histogramPointsWriter struct {
 	explicit    []metrics.OtelExplicitHistogramPoints
