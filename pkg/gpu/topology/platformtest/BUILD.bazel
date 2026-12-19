@@ -6,6 +6,8 @@ go_library(
     srcs = [
         "builder.go",
         "hgx_h100.go",
+        "mokka.go",
+        "mokka_compat.go",
         "mutators.go",
         "nvml.go",
         "platform.go",
@@ -26,6 +28,7 @@ go_library(
             "//pkg/util/kernel",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_nvidia_go_nvml//pkg/nvml/mock",
+            "@com_github_nvidia_k8s_test_infra//pkg/gpu/mocknvml/engine",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
@@ -35,6 +38,7 @@ go_library(
             "//pkg/util/kernel",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_nvidia_go_nvml//pkg/nvml/mock",
+            "@com_github_nvidia_k8s_test_infra//pkg/gpu/mocknvml/engine",
             "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
@@ -44,6 +48,7 @@ go_library(
 dd_agent_go_test(
     name = "platformtest_test",
     srcs = [
+        "mokka_test.go",
         "mutators_test.go",
         "platformtest_test.go",
         "snapshot_test.go",
