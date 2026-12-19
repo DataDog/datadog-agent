@@ -70,7 +70,7 @@ func loadFiles(cfg pkgconfigmodel.BuildableConfig, configPath string, fleetPolic
 		}
 	} else {
 		// only add default if a custom configPath was not supplied
-		cfg.AddConfigPath(defaultConfigDir)
+		cfg.AddConfigPath(getDefaultConfigDir())
 	}
 	// load the configuration
 	err := pkgconfigsetup.LoadSystemProbe(cfg, schemaValidator)

@@ -7,6 +7,7 @@ package config
 
 import (
 	"github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
 // Params defines the parameters for the config component.
@@ -68,7 +69,7 @@ func NewParams(defaultConfPath string, options ...func(*Params)) Params {
 
 // NewAgentParams creates a new instance of Params for the Agent.
 func NewAgentParams(confFilePath string, options ...func(*Params)) Params {
-	params := NewParams(DefaultConfPath, options...)
+	params := NewParams(defaultpaths.GetDefaultConfPath(), options...)
 	params.ConfFilePath = confFilePath
 	setup.InitConfigObjects()
 	return params
@@ -76,7 +77,7 @@ func NewAgentParams(confFilePath string, options ...func(*Params)) Params {
 
 // NewSecurityAgentParams creates a new instance of Params for the Security Agent.
 func NewSecurityAgentParams(securityAgentConfigFilePaths []string, options ...func(*Params)) Params {
-	params := NewParams(DefaultConfPath, options...)
+	params := NewParams(defaultpaths.GetDefaultConfPath(), options...)
 
 	// By default, we load datadog.yaml and then merge security-agent.yaml
 	if len(securityAgentConfigFilePaths) > 0 {
@@ -89,7 +90,7 @@ func NewSecurityAgentParams(securityAgentConfigFilePaths []string, options ...fu
 
 // NewClusterAgentParams returns a new Params struct for the cluster agent
 func NewClusterAgentParams(configFilePath string, options ...func(*Params)) Params {
-	params := NewParams(DefaultConfPath, options...)
+	params := NewParams(defaultpaths.GetDefaultConfPath(), options...)
 	params.ConfFilePath = configFilePath
 	params.configName = "datadog-cluster"
 	return params

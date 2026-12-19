@@ -5,6 +5,7 @@ go_library(
     name = "defaultpaths",
     srcs = [
         "common_nix.go",
+        "common_nix_testhelpers.go",
         "docs.go",
         "path_darwin.go",
         "path_freebsd.go",

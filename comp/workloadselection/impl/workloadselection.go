@@ -21,10 +21,11 @@ import (
 	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
 	workloadselection "github.com/DataDog/datadog-agent/comp/workloadselection/def"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
 var (
-	configPath = filepath.Join(config.DefaultConfPath, "managed", "rc-orgwide-wls-policy.bin")
+	configPath = filepath.Join(defaultpaths.GetDefaultConfPath(), "managed", "rc-orgwide-wls-policy.bin")
 	// Pattern to extract policy ID from config path: datadog/\d+/<product>/<config_id>/<hash>
 	policyIDPattern = regexp.MustCompile(`^datadog/\d+/[^/]+/([^/]+)/`)
 	// Pattern to extract numeric prefix from policy ID: N.<name>
