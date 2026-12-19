@@ -1916,11 +1916,6 @@
           "version": "v1.7.0"
         },
         {
-          "importpath": "github.com/PuerkitoBio/goquery",
-          "sum": "h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO8RIBo=",
-          "version": "v1.12.0"
-        },
-        {
           "importpath": "github.com/StackExchange/wmi",
           "sum": "h1:VIkavFPXSjcnS+O8yTq7NI32k0R5Aj+v39y29VYDOSA=",
           "version": "v1.2.1"
@@ -1936,19 +1931,9 @@
           "version": "v1.1.1"
         },
         {
-          "importpath": "github.com/aws/amazon-vpc-resource-controller-k8s",
-          "sum": "h1:4DKzvy1yIDlgaN1R693Mzxtpz82tOZXKw8R3A6k86xs=",
-          "version": "v1.7.23"
-        },
-        {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/ini",
           "sum": "h1:bIqFDwgGXXN1Kpp99pDOdKMTTb5d2KyU5X/BZxjOkRo=",
           "version": "v1.8.3"
-        },
-        {
-          "importpath": "github.com/aws/aws-sdk-go-v2/service/fis",
-          "sum": "h1:+tO7uWGrC8vcupVed+wAY/C2ZKmnGGOiz5TE7Pl4YQs=",
-          "version": "v1.38.8"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sns",
@@ -2349,11 +2334,6 @@
           "importpath": "github.com/acomagu/bufpipe",
           "sum": "h1:fxAGrHZTgQ9w5QqVItgzwj235/uYZYgbXitB+dLupOk=",
           "version": "v1.0.3"
-        },
-        {
-          "importpath": "github.com/andybalholm/cascadia",
-          "sum": "h1:AG2YHrzJIm4BZ19iwJ/DAua6Btl3IwJX+VI4kktS1LM=",
-          "version": "v1.3.3"
         },
         {
           "importpath": "github.com/bytedance/sonic",
@@ -2779,8 +2759,8 @@
         },
         {
           "importpath": "github.com/aws/karpenter-provider-aws",
-          "sha256": "22163dd7dba45430d2cb58c1cd59c52b5eebd99db0155cbb9246022f8f34d824",
-          "version": "v1.14.0"
+          "sha256": "84e27d29244b65ee19e7a9f10623aabd042e8852f50ca93b53bcb98441061833",
+          "version": "v1.15.4"
         },
         {
           "importpath": "github.com/aymerick/raymond",
@@ -9379,33 +9359,33 @@
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/arczonalshift",
-          "sha256": "396d3860cd94a2c29ea78761d93721e96812dca4e3477462b26682f532701096",
-          "version": "v1.23.7"
+          "sha256": "f54a72722b0a50971086171a1d252339d7868a26bda4e122c9295ab228587f60",
+          "version": "v1.32.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/iam",
-          "sha256": "ff3c6ac72d04e1b2a08c0d99962426bf47462de62707347bc39ebf6f4af54985",
-          "version": "v1.54.7"
+          "sha256": "4be8e4e3cb2193fec84541c70f0b8c99fcfc06faa5a62ccd18390693d89f1198",
+          "version": "v1.64.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery",
-          "sha256": "33a3a7f781a77eab086c35ecd33fc704c43ab12ba7a457bb27f7c61d4d04cbc8",
-          "version": "v1.12.7"
+          "sha256": "fed07d86d9106747f6a685cd358b81508361ac0210a2bed845fba16e2aa28d52",
+          "version": "v1.13.4"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/pricing",
-          "sha256": "33efc2c71100cb0de6cc0502b08cc4a216d683fee2c080e65b70d414de14757f",
-          "version": "v1.42.9"
+          "sha256": "c19ef10ac3f20d4d52a0eb54bbe45c35ada928b62eee7ea5cc56129331d73fec",
+          "version": "v1.49.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sqs",
-          "sha256": "02111304cc604efb5d9df2aa20aa62f79cdec1a510af2685d647d7b78d0a6bce",
-          "version": "v1.44.2"
+          "sha256": "ec949dfc96c511da16dadf9c243cac919bbf473567467d63985aaba8c115a350",
+          "version": "v1.52.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/timestreamwrite",
-          "sha256": "69c5eb0c2e3de9a6a8bbc464b513ce064590c6d50a440676be7925f445b53ee6",
-          "version": "v1.36.2"
+          "sha256": "923abadf0caa685f580cf8ed3d4d9178ff3fa07a419e12d3b7e3dc1d71b0e859",
+          "version": "v1.43.1"
         },
         {
           "importpath": "github.com/awslabs/amazon-eks-ami/nodeadm",
@@ -9415,7 +9395,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg/aws",
           "sha256": "8385d2387f3803e488dba0cc55e45286f7243665ee24d6573e8c54886054f436",
-          "version": "v0.0.0-20250414225955-b47cd315ffe9"
+          "version": "v0.0.0-20260903001236-7040d0c02b82"
         },
         {
           "importpath": "github.com/basgys/goxml2json",
