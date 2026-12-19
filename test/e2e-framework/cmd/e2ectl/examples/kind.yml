@@ -1,0 +1,12 @@
+# Example e2ectl environment: local kind cluster.
+#
+#   e2ectl start   --config kind.yml --name mydev
+#   e2ectl connect mydev
+#   e2ectl stop    --env mydev
+#
+schema: 1
+environment:
+  base: kind
+  kind:                   # the kind-driver-owned section
+    version: "1.31.0"     # optional: full version, maps to kindest/node:v1.31.0
+    # nodes: 1            # optional: extra worker nodes
