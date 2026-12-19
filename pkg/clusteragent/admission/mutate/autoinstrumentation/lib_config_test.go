@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestInjectLibConfig(t *testing.T) {
@@ -27,7 +27,7 @@ func TestInjectLibConfig(t *testing.T) {
 	}{
 		{
 			name:    "nominal case",
-			pod:     common.FakePodWithAnnotation("admission.datadoghq.com/java-lib.config.v1", `{"version":1,"service_language":"java","runtime_metrics_enabled":true,"tracing_rate_limit":50}`),
+			pod:     testutil.FakePodWithAnnotation("admission.datadoghq.com/java-lib.config.v1", `{"version":1,"service_language":"java","runtime_metrics_enabled":true,"tracing_rate_limit":50}`),
 			lang:    java,
 			wantErr: false,
 			expectedEnvs: []corev1.EnvVar{
@@ -43,7 +43,7 @@ func TestInjectLibConfig(t *testing.T) {
 		},
 		{
 			name:    "inject all case",
-			pod:     common.FakePodWithAnnotation("admission.datadoghq.com/all-lib.config.v1", `{"version":1,"service_language":"all","runtime_metrics_enabled":true,"tracing_rate_limit":50}`),
+			pod:     testutil.FakePodWithAnnotation("admission.datadoghq.com/all-lib.config.v1", `{"version":1,"service_language":"all","runtime_metrics_enabled":true,"tracing_rate_limit":50}`),
 			lang:    "all",
 			wantErr: false,
 			expectedEnvs: []corev1.EnvVar{
@@ -59,7 +59,7 @@ func TestInjectLibConfig(t *testing.T) {
 		},
 		{
 			name:         "invalid json",
-			pod:          common.FakePodWithAnnotation("admission.datadoghq.com/java-lib.config.v1", "invalid"),
+			pod:          testutil.FakePodWithAnnotation("admission.datadoghq.com/java-lib.config.v1", "invalid"),
 			lang:         java,
 			wantErr:      true,
 			expectedEnvs: nil,
