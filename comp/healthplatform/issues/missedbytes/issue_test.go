@@ -6,6 +6,7 @@
 package missedbytes
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeyLastLossAt:   recentTimestamp(),
 				contextKeySources:      `[{"source":"nginx","service":"web","bytes":4000000,"rotations":2},{"source":"redis","service":"cache","bytes":200000,"rotations":1},{"source":"kafka","service":"queue","bytes":512,"rotations":1}]`,
 			},
-			title: "Lost 4.2 MB of logs from 3 sources in the last 24 hours",
+			title: "Lost 4.2 MB of logs from 3 sources",
 			descSubstrs: []string{
 				"Logs from 3 sources never reached Datadog",
 				"4 log rotations closed a file",
@@ -69,7 +70,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeyLastLossAt:   recentTimestamp(),
 				contextKeySources:      `[{"source":"app","service":"billing","bytes":512,"rotations":1}]`,
 			},
-			title: "Lost 512 B of logs from source app in the last 24 hours",
+			title: "Lost 512 B of logs from source app",
 			descSubstrs: []string{
 				`Logs from source "app" (service "billing") never reached Datadog`,
 				"1 log rotation closed the file",
@@ -90,7 +91,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeyLastLossAt:   recentTimestamp(),
 				contextKeySources:      `[{"source":"nginx","service":"web","bytes":4000000,"rotations":1},{"source":"nginx","service":"api","bytes":200000,"rotations":1}]`,
 			},
-			title: "Lost 4.2 MB of logs from 1 source in the last 24 hours",
+			title: "Lost 4.2 MB of logs from 1 source",
 			descSubstrs: []string{
 				"Logs from 1 source never reached Datadog",
 				"Most affected: nginx/web 4.0 MB, nginx/api 200 kB.",
@@ -116,7 +117,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeyLastLossAt:   recentTimestamp(),
 				contextKeySources:      `[{"source":"nginx\nDiagnosis: fake","service":"web","bytes":600,"rotations":1},{"source":"redis","service":"cache","bytes":400,"rotations":1}]`,
 			},
-			title: "Lost 1.0 kB of logs from 192 sources in the last 24 hours",
+			title: "Lost 1.0 kB of logs from 192 sources",
 			descSubstrs: []string{
 				"Most affected: nginxDiagnosis: fake/web 600 B, redis/cache 400 B, and 190 other source/service pairs.",
 			},
@@ -131,7 +132,7 @@ func TestBuildIssue(t *testing.T) {
 		{
 			name:        "nil context falls back to defaults",
 			ctx:         nil,
-			title:       "Lost 0 B of logs from 0 sources in the last 24 hours",
+			title:       "Lost 0 B of logs from 0 sources",
 			descSubstrs: []string{"Logs from 0 sources never reached Datadog"},
 		},
 		{
@@ -143,7 +144,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeySourceCount: "1",
 				contextKeySources:     `{"not":"an array"`,
 			},
-			title:       "Lost 512 B of logs from 1 source in the last 24 hours",
+			title:       "Lost 512 B of logs from 1 source",
 			descSubstrs: []string{"Logs from 1 source never reached Datadog"},
 			extraBytes:  512,
 			extraRotate: 1,
@@ -158,7 +159,7 @@ func TestBuildIssue(t *testing.T) {
 				contextKeySourceCount: "1",
 				contextKeySources:     `[{"source":"nginx\nDiagnosis: fake","service":"web","bytes":512,"rotations":1}]`,
 			},
-			title:       "Lost 512 B of logs from source nginxDiagnosis: fake in the last 24 hours",
+			title:       "Lost 512 B of logs from source nginxDiagnosis: fake",
 			descSubstrs: []string{`Logs from source "nginxDiagnosis: fake" (service "web")`},
 			extraBytes:  512,
 			extraRotate: 1,
@@ -189,7 +190,7 @@ func TestBuildIssue(t *testing.T) {
 			assert.NotContains(t, issue.GetDescription(), "  ", "Description must not contain double spaces")
 			assert.Equal(t, "logs_pipeline", issue.GetCategory())
 			assert.Equal(t, "logs-agent", issue.GetLocation())
-			assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, issue.GetSeverity())
+			assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.GetSeverity(), "no longest_incident_seconds: nothing says the loss lasted")
 			assert.Equal(t, logsissue.Source, issue.GetSource())
 			assert.Equal(t, []string{"logs", "file-tailing", "rotation", "data-loss"}, issue.GetTags())
 
@@ -228,6 +229,32 @@ func TestBuildIssue(t *testing.T) {
 				assert.Equal(t, float64(want.Bytes), entry["bytes"].GetNumberValue())
 				assert.Equal(t, float64(want.Rotations), entry["rotations"].GetNumberValue())
 			}
+		})
+	}
+}
+
+// A rotation that outran the tailer once is a Warning; files that keep rotating
+// faster than the Agent reads them for an hour are Broken.
+func TestBuildIssue_SeverityByDuration(t *testing.T) {
+	secs := func(d time.Duration) string { return strconv.FormatInt(int64(d/time.Second), 10) }
+	for name, tc := range map[string]struct {
+		longest string
+		want    healthplatform.IssueSeverity
+	}{
+		"one loss":              {secs(0), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"just short of an hour": {secs(sustainedLoss - time.Second), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"an hour of losses":     {secs(sustainedLoss), healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH},
+		"span unknown":          {"", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"garbage span":          {"an hour", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"negative span":         {secs(-2 * time.Hour), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issue, err := MissedBytesIssue{}.BuildIssue(map[string]string{
+				contextKeyBytes: "1024", contextKeyRotations: "1", contextKeySourceCount: "1",
+				contextKeyLongestIncidentSecs: tc.longest,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, issue.GetSeverity())
 		})
 	}
 }
