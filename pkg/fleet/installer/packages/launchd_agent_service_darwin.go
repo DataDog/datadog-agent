@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/experiment"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -71,10 +72,12 @@ func (launchdAgentService) StartExperiment(ctx HookContext) (err error) {
 	if err := ensureUnitSupervisor(ctx); err != nil {
 		return err
 	}
-	if err := (configExperiment{jobs: agentJobSet()}).Start(ctx); err != nil {
+	if err := (configExperiment{units: agentJobSet()}).Start(ctx); err != nil {
 		return fmt.Errorf("could not start the experiment jobs: %w", err)
 	}
-	return waitForJobRunning(ctx, agentJob+string(launchd.Experiment), unitsStartTimeout, true)
+	waitCtx, cancel := context.WithTimeout(ctx, unitsStartTimeout)
+	defer cancel()
+	return waitForJobRunning(waitCtx, agentJob+string(launchd.Experiment), true)
 }
 
 // StopExperiment ends the experiment: the supervisor sees its deadline gone, and starts the stable
@@ -86,7 +89,7 @@ func (launchdAgentService) StopExperiment(ctx HookContext) error {
 // RemoveExperiment removes the Agent's experiment job definitions. The installer daemon's is
 // removed by the unit supervisor once it has replaced that daemon.
 func (launchdAgentService) RemoveExperiment(_ HookContext) error {
-	return agentJobSet().Remove(launchd.Experiment)
+	return agentJobSet().Remove(experiment.Experiment)
 }
 
 // RestartStable has the stable jobs read the promoted configuration, and stops the experiment ones.
@@ -115,16 +118,4 @@ func (launchdAgentService) RestartStable(ctx HookContext) error {
 		return endExperiment(ctx)
 	}
 	return nil
-}
-
-// endExperiment removes the deadline, makes sure the supervisor runs to act on it, and waits for
-// the stable Agent.
-func endExperiment(ctx HookContext) error {
-	if err := experimentDeadline().Clear(); err != nil {
-		return fmt.Errorf("could not clear the experiment deadline: %w", err)
-	}
-	if err := ensureUnitSupervisor(ctx); err != nil {
-		return err
-	}
-	return waitForJobRunning(ctx, agentJob, unitsStopTimeout, false)
 }

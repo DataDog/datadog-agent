@@ -6,7 +6,6 @@ go_library(
     srcs = [
         "jobset.go",
         "launchd.go",
-        "supervisor.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd",
     visibility = ["//visibility:public"],
@@ -30,7 +29,6 @@ dd_agent_go_test(
     srcs = [
         "jobset_test.go",
         "launchd_test.go",
-        "supervisor_test.go",
     ],
     embed = [":launchd"],
     deps = select({
