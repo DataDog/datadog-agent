@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Check metrics submitted just before the Agent stops are no longer
+    occasionally dropped from the final flush.

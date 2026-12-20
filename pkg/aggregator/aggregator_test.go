@@ -963,3 +963,41 @@ func TestFinalFlushIncludesQueuedEventsAndServiceChecks(t *testing.T) {
 	assert.Len(t, sentEvents, 2*n)
 	assert.Equal(t, 2*n, queuedServiceChecks)
 }
+
+func TestFinalFlushIncludesQueuedCheckMetrics(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue whole check runs before run() starts so they compete with the final flush
+	// trigger in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 30
+	for i := 0; i < n; i++ {
+		id := checkid.ID(fmt.Sprintf("queued:check:%d", i))
+		agg.checkItems <- &registerSampler{id}
+		agg.checkItems <- &senderMetricSample{id, &metrics.MetricSample{
+			Name:       "queued.check.metric",
+			Value:      1,
+			Mtype:      metrics.GaugeType,
+			Tags:       []string{fmt.Sprintf("check:%d", i)},
+			SampleRate: 1,
+			Timestamp:  timeNowNano(),
+		}, false}
+		agg.checkItems <- &senderMetricSample{id, &metrics.MetricSample{}, true}
+	}
+
+	queuedSeries := 0
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, func(serie *metrics.Serie) {
+		if serie.Name == "queued.check.metric" {
+			queuedSeries++
+		}
+	})
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	assert.Equal(t, n, queuedSeries)
+}

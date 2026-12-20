@@ -915,11 +915,14 @@ func (agg *BufferedAggregator) handleServiceChecks(serviceChecks []*servicecheck
 	}
 }
 
-// drainQueuedEventsAndServiceChecks processes the events and service checks
+// drainQueuedInputs processes the check items, events and service checks
 // already queued on the input channels. It only takes what is queued when it is
 // called, so it can't be starved by producers that keep sending. Must only be
 // called from run(), the channels' sole receiver.
-func (agg *BufferedAggregator) drainQueuedEventsAndServiceChecks() {
+func (agg *BufferedAggregator) drainQueuedInputs() {
+	for n := len(agg.checkItems); n > 0; n-- {
+		(<-agg.checkItems).handle(agg)
+	}
 	for n := len(agg.eventIn); n > 0; n-- {
 		agg.handleEvent(<-agg.eventIn)
 	}
@@ -947,9 +950,10 @@ func (agg *BufferedAggregator) run() {
 			return
 		case trigger := <-agg.flushChan:
 			if trigger.final {
-				// select picks randomly among ready cases, so events and service checks
-				// already queued could otherwise miss the last flush before shutdown.
-				agg.drainQueuedEventsAndServiceChecks()
+				// select picks randomly among ready cases, so check items, events and
+				// service checks already queued could otherwise miss the last flush
+				// before shutdown.
+				agg.drainQueuedInputs()
 			}
 			agg.Flush(trigger)
 
