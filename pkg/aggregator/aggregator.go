@@ -915,8 +915,8 @@ func (agg *BufferedAggregator) handleServiceChecks(serviceChecks []*servicecheck
 	}
 }
 
-// drainQueuedInputs processes the check items, events and service checks
-// already queued on the input channels. It only takes what is queued when it is
+// drainQueuedInputs processes the check items, events, service checks and
+// orchestrator manifests already queued on the input channels. It only takes what is queued when it is
 // called, so it can't be starved by producers that keep sending. Must only be
 // called from run(), the channels' sole receiver.
 func (agg *BufferedAggregator) drainQueuedInputs() {
@@ -935,6 +935,10 @@ func (agg *BufferedAggregator) drainQueuedInputs() {
 	for n := len(agg.bufferedServiceCheckIn); n > 0; n-- {
 		agg.handleServiceChecks(<-agg.bufferedServiceCheckIn)
 	}
+	for n := len(agg.orchestratorManifestIn); n > 0; n-- {
+		orchestratorManifest := <-agg.orchestratorManifestIn
+		agg.addOrchestratorManifest(&orchestratorManifest)
+	}
 }
 
 func (agg *BufferedAggregator) run() {
@@ -950,9 +954,8 @@ func (agg *BufferedAggregator) run() {
 			return
 		case trigger := <-agg.flushChan:
 			if trigger.final {
-				// select picks randomly among ready cases, so check items, events and
-				// service checks already queued could otherwise miss the last flush
-				// before shutdown.
+				// select picks randomly among ready cases, so inputs already queued
+				// could otherwise miss the last flush before shutdown.
 				agg.drainQueuedInputs()
 			}
 			agg.Flush(trigger)

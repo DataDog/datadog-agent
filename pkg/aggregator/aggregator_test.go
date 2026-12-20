@@ -1001,3 +1001,30 @@ func TestFinalFlushIncludesQueuedCheckMetrics(t *testing.T) {
 
 	assert.Equal(t, n, queuedSeries)
 }
+
+func TestFinalFlushIncludesQueuedOrchestratorManifests(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
+	var sentClusterIDs []string
+	s.On("SendOrchestratorManifests", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		sentClusterIDs = append(sentClusterIDs, args.String(2))
+	}).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue manifests before run() starts so they compete with the final flush trigger
+	// in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 40
+	for i := 0; i < n; i++ {
+		agg.orchestratorManifestIn <- senderOrchestratorManifest{clusterID: "queued"}
+	}
+
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, nil)
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	assert.Len(t, sentClusterIDs, n)
+}
