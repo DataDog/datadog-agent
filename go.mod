@@ -248,7 +248,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
-	github.com/aws/karpenter-provider-aws v1.14.0
+	github.com/aws/karpenter-provider-aws v1.15.4
 	github.com/aymerick/raymond v2.0.2+incompatible
 	github.com/bazelbuild/rules_go v0.66.0
 	github.com/beevik/ntp v1.6.0
