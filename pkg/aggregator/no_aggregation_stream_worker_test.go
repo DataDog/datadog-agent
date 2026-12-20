@@ -201,3 +201,38 @@ func TestNoAggStreamWorkerSerieFieldsAreAccountedFor(t *testing.T) {
 	}
 	require.Equal(t, len(accountedFor), serieType.NumField(), "a field listed here no longer exists on metrics.Serie")
 }
+
+// TestNoAggStreamWorkerStopProcessesQueuedSamples checks that samples already
+// queued for the no-aggregation pipeline when the demultiplexer stops are
+// serialized in the final flush instead of being dropped. The worker's select
+// doesn't order the stop signal against queued samples, so without draining
+// the queue on stop, some batches were randomly left behind.
+func TestNoAggStreamWorkerStopProcessesQueuedSamples(t *testing.T) {
+	opts := demuxTestOptions()
+	opts.NoAggregationPipelineWorkersCount = 1
+
+	mockSerializer := &MockSerializerIterableSerie{}
+	mockSerializer.On("AreSeriesEnabled").Return(true)
+	mockSerializer.On("AreSketchesEnabled").Return(true)
+
+	deps := createDemultiplexerAgentTestDeps(t)
+	demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
+	demux.statsd.noAggStreamWorkers[0].serializer = mockSerializer
+
+	// Queue the batches before the worker starts, so the stop signal and the
+	// queued samples are both ready when the worker first selects.
+	const batches = 10
+	expected := 0
+	for range batches {
+		batch := testDemuxSamples(t)
+		expected += len(batch)
+		demux.SendSamplesWithoutAggregation(batch)
+	}
+
+	go demux.run()
+	// Stop() blocks until the worker has flushed and returned, so reading
+	// mockSerializer.series afterwards is race-free.
+	demux.Stop()
+
+	require.Len(t, mockSerializer.series, expected)
+}
