@@ -199,7 +199,8 @@ def _update_release_json(release_json, new_version: Version, max_version: Versio
 
     # Part 2: repositories which have their own version scheme
 
-    # security agent policies are updated directly by the CWS team
+    # security agent policies are bumped on main by Renovate (renovate.json), which
+    # also refreshes SECURITY_AGENT_POLICIES_SHA256 (deps-tidy.yml); keep the pinned version
     security_agent_policies_version = _get_release_version_from_release_json(
         release_json, VERSION_RE, "SECURITY_AGENT_POLICIES_VERSION"
     )

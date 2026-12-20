@@ -115,7 +115,7 @@ jobs:
         uses: ./.github/actions/install-dda
         with:
           features: legacy-tasks
-      - name: Refresh http_archive sha256 for changed deps
+      - name: Refresh sha256 of changed http_archive deps and release.json archives
         env:
           BRANCH: ${{ github.event.pull_request.base.ref }}
         run: dda inv -- renovate.refresh-archive-hashes --base-ref=origin/${BRANCH}
@@ -124,7 +124,7 @@ jobs:
       - uses: ./.github/actions/deps-tidy-push
         with:
           token: ${{ steps.setup.outputs.token }}
-          commit-message: "[renovate skip] Auto-refresh http_archive sha256"
+          commit-message: "[renovate skip] Auto-refresh archive sha256"
 
   bazel_tidy:
     if: ${{ contains(fromJSON('["DataDog/datadog-agent", "ddoghq/datadog-agent"]'), github.repository) && github.event.pull_request.user.login == 'renovate[bot]' && github.actor == 'renovate[bot]' && contains(github.event.pull_request.labels.*.name, 'dependencies-bazel') && (github.event.action != 'labeled' || github.event.label.name == 'dependencies-bazel') }}

@@ -31,6 +31,11 @@
         "schedule": ["* 2-6 * * 1"]
       },
       {
+        "description": "release.json pins the security-agent-policies tag; the bazel_native_tidy job of deps-tidy.yml (triggered by the dependencies-bazel-native label) then refreshes SECURITY_AGENT_POLICIES_SHA256. The host-benchmark e2e suite gates the bump.",
+        "matchDepNames": ["DataDog/security-agent-policies"],
+        "labels": ["dependencies", "dependencies-bazel-native", "changelog/no-changelog", "qa/no-code-change", "team/agent-cspm", "team/agent-security"]
+      },
+      {
         "matchDepNames": ["omnibus-ruby"],
         "changelogUrl": "https://github.com/DataDog/omnibus-ruby/compare/{{currentDigest}}..{{newDigest}}",
         "matchUpdateTypes": ["major", "minor", "patch"],
@@ -371,6 +376,15 @@
         "packageNameTemplate": "https://github.com/DataDog/integrations-core",
         "datasourceTemplate": "git-refs",
         "registryUrlTemplate": ""
+      },
+      {
+        "customType": "regex",
+        "managerFilePatterns": ["release.json"],
+        "matchStrings": [
+          "[ ]+\"SECURITY_AGENT_POLICIES_VERSION\": \"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\""
+        ],
+        "depNameTemplate": "DataDog/security-agent-policies",
+        "datasourceTemplate": "github-releases"
       },
       {
         "customType": "regex",

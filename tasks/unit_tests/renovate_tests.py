@@ -3,7 +3,14 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from tasks.renovate import _extract_call_names, _extract_urls, _parse_top_level_namespace
+from invoke.exceptions import Exit
+
+from tasks.renovate import (
+    _extract_call_names,
+    _extract_urls,
+    _parse_top_level_namespace,
+    refresh_release_json_text,
+)
 
 
 class TestParseTopLevelNamespace(unittest.TestCase):
@@ -29,7 +36,7 @@ class TestParseTopLevelNamespace(unittest.TestCase):
 
     def test_stops_before_http_archive(self):
         # Variables defined inside a block must not bleed into the namespace.
-        text = 'top = "yes"\n' 'http_archive(\n' '    name = "x",\n' '    inside = "no",\n' ')\n'
+        text = 'top = "yes"\nhttp_archive(\n    name = "x",\n    inside = "no",\n)\n'
         ns = _parse_top_level_namespace(text)
         self.assertIn("top", ns)
         self.assertNotIn("inside", ns)
@@ -134,8 +141,7 @@ class TestSqliteIntegration(unittest.TestCase):
     """End-to-end: namespace parsed from a sqlite-style preamble resolves both blocks."""
 
     PREAMBLE = (
-        'sqlite_ver = ("3", "45", "00")\n'
-        'sqlite_amalgamation = "sqlite-amalgamation-{}00".format("".join(sqlite_ver))\n'
+        'sqlite_ver = ("3", "45", "00")\nsqlite_amalgamation = "sqlite-amalgamation-{}00".format("".join(sqlite_ver))\n'
     )
 
     SQLITE3_BODY = (
@@ -172,3 +178,53 @@ class TestSqliteIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _release_json(version: str, sha: str) -> str:
+    return (
+        '{\n'
+        '    "base_branch": "main",\n'
+        '    "dependencies": {\n'
+        '        "OMNIBUS_RUBY_VERSION": "193ae1b048691c61ce36b0e7c55d5d30684ee44f",\n'
+        f'        "SECURITY_AGENT_POLICIES_SHA256": "{sha}",\n'
+        f'        "SECURITY_AGENT_POLICIES_VERSION": "{version}",\n'
+        '        "WINDOWS_DDNPM_SHASUM": "' + "c" * 64 + '"\n'
+        '    }\n'
+        '}\n'
+    )
+
+
+class TestRefreshReleaseJsonText(unittest.TestCase):
+    OLD_SHA = "a" * 64
+    NEW_SHA = "b" * 64
+
+    def test_version_bump_refreshes_sha(self):
+        urls = []
+
+        def download(u):
+            urls.extend(u)
+            return self.NEW_SHA
+
+        base = _release_json("v0.87.0", self.OLD_SHA)
+        current = _release_json("v0.88.0", self.OLD_SHA)
+        new = refresh_release_json_text(current, base, download)
+        self.assertEqual(new, _release_json("v0.88.0", self.NEW_SHA))
+        self.assertEqual(urls, ["https://github.com/DataDog/security-agent-policies/archive/refs/tags/v0.88.0.tar.gz"])
+
+    def test_unchanged_version_does_not_download(self):
+        def download(_):
+            raise AssertionError("must not download")
+
+        text = _release_json("v0.87.0", self.OLD_SHA)
+        self.assertEqual(refresh_release_json_text(text, text, download), text)
+
+    def test_already_refreshed_sha_is_kept(self):
+        base = _release_json("v0.87.0", self.OLD_SHA)
+        current = _release_json("v0.88.0", self.NEW_SHA)
+        self.assertEqual(refresh_release_json_text(current, base, lambda _: self.NEW_SHA), current)
+
+    def test_missing_sha_key_fails(self):
+        base = _release_json("v0.87.0", self.OLD_SHA)
+        current = _release_json("v0.88.0", self.OLD_SHA).replace("SECURITY_AGENT_POLICIES_SHA256", "OTHER_SHA256")
+        with self.assertRaises(Exit):
+            refresh_release_json_text(current, base, lambda _: self.NEW_SHA)
