@@ -1,0 +1,3439 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The home of Datadog Agent developer documentation">
+      
+      
+        <meta name="author" content="Datadog">
+      
+      
+        <link rel="canonical" href="https://datadoghq.dev/datadog-agent/impl/subsystem/telemetry/log/ottl-experiment/">
+      
+      
+      
+        <link rel="prev" href="../ottl/">
+      
+      
+        <link rel="next" href="../../../action/kubernetes-generator/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../../../assets/images/favicon.ico">
+      <meta name="generator" content="zensical-0.0.74">
+    
+    
+      
+        <title>OTTL log processing experiment - Datadog Agent</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../../../../assets/stylesheets/classic/main.94dd801d.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../../../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,500,500i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../../../assets/css/custom.css">
+    
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/firacode@6.2.0/distr/fira_code.css">
+    
+    <script>__md_scope=new URL("../../../../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../../../" title="Datadog Agent" class="md-header__button md-logo" aria-label="Datadog Agent" data-md-component="logo">
+      
+  <img src="../../../../../assets/images/logo.svg" alt="Datadog Agent">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Datadog Agent
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              OTTL log processing experiment
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/DataDog/datadog-agent" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    datadog/datadog-agent
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../../" class="md-tabs__link">
+        
+  
+  Implementation
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      
+  
+  
+  
+  
+    
+      
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../framework/component/" class="md-tabs__link">
+          
+  
+  Shared frameworks
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../check/jmxfetch/" class="md-tabs__link">
+          
+  
+  Integrations and checks
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      
+  
+  
+  
+    
+  
+  
+    
+      
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../dogstatsd/" class="md-tabs__link">
+          
+  
+  Subsystem development
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+      
+    
+    
+    
+    
+      
+  
+  
+  
+  
+    
+      
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../platform/go-module/add/" class="md-tabs__link">
+          
+  
+  Platforms and interoperability
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../../.." class="md-tabs__link">
+        
+  
+  ← Back to main docs (b)
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+  
+    
+    
+  
+  
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../../../" title="Datadog Agent" class="md-nav__button md-logo" aria-label="Datadog Agent" data-md-component="logo">
+      
+  <img src="../../../../../assets/images/logo.svg" alt="Datadog Agent">
+
+    </a>
+    Datadog Agent
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/DataDog/datadog-agent" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+  </div>
+  <div class="md-source__repository">
+    datadog/datadog-agent
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Shared frameworks
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Shared frameworks
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../framework/component/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Component framework
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_1" id="__nav_2_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Component framework
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_1_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_1_2" id="__nav_2_1_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Concepts
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_2_1_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_1_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Concepts
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/concept/fx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Dependency injection with Fx
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_1_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_1_3" id="__nav_2_1_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorials
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_2_1_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_1_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Tutorials
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/tutorial/create/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Create a component
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/tutorial/test/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Test a component
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_1_4" id="__nav_2_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_2_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/how-to/use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use components in binaries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/how-to/bundle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Create bundles
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/how-to/optional-dependency/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use optional dependencies
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/how-to/flare/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Add flare data
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/how-to/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Add a status provider
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/guideline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guidelines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_1_6" id="__nav_2_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_2_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/component/reference/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status providers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../framework/config/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration schemas and settings
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_2" id="__nav_2_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Configuration schemas and settings
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/config/example/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Annotated examples
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/config/setting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Add and document settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/config/workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validate and generate output
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_2_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_2_5" id="__nav_2_2_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_2_2_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_2_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/config/reference/keyword/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Keywords
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../framework/config/reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Integrations and checks
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Integrations and checks
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../check/jmxfetch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run checks with JMXFetch
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Subsystem development
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Subsystem development
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telemetry pipelines
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Telemetry pipelines
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dogstatsd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  DogStatsD internals
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4_1_2" id="__nav_4_1_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Logs
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_1_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4_1_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Logs
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ottl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  OTTL processing rules
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  OTTL log processing experiment
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  OTTL log processing experiment
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#implementation-choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Implementation choices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#correctness-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Correctness checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#masking-implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Masking implementation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#microbenchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Microbenchmarks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#binary-size-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Binary-size comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rebase-onto-current-main-2026-11-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rebase onto current main (2026-11-04)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#initial-measurements-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Initial measurements (2026-10-29)
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Initial measurements (2026-10-29)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#filtering-timings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering timings
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remaining-input-preparation-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Remaining input-preparation cost
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#processor-dispatch-and-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Processor dispatch and cleanup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#masking-measurements-2026-11-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Masking measurements (2026-11-05)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reducing-unused-function-dependencies-2026-11-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reducing unused function dependencies (2026-11-05)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#logs-runtime-boundary-november-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Logs runtime boundary (November 2026)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reusing-the-standard-json-encoder-2026-11-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reusing the standard JSON encoder (2026-11-06)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#moving-the-fork-to-ottl-v141-2026-11-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving the fork to OTTL v1.4.1 (2026-11-18)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-exponents-now-match-upstream-2026-11-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Small exponents now match upstream (2026-11-24)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#moving-the-encoder-patch-to-ottl-v150-2026-12-08" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving the encoder patch to OTTL v1.5.0 (2026-12-08)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-schema-ottl-field-on-existing-rules-2026-11-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration schema: <code>ottl</code> field on existing rules (2026-11-24)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Private actions
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Private actions
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../action/kubernetes-generator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Generate Kubernetes private actions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Platforms and interoperability
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Platforms and interoperability
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_1" id="__nav_5_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Go modules
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Go modules
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../platform/go-module/add/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Add nested modules
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ← Back to main docs (b)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#implementation-choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Implementation choices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#correctness-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Correctness checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#masking-implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Masking implementation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#microbenchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Microbenchmarks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#binary-size-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Binary-size comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rebase-onto-current-main-2026-11-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rebase onto current main (2026-11-04)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#initial-measurements-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Initial measurements (2026-10-29)
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Initial measurements (2026-10-29)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#filtering-timings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering timings
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remaining-input-preparation-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Remaining input-preparation cost
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#processor-dispatch-and-cleanup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Processor dispatch and cleanup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#masking-measurements-2026-11-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Masking measurements (2026-11-05)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reducing-unused-function-dependencies-2026-11-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reducing unused function dependencies (2026-11-05)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#logs-runtime-boundary-november-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Logs runtime boundary (November 2026)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reusing-the-standard-json-encoder-2026-11-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reusing the standard JSON encoder (2026-11-06)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#moving-the-fork-to-ottl-v141-2026-11-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving the fork to OTTL v1.4.1 (2026-11-18)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-exponents-now-match-upstream-2026-11-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Small exponents now match upstream (2026-11-24)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#moving-the-encoder-patch-to-ottl-v150-2026-12-08" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving the encoder patch to OTTL v1.5.0 (2026-12-08)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-schema-ottl-field-on-existing-rules-2026-11-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration schema: <code>ottl</code> field on existing rules (2026-11-24)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+  
+    <span hidden data-navigation-root-back="../../../../.." data-navigation-root-back-key="b"></span>
+  
+  
+                  
+
+  
+    <a href="https://github.com/DataDog/datadog-agent/blob/main/doc/impl/subsystem/telemetry/log/ottl-experiment.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="ottl-log-processing-experiment">OTTL log processing experiment<a class="headerlink" href="#ottl-log-processing-experiment" title="Permanent link">&para;</a></h1>
+<p>This implementation adds OTTL filtering conditions and masking statements to the
+Agent's log-processing rules. The experiment measures condition evaluation,
+message preparation, and JSON masking. The initial measurements below cover the
+filter-only prototype before the rebase and masking addition.</p>
+<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<p>For integration-level rules, use <code>log_processing_rules</code> in the log source.
+For global rules, use <code>logs_config.processing_rules</code> in <code>datadog.yaml</code>. See the
+<a href="../ottl/">configuration reference</a> for complete examples.</p>
+<p>An integration-level rule list looks like:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">log_processing_rules</span><span class="p">:</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">exclude_at_match</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">drop_successful_health_checks</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="nt">ottl</span><span class="p">:</span><span class="w"> </span><span class="s">'attributes["http"]["path"]</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">"/health"</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">attributes["http"]["status"]</span><span class="nv"> </span><span class="s">&lt;</span><span class="nv"> </span><span class="s">400'</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">include_at_match</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">keep_production</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="nt">ottl</span><span class="p">:</span><span class="w"> </span><span class="s">'attributes["env"]</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">"production"'</span>
+</span></code></pre></div>
+<p><code>exclude_at_match</code> with <code>ottl</code> drops matching messages. <code>include_at_match</code> with
+<code>ottl</code> drops nonmatching messages. As in the summer prototype, runtime errors pass the message
+through that rule; later rules still execute. Invalid conditions reject the
+configuration. Missing JSON fields evaluate to <code>nil</code>. Malformed JSON and
+out-of-range indexes produce runtime errors. The pass-through behavior means an
+include rule is not a strict enforcement boundary on malformed input.</p>
+<p>The context exposes:</p>
+<ul>
+<li><code>attributes</code>: the JSON object in the message content. Nested bracket notation,
+  array indexes, and computed keys are supported. Duplicate object keys use the
+  last value, matching <code>encoding/json</code>. Integer values remain <code>int64</code>; integers
+  outside that range cause an evaluation error when accessed directly, and read
+  as doubles when nested inside an object or list converted as a whole.</li>
+<li><code>body</code>: the original message text, including for non-JSON logs.</li>
+<li><code>log.attributes</code> and <code>log.body</code>: aliases for those paths.</li>
+</ul>
+<p>The registered converters are <code>IsMatch</code>, <code>HasPrefix</code>, <code>HasSuffix</code>, <code>IsString</code>,
+<code>IsInt</code>, <code>IsDouble</code>, <code>IsBool</code>, <code>IsMap</code>, <code>IsList</code>, <code>Len</code>, <code>Int</code>, <code>Double</code>, and
+<code>String</code>. These are upstream OTTL implementations. Masking additionally
+registers replace_pattern, replace_match, and set. These functions use the
+Agent's JSON/body context described in the configuration reference.</p>
+<p>Rules run in two stages: first every regex/legacy rule, then every OTTL rule.
+Within each stage, global rules run before source rules, in their configured
+order. Legacy masks run before the Agent creates the OTTL context. If an OTTL
+rule needs JSON, it parses the content after legacy masking. Filtering preserves
+the original bytes. JSON masks share the cached tree with filters and defer
+serialization until bytes are needed. A body edit invalidates
+that tree. Masking errors drop messages, matching Ralph's original OTTL masking
+behavior; filter errors keep them.</p>
+<h2 id="implementation-choices">Implementation choices<a class="headerlink" href="#implementation-choices" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Compile upstream OTTL conditions and masking statements during configuration processing.</li>
+<li>Register converters explicitly instead of retaining <code>StandardFuncs</code>.</li>
+<li>Evaluate against an Agent context instead of allocating Collector log,
+  resource, and scope records for each rule.</li>
+<li>Borrow a context from a concurrency-safe pool for each message that reaches an
+  OTTL rule. Parse and validate JSON lazily, once until the message changes.</li>
+<li>Reuse the JSON parser's arena between messages. Convert only fields requested by
+  a predicate into OTTL values; object/list converters may materialize subtrees.</li>
+<li>Leave compiled predicates shareable across pipelines; mutable JSON state belongs
+  to the borrowed message context.</li>
+</ul>
+<h2 id="correctness-checks">Correctness checks<a class="headerlink" href="#correctness-checks" title="Permanent link">&para;</a></h2>
+<p>The <code>_otlp</code> targets enable the <code>otlp</code> Go build tag required by the OTTL
+runtime tests and benchmarks.</p>
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--config<span class="o">=</span>dd-agent-go-tests-only<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>//comp/logs-library/processor/ottl:ottl_test_otlp<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>//comp/logs-library/processor:processor_test_otlp<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span>--test_output<span class="o">=</span>errors
+</span></code></pre></div>
+<p>Use <code>--config=gorace</code> to check concurrent use. The tests cover nested and array
+access, escaping, duplicate keys, integer precision, invalid input, rule ordering,
+source rules, and cache invalidation after masking.</p>
+<h2 id="masking-implementation">Masking implementation<a class="headerlink" href="#masking-implementation" title="Permanent link">&para;</a></h2>
+<p>The OTTL masking rule follows <a href="https://github.com/DataDog/datadog-agent/pull/53809">Ralph's combined benchmark PR</a>
+for statement execution and dropping messages on masking errors. It parses an upstream OTTL statement, including an optional where
+clause. Writes are tracked by parent/key location instead of replacing shared
+fastjson boolean/null singletons. Values come from a reusable arena. Scalar
+writes and nested reads see the latest values without reparsing.</p>
+<p>Modified documents serialize with last-key-wins duplicate handling. JSON field
+masks also remove shadowed duplicate values whenever the record parsed, even when
+their editor otherwise does nothing or their where clause is false, because a
+guard reads the last value and would hide an earlier copy. A where clause that
+reads only the body leaves an unparsed record's original bytes. Unrelated numbers
+are emitted directly from their parsed tokens, avoiding a float64 round trip.</p>
+<p>Run BenchmarkOTTLMasking in the OTTL runtime target to measure a roughly 2 KiB
+message with 1, 5, or 20 distinct field redactions, including final encoding.
+Compilation is outside the timed loop.</p>
+<h2 id="microbenchmarks">Microbenchmarks<a class="headerlink" href="#microbenchmarks" title="Permanent link">&para;</a></h2>
+<p>Wait for builds and other heavy work to finish before timing. Run each target
+separately so the two benchmark processes do not compete for CPU:</p>
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--config<span class="o">=</span>dd-agent-go-tests-only<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>//comp/logs-library/processor/ottl:ottl_test_otlp<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--nocache_test_results<span class="w"> </span>--test_output<span class="o">=</span>streamed<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.run<span class="o">=</span>^$<span class="w"> </span>--test_arg<span class="o">=</span>-test.bench<span class="o">=</span>BenchmarkOTTLFiltering<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.benchmem<span class="w"> </span>--test_arg<span class="o">=</span>-test.benchtime<span class="o">=</span>200ms<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.count<span class="o">=</span><span class="m">3</span><span class="w"> </span>--test_arg<span class="o">=</span>-test.cpu<span class="o">=</span><span class="m">1</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--config<span class="o">=</span>dd-agent-go-tests-only<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span>//comp/logs-library/processor:processor_test_otlp<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span>--nocache_test_results<span class="w"> </span>--test_output<span class="o">=</span>streamed<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-11"><a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.run<span class="o">=</span>^$<span class="w"> </span>--test_arg<span class="o">=</span>-test.bench<span class="o">=</span>BenchmarkOTTLProcessor<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-12"><a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.benchmem<span class="w"> </span>--test_arg<span class="o">=</span>-test.benchtime<span class="o">=</span>200ms<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-13"><a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="w">  </span>--test_arg<span class="o">=</span>-test.count<span class="o">=</span><span class="m">3</span><span class="w"> </span>--test_arg<span class="o">=</span>-test.cpu<span class="o">=</span><span class="m">1</span>
+</span></code></pre></div>
+<p>The comparison includes regex, Ralph's pinned fastjq version, a reconstruction of
+his per-rule JSON-to-Collector context, that same context shared between rules,
+and the new Agent context. The original context uses the current OTTL version,
+so this is a comparison of integration approaches, not a reproduction of the
+summer's exact numbers. fastjq is a benchmark-only dependency.</p>
+<p>The synthetic payloads are roughly 256 B, 2 KiB, and 16 KiB. Each contains 1, 5,
+or 20 evaluations of a nonmatching <code>level == "debug"</code> condition; every rule is
+reached. Padding precedes the selected field. Compilation is outside the timing.
+The processor benchmark additionally covers actual global/source rule dispatch
+and context pooling. These timings exclude network, encoding, and intake costs
+and cannot establish an end-to-end Agent CPU percentage or a VRL comparison.</p>
+<h2 id="binary-size-comparison">Binary-size comparison<a class="headerlink" href="#binary-size-comparison" title="Permanent link">&para;</a></h2>
+<p>Build <code>//cmd/agent:agent</code> at the same base commit, on the same platform, with the
+same Bazel flags, once with and once without the implementation. Record exact
+byte sizes and whether symbols are stripped. Adding a module requirement does
+not imply its whole module is linked, and preexisting dependencies can reduce the
+incremental cost. Also compare against a build registering <code>StandardFuncs</code> if
+measuring the benefit of the restricted function registry.</p>
+<p>Before a production decision, repeat the comparison on the Linux release build
+and run SMP with realistic matching ratios, varied predicates, mixed legacy
+rules, and a no-processing baseline. Measure CPU, allocations, PSS, and
+<code>missed_bytes</code> below pipeline saturation. Benchmark VRL under the same conditions
+before claiming parity with it.</p>
+<h2 id="rebase-onto-current-main-2026-11-04">Rebase onto current main (2026-11-04)<a class="headerlink" href="#rebase-onto-current-main-2026-11-04" title="Permanent link">&para;</a></h2>
+<p>The integration now uses OTTL v1.3.1 and Collector component/pdata v1.70.0,
+already selected by <code>main</code>, instead of the experiment's OTTL v0.159.0. Rule
+evaluation lives in <code>applyProcessingRules</code>, shared by the synchronous and
+asynchronous processors. The Linux file-tailing fixture includes both upstream
+tag filters and the global OTTL condition.</p>
+<p>The initial measurements below predate this rebase and dependency update. They
+are retained as historical experiment results, not measurements of the current
+binary. Repeat timings and binary-size comparisons on the new base before using
+them for a release decision.</p>
+<h2 id="initial-measurements-2026-10-29">Initial measurements (2026-10-29)<a class="headerlink" href="#initial-measurements-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>Both Agent builds use base commit <code>e790a15653edee5ea25f864c7e56cd3e075655a3</code>
+on macOS/arm64 and the default <code>bazel build //cmd/agent:agent</code> settings. The
+registry comparison keeps the Agent JSON context unchanged and changes only the
+function registration. These are executable file sizes, excluding runfiles:</p>
+<table>
+<thead>
+<tr>
+<th>Build</th>
+<th style="text-align: right;">Bytes</th>
+<th style="text-align: right;">Increase over baseline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unchanged Agent</td>
+<td style="text-align: right;">107,329,426</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>OTTL with filtering converters</td>
+<td style="text-align: right;">109,899,858</td>
+<td style="text-align: right;">2.45 MiB (+2.39%)</td>
+</tr>
+<tr>
+<td>OTTL with <code>StandardFuncs</code></td>
+<td style="text-align: right;">112,090,706</td>
+<td style="text-align: right;">4.54 MiB (+4.44%)</td>
+</tr>
+</tbody>
+</table>
+<p>Registering filtering converters instead of <code>StandardFuncs</code> saves <strong>2.09 MiB</strong>
+in this controlled comparison. The resulting executable has no DWARF debug
+sections. These sizes do not establish the Linux release/package delta and are
+not directly comparable to the summer's different Agent/OTTL versions.</p>
+<p>Raw build logs and benchmark output are saved under
+<code>bin/benchmarks/ottl-filtering/</code> in the experiment checkout (ignored by Git).</p>
+<h3 id="filtering-timings">Filtering timings<a class="headerlink" href="#filtering-timings" title="Permanent link">&para;</a></h3>
+<p>Apple M5 Pro, macOS/arm64, one benchmark CPU, median of three 200 ms runs.
+Values are <strong>microseconds per message</strong>, excluding compilation. <code>fastjq</code> below
+uses its reusable-buffer API. The original OTTL column reconstructs Ralph's
+per-rule JSON-to-Collector context using the current OTTL version.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">JSON bytes</th>
+<th style="text-align: right;">Rules</th>
+<th style="text-align: right;">fastjq</th>
+<th style="text-align: right;">Agent OTTL</th>
+<th style="text-align: right;">Original OTTL integration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">250</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.104</td>
+<td style="text-align: right;">0.270</td>
+<td style="text-align: right;">1.750</td>
+</tr>
+<tr>
+<td style="text-align: right;">250</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0.516</td>
+<td style="text-align: right;">0.452</td>
+<td style="text-align: right;">8.641</td>
+</tr>
+<tr>
+<td style="text-align: right;">250</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">2.047</td>
+<td style="text-align: right;">1.113</td>
+<td style="text-align: right;">35.672</td>
+</tr>
+<tr>
+<td style="text-align: right;">2,042</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.135</td>
+<td style="text-align: right;">0.729</td>
+<td style="text-align: right;">6.793</td>
+</tr>
+<tr>
+<td style="text-align: right;">2,042</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0.699</td>
+<td style="text-align: right;">0.942</td>
+<td style="text-align: right;">33.730</td>
+</tr>
+<tr>
+<td style="text-align: right;">2,042</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">2.720</td>
+<td style="text-align: right;">1.601</td>
+<td style="text-align: right;">128.427</td>
+</tr>
+<tr>
+<td style="text-align: right;">16,378</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.430</td>
+<td style="text-align: right;">4.669</td>
+<td style="text-align: right;">45.694</td>
+</tr>
+<tr>
+<td style="text-align: right;">16,378</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">2.167</td>
+<td style="text-align: right;">4.898</td>
+<td style="text-align: right;">220.967</td>
+</tr>
+<tr>
+<td style="text-align: right;">16,378</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">8.696</td>
+<td style="text-align: right;">5.521</td>
+<td style="text-align: right;">914.652</td>
+</tr>
+</tbody>
+</table>
+<p>For the 2,042-byte payload, five OTTL rules are about 35% slower than fastjq,
+while twenty are about 41% faster. A single rule remains about 5.4 times slower.
+For the 16,378-byte payload, a single rule is about 10.9 times slower. These
+results support shared parsing as a useful integration optimization, not an
+intrinsic language ranking: fastjq runs each configured rule separately here,
+and combining its predicates could change the comparison.</p>
+<p>At five rules on the 2,042-byte payload, the Agent context allocates 100 B and
+10 objects per message, versus 17,400 B and 180 objects for the reconstructed
+original integration. This is allocation churn, not resident-memory measurement.</p>
+<h3 id="remaining-input-preparation-cost">Remaining input-preparation cost<a class="headerlink" href="#remaining-input-preparation-cost" title="Permanent link">&para;</a></h3>
+<p><code>BenchmarkOTTLValidation</code> isolates the long-string case. At roughly 16 KiB,
+arena parsing alone takes about 0.32 microseconds, while <code>fastjson.ValidateBytes</code>
+takes about 4.18 microseconds. Strict validation dominates this workload. The
+already-pinned experimental JSON library's <code>jsontext.Value.IsValid</code> took about
+4.74 microseconds and allocated once; <code>encoding/json.Valid</code> took about
+24.73 microseconds. The logs runtime now validates with <code>jsontext.Value.IsValid</code>,
+which rejects unpaired surrogate escapes and invalid UTF-8 that
+<code>fastjson.ValidateBytes</code> accepted; a failed check repairs a copy (invalid UTF-8,
+raw control characters inside strings) and validates it again.</p>
+<p>These validation results use well-formed inputs. The validators differ in some
+Unicode/duplicate-key policies, so the benchmark is not a conformance claim.
+Production code also uses the experimental library to escape strings when a field
+mask rewrites a log.</p>
+<h3 id="processor-dispatch-and-cleanup">Processor dispatch and cleanup<a class="headerlink" href="#processor-dispatch-and-cleanup" title="Permanent link">&para;</a></h3>
+<p>The actual processor benchmark uses a 68-byte log and splits its rules between
+one global rule and the remaining source rules. Median timings in nanoseconds
+per message after moving context cleanup out of the rule loop:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Rules</th>
+<th style="text-align: right;">Regex</th>
+<th style="text-align: right;">OTTL</th>
+<th style="text-align: right;">OTTL bytes / allocations per message</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">123.2</td>
+<td style="text-align: right;">201.3</td>
+<td style="text-align: right;">20 B / 2</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">584.8</td>
+<td style="text-align: right;">441.9</td>
+<td style="text-align: right;">100 B / 10</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">2330.0</td>
+<td style="text-align: right;">1110.0</td>
+<td style="text-align: right;">400 B / 40</td>
+</tr>
+</tbody>
+</table>
+<p>Cleanup no longer allocates a deferred call per message. Regex-only processing
+still allocates zero objects in this benchmark. Full Agent builds, both unit-test
+suites, race-enabled runs, and build-file formatting checks passed. Linux release
+size, SMP load behavior, and an equivalent current VRL implementation remain
+unmeasured.</p>
+<h2 id="masking-measurements-2026-11-05">Masking measurements (2026-11-05)<a class="headerlink" href="#masking-measurements-2026-11-05" title="Permanent link">&para;</a></h2>
+<p>Apple M5 Pro, macOS/arm64, OTTL v1.3.1, one benchmark CPU, median of three
+200 ms runs. Each statement sets a different string field to "***". The input
+contains a 2 KiB padding string plus the selected fields; parsing and final JSON
+serialization are timed, while compilation and building the input are excluded.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Input bytes</th>
+<th style="text-align: right;">Field masks</th>
+<th style="text-align: right;">Microseconds/message</th>
+<th style="text-align: right;">Bytes allocated</th>
+<th style="text-align: right;">Allocations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">2,080</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1.956</td>
+<td style="text-align: right;">2,344</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr>
+<td style="text-align: right;">2,152</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">3.079</td>
+<td style="text-align: right;">2,472</td>
+<td style="text-align: right;">17</td>
+</tr>
+<tr>
+<td style="text-align: right;">2,432</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">8.298</td>
+<td style="text-align: right;">4,272</td>
+<td style="text-align: right;">65</td>
+</tr>
+</tbody>
+</table>
+<p>These synthetic context benchmarks exclude Agent envelope encoding and network
+costs. They do not compare masking against fastjq or VRL. Raw output is in
+bin/benchmarks/ottl-filtering/masking-benchmarks.log in the experiment checkout.</p>
+<h2 id="reducing-unused-function-dependencies-2026-11-05">Reducing unused function dependencies (2026-11-05)<a class="headerlink" href="#reducing-unused-function-dependencies-2026-11-05" title="Permanent link">&para;</a></h2>
+<p>CI for commit <code>e236d4e1d07253d8078a3c38fc3c9f7dc79be9c5</code> reported large
+on-disk package increases. Registering a limited set of functions did not prevent
+upstream <code>ottlfuncs</code> from importing XML, grok, and user-agent packages with
+initialization code and data. Those imports reached other binaries through the
+shared logs configuration package.</p>
+<p>Production now uses <code>comp/logs-library/processor/ottl/internal/ottlfuncs</code>, a small subset
+of the upstream v1.3.1 implementations with attribution and license preserved.
+<code>IsList</code> and <code>Len</code> omit Collector signal slices that the Agent JSON/body context
+cannot return. The OTTL parser and typed getters remain upstream. Supported
+configuration, conversions, matching, masking, and error policies are unchanged.
+The full upstream function registry is used only in compatibility tests and the
+reference benchmark.</p>
+<p>With identical default Bazel build flags on macOS/arm64, before and after the
+import change at the same branch revision, executable sizes were:</p>
+<table>
+<thead>
+<tr>
+<th>Binary</th>
+<th style="text-align: right;">Before (bytes)</th>
+<th style="text-align: right;">After (bytes)</th>
+<th style="text-align: right;">Saved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent</td>
+<td style="text-align: right;">114,668,338</td>
+<td style="text-align: right;">113,791,906</td>
+<td style="text-align: right;">876,432 bytes (0.836 MiB)</td>
+</tr>
+<tr>
+<td>DogStatsD</td>
+<td style="text-align: right;">27,232,210</td>
+<td style="text-align: right;">26,552,594</td>
+<td style="text-align: right;">679,616 bytes (0.648 MiB)</td>
+</tr>
+</tbody>
+</table>
+<p>These are executable sizes excluding runfiles, not Linux package/image deltas.
+Both builds used the repository's default release settings. A strings inspection
+found XML, grok, and user-agent package initializers in the before binaries and
+none in the after binaries. The configuration library's production dependency
+graph no longer contains these packages or the Collector log/metric/trace slice
+packages. Repository-wide module tidying also removed the unused requirements
+from consumer modules.</p>
+<p>Configuration and processor tests, including upstream compatibility comparisons,
+pass under the race detector. The local Linux/amd64 cross-build cannot resolve a
+Linux C/C++ toolchain for rtloader on this Mac. CI must establish the actual Linux
+and Windows package savings and whether any static size gates still exceed their
+limits. This first reduction does not establish that the package gates pass; the
+upstream OTTL parser and common pdata types still enter shared configuration.</p>
+<p>Raw logs, size data, and dependency-query output are under
+<code>bin/benchmarks/ottl-filtering/size-*</code> (ignored by Git).</p>
+<h2 id="logs-runtime-boundary-november-2026">Logs runtime boundary (November 2026)<a class="headerlink" href="#logs-runtime-boundary-november-2026" title="Permanent link">&para;</a></h2>
+<p>The compiler, pooled JSON context, supported functions, and compatibility/engine benchmarks now live in <code>comp/logs-library/processor/ottl</code>. Shared configuration keeps structural/regex checks and small execution interfaces. The logs setup paths compile global rules; source admission compiles source rules before notifying launchers. <code>agent analyze-logs</code> also performs full OTTL validation. Compilation is not deferred to a message. Rejected sources stay visible in status but cannot reach either current or future launcher subscriptions.</p>
+<p>With identical default Bazel flags on macOS/arm64:</p>
+<table>
+<thead>
+<tr>
+<th>Executable</th>
+<th style="text-align: right;">Original baseline (<code>ded8910234c</code>)</th>
+<th style="text-align: right;">Before boundary (<code>c64d7575ca6</code>)</th>
+<th style="text-align: right;">After boundary</th>
+<th style="text-align: right;">Net addition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent</td>
+<td style="text-align: right;">111,865,122 B</td>
+<td style="text-align: right;">113,791,906 B</td>
+<td style="text-align: right;">113,775,506 B</td>
+<td style="text-align: right;">1,910,384 B (1.82 MiB)</td>
+</tr>
+<tr>
+<td>DogStatsD</td>
+<td style="text-align: right;">25,307,106 B</td>
+<td style="text-align: right;">26,552,594 B</td>
+<td style="text-align: right;">25,307,138 B</td>
+<td style="text-align: right;">32 B</td>
+</tr>
+</tbody>
+</table>
+<p>This boundary removes 1,245,456 bytes (1.19 MiB) from DogStatsD and 16,400 bytes from Agent relative to the preceding commit. Agent still links the OTTL engine to execute logs rules. These measurements exclude runfiles and package contents; Linux/Windows quality-gate deltas need CI. Local Linux analysis is blocked by the missing C/C++ cross-toolchain.</p>
+<p>The processor benchmark on Apple M5 Pro used one CPU, five samples of 300 ms, and the preceding commit as the baseline. It includes global/source dispatch and one shared parse of a roughly 70-byte nonmatching JSON message. Medians:</p>
+<table>
+<thead>
+<tr>
+<th>Rules</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">After allocations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td style="text-align: right;">231.9 ns</td>
+<td style="text-align: right;">227.2 ns</td>
+<td style="text-align: right;">20 B / 2 allocations</td>
+</tr>
+<tr>
+<td>5</td>
+<td style="text-align: right;">528.6 ns</td>
+<td style="text-align: right;">475.8 ns</td>
+<td style="text-align: right;">100 B / 10 allocations</td>
+</tr>
+<tr>
+<td>20</td>
+<td style="text-align: right;">1,315 ns</td>
+<td style="text-align: right;">1,429 ns</td>
+<td style="text-align: right;">400 B / 40 allocations</td>
+</tr>
+</tbody>
+</table>
+<p>Allocation counts are unchanged. Timing varies between samples; the 20-rule median is 8.7% slower in this microbenchmark. This measures dispatch on a small message, not sustained pipeline throughput or a renewed FastJQ comparison.</p>
+<h2 id="reusing-the-standard-json-encoder-2026-11-06">Reusing the standard JSON encoder (2026-11-06)<a class="headerlink" href="#reusing-the-standard-json-encoder-2026-11-06" title="Permanent link">&para;</a></h2>
+<p>OTTL v1.3.1's core <code>StandardStringLikeGetter</code> imports <code>goccy/go-json</code> to encode
+objects, lists, and scalars. That retains a second JSON encoder even when the
+Agent never registers <code>ParseJSON</code>. The Agent now pins <a href="https://github.com/DataDog/opentelemetry-collector-contrib/commit/e230f349774cfd9d0f0884873bdeb3944232d32e">a two-line change in the
+DataDog OTel fork</a>
+to use <code>encoding/json</code> for those conversions. <code>ParseJSON</code> retains its own upstream
+dependency; it is not registered in the Agent's structured-log processor.</p>
+<p>The replacement is in the root and logs-library <code>go.mod</code> files, so it applies to
+legacy Go package builds as well as Bazel. A Bazel repository patch alone would
+not affect the Omnibus Agent builds used by the static quality gates. The fork
+is based exactly on upstream v1.3.1 and changes no dependency versions or parser
+behavior. It also affects OTTL core conversions in other Collector consumers
+built in the root workspace.</p>
+<p><code>TestOTTLStringJSONCompatibility</code> compares the new conversion with the original
+encoder for native and pdata containers, ordering, escaping, Unicode, integer
+precision, float boundaries, nil containers, and errors. <code>TestOTTLStringJSONMask</code>
+exercises compilation and the resulting body edit. The deliberate difference is
+standard small-exponent spelling (<code>1e-9</code> rather than <code>1e-09</code>), including numbers
+inside containers; numeric values are unchanged. String equality against a
+serialized number can therefore differ from upstream. JSON field parsing and
+ordinary field masking continue to use the shared fastjson context.</p>
+<p>When upgrading OTTL, rebase the import change on the selected upstream release,
+publish a new immutable fork commit, and update both replacements. Run the
+Agent's compatibility and masking suites, the upstream OTTL core suite, and
+Collector pipeline tests. Recheck binary size and <code>BenchmarkOTTLStringJSONEncoding</code>;
+the standard encoder can cost more CPU when a rule explicitly stringifies a
+container.</p>
+<p>With identical default Bazel release settings on macOS/arm64, the final fork pin
+reproduced the initial experiment:</p>
+<table>
+<thead>
+<tr>
+<th>Agent executable</th>
+<th style="text-align: right;">Bytes</th>
+<th style="text-align: right;">Growth versus original baseline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original baseline (<code>ded8910234c</code>)</td>
+<td style="text-align: right;">111,865,122</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>Before encoder change (<code>40ce40259c9</code>)</td>
+<td style="text-align: right;">113,775,506</td>
+<td style="text-align: right;">1.82 MiB</td>
+</tr>
+<tr>
+<td>With standard encoder</td>
+<td style="text-align: right;">112,980,370</td>
+<td style="text-align: right;">1.06 MiB</td>
+</tr>
+</tbody>
+</table>
+<p>The saving is 795,136 bytes (0.758 MiB), about 42% of the remaining Agent growth.
+DogStatsD remains 25,307,138 bytes, 32 bytes above the original baseline. These
+are executable sizes, not Linux/Windows package measurements. The remaining
+Agent growth still exceeds the 600 KiB per-PR budget; no gate limits or
+exceptions were changed. Package CI must establish the platform-specific result.</p>
+<p><code>BenchmarkOTTLStringJSONEncoding</code> on Apple M5 Pro used one CPU and five samples
+of 300 ms. It measures the encoder only, excluding context handling:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th style="text-align: right;">Original encoder (ns/op)</th>
+<th style="text-align: right;">Standard encoder (ns/op)</th>
+<th style="text-align: right;">Standard allocations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Integer</td>
+<td style="text-align: right;">34.46</td>
+<td style="text-align: right;">41.28</td>
+<td style="text-align: right;">16 B / 1</td>
+</tr>
+<tr>
+<td>Three-field object</td>
+<td style="text-align: right;">310.2</td>
+<td style="text-align: right;">373.3</td>
+<td style="text-align: right;">272 B / 8</td>
+</tr>
+<tr>
+<td>2 KiB object</td>
+<td style="text-align: right;">1,023</td>
+<td style="text-align: right;">1,755</td>
+<td style="text-align: right;">2,528 B / 9</td>
+</tr>
+</tbody>
+</table>
+<p>The extra cost applies to rules that explicitly stringify numbers or containers.
+The shared JSON parse and fastjson field-mask serialization paths are unchanged.
+Raw measurements are in <code>bin/benchmarks/ottl-filtering/json-fork-*</code> (ignored by Git).</p>
+<h2 id="moving-the-fork-to-ottl-v141-2026-11-18">Moving the fork to OTTL v1.4.1 (2026-11-18)<a class="headerlink" href="#moving-the-fork-to-ottl-v141-2026-11-18" title="Permanent link">&para;</a></h2>
+<p><code>main</code> moved <code>pkg/ottl</code> to v1.4.1 with the Collector v0.165.0 update (<a class="magiclink magiclink-github magiclink-issue" href="https://github.com/DataDog/datadog-agent/issues/60483" title="GitHub Issue: DataDog/datadog-agent #60483">#60483</a>).
+Because the fork replacement lives in the root <code>go.mod</code>, keeping the v1.3.1-based
+fork would have pinned every OTTL consumer in the root workspace, including the
+Collector components <code>main</code> had just upgraded, back to v1.3.1. The same two-line
+change is now applied on top of upstream v1.4.1
+(<a href="https://github.com/DataDog/opentelemetry-collector-contrib/commit/4efa93beb221851c9ad62d830da09ee74e5d39e5">DataDog fork commit</a>,
+branch <code>yoon/ottl-v1.4.1-std-json</code>); the old v1.3.1-based commit is no longer used.</p>
+<p>Of the copied functions, only <code>func_is_match.go</code>, <code>func_replace_pattern.go</code>, and
+<code>regex_helpers.go</code> changed between v1.3.1 and v1.4.1: upstream added a literal
+fast path that uses <code>strings.Contains</code> when a regex is a plain string. They were
+recopied unchanged apart from the removed import comment.</p>
+<h2 id="small-exponents-now-match-upstream-2026-11-24">Small exponents now match upstream (2026-11-24)<a class="headerlink" href="#small-exponents-now-match-upstream-2026-11-24" title="Permanent link">&para;</a></h2>
+<p><code>main</code> moved <code>goccy/go-json</code> to v0.12.0, which spells small negative exponents
+the stdlib way (<code>1e-9</code>). The fork's <code>encoding/json</code> output and upstream OTTL now
+agree, so <code>TestOTTLStringJSONCompatibility</code> no longer special-cases the
+<code>small exponent</code> row, and the exponent difference described above no longer
+applies.</p>
+<h2 id="moving-the-encoder-patch-to-ottl-v150-2026-12-08">Moving the encoder patch to OTTL v1.5.0 (2026-12-08)<a class="headerlink" href="#moving-the-encoder-patch-to-ottl-v150-2026-12-08" title="Permanent link">&para;</a></h2>
+<p>The Agent and DDOT use OTTL v1.5.0 with Collector v0.166.0. The OTTL
+replacement in both <code>go.mod</code> files carries forward the standard-library JSON
+encoder change on the v1.5.0 base. The copied OTTL functions are identical in
+v1.4.1 and v1.5.0.</p>
+<p>A Linux ARM64 release build of the Agent at <code>160f6359adc</code> was 1,944,736 bytes
+larger after packaging stripped the binary when it used the upstream encoder.
+The comparison used identical build flags and varied only the core OTTL JSON
+encoder. Verify package sizes on the final merge candidate.</p>
+<h2 id="configuration-schema-ottl-field-on-existing-rules-2026-11-24">Configuration schema: <code>ottl</code> field on existing rules (2026-11-24)<a class="headerlink" href="#configuration-schema-ottl-field-on-existing-rules-2026-11-24" title="Permanent link">&para;</a></h2>
+<p>Following review (r4496711352), OTTL no longer adds rule types. The existing
+<code>include_at_match</code>, <code>exclude_at_match</code>, and <code>mask_sequences</code> rules take an OTTL
+expression in a new <code>ottl</code> field instead of a regex in <code>pattern</code>; a rule sets
+exactly one of them, and <code>replace_placeholder</code> is rejected with <code>ottl</code>. New
+expression languages can be added the same way, as one field each, instead of
+three rule types each. Older Agents reject these rules loudly ("no pattern
+provided") instead of misreading the OTTL expression as a regex.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../ottl/" class="md-footer__link md-footer__link--prev" aria-label="Previous: OTTL processing rules">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                OTTL processing rules
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../../action/kubernetes-generator/" class="md-footer__link md-footer__link--next" aria-label="Next: Generate Kubernetes private actions">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Generate Kubernetes private actions
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Datadog, Inc. 2024-present
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://www.datadoghq.com/blog/engineering/" target="_blank" rel="noopener" title="www.datadoghq.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M224 24c0-13.3 10.7-24 24-24 145.8 0 264 118.2 264 264 0 13.3-10.7 24-24 24s-24-10.7-24-24c0-119.3-96.7-216-216-216-13.3 0-24-10.7-24-24M80 96c26.5 0 48 21.5 48 48v224c0 26.5 21.5 48 48 48s48-21.5 48-48-21.5-48-48-48c-8.8 0-16-7.2-16-16v-64c0-8.8 7.2-16 16-16 79.5 0 144 64.5 144 144s-64.5 144-144 144S32 447.5 32 368V144c0-26.5 21.5-48 48-48m168 0c92.8 0 168 75.2 168 168 0 13.3-10.7 24-24 24s-24-10.7-24-24c0-66.3-53.7-120-120-120-13.3 0-24-10.7-24-24s10.7-24 24-24"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/DataDog" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M202.1 328.7c0 20.9-10.9 55.1-36.7 55.1s-36.7-34.2-36.7-55.1 10.9-55.1 36.7-55.1 36.7 34.2 36.7 55.1M496 278.2c0 31.9-3.2 65.7-17.5 95-37.9 76.6-142.1 74.8-216.7 74.8-75.8 0-186.2 2.7-225.6-74.8-14.6-29-20.2-63.1-20.2-95 0-41.9 13.9-81.5 41.5-113.6-5.2-15.8-7.7-32.4-7.7-48.8 0-21.5 4.9-32.3 14.6-51.8 45.3 0 74.3 9 108.8 36 29-6.9 58.8-10 88.7-10 27 0 54.2 2.9 80.4 9.2 34-26.7 63-35.2 107.8-35.2 9.8 19.5 14.6 30.3 14.6 51.8 0 16.4-2.6 32.7-7.7 48.2 27.5 32.4 39 72.3 39 114.2m-64.3 50.5c0-43.9-26.7-82.6-73.5-82.6-18.9 0-37 3.4-56 6-14.9 2.3-29.8 3.2-45.1 3.2-15.2 0-30.1-.9-45.1-3.2-18.7-2.6-37-6-56-6-46.8 0-73.5 38.7-73.5 82.6 0 87.8 80.4 101.3 150.4 101.3h48.2c70.3 0 150.6-13.4 150.6-101.3m-82.6-55.1c-25.8 0-36.7 34.2-36.7 55.1s10.9 55.1 36.7 55.1 36.7-34.2 36.7-55.1-10.9-55.1-36.7-55.1"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://twitter.com/datadoghq" target="_blank" rel="noopener" title="twitter.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M459.4 151.7c.3 4.5.3 9.1.3 13.6 0 138.7-105.6 298.6-298.6 298.6-59.5 0-114.7-17.2-161.1-47.1 8.4 1 16.6 1.3 25.3 1.3 49.1 0 94.2-16.6 130.3-44.8-46.1-1-84.8-31.2-98.1-72.8 6.5 1 13 1.6 19.8 1.6 9.4 0 18.8-1.3 27.6-3.6-48.1-9.7-84.1-52-84.1-103v-1.3c14 7.8 30.2 12.7 47.4 13.3-28.3-18.8-46.8-51-46.8-87.4 0-19.5 5.2-37.4 14.3-53C87.4 130.8 165 172.4 252.1 176.9c-1.6-7.8-2.6-15.9-2.6-24C249.5 95.1 296.3 48 354.4 48c30.2 0 57.5 12.7 76.7 33.1 23.7-4.5 46.5-13.3 66.6-25.3-7.8 24.4-24.4 44.8-46.1 57.8 21.1-2.3 41.6-8.1 60.4-16.2-14.3 20.8-32.2 39.3-52.6 54.3"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://www.instagram.com/datadoghq" target="_blank" rel="noopener" title="www.instagram.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M224.3 141a115 115 0 1 0-.6 230 115 115 0 1 0 .6-230m-.6 40.4a74.6 74.6 0 1 1 .6 149.2 74.6 74.6 0 1 1-.6-149.2m93.4-45.1a26.8 26.8 0 1 1 53.6 0 26.8 26.8 0 1 1-53.6 0m129.7 27.2c-1.7-35.9-9.9-67.7-36.2-93.9-26.2-26.2-58-34.4-93.9-36.2-37-2.1-147.9-2.1-184.9 0-35.8 1.7-67.6 9.9-93.9 36.1s-34.4 58-36.2 93.9c-2.1 37-2.1 147.9 0 184.9 1.7 35.9 9.9 67.7 36.2 93.9s58 34.4 93.9 36.2c37 2.1 147.9 2.1 184.9 0 35.9-1.7 67.7-9.9 93.9-36.2 26.2-26.2 34.4-58 36.2-93.9 2.1-37 2.1-147.8 0-184.8M399 388c-7.8 19.6-22.9 34.7-42.6 42.6-29.5 11.7-99.5 9-132.1 9s-102.7 2.6-132.1-9c-19.6-7.8-34.7-22.9-42.6-42.6-11.7-29.5-9-99.5-9-132.1s-2.6-102.7 9-132.1c7.8-19.6 22.9-34.7 42.6-42.6 29.5-11.7 99.5-9 132.1-9s102.7-2.6 132.1 9c19.6 7.8 34.7 22.9 42.6 42.6 11.7 29.5 9 99.5 9 132.1s2.7 102.7-9 132.1"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../../../../..","features":["content.action.edit","content.code.copy","content.tabs.link","content.tooltips","navigation.expand","navigation.footer","navigation.indexes","navigation.instant","navigation.sections","navigation.tabs","navigation.tabs.sticky"],"redirect":null,"search":"../../../../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../../../../assets/javascripts/bundle.d31f0ffa.min.js"></script>
+      
+        <script src="../../../../../assets/javascripts/navigation-roots.js"></script>
+      
+    
+  </body>
+</html>

@@ -4,210 +4,225 @@
         <loc>https://datadoghq.dev/datadog-agent/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/arch/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/agent-schema/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/contrib/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/agent-schema/examples/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/contrib/code/go/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/components/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/contrib/code/log/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/components/fx/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/contrib/code/rust/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/architecture/dogstatsd/internals/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/contrib/doc/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/components/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/contributing/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/build/component/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/conventions/logging/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/build/image/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/docs/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/build/package/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/languages/RUST/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/build/standalone/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/languages/go/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/agent/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/guidelines/testing/test-categories/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/agent/linux/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/actions/kubernetes-generator/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/agent/windows/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/agent-schema/settings/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/memory/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/agent-schema/workflows/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/memory/cpp/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/build/distributions/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/memory/go/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/build/standalone/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/debug/memory/python/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/components/creating-bundles/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/dev/image/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/components/flares/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/dev/usage/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/components/optional-dependencies/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/lab/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/components/status/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/lab/kind/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/components/using-components/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/setup/manual/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/debug-agents/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/setup/optional/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/debug-agents/linux/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/env/setup/required/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/debug-agents/windows/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/category/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/go/modules/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/ci-trigger/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/memory-profiling/c++/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/memory-profiling/go/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/ami/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/memory-profiling/overview/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/bazel-package-limitations/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/memory-profiling/python/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/benchmarkeks/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/run-jmxfetch/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/benchmarkeks/how-it-works/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/ci-trigger/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/benchmarkeks/statistics/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/dependency/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/bazel-package-limitations/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/run/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/benchmarkeks/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/e2e/write/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/benchmarkeks/how-it-works/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/benchmarkeks/statistics/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/aws/docker/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/custom-amis/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/aws/ecs/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/dependencies/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/aws/eks/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/running/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/aws/kind/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/writing/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/aws/vm/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/log-processing-ottl/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/azure/vm/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/qa/gcp/vm/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/aws-docker/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/static-analysis/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/aws-ecs/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/test/unit/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/aws-eks/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/dev/tool/doc/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/aws-kind/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/aws-vm/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/check/jmxfetch/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/azure-vm/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/manual-qa/gcp-vm/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/concept/fx/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/static-analysis/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/guideline/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/how-to/test/unit/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/bundle/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/agent-schema/cli/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/flare/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/optional-dependency/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/builds/components/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/status/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/components/status/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/use/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/docs/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/reference/status/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/images/builders/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/tutorial/create/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/images/dev/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/component/tutorial/test/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/reference/logs/ottl-processing/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/setup/manual/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/example/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/setup/optional/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/reference/cli/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/setup/required/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/reference/keyword/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/tutorials/components/creating-components/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/setting/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/tutorials/components/testing/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/framework/config/workflow/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/tutorials/dev/env/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/platform/go-module/add/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/tutorials/dev/lab/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/subsystem/action/kubernetes-generator/</loc>
       </url>
       <url>
-        <loc>https://datadoghq.dev/datadog-agent/tutorials/dev/lab/kind/</loc>
+        <loc>https://datadoghq.dev/datadog-agent/impl/subsystem/telemetry/dogstatsd/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/impl/subsystem/telemetry/log/ottl-experiment/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/impl/subsystem/telemetry/log/ottl/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/learn/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/start/</loc>
+      </url>
+      <url>
+        <loc>https://datadoghq.dev/datadog-agent/topic/</loc>
       </url>
 </urlset>
