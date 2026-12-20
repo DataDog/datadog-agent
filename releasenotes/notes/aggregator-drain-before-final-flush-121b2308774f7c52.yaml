@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Events and service checks already queued in the aggregator when the Agent
+    or DogStatsD stops are no longer occasionally dropped from the final
+    flush. This mostly affected short-lived instances, such as DogStatsD
+    stopped at the end of a CI job.

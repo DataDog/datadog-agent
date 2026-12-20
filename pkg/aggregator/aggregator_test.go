@@ -922,3 +922,44 @@ func TestCommitDecomposableCheckMetrics(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalFlushIncludesQueuedEventsAndServiceChecks(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendSeries", mock.Anything).Return(nil)
+	var sentEvents event.Events
+	s.On("SendEvents", mock.Anything).Run(func(args mock.Arguments) {
+		sentEvents = append(sentEvents, args.Get(0).(event.Events)...)
+	}).Return(nil)
+	var sentServiceChecks servicecheck.ServiceChecks
+	s.On("SendServiceChecks", mock.Anything).Run(func(args mock.Arguments) {
+		sentServiceChecks = append(sentServiceChecks, args.Get(0).(servicecheck.ServiceChecks)...)
+	}).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue items before run() starts so they compete with the final flush trigger
+	// in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 40
+	for i := 0; i < n; i++ {
+		agg.eventIn <- event.Event{Title: "queued"}
+		agg.serviceCheckIn <- servicecheck.ServiceCheck{CheckName: "queued"}
+		agg.bufferedEventIn <- []*event.Event{{Title: "queued"}}
+		agg.bufferedServiceCheckIn <- []*servicecheck.ServiceCheck{{CheckName: "queued"}}
+	}
+
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, nil)
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	queuedServiceChecks := 0
+	for _, sc := range sentServiceChecks {
+		if sc.CheckName == "queued" {
+			queuedServiceChecks++
+		}
+	}
+	assert.Len(t, sentEvents, 2*n)
+	assert.Equal(t, 2*n, queuedServiceChecks)
+}
