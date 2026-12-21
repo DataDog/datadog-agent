@@ -561,6 +561,17 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 	})
 
 	var names []string
+	// list them again for their handles: deleting with a zero handle removes every filter of the priority
+	tb.Cleanup(func() {
+		for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
+			filters, _ := netlink.FilterList(device, parent)
+			for _, filter := range filters {
+				if bpfFilter, ok := filter.(*netlink.BpfFilter); ok && slices.Contains(names, bpfFilter.Name) {
+					_ = netlink.FilterDel(filter)
+				}
+			}
+		}
+	})
 	for _, tcProbe := range tcProbes {
 		section := "classifier/egress"
 		if tcProbe.NetworkDirection == manager.Ingress {
