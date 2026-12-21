@@ -145,27 +145,37 @@ func (s statefulIntake) StatefulStream(stream grpc.BidiStreamingServer[statefulB
 // statefulDecodeState carries stream-scoped decode state across batches on
 // one StatefulStream: dictionary entries, and the service/tags "last value"
 // a Log's delta fields carry forward from. Mirrors the reference decoder
-// (resolve_delta_value / optional_dictionary_value in the foldspace server
-// crate's lib/server/src/lib.rs), scaled down to the fields this fakeintake
-// stub needs: dictionary strings and Log.service/Log.tags.
+// (FieldState / optional_dictionary_value in the foldspace server crate's
+// lib/server/src/lib.rs), scaled down to the fields this fakeintake stub
+// needs: dictionary strings and Log.service/Log.tags.
 type statefulDecodeState struct {
 	dict        map[uint64]string
-	lastService uint64
-	lastTags    uint64
+	lastService fieldState
+	lastTags    fieldState
+}
+
+// fieldState is what the latest log's service or tags resolved to, which a
+// later log's 0 in that field repeats: a dictionary id, or a value the log
+// carried inline because the client's dictionary had no room for it.
+type fieldState struct {
+	id     uint64
+	inline string
+}
+
+// resolve takes the next log's field, mirroring FieldState::resolve: an
+// inline value when the log carries one, otherwise its id, where 0 repeats
+// the last state.
+func (f *fieldState) resolve(id uint64, inline string) {
+	switch {
+	case inline != "":
+		*f = fieldState{inline: inline}
+	case id != 0:
+		*f = fieldState{id: id}
+	}
 }
 
 func newStatefulDecodeState() *statefulDecodeState {
 	return &statefulDecodeState{dict: make(map[uint64]string)}
-}
-
-// resolveDelta mirrors resolve_delta_value: 0 means "reuse the last resolved
-// id"; any other value both selects and becomes the new last.
-func resolveDelta(last *uint64, value uint64) uint64 {
-	if value == 0 {
-		return *last
-	}
-	*last = value
-	return value
 }
 
 // dictValue mirrors optional_dictionary_value: ids 0 and 1 both mean "absent"
@@ -175,6 +185,14 @@ func (s *statefulDecodeState) dictValue(id uint64) string {
 		return ""
 	}
 	return s.dict[id]
+}
+
+// fieldValue is the string a resolved field names.
+func (s *statefulDecodeState) fieldValue(f fieldState) string {
+	if f.inline != "" {
+		return f.inline
+	}
+	return s.dictValue(f.id)
 }
 
 // decodeLogs decodes one batch's LogDatumSequence.data (field 1, repeated).
@@ -259,12 +277,14 @@ func (s *statefulDecodeState) decodeDictEntryDefine(datum []byte) {
 }
 
 // decodeLog decodes a Log message: service (field 3) and tags (field 4) are
-// delta-encoded dictionary ids, resolved against this stream's carried-
-// forward state; raw_log (field 7) is the message body. Pattern-encoded logs
+// delta-encoded dictionary ids, or values carried in inline_fields (field 15)
+// when the client's dictionary is full, resolved against this stream's
+// carried-forward state; raw_log (field 7) is the message body. Pattern-encoded logs
 // (pattern_id + dynamic_values instead of raw_log) are not decoded, matching
 // the datum-level scope note above.
 func (s *statefulDecodeState) decodeLog(msg []byte) *aggregator.Log {
 	var serviceID, tagsID uint64
+	var inlineService, inlineTags string
 	var rawLog string
 	rest := msg
 	for len(rest) > 0 {
@@ -288,6 +308,13 @@ func (s *statefulDecodeState) decodeLog(msg []byte) *aggregator.Log {
 			}
 			tagsID = v
 			rest = rest[n:]
+		case num == 15 && typ == protowire.BytesType: // inline_fields
+			v, n := protowire.ConsumeBytes(rest)
+			if n < 0 {
+				return nil
+			}
+			inlineService, inlineTags = decodeInlineFields(v)
+			rest = rest[n:]
 		case num == 7 && typ == protowire.BytesType: // raw_log
 			v, n := protowire.ConsumeBytes(rest)
 			if n < 0 {
@@ -303,17 +330,51 @@ func (s *statefulDecodeState) decodeLog(msg []byte) *aggregator.Log {
 			rest = rest[skip:]
 		}
 	}
+	s.lastService.resolve(serviceID, inlineService)
+	s.lastTags.resolve(tagsID, inlineTags)
 	if strings.TrimSpace(rawLog) == "" {
 		return nil
 	}
 	out := &aggregator.Log{
 		Message: rawLog,
-		Service: s.dictValue(resolveDelta(&s.lastService, serviceID)),
+		Service: s.fieldValue(s.lastService),
 	}
-	if tagsStr := s.dictValue(resolveDelta(&s.lastTags, tagsID)); tagsStr != "" {
+	if tagsStr := s.fieldValue(s.lastTags); tagsStr != "" {
 		out.Tags = strings.Split(tagsStr, ",")
 	}
 	return out
+}
+
+// decodeInlineFields decodes an InlineFields{status = 1, service = 2, tags =
+// 3} into its service and tags. Status is not surfaced by this stub.
+func decodeInlineFields(msg []byte) (service, tags string) {
+	rest := msg
+	for len(rest) > 0 {
+		num, typ, n := protowire.ConsumeTag(rest)
+		if n < 0 {
+			return service, tags
+		}
+		rest = rest[n:]
+		if typ == protowire.BytesType && (num == 2 || num == 3) {
+			v, n := protowire.ConsumeBytes(rest)
+			if n < 0 {
+				return service, tags
+			}
+			if num == 2 {
+				service = string(v)
+			} else {
+				tags = string(v)
+			}
+			rest = rest[n:]
+			continue
+		}
+		skip := protowire.ConsumeFieldValue(num, typ, rest)
+		if skip < 0 {
+			return service, tags
+		}
+		rest = rest[skip:]
+	}
+	return service, tags
 }
 
 func newStatefulGRPC(fi *Server) *grpc.Server {
