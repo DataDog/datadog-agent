@@ -8,6 +8,7 @@
 package redact
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -674,8 +675,8 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 
 func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 	for _, tt := range []struct {
-		name, raw, want string
-		words           []string
+		name, resourceType, raw, want string
+		words                         []string
 	}{
 		{
 			name: "nested credentials and positive controls",
@@ -708,6 +709,30 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 		{name: "invalid JSON", raw: `{"password":"malformed-secret"`, want: redactedSecret},
 		{name: "multiple documents", raw: `{"password":"first-secret"} {"password":"second-secret"}`, want: redactedSecret},
 		{name: "trailing garbage", raw: `{"password":"trailing-secret"} garbage`, want: redactedSecret},
+		{
+			name:         "synthetics API test credentials",
+			resourceType: "synthetics_api_test",
+			raw:          `{"name":"api","type":"api","subtype":"multi","message":"@team-ops","locations":["aws:us-east-1"],"tags":["env:prod"],"options":{"tick_every":300,"min_location_failed":1},"config":{"configVariables":[{"name":"API_TOKEN","type":"text","pattern":"variable-secret","secure":true}],"steps":[{"name":"login","subtype":"http","request":{"method":"POST","url":"https://api.example.com/login?token=url-secret","port":443,"headers":{"Authorization":"Bearer header-secret","X-Api-Key":"api-key-secret"},"basicAuth":{"type":"sigv4","accessKey":"access-key-id","secretKey":"secret-key","sessionToken":"session-secret"},"certificate":{"key":{"content":"private-key-secret","filename":"client.key"}},"proxy":{"url":"http://user:proxy-secret@proxy:3128","headers":{"Proxy-Authorization":"Basic proxy-auth-secret"}},"metadata":{"authorization":"grpc-secret"},"body":"{\"client_secret\":\"body-secret\"}"},"assertions":[{"type":"statusCode","operator":"is","target":200}],"allowFailure":false}]}}`,
+			want:         `{"config":{"configVariables":[{"name":"********","pattern":"********","secure":true,"type":"********"}],"steps":[{"allowFailure":false,"assertions":[{"operator":"********","target":200,"type":"********"}],"name":"********","request":{"basicAuth":{"accessKey":"********","secretKey":"********","sessionToken":"********","type":"********"},"body":"********","certificate":{"key":{"content":"********","filename":"********"}},"headers":{"Authorization":"********","X-Api-Key":"********"},"metadata":{"authorization":"********"},"method":"********","port":443,"proxy":{"headers":{"Proxy-Authorization":"********"},"url":"********"},"url":"********"},"subtype":"********"}]},"locations":["aws:us-east-1"],"message":"@team-ops","name":"api","options":{"min_location_failed":1,"tick_every":300},"subtype":"multi","tags":["env:prod"],"type":"api"}`,
+		},
+		{
+			name:         "synthetics browser test steps",
+			resourceType: "synthetics_browser_test",
+			raw:          `{"name":"browser","type":"browser","config":{"request":{"method":"GET","url":"https://app.example.com"},"setCookie":"session=cookie-secret","variables":[{"name":"PASSWORD","type":"text","pattern":"variable-secret","secure":true}],"assertions":[]},"steps":[{"name":"Type password","type":"typeText","params":{"value":"typed-secret","element":{"userLocator":{"values":[{"type":"css","value":"#password"}]}}},"timeout":30,"allowFailure":false}],"locations":["aws:eu-west-1"]}`,
+			want:         `{"config":{"assertions":[],"request":{"method":"********","url":"********"},"setCookie":"********","variables":[{"name":"********","pattern":"********","secure":true,"type":"********"}]},"locations":["aws:eu-west-1"],"name":"browser","steps":[{"allowFailure":false,"name":"********","params":{"element":{"userLocator":{"values":[{"type":"********","value":"********"}]}},"value":"********"},"timeout":30,"type":"********"}],"type":"browser"}`,
+		},
+		{
+			name:         "synthetics test without config or steps",
+			resourceType: "synthetics_api_test",
+			raw:          `{"name":"api","message":"keep","password":"top-secret"}`,
+			want:         `{"message":"keep","name":"api","password":"********"}`,
+		},
+		{
+			name:         "synthetics test with scalar config and steps",
+			resourceType: "synthetics_api_test",
+			raw:          `{"config":"raw-config","steps":["raw-step"],"name":"api"}`,
+			want:         `{"config":"********","name":"api","steps":["********"]}`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			scrubber := NewDefaultDataScrubber()
@@ -715,7 +740,7 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 			r := &unstructured.Unstructured{Object: map[string]interface{}{
 				"apiVersion": "datadoghq.com/v1alpha1", "kind": "DatadogGenericResource",
 				"metadata": map[string]interface{}{"name": "example", "annotations": map[string]interface{}{"example.com/public": "keep"}},
-				"spec":     map[string]interface{}{"type": "monitor", "jsonSpec": tt.raw},
+				"spec":     map[string]interface{}{"type": cmp.Or(tt.resourceType, "monitor"), "jsonSpec": tt.raw},
 				"status":   map[string]interface{}{"syncStatus": "OK", "id": "keep-id"},
 			}}
 			want := r.DeepCopy()

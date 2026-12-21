@@ -60,6 +60,9 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 	if err := decoder.Decode(new(interface{})); err != io.EOF {
 		return
 	}
+	if resourceType, _ := spec["type"].(string); strings.HasPrefix(resourceType, "synthetics_") {
+		scrubSyntheticsTest(value)
+	}
 	scrubValue(value, scrubber)
 	var encoded strings.Builder
 	encoder := json.NewEncoder(&encoded)
@@ -68,6 +71,37 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 		return
 	}
 	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
+}
+
+// scrubSyntheticsTest redacts every string in the config and steps of a Synthetics test. They hold the
+// credentials of the tested endpoint in headers, auth, certificates, proxies, variables and typed text,
+// whose keys the sensitive words do not match.
+func scrubSyntheticsTest(value interface{}) {
+	test, ok := value.(map[string]interface{})
+	if !ok {
+		return
+	}
+	for _, field := range []string{"config", "steps"} {
+		if item, ok := test[field]; ok {
+			test[field] = redactStrings(item)
+		}
+	}
+}
+
+func redactStrings(value interface{}) interface{} {
+	switch v := value.(type) {
+	case string:
+		return redactedSecret
+	case map[string]interface{}:
+		for key, item := range v {
+			v[key] = redactStrings(item)
+		}
+	case []interface{}:
+		for i, item := range v {
+			v[i] = redactStrings(item)
+		}
+	}
+	return value
 }
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.
