@@ -19,7 +19,7 @@ use_repo(go_sdk, "go_toolchains", "go_work_sdk")
 msgo = use_extension("//bazel/rules/msgo:extension.bzl", "msgo")
 msgo.from_file(
     go_work = "//:go.work",
-    msgo_revision = 1,
+    msgo_revision = 2,
     release_repository = "DataDog/msgo",  # Testing only: Microsoft does not publish RC toolchains.
 )
 use_repo(msgo, "msgo_toolchains")

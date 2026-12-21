@@ -851,22 +851,22 @@
   },
   "facts": {
     "//bazel/rules/msgo:extension.bzl%msgo": {
-      "DataDog/msgo:1.28rc1-1": {
+      "DataDog/msgo:1.28rc1-2": {
         "linux_amd64": [
-          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-1/go1.28rc1-1.linux-amd64.tar.gz",
-          "aeb7bb159532c7dfe5782ec9853e902f1aed68d4fe13742862995aa1e2d2e06f"
+          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-2/go1.28rc1-2.linux-amd64.tar.gz",
+          "b3afcdb364bcb4e03cb6303c19f194e4d2904eb967894aa693858dacc97229e4"
         ],
         "linux_arm": [
-          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-1/go1.28rc1-1.linux-armv6l.tar.gz",
-          "dfbfb2cdbe12c49ff1aae224f55bfe98937ecae5a9d984b620d2f6cb0267fdf9"
+          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-2/go1.28rc1-2.linux-armv6l.tar.gz",
+          "8e8043421af1684cd462f9a1df0b1780b8976cccf01142009d239f76a695e37f"
         ],
         "linux_arm64": [
-          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-1/go1.28rc1-1.linux-arm64.tar.gz",
-          "42c48a2e14196fec5f2ff3a7242c5eacb9a214b51c08787ed07a5f4844e70ebb"
+          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-2/go1.28rc1-2.linux-arm64.tar.gz",
+          "7b908b8471c10fe35445525c64e1effdac487eb00d99bb484a3f7e153aceb29a"
         ],
         "windows_amd64": [
-          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-1/go1.28rc1-1.windows-amd64.zip",
-          "63d84a3f161a3bec6e38dacfce80d535f4cf4cc56583f4ac94dcab8c8c1a0e6a"
+          "https://github.com/DataDog/msgo/releases/download/v1.28rc1-2/go1.28rc1-2.windows-amd64.zip",
+          "36ecd2543091e9adbbeefe571ce93ef6bcd894438f4271efd004e4bac70c1a66"
         ]
       }
     },
