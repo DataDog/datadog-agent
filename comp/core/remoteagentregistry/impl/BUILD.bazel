@@ -25,6 +25,7 @@ go_library(
         "//comp/core/status",
         "//comp/core/telemetry/def",
         "//comp/def",
+        "//comp/healthplatform/remotehealth/def",
         "//pkg/proto/pbgo/core",
         "//pkg/proto/pbgo/healthprovider",
         "//pkg/util/log",

@@ -245,7 +245,3 @@ func TestResolveHealthIssue_InvalidSession(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 }
-
-func (r *stubRegistry) GetRegisteredAgentHealth(context.Context) []remoteagentregistry.HealthData {
-	return nil
-}

@@ -62,7 +62,7 @@ func addHealthTestAgent(t *testing.T, registry *remoteAgentRegistry, owner strin
 	return client
 }
 
-func TestGetRegisteredAgentHealth(t *testing.T) {
+func TestCollectHealth(t *testing.T) {
 	provides, _, _, _, _ := buildComponent(t)
 	registry := provides.Comp.(*remoteAgentRegistry)
 	report := &healthprovider.HealthIssueReport{IssueName: "Test issue", Context: map[string]string{"key": "value"}, Tags: []string{"tag"}}
@@ -70,10 +70,11 @@ func TestGetRegisteredAgentHealth(t *testing.T) {
 	unsupported := addHealthTestAgent(t, registry, "unsupported-agent", report)
 	registry.agentMap[unsupported.session].services = nil
 
-	results := registry.GetRegisteredAgentHealth(context.Background())
+	require.NotNil(t, provides.HealthProvider.Collect)
+	results := provides.HealthProvider.Collect(context.Background())
 	require.Len(t, results, 1)
-	require.Equal(t, registry.agentMap[client.session].RegisteredAgent, results[0].RegisteredAgent)
-	require.Empty(t, results[0].FailureReason)
+	require.Equal(t, "test-agent", results[0].Owner)
+	require.False(t, results[0].Failed)
 	require.Len(t, results[0].Reports, 1)
 	require.True(t, proto.Equal(report, results[0].Reports[0]))
 	require.Zero(t, unsupported.calls.Load(), "only health providers are queried")
@@ -85,13 +86,13 @@ func TestGetRegisteredAgentHealth(t *testing.T) {
 	require.Equal(t, []string{"tag"}, report.Tags)
 	require.Equal(t, "Test issue", report.IssueName)
 	client.response.Reports = nil
-	results = registry.GetRegisteredAgentHealth(context.Background())
+	results = registry.collectHealth(context.Background())
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Reports, "each query fetches current reports")
 	require.EqualValues(t, 2, client.calls.Load())
 }
 
-func TestGetRegisteredAgentHealthFailures(t *testing.T) {
+func TestCollectHealthFailures(t *testing.T) {
 	for _, scenario := range []string{"RPC unavailable", "invalid session", "missing session", "cancelled", "timeout"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -117,16 +118,16 @@ func TestGetRegisteredAgentHealthFailures(t *testing.T) {
 						return nil, ctx.Err()
 					}
 				}
-				results := registry.GetRegisteredAgentHealth(ctx)
+				results := registry.collectHealth(ctx)
 				require.Len(t, results, 1)
-				require.NotEmpty(t, results[0].FailureReason)
+				require.True(t, results[0].Failed)
 				require.Empty(t, results[0].Reports)
 			})
 		})
 	}
 }
 
-func TestGetRegisteredAgentHealthUnlocksBeforeRPC(t *testing.T) {
+func TestCollectHealthUnlocksBeforeRPC(t *testing.T) {
 	provides, _, _, _, _ := buildComponent(t)
 	registry := provides.Comp.(*remoteAgentRegistry)
 	client := addHealthTestAgent(t, registry, "test-agent")
@@ -138,7 +139,54 @@ func TestGetRegisteredAgentHealthUnlocksBeforeRPC(t *testing.T) {
 		}
 		return &healthprovider.GetHealthIssuesResponse{}, nil
 	}
-	results := registry.GetRegisteredAgentHealth(context.Background())
+	results := registry.collectHealth(context.Background())
 	require.Len(t, results, 1)
-	require.Empty(t, results[0].FailureReason)
+	require.False(t, results[0].Failed)
+}
+
+func TestCollectHealthFoldsSessionsByFlavor(t *testing.T) {
+	provides, _, _, _, _ := buildComponent(t)
+	registry := provides.Comp.(*remoteAgentRegistry)
+	first := &healthprovider.HealthIssueReport{IssueName: "first"}
+	second := &healthprovider.HealthIssueReport{IssueName: "second"}
+	addHealthTestAgent(t, registry, "test-agent", first)
+	addHealthTestAgent(t, registry, "test-agent", second)
+	failed := addHealthTestAgent(t, registry, "test-agent", &healthprovider.HealthIssueReport{IssueName: "ignored"})
+	failed.err = errors.New("RPC unavailable")
+	addHealthTestAgent(t, registry, "other-agent")
+	results := registry.collectHealth(context.Background())
+	require.Len(t, results, 2)
+	for _, snapshot := range results {
+		if snapshot.Owner == "other-agent" {
+			require.False(t, snapshot.Failed)
+			require.Empty(t, snapshot.Reports)
+			continue
+		}
+		require.Equal(t, "test-agent", snapshot.Owner)
+		require.True(t, snapshot.Failed)
+		require.Len(t, snapshot.Reports, 2)
+		names := []string{snapshot.Reports[0].GetIssueName(), snapshot.Reports[1].GetIssueName()}
+		require.ElementsMatch(t, []string{"first", "second"}, names)
+	}
+}
+
+func TestCollectHealthDiscardsChangedRegistrations(t *testing.T) {
+	for _, change := range []string{"unregistered", "different flavor"} {
+		t.Run(change, func(t *testing.T) {
+			provides, _, _, _, _ := buildComponent(t)
+			registry := provides.Comp.(*remoteAgentRegistry)
+			client := addHealthTestAgent(t, registry, "test-agent", &healthprovider.HealthIssueReport{IssueName: "stale"})
+			client.call = func(context.Context) (*healthprovider.GetHealthIssuesResponse, error) {
+				registry.agentMapMu.Lock()
+				defer registry.agentMapMu.Unlock()
+				if change == "unregistered" {
+					delete(registry.agentMap, client.session)
+				} else {
+					registry.agentMap[client.session].RegisteredAgent.Flavor = "changed"
+				}
+				return client.response, nil
+			}
+			require.Empty(t, registry.collectHealth(context.Background()))
+		})
+	}
 }

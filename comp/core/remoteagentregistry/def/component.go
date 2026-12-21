@@ -22,7 +22,6 @@ type Component interface {
 	ReportRemoteAgentEvent(sessionID string, events []RemoteAgentEvent) error
 	GetRegisteredAgents() []RegisteredAgent
 	GetRegisteredAgentStatuses() []StatusData
-	GetRegisteredAgentHealth(ctx context.Context) []HealthData
 
 	// ListCommands queries the active command provider for each registered command name.
 	ListCommands(ctx context.Context) []*pb.CommandProvider

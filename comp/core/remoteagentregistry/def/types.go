@@ -5,11 +5,7 @@
 
 package remoteagentregistry
 
-import (
-	"time"
-
-	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
-)
+import "time"
 
 // RegisteredAgent contains the information about a registered remote agent
 type RegisteredAgent struct {
@@ -35,13 +31,6 @@ type StatusData struct {
 	FailureReason string
 	MainSection   StatusSection
 	NamedSections map[string]StatusSection
-}
-
-// HealthData contains a remote agent's health reports or the reason its query failed.
-type HealthData struct {
-	RegisteredAgent
-	Reports       []*healthprovider.HealthIssueReport
-	FailureReason string
 }
 
 // FlareData contains the flare data for a remote agent

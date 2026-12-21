@@ -16,7 +16,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
-	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	issueregistry "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
@@ -31,10 +30,10 @@ type Requires struct {
 	Config        config.Component
 	Log           log.Component
 	Lifecycle     compdef.Lifecycle
-	Registry      remoteagentregistry.Component `optional:"true"`
-	HealthStore   healthstore.Component         `optional:"true"`
-	IssueRegistry issueregistry.Component       `optional:"true"`
-	Hostname      hostname.Component            `optional:"true"`
+	Providers     []remotehealth.Provider `group:"healthplatform_remote_provider"`
+	HealthStore   healthstore.Component   `optional:"true"`
+	IssueRegistry issueregistry.Component `optional:"true"`
+	Hostname      hostname.Component      `optional:"true"`
 }
 
 // Provides exposes the remote health component.
@@ -43,23 +42,23 @@ type Provides struct {
 }
 
 type remoteHealth struct {
-	conf           config.Component
-	log            log.Component
-	registry       remoteagentregistry.Component
-	healthStore    healthstore.Component
-	issueRegistry  issueregistry.Component
-	hostname       hostname.Component
-	lastRegistered map[string]time.Time
-	interval       time.Duration
+	conf          config.Component
+	log           log.Component
+	providers     []remotehealth.Provider
+	healthStore   healthstore.Component
+	issueRegistry issueregistry.Component
+	hostname      hostname.Component
+	lastSeen      map[string]time.Time
+	interval      time.Duration
 }
 
 // NewComponent registers polling lifecycle hooks when all remote health dependencies are available.
 func NewComponent(reqs Requires) Provides {
 	r := &remoteHealth{
-		conf: reqs.Config, log: reqs.Log, registry: reqs.Registry,
+		conf: reqs.Config, log: reqs.Log, providers: reqs.Providers,
 		healthStore: reqs.HealthStore, issueRegistry: reqs.IssueRegistry, hostname: reqs.Hostname,
-		lastRegistered: make(map[string]time.Time),
-		interval:       reqs.Config.GetDuration("health_platform.remote_poll_interval"),
+		lastSeen: make(map[string]time.Time),
+		interval: reqs.Config.GetDuration("health_platform.remote_poll_interval"),
 	}
 	if r.interval <= 0 {
 		r.interval = defaultPollInterval
@@ -98,7 +97,7 @@ func NewComponent(reqs Requires) Provides {
 }
 
 func (r *remoteHealth) enabled() bool {
-	return r.registry != nil && r.healthStore != nil && r.issueRegistry != nil && r.hostname != nil &&
+	return slices.ContainsFunc(r.providers, func(provider remotehealth.Provider) bool { return provider.Collect != nil }) && r.healthStore != nil && r.issueRegistry != nil && r.hostname != nil &&
 		r.conf.GetBool("remote_agent.registry.enabled") && r.conf.GetBool("health_platform.enabled")
 }
 
@@ -112,68 +111,56 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	results := r.registry.GetRegisteredAgentHealth(ctx)
-	registeredFlavors := make(map[string]bool)
-	registered := make(map[string]string)
-	for _, agent := range r.registry.GetRegisteredAgents() {
-		registered[agent.SessionID] = agent.Flavor
-		registeredFlavors[agent.Flavor] = true
-		r.lastRegistered[agent.Flavor] = now
-	}
-	reportedByFlavor := make(map[string][]*healthplatformpayload.Issue)
-	failedFlavors := make(map[string]bool)
-	for _, result := range results {
+	snapshots := make(map[string]remotehealth.Snapshot)
+	for _, provider := range r.providers {
 		if ctx.Err() != nil {
 			return
 		}
-		if registered[result.SessionID] != result.Flavor {
+		if provider.Collect == nil {
 			continue
 		}
-		if result.FailureReason != "" {
-			failedFlavors[result.Flavor] = true
-			continue
-		}
-		built, failed := r.buildRemoteHealth(result, host)
-		reportedByFlavor[result.Flavor] = append(reportedByFlavor[result.Flavor], built...)
-		if failed {
-			failedFlavors[result.Flavor] = true
+		for _, snapshot := range provider.Collect(ctx) {
+			combined := snapshots[snapshot.Owner]
+			combined.Owner = snapshot.Owner
+			combined.Failed = combined.Failed || snapshot.Failed
+			combined.Reports = append(combined.Reports, snapshot.Reports...)
+			snapshots[snapshot.Owner] = combined
 		}
 	}
-	for agentFlavor, reported := range reportedByFlavor {
-		if failedFlavors[agentFlavor] {
-			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported, false); err != nil {
-				r.log.Warnf("Failed to report remote health issues from %s: %v", agentFlavor, err)
-			}
-			continue
-		}
-		if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported, true); err != nil {
-			r.log.Warnf("Failed to reconcile remote health issues from %s: %v", agentFlavor, err)
+	if ctx.Err() != nil {
+		return
+	}
+	for owner, snapshot := range snapshots {
+		r.lastSeen[owner] = now
+		built, failed := r.buildRemoteHealth(snapshot, host)
+		if err := r.healthStore.ReconcileIssues("remotehealth:"+owner, built, !(snapshot.Failed || failed)); err != nil {
+			r.log.Warnf("Failed to reconcile remote health issues from %s: %v", owner, err)
 		}
 	}
 	staleAfter := 10 * r.interval
-	for agentFlavor, lastRegistered := range r.lastRegistered {
-		if !registeredFlavors[agentFlavor] && now.Sub(lastRegistered) > staleAfter {
-			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, nil, true); err != nil {
-				r.log.Warnf("Failed to reconcile stale remote health issues from %s: %v", agentFlavor, err)
+	for owner, lastSeen := range r.lastSeen {
+		if _, seen := snapshots[owner]; !seen && now.Sub(lastSeen) > staleAfter {
+			if err := r.healthStore.ReconcileIssues("remotehealth:"+owner, nil, true); err != nil {
+				r.log.Warnf("Failed to reconcile stale remote health issues from %s: %v", owner, err)
 			}
-			delete(r.lastRegistered, agentFlavor)
+			delete(r.lastSeen, owner)
 		}
 	}
 }
 
-func (r *remoteHealth) buildRemoteHealth(result remoteagentregistry.HealthData, host string) ([]*healthplatformpayload.Issue, bool) {
+func (r *remoteHealth) buildRemoteHealth(result remotehealth.Snapshot, host string) ([]*healthplatformpayload.Issue, bool) {
 	var built []*healthplatformpayload.Issue
 	failed := false
 	for _, report := range result.Reports {
 		name := report.GetIssueName()
 		template, found := r.issueRegistry.GetTemplate(name)
 		if !found {
-			r.log.Warnf("No template for remote health issue %q from %s", name, result.Flavor)
+			r.log.Warnf("No template for remote health issue %q from %s", name, result.Owner)
 			continue
 		}
 		prefixer, ok := template.(issues.IDPrefixer)
 		if !ok {
-			r.log.Warnf("Remote health issue %q from %s has no ID prefix", name, result.Flavor)
+			r.log.Warnf("Remote health issue %q from %s has no ID prefix", name, result.Owner)
 			continue
 		}
 		issue, err := template.BuildIssue(report.GetContext())
@@ -187,7 +174,7 @@ func (r *remoteHealth) buildRemoteHealth(result remoteagentregistry.HealthData, 
 				issue.Tags = append(issue.Tags, tag)
 			}
 		}
-		issue.Id = issues.RemoteIssueID(prefixer.IDPrefix(), result.Flavor, host)
+		issue.Id = issues.RemoteIssueID(prefixer.IDPrefix(), result.Owner, host)
 		built = append(built, issue)
 	}
 	return built, failed

@@ -321,7 +321,3 @@ func TestStreamConfigEventsKeepsSessionAlive(t *testing.T) {
 		}
 	})
 }
-
-func (m *mockRemoteAgentRegistry) GetRegisteredAgentHealth(context.Context) []remoteagentregistry.HealthData {
-	return nil
-}

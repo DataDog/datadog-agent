@@ -44,7 +44,3 @@ func (m *mockRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 func (m *mockRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
 	return nil
 }
-
-func (m *mockRegistry) GetRegisteredAgentHealth(context.Context) []remoteagentregistry.HealthData {
-	return nil
-}
