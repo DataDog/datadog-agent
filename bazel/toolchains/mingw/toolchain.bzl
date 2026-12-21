@@ -91,10 +91,25 @@ def _impl(ctx):
         ],
     )
 
+    archive_param_file_feature = feature(
+        name = "archive_param_file",
+        enabled = True,
+    )
+
+    gcc_quoting_for_param_files_feature = feature(
+        name = "gcc_quoting_for_param_files",
+        enabled = True,
+    )
+
     return [
         cc_common.create_cc_toolchain_config_info(
             ctx = ctx,
-            features = [default_feature, archiver_flags_feature],
+            features = [
+                default_feature,
+                archiver_flags_feature,
+                archive_param_file_feature,
+                gcc_quoting_for_param_files_feature,
+            ],
             toolchain_identifier = "mingw-toolchain",
             host_system_name = "nothing",
             target_system_name = "nothing",
@@ -131,16 +146,19 @@ def _impl(ctx):
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_executable,
                     enabled = True,
+                    implies = ["linker_param_file"],
                     tools = [gpp_tool],
                 ),
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_dynamic_library,
                     enabled = True,
+                    implies = ["linker_param_file"],
                     tools = [gpp_tool],
                 ),
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_static_library,
                     enabled = True,
+                    implies = ["linker_param_file"],
                     tools = [ar_tool],
                 ),
             ],

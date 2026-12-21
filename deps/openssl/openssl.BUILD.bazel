@@ -106,6 +106,7 @@ configure_make(
         "//conditions:default": ["zlib-dynamic"],
     }) + [
         "no-docs",
+        "no-tests",
         "no-idea",
         "no-mdc2",
         "no-rc5",
