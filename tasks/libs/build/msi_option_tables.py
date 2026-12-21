@@ -49,6 +49,8 @@ def _msi_closing(obj):
 
 def read_msi_property_value(msi: str, name: str) -> str | None:
     """Read a Property value using the MSI API, including values beyond msilib's buffer."""
+    if sys.platform != "win32":
+        raise MsiOptionTableError("Reading MSI tables requires Windows")
     msi_api = ctypes.WinDLL("msi")
     handle = ctypes.c_uint
     msi_api.MsiOpenDatabaseW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.POINTER(handle)]
@@ -109,6 +111,8 @@ def read_msi_property_value(msi: str, name: str) -> str | None:
 
 
 def _has_msi_property(db, name: str) -> bool:
+    if sys.platform != "win32":
+        raise MsiOptionTableError("Reading MSI tables requires Windows")
     with _msi_closing(db.OpenView("SELECT `Property` FROM `Property` WHERE `Property` = ?")) as view:
         record = msilib.CreateRecord(1)
         record.SetString(1, name)
@@ -117,6 +121,8 @@ def _has_msi_property(db, name: str) -> bool:
 
 
 def _read_msi_row(db, query: str, key: str):
+    if sys.platform != "win32":
+        raise MsiOptionTableError("Reading MSI tables requires Windows")
     with _msi_closing(db.OpenView(query)) as view:
         record = msilib.CreateRecord(1)
         record.SetString(1, key)
@@ -151,7 +157,8 @@ def validate_msi_option_tables(msi: str, option_manifest: str) -> None:
 
     Raises MsiOptionTableError on the first mismatch.
     """
-    if msilib is None:
+    # Also tells mypy, which checks this file on Linux, that the Windows-only APIs below are reachable only on Windows.
+    if sys.platform != "win32" or msilib is None:
         raise MsiOptionTableError("Validating MSI option tables requires Windows")
 
     with open(option_manifest, encoding="utf-8") as manifest_file:
