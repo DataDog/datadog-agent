@@ -85,3 +85,23 @@ func ExtractModelManifests(ctx processors.ProcessorContext, resourceManifests []
 	}
 	return cm
 }
+
+// ExtractCRManifests wraps manifests in the payload envelope of custom resources, which carries the extra tags of the
+// check outside of the manifests.
+func ExtractCRManifests(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) *model.CollectorManifestCR {
+	pctx := ctx.(*processors.K8sProcessorContext)
+	return &model.CollectorManifestCR{
+		Manifest: ExtractModelManifests(ctx, resourceManifests, groupSize),
+		Tags:     pctx.Cfg.ExtraTags,
+	}
+}
+
+// ExtractCRDManifests wraps manifests in the payload envelope of custom resource definitions, which carries the extra
+// tags of the check outside of the manifests.
+func ExtractCRDManifests(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) *model.CollectorManifestCRD {
+	pctx := ctx.(*processors.K8sProcessorContext)
+	return &model.CollectorManifestCRD{
+		Manifest: ExtractModelManifests(ctx, resourceManifests, groupSize),
+		Tags:     pctx.Cfg.ExtraTags,
+	}
+}

@@ -59,12 +59,12 @@ func (c *Client) CreateCwsSignalRule(name string, msg string, agentRuleID string
 		SecurityMonitoringStandardRuleCreatePayload: &datadogV2.SecurityMonitoringStandardRuleCreatePayload{
 			Cases: []datadogV2.SecurityMonitoringRuleCaseCreate{
 				{
-					Condition: datadog.PtrString("a > 0"),
+					Condition: new("a > 0"),
 					Status:    datadogV2.SECURITYMONITORINGRULESEVERITY_INFO,
 				},
 			},
 
-			HasExtendedTitle: datadog.PtrBool(true),
+			HasExtendedTitle: new(true),
 			IsEnabled:        true,
 			Name:             name,
 			Message:          msg,
@@ -78,8 +78,8 @@ func (c *Client) CreateCwsSignalRule(name string, msg string, agentRuleID string
 			Queries: []datadogV2.SecurityMonitoringStandardRuleQuery{
 				{
 					Aggregation: &aggregation,
-					Query:       datadog.PtrString("@agent.rule_id:" + agentRuleID),
-					Name:        datadog.PtrString("a"),
+					Query:       new("@agent.rule_id:" + agentRuleID),
+					Name:        new("a"),
 				},
 			},
 			Tags: tags,
@@ -106,7 +106,7 @@ func (c *Client) CreateCWSAgentRule(name string, msg string, secl string, filter
 		Data: datadogV2.CloudWorkloadSecurityAgentRuleCreateData{
 			Attributes: datadogV2.CloudWorkloadSecurityAgentRuleCreateAttributes{
 				Description: &msg,
-				Enabled:     datadog.PtrBool(true),
+				Enabled:     new(true),
 				Expression:  secl,
 				Name:        name,
 				Filters:     filters,

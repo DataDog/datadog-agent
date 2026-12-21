@@ -37,6 +37,20 @@ if [ ! -f "$INTEGRATIONS_CORE/datadog_checks_base/pyproject.toml" ]; then
     exit 1
 fi
 
+if [ ! -f "$INTEGRATIONS_CORE/datadog_checks_downloader/pyproject.toml" ]; then
+    log "ERROR: $INTEGRATIONS_CORE/datadog_checks_downloader/pyproject.toml not found"
+    log "       Did Stage 00 (00-checkout) clone integrations-core at the correct commit?"
+    exit 1
+fi
+
+# Step 1c pulls securesystemslib[pynacl]; pynacl must come from Stage 06 —
+# pip can't build it here (its isolated cffi fails to link with .__lwsync).
+if ! "$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import nacl.bindings' 2>/dev/null; then
+    log "ERROR: pynacl is not installed in the embedded Python"
+    log "       Re-run Stage 06 to build it: rm $BUILD_DIR/.done/06-python-extensions"
+    exit 1
+fi
+
 # --- Cleanup on failure ---
 # pip installs are not easy to roll back; the sentinel not being written is
 # sufficient to trigger a re-run.
@@ -46,7 +60,7 @@ cleanup() {
         log "       Re-run after fixing the error by deleting the sentinel:"
         log "       rm $SENTINEL"
         log "       Common causes:"
-        log "         - Native deps (pydantic-core, cryptography) not installed: ensure Stages 06 and 07 completed"
+        log "         - Native deps (pydantic-core, cryptography, pynacl) not installed: ensure Stages 06 and 07 completed"
         log "         - Network access required for transitive pure-Python deps from PyPI"
         log "         - integrations-core not checked out: ensure INTEGRATIONS_CORE=$INTEGRATIONS_CORE is correct"
     fi
@@ -104,6 +118,20 @@ log "Installing datadog-checks-base [deps] (excluding ddtrace)"
 PATH="/opt/freeware/lib/RustSDK/${RUST_VERSION}/bin:$PATH" \
   ARFLAGS="" xargs "$PIP" install --no-cache-dir < "$DEPS_FILE"
 log "datadog-checks-base [deps] installed successfully"
+
+# ─── Step 1c: Install datadog-checks-downloader ───────────────────────────────
+# `agent integration install` downloads wheels via `python -m datadog_checks.downloader`;
+# the other platforms ship it as a base package (deps/agent_integrations/source_packages.bzl).
+# Install before the freeze so its deps land in constraints.txt.
+
+log "Installing datadog-checks-downloader from $INTEGRATIONS_CORE/datadog_checks_downloader"
+$PIP install "$INTEGRATIONS_CORE/datadog_checks_downloader[deps]"
+# pip only warns if the [deps] extra is missing; fail instead.
+"$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import tuf, in_toto, securesystemslib, nacl.bindings' || {
+    log "ERROR: datadog-checks-downloader installed without its TUF/in-toto stack"
+    exit 1
+}
+log "datadog-checks-downloader installed successfully"
 
 # ─── Step 2: Freeze installed state to constraints file ───────────────────────
 #

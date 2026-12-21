@@ -920,7 +920,7 @@ func TestBurstOfReportsIsPersistedOnce(t *testing.T) {
 	mem := h.persistence.(*memPersistence)
 	require.NoError(t, h.start(context.Background()))
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i%10), IssueName: "t"}))
 	}
 	h.ResolveIssue("t:0")
@@ -1567,6 +1567,35 @@ func TestChangesApplyInCallOrder(t *testing.T) {
 	assert.Equal(t, "reopened", h.GetIssue("t:1").GetTitle())
 }
 
+// TestRenamedActiveIssueLeavesItsOldName verifies that an active issue reported under another IssueName, directly or
+// after a queued resolution, is only listed under its new name.
+func TestRenamedActiveIssueLeavesItsOldName(t *testing.T) {
+	for name, resolveFirst := range map[string]bool{"direct": false, "after a queued resolution": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := GateWorker(t)
+				h := newTestStore(t)
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
+				flush(t, h)
+
+				gate.Hold()
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "p"}))
+				gate.WaitParked(t)
+				if resolveFirst {
+					require.NoError(t, h.ResolveIssue("t:1"))
+				}
+				require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b"}))
+				gate.Release()
+				flush(t, h)
+				synctest.Wait()
+
+				assert.Empty(t, h.GetActiveIssueIDsByIssueName("a"))
+				assert.Equal(t, []string{"t:1"}, h.GetActiveIssueIDsByIssueName("b"))
+			})
+		})
+	}
+}
+
 // TestReportsCountUnderTheirOwnType verifies that each report of a new issue counts under the IssueType it was made
 // with, so that changing an issue's type between reports can't move a charge off a full IssueType.
 func TestReportsCountUnderTheirOwnType(t *testing.T) {
@@ -1854,9 +1883,7 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 		)
 		stopped := make(chan struct{})
 		for r := range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for i := 0; ; i++ {
 					select {
 					case <-stopped:
@@ -1875,7 +1902,7 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 					}
 					mu.Unlock()
 				}
-			}()
+			})
 		}
 		require.Eventually(t, func() bool { return flowing.Load() >= 50 }, 5*time.Second, time.Millisecond)
 		require.NoError(t, h.stop(context.Background()))
@@ -1921,9 +1948,7 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 	const rounds = 200
 	var wg sync.WaitGroup
 	for w := range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range rounds {
 				id := fmt.Sprintf("t:%d:%d", w, i%10)
 				_ = h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "t", IssueType: "t_type"})
@@ -1931,12 +1956,10 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 					h.ResolveIssue(id)
 				}
 			}
-		}()
+		})
 	}
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range rounds {
 				h.GetAllIssues()
 				h.GetIssue(fmt.Sprintf("t:0:%d", i%10))
@@ -1944,7 +1967,7 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 				h.getIssuesHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil))
 				assert.NoError(t, h.fillFlare(context.Background(), newMockFlareBuilder()))
 			}
-		}()
+		})
 	}
 	// No flush: the writers can leave the queue full, and stop in the
 	// cleanup drains it.

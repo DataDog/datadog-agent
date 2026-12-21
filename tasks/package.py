@@ -1,5 +1,4 @@
 import os
-import shlex
 import tempfile
 from datetime import datetime
 
@@ -7,6 +6,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 from invoke.tasks import task
 
+from tasks.libs.build.bazel import bazel
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.diff import diff as _diff
@@ -259,8 +259,8 @@ def download(
             if not os.path.isdir(path):
                 raise Exit(code=1, message=f"--path must be a directory for docker/oci downloads, got: {path}")
             output_path = os.path.join(path, f"{get_package_name(binary, flavor)}-{arch}.{_type}")
-            crane_format = "--format=oci " if _type == "oci" else ""
-            ctx.run(f"crane pull {crane_format}{shlex.quote(image_url)} {shlex.quote(output_path)}")
+            crane_format = ["--format=oci"] if _type == "oci" else []
+            bazel("run", "//:crane", "--", "pull", *crane_format, image_url, output_path)
 
         case _:
             raise Exit(code=1, message=f"Unknown package type: {_type}")

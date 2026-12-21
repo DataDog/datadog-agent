@@ -13,9 +13,13 @@ import (
 	"fmt"
 	"sort"
 
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dns"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 	manager "github.com/DataDog/ebpf-manager"
@@ -61,6 +65,7 @@ type EBPFResolvers struct {
 	TCResolver              *tc.Resolver
 	PathResolver            path.ResolverInterface
 	SBOMResolver            *sbom.Resolver
+	UsageRecorder           *inuse.Recorder
 	SecurityContextResolver securitycontext.Resolver
 	HashResolver            *hash.Resolver
 	UserSessionsResolver    *usersessions.Resolver
@@ -133,6 +138,27 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
+	var usageRecorder *inuse.Recorder
+	if config.RuntimeSecurity.SBOMResolverUsageEnabled {
+		recorderConfig := inuse.DefaultConfig()
+		recorderConfig.Host = config.RuntimeSecurity.SBOMUsageHostEnabled
+		recorderConfig.ForwardInterval = config.RuntimeSecurity.SBOMResolverForwardInterval
+		recorderConfig.RunGap = config.RuntimeSecurity.SBOMResolverEnrichmentInterval
+		usageRecorder, err = inuse.New(recorderConfig, statsdClient, containerImage(opts.WorkloadMeta, tagsResolver))
+		if err != nil {
+			return nil, err
+		}
+		// A container can hold several cgroups, and goes with the last one.
+		remaining := func(id containerutils.ContainerID) bool {
+			return cgroupsResolver.GetCacheEntryContainerID(id) != nil
+		}
+		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, func(entry *cgroupModel.CacheEntry) {
+			usageRecorder.OnCGroupDeleted(entry, remaining)
+		}); err != nil {
+			return nil, err
+		}
+	}
+
 	var mountResolver mount.ResolverInterface
 
 	var pathResolver path.ResolverInterface
@@ -196,10 +222,6 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	if sbomResolver != nil {
-		sbomResolver.SetProcessWalker(processResolver.Walk)
-	}
-
 	resolvers := &EBPFResolvers{
 		manager:                 manager,
 		MountResolver:           mountResolver,
@@ -213,6 +235,7 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		ProcessResolver:         processResolver,
 		PathResolver:            pathResolver,
 		SBOMResolver:            sbomResolver,
+		UsageRecorder:           usageRecorder,
 		SecurityContextResolver: securitycontext.NewWorkloadmetaResolver(opts.WorkloadMeta),
 		HashResolver:            hashResolver,
 		UserSessionsResolver:    userSessionsResolver,
@@ -259,6 +282,9 @@ func (r *EBPFResolvers) Start(ctx context.Context) error {
 		if err := r.SBOMResolver.Start(ctx); err != nil {
 			return err
 		}
+	}
+	if r.UsageRecorder != nil {
+		r.UsageRecorder.Start(ctx)
 	}
 
 	if err := r.UserSessionsResolver.Start(r.manager); err != nil {
@@ -364,4 +390,23 @@ func (r *EBPFResolvers) Close() error {
 		r.UserSessionsResolver.Close()
 	}
 	return nil
+}
+
+// containerImage returns the function that names the image of a container for
+// the usage recorder: the image of the container in workloadmeta, else its
+// image_id tag. A container whose tags resolve without an image is known
+// without one.
+func containerImage(wmeta workloadmeta.Component, tagsResolver *tags.LinuxResolver) func(string) (string, bool) {
+	return func(id string) (string, bool) {
+		if wmeta != nil {
+			if ctr, err := wmeta.GetContainer(id); err == nil && ctr.Image.ID != "" {
+				return ctr.Image.ID, true
+			}
+		}
+		workloadTags, err := tagsResolver.ResolveWithErr(containerutils.ContainerID(id))
+		if err != nil || len(workloadTags) == 0 {
+			return "", false
+		}
+		return utils.GetTagValue("image_id", workloadTags), true
+	}
 }

@@ -19,7 +19,6 @@ var (
 
 func BenchmarkTimeSeriesStorage_ListWorkloadSeries(b *testing.B) {
 	for _, numSeries := range []int{200, 10_000} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d/ListSeries", numSeries), func(b *testing.B) {
 			storage := buildSeriesListingBenchmarkStorage(numSeries)
 			filter := observer.WorkloadSeriesFilter()
@@ -48,7 +47,7 @@ func BenchmarkTimeSeriesStorage_ListWorkloadSeries(b *testing.B) {
 
 func buildSeriesListingBenchmarkStorage(numSeries int) *timeSeriesStorage {
 	storage := newTimeSeriesStorage()
-	for i := 0; i < numSeries; i++ {
+	for i := range numSeries {
 		tags := []string{
 			fmt.Sprintf("container_id:container-%d", i),
 			fmt.Sprintf("pod_name:pod-%d", i%100),

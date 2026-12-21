@@ -155,7 +155,7 @@ func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for idx := 0; idx < 200; idx++ {
+		for idx := range 200 {
 			obs.logsCh <- observation{
 				source: "logs",
 				log: &logObs{
@@ -170,7 +170,7 @@ func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for idx := 0; idx < 50; idx++ {
+		for range 50 {
 			obs.FinishReplayStream()
 		}
 	}()
@@ -273,9 +273,7 @@ func TestTelemetryBatcher_ShardedAtomicCounterLazyAndConcurrent(t *testing.T) {
 	const perWorker = 500
 	stopFlush := make(chan struct{})
 	var flushWg sync.WaitGroup
-	flushWg.Add(1)
-	go func() {
-		defer flushWg.Done()
+	flushWg.Go(func() {
 		for {
 			select {
 			case <-stopFlush:
@@ -284,14 +282,14 @@ func TestTelemetryBatcher_ShardedAtomicCounterLazyAndConcurrent(t *testing.T) {
 				batch.FlushAll()
 			}
 		}
-	}()
+	})
 
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for worker := 0; worker < workers; worker++ {
+	for worker := range workers {
 		go func(id int) {
 			defer wg.Done()
-			for iter := 0; iter < perWorker; iter++ {
+			for iter := range perWorker {
 				sharded.Add(uint64(id*13+iter), 1)
 			}
 		}(worker)
@@ -774,6 +772,32 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stable.drainGatedRejections(), "drain must clear pending rejections")
 	require.Len(t, before, len(after), "an idle drain must not publish new gated samples")
+
+	// LinearPipeline gate rejections also publish under the linear kind.
+	linearInner := &stableStubDetector{name: "scanmw", ready: true, anomalies: []observer.Anomaly{
+		stableEvidenceAnomaly(10, 11), // 10% < default 25% linear gate
+		stableEvidenceAnomaly(10, 15), // 50% >= 25% accepted
+	}}
+	linear, err := newLinearPipeline(linearInner, DefaultLinearPipelineConfig())
+	require.NoError(t, err)
+	linearReg := pipelineRegistration{
+		kind:               observer.LINEAR,
+		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
+		detector:           linear,
+	}
+	lp, err := newMetricPipeline([]pipelineRegistration{linearReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+	le := mustNewEngine(engineConfig{
+		storage:                    newDetectorTestStorage(),
+		detectors:                  []detectorRegistration{{detector: lp}},
+		trackDetectorOutputHistory: true,
+	})
+	linearResult := lp.Detect(nil, 1, observer.DetectionFilter{})
+	require.Len(t, linearResult.Anomalies, 1)
+	le.publishMetricKindTelemetry(tel)
+	linearLabels := map[string]string{"detector": "linear_pipeline:scanmw", "kind": "linear", "gate": "relative_change"}
+	require.Equal(t, 1.0, observerMetric(t, comp, telemetryGatedDetections, linearLabels).GetCounter().GetValue())
+	require.Zero(t, linear.drainGatedRejections())
 }
 
 func TestObserverTelemetry_RecordMetricsAccepted(t *testing.T) {

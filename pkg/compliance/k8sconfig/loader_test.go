@@ -1403,8 +1403,7 @@ func TestComponentFlags(t *testing.T) {
 		require.Contains(t, componentFlags, name)
 		kinds := componentFlags[name]
 		typ := reflect.TypeOf(config)
-		for i := range typ.NumField() {
-			f := typ.Field(i)
+		for f := range typ.Fields() {
 			flag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 			flag = "--" + flag
 			switch kind := kinds[flag]; {
@@ -1876,6 +1875,337 @@ maxPods: 300`,
 	x509, ok := authentication["x509"].(map[string]interface{})
 	require.True(t, ok)
 	assert.NotNil(t, x509["clientCAFile"])
+}
+
+// The node configuration reports the static pod URL of the kubelet and its HTTP
+// headers, from the command line, the configuration file and its drop-ins, as
+// <redacted>.
+func TestKubeletStaticPodURLRedacted(t *testing.T) {
+	const (
+		config = "/var/lib/kubelet/config.yaml"
+		dropin = "/etc/kubernetes/kubelet.conf.d/10-header.conf"
+		head   = "kind: KubeletConfiguration\napiVersion: kubelet.config.k8s.io/v1beta1\nstaticPodPath: /etc/kubernetes/manifests\n"
+	)
+	tests := []struct {
+		name    string
+		files   map[string]string
+		cmdline string
+		// flags and content are the expected static pod flags of
+		// SkippedFlags and fields of the configuration content. A nil
+		// content expects a nil Config.
+		flags   map[string]string
+		content map[string]interface{}
+	}{
+		{
+			name: "everywhere",
+			files: map[string]string{
+				config: head + "staticPodURL: https://user:url-secret@example.com/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "configuration file",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/pods\nstaticPodURLHeader:\n  X-Api-Key:\n  - config-secret\n"},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in",
+			files: map[string]string{
+				config: head,
+				dropin: head + "staticPodURL: https://example.com/pods?sig=dropin-url-secret\nstaticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in in another case",
+			files: map[string]string{
+				config: head + "staticPodURL: https://example.com/p/config-url-secret/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodUrl: https://example.com/pods?sig=dropin-url-secret\nstaticPodUrlHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>", "staticPodUrl": "<redacted>", "staticPodUrlHeader": "<redacted>"},
+		},
+		{
+			name:    "header flag",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "url flag",
+			files:   map[string]string{config: head + "staticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "url only",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "flags only",
+			cmdline: "kubelet --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=X-Api-Key:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+		},
+		{
+			name:    "none",
+			files:   map[string]string{config: head},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for name, content := range tt.files {
+				(&mockFile{name: name, mode: 0644, content: content}).create(t, tmpDir)
+			}
+			conf := loadTestConfiguration(t, tmpDir, tt.cmdline)
+			assert.Empty(t, conf.Errors)
+			kubelet := conf.Components.Kubelet
+			require.NotNil(t, kubelet)
+			if _, ok := tt.files[dropin]; ok {
+				require.NotNil(t, kubelet.ConfigDir)
+				require.Len(t, kubelet.ConfigDir.Files, 1)
+			}
+			flags := make(map[string]string)
+			for _, f := range []string{"--manifest-url", "--manifest-url-header"} {
+				if v, ok := kubelet.SkippedFlags[f]; ok {
+					flags[f] = v
+				}
+			}
+			assert.Equal(t, tt.flags, flags)
+			if tt.content == nil {
+				assert.Nil(t, kubelet.Config)
+			} else {
+				require.NotNil(t, kubelet.Config)
+				content, ok := kubelet.Config.Content.(map[string]interface{})
+				require.True(t, ok)
+				fields := make(map[string]interface{})
+				for k, v := range content {
+					if strings.EqualFold(k, "staticPodURL") || strings.EqualFold(k, "staticPodURLHeader") {
+						fields[k] = v
+					}
+				}
+				assert.Equal(t, tt.content, fields)
+				assert.Equal(t, "/etc/kubernetes/manifests", content["staticPodPath"])
+			}
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+// The node configuration reports only the path, ownership and permissions of
+// the file given to --image-credential-provider-config, whatever its content.
+func TestKubeletImageCredentialProviderConfig(t *testing.T) {
+	const name = "/etc/kubernetes/credential-provider.yaml"
+	usr, err := user.Current()
+	require.NoError(t, err)
+	grp, err := user.LookupGroupId(usr.Gid)
+	require.NoError(t, err)
+	stat := &K8sConfigFileMeta{Path: name, User: usr.Username, Group: grp.Name, Mode: 0600}
+	const valid = `apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+- name: registry-login
+  matchImages:
+  - registry.example.com
+  defaultCacheDuration: 12h
+  apiVersion: credentialprovider.kubelet.k8s.io/v1
+  args:
+  - --password=args-secret
+  env:
+  - name: REGISTRY_TOKEN
+    value: provider-secret
+`
+	tests := []struct {
+		name   string
+		setup  func(t *testing.T, root string)
+		want   *K8sConfigFileMeta
+		errors int
+	}{
+		{
+			name:  "valid",
+			setup: func(t *testing.T, root string) { (&mockFile{name: name, mode: 0600, content: valid}).create(t, root) },
+			want:  stat,
+		},
+		{
+			name: "malformed",
+			setup: func(t *testing.T, root string) {
+				(&mockFile{name: name, mode: 0600, content: "providers: [{name: p, env: [{name: TOKEN, value: provider-secret}]"}).create(t, root)
+			},
+			want: stat,
+		},
+		{
+			name: "symlink",
+			setup: func(t *testing.T, root string) {
+				(&mockFile{name: "/etc/kubernetes/real.yaml", mode: 0600, content: valid}).create(t, root)
+				require.NoError(t, os.Symlink("real.yaml", filepath.Join(root, name)))
+			},
+			want: stat,
+		},
+		{
+			name:  "directory",
+			setup: func(t *testing.T, root string) { (&mockFile{name: name, mode: 0700, isDir: true}).create(t, root) },
+			want:  &K8sConfigFileMeta{Path: name},
+		},
+		{
+			name: "loop",
+			setup: func(t *testing.T, root string) {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "/etc/kubernetes"), 0755))
+				require.NoError(t, os.Symlink("credential-provider.yaml", filepath.Join(root, name)))
+			},
+			want:   &K8sConfigFileMeta{Path: name},
+			errors: 1,
+		},
+		{
+			name:  "missing",
+			setup: func(*testing.T, string) {},
+			want:  &K8sConfigFileMeta{Path: name},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			tt.setup(t, tmpDir)
+
+			conf := loadTestConfiguration(t, tmpDir, "kubelet --image-credential-provider-config="+name)
+			assert.Len(t, conf.Errors, tt.errors)
+			require.NotNil(t, conf.Components.Kubelet)
+			assert.Equal(t, tt.want, conf.Components.Kubelet.ImageCredentialProviderConfig)
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+// The node configuration reports the server and proxy URLs that hold an @, and
+// the arguments of an exec plugin, as <redacted>, in every kubeconfig it reads.
+func TestKubeconfigCredentialsRedacted(t *testing.T) {
+	const kubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: plain
+  cluster:
+    server: https://10.0.0.1:6443
+    proxy-url: http://10.0.0.3:3128
+- name: server
+  cluster:
+    server: https://admin:server-secret@10.0.0.2:6443
+- name: proxy
+  cluster:
+    server: https://10.0.0.2:6443
+    proxy-url: http://proxy:proxy-secret@10.0.0.3:3128
+users:
+- name: oidc
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: kubectl-oidc_login
+      args:
+      - get-token
+      - --oidc-issuer-url=https://issuer.example.com
+      - --skip-open-browser
+      - --oidc-client-secret=exec-secret
+contexts:
+- name: default
+  context:
+    cluster: plain
+    user: oidc
+current-context: default
+`
+	tests := []struct {
+		name    string
+		path    string
+		cmdline string
+		get     func(*K8sNodeConfig) *K8sKubeconfigMeta
+	}{
+		{
+			name: "admin.conf",
+			path: "/etc/kubernetes/admin.conf",
+			get:  func(c *K8sNodeConfig) *K8sKubeconfigMeta { return c.AdminKubeconfig },
+		},
+		{
+			name:    "kubelet",
+			path:    "/var/lib/kubelet/kubeconfig",
+			cmdline: "kubelet --kubeconfig=/var/lib/kubelet/kubeconfig",
+			get: func(c *K8sNodeConfig) *K8sKubeconfigMeta {
+				if c.Components.Kubelet == nil {
+					return nil
+				}
+				return c.Components.Kubelet.Kubeconfig
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			(&mockFile{name: tt.path, mode: 0600, content: kubeconfig}).create(t, tmpDir)
+
+			conf := loadTestConfiguration(t, tmpDir, tt.cmdline)
+			assert.Empty(t, conf.Errors)
+			meta := tt.get(conf)
+			require.NotNil(t, meta)
+			kc := meta.Kubeconfig
+			require.NotNil(t, kc)
+			for name, want := range map[string][2]string{
+				"plain":  {"https://10.0.0.1:6443", "http://10.0.0.3:3128"},
+				"server": {"<redacted>", ""},
+				"proxy":  {"https://10.0.0.2:6443", "<redacted>"},
+			} {
+				require.Contains(t, kc.Clusters, name)
+				assert.Equal(t, want[0], kc.Clusters[name].Server, name)
+				assert.Equal(t, want[1], kc.Clusters[name].ProxyURL, name)
+			}
+			require.Contains(t, kc.Users, "oidc")
+			assert.Equal(t, "client.authentication.k8s.io/v1", kc.Users["oidc"].Exec.APIVersion)
+			assert.Equal(t, "kubectl-oidc_login", kc.Users["oidc"].Exec.Command)
+			assert.Equal(t, []string{"<redacted>", "<redacted>", "<redacted>", "<redacted>"}, kc.Users["oidc"].Exec.Args)
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	for u, want := range map[string]string{
+		"":                                   "",
+		"https://10.0.0.1:6443":              "https://10.0.0.1:6443",
+		"http://proxy.example.com:3128":      "http://proxy.example.com:3128",
+		"10.0.0.1:6443":                      "10.0.0.1:6443",
+		"localhost:6443":                     "localhost:6443",
+		"[fd00::1]:6443":                     "[fd00::1]:6443",
+		"https://10.0.0.1:6443/%zz":          "https://10.0.0.1:6443/%zz",
+		"https://admin:secret@10.0.0.1:6443": "<redacted>",
+		"https://token@10.0.0.1:6443":        "<redacted>",
+		"http://:secret@proxy:3128":          "<redacted>",
+		"socks5://user:secret@proxy:1080":    "<redacted>",
+		"http://user:Summer#2026@proxy:3128": "<redacted>",
+		"http://user:pa/ss@proxy:3128":       "<redacted>",
+		"http://alice:secret@":               "<redacted>",
+		"//admin:secret@10.0.0.1:6443":       "<redacted>",
+		"token@10.0.0.1":                     "<redacted>",
+		"https:admin:secret@10.0.0.1":        "<redacted>",
+	} {
+		assert.Equal(t, want, redactURL(u), "redactURL(%q)", u)
+	}
 }
 
 // The loader reports the ownership and permissions of the kubelet drop-in

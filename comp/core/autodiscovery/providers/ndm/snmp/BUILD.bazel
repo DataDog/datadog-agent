@@ -17,6 +17,7 @@ go_library(
         "//comp/core/log/def",
         "//pkg/collector/corechecks/snmp",
         "//pkg/config/model",
+        "//pkg/networkdevice/namespace",
         "//pkg/networkdevice/profile/profiledefinition",
         "//pkg/snmp/snmpintegration",
         "@in_yaml_go_yaml_v2//:yaml",
@@ -32,6 +33,7 @@ dd_agent_go_test(
     ],
     embed = [":snmp"],
     deps = [
+        "//comp/core/autodiscovery/integration",
         "//comp/core/autodiscovery/providers/ndm/credentials",
         "//comp/core/autodiscovery/providers/ndm/handler",
         "//comp/core/log/mock",
