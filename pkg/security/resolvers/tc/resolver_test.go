@@ -86,8 +86,8 @@ func TestTCProbesOrder(t *testing.T) {
 	}
 }
 
-func TestIsStaleLegacyFilter(t *testing.T) {
-	// 4194305 is above PID_MAX_LIMIT, so no process has it, while pid 1 always runs
+func TestIsStaleLegacyFilterOurs(t *testing.T) {
+	// 4194305 is above PID_MAX_LIMIT
 	for name, stale := range map[string]bool{
 		"classifier_egress_security_classifier_egress_2_4026531840_4194305":              true,
 		"classifier_egress_security_classifier_raw_packet_egress_2_4026531840_4194305":   true,
@@ -97,7 +97,7 @@ func TestIsStaleLegacyFilter(t *testing.T) {
 		"cil_to_netdev-eth0":       false,
 		"stale_classifier_4194305": false,
 	} {
-		assert.Equal(t, stale, isStaleLegacyFilter(name), name)
+		assert.Equal(t, stale, isStaleLegacyFilterOurs(name), name)
 	}
 }
 

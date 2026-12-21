@@ -229,6 +229,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 			// do not use dynamic program name here, it explodes cardinality
 			ddebpf.AddProgramNameMapping(entry.programID, entry.probe.EBPFFuncName, "cws")
 
+			// the eBPF manager only removes the filters of dead agents on legacy attaches
 			if tcr.attachMode == manager.TCAttachModeTCX && !staleFiltersChecked {
 				staleFiltersChecked = true
 				if err := removeStaleLegacyFilters(device, netnsHandle, m); err != nil {

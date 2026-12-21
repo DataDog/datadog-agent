@@ -76,7 +76,7 @@ func TestTCX(t *testing.T) {
 	tcxSupported := kv.HasTCX()
 	rawPacketSupported := !sprobe.IsRawPacketNotSupported(kv)
 
-	// must happen before the module of the group attaches to lo, as when an agent dies and another one starts
+	// before the module of the group first attaches to lo
 	staleFilters := addStaleTCFilters(t, "lo", probes.GetTCProbes(true, rawPacketSupported))
 
 	t.Run("upgrade", func(t *testing.T) {
@@ -513,13 +513,11 @@ func runInTestNetns(nsPath *utils.NSPath, fn func() error) error {
 	return tc.RunInNetNS(ns, fn)
 }
 
-// staleFilterPID is above PID_MAX_LIMIT, so no process can have it
+// above PID_MAX_LIMIT
 const staleFilterPID = 1<<22 + 1
 
 var nonAlphanumeric = regexp.MustCompile("[^a-zA-Z0-9]")
 
-// addStaleTCFilters adds to a host interface the filters of tcProbes that an agent that died would have left there, and
-// returns their names. Their program returns TC_ACT_UNSPEC, so they don't change the traffic if they aren't cleaned up.
 func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) []string {
 	tb.Helper()
 
@@ -576,7 +574,6 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 			NetNS:            nsID,
 			NetworkDirection: tcProbe.NetworkDirection,
 		}
-		// the name the eBPF manager gives the filter of a clone
 		name := nonAlphanumeric.ReplaceAllString(fmt.Sprintf("%s_%s_%d", section, key.Key(), staleFilterPID), "_")
 
 		filter := &netlink.BpfFilter{
@@ -599,7 +596,6 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 	return names
 }
 
-// tcFilterNames returns the names of the bpf filters of a host interface
 func tcFilterNames(ifName string) ([]string, error) {
 	device, err := netlink.LinkByName(ifName)
 	if err != nil {
