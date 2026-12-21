@@ -79,28 +79,42 @@ func TestIsAgentContainer(t *testing.T) {
 	sp, _ := newTestSourceProvider()
 
 	cases := []struct {
-		image string
-		want  bool
+		shortName string
+		fullName  string
+		want      bool
 	}{
-		{"datadog-agent", true},
-		{"gcr.io/datadoghq/datadog-agent", true},
-		{"dd-agent", true},
-		{"DD-AGENT", true},
-		{"host-profiler", true},
-		{"dd-otel-host-profiler", true},
-		{"ddot-ebpf", true},
-		{"gcr.io/datadoghq/ddot-ebpf", true},
-		{"dogstatsd", true},
-		{"gcr.io/datadoghq/dogstatsd", true},
-		{"system-probe", true},
-		{"nginx", false},
-		{"my-datadog-agent-sidecar", true},
+		{shortName: "datadog-agent", want: true},
+		{shortName: "gcr.io/datadoghq/datadog-agent", want: true},
+		{shortName: "agent", fullName: "gcr.io/datadoghq/agent", want: true},
+		{shortName: "agent", fullName: "datadog/agent", want: true},
+		{shortName: "dd-agent", want: true},
+		{shortName: "DD-AGENT", want: true},
+		{shortName: "cluster-agent", want: true},
+		{shortName: "otel-agent", want: true},
+		{shortName: "agent-ddot", want: true},
+		{shortName: "agent-data-plane", want: true},
+		{shortName: "host-profiler", want: true},
+		{shortName: "dd-otel-host-profiler", want: true},
+		{shortName: "ddot-ebpf", want: true},
+		{shortName: "gcr.io/datadoghq/ddot-ebpf", want: true},
+		{shortName: "dogstatsd", want: true},
+		{shortName: "gcr.io/datadoghq/dogstatsd", want: true},
+		{shortName: "system-probe", want: true},
+		{shortName: "my-datadog-agent-sidecar", want: true},
+		{shortName: "nginx", want: false},
+		{shortName: "vault-agent", fullName: "hashicorp/vault-agent", want: false},
+		{shortName: "consul-agent", fullName: "hashicorp/consul-agent", want: false},
+		{shortName: "travel-agent", fullName: "acme/travel-agent", want: false},
+		{shortName: "agent", fullName: "mycompany/agent", want: false},
 	}
 	for _, tc := range cases {
 		c := &workloadmeta.Container{
-			Image: workloadmeta.ContainerImage{ShortName: tc.image},
+			Image: workloadmeta.ContainerImage{
+				ShortName: tc.shortName,
+				Name:      tc.fullName,
+			},
 		}
-		assert.Equal(t, tc.want, sp.isAgentContainer(c), "image=%q", tc.image)
+		assert.Equal(t, tc.want, sp.isAgentContainer(c), "shortName=%q fullName=%q", tc.shortName, tc.fullName)
 	}
 }
 

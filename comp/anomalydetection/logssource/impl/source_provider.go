@@ -213,7 +213,7 @@ func (sp *sourceProvider) isExcludedByLogsAnnotationID(containerID string) bool 
 // known Agent component images and identifying sibling containers in the
 // running Agent's own DaemonSet pod.
 func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
-	if isAgentImageName(c.Image.ShortName) {
+	if isAgentImage(c.Image) {
 		return true
 	}
 	return sp.isInSelfAgentPod(c)
@@ -249,13 +249,35 @@ func (sp *sourceProvider) isInSelfAgentPod(c *workloadmeta.Container) bool {
 	return false
 }
 
-func isAgentImageName(shortName string) bool {
-	name := strings.ToLower(shortName)
-	return strings.Contains(name, "agent") ||
-		strings.Contains(name, "host-profiler") ||
-		strings.Contains(name, "ddot-ebpf") ||
-		strings.Contains(name, "dogstatsd") ||
-		strings.Contains(name, "system-probe")
+// isAgentImage matches known Datadog Agent and sidecar component images without
+// broadly excluding unrelated user containers whose names contain "agent"
+// (such as vault-agent or consul-agent).
+func isAgentImage(img workloadmeta.ContainerImage) bool {
+	shortName := strings.ToLower(img.ShortName)
+	for _, token := range []string{
+		"datadog-agent",
+		"dd-agent",
+		"cluster-agent",
+		"otel-agent",
+		"agent-ddot",
+		"agent-data-plane",
+		"host-profiler",
+		"ddot-ebpf",
+		"dogstatsd",
+		"system-probe",
+	} {
+		if strings.Contains(shortName, token) {
+			return true
+		}
+	}
+	if shortName == "agent" {
+		fullName := strings.ToLower(img.Name)
+		if fullName == "" {
+			fullName = strings.ToLower(img.RawName)
+		}
+		return strings.Contains(fullName, "datadog")
+	}
+	return false
 }
 
 // isAgentContainerID returns true when workloadmeta identifies containerID as
