@@ -9,6 +9,7 @@ package modules
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -43,6 +44,9 @@ var Pinger = &module.Factory{
 }
 
 var _ module.Module = &pinger{}
+
+// runPing is the ping function the handler calls; tests replace it.
+var runPing = pingcheck.RunPing
 
 func (p *pinger) GetStats() map[string]interface{} {
 	return nil
@@ -88,7 +92,10 @@ func (p *pinger) Register(httpMux *module.Router) error {
 		}
 
 		// Run ping using raw socket
-		result, err := pingcheck.RunPing(&cfg, host)
+		result, err := runPing(req.Context(), &cfg, host)
+		if ctxErr := req.Context().Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return
+		}
 		if err != nil {
 			log.Errorf("unable to run ping for host %s: %s", host, err)
 			w.WriteHeader(http.StatusInternalServerError)

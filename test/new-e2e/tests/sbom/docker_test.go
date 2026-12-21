@@ -207,11 +207,11 @@ func (s *dockerHostSuite) TestZZZHostSBOMOSFallback() {
 
 // TestZZDumpAgentDiagnostics runs after the SBOM tests on the suite's
 // environment (the ZZ prefix sorts it after them, and before
-// TestZZZHostSBOMOSFallback, which changes it) and dumps Docker + Agent SBOM
-// state that otherwise lives only in the flare artifact, not the test trace:
-// the storage driver (the overlay scan requires overlay2) and the Agent's
-// SBOM/trivy logs. It is a debugging aid for the container SBOM assertions
-// and always passes.
+// TestZZUntaggedImageExportSBOM and TestZZZHostSBOMOSFallback, which change
+// it) and dumps Docker + Agent SBOM state that otherwise lives only in the
+// flare artifact, not the test trace: the storage driver (the overlay scan
+// requires overlay2) and the Agent's SBOM/trivy logs. It is a debugging aid
+// for the container SBOM assertions and always passes.
 func (s *dockerHostSuite) TestZZDumpAgentDiagnostics() {
 	host := s.Env().RemoteHost
 	for _, cmd := range []string{

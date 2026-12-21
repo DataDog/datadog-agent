@@ -59,7 +59,7 @@ func TestMovingSumOverloadedBuckets(t *testing.T) {
 
 	// Creating 100 buckets with a for loop that adds 2 on even iterations and add 1 on odd iterations. After the MovingSum reaches maximum bucket, the moving sum should remains the same number.
 	// At 10th loop the sum will remain 15
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		mockClock.Add(1 * time.Hour)
 		evenNum := 2
 		oddNum := 1

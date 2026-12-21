@@ -114,10 +114,7 @@ func injectUserSession(params *InjectCliParams) error {
 		// padding
 		req.Data[16] = uint8(sessionType)
 
-		segmentSize := len(params.Data) - cursor
-		if erpc.ERPCDefaultDataSize-17 < segmentSize {
-			segmentSize = erpc.ERPCDefaultDataSize - 17
-		}
+		segmentSize := min(erpc.ERPCDefaultDataSize-17, len(params.Data)-cursor)
 
 		copy(req.Data[17:], params.Data[cursor:cursor+segmentSize])
 

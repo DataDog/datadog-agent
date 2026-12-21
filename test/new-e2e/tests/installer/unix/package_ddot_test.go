@@ -50,7 +50,7 @@ func (s *packageDDOTSuite) RunInstallScriptWithError(params ...string) error {
 	if hasOTelCollector {
 		// This is temporary until the install script is updated to support calling the installer script
 		scriptURLPrefix := "https://" + InstallerScriptBaseURL() + "/scripts/"
-		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`%s bash -c "$(curl -L %sinstall.sh)" > /tmp/datadog-installer-stdout.log 2> /tmp/datadog-installer-stderr.log`, strings.Join(params, " "), scriptURLPrefix), client.WithEnvVariables(InstallInstallerScriptEnvWithPackages()))
+		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`%s bash -c "$(curl -L %sinstall.sh)" > /tmp/datadog-installer-stdout.log 2> /tmp/datadog-installer-stderr.log`, strings.Join(params, " "), scriptURLPrefix), client.WithEnvVariables(InstallScriptEnv(s.arch)))
 		return err
 	}
 
@@ -168,9 +168,9 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 
 	// Step 4: reinstall via the package manager with DD_OTELCOLLECTOR_ENABLED=true.
 	// The repos are already configured by the install script in step 1.
-	// The full env from InstallScriptEnvWithPackages is required because the postinst
+	// The full env from InstallScriptEnv is required because the postinst
 	// hook downloads the DDOT extension via OCI and needs the registry/version overrides.
-	env := InstallScriptEnvWithPackages(s.arch, PackagesConfig)
+	env := InstallScriptEnv(s.arch)
 	env["DD_OTELCOLLECTOR_ENABLED"] = "true"
 	env["DD_API_KEY"] = testAPIKey
 	env["DD_SITE"] = testSite

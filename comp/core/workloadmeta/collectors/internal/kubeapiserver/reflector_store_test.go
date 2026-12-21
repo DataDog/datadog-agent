@@ -189,12 +189,10 @@ func TestReplace(t *testing.T) {
 	receivedInitialBundle := make(chan struct{})
 
 	var wg sync.WaitGroup
-	wg.Add(1)
 	// Create a goroutine that subscribes to workloadmeta and that has a filter
 	// that will panic if the event sent to workloadmeta by Replace() is not of
 	// the expected type.
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		filter := workloadmeta.NewFilterBuilder().AddKind(workloadmeta.KindKubernetesNode).Build()
 
 		wmetaEventsCh := workloadmetaComponent.Subscribe("test-subscriber", workloadmeta.NormalPriority, filter)
@@ -232,12 +230,12 @@ func TestReplace(t *testing.T) {
 		}
 
 		require.ElementsMatch(t, expectedEvents, events)
-	}()
+	})
 
 	nodeStore := &reflectorStore{
 		wlmetaStore: workloadmetaComponent,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 	}
 
 	testNode := corev1.Node{
@@ -268,7 +266,7 @@ func TestAdd_FilteredOutAfterEmitted(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 
@@ -293,7 +291,7 @@ func TestAdd_FilteredOutFromStart(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 

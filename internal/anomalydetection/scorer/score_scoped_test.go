@@ -37,6 +37,19 @@ func TestScoreScopedFaultsFile_MissingScopedOutputFailsClosed(t *testing.T) {
 	if _, err := scoreScopedFaultsFile(outPath, 0, dir, 30.0, "historical"); err == nil {
 		t.Fatal("expected error when scoped_output is missing")
 	}
+
+	// Null transitions must also fail closed in both fault and no-fault modes.
+	nullTransitionsPath := filepath.Join(dir, "null_transitions.json")
+	nullPayload := `{"metadata":{"scenario":"demo","timeline_start":1000,"timeline_end":2500,"stats":{"input_metrics_count":10}},"anomaly_periods":[],"scoped_output":{"host_max_severity":"high","host_and_workload_enabled":true,"services":["svc-a"],"transitions":null}}`
+	if err := os.WriteFile(nullTransitionsPath, []byte(nullPayload), 0o600); err != nil {
+		t.Fatalf("write nullTransitions: %v", err)
+	}
+	if _, err := scoreScopedFaultsFile(nullTransitionsPath, 0, dir, 30.0, "historical"); err == nil {
+		t.Fatal("expected error when scoped_output.transitions is null in fault mode")
+	}
+	if _, err := scoreScopedNoFaultsFile(nullTransitionsPath, dir, "historical"); err == nil {
+		t.Fatal("expected error when scoped_output.transitions is null in no-fault mode")
+	}
 }
 
 func TestScoreScopedFaultsFile_AndNoFaultsFile(t *testing.T) {

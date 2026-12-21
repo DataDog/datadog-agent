@@ -40,7 +40,7 @@ func TestScoreScopedFaults_BlastRadiusAndHostMaxSeverity(t *testing.T) {
 			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 		},
-	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	}, baselineStart, disruptionStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
 	if err != nil {
 		t.Fatalf("ScoreScopedFaults: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestScoreScopedFaults_BlastRadiusAndHostMaxSeverity(t *testing.T) {
 			{ScopeKind: ScopeKindHost, Timestamp: 1160, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 		},
-	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	}, baselineStart, disruptionStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
 	if err != nil {
 		t.Fatalf("hostHighRes: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestScoreScopedFaults_BlastRadiusAndHostMaxSeverity(t *testing.T) {
 			{ScopeKind: ScopeKindHost, Timestamp: 1160, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 		},
-	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	}, baselineStart, disruptionStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
 	if err != nil {
 		t.Fatalf("hostMedRes: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestScoreScopedFaults_ZeroServicesFallbackAndTimeModes(t *testing.T) {
 			{ScopeKind: ScopeKindHost, Timestamp: 1630, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 			{ScopeKind: ScopeKindHost, Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 		},
-	}, 1000, 1600, 1900, 2500, 30.0, "historical")
+	}, 1000, 1600, 1600, 1900, 2500, 30.0, "historical")
 	if err != nil {
 		t.Fatalf("ScoreScopedFaults: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestScoreScopedFaults_ZeroServicesFallbackAndTimeModes(t *testing.T) {
 			{ScopeKind: ScopeKindHost, Timestamp: 1630, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 			{ScopeKind: ScopeKindHost, Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 		},
-	}, 1000, 1600, 1900, 2500, 30.0, "trigger")
+	}, 1000, 1600, 1600, 1900, 2500, 30.0, "trigger")
 	if err != nil {
 		t.Fatalf("ScoreScopedFaults trigger: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestScoreScopedFaults_PerServiceSummary(t *testing.T) {
 			{ScopeKind: ScopeKindWorkload, Timestamp: 1200, HistoricalTimestamp: 1200, FromLevel: SeverityLow, ToLevel: SeverityHigh},
 			{ScopeKind: ScopeKindWorkload, Timestamp: 1260, FromLevel: SeverityHigh, ToLevel: SeverityLow},
 		},
-	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	}, baselineStart, disruptionStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
 	if err != nil {
 		t.Fatalf("ScoreScopedFaults: %v", err)
 	}
@@ -346,5 +346,56 @@ func TestBuildEffectiveServiceTimelines_WorkloadOnlyUntaggedAndHostFallbackUncap
 	})
 	if len(hostOnly) != 1 || hostOnly[0].Service != "_host" || len(hostOnly[0].Starts) != 1 {
 		t.Fatalf("expected uncapped _host fallback with 1 start, got %+v", hostOnly)
+	}
+}
+func TestScoreScopedFaults_ExplicitBaselineEnd(t *testing.T) {
+	// baseline.end (1500) precedes disruption.start (1600); duration and clipping must use 1500.
+	res, err := ScoreScopedFaults(ScopedInput{
+		Services:        []string{"svc-a"},
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   1000,
+		TimelineEnd:     2500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1450, HistoricalTimestamp: 1450, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1550, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	}, 1000, 1500, 1600, 1900, 2500, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedFaults: %v", err)
+	}
+	if res.BaselineDurationSeconds != 500 {
+		t.Fatalf("expected BaselineDurationSeconds=500, got %d", res.BaselineDurationSeconds)
+	}
+	// Elevated in [1000, 1500) is 50s out of 500s -> 10%.
+	if math.Abs(res.BaselineElevatedServiceTimePct-10.0) > 1e-9 {
+		t.Fatalf("expected 10%% baseline elevated time, got %.4f", res.BaselineElevatedServiceTimePct)
+	}
+}
+
+func TestScoreScopedNoFaults_FractionalEndPreserved(t *testing.T) {
+	start := time.Unix(1000, 0).UTC()
+	end := time.Unix(1200, 750_000_000).UTC()
+	episode := HealthyEpisode{
+		Mode:        "healthy-control",
+		Expectation: "healthy",
+		EvaluationWindow: &Window{
+			Start: start.Format(time.RFC3339Nano),
+			End:   end.Format(time.RFC3339Nano),
+		},
+	}
+	res, err := ScoreScopedNoFaults(ScopedInput{
+		Services:        []string{"svc-a"},
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   900,
+		TimelineEnd:     1200,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1100, HistoricalTimestamp: 1100, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	}, episode, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedNoFaults: %v", err)
+	}
+	if math.Abs(res.PerService[0].ElevatedSeconds-100.75) > 1e-6 {
+		t.Fatalf("expected 100.75s elevated, got %.6f", res.PerService[0].ElevatedSeconds)
 	}
 }
