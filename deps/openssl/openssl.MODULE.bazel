@@ -1,6 +1,6 @@
-http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
 constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+openssl_archive = use_repo_rule("//deps/openssl:openssl_repo.bzl", "openssl_archive")
 
 OPENSSL_VERSION = "3.5.10"
 
@@ -15,7 +15,7 @@ constants_repo(
     },
 )
 
-http_archive(
+openssl_archive(
     name = "openssl",
     build_file = "//deps/openssl:openssl.BUILD.bazel",
     files = {
@@ -29,7 +29,6 @@ http_archive(
         "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
         "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
         "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
-        "//deps/openssl:0004-Avoid-parent-directory-includes-for-MinGW-Bazel.patch",
     ],
     sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
     strip_prefix = "openssl-{}".format(OPENSSL_VERSION),
