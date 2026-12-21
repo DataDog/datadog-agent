@@ -25,13 +25,6 @@
   review:
     name: '#apm-agent'
     id: 'CK4KK761W'
-'@datadog/agent-build':
-  notification:
-    name: '#agent-build-ops'
-    id: 'C08T0U0079Q'
-  review:
-    name: '#agent-build-reviews'
-    id: 'C08SK57TL1M'
 '@datadog/agent-configuration':
   notification:
     name: '#agent-configuration-ops'

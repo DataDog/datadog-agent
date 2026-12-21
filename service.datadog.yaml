@@ -116,7 +116,6 @@ metadata:
   owner: agent-supply-chain
   additionalOwners:
     - name: agent-devx
-    - name: agent-build
   links:
     - name: datadog-agent
       type: repo
