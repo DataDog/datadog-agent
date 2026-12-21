@@ -385,11 +385,11 @@ func telemetrySupportedEnvVars(s *common.Setup, envVars ...string) {
 	}
 }
 
-// envVarTelemetryValue returns the value recorded for envVar in telemetry. Proxy URLs
-// can embed credentials, so their passwords are redacted.
+// envVarTelemetryValue returns the value recorded for envVar in telemetry. URL-valued
+// options can embed credentials, so their user info is redacted.
 func envVarTelemetryValue(envVar, value string) string {
 	switch envVar {
-	case "DD_PROXY_HTTP", "DD_PROXY_HTTPS":
+	case "DD_URL", "DD_PROXY_HTTP", "DD_PROXY_HTTPS", "DD_INSTALLER_REGISTRY_URL":
 		return telemetry.RedactURL(value)
 	default:
 		return value

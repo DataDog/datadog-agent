@@ -5,11 +5,17 @@
 
 package telemetry
 
-import "net/url"
+import (
+	"net/url"
+	"strings"
+)
 
-// RedactURL returns u with any password in its user info replaced, so it can be
-// recorded in telemetry. Empty input stays empty; unparseable input is reported
-// as "invalid" rather than recorded verbatim.
+const redactedUserInfo = "xxxxx"
+
+// RedactURL returns u with any user info replaced, so it can be recorded in
+// telemetry. The whole user info is replaced, not only the password, because
+// tokens are often passed as the user name. Empty input stays empty; input that
+// cannot be parsed is reported as "invalid" rather than recorded verbatim.
 func RedactURL(u string) string {
 	if u == "" {
 		return ""
@@ -18,5 +24,14 @@ func RedactURL(u string) string {
 	if err != nil {
 		return "invalid"
 	}
-	return parsed.Redacted()
+	if parsed.User != nil {
+		parsed.User = url.User(redactedUserInfo)
+		return parsed.String()
+	}
+	// Without a scheme, "user:pass@host:port" parses as scheme "user" with an
+	// opaque "pass@host:port", so the credentials are not in parsed.User.
+	if at := strings.LastIndex(parsed.Opaque, "@"); at >= 0 {
+		return redactedUserInfo + "@" + parsed.Opaque[at+1:]
+	}
+	return u
 }
