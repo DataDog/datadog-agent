@@ -143,7 +143,8 @@ func (w *wildcardFileCounter) setTotal(src *sources.LogSource, total int) {
 // addFilesToTailList adds inputFiles to filesToTail until the limit is reached. The limit applies to
 // the distinct files, recorded by scan key in scanKeys: a file matched by several sources only gets
 // one tailer, so every source matching it is listed and the launcher picks the one to apply.
-func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkResolver *ContainerLogSymlinkResolver, inputFiles, filesToTail []*tailer.File, scanKeys map[string]struct{}, w *wildcardFileCounter, registry auditor.Registry) []*tailer.File {
+// limitBlocked is set once the limit leaves out a file that would otherwise be tailed.
+func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkResolver *ContainerLogSymlinkResolver, inputFiles, filesToTail []*tailer.File, scanKeys map[string]struct{}, w *wildcardFileCounter, limitBlocked *bool, registry auditor.Registry) []*tailer.File {
 	// Add each file one by one up to the limit
 	for _, file := range inputFiles {
 		// Unlike other tailers, there is a hard cap on the number of file tailers that can be concurrently active.
@@ -162,25 +163,28 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 			if config.ContainsWildcard(src.Config.Path) {
 				w.incrementTracked(src)
 			}
+		} else if !*limitBlocked && !ShouldIgnore(validatePodContainerID, file, symlinkResolver) {
+			*limitBlocked = true
 		}
 	}
 	return filesToTail
 }
 
 // updateOpenFilesLimitWarning reports or withdraws this provider's open files limit warning from the
-// number of distinct files a completed scan selected. It runs once per scan rather than per batch of
-// files: a scan in which every source errors or matches nothing adds no files at all, and has to
-// withdraw the warning left by an earlier scan that reached the limit. The warning is shared by every
-// file launcher of the process (anomaly detection runs its own), so it stays displayed while any of
-// them is at its limit.
-func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int) {
+// result of a completed scan. It runs once per scan rather than per batch of files: a scan in which
+// every source errors or matches nothing adds no files at all, and has to withdraw the warning left by
+// an earlier scan that reached the limit. The limit is reached once the scan selected filesLimit
+// distinct files; with a limit of zero, which selects none, only once it left out a file that would
+// otherwise be tailed. The warning is shared by every file launcher of the process (anomaly detection
+// runs its own), so it stays displayed while any of them is at its limit.
+func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int, limitBlocked bool) {
 	p.warningMu.Lock()
 	defer p.warningMu.Unlock()
 
 	if p.stopped {
 		return
 	}
-	if selectedFiles >= p.filesLimit {
+	if selectedFiles >= p.filesLimit && (p.filesLimit > 0 || limitBlocked) {
 		status.AddSharedGlobalWarning(
 			openFilesLimitWarningType,
 			p,
@@ -217,6 +221,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 	p.shouldLogErrors = false // Let's log errors on first run only
 	scanKeys := make(map[string]struct{})
 	wildcardFileCounter := newWildcardFileCounter()
+	limitBlocked := false
 	// Build the /var/log/containers symlink map at most once for the whole scan
 	// rather than once per file. The map is resolved lazily, so no directory
 	// scan happens unless a container source file is actually evaluated.
@@ -246,7 +251,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 					}
 					continue
 				}
-				filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, files, filesToTail, scanKeys, &wildcardFileCounter, registry)
+				filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, files, filesToTail, scanKeys, &wildcardFileCounter, &limitBlocked, registry)
 			}
 		}
 
@@ -275,7 +280,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 		}
 
 		p.applyOrdering(wildcardFiles)
-		filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, wildcardFiles, filesToTail, scanKeys, &wildcardFileCounter, registry)
+		filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, wildcardFiles, filesToTail, scanKeys, &wildcardFileCounter, &limitBlocked, registry)
 	} else if p.selectionMode == greedySelection {
 		// Consume all sources one-by-one, fitting as many as possible into 'filesToTail'
 		for _, source := range inputSources {
@@ -296,7 +301,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 					}
 					continue
 				}
-				filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, files, filesToTail, scanKeys, &wildcardFileCounter, registry)
+				filesToTail = p.addFilesToTailList(validatePodContainerID, symlinkResolver, files, filesToTail, scanKeys, &wildcardFileCounter, &limitBlocked, registry)
 			}
 		}
 	} else {
@@ -317,7 +322,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 
 	// A cancelled scan is incomplete: it says nothing about the files in use.
 	if ctx.Err() == nil {
-		p.updateOpenFilesLimitWarning(len(scanKeys))
+		p.updateOpenFilesLimitWarning(len(scanKeys), limitBlocked)
 	}
 
 	return filesToTail
