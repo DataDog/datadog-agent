@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/moby/sys/mountinfo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1182,6 +1184,367 @@ func TestEtcdProxies(t *testing.T) {
 	}
 }
 
+// OpenShift starts kube-apiserver with a few flags and --openshift-config, a
+// KubeAPIServerConfig that its operator renders. See
+// bindata/assets/kube-apiserver/pod.yaml and bindata/assets/config in
+// openshift/cluster-kube-apiserver-operator.
+const openshiftAPIServer = `
+kube-apiserver \
+	--openshift-config=/etc/kubernetes/static-pod-resources/configmaps/config/config.yaml \
+	--advertise-address=10.0.0.3 \
+	-v=2 \
+	--permit-address-sharing
+`
+
+const openshiftAPIServerConfig = `{
+  "apiVersion": "kubecontrolplane.config.openshift.io/v1",
+  "kind": "KubeAPIServerConfig",
+  "apiServerArguments": {
+    "anonymous-auth": ["true"],
+    "audit-log-maxbackup": ["10"],
+    "audit-log-path": ["/var/log/kube-apiserver/audit.log"],
+    "authorization-mode": ["Scope", "SystemMasters", "RBAC", "Node"],
+    "enable-admission-plugins": ["NamespaceLifecycle", "NodeRestriction", "ServiceAccount"],
+    "etcd-servers": ["https://10.0.0.3:2379", "https://localhost:2379"],
+    "feature-gates": ["AdminNetworkPolicy=true", "RotateKubeletServerCertificate=true"],
+    "service-account-extend-token-expiration": ["false"],
+    "service-account-issuer": ["https://oidc.example.com", "https://kubernetes.default.svc"],
+    "tls-cert-file": ["/etc/kubernetes/static-pod-certs/secrets/service-network-serving-certkey/tls.crt"],
+    "tls-private-key-file": ["/etc/kubernetes/static-pod-certs/secrets/service-network-serving-certkey/tls.key"]
+  },
+  "servingInfo": {
+    "bindAddress": "0.0.0.0:6443",
+    "cipherSuites": ["TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"],
+    "minTLSVersion": "VersionTLS12"
+  },
+  "serviceAccountPublicKeyFiles": [
+    "/etc/kubernetes/static-pod-resources/configmaps/sa-token-signing-certs",
+    "/etc/kubernetes/static-pod-resources/configmaps/bound-sa-token-signing-certs"
+  ],
+  "servicesSubnet": "172.30.0.0/16"
+}`
+
+// openshiftAPIServerMounts are the mounts of the kube-apiserver container of
+// OpenShift: its image, then the hostPath volumes of its static pod.
+var openshiftAPIServerMounts = []*mountinfo.Info{
+	mnt(200, 199, 0, 201, "/", "/"),
+	mnt(201, 200, 252, 4, "/ostree/deploy/rhcos/deploy/0123abcd.0/etc/kubernetes/static-pod-resources/kube-apiserver-pod-7", "/etc/kubernetes/static-pod-resources"),
+	mnt(202, 200, 252, 4, "/ostree/deploy/rhcos/deploy/0123abcd.0/etc/kubernetes/static-pod-resources/kube-apiserver-certs", "/etc/kubernetes/static-pod-certs"),
+}
+
+// OpenShift keeps the flags of kube-apiserver in the file given to
+// --openshift-config. The node reports them as kube-apiserver reads them.
+func TestOpenShiftConfig(t *testing.T) {
+	const (
+		revision = "/etc/kubernetes/static-pod-resources/kube-apiserver-pod-7"
+		certs    = "/etc/kubernetes/static-pod-resources/kube-apiserver-certs"
+		keys     = "/etc/kubernetes/static-pod-resources/configmaps/bound-sa-token-signing-certs"
+	)
+	load := func(t *testing.T, table, config string) (*K8sKubeApiserverConfig, []string) {
+		tmpDir := t.TempDir()
+		files := []*mockFile{
+			{name: revision + "/configmaps/sa-token-signing-certs/service-account-001.pub", mode: 0644, content: "key"},
+			{name: revision + "/configmaps/bound-sa-token-signing-certs/service-account-001.pub", mode: 0644, content: "key"},
+			{name: revision + "/configmaps/bound-sa-token-signing-certs/service-account-002.pub", mode: 0600, content: "key"},
+			// A directory that sorts after the keys, which kube-apiserver skips.
+			{name: revision + "/configmaps/bound-sa-token-signing-certs/zz/service-account-003.pub", mode: 0644, content: "key"},
+			{name: certs + "/secrets/service-network-serving-certkey/tls.crt", mode: 0600, content: testCertificate(t)},
+			{name: certs + "/secrets/service-network-serving-certkey/tls.key", mode: 0600, content: "key"},
+		}
+		if config != "" {
+			files = append(files, &mockFile{name: revision + "/configmaps/config/config.yaml", mode: 0600, content: config})
+		}
+		for _, f := range files {
+			f.create(t, tmpDir)
+		}
+		procs := procTable(table)
+		procs[0].mounts = openshiftAPIServerMounts
+		l := &loader{hostroot: tmpDir, agentMounts: rhcosAgentMounts(tmpDir)}
+		_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+		return node.Components.KubeApiserver, node.Errors
+	}
+
+	t.Run("folded", func(t *testing.T) {
+		api, errs := load(t, openshiftAPIServer, openshiftAPIServerConfig)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		assert.Equal(t, []string{"Scope", "SystemMasters", "RBAC", "Node"}, api.AuthorizationMode)
+		assert.Equal(t, new(true), api.AnonymousAuth)
+		assert.Equal(t, []string{"NamespaceLifecycle", "NodeRestriction", "ServiceAccount"}, api.EnableAdmissionPlugins)
+		assert.Equal(t, new(10), api.AuditLogMaxbackup)
+		assert.Equal(t, new("/var/log/kube-apiserver/audit.log"), api.AuditLogPath)
+		assert.Equal(t, new("0.0.0.0"), api.BindAddress)
+		assert.Equal(t, new(6443), api.SecurePort)
+		assert.Equal(t, new("AdminNetworkPolicy=true,RotateKubeletServerCertificate=true"), api.FeatureGates)
+		assert.Equal(t, new("172.30.0.0/16"), api.ServiceClusterIpRange)
+		assert.Equal(t, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}, api.TlsCipherSuites)
+		assert.Equal(t, new("VersionTLS12"), api.TlsMinVersion)
+		// The first issuer signs the tokens.
+		assert.Equal(t, new("https://oidc.example.com"), api.ServiceAccountIssuer)
+		// kube-apiserver reads the regular files of each directory, and the
+		// node holds the last of them.
+		if assert.NotNil(t, api.ServiceAccountKeyFile) {
+			assert.Equal(t, keys+"/service-account-002.pub", api.ServiceAccountKeyFile.Path)
+			assert.Equal(t, uint32(0600), api.ServiceAccountKeyFile.Mode)
+		}
+		if assert.NotNil(t, api.TlsCertFile) {
+			assert.Equal(t, "/etc/kubernetes/static-pod-certs/secrets/service-network-serving-certkey/tls.crt", api.TlsCertFile.Path)
+			assert.Equal(t, uint32(0600), api.TlsCertFile.Mode)
+		}
+		if assert.NotNil(t, api.TlsPrivateKeyFile) {
+			assert.Equal(t, uint32(0600), api.TlsPrivateKeyFile.Mode)
+		}
+		// The file leaves profiling to its default.
+		assert.Equal(t, new(true), api.Profiling)
+		assert.Equal(t, "https://10.0.0.3:2379,https://localhost:2379", api.SkippedFlags["--etcd-servers"])
+		assert.Equal(t, "false", api.SkippedFlags["--service-account-extend-token-expiration"])
+		assert.Contains(t, api.SkippedFlags, "--openshift-config")
+	})
+
+	t.Run("command line", func(t *testing.T) {
+		table := strings.Replace(openshiftAPIServer, "--permit-address-sharing", "--permit-address-sharing --anonymous-auth=false --authorization-mode=AlwaysAllow --profiling=false --etcd-servers=https://10.0.0.9:2379 --service-account-extend-token-expiration=true --service-account-issuer=https://cli.example.com", 1)
+		api, errs := load(t, table, openshiftAPIServerConfig)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		// A flag of one value takes the file's, and a list adds the file's
+		// values to those of the command line.
+		assert.Equal(t, new(true), api.AnonymousAuth)
+		assert.Equal(t, "false", api.SkippedFlags["--service-account-extend-token-expiration"])
+		assert.Equal(t, []string{"AlwaysAllow", "Scope", "SystemMasters", "RBAC", "Node"}, api.AuthorizationMode)
+		assert.Equal(t, "https://10.0.0.9:2379,https://10.0.0.3:2379,https://localhost:2379", api.SkippedFlags["--etcd-servers"])
+		assert.Equal(t, new(false), api.Profiling)
+		// The issuer of the command line comes first.
+		assert.Equal(t, new("https://cli.example.com"), api.ServiceAccountIssuer)
+	})
+
+	t.Run("serving info", func(t *testing.T) {
+		config := strings.Replace(openshiftAPIServerConfig, `"bindAddress": "0.0.0.0:6443"`, `"bindAddress": "10.0.0.3:7443"`, 1)
+		api, errs := load(t, openshiftAPIServer, config)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		assert.Equal(t, new("10.0.0.3"), api.BindAddress)
+		assert.Equal(t, new(7443), api.SecurePort)
+
+		// apiServerArguments take precedence over servingInfo.
+		config = strings.Replace(config, `"anonymous-auth": ["true"],`, `"anonymous-auth": ["true"], "bind-address": ["127.0.0.1"],`, 1)
+		api, errs = load(t, openshiftAPIServer, config)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		assert.Equal(t, new("127.0.0.1"), api.BindAddress)
+		assert.Equal(t, new(7443), api.SecurePort)
+
+		// pflag ignores an empty address.
+		config = strings.Replace(openshiftAPIServerConfig, `"bindAddress": "0.0.0.0:6443"`, `"bindAddress": ":7443"`, 1)
+		table := strings.Replace(openshiftAPIServer, "--permit-address-sharing", "--permit-address-sharing --bind-address=10.0.0.4", 1)
+		api, errs = load(t, table, config)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		assert.Equal(t, new("10.0.0.4"), api.BindAddress)
+		assert.Equal(t, new(7443), api.SecurePort)
+	})
+
+	t.Run("defaults", func(t *testing.T) {
+		table := strings.Replace(openshiftAPIServer, "--permit-address-sharing", "--permit-address-sharing --bind-address=10.0.0.3 --secure-port=7443 --tls-min-version=VersionTLS13", 1)
+		api, errs := load(t, table, `{"apiVersion": "kubecontrolplane.config.openshift.io/v1", "kind": "KubeAPIServerConfig"}`)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		// The defaults of the file take precedence over the command line.
+		assert.Equal(t, new("0.0.0.0"), api.BindAddress)
+		assert.Equal(t, new(6443), api.SecurePort)
+		assert.Equal(t, new("VersionTLS12"), api.TlsMinVersion)
+		assert.Equal(t, new("10.0.0.0/24"), api.ServiceClusterIpRange)
+		assert.Nil(t, api.TlsCipherSuites)
+		if assert.NotNil(t, api.ServiceAccountKeyFile) {
+			assert.Equal(t, "/etc/kubernetes/static-pod-resources/configmaps/sa-token-signing-certs/service-account-001.pub", api.ServiceAccountKeyFile.Path)
+			assert.Equal(t, uint32(0644), api.ServiceAccountKeyFile.Mode)
+		}
+	})
+
+	t.Run("underscores", func(t *testing.T) {
+		config := strings.Replace(openshiftAPIServerConfig, `"audit-log-path": ["/var/log/kube-apiserver/audit.log"]`, `"audit_log_path": ["/var/log/kube-apiserver/old.log"], "audit-log-path": ["/var/log/kube-apiserver/audit.log"], "tls_cipher_suites": ["TLS_AES_128_GCM_SHA256"]`, 1)
+		api, errs := load(t, openshiftAPIServer, config)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		// ConfigToFlags emits audit-log-path before audit_log_path, which
+		// pflag reads as the same flag, and servingInfo sets tls-cipher-suites,
+		// which tls_cipher_suites leaves unset.
+		assert.Equal(t, new("/var/log/kube-apiserver/old.log"), api.AuditLogPath)
+		assert.Equal(t, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256"}, api.TlsCipherSuites)
+	})
+
+	t.Run("empty name", func(t *testing.T) {
+		// kube-apiserver runs as plain Kubernetes when --openshift-config is
+		// empty.
+		table := strings.Replace(openshiftAPIServer, "--openshift-config=/etc/kubernetes/static-pod-resources/configmaps/config/config.yaml", "--openshift-config= --authorization-mode=RBAC", 1)
+		api, errs := load(t, table, openshiftAPIServerConfig)
+		assert.Empty(t, errs)
+		require.NotNil(t, api)
+		assert.Equal(t, []string{"RBAC"}, api.AuthorizationMode)
+	})
+
+	t.Run("file missing", func(t *testing.T) {
+		api, errs := load(t, openshiftAPIServer, "")
+		assert.Equal(t, []string{`kube-apiserver configuration "/etc/kubernetes/static-pod-resources/configmaps/config/config.yaml" given to --openshift-config could not be read`}, errs)
+		// kube-apiserver exits when it cannot read the file.
+		assert.Nil(t, api)
+	})
+}
+
+// Every list in the kube-apiserver configuration is a flag of several values.
+func TestAPIServerListFlags(t *testing.T) {
+	typ := reflect.TypeFor[K8sKubeApiserverConfig]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if f.Type.Kind() != reflect.Slice {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		assert.True(t, apiserverListFlags["--"+name], "--%s", name)
+	}
+}
+
+// testCertificate returns a PEM certificate from the EKS fixtures.
+func testCertificate(t *testing.T) string {
+	for _, f := range eksFs {
+		if f.name == "/etc/kubernetes/pki/ca.crt" {
+			return f.content
+		}
+	}
+	t.Fatal("no certificate in the EKS fixtures")
+	return ""
+}
+
+// The etcd of OpenShift names its certificates and keys by their paths in its
+// container, where hostPath volumes mount them. The node reports them with the
+// ownership and permissions of the files on the host.
+func TestContainerPaths(t *testing.T) {
+	cert := testCertificate(t)
+	const (
+		inContainer = "/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0"
+		onHost      = "/etc/kubernetes/static-pod-resources/etcd-certs/secrets/etcd-all-certs/etcd-serving-master-0"
+	)
+	tmpDir := t.TempDir()
+	(&mockFile{name: onHost + ".crt", mode: 0640, content: cert}).create(t, tmpDir)
+	(&mockFile{name: onHost + ".key", mode: 0600, content: "key"}).create(t, tmpDir)
+
+	tests := []struct {
+		name              string
+		mounts            []*mountinfo.Info
+		certMode, keyMode uint32
+	}{
+		{"mounts of etcd", openshiftEtcdMounts, 0640, 0600},
+		// The loader falls back to the paths under the host root.
+		{"mounts unknown", nil, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			procs := procTable(openshiftEtcdServer)
+			procs[0].mounts = tt.mounts
+			l := &loader{hostroot: tmpDir, agentMounts: rhcosAgentMounts(tmpDir)}
+			_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+			assert.Empty(t, node.Errors)
+			etcd := node.Components.Etcd
+			require.NotNil(t, etcd)
+			require.NotNil(t, etcd.CertFile)
+			require.NotNil(t, etcd.KeyFile)
+			assert.Equal(t, inContainer+".crt", etcd.CertFile.Path)
+			assert.Equal(t, tt.certMode, etcd.CertFile.Mode)
+			assert.Equal(t, inContainer+".key", etcd.KeyFile.Path)
+			assert.Equal(t, tt.keyMode, etcd.KeyFile.Mode)
+		})
+	}
+}
+
+// A zombie keeps its name with an empty command line. The node reports the
+// live process of that name.
+func TestBareCommand(t *testing.T) {
+	procs := procTable(openshiftEtcdServer + "etcd\n")
+	l := &loader{hostroot: t.TempDir()}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+	require.NotNil(t, node.Components.Etcd)
+	assert.Equal(t, new(true), node.Components.Etcd.ClientCertAuth)
+}
+
+// Two kubelets can name the same --config-dir in different mount namespaces.
+// Each one reads the drop-ins its own mounts reach.
+func TestDropinsPerProcess(t *testing.T) {
+	const dir = "/etc/kubernetes/kubelet.conf.d"
+	tmpDir := t.TempDir()
+	for _, f := range []*mockFile{
+		{name: dir + "/10-host.conf", mode: 0644, content: "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nreadOnlyPort: 10255\n"},
+		{name: "/nested" + dir + "/10-nested.conf", mode: 0644, content: "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nreadOnlyPort: 0\n"},
+	} {
+		f.create(t, tmpDir)
+	}
+	procs := procTable("kubelet --config-dir=" + dir + "\nkubelet --config-dir=" + dir + "\n")
+	procs[0].mounts = []*mountinfo.Info{mnt(1, 0, 8, 1, "/", "/")}
+	procs[1].mounts = []*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, "/nested"+dir, dir)}
+	l := &loader{hostroot: tmpDir, agentMounts: []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir)}}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+	kubelet := node.Components.Kubelet
+	require.NotNil(t, kubelet)
+	require.NotNil(t, kubelet.ConfigDir)
+	require.Len(t, kubelet.ConfigDir.Files, 1)
+	assert.Equal(t, dir+"/10-nested.conf", kubelet.ConfigDir.Files[0].Path)
+}
+
+// A certificate lives in a directory of the host. A pod with a subPath has the
+// kubelet bind the file itself below /var/lib/kubelet, where the agent reaches
+// it too, and RKE2 mounts each certificate file into its static pods, in a
+// directory that runc makes in the container. The node reports the directory of
+// the host either way.
+func TestCertificateDirectory(t *testing.T) {
+	const (
+		cert   = "/etc/kubernetes/pki/apiserver.crt"
+		bind   = "/var/lib/kubelet/pods/u/volume-subpaths/pki/c/0"
+		rootfs = "/run/containerd/io.containerd.runtime.v2.task/k8s.io/c/rootfs"
+	)
+	tests := []struct {
+		name        string
+		mounts      []*mountinfo.Info
+		agentMounts func(tmpDir string) []*mountinfo.Info
+	}{
+		{
+			"subPath bind",
+			[]*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, "/etc/kubernetes/pki", "/etc/kubernetes/pki")},
+			func(tmpDir string) []*mountinfo.Info {
+				return []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir), mnt(302, 301, 8, 1, cert, tmpDir+bind)}
+			},
+		},
+		{
+			"file mount",
+			[]*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, cert, cert)},
+			func(tmpDir string) []*mountinfo.Info {
+				return []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir), mnt(302, 301, 0, 99, "/", tmpDir+rootfs)}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for _, f := range []*mockFile{
+				{name: cert, mode: 0644, content: testCertificate(t)},
+				{name: bind, mode: 0644, content: testCertificate(t)},
+				{name: filepath.Dir(cert), isDir: true, mode: 0755},
+				{name: filepath.Dir(bind), isDir: true, mode: 0700},
+				{name: rootfs + filepath.Dir(cert), isDir: true, mode: 0700},
+			} {
+				f.create(t, tmpDir)
+			}
+			procs := procTable("kube-apiserver --tls-cert-file=" + cert)
+			procs[0].mounts = tt.mounts
+			l := &loader{hostroot: tmpDir, agentMounts: tt.agentMounts(tmpDir)}
+			_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+			assert.Empty(t, node.Errors)
+			api := node.Components.KubeApiserver
+			require.NotNil(t, api)
+			require.NotNil(t, api.TlsCertFile)
+			assert.Equal(t, uint32(0644), api.TlsCertFile.Mode)
+			assert.Equal(t, uint32(fs.ModeDir|0755), api.TlsCertFile.DirMode)
+		})
+	}
+}
+
 // kubeadm names a static pod manifest after its component, and OpenShift after
 // its pod, with a -pod suffix. The node reports the manifests either way.
 func TestStaticPodManifests(t *testing.T) {
@@ -1427,6 +1790,337 @@ maxPods: 300`,
 	x509, ok := authentication["x509"].(map[string]interface{})
 	require.True(t, ok)
 	assert.NotNil(t, x509["clientCAFile"])
+}
+
+// The node configuration reports the static pod URL of the kubelet and its HTTP
+// headers, from the command line, the configuration file and its drop-ins, as
+// <redacted>.
+func TestKubeletStaticPodURLRedacted(t *testing.T) {
+	const (
+		config = "/var/lib/kubelet/config.yaml"
+		dropin = "/etc/kubernetes/kubelet.conf.d/10-header.conf"
+		head   = "kind: KubeletConfiguration\napiVersion: kubelet.config.k8s.io/v1beta1\nstaticPodPath: /etc/kubernetes/manifests\n"
+	)
+	tests := []struct {
+		name    string
+		files   map[string]string
+		cmdline string
+		// flags and content are the expected static pod flags of
+		// SkippedFlags and fields of the configuration content. A nil
+		// content expects a nil Config.
+		flags   map[string]string
+		content map[string]interface{}
+	}{
+		{
+			name: "everywhere",
+			files: map[string]string{
+				config: head + "staticPodURL: https://user:url-secret@example.com/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "configuration file",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/pods\nstaticPodURLHeader:\n  X-Api-Key:\n  - config-secret\n"},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in",
+			files: map[string]string{
+				config: head,
+				dropin: head + "staticPodURL: https://example.com/pods?sig=dropin-url-secret\nstaticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in in another case",
+			files: map[string]string{
+				config: head + "staticPodURL: https://example.com/p/config-url-secret/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodUrl: https://example.com/pods?sig=dropin-url-secret\nstaticPodUrlHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>", "staticPodUrl": "<redacted>", "staticPodUrlHeader": "<redacted>"},
+		},
+		{
+			name:    "header flag",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "url flag",
+			files:   map[string]string{config: head + "staticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "url only",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "flags only",
+			cmdline: "kubelet --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=X-Api-Key:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+		},
+		{
+			name:    "none",
+			files:   map[string]string{config: head},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for name, content := range tt.files {
+				(&mockFile{name: name, mode: 0644, content: content}).create(t, tmpDir)
+			}
+			conf := loadTestConfiguration(t, tmpDir, tt.cmdline)
+			assert.Empty(t, conf.Errors)
+			kubelet := conf.Components.Kubelet
+			require.NotNil(t, kubelet)
+			if _, ok := tt.files[dropin]; ok {
+				require.NotNil(t, kubelet.ConfigDir)
+				require.Len(t, kubelet.ConfigDir.Files, 1)
+			}
+			flags := make(map[string]string)
+			for _, f := range []string{"--manifest-url", "--manifest-url-header"} {
+				if v, ok := kubelet.SkippedFlags[f]; ok {
+					flags[f] = v
+				}
+			}
+			assert.Equal(t, tt.flags, flags)
+			if tt.content == nil {
+				assert.Nil(t, kubelet.Config)
+			} else {
+				require.NotNil(t, kubelet.Config)
+				content, ok := kubelet.Config.Content.(map[string]interface{})
+				require.True(t, ok)
+				fields := make(map[string]interface{})
+				for k, v := range content {
+					if strings.EqualFold(k, "staticPodURL") || strings.EqualFold(k, "staticPodURLHeader") {
+						fields[k] = v
+					}
+				}
+				assert.Equal(t, tt.content, fields)
+				assert.Equal(t, "/etc/kubernetes/manifests", content["staticPodPath"])
+			}
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+// The node configuration reports only the path, ownership and permissions of
+// the file given to --image-credential-provider-config, whatever its content.
+func TestKubeletImageCredentialProviderConfig(t *testing.T) {
+	const name = "/etc/kubernetes/credential-provider.yaml"
+	usr, err := user.Current()
+	require.NoError(t, err)
+	grp, err := user.LookupGroupId(usr.Gid)
+	require.NoError(t, err)
+	stat := &K8sConfigFileMeta{Path: name, User: usr.Username, Group: grp.Name, Mode: 0600}
+	const valid = `apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+- name: registry-login
+  matchImages:
+  - registry.example.com
+  defaultCacheDuration: 12h
+  apiVersion: credentialprovider.kubelet.k8s.io/v1
+  args:
+  - --password=args-secret
+  env:
+  - name: REGISTRY_TOKEN
+    value: provider-secret
+`
+	tests := []struct {
+		name   string
+		setup  func(t *testing.T, root string)
+		want   *K8sConfigFileMeta
+		errors int
+	}{
+		{
+			name:  "valid",
+			setup: func(t *testing.T, root string) { (&mockFile{name: name, mode: 0600, content: valid}).create(t, root) },
+			want:  stat,
+		},
+		{
+			name: "malformed",
+			setup: func(t *testing.T, root string) {
+				(&mockFile{name: name, mode: 0600, content: "providers: [{name: p, env: [{name: TOKEN, value: provider-secret}]"}).create(t, root)
+			},
+			want: stat,
+		},
+		{
+			name: "symlink",
+			setup: func(t *testing.T, root string) {
+				(&mockFile{name: "/etc/kubernetes/real.yaml", mode: 0600, content: valid}).create(t, root)
+				require.NoError(t, os.Symlink("real.yaml", filepath.Join(root, name)))
+			},
+			want: stat,
+		},
+		{
+			name:  "directory",
+			setup: func(t *testing.T, root string) { (&mockFile{name: name, mode: 0700, isDir: true}).create(t, root) },
+			want:  &K8sConfigFileMeta{Path: name},
+		},
+		{
+			name: "loop",
+			setup: func(t *testing.T, root string) {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "/etc/kubernetes"), 0755))
+				require.NoError(t, os.Symlink("credential-provider.yaml", filepath.Join(root, name)))
+			},
+			want:   &K8sConfigFileMeta{Path: name},
+			errors: 1,
+		},
+		{
+			name:  "missing",
+			setup: func(*testing.T, string) {},
+			want:  &K8sConfigFileMeta{Path: name},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			tt.setup(t, tmpDir)
+
+			conf := loadTestConfiguration(t, tmpDir, "kubelet --image-credential-provider-config="+name)
+			assert.Len(t, conf.Errors, tt.errors)
+			require.NotNil(t, conf.Components.Kubelet)
+			assert.Equal(t, tt.want, conf.Components.Kubelet.ImageCredentialProviderConfig)
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+// The node configuration reports the server and proxy URLs that hold an @, and
+// the arguments of an exec plugin, as <redacted>, in every kubeconfig it reads.
+func TestKubeconfigCredentialsRedacted(t *testing.T) {
+	const kubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: plain
+  cluster:
+    server: https://10.0.0.1:6443
+    proxy-url: http://10.0.0.3:3128
+- name: server
+  cluster:
+    server: https://admin:server-secret@10.0.0.2:6443
+- name: proxy
+  cluster:
+    server: https://10.0.0.2:6443
+    proxy-url: http://proxy:proxy-secret@10.0.0.3:3128
+users:
+- name: oidc
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: kubectl-oidc_login
+      args:
+      - get-token
+      - --oidc-issuer-url=https://issuer.example.com
+      - --skip-open-browser
+      - --oidc-client-secret=exec-secret
+contexts:
+- name: default
+  context:
+    cluster: plain
+    user: oidc
+current-context: default
+`
+	tests := []struct {
+		name    string
+		path    string
+		cmdline string
+		get     func(*K8sNodeConfig) *K8sKubeconfigMeta
+	}{
+		{
+			name: "admin.conf",
+			path: "/etc/kubernetes/admin.conf",
+			get:  func(c *K8sNodeConfig) *K8sKubeconfigMeta { return c.AdminKubeconfig },
+		},
+		{
+			name:    "kubelet",
+			path:    "/var/lib/kubelet/kubeconfig",
+			cmdline: "kubelet --kubeconfig=/var/lib/kubelet/kubeconfig",
+			get: func(c *K8sNodeConfig) *K8sKubeconfigMeta {
+				if c.Components.Kubelet == nil {
+					return nil
+				}
+				return c.Components.Kubelet.Kubeconfig
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			(&mockFile{name: tt.path, mode: 0600, content: kubeconfig}).create(t, tmpDir)
+
+			conf := loadTestConfiguration(t, tmpDir, tt.cmdline)
+			assert.Empty(t, conf.Errors)
+			meta := tt.get(conf)
+			require.NotNil(t, meta)
+			kc := meta.Kubeconfig
+			require.NotNil(t, kc)
+			for name, want := range map[string][2]string{
+				"plain":  {"https://10.0.0.1:6443", "http://10.0.0.3:3128"},
+				"server": {"<redacted>", ""},
+				"proxy":  {"https://10.0.0.2:6443", "<redacted>"},
+			} {
+				require.Contains(t, kc.Clusters, name)
+				assert.Equal(t, want[0], kc.Clusters[name].Server, name)
+				assert.Equal(t, want[1], kc.Clusters[name].ProxyURL, name)
+			}
+			require.Contains(t, kc.Users, "oidc")
+			assert.Equal(t, "client.authentication.k8s.io/v1", kc.Users["oidc"].Exec.APIVersion)
+			assert.Equal(t, "kubectl-oidc_login", kc.Users["oidc"].Exec.Command)
+			assert.Equal(t, []string{"<redacted>", "<redacted>", "<redacted>", "<redacted>"}, kc.Users["oidc"].Exec.Args)
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	for u, want := range map[string]string{
+		"":                                   "",
+		"https://10.0.0.1:6443":              "https://10.0.0.1:6443",
+		"http://proxy.example.com:3128":      "http://proxy.example.com:3128",
+		"10.0.0.1:6443":                      "10.0.0.1:6443",
+		"localhost:6443":                     "localhost:6443",
+		"[fd00::1]:6443":                     "[fd00::1]:6443",
+		"https://10.0.0.1:6443/%zz":          "https://10.0.0.1:6443/%zz",
+		"https://admin:secret@10.0.0.1:6443": "<redacted>",
+		"https://token@10.0.0.1:6443":        "<redacted>",
+		"http://:secret@proxy:3128":          "<redacted>",
+		"socks5://user:secret@proxy:1080":    "<redacted>",
+		"http://user:Summer#2026@proxy:3128": "<redacted>",
+		"http://user:pa/ss@proxy:3128":       "<redacted>",
+		"http://alice:secret@":               "<redacted>",
+		"//admin:secret@10.0.0.1:6443":       "<redacted>",
+		"token@10.0.0.1":                     "<redacted>",
+		"https:admin:secret@10.0.0.1":        "<redacted>",
+	} {
+		assert.Equal(t, want, redactURL(u), "redactURL(%q)", u)
+	}
 }
 
 // The loader reports the ownership and permissions of the kubelet drop-in

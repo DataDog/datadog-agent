@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+    core agent warns once when system-probe answers without the usage
+    service, where it warned at each reconnect.

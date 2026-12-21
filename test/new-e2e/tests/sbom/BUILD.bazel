@@ -4,7 +4,9 @@ dd_agent_go_test(
     name = "sbom_test",
     srcs = [
         "base_test.go",
+        "docker_pull_test.go",
         "docker_test.go",
+        "docker_untagged_test.go",
         "eks_test.go",
         "host_install_usage_test.go",
         "k8s_test.go",
