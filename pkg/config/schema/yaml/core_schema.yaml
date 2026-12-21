@@ -7179,11 +7179,10 @@ properties:
             node_type: setting
             type: integer
             default: 1
-            description: |-
+            comment: |-
               Maximum number of idle HTTP connections that the ADP intake forwarders keep open to each
               intake host. 0 disables idle connection retention. This setting doesn't change request
-              concurrency. When it isn't set, ADP uses forwarder_num_workers.
-            comment: |-
+              concurrency.
               ADP treats a value whose source is the default as unset and falls back to
               forwarder_num_workers, so this default doesn't apply to ADP. The schema requires a
               default; 1 matches the forwarder_num_workers default.
