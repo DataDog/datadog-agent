@@ -4044,3 +4044,55 @@ func TestHistogramDeltaHandlesReset(t *testing.T) {
 	observe(10, 1)
 	requireBuckets(map[string]uint64{"1": 1, "2": 0, "+Inf": 1})
 }
+
+func TestDefaultProfilesExportShadowSamplingMetrics(t *testing.T) {
+	tel := makeTelMock(t)
+	names := []string{"observed_logs", "observed_bytes", "observed_tag_bytes", "dropped", "bytes_dropped", "tag_bytes_dropped"}
+	// Build real registry counters; the embedded profile must select each one,
+	// remove customer-controlled source labels, aggregate sources, and send deltas.
+	for _, name := range names {
+		labels := []string{"log_source", "mode"}
+		if name == "dropped" || name == "bytes_dropped" || name == "tag_bytes_dropped" {
+			labels = append(labels, "detection_only")
+		}
+		counter := tel.NewCounter("logs_adaptive_sampler", name, labels, "")
+		values := []string{"customer-source-a", "shadow"}
+		if len(labels) == 3 {
+			values = append(values, "true")
+		}
+		counter.Add(10, values...)
+		values[0] = "customer-source-b"
+		counter.Add(20, values...)
+		values[1] = "sampling"
+		if len(labels) == 3 {
+			values[2] = "false"
+		}
+		counter.Add(5, values...)
+	}
+	sender := &senderMock{}
+	runner := newRunnerMock()
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
+	require.True(t, a.enabled)
+	a.start()
+	runner.(*runnerMock).run()
+	require.Len(t, sender.sentMetrics, len(names))
+	for _, group := range sender.sentMetrics {
+		require.Len(t, group.metrics, 2)
+		for _, metric := range group.metrics {
+			labels := metricLabels(metric)
+			require.Len(t, labels, 2)
+			assert.Equal(t, "agent", labels["emitter"])
+			switch labels["mode"] {
+			case "shadow":
+				assert.Equal(t, 30.0, metric.GetCounter().GetValue())
+			case "sampling":
+				assert.Equal(t, 5.0, metric.GetCounter().GetValue())
+			default:
+				t.Fatalf("unexpected mode: %v", labels)
+			}
+		}
+	}
+	sender.sentMetrics = nil
+	runner.(*runnerMock).run()
+	assert.Empty(t, sender.sentMetrics, "unchanged counters have zero deltas and must not be emitted")
+}

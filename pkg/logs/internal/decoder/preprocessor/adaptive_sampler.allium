@@ -16,7 +16,9 @@
 --   the detection_only option is enabled, messages that would be
 --   dropped are emitted with a noisy_log tag instead; combined
 --   with tag_pattern_hash, those emissions also carry a pattern
---   identity hash. Used by log sources that opt into adaptive
+--   identity hash. Shadow mode runs the same decisions but forwards
+--   every log with its original content and tags, including when
+--   detection_only or tag_pattern_hash is set. Used by log sources that opt into adaptive
 --   sampling to bound per-pattern throughput while preserving
 --   signal from low-frequency patterns and from severity-critical
 --   events.
@@ -147,6 +149,11 @@ config {
     -- noisy_log:true instead of being dropped.
     detection_only: Boolean = false
 
+    -- Shadow runs the same decisions and projected-drop accounting, but emits
+    -- every message unchanged, without noisy_log, log_hash or sampled-count tags.
+    -- Takes precedence over detection_only and tag_pattern_hash.
+    shadow: Boolean = false
+
     -- When true, noisy_log:true detection-only logs are tagged with
     -- log_hash:<hash>, where the hash is computed from the canonical
     -- structural token sequence for the matched sampler pattern.
@@ -226,11 +233,11 @@ rule EmitMatchingLog {
     ensures: entry.last_seen = now
     ensures: entry.match_count = entry.match_count + 1
     ensures: entry.sampled_count = 0
-    ensures: if config.detection_only:
+    ensures: if config.shadow or config.detection_only:
         LogEmitted(message, sampled_count: 0)
-    ensures: if not config.detection_only and prior_sampled_count > 0:
+    ensures: if not config.shadow and not config.detection_only and prior_sampled_count > 0:
         LogEmitted(message, sampled_count: prior_sampled_count)
-    ensures: if not config.detection_only and prior_sampled_count = 0:
+    ensures: if not config.shadow and not config.detection_only and prior_sampled_count = 0:
         LogEmitted(message, sampled_count: 0)
 
     @guidance
@@ -273,15 +280,17 @@ rule DropMatchingLog {
     ensures: entry.credits = capped_credits
     ensures: entry.last_seen = now
     ensures: entry.match_count = entry.match_count + 1
-    ensures: if config.detection_only:
+    ensures: if config.shadow or config.detection_only:
         entry.sampled_count = 0
-    ensures: if not config.detection_only:
+    ensures: if not config.shadow and not config.detection_only:
         entry.sampled_count = prior_sampled_count + 1
-    ensures: if config.detection_only and config.tag_pattern_hash:
+    ensures: if config.shadow:
+        LogEmitted(message, sampled_count: 0)
+    ensures: if not config.shadow and config.detection_only and config.tag_pattern_hash:
         LogEmitted(message, noisy_log: true, pattern_hash: entry.signature)
-    ensures: if config.detection_only and not config.tag_pattern_hash:
+    ensures: if not config.shadow and config.detection_only and not config.tag_pattern_hash:
         LogEmitted(message, noisy_log: true)
-    ensures: if not config.detection_only:
+    ensures: if not config.shadow and not config.detection_only:
         LogDropped(message)
 
     @guidance
