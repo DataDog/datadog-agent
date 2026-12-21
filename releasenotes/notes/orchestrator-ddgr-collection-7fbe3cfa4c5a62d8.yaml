@@ -9,6 +9,6 @@ enhancements:
     enabled, the JSON inside ``spec.jsonSpec`` is scrubbed with the existing
     custom-resource rules; malformed JSON is redacted in full. For
     ``synthetics_api_test`` and ``synthetics_browser_test`` resources, every
-    string in the ``config`` and ``steps`` of the test is also redacted,
-    because they hold the credentials of the tested endpoint. Disabling
-    manifest scrubbing preserves the original JSON.
+    string and number in the ``config`` and ``steps`` of the test is also
+    redacted, because they hold the credentials of the tested endpoint.
+    Disabling manifest scrubbing preserves the original JSON.

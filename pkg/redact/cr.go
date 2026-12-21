@@ -73,9 +73,9 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
 }
 
-// scrubSyntheticsTest redacts every string in the config and steps of a Synthetics test. They hold the
-// credentials of the tested endpoint in headers, auth, certificates, proxies, variables and typed text,
-// whose keys the sensitive words do not match.
+// scrubSyntheticsTest redacts every string and number in the config and steps of a Synthetics test. They
+// hold the credentials of the tested endpoint in headers, auth, certificates, proxies, variables, typed text
+// and assertion targets, whose keys the sensitive words do not match.
 func scrubSyntheticsTest(value interface{}) {
 	test, ok := value.(map[string]interface{})
 	if !ok {
@@ -83,22 +83,22 @@ func scrubSyntheticsTest(value interface{}) {
 	}
 	for _, field := range []string{"config", "steps"} {
 		if item, ok := test[field]; ok {
-			test[field] = redactStrings(item)
+			test[field] = redactStringsAndNumbers(item)
 		}
 	}
 }
 
-func redactStrings(value interface{}) interface{} {
+func redactStringsAndNumbers(value interface{}) interface{} {
 	switch v := value.(type) {
-	case string:
+	case string, json.Number:
 		return redactedSecret
 	case map[string]interface{}:
 		for key, item := range v {
-			v[key] = redactStrings(item)
+			v[key] = redactStringsAndNumbers(item)
 		}
 	case []interface{}:
 		for i, item := range v {
-			v[i] = redactStrings(item)
+			v[i] = redactStringsAndNumbers(item)
 		}
 	}
 	return value

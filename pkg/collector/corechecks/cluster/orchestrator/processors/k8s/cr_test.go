@@ -395,8 +395,8 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
 	const kind = "DatadogGenericResource"
 	const apiVersion = "datadoghq.com/v1alpha1"
-	const rawJSON = `{"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
-	const scrubbedJSON = `{"id":9007199254740993,"password":"********","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	const rawJSON = `{"config":{"request":{"headers":{"Authorization":"Bearer sentinel-ddgr-token"},"port":443},"assertions":[{"type":"body","operator":"validatesJSONPath","target":{"jsonPath":"$.code","operator":"is","targetValue":482913}}]},"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	const scrubbedJSON = `{"config":{"assertions":[{"operator":"********","target":{"jsonPath":"********","operator":"********","targetValue":"********"},"type":"********"}],"request":{"headers":{"Authorization":"********"},"port":"********"}},"id":9007199254740993,"password":"********","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
 	for _, tt := range []struct {
 		name             string
 		apiVersion       string
