@@ -23,11 +23,14 @@ import (
 	"github.com/DataDog/datadog-agent/cmd/host-profiler/globalparams"
 	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	configstreamconsumer "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def"
+	configstreamconsumerfx "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/fx"
 	configsync "github.com/DataDog/datadog-agent/comp/core/configsync/def"
 	configsyncfx "github.com/DataDog/datadog-agent/comp/core/configsync/fx"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/remotehostnameimpl"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	remoteagentfx "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-hostprofiler"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	remoteTaggerFx "github.com/DataDog/datadog-agent/comp/core/tagger/fx-remote"
 	statsd "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
@@ -104,6 +107,10 @@ func runHostProfilerCommand(ctx context.Context, cliParams *cliParams) error {
 				LogParams:    log.ForDaemon(command.LoggerName, "hostprofiler.log_file", defaultpaths.GetDefaultHostProfilerLogFile()),
 			}),
 			fx.Provide(collectorimpl.NewExtraFactoriesWithAgentCore),
+			// Register with the core agent, and compare this process's config with its streamed one
+			remoteagentfx.Module(),
+			fx.Supply(configstreamconsumer.NewParams("host-profiler", cliParams.GlobalParams.CoreConfPath)),
+			configstreamconsumerfx.Module(),
 			fx.Invoke(func(l log.Component) {
 				if warnBothConfigs {
 					l.Warn("Both OTel and Core Agent configuration paths were provided. The OTel configuration will be ignored and the Core Agent configuration will be used.")
