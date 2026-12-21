@@ -16,11 +16,14 @@ func TestMSIOptionSecretsAreClassified(t *testing.T) {
 	options := AllMSIOptions()
 	for _, name := range []string{
 		envAPIKey, envAppKey, envAgentUserPassword, envRumClientToken,
-		envRegistryAuth, envRegistryUsername, envRegistryPassword,
+		envRegistryUsername, envRegistryPassword,
 		envDDHTTPProxy, envDDHTTPSProxy,
 	} {
 		require.Contains(t, options, MSIOption{Name: name, Secret: true}, "%s must be marked secret", name)
 	}
+	// The registry auth option selects a method (docker, gcr, password); it is not a credential.
+	require.Contains(t, ExpandMSIOptions(nil, []string{"agent-package"}), MSIOption{Name: envRegistryAuth + "_AGENT_PACKAGE"})
+	require.Contains(t, options, MSIOption{Name: envRegistryAuth})
 }
 
 func TestMSIParamsOptionsStaySeparateFromInstallerOptions(t *testing.T) {
