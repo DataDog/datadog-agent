@@ -413,7 +413,7 @@ var (
 	// MetricSBOMUsagePendingRecords is the name of the metric used to report the count of records waiting for the workload and the root mount of their container
 	// Tags: -
 	MetricSBOMUsagePendingRecords = newRuntimeMetric(".sbom_usage.pending_records")
-	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens of host files dropped at the bound of those waiting to settle
+	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens of host files, and of runs whose stat waits with them, dropped at the bound of those waiting to settle
 	// Tags: -
 	MetricSBOMUsageDroppedOpens = newRuntimeMetric(".sbom_usage.dropped_opens")
 	// MetricSBOMUsageDriftedContainers is the name of the metric used to report the count of containers whose package databases changed since the recorder first read them

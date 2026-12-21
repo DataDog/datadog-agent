@@ -17,6 +17,11 @@ func NewTestRecorder() *Recorder {
 	return r
 }
 
+// Mounts returns the mount resolver of the recorder.
+func (r *Recorder) Mounts() MountResolver {
+	return r.mounts
+}
+
 // HoldEnd returns the end of the hold that Release set, or nil before Release.
 func (r *Recorder) HoldEnd() *time.Time {
 	return r.releaseAt.Load()
