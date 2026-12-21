@@ -10,6 +10,7 @@ package configstreambootstrap
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -75,6 +76,7 @@ var (
 	// Captured on the startup goroutine, read on the consumer's stream goroutine.
 	ignoredEnvVarsMu        sync.Mutex
 	capturedEnvVars         []string
+	capturedEnvVarKeys      []string
 	lastIgnoredEnvVarReport []string
 )
 
@@ -86,8 +88,10 @@ func DisableLocalEnvLayer(clientName string) {
 		pkglog.Errorf("configstreamconsumer[%s]: config does not implement EnvVarControl, so local DD_* env vars will keep overriding streamed values", clientName)
 		return
 	}
+	envSettings := control.EnvVarSettings()
 	ignoredEnvVarsMu.Lock()
-	capturedEnvVars = describeEnvSettings(control.EnvVarSettings())
+	capturedEnvVars = describeEnvSettings(envSettings)
+	capturedEnvVarKeys = slices.Sorted(maps.Keys(envSettings))
 	ignoredEnvVarsMu.Unlock()
 	control.ClearEnvVars()
 	pkglog.Infof("configstreamconsumer[%s]: local env-var layer disabled", clientName)
@@ -105,19 +109,20 @@ func describeEnvSettings(envSettings map[string][]string) []string {
 }
 
 // ReportIgnoredEnvVars warns about the settings a local DD_* var tried to set, consuming the
-// captured state so it reports at most once.
-func ReportIgnoredEnvVars(clientName string) {
+// captured state so it reports at most once, and returns their keys, sorted.
+func ReportIgnoredEnvVars(clientName string) []string {
 	ignoredEnvVarsMu.Lock()
-	ignored := capturedEnvVars
-	capturedEnvVars = nil
+	ignored, keys := capturedEnvVars, capturedEnvVarKeys
+	capturedEnvVars, capturedEnvVarKeys = nil, nil
 	lastIgnoredEnvVarReport = ignored
 	ignoredEnvVarsMu.Unlock()
 
 	if len(ignored) == 0 {
-		return
+		return nil
 	}
 	pkglog.Warnf("configstreamconsumer[%s]: these settings were set by DD_* env vars on this process, which config streaming ignores; set them on the core Agent instead: %s",
 		clientName, strings.Join(ignored, ", "))
+	return keys
 }
 
 // IPCCertFilepath returns the configured ipc_cert_file_path.
