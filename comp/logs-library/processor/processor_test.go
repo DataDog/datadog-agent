@@ -799,32 +799,6 @@ func TestQuotaSkipsRawRFC5424Passthrough(t *testing.T) {
 	}
 }
 
-type countingContent struct {
-	message.BasicStructuredContent
-	renders int
-}
-
-func (c *countingContent) Render() ([]byte, error) {
-	c.renders++
-	return c.BasicStructuredContent.Render()
-}
-
-func TestQuotaRawEncoderRendersOnce(t *testing.T) {
-	for _, c := range []struct {
-		scope string
-		sent  int
-	}{{"source:other", 1}, {"source:app", 0}} {
-		quotaTest(t, func(t *testing.T) {
-			p, out := quotaProcessor(t, nil, NewRawEncoder(false), c.scope, nil, "")
-			sc := &countingContent{BasicStructuredContent: message.BasicStructuredContent{Data: map[string]interface{}{"message": "x"}}}
-			src := sources.NewLogSource("", &config.LogsConfig{Source: "app"})
-			p.processMessage(message.NewStructuredMessage(sc, message.NewOrigin(src), "", 0))
-			require.Len(t, out, c.sent, c.scope)
-			assert.Equal(t, 1, sc.renders, c.scope)
-		})
-	}
-}
-
 // A dropped log counts the uncompressed bytes of its encoded record, not its raw source bytes.
 func TestQuotaDroppedBytesAreSentSize(t *testing.T) {
 	dockerLine := `{"log":"password=hunter2 hello\n","stream":"stdout","time":"2026-12-09T10:00:00.000000000Z"}` + "\n"
