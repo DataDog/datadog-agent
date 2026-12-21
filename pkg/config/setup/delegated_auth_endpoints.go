@@ -8,13 +8,17 @@ package setup
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -110,12 +114,107 @@ func providerConfigForDirective(directive delaDirective, defaultProviderConfig c
 			return nil, fmt.Errorf("the region parameter is not supported for provider %q", directive.provider)
 		}
 		oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
-		if !ok || oidcConfig.TokenFile == "" {
-			return nil, fmt.Errorf("provider %q requires delegated_auth.provider: oidc and delegated_auth.oidc.token_file", directive.provider)
+		if !ok {
+			return nil, fmt.Errorf("provider %q requires delegated_auth.provider: oidc", directive.provider)
 		}
-		return &cloudauthconfig.OIDCProviderConfig{TokenFile: oidcConfig.TokenFile}, nil
+		tokenFile, _ := oidcConfig.TokenFileFor(directive.orgUUID)
+		if tokenFile == "" {
+			return nil, fmt.Errorf("provider %q requires a token file for the directive's org in delegated_auth.oidc.token_files or delegated_auth.oidc.token_file", directive.provider)
+		}
+		return &cloudauthconfig.OIDCProviderConfig{TokenFile: tokenFile}, nil
 	default:
 		return nil, fmt.Errorf("unsupported provider %q in DELA[...] directive", directive.provider)
+	}
+}
+
+// providerConfigForOrg gives an oidc instance its org's token file; other providers share the default.
+func providerConfigForOrg(defaultProviderConfig common.ProviderConfig, orgUUID string) common.ProviderConfig {
+	oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
+	if !ok {
+		return defaultProviderConfig
+	}
+	tokenFile, _ := oidcConfig.TokenFileFor(orgUUID)
+	return &cloudauthconfig.OIDCProviderConfig{TokenFile: tokenFile}
+}
+
+// oidcTokenFileUsers records the settings that resolve to each oidc token file.
+type oidcTokenFileUsers struct {
+	paths  []string
+	byPath map[string]*oidcTokenFileUse
+}
+
+type oidcTokenFileUse struct {
+	sources []string
+	orgs    []string
+	users   []string
+}
+
+func newOIDCTokenFileUsers() *oidcTokenFileUsers {
+	return &oidcTokenFileUsers{byPath: map[string]*oidcTokenFileUse{}}
+}
+
+// record notes that user (a config key, never an org UUID) reads orgUUID's token file.
+func (u *oidcTokenFileUsers) record(defaultProviderConfig common.ProviderConfig, orgUUID, user string) {
+	oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
+	if u == nil || !ok {
+		return
+	}
+	path, fromMap := oidcConfig.TokenFileFor(orgUUID)
+	if path == "" {
+		return
+	}
+	path = filepath.Clean(path)
+	source := "delegated_auth.oidc.token_file"
+	if fromMap {
+		source = "delegated_auth.oidc.token_files"
+	}
+	use := u.byPath[path]
+	if use == nil {
+		use = &oidcTokenFileUse{}
+		u.byPath[path] = use
+		u.paths = append(u.paths, path)
+	}
+	appendUnique := func(list []string, value string) []string {
+		for _, existing := range list {
+			if strings.EqualFold(existing, value) {
+				return list
+			}
+		}
+		return append(list, value)
+	}
+	use.sources = appendUnique(use.sources, source)
+	use.orgs = appendUnique(use.orgs, orgUUID)
+	use.users = appendUnique(use.users, user)
+}
+
+// A rescan sees the same unresolved directives again; each conflict is logged once per process.
+var loggedOIDCTokenFileConflicts sync.Map
+
+// logConflicts logs one error per token file that different orgs would share. A token has a
+// single audience, so all but one of them would keep failing its scope check.
+func (u *oidcTokenFileUsers) logConflicts() {
+	for _, path := range u.paths {
+		use := u.byPath[path]
+		if len(use.orgs) < 2 {
+			continue
+		}
+		// Map-shape endpoints are scanned in map order; sorting keeps the message, and so the dedupe, stable.
+		slices.Sort(use.sources)
+		slices.Sort(use.users)
+		msg := fmt.Sprintf("%s read the same oidc token file (from %s) but name different orgs; a token has a single audience, so only one of them can authenticate. Give each org its own file in delegated_auth.oidc.token_files",
+			strings.Join(use.users, ", "), strings.Join(use.sources, " and "))
+		if _, logged := loggedOIDCTokenFileConflicts.LoadOrStore(msg, struct{}{}); !logged {
+			log.Error(msg)
+		}
+	}
+}
+
+// recordDelegatedAuthPrefixes records the oidc token file of every delegated_auth.org_uuid-style setting.
+func recordDelegatedAuthPrefixes(config pkgconfigmodel.Reader, defaultProviderConfig common.ProviderConfig, users *oidcTokenFileUsers) {
+	for _, section := range generatedsettings.DelegatedAuthKeys {
+		if orgUUID := config.GetString(section.DelegatedAuthPath + ".org_uuid"); orgUUID != "" {
+			users.record(defaultProviderConfig, orgUUID, section.DelegatedAuthPath+".org_uuid")
+		}
 	}
 }
 
@@ -210,7 +309,7 @@ func logsUseHTTPWithAdditionalEndpoints(config pkgconfigmodel.Reader) bool {
 
 // configureListShapeAdditionalEndpointsDelegatedAuth scans the list-shape additional_endpoints
 // settings for DELA[...] directives in each entry's api_key and registers an instance per match.
-func configureListShapeAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig) {
+func configureListShapeAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, oidcUsers *oidcTokenFileUsers) {
 	for _, configKey := range listShapeDelegatedAuthEndpointKeys {
 		entries, _ := common.NormalizeListShapeEntries(config.Get(configKey))
 
@@ -245,7 +344,7 @@ func configureListShapeAdditionalEndpointsDelegatedAuth(ctx context.Context, con
 				continue
 			}
 
-			addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, directive,
+			addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, oidcUsers, directive,
 				fmt.Sprintf("additional endpoint entry %d (%q) at %q", index, host, configKey),
 				delegatedauth.InstanceParams{
 					APIKeyConfigKey:                  fmt.Sprintf("%s[%d]", configKey, index),
@@ -263,7 +362,7 @@ func configureListShapeAdditionalEndpointsDelegatedAuth(ctx context.Context, con
 //
 // The resolved key is written into the exact slot that held the directive. Existing config update
 // callbacks then deliver it through the normal static-key path.
-func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig) {
+func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, oidcUsers *oidcTokenFileUsers) {
 	for _, configKey := range mapShapeDelegatedAuthEndpointKeys {
 		for domain, keys := range config.GetStringMapStringSlice(configKey) {
 			if strings.TrimSpace(domain) == "" {
@@ -276,7 +375,7 @@ func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgco
 				if !strings.HasPrefix(strings.TrimSpace(key), pkgconfigmodel.DelaDirectivePrefix) {
 					continue
 				}
-				addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, key,
+				addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, oidcUsers, key,
 					fmt.Sprintf("additional endpoint %q at %q", domain, configKey),
 					delegatedauth.InstanceParams{
 						APIKeyConfigKey:              fmt.Sprintf("%s[%s][%d]", configKey, domain, index),
@@ -291,7 +390,7 @@ func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgco
 }
 
 // addDelegatedAuthEndpointInstance parses a directive and registers its write-back target.
-func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, directiveText, describe string, params delegatedauth.InstanceParams) {
+func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, oidcUsers *oidcTokenFileUsers, directiveText, describe string, params delegatedauth.InstanceParams) {
 	directive, ok := parseDelaDirective(directiveText)
 	if !ok {
 		log.Warnf("Could not parse the delegated auth directive for %s; it will be ignored and no data will be sent to that endpoint", describe)
@@ -301,6 +400,9 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 	if err != nil {
 		log.Errorf("Failed to configure delegated auth for %s: %v", describe, err)
 		return
+	}
+	if directive.provider == cloudauthconfig.ProviderOIDC {
+		oidcUsers.record(defaultProviderConfig, directive.orgUUID, params.APIKeyConfigKey)
 	}
 	log.Infof("Configuring delegated authentication for %s", describe)
 	if directive.params["fallback"] != "" {
@@ -331,9 +433,13 @@ func defaultProviderConfigForConfig(config pkgconfigmodel.Reader) common.Provide
 			Region: config.GetString("delegated_auth.aws.region"),
 		}
 	case cloudauthconfig.ProviderOIDC:
-		return &cloudauthconfig.OIDCProviderConfig{
+		oidcConfig := &cloudauthconfig.OIDCProviderConfig{
 			TokenFile: config.GetString("delegated_auth.oidc.token_file"),
 		}
+		if tokenFiles := config.GetStringMapString("delegated_auth.oidc.token_files"); len(tokenFiles) > 0 {
+			oidcConfig.TokenFiles = tokenFiles
+		}
+		return oidcConfig
 	default:
 		// Empty provider means auto-detect, so ProviderConfig stays nil even when
 		// delegated_auth.aws.region is set: a non-nil ProviderConfig means "explicitly configured"
@@ -358,8 +464,12 @@ func ConfigureDelegatedAuthEndpoints(ctx context.Context, config pkgconfigmodel.
 	startupCtx, cancelStartup := delegatedAuthStartupContext(ctx, config)
 	defer cancelStartup()
 
-	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
-	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
+	// Already-registered settings are recorded too, so a directive merged late that shares their token file is flagged.
+	oidcUsers := newOIDCTokenFileUsers()
+	recordDelegatedAuthPrefixes(config, providerConfig, oidcUsers)
+	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
+	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
+	oidcUsers.logConflicts()
 }
 
 // directSendDelegatedAuthDirectiveKeys lists the list-shape settings whose payloads ship from

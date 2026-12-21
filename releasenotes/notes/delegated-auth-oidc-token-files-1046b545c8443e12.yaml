@@ -1,0 +1,11 @@
+---
+features:
+  - |
+    The custom OIDC delegated authentication provider can now authenticate to
+    several organizations from one Agent. Set ``delegated_auth.oidc.token_files``
+    to a map of org UUID to the absolute path of that organization's workload
+    identity token (env ``DD_DELEGATED_AUTH_OIDC_TOKEN_FILES`` as JSON); orgs that
+    are not listed use ``delegated_auth.oidc.token_file``. On Kubernetes, one
+    projected volume can hold a service account token per organization, each with
+    audience ``datadog/<org_uuid>``. When different organizations would share one
+    token file, the Agent logs an error at startup naming the settings involved.

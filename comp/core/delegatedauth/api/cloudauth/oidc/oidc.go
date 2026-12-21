@@ -30,10 +30,10 @@ var _ common.Provider = (*OIDCAuth)(nil)
 // NewOIDCAuth validates the configuration and returns a provider for it.
 func NewOIDCAuth(config *cloudauthconfig.OIDCProviderConfig) (*OIDCAuth, error) {
 	if config == nil || config.TokenFile == "" {
-		return nil, errors.New("delegated_auth.oidc.token_file is required for the oidc provider")
+		return nil, errors.New("the oidc provider requires a token file in delegated_auth.oidc.token_files or delegated_auth.oidc.token_file")
 	}
 	if !filepath.IsAbs(config.TokenFile) {
-		return nil, errors.New("delegated_auth.oidc.token_file must be an absolute path")
+		return nil, errors.New("the oidc token file from delegated_auth.oidc.token_files or delegated_auth.oidc.token_file must be an absolute path")
 	}
 	return &OIDCAuth{tokenFile: config.TokenFile, now: time.Now}, nil
 }

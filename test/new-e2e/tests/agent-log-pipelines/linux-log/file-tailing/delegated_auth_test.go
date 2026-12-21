@@ -36,6 +36,11 @@ import (
 const (
 	delegatedAuthAPIHost = "api.datadoghq.com"
 	delegatedLogsHost    = "agent-http-intake.logs.datadoghq.com"
+	// The OIDC run adds a second org on a second site, with its own token file.
+	delegatedEUAPIHost   = "api.datadoghq.eu"
+	delegatedEULogsHost  = "agent-http-intake.logs.datadoghq.eu"
+	delegatedEUOrgUUID   = "00000000-0000-0000-0000-000000000002"
+	delegatedEUTokenFile = "/etc/datadog-agent/dela-oidc-token-eu"
 	delegatedLogFile     = "dela-dual-shipping.log"
 	delegatedLogPath     = utils.LinuxLogsFolderPath + "/" + delegatedLogFile
 	delegatedLogMessage  = "delegated-auth-log-delivered"
@@ -69,7 +74,8 @@ type delegatedAuthOIDCDualShippingSuite struct {
 	delegatedAuthDualShippingSuite
 }
 
-// The exchange must verify the fake API's certificate even though skip_ssl_validation stays on for the pinned logs host.
+// Two orgs on two sites each read their own token file. The exchange must verify the fake API's
+// certificate even though skip_ssl_validation stays on for the pinned logs hosts.
 func TestDelegatedAuthOIDCDualShipping(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &delegatedAuthOIDCDualShippingSuite{delegatedAuthDualShippingSuite{provider: "oidc"}}, e2e.WithProvisioner(delegatedAuthProvisioner("")))
@@ -103,8 +109,8 @@ func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 		s.Env().RemoteHost.Execute("sudo sed -i '/# dela-dual-shipping-e2e$/d' /etc/hosts")
 	}
 	if s.provider == "oidc" {
-		_, err := s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenFile)
-		assert.NoError(s.T(), err, "remove the OIDC token file")
+		_, err := s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenFile + " " + delegatedEUTokenFile)
+		assert.NoError(s.T(), err, "remove the OIDC token files")
 		_, err = s.Env().RemoteHost.Execute(trustStoreCommand("sudo rm -f %s"))
 		assert.NoError(s.T(), err, "remove the test CA and refresh the trust store")
 	}
@@ -133,14 +139,26 @@ func (s *delegatedAuthDualShippingSuite) TestResolvedCredentialShipsLogs() {
 	useSSL := fakeIntakeURL.Scheme == "https"
 
 	s.setupDelegatedAuthServer(fakeIntakeURL.Hostname())
-	directive := "DELA[" + delegatedOrgUUID + ", aws, region=us-east-1]"
+	endpoint := func(directive, host string) string {
+		return fmt.Sprintf(`    - api_key: "%s"
+      host: %s
+      port: %s
+      use_ssl: %t
+      use_compression: false
+`, directive, host, port, useSSL)
+	}
+	endpoints := endpoint("DELA["+delegatedOrgUUID+", aws, region=us-east-1]", delegatedLogsHost)
 	providerConfig := ""
-	wantAPIKey := "dela-e2e-api-key"
+	wantAPIKeys := []string{"dela-e2e-api-key"}
 	if s.provider == "oidc" {
-		s.writeOIDCToken()
-		directive = "DELA[" + delegatedOrgUUID + ", oidc]"
-		providerConfig = "  provider: oidc\n  oidc:\n    token_file: " + delegatedTokenFile + "\n"
-		wantAPIKey = "dela-e2e-oidc-api-key"
+		s.writeOIDCToken(delegatedOrgUUID, delegatedTokenFile)
+		s.writeOIDCToken(delegatedEUOrgUUID, delegatedEUTokenFile)
+		endpoints = endpoint("DELA["+delegatedOrgUUID+", oidc]", delegatedLogsHost) +
+			endpoint("DELA["+delegatedEUOrgUUID+", oidc]", delegatedEULogsHost)
+		// The US org falls back to token_file; the EU org has its own entry in token_files.
+		providerConfig = fmt.Sprintf("  provider: oidc\n  oidc:\n    token_file: %s\n    token_files:\n      %q: %s\n",
+			delegatedTokenFile, delegatedEUOrgUUID, delegatedEUTokenFile)
+		wantAPIKeys = []string{"dela-e2e-oidc-api-key", "dela-e2e-oidc-eu-api-key"}
 	}
 	config := fmt.Sprintf(`skip_ssl_validation: true
 delegated_auth:
@@ -149,12 +167,7 @@ delegated_auth:
   use_http: true
   force_use_http: true
   additional_endpoints:
-    - api_key: "%s"
-      host: %s
-      port: %s
-      use_ssl: %t
-      use_compression: false
-`, providerConfig, directive, delegatedLogsHost, port, useSSL)
+%s`, providerConfig, endpoints)
 	s.UpdateEnv(delegatedAuthProvisioner(config))
 	require.NoError(t, s.Env().FakeIntake.Client().FlushServerAndResetAggregators())
 
@@ -169,19 +182,17 @@ delegated_auth:
 
 		payloads, payloadsErr := s.Env().FakeIntake.Client().GetRawPayloads("/api/v2/logs")
 		require.NoError(c, payloadsErr)
-		matched := false
+		delivered := map[string]bool{}
 		for _, payload := range payloads {
-			if payload.APIKey != wantAPIKey {
-				continue
-			}
 			data, inflateErr := aggregator.Inflate(payload.Data, payload.Encoding)
 			require.NoError(c, inflateErr)
 			if bytes.Contains(data, []byte(delegatedLogMessage)) {
-				matched = true
-				break
+				delivered[payload.APIKey] = true
 			}
 		}
-		assert.True(c, matched, "resolved delegated credential did not deliver logs")
+		for _, apiKey := range wantAPIKeys {
+			assert.True(c, delivered[apiKey], "resolved delegated credential %q did not deliver logs", apiKey)
+		}
 	}, 5*time.Minute, 10*time.Second)
 }
 
@@ -190,9 +201,14 @@ func (s *delegatedAuthDualShippingSuite) setupDelegatedAuthServer(fakeIntakeHost
 	require.True(s.T(), safeHostname.MatchString(fakeIntakeHost), "unsafe Fake Intake hostname %q", fakeIntakeHost)
 	fakeIntakeIP := strings.TrimSpace(host.MustExecute(fmt.Sprintf("getent ahostsv4 %s | awk 'NR == 1 { print $1 }'", fakeIntakeHost)))
 	require.NotNil(s.T(), net.ParseIP(fakeIntakeIP), "invalid Fake Intake address %q", fakeIntakeIP)
-	host.MustExecute(fmt.Sprintf("grep -Fqx '127.0.0.1 %s # dela-dual-shipping-e2e' /etc/hosts || echo '127.0.0.1 %s # dela-dual-shipping-e2e' | sudo tee -a /etc/hosts", delegatedAuthAPIHost, delegatedAuthAPIHost))
-	host.MustExecute(fmt.Sprintf("grep -Fqx '%s %s # dela-dual-shipping-e2e' /etc/hosts || echo '%s %s # dela-dual-shipping-e2e' | sudo tee -a /etc/hosts", fakeIntakeIP, delegatedLogsHost, fakeIntakeIP, delegatedLogsHost))
-	host.MustExecute("sudo openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/dela-auth.key -out /tmp/dela-auth.crt -days 1 -subj /CN=api.datadoghq.com -addext subjectAltName=DNS:api.datadoghq.com")
+	pin := func(ip, hostname string) {
+		host.MustExecute(fmt.Sprintf("grep -Fqx '%s %s # dela-dual-shipping-e2e' /etc/hosts || echo '%s %s # dela-dual-shipping-e2e' | sudo tee -a /etc/hosts", ip, hostname, ip, hostname))
+	}
+	pin("127.0.0.1", delegatedAuthAPIHost)
+	pin(fakeIntakeIP, delegatedLogsHost)
+	pin("127.0.0.1", delegatedEUAPIHost)
+	pin(fakeIntakeIP, delegatedEULogsHost)
+	host.MustExecute(fmt.Sprintf("sudo openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/dela-auth.key -out /tmp/dela-auth.crt -days 1 -subj /CN=%s -addext subjectAltName=DNS:%s,DNS:%s", delegatedAuthAPIHost, delegatedAuthAPIHost, delegatedEUAPIHost))
 	if s.provider == "oidc" {
 		host.MustExecute(trustStoreCommand("sudo cp /tmp/dela-auth.crt %s"))
 	}
@@ -215,14 +231,14 @@ func trustStoreCommand(action string) string {
 }
 
 // writeOIDCToken installs an unsigned workload token: the Agent only checks its Datadog scope, the fake API checks the rest.
-func (s *delegatedAuthDualShippingSuite) writeOIDCToken() {
+func (s *delegatedAuthDualShippingSuite) writeOIDCToken(orgUUID, path string) {
 	encode := func(v any) string {
 		b, err := json.Marshal(v)
 		require.NoError(s.T(), err)
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
-	claims := map[string]any{"aud": "datadog/" + delegatedOrgUUID, "exp": time.Now().Add(6 * time.Hour).Unix()}
+	claims := map[string]any{"aud": "datadog/" + orgUUID, "exp": time.Now().Add(6 * time.Hour).Unix()}
 	token := encode(map[string]string{"alg": "RS256", "typ": "JWT"}) + "." + encode(claims) + ".c2lnbmF0dXJl"
-	s.Env().RemoteHost.MustExecute(fmt.Sprintf("printf %%s '%s' | sudo tee %s >/dev/null", token, delegatedTokenFile))
-	s.Env().RemoteHost.MustExecute("sudo chown dd-agent:dd-agent " + delegatedTokenFile + " && sudo chmod 600 " + delegatedTokenFile)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf("printf %%s '%s' | sudo tee %s >/dev/null", token, path))
+	s.Env().RemoteHost.MustExecute("sudo chown dd-agent:dd-agent " + path + " && sudo chmod 600 " + path)
 }

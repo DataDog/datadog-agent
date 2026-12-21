@@ -364,7 +364,7 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 
 		err := delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{
 			Config:            config,
-			ProviderConfig:    providerConfig,
+			ProviderConfig:    providerConfigForOrg(providerConfig, orgUUID),
 			OrgUUID:           orgUUID,
 			RefreshInterval:   config.GetInt(section.DelegatedAuthPath + ".refresh_interval_mins"),
 			APIKeyConfigKey:   section.APIKeyPath,
@@ -380,8 +380,11 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 	WarnDirectSendDelegatedAuthDirectives(config)
 
 	// Register directives embedded in the supported additional endpoint settings.
-	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
-	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
+	oidcUsers := newOIDCTokenFileUsers()
+	recordDelegatedAuthPrefixes(config, providerConfig, oidcUsers)
+	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
+	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
+	oidcUsers.logConflicts()
 
 	return ctx.Err()
 }

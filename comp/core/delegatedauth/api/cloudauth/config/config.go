@@ -6,6 +6,8 @@
 // Package config provides the config for specific delegated auth exchanges
 package config
 
+import "strings"
+
 // ProviderAWS is the specifier for the AWS provider type
 const ProviderAWS = "aws"
 
@@ -29,6 +31,22 @@ const ProviderOIDC = "oidc"
 type OIDCProviderConfig struct {
 	// TokenFile is the absolute path to a Datadog-scoped workload JWT, re-read on every exchange.
 	TokenFile string
+	// TokenFiles maps an org UUID to its own token file; orgs not listed use TokenFile.
+	TokenFiles map[string]string
+}
+
+// TokenFileFor returns the token file for orgUUID and whether it came from TokenFiles.
+func (c *OIDCProviderConfig) TokenFileFor(orgUUID string) (string, bool) {
+	if path, ok := c.TokenFiles[orgUUID]; ok {
+		return path, true
+	}
+	// Org UUIDs are case-insensitive, and config loading may lowercase map keys.
+	for org, path := range c.TokenFiles {
+		if strings.EqualFold(org, orgUUID) {
+			return path, true
+		}
+	}
+	return c.TokenFile, false
 }
 
 // ProviderName returns the provider name for custom OIDC.

@@ -64,10 +64,10 @@ func newTestAuth(t *testing.T, token string) (*OIDCAuth, string) {
 
 func TestNewOIDCAuthValidatesConfig(t *testing.T) {
 	_, err := NewOIDCAuth(nil)
-	assert.ErrorContains(t, err, "token_file is required")
+	assert.ErrorContains(t, err, "requires a token file")
 
 	_, err = NewOIDCAuth(&cloudauthconfig.OIDCProviderConfig{})
-	assert.ErrorContains(t, err, "token_file is required")
+	assert.ErrorContains(t, err, "requires a token file")
 
 	_, err = NewOIDCAuth(&cloudauthconfig.OIDCProviderConfig{TokenFile: "relative/token"})
 	assert.ErrorContains(t, err, "absolute path")
