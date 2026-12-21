@@ -26,6 +26,7 @@ go_library(
         "//pkg/orchestrator",
         "//pkg/orchestrator/model",
         "//pkg/redact",
+        "//pkg/util/kubernetes/sharedinformers",
         "//pkg/util/log",
         "@io_k8s_apimachinery//pkg/api/meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",

@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/redact"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/sharedinformers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -30,11 +31,25 @@ const (
 	HelmReleaseLabelSelector = "owner=helm"
 	// NonHelmReleaseLabelSelector excludes the ConfigMaps Helm uses to store releases.
 	NonHelmReleaseLabelSelector = "owner!=helm"
+	// UnassignedPodsFieldSelector selects the pods that are not scheduled yet.
+	UnassignedPodsFieldSelector = "spec.nodeName="
 )
 
 // typedInformer returns the informer of a resource from the typed informer factory. It is the default informer.
 func typedInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
+	if informer, ok, err := sharedInformer(f, sharedinformers.Key{GVR: gvr}); ok || err != nil {
+		return informer, err
+	}
 	return informerIn(typedInformers(f.InformerFactory), gvr)
+}
+
+// sharedInformer returns the process-wide informer of a key, when the check shares its informers and the key can be
+// shared.
+func sharedInformer(f *collectors.OrchestratorInformerFactory, key sharedinformers.Key) (cache.SharedIndexInformer, bool, error) {
+	if f.Shared == nil {
+		return nil, false, nil
+	}
+	return f.Shared.Informer(key)
 }
 
 // dynamicInformer returns the informer of a resource from the dynamic informer factory, which stores unstructured
@@ -63,6 +78,9 @@ func vpaInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVers
 
 // unassignedPodInformer watches the pods that are not scheduled yet.
 func unassignedPodInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
+	if informer, ok, err := sharedInformer(f, sharedinformers.Key{GVR: gvr, FieldSelector: UnassignedPodsFieldSelector}); ok || err != nil {
+		return informer, err
+	}
 	return informerIn(typedInformers(f.UnassignedPodInformerFactory), gvr)
 }
 

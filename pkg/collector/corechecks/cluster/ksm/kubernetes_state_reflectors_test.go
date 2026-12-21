@@ -152,7 +152,12 @@ func startReflectorTestRun(t *testing.T, instance *KSMConfig, collectors []strin
 		run.mu.Unlock()
 		return false, nil, nil
 	})
+	startKSMOnClient(t, run, client, instance, collectors, legacy)
+	return run
+}
 
+func startKSMOnClient(t *testing.T, run *reflectorTestRun, client *fakeclientset.Clientset, instance *KSMConfig, collectors []string, legacy bool) {
+	t.Helper()
 	k := newKSMCheck(core.NewCheckBase(CheckName), instance, taggerfxmock.SetupFakeTagger(t), nil)
 	instance.LabelJoins = defaultLabelJoins()
 	k.processLabelJoins()
@@ -176,7 +181,6 @@ func startReflectorTestRun(t *testing.T, instance *KSMConfig, collectors []strin
 		}
 	}
 	run.check = k
-	return run
 }
 
 // snapshot returns every emitted metric as "family{labels} value", sorted.

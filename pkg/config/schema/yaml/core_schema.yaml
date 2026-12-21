@@ -9546,6 +9546,19 @@ properties:
       - `statefulsets.apps`
       - `pods`
       - `nodes`
+  kubernetes_shared_informers:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        tags:
+        - full-agent-only:true
+        comment: |-
+          Experimental. Lets the kubernetes_state_core and orchestrator checks that run in the same process
+          watch deployments, replicasets and unassigned pods through one shared informer.
   language_detection:
     node_type: section
     type: object

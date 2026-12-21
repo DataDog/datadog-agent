@@ -19,7 +19,6 @@ import (
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
@@ -44,6 +43,7 @@ import (
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/sharedinformers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -213,6 +213,9 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 		return err
 	}
 
+	if o.orchestratorInformerFactory != nil && o.orchestratorInformerFactory.Shared != nil {
+		o.orchestratorInformerFactory.Shared.Release()
+	}
 	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient, o.instance.Namespace)
 
 	// With manifests_only, the bundle sends nothing, so the check does not create it.
@@ -322,6 +325,9 @@ func (o *OrchestratorCheck) refreshInfraTags() {
 func (o *OrchestratorCheck) Cancel() {
 	log.Infoc(fmt.Sprintf("Shutting down informers used by the check '%s'", o.ID()), orchestrator.ExtraLogContext...)
 	close(o.stopCh)
+	if o.orchestratorInformerFactory != nil && o.orchestratorInformerFactory.Shared != nil {
+		o.orchestratorInformerFactory.Shared.Release()
+	}
 	// flush and disable terminated resource bundle
 	if o.collectorBundle != nil {
 		o.collectorBundle.GetTerminatedResourceBundle().Disable()
@@ -333,7 +339,7 @@ func (o *OrchestratorCheck) Cancel() {
 
 func getOrchestratorInformerFactory(apiClient *apiserver.APIClient, namespace string) *collectors.OrchestratorInformerFactory {
 	unassignedPodsTweakListOptions := func(options *metav1.ListOptions) {
-		options.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", "").String()
+		options.FieldSelector = registry.UnassignedPodsFieldSelector
 	}
 	helmReleasesTweakListOptions := func(options *metav1.ListOptions) {
 		options.LabelSelector = registry.HelmReleaseLabelSelector
@@ -345,6 +351,9 @@ func getOrchestratorInformerFactory(apiClient *apiserver.APIClient, namespace st
 		DynamicInformerFactory:       dynamicinformer.NewFilteredDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval, namespace, nil),
 		VPAInformerFactory:           vpai.NewSharedInformerFactoryWithOptions(apiClient.VPAInformerClient, defaultResyncInterval, vpai.WithNamespace(namespace)),
 		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace), informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
+	}
+	if sharedinformers.Enabled() {
+		of.Shared = collectors.NewSharedInformers(sharedinformers.Global(), apiClient.InformerCl, namespace)
 	}
 	of.ClusterDynamicInformerFactory = of.DynamicInformerFactory
 	if namespace != "" {

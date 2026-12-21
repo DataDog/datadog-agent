@@ -55,6 +55,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/sharedinformers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/util/retry"
@@ -593,6 +594,9 @@ func (k *KSMCheck) startStores(builder *kubestatemetrics.Builder, cr customResou
 	}
 
 	builder.WithResync(time.Duration(resyncPeriod) * time.Second)
+	if sharedinformers.Enabled() {
+		builder.WithSharedInformers(sharedinformers.Global())
+	}
 
 	builder.WithGenerateStoresFunc(builder.GenerateStores)
 

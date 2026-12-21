@@ -30,4 +30,6 @@ type OrchestratorInformerFactory struct {
 	ConfigMapMetadataInformerFactory metadatainformer.SharedInformerFactory
 	// SecretMetadataInformerFactory watches Secret metadata.
 	SecretMetadataInformerFactory metadatainformer.SharedInformerFactory
+	// Shared, when set, serves the resources that other checks of the process also watch.
+	Shared *SharedInformers
 }

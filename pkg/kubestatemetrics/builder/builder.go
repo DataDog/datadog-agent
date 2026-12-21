@@ -41,6 +41,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/kubestatemetrics/store"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/sharedinformers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
@@ -68,6 +69,8 @@ type Builder struct {
 	callbackEnabledResources map[string]bool // resource types that should have callbacks enabled
 
 	extraFamilyGenerators map[reflect.Type][]generator.FamilyGenerator
+
+	sharedInformers *sharedinformers.Registry
 
 	eventCallbacks map[string]map[store.StoreEventType]store.StoreEventCallback
 	eventMutex     sync.RWMutex
@@ -280,7 +283,7 @@ func GenerateStores[T any](
 			// Pods are handled differently because depending on the configuration
 			// they're collected from the API server or the Kubelet.
 			handlePodCollection(b, store, client, listWatchFunc, corev1.NamespaceAll, useAPIServerCache)
-		} else {
+		} else if !b.startSharedInformer(expectedType, store, client, corev1.NamespaceAll, b.fieldSelectorFilter, useAPIServerCache) {
 			listWatcher := listWatchFunc(client, corev1.NamespaceAll, b.fieldSelectorFilter)
 			b.startReflector(expectedType, store, listWatcher, useAPIServerCache)
 		}
@@ -295,7 +298,7 @@ func GenerateStores[T any](
 			// Pods are handled differently because depending on the configuration
 			// they're collected from the API server or the Kubelet.
 			handlePodCollection(b, store, client, listWatchFunc, ns, useAPIServerCache)
-		} else {
+		} else if !b.startSharedInformer(expectedType, store, client, ns, b.fieldSelectorFilter, useAPIServerCache) {
 			listWatcher := listWatchFunc(client, ns, b.fieldSelectorFilter)
 			b.startReflector(expectedType, store, listWatcher, useAPIServerCache)
 		}
@@ -443,6 +446,11 @@ func handlePodCollection[T any](b *Builder, store cache.Store, client T, listWat
 		// spec.nodeName is set to empty for unassigned pods. This ignores
 		// b.fieldSelectorFilter, but I think it's not used.
 		fieldSelector = "spec.nodeName="
+		// Only unassigned pods are shared: the orchestrator check never watches all pods, so a shared informer of
+		// all pods would only keep every pod in memory.
+		if b.startSharedInformer(&corev1.Pod{}, store, client, namespace, fieldSelector, useAPIServerCache) {
+			return
+		}
 	}
 
 	listWatcher := listWatchFunc(client, namespace, fieldSelector)
