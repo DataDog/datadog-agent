@@ -6,4 +6,10 @@ fixes:
     the ``FIELDS`` block is missing, as in ``HSETEX key seconds field value``,
     or when ``numfields`` is missing or invalid. Condition and expiration flags
     placed after the field/value pairs, such as ``EX 60``, are now kept instead
-    of being replaced with ``?``.
+    of being replaced with ``?``. For ``HSETEX`` and ``MSETEX``, an ``EX``,
+    ``PX``, ``EXAT`` or ``PXAT`` flag is only kept when its argument is an
+    integer, so a non-numeric argument after it is now replaced with ``?``.
+  - |
+    APM: Redis obfuscation now replaces the username of the ``USER`` filter in
+    ``CLIENT KILL`` commands with ``?``, as it already does for ``ACL``
+    commands.

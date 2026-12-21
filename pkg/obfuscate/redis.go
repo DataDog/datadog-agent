@@ -147,6 +147,18 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			args = args[:2]
 		}
 
+	case "CLIENT":
+		// Obfuscate the username of the USER filter, like ACL does.
+		// • CLIENT KILL ip:port
+		// • CLIENT KILL [ID client-id] [TYPE type] [USER username] [ADDR ip:port] [LADDR ip:port] [SKIPME yes|no] [MAXAGE maxage] ...
+		if strings.ToUpper(args[0]) == "KILL" {
+			for i := 1; i+1 < len(args); i += 2 {
+				if strings.ToUpper(args[i]) == "USER" {
+					args[i+1] = "?"
+				}
+			}
+		}
+
 	case "APPEND", "GETSET", "LPOS", "GEORADIUSBYMEMBER", "GEORADIUSBYMEMBER_RO",
 		"PUBLISH", "SETNX", "SISMEMBER", "SPUBLISH", "ZRANK", "ZREVRANK", "ZSCORE":
 		// Obfuscate 2nd argument:
@@ -705,12 +717,21 @@ func obfuscateRedisCompareValues(args []string, start int) {
 // skipRedisExpireFlags returns the index of the first argument at or after i
 // that is neither one of the given condition flags nor an expiration flag, as
 // accepted by MSETEX (NX, XX) and HSETEX (FNX, FXX).
+//
+// An expiration flag only counts as one when its argument is an integer, as
+// Redis requires: otherwise the flag is returned as an unknown argument, so a
+// field or value that happens to be named EX can't keep the value after it.
 func skipRedisExpireFlags(args []string, i int, condition1, condition2 string) int {
 	for i < len(args) {
 		switch strings.ToUpper(args[i]) {
 		case condition1, condition2, "KEEPTTL":
 			i++
 		case "EX", "PX", "EXAT", "PXAT":
+			if i+1 < len(args) {
+				if _, err := strconv.ParseInt(args[i+1], 10, 64); err != nil {
+					return i
+				}
+			}
 			i += 2 // seconds|milliseconds|unix-time
 		default:
 			return i
