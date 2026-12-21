@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    ``agent dogstatsd-stats --json`` and ``agent dogstatsd-stats --pretty-json`` now
+    print only JSON to standard output. Previously, a progress message was printed
+    before the JSON, so the output could not be parsed by JSON tools.
