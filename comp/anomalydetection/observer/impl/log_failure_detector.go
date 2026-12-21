@@ -7,50 +7,67 @@ package observerimpl
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
-	"sort"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
-// LogFailureDetectorName identifies the experimental history-free error rule.
+// LogFailureDetectorName identifies the error-rate changepoint detector.
 const LogFailureDetectorName = "log_failure"
 
-// The qualification rule is fixed: at least logFailureMinErrors errors across
-// at least logFailureMinIntervals five-second intervals in the last
-// logFailureWindowSeconds.
-const (
-	logFailureMinErrors           = 3
-	logFailureMinIntervals        = 2
-	logFailureWindowSeconds int64 = 30
-)
-
-// LogFailureConfig holds the detector's scorer weight.
+// LogFailureConfig configures the ScanMW error-rate detector and its anomaly
+// scorer weight multiplier.
 type LogFailureConfig struct {
-	FailureWeight float64 `json:"failure_weight"`
+	FailureWeight     float64 `json:"failure_weight"`
+	MinPoints         int     `json:"min_points"`
+	MaxPoints         int     `json:"max_points"`
+	MinSegment        int     `json:"min_segment"`
+	MinRelativeChange float64 `json:"min_relative_change"`
+	MinDelta          float64 `json:"min_delta"`
 }
 
 const (
-	// defaultLogFailureWeight multiplies each log_failure detection's scorer
-	// contribution (1.0 = ordinary weight, 4.0 = 4x series contribution).
-	defaultLogFailureWeight = 4.0
-	maxLogFailureWeight     = 6.0
+	// defaultLogFailureWeight weights error-rate changepoints as 4x an ordinary
+	// ScanMW series so they meaningfully amplify corroborating anomalies while
+	// still staying below HighThreshold on a single one-shot changepoint.
+	defaultLogFailureWeight            = 4.0
+	maxLogFailureWeight                = 6.0
+	defaultLogFailureMinPoints         = 30
+	defaultLogFailureMaxPoints         = scanMaxPoints
+	maxLogFailureRetainedPoints        = int(defaultLogCountRetentionSeconds/defaultLogCountBucketSeconds) + 1
+	defaultLogFailureMinSegment        = 12
+	defaultLogFailureMinRelativeChange = defaultStableMinRelativeChange
+	defaultLogFailureMinDelta          = 1.0
 )
 
-// DefaultLogFailureConfig preserves the evaluated repeated-error rule.
+// DefaultLogFailureConfig returns the default error-rate ScanMW configuration.
 func DefaultLogFailureConfig() LogFailureConfig {
-	return LogFailureConfig{FailureWeight: defaultLogFailureWeight}
+	return LogFailureConfig{
+		FailureWeight:     defaultLogFailureWeight,
+		MinPoints:         defaultLogFailureMinPoints,
+		MaxPoints:         defaultLogFailureMaxPoints,
+		MinSegment:        defaultLogFailureMinSegment,
+		MinRelativeChange: defaultLogFailureMinRelativeChange,
+		MinDelta:          defaultLogFailureMinDelta,
+	}
 }
 
 func validLogFailureWeight(weight float64) bool {
-	return !math.IsNaN(weight) && weight > 0 && weight <= maxLogFailureWeight
+	return !math.IsNaN(weight) && !math.IsInf(weight, 0) && weight > 0 && weight <= maxLogFailureWeight
+}
+
+func validNonNegativeFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
 }
 
 // readLogFailureConfig reads the Agent's failure_weight. An invalid value falls
 // back to the default with a warning rather than blocking Observer startup.
+// ScanMW window and gate parameters use calibrated defaults in Agent config and
+// remain overridable via JSON settings in the testbench.
 func readLogFailureConfig(reader ConfigReader, prefix string) any {
 	cfg := DefaultLogFailureConfig()
 	key := prefix + "failure_weight"
@@ -69,51 +86,77 @@ func (cfg LogFailureConfig) validate() error {
 	if !validLogFailureWeight(cfg.FailureWeight) {
 		return errors.New("log_failure failure_weight must be in (0, 6]")
 	}
+	if cfg.MinPoints < 1 || cfg.MinPoints > maxLogFailureRetainedPoints {
+		return fmt.Errorf("log_failure min_points must be in [1, %d]", maxLogFailureRetainedPoints)
+	}
+	if cfg.MaxPoints < cfg.MinPoints || cfg.MaxPoints > maxLogFailureRetainedPoints {
+		return fmt.Errorf("log_failure max_points must be in [min_points, %d]", maxLogFailureRetainedPoints)
+	}
+	if cfg.MinSegment < 1 || cfg.MinSegment > cfg.MaxPoints/2 {
+		return errors.New("log_failure min_segment must be between 1 and max_points/2")
+	}
+	if !validNonNegativeFinite(cfg.MinRelativeChange) {
+		return errors.New("log_failure min_relative_change must be a non-negative finite number")
+	}
+	if !validNonNegativeFinite(cfg.MinDelta) {
+		return errors.New("log_failure min_delta must be a non-negative finite number")
+	}
 	return nil
 }
 
-// LogFailureDetector checks completed error-count intervals. It shares extraction,
-// scope and classification with the statistical candidate, without model warmup.
-// Runtime state is bounded by storage admission and removed on series eviction.
+// LogFailureDetector detects upward changepoints in per-service error-count
+// series using a dedicated ScanMWDetector. It bypasses MetricKindMatcher so
+// both all-zero healthy baselines and noisy chronic error baselines are tracked
+// cleanly, while suppressing downward recovery transitions after ScanMW
+// re-baselines on them.
 type LogFailureDetector struct {
-	config       LogFailureConfig
-	checkedUpTo  int64
-	cachedSeries []observer.SeriesMeta
-	cachedGen    uint64
-	ready        bool
-	points       []observer.Point
-	lastRead     map[observer.SeriesRef]seriesStatus
+	config   LogFailureConfig
+	detector *ScanMWDetector
 }
 
-// NewLogFailureDetector returns a detector requiring at least three errors in
-// at least two occupied five-second intervals in the last thirty seconds.
+// NewLogFailureDetector constructs a LogFailureDetector with default settings.
 func NewLogFailureDetector() *LogFailureDetector {
 	return newLogFailureDetector(DefaultLogFailureConfig())
 }
 
 // newLogFailureDetector receives configuration validated by the catalog.
 func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
-	return &LogFailureDetector{config: cfg, lastRead: make(map[observer.SeriesRef]seriesStatus)}
+	scan := NewScanMWDetector(ScanMWConfig{
+		MinPoints:  cfg.MinPoints,
+		MaxPoints:  cfg.MaxPoints,
+		MinSegment: cfg.MinSegment,
+	})
+	// Mirror ScanMW's normalized window parameters so effectiveConfig reflects
+	// the live detector even when callers construct LogFailureConfig directly.
+	cfg.MinPoints = scan.config.MinPoints
+	cfg.MaxPoints = scan.config.MaxPoints
+	cfg.MinSegment = scan.config.MinSegment
+	return &LogFailureDetector{
+		config:   cfg,
+		detector: scan,
+	}
 }
 
 func (d *LogFailureDetector) effectiveConfig() any { return d.config }
 
 func (d *LogFailureDetector) DetectorPointWindow() observer.DetectorPointWindow {
-	return observer.DetectorPointWindow{MinPoints: logFailureMinIntervals, MaxPoints: int(logFailureWindowSeconds / defaultLogCountBucketSeconds)}
+	return d.detector.DetectorPointWindow()
 }
-func (*LogFailureDetector) Name() string  { return LogFailureDetectorName }
-func (d *LogFailureDetector) Ready() bool { return d.ready }
-func (d *LogFailureDetector) Reset()      { *d = *newLogFailureDetector(d.config) }
-func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) {
-	for _, ref := range refs {
-		delete(d.lastRead, ref)
-	}
-	// Do not retain descriptors/tags for evicted scopes until the next Detect.
-	d.cachedSeries = nil
-}
+
+func (*LogFailureDetector) Name() string                             { return LogFailureDetectorName }
+func (d *LogFailureDetector) Ready() bool                            { return d.detector.Ready() }
+func (d *LogFailureDetector) Reset()                                 { d.detector.Reset() }
+func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) { d.detector.RemoveSeries(refs) }
+
 func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	var out observer.DetectionResult
 	if slices.Contains(filter.ExcludeNamespaces, LogErrorCountExtractorName) {
+		return out
+	}
+	if filter.Namespace != "" && filter.Namespace != LogErrorCountExtractorName {
+		return out
+	}
+	if filter.MetricType != nil && *filter.MetricType != metrics.CountType {
 		return out
 	}
 	if len(filter.MetricAggregations) > 0 {
@@ -124,75 +167,40 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	} else if len(filter.Aggregations) > 0 && !slices.Contains(filter.Aggregations, observer.AggregateSum) {
 		return out
 	}
-	// No model warmup: ready from the first check, so the baseline window
-	// starts with the Observer rather than at the first failure.
-	d.ready = true
-	if d.cachedSeries == nil || d.cachedGen != storage.SeriesGeneration() {
-		selection := detectorSeriesFilter(filter)
-		selection.Namespace = LogErrorCountExtractorName
-		selection.NamePattern = logErrorCountMetric
-		d.cachedSeries = storage.ListSeries(selection)
-		d.cachedGen = storage.SeriesGeneration()
+
+	innerFilter := observer.DetectionFilter{
+		Namespace:         LogErrorCountExtractorName,
+		MetricKind:        filter.MetricKind,
+		MetricType:        filter.MetricType,
+		ExcludeNamespaces: filter.ExcludeNamespaces,
+		Aggregations:      []observer.Aggregate{observer.AggregateSum},
 	}
-	// Completed buckets are flushed before detectors run, so buckets after the
-	// previous check are exactly the newly visible ones. A first check has no
-	// such boundary and judges only the latest bucket, so a reset does not
-	// re-report retained history.
-	newAfter := d.checkedUpTo
-	if newAfter == 0 {
-		newAfter = dataTime - defaultLogCountBucketSeconds
+	result := d.detector.Detect(storage, dataTime, innerFilter)
+	if len(result.Anomalies) == 0 {
+		return out
 	}
-	d.checkedUpTo = dataTime
-	for _, meta := range d.cachedSeries {
-		status := seriesStatus{pointCount: storage.PointCountUpTo(meta.Ref, dataTime), writeGeneration: storage.WriteGeneration(meta.Ref)}
-		if previous, ok := d.lastRead[meta.Ref]; ok && status == previous {
+
+	out.Anomalies = make([]observer.Anomaly, 0, len(result.Anomalies))
+	for _, anomaly := range result.Anomalies {
+		if anomaly.Source.Name != logErrorCountMetric || anomaly.LevelChange == nil {
 			continue
 		}
-		d.lastRead[meta.Ref] = status
-		// Analysis advances only when input arrives, so a bucket can become
-		// visible long after it completed. Judge each new bucket by the window
-		// ending at that bucket: late analysis neither drops nor re-reports it,
-		// and zero counts or old buckets cannot renew evidence.
-		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateSum, d.points)
-		latest, total, ok := d.newestQualifiedBucket(d.points, newAfter)
-		if !ok {
+		before := anomaly.LevelChange.BeforeMedian
+		after := anomaly.LevelChange.AfterMedian
+		delta := after - before
+		if math.IsNaN(delta) || math.IsInf(delta, 0) || delta <= 0 || delta < d.config.MinDelta {
 			continue
 		}
-		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateSum}
-		out.Anomalies = append(out.Anomalies, observer.Anomaly{
-			Type:      observer.AnomalyTypeLog,
-			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateSum},
-			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
-			Evidence: observer.EvidenceFailure, WeightMultiplier: d.config.FailureWeight,
-			DebugInfo: &observer.AnomalyDebugInfo{
-				CurrentValue: total, Threshold: logFailureMinErrors,
-				FailureRule: "repeated_application_errors", FailureWindowSeconds: logFailureWindowSeconds,
-				FailureMinIntervals: logFailureMinIntervals,
-			},
-		})
+		if d.config.MinRelativeChange > 0 && !meetsRelativeChange(before, after, d.config.MinRelativeChange) {
+			continue
+		}
+		anomaly.Type = observer.AnomalyTypeLog
+		anomaly.DetectorName = LogFailureDetectorName + ":" + d.detector.Name()
+		anomaly.Evidence = observer.EvidenceFailure
+		anomaly.WeightMultiplier = d.config.FailureWeight
+		out.Anomalies = append(out.Anomalies, anomaly)
 	}
 	return out
-}
-
-// newestQualifiedBucket returns the newest positive bucket after newAfter
-// whose window, ending at that bucket, satisfies the rule. Points are ascending.
-func (d *LogFailureDetector) newestQualifiedBucket(points []observer.Point, newAfter int64) (int64, float64, bool) {
-	for i, candidate := range slices.Backward(points) {
-
-		if candidate.Timestamp <= newAfter {
-			break
-		}
-		if !(candidate.Value > 0) {
-			continue
-		}
-		windowStart := candidate.Timestamp - logFailureWindowSeconds
-		first := sort.Search(i+1, func(j int) bool { return points[j].Timestamp > windowStart })
-		total, occupied := countFailureWindow(points[first:i+1], defaultLogCountBucketSeconds)
-		if total >= logFailureMinErrors && occupied >= logFailureMinIntervals {
-			return candidate.Timestamp, total, true
-		}
-	}
-	return 0, 0, false
 }
 
 func hasLogFailureDetector(registrations []detectorRegistration) bool {
@@ -202,47 +210,6 @@ func hasLogFailureDetector(registrations []detectorRegistration) bool {
 		}
 	}
 	return false
-}
-
-// readErrorCountWindow reads into detector-owned scratch space. Production
-// storage's existing snapshot primitive avoids escaping one callback closure per
-// scope. Instrumented readers and test doubles retain the ordinary reader contract.
-func readErrorCountWindow(storage observer.StorageReader, ref observer.SeriesRef, start, end int64, agg observer.Aggregate, dst []observer.Point) []observer.Point {
-	if reader, ok := storage.(interface {
-		snapshotRange(observer.SeriesRef, int64, int64, observer.Aggregate, []observer.Point) (observer.Series, []observer.Point, bool)
-	}); ok {
-		_, points, ok := reader.snapshotRange(ref, start, end, agg, dst)
-		if !ok {
-			points = points[:0]
-		}
-		return points
-	}
-	dst = dst[:0]
-	storage.ForEachPoint(ref, start, end, agg, func(_ *observer.Series, p observer.Point) {
-		dst = append(dst, p)
-	})
-	return dst
-}
-
-// countFailureWindow counts distinct occupied intervals, rather than samples.
-// Negative or zero values cannot create or renew failure evidence.
-func countFailureWindow(points []observer.Point, interval int64) (total float64, occupied int) {
-	lastInterval := int64(-1)
-	for _, point := range points {
-		if !(point.Value > 0) || math.IsInf(point.Value, 0) {
-			continue
-		}
-		total += point.Value
-		if math.IsInf(total, 1) {
-			total = math.MaxFloat64
-		}
-		bucket := point.Timestamp / interval
-		if bucket != lastInterval {
-			occupied++
-			lastInterval = bucket
-		}
-	}
-	return
 }
 
 // withLogFailureFilters hides error-count series from every other detector.

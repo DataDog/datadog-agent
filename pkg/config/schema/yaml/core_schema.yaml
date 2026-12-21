@@ -5841,8 +5841,8 @@ properties:
                 type: boolean
                 default: false
                 description: |
-                  Detect repeated application errors without statistical warmup: three or more ERROR-level
-                  logs across two five-second intervals within thirty seconds, per host, service and environment.
+                  Detect upward changepoints in per-service application error rates using an increase-only
+                  ScanMW detector over five-second error-count buckets scoped per host, service and environment.
                   While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
                   Does not activate Observer by itself.
               failure_weight:
