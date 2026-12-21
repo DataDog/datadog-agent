@@ -5,3 +5,5 @@ security:
     addresses and additional cloud metadata and credential endpoints by default.
     This protection can be disabled with
     ``private_action_runner.http_allow_imds_endpoint``.
+    Thanks to `Mehmet Can Gunes <https://mehmetcangunes.com/>`_ for reporting
+    this issue.
