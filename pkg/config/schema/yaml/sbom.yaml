@@ -44,6 +44,12 @@ properties:
         - os
         items:
           type: string
+          enum:
+          - os
+          - languages
+        contains:
+          const: os
+        uniqueItems: true
         visibility: public
         description: |-
           Analyzers of the host scan, and of the container scans of an Agent
@@ -58,6 +64,8 @@ properties:
         node_type: setting
         type: integer
         default: 600
+        minimum: 1
+        maximum: 604800
         comment: Integer seconds
         visibility: public
         description: |-
@@ -101,6 +109,12 @@ properties:
         - os
         items:
           type: string
+          enum:
+          - os
+          - languages
+        contains:
+          const: os
+        uniqueItems: true
         visibility: public
         description: |-
           Analyzers of the container image scan. os reads the packages of the OS
@@ -151,6 +165,8 @@ properties:
         node_type: setting
         type: integer
         default: 600
+        minimum: 1
+        maximum: 604800
         comment: Integer seconds
         visibility: public
         description: |-

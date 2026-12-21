@@ -13,6 +13,8 @@ properties:
     node_type: setting
     type: string
     default: default
+    minLength: 1
+    maxLength: 100
     visibility: public
     description: |-
       Namespace can be used to disambiguate devices with the same IP.
@@ -268,6 +270,82 @@ properties:
         default: []
         items:
           type: object
+          properties:
+            network_address:
+              type: string
+              description: CIDR network address to scan for SNMP devices.
+            ignored_ip_addresses:
+              type: array
+              items:
+                type: string
+              description: List of IP addresses to ignore during discovery.
+            loader:
+              type: string
+              description: Check loader to use for this network configuration.
+            snmp_version:
+              enum:
+              - 1
+              - 2
+              - 3
+              - '1'
+              - '2'
+              - '2c'
+              - '3'
+              description: SNMP protocol version to use.
+            tags:
+              type: array
+              items:
+                type: string
+              description: List of tags to attach to discovered devices.
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: UDP port for SNMP communications.
+            community_string:
+              type: string
+              description: Community string for SNMP v1 and v2c authentication.
+            user:
+              type: string
+              description: SNMP v3 username for authentication.
+            authProtocol:
+              type: string
+              description: Authentication protocol for SNMP v3.
+              pattern: ^(?i:md5|sha|sha224|sha256|sha384|sha512)$
+            authKey:
+              type: string
+              description: Authentication key for SNMP v3.
+            privProtocol:
+              type: string
+              description: Privacy protocol for SNMP v3 encryption.
+              pattern: ^(?i:des|aes|aes192|aes192c|aes256|aes256c)$
+            privKey:
+              type: string
+              description: Privacy key for SNMP v3 encryption.
+            ping:
+              type: object
+              description: ICMP ping configuration for device health monitoring.
+              properties:
+                enabled:
+                  type: boolean
+                  description: Flag to enable ICMP ping monitoring.
+                timeout:
+                  type: integer
+                  minimum: 100
+                  maximum: 30000
+                  description: Timeout in milliseconds for ping requests.
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  description: Number of ping packets to send per check.
+                linux:
+                  type: object
+                  description: Linux-specific ping configuration.
+                  properties:
+                    use_raw_socket:
+                      type: boolean
+                      description: Flag to use raw sockets for privileged ping.
         visibility: public
         description: |-
           The actual list of configurations used to discover SNMP devices in various subnets.
@@ -750,6 +828,20 @@ properties:
         default: []
         items:
           type: object
+          properties:
+            flow_type:
+              type: string
+              description: Type of flow protocol to listen for.
+              enum:
+              - netflow5
+              - netflow9
+              - ipfix
+              - sflow5
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: UDP port to listen on for flow data.
         visibility: public
         description: |-
           This section configures one or more listeners ports that will receive flow traffic.

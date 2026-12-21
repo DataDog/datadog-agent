@@ -9,6 +9,7 @@ package runtime
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
@@ -191,8 +192,9 @@ func printSecurityProfileMessage(msg *api.SecurityProfileMessage) {
 	for imageTag, ctx := range msg.GetProfileContexts() {
 		fmt.Printf("%s  - %s:\n", prefix, imageTag)
 		fmt.Printf("%s    tags: %v\n", prefix, ctx.GetTags())
-		fmt.Printf("%s    first seen: %v\n", prefix, timeResolver.ResolveMonotonicTimestamp(ctx.GetFirstSeen()))
-		fmt.Printf("%s    last seen: %v\n", prefix, timeResolver.ResolveMonotonicTimestamp(ctx.GetLastSeen()))
+		// the first and last seen of a version are wall clock times, in nanoseconds since the epoch
+		fmt.Printf("%s    first seen: %v\n", prefix, time.Unix(0, int64(ctx.GetFirstSeen())))
+		fmt.Printf("%s    last seen: %v\n", prefix, time.Unix(0, int64(ctx.GetLastSeen())))
 		for et, state := range ctx.GetEventTypeState() {
 			fmt.Printf("%s    . %s: %s\n", prefix, et, state.GetEventProfileState())
 			fmt.Printf("%s      last anomaly: %v\n", prefix, timeResolver.ResolveMonotonicTimestamp(state.GetLastAnomalyNano()))

@@ -567,6 +567,13 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			for i := range values {
 				values[i].Timestamp = int64(time.Now().UnixMilli())
 
+				// NVLink 5.0 (Blackwell) only. On older generations it would tie with
+				// ERROR_DL_RECOVERY, which reports the same metric.
+				if values[i].FieldId == nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS && opts.nvlinkGeneration > 0 && opts.nvlinkGeneration < 7 {
+					values[i].NvmlReturn = uint32(nvml.ERROR_NOT_SUPPORTED)
+					continue
+				}
+
 				if mockFieldValue := mock.getFieldValue(values[i].FieldId, values[i].ScopeId); mockFieldValue != nil {
 					ApplyMockFieldValue(&values[i], *mockFieldValue)
 					continue

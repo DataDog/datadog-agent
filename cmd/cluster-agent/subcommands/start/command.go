@@ -158,11 +158,13 @@ import (
 
 	corecheckLoader "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/helm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/kubernetesapiserver"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulerevents"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulergoodput"
 	"github.com/DataDog/datadog-agent/pkg/collector/python"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 
@@ -333,6 +335,7 @@ func start(log log.Component,
 	helmactions helmactions.Component,
 	kubeActions kubeactionscomp.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
+	gpuTopologyGate *gputopologygate.Gate,
 ) error {
 	stopCh := make(chan struct{})
 
@@ -578,7 +581,7 @@ func start(log log.Component,
 	}
 
 	// Set up check collector
-	registerChecks(wmeta, taggerComp, config, statusComponent, diagnoseComp, ipc)
+	registerChecks(wmeta, taggerComp, config, statusComponent, diagnoseComp, ipc, gpuTopologyGate)
 	ac.AddScheduler("check", pkgcollector.InitCheckScheduler(option.New(collector), demultiplexer, logReceiver, taggerComp, filterStore), true)
 
 	// start the autoconfig, this will immediately run any configured check
@@ -987,11 +990,13 @@ func initializeRemoteConfigClient(rcService rccomp.Component, config config.Comp
 	return rcClient, nil
 }
 
-func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component, statusComponent status.Component, diagnoseComp diagnose.Component, ipc ipc.Component) {
+func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component, statusComponent status.Component, diagnoseComp diagnose.Component, ipc ipc.Component, gpuTopologyGate *gputopologygate.Gate) {
 	corecheckLoader.RegisterCheck(kubernetesapiserver.CheckName, kubernetesapiserver.Factory(tagger))
 	corecheckLoader.RegisterCheck(ksm.CheckName, ksm.Factory(tagger, nil)) // wmeta is not used in KSM when running from cluster-agent, so we can pass nil here
 	corecheckLoader.RegisterCheck(helm.CheckName, helm.Factory())
 	corecheckLoader.RegisterCheck(orchestrator.CheckName, orchestrator.Factory(wlm, cfg, tagger))
 	corecheckLoader.RegisterCheck(schedulerevents.CheckName, schedulerevents.Factory(wlm, tagger, cfg))
+	corecheckLoader.RegisterCheck(gputopology.CheckName, gputopology.Factory(wlm, tagger, cfg, gpuTopologyGate))
+	corecheckLoader.RegisterCheck(schedulergoodput.CheckName, schedulergoodput.Factory(wlm, tagger, cfg))
 	corecheckLoader.RegisterCheck(agentprofiling.CheckName, agentprofiling.Factory(clusterAgentFlare.NewCreator(cfg, statusComponent, diagnoseComp, ipc), cfg))
 }

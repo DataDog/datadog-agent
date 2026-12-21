@@ -33,10 +33,12 @@
 //     plugin down).
 //  5. tainted: a NoSchedule/NoExecute taint that is not tolerated. Tolerated
 //     means: by the Kueue flavor tolerations, by Topology.AssumedTolerations,
-//     or a NoSchedule taint keyed on the resource being counted
-//     (ExtendedResourceToleration adds that toleration to pods requesting
-//     the resource; GKE taints GPU pools nvidia.com/gpu=present:NoSchedule).
-//     It adds none for NoExecute, nor for another vendor's resource.
+//     or, with Topology.ExtendedResourceToleration (KAI), a NoSchedule taint
+//     keyed on the resource being counted (ExtendedResourceToleration adds
+//     that toleration to pods requesting the resource; GKE taints GPU pools
+//     nvidia.com/gpu=present:NoSchedule). It adds none for NoExecute, nor for
+//     another vendor's resource. Kueue TAS doesn't apply it: it places a
+//     workload from its pod template, before the pods exist.
 //  6. in_topology.
 //
 // A node is attributed to the whole-GPU resources (nvidia.com/gpu,

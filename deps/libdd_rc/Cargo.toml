@@ -1,0 +1,19 @@
+[package]
+name = "libdd-rc-agent-deps"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[lib]
+path = "lib.rs"
+
+# rc-x509-ffi, which Bazel links into a static library for the Go client
+# (deps/libdd_rc/BUILD.bazel). The x509 client is not built into FIPS-flavor
+# Agents yet.
+[dependencies]
+# Not used directly: inheriting it applies the workspace's minimum (aws-lc-sys
+# 0.46), which rc-crypto's AWS-LC backend needs.
+aws-lc-rs.workspace = true
+rc-x509-ffi.workspace = true

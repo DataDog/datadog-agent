@@ -54,7 +54,7 @@ Linux only.
 - `bazel test //pkg/collector/sharedlibrary/rustchecks/checks/datasecurity:datasecurity_test`
 - Keep `BUILD.bazel` and `Cargo.toml` in sync when changing sources, deps or features.
 - To add a crate dependency, follow
-  [Adding Dependencies to an Existing Component](../../../../../../doc/guidelines/languages/RUST.md#adding-dependencies-to-an-existing-component).
+  [Adding Dependencies to an Existing Component](../../../../../../doc/contrib/code/rust.md#adding-dependencies-to-an-existing-component).
 - `datasecurity_package` (from `dd_rust_check` in `../../rust_check.bzl`) installs the library into
   `checks.d`; it ships because it is listed in `ENABLED_CHECKS` in `../../BUILD.bazel`.
 
