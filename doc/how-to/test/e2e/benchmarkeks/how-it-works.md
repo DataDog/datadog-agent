@@ -218,6 +218,8 @@ avg:datadog.agent.checks_execution_time{kube_cluster_name:<cluster>,
 
 Each point is the average, over the instances of the check and the scrapes of the minute, of the duration of their last run. A scrape and a run both happen every 15 seconds, so this is close to the mean duration of the runs, without being exactly it: a run can be scraped twice, or not at all. Each block then contributes the mean of its points, like for the other metrics.
 
+That mean dilutes an instance slower than the others, such as the `kubelet` check on one node. So the report also shows the spread of the run time of each check over its instances, for each version: the test queries the same series by `host,check_id`, as the instances of a check on several node Agents can share a configuration, hence a `check_id`. It takes the mean of each instance within each phase, and averages their minimum, median and maximum over the phases. The spread is only informational: the verdict still compares the mean, and a spread the test can't compute is only logged.
+
 The `container` and `containerd` checks aren't timed. They share a 2-second cache of the container stats that whichever runs first fills, and that order changes at each start of the Agent, so their run times swung by up to 97% between the two installations in runs whose profiles showed no change. Their cost still shows in the CPU usage of the node Agents, and their metric samples are still compared.
 
 ## The guards

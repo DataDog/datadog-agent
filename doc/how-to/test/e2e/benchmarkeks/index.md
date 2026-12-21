@@ -84,7 +84,7 @@ The job `new-e2e-containers-benchmarkeks` prints the report at the end of its lo
 - `report.json`, whenever the measurement completes, with every number of the comparison, including the means and the log ratio of each phase;
 - `report.md`, the report of the pull request comment, in the Markdown of GitHub.
 
-In the comment, the results, the versions and the CPU profiles are in collapsed sections. The summary of the results tells whether metrics regressed or improved, and the summary of the versions their commits.
+In the comment, the results, the run times by instance, the versions and the CPU profiles are in collapsed sections. The summary of the results tells whether metrics regressed or improved, and the summary of the versions their commits.
 
 The report gives the times of every phase, then a table like this one, from a CI run comparing two builds of the same Agent code, made when the benchmark ran 2 phases of 20 minutes and [the sleeper pods](how-it-works.md#real-pods-for-the-node-agents) had only 70 containers per node:
 
@@ -105,6 +105,8 @@ The report gives the times of every phase, then a table like this one, from a CI
 **Baseline** and **Comparison** are the averages of each version over the phases, and the value in parentheses in **Change** is their difference. The verdict is ➖ unchanged, ✅ improvement, ❌ regression, or ⚠️ error when the metric couldn't be compared. The percentage comes from the ratios of both versions block by block, averaged over the phases, which [cancels out the machines](statistics.md#cancelling-out-the-machines): it can differ slightly from the ratio of the two columns. [How the test decides](statistics.md) explains the p-value and the verdict.
 
 In this run, three rows are significant, below 0.05 / 11 ≈ 0.0045, but below their thresholds: both memory metrics of the node Agents (−7.3 MiB, under 10 MiB) and the run time of the `kubelet` check (−13.4%, under 20%). Both builds run the same code: these are differences that [escape the p-value](statistics.md#limits), and that the thresholds absorb.
+
+A collapsed section, **Check run times by instance**, then gives the [spread of each run time over the instances of its check](how-it-works.md#check-run-times) for each version: their number, and the minimum, median and maximum of their means. It is also in the `baseline_spread` and `comparison_spread` fields of the results of `report.json`. It doesn't take part in the verdict, but shows whether a single node runs a check much slower than the others.
 
 The report then lists the images of both versions, and links, for each component, to the comparison page of dddev between the CPU profiles of the baseline (A) and of the comparison (B): the Agents upload a profile every 5 minutes throughout the run, which shows where a regression comes from. The profiles are selected by `image_tag`, that is by version as long as the images of the two versions have different tags, from the start of the first phase to the end of the last one, so that a comparison holds those of all the processes of each version, on both installations, rather than the 3 profiles a single process uploads in a phase.
 

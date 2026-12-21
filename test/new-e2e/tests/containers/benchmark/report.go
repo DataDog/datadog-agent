@@ -116,6 +116,10 @@ type Result struct {
 	ExplorerURL string `json:"explorer_url,omitempty"`
 	Comparison
 	Error string `json:"error,omitempty"`
+	// BaselineSpread and ComparisonSpread describe the run time of the check over its
+	// instances, for each version, if known. They only inform: the verdict compares the mean.
+	BaselineSpread   *Spread `json:"baseline_spread,omitempty"`
+	ComparisonSpread *Spread `json:"comparison_spread,omitempty"`
 }
 
 // Compare fills the comparison of the result from the points of the images over the phases
@@ -261,6 +265,8 @@ func (r *Report) Markdown() string {
 		lo.FirstOrEmpty(r.Phases).Block, significanceText, strings.Join(thresholds, "; "))
 	closeDetails(&b)
 
+	r.writeSpreads(&b)
+
 	openDetails(&b, fmt.Sprintf("Baseline %s, comparison %s", r.Baseline.summary(), r.Comparison.summary()))
 	for _, version := range versions {
 		if version.Commit != "" {
@@ -289,6 +295,36 @@ func (r *Report) Markdown() string {
 		closeDetails(&b)
 	}
 	return b.String()
+}
+
+// writeSpreads writes, in a collapsed section, the spread of the run times of the checks over
+// their instances, if any result has one.
+func (r *Report) writeSpreads(b *strings.Builder) {
+	results := lo.Filter(r.Results, func(result Result, _ int) bool {
+		return result.BaselineSpread != nil || result.ComparisonSpread != nil
+	})
+	if len(results) == 0 {
+		return
+	}
+	openDetails(b, "Check run times by instance")
+	b.WriteString("| Component | Metric | Version | Instances | Min | Median | Max |\n")
+	b.WriteString("|---|---|---|--:|--:|--:|--:|\n")
+	for _, result := range results {
+		for _, version := range []struct {
+			name   string
+			spread *Spread
+		}{{"baseline", result.BaselineSpread}, {"comparison", result.ComparisonSpread}} {
+			if version.spread == nil {
+				fmt.Fprintf(b, "| %s | %s | %s | | | | |\n", result.Component, result.metricName(), version.name)
+				continue
+			}
+			fmt.Fprintf(b, "| %s | %s | %s | %d | %s | %s | %s |\n", result.Component, result.metricName(), version.name, version.spread.Instances,
+				result.Unit.format(version.spread.Min, false), result.Unit.format(version.spread.Median, false), result.Unit.format(version.spread.Max, false))
+		}
+	}
+	b.WriteString("\nThe mean run time of each instance of a check within each phase, an instance being a check configuration on a host: Min, Median and Max are the averages over the phases of the smallest, median and largest of these means. " +
+		"They only show whether some instances run slower than others, which the mean of all of them, whose change decides the verdict, hides.\n")
+	closeDetails(b)
 }
 
 // openDetails starts a collapsed section with summary, in HTML: the blank lines let GitHub render

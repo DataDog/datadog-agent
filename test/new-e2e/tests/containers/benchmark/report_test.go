@@ -109,6 +109,31 @@ func TestReportMarkdown(t *testing.T) {
 	assert.True(t, strings.HasPrefix(markdown, "<details>\n"), markdown)
 	assert.True(t, strings.HasSuffix(markdown, "</details>\n\n"), markdown)
 	assert.NotContains(t, markdown, "https://dddev.datadoghq.com/dashboard/abc-def-ghi")
+	// No spread section without spreads
+	assert.NotContains(t, markdown, "Check run times by instance")
+}
+
+func TestReportMarkdownSpreads(t *testing.T) {
+	report := testReport(VerdictUnchanged)
+	runTime := &report.Results[2]
+	runTime.BaselineSpread = &Spread{Instances: 3, Min: 30, Median: 40, Max: 52.5}
+	// A version whose spread is unknown keeps its row, empty
+	markdown := report.Markdown()
+
+	expected := "</details>\n\n<details>\n\n<summary>Check run times by instance</summary>\n\n" +
+		"| Component | Metric | Version | Instances | Min | Median | Max |\n" +
+		"|---|---|---|--:|--:|--:|--:|\n" +
+		"| Node Agent | `kubelet` check run time | baseline | 3 | 30.0 ms | 40.0 ms | 52.5 ms |\n" +
+		"| Node Agent | `kubelet` check run time | comparison | | | | |\n\n" +
+		"The mean run time of each instance"
+	assert.Contains(t, markdown, expected)
+	// Between the results and the versions
+	assert.Less(t, strings.Index(markdown, "Check run times by instance"), strings.Index(markdown, "<summary>Baseline"))
+
+	data, err := json.Marshal(runTime)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"baseline_spread":{"instances":3,"min":30,"median":40,"max":52.5}`)
+	assert.NotContains(t, string(data), "comparison_spread")
 }
 
 func TestReportVerdictSummary(t *testing.T) {

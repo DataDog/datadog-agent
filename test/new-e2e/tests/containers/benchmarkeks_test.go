@@ -625,9 +625,11 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 			Thresholds:  thresholds,
 			QueryA:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantA, scope),
 			QueryB:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantB, scope),
-			ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, checkRunTimeMetric, append([]string{s.clusterTag()}, scope...), []string{"kube_namespace"}, first.From, last.To),
+			ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, checkRunTimeMetric, append([]string{s.clusterTag()}, scope...), []string{"kube_namespace", "host", "check_id"}, first.From, last.To),
 		}
-		report.Results = append(report.Results, s.compareQueries(ctx, result, report.Phases))
+		result = s.compareQueries(ctx, result, report.Phases)
+		result.BaselineSpread, result.ComparisonSpread = s.runTimeSpreads(ctx, timed, report.Phases)
+		report.Results = append(report.Results, result)
 	}
 
 	reportDir := os.Getenv(benchmarkReportDirEnvVar)
@@ -714,6 +716,43 @@ func (s *benchmarkEKSSuite) compareQueries(ctx context.Context, result benchmark
 		installationB, err := s.dddev.query(ctx, result.QueryB, window.From, window.To)
 		return installationA, installationB, err
 	})
+}
+
+// runTimeSpreads returns the spreads of the run times of timed over its instances for the
+// baseline and the comparison images, over the phases of windows, or nil for a version whose
+// spread is unknown. A failure is only logged: the spreads only inform, the verdict compares the
+// mean.
+func (s *benchmarkEKSSuite) runTimeSpreads(ctx context.Context, timed stableCheck, windows []benchmark.Window) (*benchmark.Spread, *benchmark.Spread) {
+	// The instances of a check in the node Agents can share their configuration, hence their
+	// check_id: an instance is a check_id on a host.
+	byVariant := map[string][][][]benchmark.Point{}
+	for _, variant := range []string{scenbenchmarkeks.VariantA, scenbenchmarkeks.VariantB} {
+		query := s.benchmarkQueryBy(checkRunTimeMetric, variant, timed.runTimeScope(), "host,check_id")
+		for _, window := range windows {
+			series, err := s.dddev.querySeries(ctx, query, window.From, window.To)
+			if err != nil {
+				s.T().Logf("No spread of the run times of %s on the %s: %v", timed.check, timed.component, err)
+				return nil, nil
+			}
+			byVariant[variant] = append(byVariant[variant], series)
+		}
+	}
+
+	var baselinePhases, comparisonPhases [][][]benchmark.Point
+	for i := range windows {
+		baseline, comparison := benchmark.SwapInPhase(i, byVariant[scenbenchmarkeks.VariantA][i], byVariant[scenbenchmarkeks.VariantB][i])
+		baselinePhases = append(baselinePhases, baseline)
+		comparisonPhases = append(comparisonPhases, comparison)
+	}
+	spread := func(version string, phases [][][]benchmark.Point) *benchmark.Spread {
+		spread, err := benchmark.InstanceSpread(phases, windows)
+		if err != nil {
+			s.T().Logf("No spread of the run times of %s on the %s for the %s: %v", timed.check, timed.component, version, err)
+			return nil
+		}
+		return &spread
+	}
+	return spread("baseline", baselinePhases), spread("comparison", comparisonPhases)
 }
 
 // reportVersion describes, as version name, the images the installation of variant runs.
