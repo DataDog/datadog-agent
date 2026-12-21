@@ -21,6 +21,7 @@ dd_agent_go_test(
     embed = [":flavor"],
     deps = [
         "//pkg/config/mock",
+        "//pkg/config/setup",
         "@com_github_stretchr_testify//assert",
     ],
 )

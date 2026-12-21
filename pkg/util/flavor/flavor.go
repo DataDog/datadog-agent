@@ -67,6 +67,16 @@ func SetFlavor(flavor string) {
 	if agentFlavor == IotAgent {
 		pkgconfigsetup.Datadog().Set("iot_host", true, pkgconfigmodel.SourceAgentRuntime)
 	}
+
+	// The standalone DogStatsD and IoT Agent packages do not ship Agent Data
+	// Plane, so the data_plane.enabled default must not hand DogStatsD to it.
+	pkgconfigsetup.SetBinaryShipsDataPlane(shipsDataPlane(agentFlavor))
+}
+
+// shipsDataPlane reports whether binaries of the given flavor are packaged with
+// Agent Data Plane.
+func shipsDataPlane(flavor string) bool {
+	return flavor != IotAgent && flavor != Dogstatsd
 }
 
 // GetFlavor gets the running Agent flavor.
