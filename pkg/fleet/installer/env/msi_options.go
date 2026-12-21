@@ -10,22 +10,31 @@ import (
 	"strings"
 )
 
-// MSIOption describes a setup environment variable accepted as a direct MSI property.
+// MSIOption describes an environment variable accepted as a direct MSI property.
+// Ignored options are catalogued so the MSI can warn and omit them from installer handoffs.
 type MSIOption struct {
-	Name   string
-	Secret bool
+	Name    string
+	Secret  bool
+	Ignored bool `json:"Ignored,omitempty"`
 }
 
-// InstallerMSIOptions are the installer-executable environment options exposed as
-// direct MSI properties. Dynamic package override families are expanded against
-// the installed package inventory by ExpandMSIOptions; MSI property lists cannot
-// express wildcards.
+// InstallerMSIOptions are installer-executable environment options exposed as
+// direct MSI properties, plus selectors the MSI must recognize and ignore. Dynamic
+// package override families are expanded against the installed package inventory by
+// ExpandMSIOptions; MSI property lists cannot express wildcards.
 var InstallerMSIOptions = []MSIOption{
 	{Name: envAPIKey, Secret: true},
 	{Name: envSite},
+	{Name: envURL},
 	{Name: envRemoteUpdates},
 	{Name: envOTelCollectorEnabled},
 	{Name: EnvProcessManagerEnabled},
+	{Name: envProcessConfigProcessCollectionEnabled},
+	{Name: envProcessAgentProcessCollectionEnabled},
+	{Name: envProcessConfigContainerCollectionEnabled},
+	{Name: envProcessAgentContainerCollectionEnabled},
+	{Name: envProcessConfigProcessDiscoveryEnabled},
+	{Name: envProcessAgentProcessDiscoveryEnabled},
 	{Name: envMirror},
 	{Name: envRegistryURL},
 	{Name: envRegistryAuth, Secret: true},
@@ -34,19 +43,22 @@ var InstallerMSIOptions = []MSIOption{
 	{Name: envDefaultPackageVersion},
 	{Name: envDefaultPackageInstall},
 	{Name: envApmLibraries},
-	{Name: envAgentMajorVersion},
-	{Name: envAgentMinorVersion},
-	{Name: envAgentDistChannel},
-	{Name: envAgentPipelineID},
+	{Name: envApmLibrariesLegacy},
+	{Name: envAgentFlavor, Ignored: true},
+	{Name: envAgentMajorVersion, Ignored: true},
+	{Name: envAgentMinorVersion, Ignored: true},
+	{Name: envAgentDistChannel, Ignored: true},
+	{Name: envAgentPipelineID, Ignored: true},
 	{Name: envApmLanguages},
 	{Name: envTags},
 	{Name: envExtraTags},
+	{Name: envHostTags},
 	{Name: envHostname},
 	{Name: envDDHTTPProxy, Secret: true},
 	{Name: envDDHTTPSProxy, Secret: true},
 	{Name: envDDNoProxy},
 	{Name: envIsFromDaemon},
-	{Name: envFIPSMode},
+	{Name: envFIPSMode, Ignored: true},
 	{Name: envApmInstrumentationEnabled},
 	{Name: envRuntimeMetricsEnabled},
 	{Name: envLogsInjection},
@@ -59,8 +71,14 @@ var InstallerMSIOptions = []MSIOption{
 	{Name: envAppsecScaEnabled},
 	{Name: envInfrastructureMode},
 	{Name: envLogLevel},
+	{Name: envLogsEnabled},
 	{Name: envDDEnv},
 	{Name: envSystemProbeNetworkEnabled},
+	{Name: envSystemProbeEnsureConfig},
+	{Name: envRuntimeSecurityConfigEnabled},
+	{Name: envComplianceConfigEnabled},
+	{Name: envSbomContainerImageEnabled},
+	{Name: envSbomHostEnabled},
 	{Name: envPrivateActionRunnerSplit},
 	{Name: envAppKey, Secret: true},
 	{Name: envPAREnabled},
@@ -129,7 +147,9 @@ func ExpandMSIOptions(packageNames, imageNames []string) []MSIOption {
 		}
 		for _, suffix := range suffixes {
 			suffix = strings.ToUpper(strings.ReplaceAll(suffix, "-", "_"))
-			options = append(options, MSIOption{Name: family + "_" + suffix, Secret: secret})
+			ignored := suffix == "DATADOG_AGENT" &&
+				(family == envDefaultPackageInstall || family == envDefaultPackageVersion)
+			options = append(options, MSIOption{Name: family + "_" + suffix, Secret: secret, Ignored: ignored})
 		}
 	}
 	slices.SortFunc(options, func(a, b MSIOption) int { return strings.Compare(a.Name, b.Name) })

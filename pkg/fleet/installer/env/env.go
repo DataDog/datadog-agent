@@ -36,6 +36,7 @@ const (
 	envDefaultPackageVersion = "DD_INSTALLER_DEFAULT_PKG_VERSION"
 	envDefaultPackageInstall = "DD_INSTALLER_DEFAULT_PKG_INSTALL"
 	envApmLibraries          = "DD_APM_INSTRUMENTATION_LIBRARIES"
+	envAgentFlavor           = "DD_AGENT_FLAVOR"
 	envAgentMajorVersion     = "DD_AGENT_MAJOR_VERSION"
 	envAgentMinorVersion     = "DD_AGENT_MINOR_VERSION"
 	envAgentDistChannel      = "DD_AGENT_DIST_CHANNEL"
@@ -55,6 +56,23 @@ const (
 	// envFIPSMode is the canonical FIPS toggle, also recognized by
 	// pkg/fleet/installer/setup/defaultscript/default_script.go.
 	envFIPSMode = "DD_FIPS_MODE"
+
+	// default setup script options
+	envURL                                     = "DD_URL"
+	envHostTags                                = "DD_HOST_TAGS"
+	envLogsEnabled                             = "DD_LOGS_ENABLED"
+	envSystemProbeEnsureConfig                 = "DD_SYSTEM_PROBE_ENSURE_CONFIG"
+	envRuntimeSecurityConfigEnabled            = "DD_RUNTIME_SECURITY_CONFIG_ENABLED"
+	envComplianceConfigEnabled                 = "DD_COMPLIANCE_CONFIG_ENABLED"
+	envSbomContainerImageEnabled               = "DD_SBOM_CONTAINER_IMAGE_ENABLED"
+	envSbomHostEnabled                         = "DD_SBOM_HOST_ENABLED"
+	envProcessConfigProcessCollectionEnabled   = "DD_PROCESS_CONFIG_PROCESS_COLLECTION_ENABLED"
+	envProcessAgentProcessCollectionEnabled    = "DD_PROCESS_AGENT_PROCESS_COLLECTION_ENABLED"
+	envProcessConfigContainerCollectionEnabled = "DD_PROCESS_CONFIG_CONTAINER_COLLECTION_ENABLED"
+	envProcessAgentContainerCollectionEnabled  = "DD_PROCESS_AGENT_CONTAINER_COLLECTION_ENABLED"
+	envProcessConfigProcessDiscoveryEnabled    = "DD_PROCESS_CONFIG_PROCESS_DISCOVERY_ENABLED"
+	envProcessAgentProcessDiscoveryEnabled     = "DD_PROCESS_AGENT_PROCESS_DISCOVERY_ENABLED"
+	envApmLibrariesLegacy                      = "DD_APM_LIBRARIES"
 
 	// install script
 	envApmInstrumentationEnabled   = "DD_APM_INSTRUMENTATION_ENABLED"

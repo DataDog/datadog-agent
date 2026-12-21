@@ -54,7 +54,6 @@ namespace Datadog.AgentCustomActions
                 GetWindowsBuildVersion();
                 SetDDDriverRollback();
                 SetRemoveFolderExProperties();
-
             }
             catch (Exception e)
             {

@@ -19,11 +19,13 @@ namespace Datadog.CustomActions
         private readonly string _site;
         private readonly string _apiKey;
         private readonly Dictionary<string, string> _msiOptions;
+        private readonly string[] _ignoredOptionNames;
         private RollbackDataStore _rollbackDataStore;
 
-        public InstallOciPackages(ISession session)
+        public InstallOciPackages(ISession session, string[] ignoredOptionNames = null)
         {
             _session = session;
+            _ignoredOptionNames = ignoredOptionNames ?? Array.Empty<string>();
             _msiOptions = DecodeMsiOptions(session.Property("MSI_OPTIONS"));
             var installDir = Option("PROJECTLOCATION");
             _site = Option("SITE");
@@ -55,15 +57,15 @@ namespace Datadog.CustomActions
         {
             if (string.IsNullOrEmpty(encoded))
             {
-                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                return new Dictionary<string, string>();
             }
 
             var json = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
             return JsonConvert.DeserializeObject<Dictionary<string, string>>(json)
-                ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                ?? new Dictionary<string, string>();
         }
 
-        public static bool IsIgnoredMsiEnvironmentOption(string name)
+        public static bool IsMsiUiOption(string name)
         {
             switch (name)
             {
@@ -77,6 +79,11 @@ namespace Datadog.CustomActions
                 default:
                     return false;
             }
+        }
+
+        public static bool IsIgnoredMsiEnvironmentOption(string name, string[] ignoredOptionNames = null)
+        {
+            return IsMsiUiOption(name) || Array.IndexOf(ignoredOptionNames ?? Array.Empty<string>(), name) >= 0;
         }
 
         private RollbackDataStore RollbackStore => _rollbackDataStore ??
@@ -115,12 +122,12 @@ namespace Datadog.CustomActions
                 env["DD_SITE"] = _site;
             }
 
-            // Forward catalogued options except those that conflict with MSI-native
-            // properties/UI. Empty values are omitted; non-empty values are applied
-            // verbatim, including semicolons.
+            // Forward catalogued options except MSI UI properties and selectors supplied
+            // by the generated ignore list. Empty values are omitted; non-empty values
+            // are applied verbatim, including semicolons.
             foreach (var option in _msiOptions)
             {
-                if (!IsIgnoredMsiEnvironmentOption(option.Key) &&
+                if (!IsIgnoredMsiEnvironmentOption(option.Key, _ignoredOptionNames) &&
                     (option.Key.StartsWith("DD_", StringComparison.Ordinal) || option.Key.StartsWith("DDAGENTUSER_", StringComparison.Ordinal)) &&
                     !string.IsNullOrEmpty(option.Value))
                 {
@@ -224,9 +231,9 @@ namespace Datadog.CustomActions
             return ActionResult.Success;
         }
 
-        public static ActionResult InstallPackages(Session session)
+        public static ActionResult InstallPackages(Session session, string[] ignoredOptionNames)
         {
-            return new InstallOciPackages(new SessionWrapper(session)).InstallPackages();
+            return new InstallOciPackages(new SessionWrapper(session), ignoredOptionNames).InstallPackages();
         }
 
         public static ActionResult RollbackActions(Session session)

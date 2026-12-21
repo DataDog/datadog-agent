@@ -184,14 +184,14 @@ namespace WixSetup.Datadog_Agent
 
             // WiX uses these attributes to generate the MsiHiddenProperties and
             // SecureCustomProperties lists. Every option must cross the client-to-server
-            // boundary; only secrets need to be hidden from standard MSI logs. A property
+            // boundary. Only secret values are hidden from standard MSI logs; a property
             // without a value gets no Property-table row, like APIKEY.
             foreach (var name in MsiOptionCatalog.Names)
             {
-                var isSecret = MsiOptionCatalog.Secrets.Contains(name);
+                var isHidden = MsiOptionCatalog.Secrets.Contains(name);
                 project.AddProperty(new Property(name)
                 {
-                    AttributesDefinition = isSecret ? "Hidden=yes;Secure=yes" : "Secure=yes"
+                    AttributesDefinition = isHidden ? "Hidden=yes;Secure=yes" : "Secure=yes"
                 });
             }
             // Lowercase keeps this internal payload property private, so it cannot be supplied on the command line.
