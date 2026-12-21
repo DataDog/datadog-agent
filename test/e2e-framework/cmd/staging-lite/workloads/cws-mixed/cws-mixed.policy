@@ -1,0 +1,6 @@
+version: 1.0.0
+rules:
+  # The evidence of `workload check`: the files container creates the marker every few seconds.
+  - id: staging_lite_cws_mixed_marker
+    description: staging-lite cws-mixed workload marker
+    expression: open.file.path == "/tmp/cws-mixed/marker" && open.flags & O_CREAT > 0

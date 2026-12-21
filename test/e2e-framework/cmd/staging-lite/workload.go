@@ -46,7 +46,7 @@ var workloadsFS embed.FS
 // workload describes an entry of the catalog.
 type workload struct {
 	Name string `json:"-"`
-	// Category is one of traces, dogstatsd, logs, integrations.
+	// Category is one of traces, dogstatsd, logs, integrations, security.
 	Category string `json:"category"`
 	Summary  string `json:"summary"`
 	// Staging says what of staging the workload stands for.
@@ -67,6 +67,9 @@ type evidence struct {
 	TraceService string `json:"traceService,omitempty"`
 	// LogService must have logs in fakeintake.
 	LogService string `json:"logService,omitempty"`
+	// CWSRule must have Workload Protection events in fakeintake: the Agent needs `deploy --cws-policy`
+	// with the workload's policy.
+	CWSRule string `json:"cwsRule,omitempty"`
 }
 
 func (w workload) namespace() string { return "environment-" + w.Name }
@@ -94,7 +97,7 @@ func loadCatalog() (map[string]workload, error) {
 		if len(w.Evidence.MetricTags) == 0 {
 			w.Evidence.MetricTags = []string{"kube_namespace:" + w.namespace()}
 		}
-		if w.Evidence.TraceService == "" && w.Evidence.LogService == "" && len(w.Evidence.Metrics) == 0 {
+		if w.Evidence.TraceService == "" && w.Evidence.LogService == "" && w.Evidence.CWSRule == "" && len(w.Evidence.Metrics) == 0 {
 			return nil, fmt.Errorf("workload %s: no evidence: `workload check` couldn't tell whether it's observed", w.Name)
 		}
 		catalog[w.Name] = w
@@ -430,8 +433,22 @@ func observe(client *fakeintakeclient.Client, e evidence) (found, missing []stri
 			missing = append(missing, "logs of "+e.LogService)
 		}
 	}
+	if e.CWSRule != "" {
+		events, err := client.FilterLogs(cwsService, fakeintakeclient.WithTags[*aggregator.Log]([]string{"rule_id:" + e.CWSRule}))
+		if err != nil {
+			return found, missing, err
+		}
+		if len(events) > 0 {
+			found = append(found, fmt.Sprintf("%d CWS events of rule %s", len(events), e.CWSRule))
+		} else {
+			missing = append(missing, "CWS events of rule "+e.CWSRule)
+		}
+	}
 	return found, missing, nil
 }
+
+// cwsService is the service of the Workload Protection events, which go to fakeintake as logs.
+const cwsService = "runtime-security-agent"
 
 // forEachSpan calls fn with the service and the resource of every span of payloads, whatever their
 // format: recent Agents send the string-indexed one, older ones the legacy one.

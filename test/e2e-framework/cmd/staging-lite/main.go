@@ -409,6 +409,8 @@ type deployFlags struct {
 	installer         string
 	operatorChart     string
 	datadogAgent      string
+	cws               bool
+	cwsPolicies       multiFlag
 	// extraValues is deep-merged over the defaults, before --values (set by `repro`).
 	extraValues map[string]any
 }
@@ -429,6 +431,8 @@ func (d *deployFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults (--installer helm)")
 	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest; --installer helm)")
 	fs.StringVar(&d.operatorChart, "operator-chart-version", "", "datadog-operator Helm chart version to install (empty: the latest; --installer operator)")
+	fs.BoolVar(&d.cws, "cws", false, "Enable Workload Protection (CWS) in system-probe, its events sent to fakeintake (--installer helm)")
+	fs.Var(&d.cwsPolicies, "cws-policy", "CWS policy file (*.policy) to load next to the default policy of the image (repeatable; implies --cws)")
 	fs.StringVar(&d.datadogAgent, "datadog-agent", "", "Extra DatadogAgent YAML file, deep-merged over the defaults, e.g. {spec: {features: ...}} (--installer operator)")
 }
 
@@ -487,6 +491,9 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
+	if err := checkCWSInstaller(d); err != nil {
+		return nil, err
+	}
 	// First: a bad flag or file must neither cost an image build nor remove the other installer's Agent.
 	var extra map[string]any
 	for _, path := range []string{d.values, d.datadogAgent} {
@@ -497,6 +504,10 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		if extra, err = readValues(path); err != nil {
 			return nil, err
 		}
+	}
+	cwsPolicies, err := readCWSPolicies(d.cwsPolicies)
+	if err != nil {
+		return nil, err
 	}
 	// The latest nightly of main by default, the closest image to a change on main, unlike a release:
 	// as the Agent image when none is given, or as the base of an overlay. Looked up only then, so that
@@ -589,6 +600,12 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 			"clusterName": agentClusterName(infra.StackName(d.name)),
 			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
 		},
+	}
+	if d.cws || len(cwsPolicies) > 0 {
+		helminstaller.MergeValues(values, cwsValues(cwsPolicies))
+		if err := applyCWSPolicies(context.Background(), env, cwsPolicies); err != nil {
+			return nil, err
+		}
 	}
 	// MergeValues, rather than deepMerge, adds a caller's env list to these, e.g. the DogStatsD stream socket.
 	if d.extraValues != nil {

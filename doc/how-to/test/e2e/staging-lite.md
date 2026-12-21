@@ -231,6 +231,7 @@ returns before its client times out. `--no-flush` keeps what it has (`staging-li
 | `zookeeper` | integrations | ZooKeeper with a client, and the zk check | 8 of 39 |
 | `etcd` | integrations | etcd with a client, and the etcd check on its OpenMetrics endpoint | 8 of 39 |
 | `postgres` | integrations | PostgreSQL with pgbench, and the postgres check with a `pg_monitor` user | 7 of 39, and the third source of staging's log volume |
+| `cws-mixed` | security | Forks and execs, file reads, writes, renames and deletes, HTTP and DNS between pods, and Job pods every minute; needs an Agent deployed with its policy (see [Workload Protection](#workload-protection-cws)) | The load of the security-agent team's system-probe runs on staging |
 
 The staging figures come from the Agents' own telemetry on staging (`datadog.trace_agent.receiver.spans_received`
 by `lang`, `datadog.dogstatsd.client.metrics` by `client` and `client_transport`, and the clusters running each
@@ -241,7 +242,8 @@ doesn't open by default.
 To add a workload, create `test/e2e-framework/cmd/staging-lite/workloads/<name>/` with:
 
 - `workload.yaml`: its `category`, `summary`, what it stands for on `staging`, its `source`, and its `evidence` (the
-  `metrics` fakeintake must have, a `traceService` with spans, or a `logService` with logs);
+  `metrics` fakeintake must have, a `traceService` with spans, a `logService` with logs, or a `cwsRule` with
+  Workload Protection events);
 - `manifests.yaml`: the objects `up` applies, without a namespace;
 - optionally `build/`, the context of an image built on the kind VM, tagged with a hash of its content and named
   `${IMAGE}` in the manifests. Name Go files `.go.txt`, so that the e2e-framework module doesn't compile them.
@@ -292,6 +294,24 @@ Two lessons from writing them, worth keeping for the next scenario:
 `up` writes the environment's state to `~/.cache/staging-lite/<name>.json` (mode `0600`, it holds the cluster's
 kubeconfig), next to its dddev marker. Set `STAGING_LITE_STATE_DIR` to keep them elsewhere: the Go command and the
 tasks both read it.
+
+## Workload Protection (CWS)
+
+`deploy --cws` turns on Workload Protection in system-probe, its events sent to fakeintake like every other
+product's. `--cws-policy <file>` (repeatable, Helm only) adds a policy next to the default one of the image, and
+implies `--cws`: each file goes into the `staging-lite-cws-policies` ConfigMap and is mounted on its own into
+`/etc/datadog-agent/runtime-security.d`, and the Agent pods restart when a policy changes.
+
+```bash
+staging-lite deploy --name my-sbx \
+  --cws-policy test/e2e-framework/cmd/staging-lite/workloads/cws-mixed/cws-mixed.policy
+staging-lite workload up --name my-sbx cws-mixed
+staging-lite workload check --name my-sbx cws-mixed
+```
+
+The events are logs of the `runtime-security-agent` service in fakeintake, tagged with their `rule_id`. As in the CWS
+kind e2e suite, system-probe reads the VM's processes from the `/proc` the kind node mounts at `/host/proc`. Remote
+Config delivers no policy, as fakeintake serves none: system-probe loads the image's default policy and yours.
 
 ### Kubernetes access
 

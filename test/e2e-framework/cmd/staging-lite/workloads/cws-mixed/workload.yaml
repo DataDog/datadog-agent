@@ -1,0 +1,12 @@
+category: security
+summary: >-
+  What Workload Protection (CWS) monitors on a busy node, all at once - short-lived processes forked and
+  exec'd in a loop, file reads across the image's tree, file writes, renames, chmods and deletes, HTTP
+  between pods and DNS lookups of new names, and Job pods starting and stopping every minute.
+  Needs `deploy --cws-policy test/e2e-framework/cmd/staging-lite/workloads/cws-mixed/cws-mixed.policy`.
+staging: >-
+  The load behind the security-agent team's staging runs - system-probe CPU, memory and lost events on hosts
+  running real services, with containers coming and going.
+source: busybox and debian, with a CWS rule for the evidence
+evidence:
+  cwsRule: staging_lite_cws_mixed_marker

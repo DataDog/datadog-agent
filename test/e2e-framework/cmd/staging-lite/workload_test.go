@@ -21,7 +21,7 @@ func TestCatalog(t *testing.T) {
 	if len(catalog) == 0 {
 		t.Fatal("empty catalog")
 	}
-	categories := map[string]bool{"traces": true, "dogstatsd": true, "logs": true, "integrations": true}
+	categories := map[string]bool{"traces": true, "dogstatsd": true, "logs": true, "integrations": true, "security": true}
 	for name, w := range catalog {
 		t.Run(name, func(t *testing.T) {
 			if !categories[w.Category] {

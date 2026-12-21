@@ -1,0 +1,113 @@
+# Each container is one kind of activity; scale it with the replicas, or slow it down with its PAUSE.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cws-mixed
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: cws-mixed}
+  template:
+    metadata:
+      labels: {app: cws-mixed}
+    spec:
+      containers:
+      # Processes: forks and execs of short-lived commands, in process trees a few levels deep.
+      - name: exec
+        image: public.ecr.aws/docker/library/busybox:1.36
+        env: [{name: PAUSE, value: "0.05"}]
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            for i in 1 2 3 4 5 6 7 8 9 10; do /bin/true; done
+            sh -c 'id >/dev/null; uname -a >/dev/null; sh -c "date >/dev/null"'
+            ls /etc /bin >/dev/null
+            sleep "$PAUSE"
+          done
+        resources:
+          requests: {cpu: 50m, memory: 16Mi}
+      # Files: reads of the image's tree, read-only opens most of all, then writes, renames, chmods and
+      # deletes in a scratch directory, and the marker the CWS rule of the evidence matches.
+      - name: files
+        image: public.ecr.aws/docker/library/debian:bookworm-slim
+        env: [{name: PAUSE, value: "0.2"}]
+        command:
+        - bash
+        - -c
+        - |
+          mkdir -p /tmp/cws-mixed
+          n=0
+          while true; do
+            n=$((n + 1))
+            if [ $((n % 10)) -eq 1 ]; then rm -f /tmp/cws-mixed/marker; touch /tmp/cws-mixed/marker; fi
+            find /etc /usr/lib /usr/share /usr/bin -type f 2>/dev/null | head -n 3000 | xargs -r cat >/dev/null 2>&1
+            for d in 1 2 3 4 5; do
+              mkdir -p /tmp/cws-mixed/d$d
+              for f in 1 2 3 4 5 6 7 8; do
+                echo "$n" > /tmp/cws-mixed/d$d/f$f
+                mv /tmp/cws-mixed/d$d/f$f /tmp/cws-mixed/d$d/g$f
+                chmod 600 /tmp/cws-mixed/d$d/g$f
+              done
+              rm -rf /tmp/cws-mixed/d$d
+            done
+            sleep "$PAUSE"
+          done
+        resources:
+          requests: {cpu: 100m, memory: 32Mi}
+      # Network: an HTTP server, a client calling the servers of every replica through the Service, and DNS
+      # lookups of names never asked before, which the Agent can't deduplicate.
+      - name: http
+        image: public.ecr.aws/docker/library/busybox:1.36
+        command: [sh, -c, 'mkdir -p /www && echo ok > /www/index.html && exec httpd -f -p 8080 -h /www']
+        ports: [{containerPort: 8080}]
+        resources:
+          requests: {cpu: 10m, memory: 8Mi}
+      - name: net
+        image: public.ecr.aws/docker/library/busybox:1.36
+        env: [{name: PAUSE, value: "0.1"}]
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            wget -q -O /dev/null http://cws-mixed:8080/ || true
+            nslookup "n$RANDOM$RANDOM.cws-mixed.svc.cluster.local" >/dev/null 2>&1 || true
+            sleep "$PAUSE"
+          done
+        resources:
+          requests: {cpu: 20m, memory: 8Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cws-mixed
+spec:
+  selector: {app: cws-mixed}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+# Containers coming and going: every minute, four pods run commands for about 20 seconds, then stop.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cws-mixed-churn
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Allow
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      parallelism: 4
+      completions: 4
+      ttlSecondsAfterFinished: 60
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: churn
+            image: public.ecr.aws/docker/library/busybox:1.36
+            command: [sh, -c, 'for i in $(seq 1 20); do ls / /etc >/dev/null; cat /etc/passwd >/dev/null; sleep 1; done']
+            resources:
+              requests: {cpu: 10m, memory: 8Mi}

@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "aws.go",
         "churn.go",
+        "cws.go",
         "dddev.go",
         "dddevsetup.go",
         "help.go",
@@ -18,6 +19,9 @@ go_library(
         "workload.go",
     ],
     embedsrcs = [
+        "workloads/cws-mixed/cws-mixed.policy",
+        "workloads/cws-mixed/manifests.yaml",
+        "workloads/cws-mixed/workload.yaml",
         "workloads/dogstatsd-go-uds-stream/build/Dockerfile",
         "workloads/dogstatsd-go-uds-stream/build/go.mod.txt",
         "workloads/dogstatsd-go-uds-stream/build/main.go.txt",
@@ -103,6 +107,7 @@ go_binary(
 dd_agent_go_test(
     name = "staging-lite_test",
     srcs = [
+        "cws_test.go",
         "main_test.go",
         "nightly_test.go",
         "preflight_test.go",
