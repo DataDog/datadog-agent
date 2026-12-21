@@ -11,6 +11,9 @@ type BytesPayload struct {
 	content     []byte
 	pointCount  int
 	Destination Destination
+	// ResponseHandler, when set, is copied to every transaction created for this payload: it is
+	// called with each HTTP response the intake returns for it.
+	ResponseHandler HTTPResponseHandler
 }
 
 // NewBytesPayload creates a new instance of BytesPayload.
