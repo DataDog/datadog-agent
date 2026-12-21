@@ -23,7 +23,7 @@ import (
 var maxExecDepth = initMaxExecDepth()
 
 func initMaxExecDepth() int {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		return 1000
 	}
 	return 100000
@@ -106,12 +106,6 @@ func (s *state) at(node parse.Node) {
 	s.node = node
 }
 
-// doublePercent returns the string with %'s replaced by %%, if necessary,
-// so it can be used safely inside a Printf format string.
-func doublePercent(str string) string {
-	return strings.ReplaceAll(str, "%", "%%")
-}
-
 // TODO: It would be nice if ExecError was more broken down, but
 // the way ErrorContext embeds the template name makes the
 // processing too clumsy.
@@ -134,16 +128,19 @@ func (e ExecError) Unwrap() error {
 
 // errorf records an ExecError and terminates processing.
 func (s *state) errorf(format string, args ...any) {
-	name := doublePercent(s.tmpl.Name())
+	name := s.tmpl.Name()
+	var err error
 	if s.node == nil {
-		format = fmt.Sprintf("template: %s: %s", name, format)
+		args = append([]any{name}, args...)
+		err = fmt.Errorf("template: %s: "+format, args...)
 	} else {
 		location, context := s.tmpl.ErrorContext(s.node)
-		format = fmt.Sprintf("template: %s: executing %q at <%s>: %s", location, name, doublePercent(context), format)
+		args = append([]any{location, name, context}, args...)
+		err = fmt.Errorf("template: %s: executing %q at <%s>: "+format, args...)
 	}
 	panic(ExecError{
 		Name: s.tmpl.Name(),
-		Err:  fmt.Errorf(format, args...),
+		Err:  err,
 	})
 }
 
@@ -315,9 +312,17 @@ func (s *state) walkIfOrWith(typ parse.NodeType, dot reflect.Value, pipe *parse.
 	}
 }
 
-// IsTrue reports whether the value is 'true', in the sense of not the zero of its type,
-// and whether the value has a meaningful truth value. This is the definition of
-// truth used by if and other such actions.
+// IsTrue reports whether the value is true, in the sense of being nonzero,
+// nonempty, or non-nil, and whether the value has a meaningful truth value.
+// This is the definition of truth used in "if" actions and elsewhere in
+// templates:
+//
+//   - A boolean value is true if it is true.
+//   - A numeric value is true if it is nonzero.
+//   - An array, map, slice, or string value is true if its length is
+//     greater than zero.
+//   - Any other value is true if it is non-nil; struct values are
+//     never nil, and therefore always true.
 func IsTrue(val any) (truth, ok bool) {
 	return isTrue(reflect.ValueOf(val))
 }
@@ -756,6 +761,7 @@ var (
 	errorType        = reflect.TypeFor[error]()
 	fmtStringerType  = reflect.TypeFor[fmt.Stringer]()
 	reflectValueType = reflect.TypeFor[reflect.Value]()
+	stringType       = reflect.TypeFor[string]()
 )
 
 // evalCall executes a function or method call. If it's a method, fun already has the receiver bound, so
@@ -1092,6 +1098,17 @@ func indirectInterface(v reflect.Value) reflect.Value {
 // the template.
 func (s *state) printValue(n parse.Node, v reflect.Value) {
 	s.at(n)
+	// Fast path for a plain string, which is what every html/template
+	// action prints. A string has no methods, so fmt.Fprint would write
+	// it unchanged.
+	if v.IsValid() && v.Type() == stringType {
+		if sw, ok := s.wr.(io.StringWriter); ok {
+			if _, err := sw.WriteString(v.String()); err != nil {
+				s.writeError(err)
+			}
+			return
+		}
+	}
 	iface, ok := printableValue(v)
 	if !ok {
 		s.errorf("can't print %s of type %s", n, v.Type())
@@ -1106,7 +1123,14 @@ func (s *state) printValue(n parse.Node, v reflect.Value) {
 // is best for a call to formatted printer.
 func printableValue(v reflect.Value) (any, bool) {
 	if v.Kind() == reflect.Pointer {
-		v, _ = indirect(v) // fmt.Fprint handles nil.
+		var isNil bool
+		v, isNil = indirect(v) // fmt.Fprint handles nil.
+		if !isNil && !v.CanInterface() && v.CanAddr() {
+			// The value pointed to cannot be stored in an interface,
+			// so print the pointer to it; fmt.Fprint formats the
+			// value through the pointer.
+			v = v.Addr()
+		}
 	}
 	if !v.IsValid() {
 		return "<no value>", true
@@ -1121,6 +1145,9 @@ func printableValue(v reflect.Value) (any, bool) {
 				return nil, false
 			}
 		}
+	}
+	if !v.CanInterface() {
+		return nil, false
 	}
 	return v.Interface(), true
 }

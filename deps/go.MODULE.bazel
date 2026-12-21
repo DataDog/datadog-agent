@@ -625,6 +625,13 @@ go_deps.module_override(
     path = "github.com/google/gopacket",
 )
 
+# Go 1.28 requires an explicit rune conversion for gorst's heading character.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//bazel/patches:gorst-go128-rune-conversion.patch"],
+    path = "github.com/hhatto/gorst",
+)
+
 inject_repo(go_deps, "systemd", "libpcap")
 
 use_repo_rule("//bazel/rules/go_e2e:repo.bzl", "go_e2e")(name = "go_e2e")

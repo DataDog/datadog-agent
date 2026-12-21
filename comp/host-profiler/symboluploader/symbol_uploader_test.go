@@ -401,8 +401,7 @@ func buildGo(t *testing.T, tmpDir, buildID string, opts buildOptions) string {
 		}
 	}
 	if opts.corruptGoPCLnTab {
-		// Remove the pclntab section
-		args = append(args, "-R", ".gopclntab")
+		corruptPCLnTab(t, exe)
 	}
 	args = append(args, exe)
 	cmd = exec.CommandContext(t.Context(), "objcopy", args...)
@@ -410,6 +409,29 @@ func buildGo(t *testing.T, tmpDir, buildID string, opts buildOptions) string {
 	require.NoError(t, err, "failed to strip test binary with `%v`: %s\n%s", cmd.Args, err, out)
 
 	return exe
+}
+
+func corruptPCLnTab(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer f.Close()
+	ef, err := elf.NewFile(f)
+	require.NoError(t, err)
+	defer ef.Close()
+
+	// Corrupt the header before stripping symbols. The external linker may
+	// put the table in a different section or merge it with other data.
+	pcln := findSymbol(ef, "runtime.pclntab")
+	require.NotNil(t, pcln, "unstripped fixture must have a pclntab symbol")
+	for _, p := range ef.Progs {
+		if p.Type == elf.PT_LOAD && pcln.Value >= p.Vaddr && pcln.Value-p.Vaddr < p.Filesz {
+			_, err := f.WriteAt([]byte{0}, int64(p.Off+pcln.Value-p.Vaddr))
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatal("pclntab header is not in a file-backed ELF segment")
 }
 
 func buildSymbolQueryResponse(t *testing.T, buildID string, symbolSource symbol.Source) string {
