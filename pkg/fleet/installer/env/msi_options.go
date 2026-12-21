@@ -37,7 +37,8 @@ var InstallerMSIOptions = []MSIOption{
 	{Name: envProcessAgentProcessDiscoveryEnabled},
 	{Name: envMirror},
 	{Name: envRegistryURL},
-	{Name: envRegistryAuth, Secret: true},
+	// Selects the auth method (docker, gcr, password); credentials are separate options.
+	{Name: envRegistryAuth},
 	{Name: envRegistryUsername, Secret: true},
 	{Name: envRegistryPassword, Secret: true},
 	{Name: envDefaultPackageVersion},
