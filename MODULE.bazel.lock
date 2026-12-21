@@ -132,15 +132,6 @@
     "https://bcr.bazel.build/modules/nlohmann_json/3.12.0.bcr.1/MODULE.bazel": "a1c8bb07b5b91d971727c635f449d05623ac9608f6fe4f5f04254ea12f08e349",
     "https://bcr.bazel.build/modules/nlohmann_json/3.12.0.bcr.2/MODULE.bazel": "5c5596def463aeee17e5a4848a50f02f0cf4a351fc2f0dcc4444f1d87d2d3b08",
     "https://bcr.bazel.build/modules/nlohmann_json/3.12.0.bcr.2/source.json": "2b8823c08a9b22f5d516619e437059e449159e7472bffba256cced8ba74643b5",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.10/MODULE.bazel": "cb66e0ce830e01bc00cd9edc984963704f2759ca893a649996e2b1c5c1ea7271",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.13/MODULE.bazel": "a9cc7e81640c1e7eaca5a465cdf4b63c88d416ca998fcded3680181b1602eee2",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.15/MODULE.bazel": "d9c06292392870150584c2f4f84fad636b7012ac7255b2801b424826bad48749",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.15/source.json": "5a9945ed1fa35e1887d6b4c3921758bfd9fa4d78b4be0b9549cab9d6db2d8ea1",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.2/MODULE.bazel": "fb8d25550742674d63d7b250063d4580ca530499f045d70748b1b142081ebb92",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.3/MODULE.bazel": "77890552ecea9e284b5424c9de827a58099348763a4359e975c359a83d4faa83",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.5/MODULE.bazel": "ef4f9439e3270fdd6b9fd4dbc3d2f29d13888e44c529a1b243f7a31dfbc2e8e4",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.6/MODULE.bazel": "341dab6f417197494517d54c8e557c0baee1de7aec83543a4fbefe57900acb7e",
-    "https://bcr.bazel.build/modules/package_metadata/0.0.7/MODULE.bazel": "7adb03933fc8401f495800cf4eafcff0edc6da0ff55c7db223ef69d19f689486",
     "https://bcr.bazel.build/modules/pigz/2.8.bcr.3/MODULE.bazel": "fe5fbb252d1dbdee391d686f3d0d8dfc4c3d2bffe60460f1addce4f7b0c41146",
     "https://bcr.bazel.build/modules/pigz/2.8.bcr.3/source.json": "e98461c8235efa430a2f3edbd7a6bbde75f1dd2f8863daf842395de0d86029e4",
     "https://bcr.bazel.build/modules/pkgconf/3.0.10/MODULE.bazel": "ddf39e6e5fb2cc326b302395d9dd31f4b35eb866046a2459a8a55571b4dec142",
@@ -685,7 +676,7 @@
     },
     "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr": {
       "general": {
-        "bzlTransitiveDigest": "Zy9UlrFbNI3O0I+Jm+Jr3Ly9x+FCqSgjdqShK8z1/ps=",
+        "bzlTransitiveDigest": "0jpxcclF8MYHI4jDN/sLY6JnmmnZ1YJBMAHJPQSU2DA=",
         "usagesDigest": "tG3p3Nb5XxC7vWY/bcKdb//g0HoAxpxxH3F5/jBVlk4=",
         "recordedInputs": [
           "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
@@ -860,34 +851,34 @@
   },
   "facts": {
     "//bazel/rules/msgo:extension.bzl%msgo": {
-      "1.26.11-1": {
+      "1.27.5-1": {
         "darwin_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/1e23967d2ecbed85f60568e05acbc493/go1.26.11-20261110.4.darwin-amd64.tar.gz",
-          "c129112bfa7b9d52e58f4689ca1ba6fb98a7ef4300ba3a71e2ae0b4b206d7ca0"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/1da74d17a50d300911cb3387f27be157/go1.27.5-20261208.1.darwin-amd64.tar.gz",
+          "22ad4acf60cbf400997e038072f821dbf0e7dbb2009554c4c5c623030f9233cf"
         ],
         "darwin_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/747f1b636324e209e55c19ba8a04e668/go1.26.11-20261110.4.darwin-arm64.tar.gz",
-          "692eb12ca2e2539a674ba7b174eaa796b6adf01594175f8e7a679ee7086f621a"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/0e25ba928fd6de13edc93b8ae815ec0d/go1.27.5-20261208.1.darwin-arm64.tar.gz",
+          "2cc524a1b34ed30697c2b7aba0738034965c2f0793546e523e8167f0508dda29"
         ],
         "linux_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/ea9353fcf64a4653a95954f8aace37c5/go1.26.11-20261110.4.linux-amd64.tar.gz",
-          "6d91a8577474f1318d01a2d03e41bc5b43fedb4c4971a3d4967d7ddf052ccc0f"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/1091eb85a2b65c3e12351da75ff1b9cf/go1.27.5-20261208.1.linux-amd64.tar.gz",
+          "189cf0e2b974c60675c9a6922d67fd960886c17170991289f953abbb9fd20c14"
         ],
         "linux_arm": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/9f91cae3f0e27e31b1cb1170cedd10ee/go1.26.11-20261110.4.linux-armv6l.tar.gz",
-          "3a826585cccf0b98ad52f4225477339d3abe39539005ea761d561e1514720911"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/a9d0409017ac8a27cfe97bebf2f95d17/go1.27.5-20261208.1.linux-armv6l.tar.gz",
+          "075c5ac5aafb56fd84767bf8c3a0a2fc669f93070f3e673037abced04c1e1147"
         ],
         "linux_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/f5772b3fb456c9e831f3cc1cc5486687/go1.26.11-20261110.4.linux-arm64.tar.gz",
-          "8a172f6279aca03e4a001262eee5e8d90ee79d9dcb8f55f539fcec11fee0029f"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/8fcfb060ba914b0d1d64d855a98b3fef/go1.27.5-20261208.1.linux-arm64.tar.gz",
+          "42a6032381c0c0cbe083016fb1a8f05f0813bf2b4cbb546d73817301d7887701"
         ],
         "windows_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/6c5d46bb6574989355a329eb8cd7c3ca/go1.26.11-20261110.4.windows-amd64.zip",
-          "3c9631a1f934f44b17ec43ffafa8691cb3966206203b84e50fc67439979263a6"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/4d387c98571f022133c03a7987ab988f/go1.27.5-20261208.1.windows-amd64.zip",
+          "2cca236d1a76520af9558f9876f1cefe8a38c122b175c1f96221eb1cec43e4c5"
         ],
         "windows_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/6e74bc805dc7d4c89560223c88adcd76/go1.26.11-20261110.4.windows-arm64.zip",
-          "26ec73ea50073e8f54a4016fac2eb688f8821f486aaad944515cb0259bac7acc"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/8bdb44702b4d6133f8cffec47c660d30/go1.27.5-20261208.1.windows-arm64.zip",
+          "106c9cb7a9b1b2ca184fa1b7692ac8dfad20a4b5d5fe93c159aa55b18ab0ef37"
         ]
       }
     },
@@ -1925,11 +1916,6 @@
           "version": "v1.7.0"
         },
         {
-          "importpath": "github.com/PuerkitoBio/goquery",
-          "sum": "h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO8RIBo=",
-          "version": "v1.12.0"
-        },
-        {
           "importpath": "github.com/StackExchange/wmi",
           "sum": "h1:VIkavFPXSjcnS+O8yTq7NI32k0R5Aj+v39y29VYDOSA=",
           "version": "v1.2.1"
@@ -1945,19 +1931,9 @@
           "version": "v1.1.1"
         },
         {
-          "importpath": "github.com/aws/amazon-vpc-resource-controller-k8s",
-          "sum": "h1:4DKzvy1yIDlgaN1R693Mzxtpz82tOZXKw8R3A6k86xs=",
-          "version": "v1.7.23"
-        },
-        {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/ini",
           "sum": "h1:bIqFDwgGXXN1Kpp99pDOdKMTTb5d2KyU5X/BZxjOkRo=",
           "version": "v1.8.3"
-        },
-        {
-          "importpath": "github.com/aws/aws-sdk-go-v2/service/fis",
-          "sum": "h1:+tO7uWGrC8vcupVed+wAY/C2ZKmnGGOiz5TE7Pl4YQs=",
-          "version": "v1.38.8"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sns",
@@ -2348,6 +2324,211 @@
           "importpath": "k8s.io/code-generator",
           "sum": "h1:6srbwwP2dD2/vYHdcOEds0eTqUsvba8klQRtHPGtoz8=",
           "version": "v0.37.4"
+        },
+        {
+          "importpath": "github.com/VividCortex/ewma",
+          "sum": "h1:f58SaIzcDXrSy3kWaHNvuJgJ3Nmz59Zji6XoJR/q1ow=",
+          "version": "v1.2.0"
+        },
+        {
+          "importpath": "github.com/acomagu/bufpipe",
+          "sum": "h1:fxAGrHZTgQ9w5QqVItgzwj235/uYZYgbXitB+dLupOk=",
+          "version": "v1.0.3"
+        },
+        {
+          "importpath": "github.com/bytedance/sonic",
+          "sum": "h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=",
+          "version": "v1.15.0"
+        },
+        {
+          "importpath": "github.com/bytedance/sonic/loader",
+          "sum": "h1:gXH3KVnatgY7loH5/TkeVyXPfESoqSBSBEiDd5VjlgE=",
+          "version": "v0.5.0"
+        },
+        {
+          "importpath": "github.com/census-instrumentation/opencensus-proto",
+          "sum": "h1:iKLQ0xPNFxR/2hzXZMrBo8f1j86j5WHzznCCQxV/b8g=",
+          "version": "v0.4.1"
+        },
+        {
+          "importpath": "github.com/charmbracelet/x/exp/golden",
+          "sum": "h1:pk6gmGpCE7F3FcjaOEKYriCvpmIN4+6OS/RD0vm4uIA=",
+          "version": "v0.0.0-20250806222409-83e3a29d542f"
+        },
+        {
+          "importpath": "github.com/chzyer/logex",
+          "sum": "h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=",
+          "version": "v1.2.1"
+        },
+        {
+          "importpath": "github.com/chzyer/test",
+          "sum": "h1:p3BQDXSxOhOG0P9z6/hGnII4LGiEPOYBhs8asl/fC04=",
+          "version": "v1.0.0"
+        },
+        {
+          "importpath": "github.com/cloudwego/base64x",
+          "sum": "h1:t11wG9AECkCDk5fMSoxmufanudBtJ+/HemLstXDLI2M=",
+          "version": "v0.1.6"
+        },
+        {
+          "importpath": "github.com/containerd/console",
+          "sum": "h1:R0ymNeydRqH2DmakFNdmjR2k0t7UPuiOV/N/27/qqsc=",
+          "version": "v1.0.5"
+        },
+        {
+          "importpath": "github.com/containers/image/v5",
+          "sum": "h1:GcxYQyAHRF/pLqR4p4RpvKllnNL8mOBn0eZnqJbfTwk=",
+          "version": "v5.36.2"
+        },
+        {
+          "importpath": "github.com/containers/storage",
+          "sum": "h1:11Zu68MXsEQGBBd+GadPrHPpWeqjKS8hJDGiAHgIqDs=",
+          "version": "v1.59.1"
+        },
+        {
+          "importpath": "github.com/coreos/go-iptables",
+          "sum": "h1:MPc2P89IhuVpLI7ETL/2tx3XZ61VeICZjYqDEgNsPRc=",
+          "version": "v0.8.0"
+        },
+        {
+          "importpath": "github.com/emersion/go-sasl",
+          "sum": "h1:oP4q0fw+fOSWn3DfFi4EXdT+B+gTtzx8GC9xsc26Znk=",
+          "version": "v0.0.0-20241020182733-b788ff22d5a6"
+        },
+        {
+          "importpath": "github.com/emersion/go-smtp",
+          "sum": "h1:g6AfoF140mvW0vLNPD/LuCBLEAdlxOjIXqbIkJIS6Wk=",
+          "version": "v0.24.0"
+        },
+        {
+          "importpath": "github.com/gin-contrib/sse",
+          "sum": "h1:n0w2GMuUpWDVp7qSpvze6fAu9iRxJY4Hmj6AmBOU05w=",
+          "version": "v1.1.0"
+        },
+        {
+          "importpath": "github.com/go-playground/validator/v10",
+          "sum": "h1:f3zDSN/zOma+w6+1Wswgd9fLkdwy06ntQJp0BBvFG0w=",
+          "version": "v10.30.1"
+        },
+        {
+          "importpath": "github.com/goccmack/gocc",
+          "sum": "h1:PHv20lcM1Erz+kovS+c07DnDFp6X5cvghndtTXuEyfE=",
+          "version": "v1.0.2"
+        },
+        {
+          "importpath": "github.com/google/addlicense",
+          "sum": "h1:W+DP4A639JGkcwBGMDvjSurZHvaq2FN0pP7se9czsKA=",
+          "version": "v1.2.0"
+        },
+        {
+          "importpath": "github.com/google/go-configfs-tsm",
+          "sum": "h1:SG12DWUUM5igxm+//YX5Yq4vhdoRnOG9HkCodkOn+YU=",
+          "version": "v0.3.3-0.20240919001351-b4b5b84fdcbc"
+        },
+        {
+          "importpath": "github.com/google/licenseclassifier",
+          "sum": "h1:8THAWyz8RWzYr1KHeDWUTxx4Sl2kIzKDRDxhcr4lhww=",
+          "version": "v0.0.0-20250213175939-b5d1a3369749"
+        },
+        {
+          "importpath": "github.com/gookit/color",
+          "sum": "h1:KoTnDxJPRgrL0SoX0f8rCFg2zI0t4E3GZZBMo2nN8LU=",
+          "version": "v1.6.1"
+        },
+        {
+          "importpath": "github.com/konsorten/go-windows-terminal-sequences",
+          "sum": "h1:DB17ag19krx9CFsz4o3enTrPXyIXCl+2iCXH/aMAp9s=",
+          "version": "v1.0.2"
+        },
+        {
+          "importpath": "github.com/leodido/go-urn",
+          "sum": "h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=",
+          "version": "v1.4.0"
+        },
+        {
+          "importpath": "github.com/lyft/protoc-gen-star/v2",
+          "sum": "h1:JDlNKttNIRd68AAIychs0AqEpO8/I/WYi01OQ7Raw6Q=",
+          "version": "v2.0.4"
+        },
+        {
+          "importpath": "github.com/moby/sys/symlink",
+          "sum": "h1:GZX89mEZ9u53f97npBy4Rc3vJKj7JBDj/PN2I22GrNU=",
+          "version": "v0.3.0"
+        },
+        {
+          "importpath": "github.com/mozilla/tls-observatory",
+          "sum": "h1:gOlpekCwR+xjqedQsHo1c7aUSixaQUIe3sAcEeDCMLc=",
+          "version": "v0.0.0-20250923143331-eef96233227e"
+        },
+        {
+          "importpath": "github.com/ncw/swift",
+          "sum": "h1:luHjjTNtekIEvHg5KdAFIBaH7bWfNkefwFnpDffSIks=",
+          "version": "v1.0.53"
+        },
+        {
+          "importpath": "github.com/nsf/jsondiff",
+          "sum": "h1:4YV96Dzy2csSnhzl14/Qk5YsSrKAQusGsIADDn/4/g8=",
+          "version": "v0.0.0-20260207060731-8e8d90c4c0ac"
+        },
+        {
+          "importpath": "github.com/openshift/build-machinery-go",
+          "sum": "h1:+Sp5GGnjHDhT/a/nQ1xdp43UscBMr7G5wxsYotyhzJ4=",
+          "version": "v0.0.0-20250530140348-dc5b2804eeee"
+        },
+        {
+          "importpath": "github.com/oschwald/geoip2-golang",
+          "sum": "h1:uvD3O6fXAXs+usU+UGExshpdP13GAqp4GBrzN7IgKZc=",
+          "version": "v1.9.0"
+        },
+        {
+          "importpath": "github.com/oschwald/maxminddb-golang",
+          "sum": "h1:aSXMqYR/EPNjGE8epgqwDay+P30hCBZIveY0WZbAWh0=",
+          "version": "v1.11.0"
+        },
+        {
+          "importpath": "github.com/segmentio/asm",
+          "sum": "h1:DTNbBqs57ioxAD4PrArqftgypG4/qNpXoJx8TVXxPR0=",
+          "version": "v1.2.1"
+        },
+        {
+          "importpath": "github.com/yuin/goldmark",
+          "sum": "h1:fVcFKWvrslecOb/tg+Cc05dkeYx540o0FuFt3nUVDoE=",
+          "version": "v1.4.13"
+        },
+        {
+          "importpath": "go.elastic.co/go-licence-detector",
+          "sum": "h1:B/SQPnz1gFJMcqogZPhgmq9RSOrHPnlQ0csxjUZnsW0=",
+          "version": "v0.10.0"
+        },
+        {
+          "importpath": "gocloud.dev",
+          "sum": "h1:qBKd9jZkBKEghYbP/uThpomhedK5s2Gy6Lz7h/zYYrM=",
+          "version": "v0.41.0"
+        },
+        {
+          "importpath": "golang.org/x/image",
+          "sum": "h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=",
+          "version": "v0.49.0"
+        },
+        {
+          "importpath": "modernc.org/ccgo/v3",
+          "sum": "h1:KbDR3ZAVU+wiLyMESPtbtE/Add4elztFyfsWoNTgxS0=",
+          "version": "v3.16.15"
+        },
+        {
+          "importpath": "periph.io/x/host/v3",
+          "sum": "h1:g4g5xE1XZtDiGl1UAJaUur1aT7uNiFLMkyMEiZ7IHII=",
+          "version": "v3.8.5"
+        },
+        {
+          "importpath": "sigs.k8s.io/kubectl-validate",
+          "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
+          "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
+        },
+        {
+          "importpath": "github.com/envoyproxy/go-control-plane",
+          "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
+          "version": "v0.14.1-0.20260409050421-3f47accd6e14"
         }
       ],
       "required_mod_files_v1": [
@@ -2409,7 +2590,7 @@
         {
           "importpath": "github.com/DataDog/agent-payload/v5",
           "sha256": "40021adfa6a1e2c90573dfa0dfbd3bb24f2acd5a9f6ba6348ee02300cec4c021",
-          "version": "v5.0.218"
+          "version": "v5.0.219"
         },
         {
           "importpath": "github.com/DataDog/datadog-api-client-go/v2",
@@ -2532,6 +2713,11 @@
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
         },
         {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261216143248-9d6661fd0f4d"
+        },
+        {
           "importpath": "github.com/0intro/trivy-db",
           "sha256": "af0fa396aa85a5d7ef29a58b2f8c40a6000deb94e7c8bc4fa43287f6bd76261a",
           "version": "v0.0.0-20261104154053-a7b31d4c0932"
@@ -2578,8 +2764,8 @@
         },
         {
           "importpath": "github.com/aws/karpenter-provider-aws",
-          "sha256": "22163dd7dba45430d2cb58c1cd59c52b5eebd99db0155cbb9246022f8f34d824",
-          "version": "v1.14.0"
+          "sha256": "84e27d29244b65ee19e7a9f10623aabd042e8852f50ca93b53bcb98441061833",
+          "version": "v1.15.4"
         },
         {
           "importpath": "github.com/aymerick/raymond",
@@ -3039,7 +3225,7 @@
         {
           "importpath": "github.com/mattn/go-sqlite3",
           "sha256": "4c08597e14c92d9ed25f1bd14a2242198f0e3011964e798018abceb2ccbe82bf",
-          "version": "v1.14.53"
+          "version": "v1.14.55"
         },
         {
           "importpath": "github.com/mdlayher/netlink",
@@ -3429,7 +3615,7 @@
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
           "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
-          "version": "v3.63.0"
+          "version": "v3.65.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -3963,13 +4149,13 @@
         },
         {
           "importpath": "sigs.k8s.io/gateway-api",
-          "sha256": "4da8f322c37b759da73380dc7737697e6fcd1b3b7d35262ddaf5640a3cbc6839",
-          "version": "v1.6.3"
+          "sha256": "ded5fcbe54acbd28808e3fedb55acd0d1735f1de3b74d2047772733171edfaac",
+          "version": "v1.7.0"
         },
         {
           "importpath": "sigs.k8s.io/karpenter",
-          "sha256": "b97601cbe9164dc82fc23ed662db821068a49a2a569d9b06358852a01b657f69",
-          "version": "v1.14.0"
+          "sha256": "0d07e39b7501a0f5df50f27e18544a2f2e14794056d4232a9c213819705751dc",
+          "version": "v1.15.2"
         },
         {
           "importpath": "sigs.k8s.io/yaml",
@@ -4284,7 +4470,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg",
           "sha256": "f036e2466beb0dc8d7e7fe9535228502e0f0042179cab516042a1170e573e24f",
-          "version": "v0.0.0-20260708223819-4da4c353c5fa"
+          "version": "v0.0.0-20261002163259-5e8ed3699dea"
         },
         {
           "importpath": "github.com/bahlo/generic-list-go",
@@ -4459,7 +4645,7 @@
         {
           "importpath": "github.com/docker/cli",
           "sha256": "c43f3501c5704f110a12749dbcfb94f7c7a5b0d5fd5facb978626d31ce0cb821",
-          "version": "v29.10.1+incompatible"
+          "version": "v29.10.2+incompatible"
         },
         {
           "importpath": "github.com/docker/docker",
@@ -5532,9 +5718,9 @@
           "version": "v0.166.0"
         },
         {
-          "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl",
+          "importpath": "github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl",
           "sha256": "71f4716e6331627a39e507bd4d0bdd74aa70bcbccefc802291c768cbf58c10da",
-          "version": "v1.5.0"
+          "version": "v0.0.0-20261208213147-27f45fdc02d1"
         },
         {
           "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile",
@@ -6222,6 +6408,11 @@
           "version": "v0.166.0"
         },
         {
+          "importpath": "go.opentelemetry.io/collector/connector/forwardconnector",
+          "sha256": "369f9a54763a7a8e22fda7990c4813ddcd55bf8fefcd025fd051f7c55db6cd11",
+          "version": "v0.166.0"
+        },
+        {
           "importpath": "go.opentelemetry.io/collector/connector/xconnector",
           "sha256": "afee589b1f0e983d1ab8116fcb92dba6cbf7553dad166f4543908933ba63dfbf",
           "version": "v0.166.0"
@@ -6777,9 +6968,19 @@
           "version": "v6.4.2"
         },
         {
+          "importpath": "github.com/DataDog/fastjq",
+          "sha256": "54a4284f7906d30e7e63903bc4f7acb777c9850460087e33f4fc23e74db0adbc",
+          "version": "v0.0.0-20260506145947-c3336f252fa2"
+        },
+        {
           "importpath": "github.com/alecthomas/repr",
           "sha256": "2bf2cbe500e28f4ba81107985bf0f311221c5889aefb926d52306068894432b4",
           "version": "v0.5.2"
+        },
+        {
+          "importpath": "gopkg.in/check.v1",
+          "sha256": "6e6e2fca40eb8fe1455e6a08cd39833c7c2e9a2341a81fb181b89d0b1c725f48",
+          "version": "v1.0.0-20201130134442-10cb98267c6c"
         },
         {
           "importpath": "github.com/go-openapi/testify/enable/yaml/v2",
@@ -6803,8 +7004,8 @@
         },
         {
           "importpath": "github.com/bazelbuild/bazelisk",
-          "sha256": "da45fec61c64bac18db18b1762b0422ed8769ffaf8ff075d769d72c600fa83fd",
-          "version": "v1.29.0"
+          "sha256": "94f12bc8b4c580a527858f0fa923fa891cd0ce1c4790644b8fcb759db8c02db3",
+          "version": "v1.31.0"
         },
         {
           "importpath": "github.com/favadi/protoc-go-inject-tag",
@@ -9162,39 +9363,34 @@
           "version": "v0.0.0-20160902184237-e75332964ef5"
         },
         {
-          "importpath": "github.com/avast/retry-go",
-          "sha256": "ef86f9f88b100febbbe877bd272cfd88073639f00ed0ca595afde6a34cb63139",
-          "version": "v3.0.0+incompatible"
-        },
-        {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/arczonalshift",
-          "sha256": "396d3860cd94a2c29ea78761d93721e96812dca4e3477462b26682f532701096",
-          "version": "v1.23.7"
+          "sha256": "f54a72722b0a50971086171a1d252339d7868a26bda4e122c9295ab228587f60",
+          "version": "v1.32.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/iam",
-          "sha256": "ff3c6ac72d04e1b2a08c0d99962426bf47462de62707347bc39ebf6f4af54985",
-          "version": "v1.54.7"
+          "sha256": "4be8e4e3cb2193fec84541c70f0b8c99fcfc06faa5a62ccd18390693d89f1198",
+          "version": "v1.64.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery",
-          "sha256": "33a3a7f781a77eab086c35ecd33fc704c43ab12ba7a457bb27f7c61d4d04cbc8",
-          "version": "v1.12.7"
+          "sha256": "fed07d86d9106747f6a685cd358b81508361ac0210a2bed845fba16e2aa28d52",
+          "version": "v1.13.4"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/pricing",
-          "sha256": "33efc2c71100cb0de6cc0502b08cc4a216d683fee2c080e65b70d414de14757f",
-          "version": "v1.42.9"
+          "sha256": "c19ef10ac3f20d4d52a0eb54bbe45c35ada928b62eee7ea5cc56129331d73fec",
+          "version": "v1.49.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sqs",
-          "sha256": "02111304cc604efb5d9df2aa20aa62f79cdec1a510af2685d647d7b78d0a6bce",
-          "version": "v1.44.2"
+          "sha256": "ec949dfc96c511da16dadf9c243cac919bbf473567467d63985aaba8c115a350",
+          "version": "v1.52.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/timestreamwrite",
-          "sha256": "69c5eb0c2e3de9a6a8bbc464b513ce064590c6d50a440676be7925f445b53ee6",
-          "version": "v1.36.2"
+          "sha256": "923abadf0caa685f580cf8ed3d4d9178ff3fa07a419e12d3b7e3dc1d71b0e859",
+          "version": "v1.43.1"
         },
         {
           "importpath": "github.com/awslabs/amazon-eks-ami/nodeadm",
@@ -9204,7 +9400,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg/aws",
           "sha256": "8385d2387f3803e488dba0cc55e45286f7243665ee24d6573e8c54886054f436",
-          "version": "v0.0.0-20250414225955-b47cd315ffe9"
+          "version": "v0.0.0-20260903001236-7040d0c02b82"
         },
         {
           "importpath": "github.com/basgys/goxml2json",
@@ -9995,11 +10191,6 @@
           "importpath": "golang.org/x/tools/godoc",
           "sha256": "0fefa061aa050cabd4421cf627c0b9320d9bcb7160d1d520e3cc29149365f138",
           "version": "v0.1.0-deprecated"
-        },
-        {
-          "importpath": "gopkg.in/check.v1",
-          "sha256": "6e6e2fca40eb8fe1455e6a08cd39833c7c2e9a2341a81fb181b89d0b1c725f48",
-          "version": "v1.0.0-20201130134442-10cb98267c6c"
         },
         {
           "importpath": "gopkg.in/dnaeon/go-vcr.v4",
@@ -10935,164 +11126,6 @@
           "5fcd0671a49cecf39b41021621ee1b6e7aa1370f37122b72e80d4fd4185833b6"
         ]
       },
-      "1.26.11": {
-        "aix_ppc64": [
-          "go1.26.11.aix-ppc64.tar.gz",
-          "ee574ab57ad2d44c5b796d6e4b45f1227a862b9c28146a9d2c8edae9570a1474"
-        ],
-        "darwin_amd64": [
-          "go1.26.11.darwin-amd64.tar.gz",
-          "394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498"
-        ],
-        "darwin_arm64": [
-          "go1.26.11.darwin-arm64.tar.gz",
-          "e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57"
-        ],
-        "dragonfly_amd64": [
-          "go1.26.11.dragonfly-amd64.tar.gz",
-          "e551a41aa5651ea9a0dddb0672918dbe208dd889e27dfc81db30bcbbd37f8a80"
-        ],
-        "freebsd_386": [
-          "go1.26.11.freebsd-386.tar.gz",
-          "327d83b11eea2bfef749f701d5862e85299bf98239a8a2b7a29bc2f6eea693cf"
-        ],
-        "freebsd_amd64": [
-          "go1.26.11.freebsd-amd64.tar.gz",
-          "4e04c98d485bc363da3e0ef5c3d99eb0e2432bd3481680007296ef4fd99ee6da"
-        ],
-        "freebsd_arm": [
-          "go1.26.11.freebsd-arm.tar.gz",
-          "4fd92b8b7f4e1a707490f4ec9b29bdc2417e7e7cb215fe8a983452e9889c3d16"
-        ],
-        "freebsd_arm64": [
-          "go1.26.11.freebsd-arm64.tar.gz",
-          "1bc322acf967bace76ddb391444b0a1237c38d61451e6fb05f707476e2f849ef"
-        ],
-        "illumos_amd64": [
-          "go1.26.11.illumos-amd64.tar.gz",
-          "c914c5671deb4fc28783469b028051544d0c065bb3fce1d5b6c0534b30c68687"
-        ],
-        "linux_386": [
-          "go1.26.11.linux-386.tar.gz",
-          "e1d145019e9fef787d1e1aaa089bfd0f211fcc75a47b83253b30355c4e30d64b"
-        ],
-        "linux_amd64": [
-          "go1.26.11.linux-amd64.tar.gz",
-          "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec"
-        ],
-        "linux_arm64": [
-          "go1.26.11.linux-arm64.tar.gz",
-          "6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e"
-        ],
-        "linux_armv6l": [
-          "go1.26.11.linux-armv6l.tar.gz",
-          "257f2826168ae0eb763eff74d83227dcef0ab9ed16fbf32e21c2678c7e436db5"
-        ],
-        "linux_loong64": [
-          "go1.26.11.linux-loong64.tar.gz",
-          "60a6eda4a7b270e6eecce43a864bc4d4b3cd677424e382c81015b1d1b188607e"
-        ],
-        "linux_mips": [
-          "go1.26.11.linux-mips.tar.gz",
-          "d2dadac585bb855d70877f29f8798c3fc2c3e9d06fe0817afbd50a969f17db22"
-        ],
-        "linux_mips64": [
-          "go1.26.11.linux-mips64.tar.gz",
-          "451add02c47c6e5b4faaa0a9ecb94303db05551d1d6727861e45efaec5122b53"
-        ],
-        "linux_mips64le": [
-          "go1.26.11.linux-mips64le.tar.gz",
-          "03d451459bf6159a7270d26afb2fb752a10d338032a562ae6af6c7185042f93c"
-        ],
-        "linux_mipsle": [
-          "go1.26.11.linux-mipsle.tar.gz",
-          "245eb03dac35e64273eaea9418227e77f33c3069e911129aafd06aa0dde24797"
-        ],
-        "linux_ppc64": [
-          "go1.26.11.linux-ppc64.tar.gz",
-          "5f9d1f53ce9e7e1bd7e477eb7e53c7f73884c3002d1b48ed5838f600cd042cb1"
-        ],
-        "linux_ppc64le": [
-          "go1.26.11.linux-ppc64le.tar.gz",
-          "d0e8ef5248235b37c8eeac5af51b6cf114db3640226ed82b44d4af0d6341a490"
-        ],
-        "linux_riscv64": [
-          "go1.26.11.linux-riscv64.tar.gz",
-          "5cb341646244a349bdfb0cc7d92f38ed1841b15c49feb50587046fff266b3a64"
-        ],
-        "linux_s390x": [
-          "go1.26.11.linux-s390x.tar.gz",
-          "7d991c350ab49393c4c66e2ddb33c60e5c32bb1446d270afc810efcd275563ac"
-        ],
-        "netbsd_386": [
-          "go1.26.11.netbsd-386.tar.gz",
-          "33b53975d4c5531f926ae33e5a5eb3c06618afb9790922f61d5157f9da2ccd89"
-        ],
-        "netbsd_amd64": [
-          "go1.26.11.netbsd-amd64.tar.gz",
-          "24458a5ea587665f40a5c3a324dde30759b3b16fcc75ca5075e1f91398a53f63"
-        ],
-        "netbsd_arm": [
-          "go1.26.11.netbsd-arm.tar.gz",
-          "10eac5235c33f000da0c9f96953ea9d187f60fc1cc48aefb2793cd0c838e16d4"
-        ],
-        "netbsd_arm64": [
-          "go1.26.11.netbsd-arm64.tar.gz",
-          "3725ceaa31899b7988abea70bfb054953eafd8a1514c4fb62287a16f15990d5b"
-        ],
-        "openbsd_386": [
-          "go1.26.11.openbsd-386.tar.gz",
-          "1ca61451fdd7af1d35fc7586432c414fcf17cf69eb521265baa3601a75bbabbb"
-        ],
-        "openbsd_amd64": [
-          "go1.26.11.openbsd-amd64.tar.gz",
-          "c5dab5912ecf9360e43a8160716d820e8bc4b7c939aa25ef0f5ce363a5815093"
-        ],
-        "openbsd_arm": [
-          "go1.26.11.openbsd-arm.tar.gz",
-          "f59f90fe4d21088519e0a89c3c78fbd114a1356341a038a16bfc1349c1bbe01b"
-        ],
-        "openbsd_arm64": [
-          "go1.26.11.openbsd-arm64.tar.gz",
-          "673c81fc9fbe80d8089bcaaa775b8de5b20b2f3053da1ddf40fac863cd991ece"
-        ],
-        "openbsd_ppc64": [
-          "go1.26.11.openbsd-ppc64.tar.gz",
-          "3024406c3be776b1142544d220ddace8393ce1aa19d178cc2829a49eb478844f"
-        ],
-        "openbsd_riscv64": [
-          "go1.26.11.openbsd-riscv64.tar.gz",
-          "f8350bac9e403945103f3982cb00157ed3e481c824ef584691026b8308e77a53"
-        ],
-        "plan9_386": [
-          "go1.26.11.plan9-386.tar.gz",
-          "a570f4e825e5d2052e9a8436b2c33f9d1ebfc29940021cd9edeff0a2734659d7"
-        ],
-        "plan9_amd64": [
-          "go1.26.11.plan9-amd64.tar.gz",
-          "37d63cd6da51e51fdab25e977692249049c1eec75dd1adb282a87ec88ea637dd"
-        ],
-        "plan9_arm": [
-          "go1.26.11.plan9-arm.tar.gz",
-          "d844454e3b26d919462bf238b8fa2468b6ef0d0a2e5a20c687397c6fc5a81156"
-        ],
-        "solaris_amd64": [
-          "go1.26.11.solaris-amd64.tar.gz",
-          "f9fc69f13383a594d4992e98832faed421b34292593f7460d921117677bbb9a1"
-        ],
-        "windows_386": [
-          "go1.26.11.windows-386.zip",
-          "d09b412a788d32c1c2225e98f74a428dba6132bfe23dd5b95beb37412c0c3a64"
-        ],
-        "windows_amd64": [
-          "go1.26.11.windows-amd64.zip",
-          "71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0"
-        ],
-        "windows_arm64": [
-          "go1.26.11.windows-arm64.zip",
-          "a4c7e96d431ad186392a25e00db525839c6ee3840e80385e3c187e41e4f1f8d2"
-        ]
-      },
       "1.26.7": {
         "aix_ppc64": [
           "go1.26.7.aix-ppc64.tar.gz",
@@ -11249,6 +11282,164 @@
         "windows_arm64": [
           "go1.26.7.windows-arm64.zip",
           "6f1b08de9e2dd94f69c52e524ab6834737275253291e8fd7f1c12ed4eceeda89"
+        ]
+      },
+      "1.27.5": {
+        "aix_ppc64": [
+          "go1.27.5.aix-ppc64.tar.gz",
+          "0ee01aca447191c33a35ccd7e9b79d258ec09ea8837df5da7e74efbde79de890"
+        ],
+        "darwin_amd64": [
+          "go1.27.5.darwin-amd64.tar.gz",
+          "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597"
+        ],
+        "darwin_arm64": [
+          "go1.27.5.darwin-arm64.tar.gz",
+          "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
+        ],
+        "dragonfly_amd64": [
+          "go1.27.5.dragonfly-amd64.tar.gz",
+          "16261c72051ff883f7e9b979fbeeabb8b92049727e07bf08b6bc1b19b40673ae"
+        ],
+        "freebsd_386": [
+          "go1.27.5.freebsd-386.tar.gz",
+          "047308bd5196167b2ef6609a5b2eda4e0a6be529b3487c7a1cd427c08c263068"
+        ],
+        "freebsd_amd64": [
+          "go1.27.5.freebsd-amd64.tar.gz",
+          "b1df1ca97048c895fd50b3948847fc48a291f7dad477067d2f2ef612411ae368"
+        ],
+        "freebsd_arm": [
+          "go1.27.5.freebsd-arm.tar.gz",
+          "41c894d43ba39cf0a378c5ecbccb44def2a592c83614408ce68f89c10971f248"
+        ],
+        "freebsd_arm64": [
+          "go1.27.5.freebsd-arm64.tar.gz",
+          "0e1a965b7762d59a0d4dc76d0b67a22a28ee22d019831d80650df9598714a557"
+        ],
+        "illumos_amd64": [
+          "go1.27.5.illumos-amd64.tar.gz",
+          "6e8eec1971af0563e7e38d1b919dde002fbecb730ea95eb021f41b54cde3ed26"
+        ],
+        "linux_386": [
+          "go1.27.5.linux-386.tar.gz",
+          "55e419f43a03c4e560658ffc0ba28b4c7c1e0b7b609305bfc3afebf0f996e1c1"
+        ],
+        "linux_amd64": [
+          "go1.27.5.linux-amd64.tar.gz",
+          "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+        ],
+        "linux_arm64": [
+          "go1.27.5.linux-arm64.tar.gz",
+          "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+        ],
+        "linux_armv6l": [
+          "go1.27.5.linux-armv6l.tar.gz",
+          "405cb7f96e3be002c3751cff0ee4ac18a64358e3bb7c4a33321e91efbaca8b66"
+        ],
+        "linux_loong64": [
+          "go1.27.5.linux-loong64.tar.gz",
+          "c0adcc7dac98c56e33c4f988a740fe25e87366ea7d4954a489da968238910cae"
+        ],
+        "linux_mips": [
+          "go1.27.5.linux-mips.tar.gz",
+          "7cd9ad7d0ac0a5b825c8f88fe9abe6a6209d2de461c8d10d7d20bd0537fe2ae8"
+        ],
+        "linux_mips64": [
+          "go1.27.5.linux-mips64.tar.gz",
+          "be44d656f71c79e821faabf0f71a480821e7f4ede3d94b98646f5c27b5ddff7a"
+        ],
+        "linux_mips64le": [
+          "go1.27.5.linux-mips64le.tar.gz",
+          "d420635ce9d176801db296f4fc4e9d46d6aea5acefa07fa7371411fc2d527002"
+        ],
+        "linux_mipsle": [
+          "go1.27.5.linux-mipsle.tar.gz",
+          "8b0bb6eb0aec692d07da0cec224264c434bb17b1589aeabcb1452ba1b83e27ca"
+        ],
+        "linux_ppc64": [
+          "go1.27.5.linux-ppc64.tar.gz",
+          "7a357bf9f8f20fca2a4b50c25ae7396702e77b0bb34f178b44a036f7b23a603b"
+        ],
+        "linux_ppc64le": [
+          "go1.27.5.linux-ppc64le.tar.gz",
+          "2583e61e6f328806a95eada232b016ef845e8ee0623c71d796873a6da2fe4085"
+        ],
+        "linux_riscv64": [
+          "go1.27.5.linux-riscv64.tar.gz",
+          "ee1248d3a7674e01d2d28845a7a81c7e8b00d7ce5552043c2ed51363fdb27097"
+        ],
+        "linux_s390x": [
+          "go1.27.5.linux-s390x.tar.gz",
+          "8c5e9f9734743ec4a34ff91fd3fb6a86343b889d3f28fda409917f1c6e946fa3"
+        ],
+        "netbsd_386": [
+          "go1.27.5.netbsd-386.tar.gz",
+          "2fa877a1ca5c5081566346da6543d261b8daeeb40eeda7d4aa4c88a0e3f8ba9b"
+        ],
+        "netbsd_amd64": [
+          "go1.27.5.netbsd-amd64.tar.gz",
+          "52108252eb31e4042110a16e28d336ad0762f59bef331ebc3f8a60961bd157c4"
+        ],
+        "netbsd_arm": [
+          "go1.27.5.netbsd-arm.tar.gz",
+          "b20798ab561a9349b91653d3d459720ccc89b7a6603feacfe0daa254595e5e15"
+        ],
+        "netbsd_arm64": [
+          "go1.27.5.netbsd-arm64.tar.gz",
+          "e6d02f7457de25775bac973b88e16b2bce65028db150d2ffc14312d068a8d8cc"
+        ],
+        "openbsd_386": [
+          "go1.27.5.openbsd-386.tar.gz",
+          "ae9a923ec247638a8d5c6a7afbd7a04f30816b8d7f2778bbcf0deab7a06e96c1"
+        ],
+        "openbsd_amd64": [
+          "go1.27.5.openbsd-amd64.tar.gz",
+          "5232f04604393d07e1935d9cfc4a501e01b24cf622a01a200e3e768714859d30"
+        ],
+        "openbsd_arm": [
+          "go1.27.5.openbsd-arm.tar.gz",
+          "5f8ce9e1bbac33c664a5f08557124c4971fcfa9c6262e9496bd03f508dec6344"
+        ],
+        "openbsd_arm64": [
+          "go1.27.5.openbsd-arm64.tar.gz",
+          "5fb52ce3b0d120a9ac9ffdab7983eb36bd55b223ce7c40b8b874839941138e49"
+        ],
+        "openbsd_ppc64": [
+          "go1.27.5.openbsd-ppc64.tar.gz",
+          "ad448586e4642c333c16fd36c1a88419a772e834ef1559a07bcfefc9ccbf5e27"
+        ],
+        "openbsd_riscv64": [
+          "go1.27.5.openbsd-riscv64.tar.gz",
+          "3f28ea19e9889688740eff7242dcfb847a0e9ca5339e7ae9c6320271fe49638b"
+        ],
+        "plan9_386": [
+          "go1.27.5.plan9-386.tar.gz",
+          "9279a35b74baefdde5a4057a7d5e2633f664fe227079f91e0ed819bf13f0a968"
+        ],
+        "plan9_amd64": [
+          "go1.27.5.plan9-amd64.tar.gz",
+          "4e68221ac2e0e83fef074519599b887984846bcb774f2c60cf97bfd2e8fe6c6a"
+        ],
+        "plan9_arm": [
+          "go1.27.5.plan9-arm.tar.gz",
+          "d712d37204797344572ec2dda916dc2c58dd672c34eee0765c73210d26128195"
+        ],
+        "solaris_amd64": [
+          "go1.27.5.solaris-amd64.tar.gz",
+          "23819e5fe8916ba9708985708a89f28fe9187e22af4cb9c4fe1687e3bda64598"
+        ],
+        "windows_386": [
+          "go1.27.5.windows-386.zip",
+          "7c9012d8203902d3298d1a9ec9a619a25c49fd98721fdd2fe5e657cfd72684aa"
+        ],
+        "windows_amd64": [
+          "go1.27.5.windows-amd64.zip",
+          "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847"
+        ],
+        "windows_arm64": [
+          "go1.27.5.windows-arm64.zip",
+          "b7e41817ec8dac63a69df507c489b0ea4d958e7fd14fd16e2cf3656b14abf2ef"
         ]
       }
     },
@@ -12679,7 +12870,7 @@
       "rmp-serde_1.3.1": "{\"dependencies\":[{\"name\":\"rmp\",\"req\":\"^0.8.14\"},{\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"kind\":\"dev\",\"name\":\"serde_bytes\",\"req\":\"^0.11.19\"}],\"features\":{}}",
       "rmp_0.8.15": "{\"dependencies\":[{\"default_features\":false,\"name\":\"num-traits\",\"req\":\"^0.2.19\"},{\"kind\":\"dev\",\"name\":\"quickcheck\",\"req\":\"^1.0.3\"}],\"features\":{\"default\":[\"std\"],\"std\":[\"num-traits/std\"]}}",
       "rouille_3.6.2": "{\"dependencies\":[{\"name\":\"base64\",\"req\":\"^0.13\"},{\"name\":\"brotli\",\"optional\":true,\"req\":\"^3.3.2\"},{\"default_features\":false,\"features\":[\"clock\"],\"name\":\"chrono\",\"req\":\"^0.4.19\"},{\"features\":[\"gzip\"],\"name\":\"deflate\",\"optional\":true,\"req\":\"^1.0.0\"},{\"name\":\"filetime\",\"req\":\"^0.2.0\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4\"},{\"default_features\":false,\"features\":[\"server\"],\"name\":\"multipart\",\"req\":\"^0.18\"},{\"name\":\"percent-encoding\",\"req\":\"^2\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"postgres\",\"req\":\"^0.19\"},{\"name\":\"rand\",\"req\":\"^0.8\"},{\"name\":\"serde\",\"req\":\"^1\"},{\"name\":\"serde_derive\",\"req\":\"^1\"},{\"name\":\"serde_json\",\"req\":\"^1\"},{\"name\":\"sha1_smol\",\"req\":\"^1.0.0\"},{\"name\":\"threadpool\",\"req\":\"^1\"},{\"features\":[\"local-offset\"],\"name\":\"time\",\"req\":\"^0.3.15\"},{\"default_features\":false,\"name\":\"tiny_http\",\"req\":\"^0.12.0\"},{\"name\":\"url\",\"req\":\"^2\"}],\"features\":{\"default\":[\"gzip\",\"brotli\"],\"gzip\":[\"deflate\"],\"rustls\":[\"tiny_http/ssl-rustls\"],\"ssl\":[\"tiny_http/ssl\"]}}",
-      "runfiles_0.3.0": "{\"dependencies\":[],\"features\":{}}",
+      "runfiles_0.4.0": "{\"dependencies\":[],\"features\":{}}",
       "rustc-demangle_0.1.27": "{\"dependencies\":[{\"name\":\"core\",\"optional\":true,\"package\":\"rustc-std-workspace-core\",\"req\":\"^1.0.0\"}],\"features\":{\"compiler_builtins\":[],\"rustc-dep-of-std\":[\"core\"],\"std\":[]}}",
       "rustc-hex_2.1.0": "{\"dependencies\":[],\"features\":{\"default\":[\"std\"],\"std\":[]}}",
       "rustc_version_0.4.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"name\":\"semver\",\"req\":\"^1.0\"}],\"features\":{}}",
@@ -12694,7 +12885,7 @@
       "rustls-webpki_0.103.13": "{\"dependencies\":[{\"default_features\":false,\"name\":\"aws-lc-rs\",\"optional\":true,\"req\":\"^1.14\"},{\"kind\":\"dev\",\"name\":\"base64\",\"req\":\"^0.22\"},{\"kind\":\"dev\",\"name\":\"bencher\",\"req\":\"^0.1.5\"},{\"kind\":\"dev\",\"name\":\"bzip2\",\"req\":\"^0.6\"},{\"kind\":\"dev\",\"name\":\"once_cell\",\"req\":\"^1.17.2\"},{\"default_features\":false,\"name\":\"pki-types\",\"package\":\"rustls-pki-types\",\"req\":\"^1.12\"},{\"default_features\":false,\"features\":[\"aws_lc_rs\"],\"kind\":\"dev\",\"name\":\"rcgen\",\"req\":\"^0.14.2\"},{\"default_features\":false,\"name\":\"ring\",\"optional\":true,\"req\":\"^0.17\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1.0\"},{\"kind\":\"dev\",\"name\":\"serde_json\",\"req\":\"^1.0\"},{\"name\":\"untrusted\",\"req\":\"^0.9\"},{\"kind\":\"dev\",\"name\":\"x509-parser\",\"req\":\"^0.18.1\"}],\"features\":{\"alloc\":[\"ring?/alloc\",\"pki-types/alloc\"],\"aws-lc-rs\":[\"dep:aws-lc-rs\",\"aws-lc-rs/aws-lc-sys\",\"aws-lc-rs/prebuilt-nasm\"],\"aws-lc-rs-fips\":[\"dep:aws-lc-rs\",\"aws-lc-rs/fips\"],\"aws-lc-rs-unstable\":[\"aws-lc-rs\",\"aws-lc-rs/unstable\"],\"default\":[\"std\"],\"ring\":[\"dep:ring\"],\"std\":[\"alloc\",\"pki-types/std\"]}}",
       "rustls-webpki_0.103.16": "{\"dependencies\":[{\"default_features\":false,\"name\":\"aws-lc-rs\",\"optional\":true,\"req\":\"^1.18\"},{\"kind\":\"dev\",\"name\":\"base64\",\"req\":\"^0.23\"},{\"kind\":\"dev\",\"name\":\"bencher\",\"req\":\"^0.1.5\"},{\"kind\":\"dev\",\"name\":\"bzip2\",\"req\":\"^0.6\"},{\"kind\":\"dev\",\"name\":\"once_cell\",\"req\":\"^1.17.2\"},{\"default_features\":false,\"name\":\"pki-types\",\"package\":\"rustls-pki-types\",\"req\":\"^1.12\"},{\"default_features\":false,\"features\":[\"aws_lc_rs\"],\"kind\":\"dev\",\"name\":\"rcgen\",\"req\":\"^0.14.2\"},{\"default_features\":false,\"name\":\"ring\",\"optional\":true,\"req\":\"^0.17\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1.0\"},{\"kind\":\"dev\",\"name\":\"serde_json\",\"req\":\"^1.0\"},{\"name\":\"untrusted\",\"req\":\"^0.9\"},{\"kind\":\"dev\",\"name\":\"x509-parser\",\"req\":\"^0.18.1\"}],\"features\":{\"alloc\":[\"ring?/alloc\",\"pki-types/alloc\"],\"aws-lc-rs\":[\"dep:aws-lc-rs\",\"aws-lc-rs/aws-lc-sys\",\"aws-lc-rs/prebuilt-nasm\"],\"aws-lc-rs-fips\":[\"dep:aws-lc-rs\",\"aws-lc-rs/fips\"],\"aws-lc-rs-unstable\":[\"aws-lc-rs\"],\"default\":[\"std\"],\"ring\":[\"dep:ring\"],\"std\":[\"alloc\",\"pki-types/std\"]}}",
       "rustls_0.23.40": "{\"dependencies\":[{\"default_features\":false,\"name\":\"aws-lc-rs\",\"optional\":true,\"req\":\"^1.14\"},{\"kind\":\"dev\",\"name\":\"base64\",\"req\":\"^0.22\"},{\"kind\":\"dev\",\"name\":\"bencher\",\"req\":\"^0.1.5\"},{\"default_features\":false,\"features\":[\"std\"],\"name\":\"brotli\",\"optional\":true,\"req\":\"^8\"},{\"name\":\"brotli-decompressor\",\"optional\":true,\"req\":\"^5.0.0\"},{\"kind\":\"dev\",\"name\":\"env_logger\",\"req\":\"^0.11\"},{\"default_features\":false,\"features\":[\"default-hasher\",\"inline-more\"],\"name\":\"hashbrown\",\"optional\":true,\"req\":\"^0.15\"},{\"kind\":\"dev\",\"name\":\"hex\",\"req\":\"^0.4\"},{\"name\":\"log\",\"optional\":true,\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"macro_rules_attribute\",\"req\":\"^0.2\"},{\"kind\":\"dev\",\"name\":\"num-bigint\",\"req\":\"^0.4.4\"},{\"default_features\":false,\"features\":[\"alloc\",\"race\"],\"name\":\"once_cell\",\"req\":\"^1.16\"},{\"features\":[\"alloc\"],\"name\":\"pki-types\",\"package\":\"rustls-pki-types\",\"req\":\"^1.12\"},{\"default_features\":false,\"features\":[\"pem\",\"aws_lc_rs\"],\"kind\":\"dev\",\"name\":\"rcgen\",\"req\":\"^0.14\"},{\"name\":\"ring\",\"optional\":true,\"req\":\"^0.17\"},{\"kind\":\"build\",\"name\":\"rustversion\",\"optional\":true,\"req\":\"^1.0.6\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"serde_json\",\"req\":\"^1\"},{\"default_features\":false,\"name\":\"subtle\",\"req\":\"^2.5.0\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"time\",\"req\":\"^0.3.6\"},{\"default_features\":false,\"features\":[\"alloc\"],\"name\":\"webpki\",\"package\":\"rustls-webpki\",\"req\":\"^0.103.5\"},{\"kind\":\"dev\",\"name\":\"webpki-roots\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"x509-parser\",\"req\":\"^0.17\"},{\"name\":\"zeroize\",\"req\":\"^1.8\"},{\"name\":\"zlib-rs\",\"optional\":true,\"req\":\"^0.6\"}],\"features\":{\"aws-lc-rs\":[\"aws_lc_rs\"],\"aws_lc_rs\":[\"dep:aws-lc-rs\",\"webpki/aws-lc-rs\",\"aws-lc-rs/aws-lc-sys\",\"aws-lc-rs/prebuilt-nasm\"],\"brotli\":[\"dep:brotli\",\"dep:brotli-decompressor\",\"std\"],\"custom-provider\":[],\"default\":[\"aws_lc_rs\",\"logging\",\"prefer-post-quantum\",\"std\",\"tls12\"],\"fips\":[\"aws_lc_rs\",\"aws-lc-rs?/fips\",\"webpki/aws-lc-rs-fips\"],\"logging\":[\"log\"],\"prefer-post-quantum\":[\"aws_lc_rs\"],\"read_buf\":[\"rustversion\",\"std\"],\"ring\":[\"dep:ring\",\"webpki/ring\"],\"std\":[\"webpki/std\",\"pki-types/std\",\"once_cell/std\"],\"tls12\":[],\"zlib\":[\"dep:zlib-rs\"]}}",
-      "rustls_0.23.48": "{\"dependencies\":[{\"default_features\":false,\"name\":\"aws-lc-rs\",\"optional\":true,\"req\":\"^1.18\"},{\"kind\":\"dev\",\"name\":\"base64\",\"req\":\"^0.22\"},{\"kind\":\"dev\",\"name\":\"bencher\",\"req\":\"^0.1.5\"},{\"default_features\":false,\"features\":[\"std\"],\"name\":\"brotli\",\"optional\":true,\"req\":\"^8\"},{\"name\":\"brotli-decompressor\",\"optional\":true,\"req\":\"^5.0.0\"},{\"kind\":\"dev\",\"name\":\"env_logger\",\"req\":\"^0.11\"},{\"default_features\":false,\"features\":[\"default-hasher\",\"inline-more\"],\"name\":\"hashbrown\",\"optional\":true,\"req\":\"^0.15\"},{\"kind\":\"dev\",\"name\":\"hex\",\"req\":\"^0.4\"},{\"name\":\"log\",\"optional\":true,\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"macro_rules_attribute\",\"req\":\"^0.2\"},{\"kind\":\"dev\",\"name\":\"num-bigint\",\"req\":\"^0.4.4\"},{\"default_features\":false,\"features\":[\"alloc\",\"race\"],\"name\":\"once_cell\",\"req\":\"^1.16\"},{\"features\":[\"alloc\"],\"name\":\"pki-types\",\"package\":\"rustls-pki-types\",\"req\":\"^1.12\"},{\"default_features\":false,\"features\":[\"pem\",\"aws_lc_rs\"],\"kind\":\"dev\",\"name\":\"rcgen\",\"req\":\"^0.14\"},{\"name\":\"ring\",\"optional\":true,\"req\":\"^0.17\"},{\"kind\":\"build\",\"name\":\"rustversion\",\"optional\":true,\"req\":\"^1.0.6\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"serde_json\",\"req\":\"^1\"},{\"default_features\":false,\"name\":\"subtle\",\"req\":\"^2.5.0\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"time\",\"req\":\"^0.3.6\"},{\"default_features\":false,\"features\":[\"alloc\"],\"name\":\"webpki\",\"package\":\"rustls-webpki\",\"req\":\"^0.103.14\"},{\"kind\":\"dev\",\"name\":\"webpki-roots\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"x509-parser\",\"req\":\"^0.17\"},{\"name\":\"zeroize\",\"req\":\"^1.8\"},{\"name\":\"zlib-rs\",\"optional\":true,\"req\":\"^0.6\"}],\"features\":{\"aws-lc-rs\":[\"aws_lc_rs\"],\"aws_lc_rs\":[\"dep:aws-lc-rs\",\"webpki/aws-lc-rs\",\"aws-lc-rs/aws-lc-sys\",\"aws-lc-rs/prebuilt-nasm\"],\"brotli\":[\"dep:brotli\",\"dep:brotli-decompressor\",\"std\"],\"custom-provider\":[],\"default\":[\"aws_lc_rs\",\"logging\",\"prefer-post-quantum\",\"std\",\"tls12\"],\"fips\":[\"aws_lc_rs\",\"aws-lc-rs?/fips\",\"webpki/aws-lc-rs-fips\"],\"logging\":[\"log\"],\"prefer-post-quantum\":[\"aws_lc_rs\"],\"read_buf\":[\"rustversion\",\"std\"],\"ring\":[\"dep:ring\",\"webpki/ring\"],\"std\":[\"webpki/std\",\"pki-types/std\",\"once_cell/std\"],\"tls12\":[],\"zlib\":[\"dep:zlib-rs\"]}}",
+      "rustls_0.23.49": "{\"dependencies\":[{\"default_features\":false,\"name\":\"aws-lc-rs\",\"optional\":true,\"req\":\"^1.18\"},{\"kind\":\"dev\",\"name\":\"base64\",\"req\":\"^0.22\"},{\"kind\":\"dev\",\"name\":\"bencher\",\"req\":\"^0.1.5\"},{\"default_features\":false,\"features\":[\"std\"],\"name\":\"brotli\",\"optional\":true,\"req\":\"^8\"},{\"name\":\"brotli-decompressor\",\"optional\":true,\"req\":\"^5.0.0\"},{\"kind\":\"dev\",\"name\":\"env_logger\",\"req\":\"^0.11\"},{\"default_features\":false,\"features\":[\"default-hasher\",\"inline-more\"],\"name\":\"hashbrown\",\"optional\":true,\"req\":\"^0.15\"},{\"kind\":\"dev\",\"name\":\"hex\",\"req\":\"^0.4\"},{\"name\":\"log\",\"optional\":true,\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4.8\"},{\"kind\":\"dev\",\"name\":\"macro_rules_attribute\",\"req\":\"^0.2\"},{\"kind\":\"dev\",\"name\":\"num-bigint\",\"req\":\"^0.4.4\"},{\"default_features\":false,\"features\":[\"alloc\",\"race\"],\"name\":\"once_cell\",\"req\":\"^1.16\"},{\"features\":[\"alloc\"],\"name\":\"pki-types\",\"package\":\"rustls-pki-types\",\"req\":\"^1.12\"},{\"default_features\":false,\"features\":[\"pem\",\"aws_lc_rs\"],\"kind\":\"dev\",\"name\":\"rcgen\",\"req\":\"^0.14\"},{\"name\":\"ring\",\"optional\":true,\"req\":\"^0.17\"},{\"kind\":\"build\",\"name\":\"rustversion\",\"optional\":true,\"req\":\"^1.0.6\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"serde_json\",\"req\":\"^1\"},{\"default_features\":false,\"name\":\"subtle\",\"req\":\"^2.5.0\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"time\",\"req\":\"^0.3.6\"},{\"default_features\":false,\"features\":[\"alloc\"],\"name\":\"webpki\",\"package\":\"rustls-webpki\",\"req\":\"^0.103.14\"},{\"kind\":\"dev\",\"name\":\"webpki-roots\",\"req\":\"^1\"},{\"kind\":\"dev\",\"name\":\"x509-parser\",\"req\":\"^0.17\"},{\"name\":\"zeroize\",\"req\":\"^1.8\"},{\"name\":\"zlib-rs\",\"optional\":true,\"req\":\"^0.6\"}],\"features\":{\"aws-lc-rs\":[\"aws_lc_rs\"],\"aws_lc_rs\":[\"dep:aws-lc-rs\",\"webpki/aws-lc-rs\",\"aws-lc-rs/aws-lc-sys\",\"aws-lc-rs/prebuilt-nasm\"],\"brotli\":[\"dep:brotli\",\"dep:brotli-decompressor\",\"std\"],\"custom-provider\":[],\"default\":[\"aws_lc_rs\",\"logging\",\"prefer-post-quantum\",\"std\",\"tls12\"],\"fips\":[\"aws_lc_rs\",\"aws-lc-rs?/fips\",\"webpki/aws-lc-rs-fips\"],\"logging\":[\"log\"],\"prefer-post-quantum\":[\"aws_lc_rs\"],\"read_buf\":[\"rustversion\",\"std\"],\"ring\":[\"dep:ring\",\"webpki/ring\"],\"std\":[\"webpki/std\",\"pki-types/std\",\"once_cell/std\"],\"tls12\":[],\"zlib\":[\"dep:zlib-rs\"]}}",
       "rustversion_1.0.22": "{\"dependencies\":[{\"features\":[\"diff\"],\"kind\":\"dev\",\"name\":\"trybuild\",\"req\":\"^1.0.49\"}],\"features\":{}}",
       "ryu_1.0.23": "{\"dependencies\":[{\"default_features\":false,\"kind\":\"dev\",\"name\":\"criterion\",\"req\":\"^0.8\",\"target\":\"cfg(not(miri))\"},{\"name\":\"no-panic\",\"optional\":true,\"req\":\"^0.1\"},{\"kind\":\"dev\",\"name\":\"num_cpus\",\"req\":\"^1.8\"},{\"kind\":\"dev\",\"name\":\"rand\",\"req\":\"^0.10\"},{\"kind\":\"dev\",\"name\":\"rand_core\",\"req\":\"^0.10\"},{\"kind\":\"dev\",\"name\":\"rand_xorshift\",\"req\":\"^0.5\"}],\"features\":{\"small\":[]}}",
       "safemem_0.3.3": "{\"dependencies\":[],\"features\":{\"default\":[\"std\"],\"std\":[]}}",

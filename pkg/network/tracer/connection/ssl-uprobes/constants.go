@@ -25,6 +25,7 @@ var OpenSSLUProbes = []probes.ProbeFuncName{
 	probes.SSLWriteRetprobe,
 	probes.SSLWriteExProbe,
 	probes.SSLWriteExRetprobe,
+	probes.SSLFreeProbe,
 	probes.I2DX509Probe,
 	probes.I2DX509Retprobe,
 }

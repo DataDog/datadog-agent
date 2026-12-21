@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "impl",
@@ -26,6 +27,7 @@ go_library(
         "@com_github_open_telemetry_opentelemetry_collector_contrib_extension_storage_filestorage//:filestorage",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_attributesprocessor//:attributesprocessor",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_cumulativetodeltaprocessor//:cumulativetodeltaprocessor",
+        "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatocumulativeprocessor//:deltatocumulativeprocessor",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatorateprocessor//:deltatorateprocessor",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_filterprocessor//:filterprocessor",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_processor_groupbyattrsprocessor//:groupbyattrsprocessor",
@@ -61,6 +63,7 @@ go_library(
         "@com_github_open_telemetry_opentelemetry_collector_contrib_receiver_zipkinreceiver//:zipkinreceiver",
         "@io_opentelemetry_go_collector_component//:component",
         "@io_opentelemetry_go_collector_connector//:connector",
+        "@io_opentelemetry_go_collector_connector_forwardconnector//:forwardconnector",
         "@io_opentelemetry_go_collector_exporter//:exporter",
         "@io_opentelemetry_go_collector_exporter_debugexporter//:debugexporter",
         "@io_opentelemetry_go_collector_exporter_nopexporter//:nopexporter",
@@ -76,5 +79,23 @@ go_library(
         "@io_opentelemetry_go_collector_receiver_nopreceiver//:nopreceiver",
         "@io_opentelemetry_go_collector_receiver_otlpreceiver//:otlpreceiver",
         "@io_opentelemetry_go_collector_service//telemetry/otelconftelemetry",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["components_test.go"],
+    embed = [":impl"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_collector_component//:component",
+        "@io_opentelemetry_go_collector_component_componenttest//:componenttest",
+        "@io_opentelemetry_go_collector_connector_connectortest//:connectortest",
+        "@io_opentelemetry_go_collector_consumer//:consumer",
+        "@io_opentelemetry_go_collector_consumer_consumertest//:consumertest",
+        "@io_opentelemetry_go_collector_pdata//pcommon",
+        "@io_opentelemetry_go_collector_pdata//pmetric",
+        "@io_opentelemetry_go_collector_processor_processortest//:processortest",
     ],
 )

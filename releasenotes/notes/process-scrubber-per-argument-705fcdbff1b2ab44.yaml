@@ -1,0 +1,18 @@
+---
+security:
+  - |
+    On Linux, for a command line of several arguments, Live Processes and
+    process discovery now hide the whole argument after a sensitive flag,
+    such as ``secret pass phrase`` after ``--password``, also when the
+    flag itself follows another, as ``KEY`` in
+    ``--password --api_key KEY``. They showed ``pass phrase`` and ``KEY``.
+    Outside a script, an argument after the program name that starts with
+    a sensitive key now keeps only the key and its delimiter, so
+    ``ssh db 'PGPASSWORD=x pg_dump'`` shows as
+    ``ssh db PGPASSWORD=********``. A script keeps the words around its
+    values. A script is an argument of several words that starts with a
+    word other than a flag, after a single-dash flag of letters that
+    include ``c``, such as ``-c``, unless that flag is the program name or
+    itself sensitive. Live Processes and process discovery also find a
+    sensitive key at the start of a line or after a tab, as in a
+    multi-line script, and still hide every value they hid before.

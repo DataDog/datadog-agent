@@ -373,6 +373,8 @@ func TestCheck_Run_NoStartupConfig(t *testing.T) {
 		{profile.ProfileAOSW, "Building Configuration...\nhostname test-device"},
 		{profile.ProfilePanOS, "<config><hostname>test-device</hostname></config>"},
 		{profile.ProfileTMOS, "sys global-settings { hostname test-device }"},
+		{profile.ProfileUniFi, "unifi.version=7.6.11\nhostname=test-device"},
+		{profile.ProfileUniFiOS, `{"interfaces":[],"services":{},"system":{"hostname":"test-device"},"versionFormat":"2"}`},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.profile), func(t *testing.T) {
