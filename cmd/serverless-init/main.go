@@ -73,6 +73,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
+	logstypes "github.com/DataDog/datadog-agent/pkg/logs/types"
 	serverlessLogs "github.com/DataDog/datadog-agent/pkg/serverless/logs"
 	"github.com/DataDog/datadog-agent/pkg/serverless/metrics"
 	"github.com/DataDog/datadog-agent/pkg/serverless/otlp"
@@ -254,7 +255,7 @@ func wrappedCommand() []string {
 
 // applyCloudServiceOverrides sets the config overrides that depend on the detected
 // cloud service. It must run after cloud service detection and before
-// fxutil.OneShot constructs the DogStatsD server, which reads them.
+// fxutil.OneShot constructs the DogStatsD server and the logs agent, which read them.
 func applyCloudServiceOverrides(cloudService cloudservice.CloudService) {
 	// AWS Lambda MicroVM flushes telemetry in its /suspend and /terminate hooks and
 	// then suspends or destroys the VM. That flush only waits for samples already
@@ -263,6 +264,34 @@ func applyCloudServiceOverrides(cloudService cloudservice.CloudService) {
 	// immediately sent to the parser.
 	if cloudService.GetOrigin() == cloudservice.MicroVMOrigin {
 		setOverride("dogstatsd_packet_buffer_flush_timeout", 1*time.Millisecond)
+	}
+
+	if cloudService.GetOrigin() == cloudservice.AppServiceOrigin {
+		applyAppServiceLogsDefaults(pkgconfigsetup.Datadog())
+	}
+}
+
+const (
+	unreliableMountEnabledKey = "logs_config.unreliable_mount.enabled"
+	fingerprintStrategyKey    = "logs_config.fingerprint_config.fingerprint_strategy"
+)
+
+// applyAppServiceLogsDefaults turns on logs_config.unreliable_mount.enabled
+// when no source of the configuration sets it. A configured value, false
+// included, stays.
+func applyAppServiceLogsDefaults(cfg model.Config) {
+	if !cfg.IsConfigured(unreliableMountEnabledKey) {
+		cfg.Set(unreliableMountEnabledKey, true, model.SourceAgentRuntime)
+		log.Debugf("serverless-init: App Service detected, setting %s=true", unreliableMountEnabledKey)
+	}
+
+	if cfg.GetBool(unreliableMountEnabledKey) &&
+		cfg.IsConfigured(fingerprintStrategyKey) &&
+		cfg.GetString(fingerprintStrategyKey) == string(logstypes.FingerprintStrategyDisabled) {
+		log.Warnf("serverless-init: %s is true and %s is %q. To fingerprint the log files on App Service, "+
+			"unset DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY or set it to %q.",
+			unreliableMountEnabledKey, fingerprintStrategyKey, logstypes.FingerprintStrategyDisabled,
+			logstypes.FingerprintStrategyLineChecksum)
 	}
 }
 

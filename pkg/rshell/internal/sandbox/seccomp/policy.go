@@ -8,6 +8,7 @@ package seccomp
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	elasticseccomp "github.com/elastic/go-seccomp-bpf"
@@ -121,10 +122,5 @@ func syscallsForArchitecture(architecture string, denied []string) ([]string, er
 }
 
 func isSupportedArchitecture(architecture string) bool {
-	for _, supported := range supportedArchitectures {
-		if architecture == supported {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(supportedArchitectures, architecture)
 }

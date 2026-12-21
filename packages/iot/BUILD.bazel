@@ -75,8 +75,16 @@ project_license(
 
 # Gather licenses for all pieces of the distribution.
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":all_files",
+)
+
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":collected_licenses",
+        ":project_license",
+    ],
 )
 
 healthcheck_gate(
@@ -91,7 +99,6 @@ pkg_filegroup(
     srcs = [
         ":all_files_checked",
         ":license_files",
-        ":project_license",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
@@ -211,12 +218,12 @@ dd_pkg_rpm(
 #
 # The binary and example config are still copied into install_dir by hand in the
 # rb file (see the "Next steps" comment there), so this only installs :dirs and
-# :license_files until that transitional step is dropped.
+# :collected_licenses until that transitional step is dropped.
 pkg_install(
     name = "install",
     srcs = [
+        ":collected_licenses",
         ":dirs",
-        ":license_files",
     ],
     destdir_flag = "//:install_dir",
 )

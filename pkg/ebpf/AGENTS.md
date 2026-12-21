@@ -57,14 +57,15 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
    - The compiler image comes from Datadog's internal registry. Outside contributors can use any Linux
      VM with `dda inv system-probe.object-files` and `dda inv system-probe.test`.
    - Never load eBPF programs on macOS or Windows, and don't use a dev container as the test kernel:
-     it runs on a host kernel you don't control. Windows system-probe code (`*_windows.go`) is tested
-     natively on Windows with `dda inv system-probe.test`.
+     it runs on a host kernel you don't control. Windows (`*_windows.go`) and macOS (`*_darwin.go`)
+     system-probe code are tested natively on their respective hosts with `dda inv system-probe.test`
+     (on macOS, `bazel test //cmd/system-probe:macos_tests` runs the same suite).
 3. **Run KMT in CI once the change is stable.** CI runs the full matrix: the KMT image kernels (old
    through recent; `dda inv kmt.ls`), x86_64 and arm64, in every mode each kernel supports. It doesn't
    cover kernels or patch levels outside the images, or cluster behavior. Don't use it as the
    development loop. Read [`TESTING_GOTCHAS.md`](TESTING_GOTCHAS.md) before trusting a CI result.
 4. **Cluster and cloud behavior** (DaemonSets, service meshes, real intake) needs E2E or manual QA:
-   `doc/how-to/test/e2e/` and `doc/how-to/test/manual-qa/`.
+   `doc/dev/test/e2e/` and `doc/dev/test/qa/`.
 
 If no suitable target exists, say so and ask the user for one. Never report a change as tested because
 it typechecks.

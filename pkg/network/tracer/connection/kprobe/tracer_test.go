@@ -334,8 +334,12 @@ func TestCORETracerSupported(t *testing.T) {
 
 func TestDefaultKprobeMaxActiveSet(t *testing.T) {
 	prevLoader := tracerLoaderFromAsset
-	tracerLoaderFromAsset = func(_ bytecode.AssetReader, _, _ bool, _ *config.Config, mgrOpts manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+	tracerLoaderFromAsset = func(_ bytecode.AssetReader, runtimeTracer, coreTracer bool, _ *config.Config, mgrOpts manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 		assert.Equal(t, mgrOpts.DefaultKProbeMaxActive, 128)
+		if !runtimeTracer && !coreTracer {
+			// prebuilt doesn't collect certs, so it doesn't preallocate their maps
+			assert.Equal(t, uint32(1), mgrOpts.MapSpecEditors[probes.SSLCertInfoMap].MaxEntries)
+		}
 		return nil, nil, nil
 	}
 	t.Cleanup(func() { tracerLoaderFromAsset = prevLoader })
@@ -345,6 +349,7 @@ func TestDefaultKprobeMaxActiveSet(t *testing.T) {
 			t.Skip("prebuilt not supported on this platform")
 		}
 		cfg := config.New()
+		// no map spec editors, which the prebuilt loader must handle
 		_, _, _, err := LoadTracer(cfg, manager.Options{DefaultKProbeMaxActive: 128}, nil)
 		require.NoError(t, err)
 	})

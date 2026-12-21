@@ -126,7 +126,7 @@ func splitFieldList(value string) []string {
 	}
 
 	var fields []string
-	for _, commaPart := range strings.Split(value, ",") {
+	for commaPart := range strings.SplitSeq(value, ",") {
 		if strings.TrimSpace(commaPart) == "" {
 			return nil
 		}

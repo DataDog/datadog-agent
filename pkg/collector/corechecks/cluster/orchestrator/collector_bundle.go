@@ -88,17 +88,7 @@ type CollectorBundle struct {
 // If that's not the case then it'll select all available collectors that are
 // marked as stable.
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
-	runCfg := &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			Tagger:                      chk.tagger,
-			APIClient:                   chk.apiClient,
-			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
-		},
-		ClusterID:    chk.clusterID,
-		Config:       chk.orchestratorConfig,
-		MsgGroupRef:  chk.groupID,
-		AgentVersion: chk.agentVersion,
-	}
+	runCfg := newCollectorRunConfig(chk)
 	terminatedResourceRunCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: runCfg.K8sCollectorRunConfig,
 		ClusterID:             runCfg.ClusterID,
@@ -129,6 +119,21 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	bundle.prepare()
 
 	return bundle
+}
+
+// newCollectorRunConfig returns the run configuration of the collectors of a check.
+func newCollectorRunConfig(chk *OrchestratorCheck) *collectors.CollectorRunConfig {
+	return &collectors.CollectorRunConfig{
+		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			APIClient:                   chk.apiClient,
+			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Namespace:                   chk.instance.Namespace,
+		},
+		ClusterID:    chk.clusterID,
+		Config:       chk.orchestratorConfig,
+		MsgGroupRef:  chk.groupID,
+		AgentVersion: chk.agentVersion,
+	}
 }
 
 // prepare initializes the collector bundle internals before it can be used.
@@ -245,7 +250,7 @@ func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bo
 
 			return
 		}
-		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion)
+		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion, cb.inventory)
 	} else {
 		collector, err = cb.collectorDiscovery.VerifyForInventory(resource, groupVersion, cb.inventory)
 	}
@@ -353,6 +358,10 @@ func (cb *CollectorBundle) Initialize() {
 	informersToSync := make(map[apiserver.InformerName]cache.SharedInformer)
 
 	for _, collector := range cb.collectors {
+		// The dedicated manifest pipeline watches the kinds that only send manifests.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		collectorFullName := collector.Metadata().FullName()
 		if _, found := cb.initializedCollectors[collectorFullName]; found {
 			continue
@@ -525,13 +534,20 @@ func servedCRDVersions(crd *apiextensionsv1.CustomResourceDefinition) []string {
 
 // Run is used to sequentially run all collectors in the bundle.
 func (cb *CollectorBundle) Run(sender sender.Sender) {
+	// With the dedicated manifest pipeline, the bundle sends only the structured metadata.
+	sendsManifests := cb.runCfg.Config.IsManifestCollectionEnabled && !cb.runCfg.Config.ManifestPipelineEnabled
+
 	// Start a thread to buffer manifests and kill it when the check is finished.
-	if cb.runCfg.Config.IsManifestCollectionEnabled && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
+	if sendsManifests && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
 		cb.manifestBuffer.Start(sender)
 		defer cb.manifestBuffer.Stop()
 	}
 
 	for _, collector := range cb.collectors {
+		// These collectors only send manifests, so only the dedicated manifest pipeline runs them.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		if collector.Metadata().IsSkipped {
 			_ = cb.check.Warnf("Collector %s is skipped: %s", collector.Metadata().FullName(), collector.Metadata().SkippedReason)
 			continue
@@ -559,7 +575,7 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))
 		}
 
-		if cb.runCfg.Config.IsManifestCollectionEnabled {
+		if sendsManifests {
 			if cb.manifestBuffer.Cfg.BufferedManifestEnabled && collector.Metadata().SupportsManifestBuffering {
 				BufferManifestProcessResult(result.Result.ManifestMessages, cb.manifestBuffer)
 			} else {
@@ -732,7 +748,7 @@ func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtin
 	crCollectors := make([]k8s.Collector, 0, 10)
 	crs := cb.collectorDiscovery.List(builtinCustomResource.group, version, builtinCustomResource.kind)
 	for _, c := range crs {
-		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion)
+		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion, cb.inventory)
 		if err != nil {
 			log.Infof("Unsupported built-in CR collector: %s/%s: %s", c.GroupVersion, c.Kind, err)
 			continue
@@ -780,17 +796,22 @@ func (cb *CollectorBundle) companionCollectors() []k8s.Collector {
 	return companions
 }
 
-// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource
-func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource) bool {
-	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).List(context.Background(), metav1.ListOptions{Limit: 1})
+// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource, in the
+// configured namespace unless the resource is cluster-scoped.
+func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource, clusterScoped bool) bool {
+	namespace := cb.runCfg.Namespace
+	if clusterScoped {
+		namespace = metav1.NamespaceAll
+	}
+	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).Namespace(namespace).List(context.Background(), metav1.ListOptions{Limit: 1})
 	return errors.IsForbidden(err)
 }
 
 // filterCRCollectorsByPermission filters collectors based on permissions, keeping only those with sufficient access.
-func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource) bool) []k8s.Collector {
+func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource, clusterScoped bool) bool) []k8s.Collector {
 	filteredCollectors := make([]k8s.Collector, 0, len(crCollectors))
 	for _, c := range crCollectors {
-		if isForbidden(c.GVR()) {
+		if isForbidden(c.GVR(), c.ClusterScoped()) {
 			log.Infof("Skipping built-in collector due to insufficient permissions: %s", c.GVR().String())
 			continue
 		}

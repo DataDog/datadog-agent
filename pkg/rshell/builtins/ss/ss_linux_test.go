@@ -56,7 +56,7 @@ func TestSSLinuxNoHeader(t *testing.T) {
 func TestSSLinuxTCPOnly(t *testing.T) {
 	stdout, _, code := cmdRun(t, "ss -tanH")
 	assert.Equal(t, 0, code)
-	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
 		if line == "" {
 			continue
 		}
@@ -72,7 +72,7 @@ func TestSSLinuxIPv4Only(t *testing.T) {
 	stdout, _, code := cmdRun(t, "ss -tan4H")
 	assert.Equal(t, 0, code)
 	// IPv6 addresses contain colons in the address column; should not appear.
-	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
 		if line == "" {
 			continue
 		}

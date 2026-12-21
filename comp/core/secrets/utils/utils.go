@@ -11,18 +11,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 )
-
-// IsEnc returns true is the string match the 'ENC[...]' format
-func IsEnc(str string) (bool, string) {
-	// trimming space and tabs
-	str = strings.Trim(str, " 	")
-	if strings.HasPrefix(str, "ENC[") && strings.HasSuffix(str, "]") {
-		return true, str[4 : len(str)-1]
-	}
-	return false, ""
-}
 
 // Walker recursively explores a loaded YAML in search for string values to replace. For each string the 'Resolver'
 // callback will be called allowing it to overwrite the string value.

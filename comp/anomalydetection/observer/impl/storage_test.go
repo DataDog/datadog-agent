@@ -745,7 +745,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Writer goroutine: continuously add data.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
@@ -753,7 +753,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Reader goroutine: call Namespaces() concurrently.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.Namespaces()
 		}
 	}()
@@ -769,14 +769,14 @@ func TestFindingH1_StorageTimeBoundsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_, _, _ = s.TimeBounds()
 		}
 	}()
@@ -792,14 +792,14 @@ func TestFindingH1_StorageMaxTimestampRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.MaxTimestamp()
 		}
 	}()
@@ -815,14 +815,14 @@ func TestFindingH1_StorageListAllSeriesCompactRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.ListAllSeriesCompact()
 		}
 	}()
@@ -1100,7 +1100,7 @@ func TestTimeSeriesStorage_SeriesRefIndexBoundedUnderChurn(t *testing.T) {
 	s := newTimeSeriesStorage()
 	lastRef := observer.SeriesRef(-1)
 
-	for i := 0; i < 1_000; i++ {
+	for i := range 1_000 {
 		res := s.Add("workload", fmt.Sprintf("churn-%d", i), 1, int64(i), nil)
 		require.Greater(t, res.Ref, lastRef, "new refs must be monotonic and never reused")
 		lastRef = res.Ref
@@ -1292,7 +1292,7 @@ func TestTimeSeriesStorage_TagIntern_IgnoresDuplicateCompositeTags(t *testing.T)
 func TestTimeSeriesStorage_TagIntern_Cap(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	for i := 0; i < tagInternMaxSize; i++ {
+	for i := range tagInternMaxSize {
 		s.Add("ns", fmt.Sprintf("m%d", i), 1.0, 1000, []string{fmt.Sprintf("unique:tag%d", i)})
 	}
 	assert.Equal(t, tagInternMaxSize, s.TagInternedCount(), "pool should be at cap")

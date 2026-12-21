@@ -39,6 +39,8 @@ func TestGetHostname(t *testing.T) {
 		lastRequest = r
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetHostname(ctx)
@@ -56,6 +58,8 @@ func TestGetHostnameEmptyBody(t *testing.T) {
 		lastRequest = r
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetHostname(ctx)
@@ -83,6 +87,8 @@ func TestGetHostAliases(t *testing.T) {
 		lastRequests = append(lastRequests, r)
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetHostAliases(ctx)
@@ -109,6 +115,8 @@ func TestGetHostAliasesInstanceNameError(t *testing.T) {
 		lastRequests = append(lastRequests, r)
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetHostAliases(ctx)
@@ -127,6 +135,8 @@ func TestGetClusterName(t *testing.T) {
 		lastRequest = r
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetClusterName(ctx)
@@ -146,6 +156,8 @@ func TestGetPublicIPv4(t *testing.T) {
 		lastRequest = r
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetPublicIPv4(ctx)
@@ -171,6 +183,8 @@ func TestGetNetwork(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	val, err := GetNetworkID(ctx)
@@ -186,6 +200,8 @@ func TestGetNetworkNoInferface(t *testing.T) {
 		io.WriteString(w, "")
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	_, err := GetNetworkID(ctx)
@@ -214,6 +230,8 @@ func TestGetNetworkMultipleVPC(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	_, err := GetNetworkID(ctx)
@@ -232,6 +250,9 @@ func TestGetNTPHosts(t *testing.T) {
 	defer ts.Close()
 
 	mockConfig := configmock.New(t)
+	defer reset()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 	mockConfig.SetInTest("cloud_provider_metadata", []string{"gcp"})
 	actualHosts := GetNTPHosts(ctx)
@@ -265,6 +286,8 @@ func TestGetCCRID(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	_, err := GetHostCCRID(ctx)
@@ -285,6 +308,8 @@ func TestIsRunningOnFallsBackToDMI(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer ts.Close()
+	originalMetadataURL := metadataURL
+	t.Cleanup(func() { metadataURL = originalMetadataURL })
 	metadataURL = ts.URL
 
 	cfg := configmock.New(t)
