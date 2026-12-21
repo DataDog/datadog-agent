@@ -44,6 +44,7 @@ dd_agent_go_test(
         "rshell_k8s_test.go",
         "split_docker_test.go",
         "split_nix_test.go",
+        "split_win_phonehome_test.go",
         "split_win_test.go",
     ],
     embed = [":privateactionrunner"],
