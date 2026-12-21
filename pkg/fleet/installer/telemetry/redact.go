@@ -33,13 +33,13 @@ func RedactURL(u string) string {
 	// accepts scheme-less values (for example registry overrides), so redact
 	// anything before an "@" in the leading host part.
 	if parsed.Host == "" {
-		authority, rest, hasPath := strings.Cut(u, "/")
-		if at := strings.LastIndex(authority, "@"); at >= 0 {
-			redacted := redactedUserInfo + "@" + authority[at+1:]
-			if hasPath {
-				redacted += "/" + rest
-			}
-			return redacted
+		// The host part ends at the first path, query, or fragment delimiter.
+		end := strings.IndexAny(u, "/?#")
+		if end < 0 {
+			end = len(u)
+		}
+		if at := strings.LastIndex(u[:end], "@"); at >= 0 {
+			return redactedUserInfo + "@" + u[at+1:]
 		}
 	}
 	return u
