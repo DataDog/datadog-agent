@@ -210,7 +210,8 @@ func (sp *sourceProvider) isExcludedByLogsAnnotationID(containerID string) bool 
 // preventing the observer from tailing its own logs — which would create an
 // unbounded feedback loop (agent logs → observer → more agent logs → ...).
 // It also excludes Datadog Agent sidecars (such as host-profiler) by checking
-// both the container's own image and the images of its Kubernetes pod siblings.
+// both the container's own image and, for Datadog Agent DaemonSet pods, the
+// images of its Kubernetes pod siblings.
 func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
 	if isAgentImageName(c.Image.ShortName) {
 		return true
@@ -221,7 +222,7 @@ func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
 	}
 
 	pod, err := sp.wmeta.GetKubernetesPod(c.Owner.ID)
-	if err != nil || pod == nil {
+	if err != nil || !isDatadogAgentPod(pod) {
 		return false
 	}
 
@@ -236,6 +237,29 @@ func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
 		}
 	}
 	return false
+}
+
+// isDatadogAgentPod reports whether pod is a Datadog Agent DaemonSet pod,
+// avoiding pod-wide exclusion of user application containers that share a pod
+// with an injected Agent, DogStatsD, or unrelated "*agent*" sidecar.
+func isDatadogAgentPod(pod *workloadmeta.KubernetesPod) bool {
+	if pod == nil {
+		return false
+	}
+	isDaemonSet := false
+	for _, owner := range pod.Owners {
+		if owner.Kind == "DaemonSet" {
+			isDaemonSet = true
+			break
+		}
+	}
+	if !isDaemonSet {
+		return false
+	}
+	return pod.Labels["agent.datadoghq.com/component"] == "agent" ||
+		pod.Labels["app.kubernetes.io/name"] == "datadog-agent" ||
+		pod.Labels["app"] == "datadog-agent" ||
+		pod.Labels["tags.datadoghq.com/service"] == "datadog-agent"
 }
 
 func isAgentImageName(shortName string) bool {
