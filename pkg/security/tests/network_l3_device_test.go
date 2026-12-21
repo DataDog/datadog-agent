@@ -126,7 +126,9 @@ func TestNetworkL3Device(t *testing.T) {
 		)
 	}
 
-	test, err := newTestModule(t, nil, ruleDefs)
+	// force a new test module, so that its initial snapshot attaches the TC classifiers to the devices, even when a
+	// module from a previous test could be reused
+	test, err := newTestModule(t, nil, ruleDefs, withForceReload())
 	if err != nil {
 		t.Fatal(err)
 	}

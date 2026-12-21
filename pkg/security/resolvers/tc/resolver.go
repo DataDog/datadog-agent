@@ -165,9 +165,48 @@ func (tcr *Resolver) selectTCProbes() manager.ProbesSelector {
 	return &activatedProbes
 }
 
+// programKey returns the key of the program of the provided TC probe on the provided device
+func programKey(tcProbe *manager.Probe, device model.NetDevice) ProgramKey {
+	return ProgramKey{
+		UID:              tcProbe.UID,
+		FuncName:         tcProbe.EBPFFuncName,
+		IfIndex:          device.IfIndex,
+		NetNS:            device.NetNS,
+		NetworkDirection: tcProbe.NetworkDirection,
+	}
+}
+
+// hasMissingProgram returns true if at least one of the provided TC probes isn't attached to the provided device
+func (tcr *Resolver) hasMissingProgram(device model.NetDevice, tcProbes []*manager.Probe) bool {
+	tcr.RLock()
+	defer tcr.RUnlock()
+
+	return slices.ContainsFunc(tcProbes, func(tcProbe *manager.Probe) bool {
+		_, ok := tcr.programs[programKey(tcProbe, device)]
+		return !ok
+	})
+}
+
 // SetupNewTCClassifierWithNetNSHandle creates and attaches TC probes on the provided device. WARNING: this function
 // will not close the provided netns handle, so the caller of this function needs to take care of it.
 func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice, netnsHandle *os.File, m *manager.Manager) error {
+	tcProbes := probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled)
+
+	var (
+		l3Device         bool
+		l3DeviceResolved bool
+	)
+	// the link type requires a netlink request in the network namespace of the device, so it is resolved before
+	// locking the resolver, and only when at least one program has to be cloned
+	if tcr.hasMissingProgram(device, tcProbes) {
+		var err error
+		if l3Device, err = isL3Device(device, netnsHandle); err != nil {
+			// return now since we won't be able to attach anything at all
+			return err
+		}
+		l3DeviceResolved = true
+	}
+
 	tcr.probesLock.Lock()
 	defer tcr.probesLock.Unlock()
 	tcr.Lock()
@@ -176,19 +215,10 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 	var (
 		combinedErr         multierror.Error
 		staleFiltersChecked bool
-		// the link type is only resolved when at least one program has to be cloned
-		l3Device         bool
-		l3DeviceResolved bool
 	)
-	for _, tcProbe := range probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled) {
+	for _, tcProbe := range tcProbes {
 		// make sure we're not overriding an existing network probe
-		progKey := ProgramKey{
-			UID:              tcProbe.UID,
-			FuncName:         tcProbe.EBPFFuncName,
-			IfIndex:          device.IfIndex,
-			NetNS:            device.NetNS,
-			NetworkDirection: tcProbe.NetworkDirection,
-		}
+		progKey := programKey(tcProbe, device)
 		// skip if probe already attached, but keep track of the latest name of the interface
 		if entry, ok := tcr.programs[progKey]; ok {
 			if entry.deviceName != device.Name {
@@ -209,6 +239,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		tcr.setAttachPoint(newProbe)
 
 		if !l3DeviceResolved {
+			// the programs of the device were removed since they were checked: resolve the link type now
 			var err error
 			if l3Device, err = isL3Device(device, netnsHandle); err != nil {
 				// return now since we won't be able to attach anything at all

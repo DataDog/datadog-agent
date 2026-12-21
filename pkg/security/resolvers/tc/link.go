@@ -9,7 +9,9 @@ package tc
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
@@ -36,13 +38,17 @@ func isL3EncapType(encapType string) bool {
 	return l3EncapTypes[encapType]
 }
 
-// isL3Device returns true if the provided device doesn't have a link layer header. When the link type can't be
-// resolved, the device is assumed to have an Ethernet header. A netlink.LinkNotFoundError is returned if the device
-// doesn't exist anymore.
+// ErrLinkType is returned when the link type of a device can't be resolved
+var ErrLinkType = errors.New("couldn't resolve the link type")
+
+// isL3Device returns true if the provided device doesn't have a link layer header. A netlink.LinkNotFoundError is
+// returned if the device doesn't exist anymore, and an error wrapping ErrLinkType if its link type can't be resolved.
 func isL3Device(device model.NetDevice, netnsHandle *os.File) (bool, error) {
+	// the netlink socket cached by the eBPF manager isn't used since it can't be safely retrieved from a manager that
+	// isn't initialized. This only runs once per new device, before the TC resolver is locked.
 	handle, err := netlink.NewHandleAt(netns.NsHandle(netnsHandle.Fd()))
 	if err != nil {
-		return false, nil
+		return false, fmt.Errorf("%w of %+v: couldn't open a netlink socket: %w", ErrLinkType, device, err)
 	}
 	defer handle.Close()
 
@@ -51,12 +57,12 @@ func isL3Device(device model.NetDevice, netnsHandle *os.File) (bool, error) {
 		if errors.As(err, &netlink.LinkNotFoundError{}) {
 			return false, err
 		}
-		return false, nil
+		return false, fmt.Errorf("%w of %+v: %w", ErrLinkType, device, err)
 	}
 
 	attrs := link.Attrs()
 	if attrs == nil {
-		return false, nil
+		return false, fmt.Errorf("%w of %+v: no link attributes", ErrLinkType, device)
 	}
 	return isL3EncapType(attrs.EncapType), nil
 }
@@ -79,7 +85,7 @@ func IsActiveDevice(attrs *netlink.LinkAttrs) bool {
 	if attrs == nil {
 		return false
 	}
-	if attrs.HardwareAddr.String() != "" {
+	if slices.ContainsFunc(attrs.HardwareAddr, func(b byte) bool { return b != 0 }) {
 		return true
 	}
 	return isL3EncapType(attrs.EncapType) && !fallbackTunnelDevices[attrs.Name]

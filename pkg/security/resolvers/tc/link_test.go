@@ -45,6 +45,8 @@ func TestIsActiveDevice(t *testing.T) {
 	loopback := netlink.NewLinkAttrs()
 	loopback.EncapType = "loopback"
 	assert.False(t, IsActiveDevice(&loopback), "loopback device")
+	loopback.HardwareAddr = net.HardwareAddr{0, 0, 0, 0, 0, 0}
+	assert.False(t, IsActiveDevice(&loopback), "loopback device with a zeroed hardware address")
 
 	for name, encapType := range map[string]string{
 		"tunl0":    "ipip",
