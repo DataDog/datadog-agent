@@ -348,6 +348,9 @@ def eval_ddeval(
     site: str = DEFAULT_SITE,
     env: str = "ddbuild",
     workflow_test_drive: str = "",
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ):
     """
     Build and upload a local testbench for DDEval on DDBuild or a staging test drive.
@@ -413,6 +416,8 @@ def eval_ddeval(
         )
     if config and testbench_config and config != testbench_config:
         raise Exit("--config and --testbench-config must not specify different files", code=2)
+    if scoped_host_max_severity.strip().lower() not in {"low", "medium", "high"}:
+        raise Exit("--scoped-host-max-severity must be low, medium, or high", code=2)
     testbench_config = config or testbench_config
 
     binary_path = Path(testbench_binary).expanduser().resolve()
@@ -523,6 +528,9 @@ def eval_ddeval(
                 testbench_url=presigned_url,
                 testbench_sha256=digest,
                 testbench_config=component_config,
+                scoped=scoped,
+                scoped_host_and_workload=scoped_host_and_workload,
+                scoped_host_max_severity=scoped_host_max_severity,
             )
             if env == "staging":
                 remote_config["executor_config"].setdefault("score_timeout_as_zero", False)
@@ -656,6 +664,8 @@ def eval_scenarios(
     local: bool = False,
     retain_parquet: bool = False,
     use_metric_pipeline: bool = False,
+    scoped: bool = False,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
     """Replay recordings from the latest LLMObs dataset and score fault F1 or no-fault false positives.
 
@@ -669,6 +679,8 @@ def eval_scenarios(
     """
     if time_mode not in ("historical", "trigger"):
         raise Exit("--time-mode must be 'historical' or 'trigger'")
+    if scoped and scoped_host_max_severity.strip().lower() not in ("low", "medium", "high"):
+        raise Exit("--scoped-host-max-severity must be 'low', 'medium', or 'high'")
     dataset_info = None
     if not local:
         try:
@@ -747,6 +759,8 @@ def eval_scenarios(
             command_args += ["--only", only_flag]
         if use_metric_pipeline:
             command_args.append("--use-metric-pipeline")
+        if scoped:
+            command_args += ["--scoped-scorer", "--scoped-host-max-severity", scoped_host_max_severity]
         try:
             _run_headless_replay(
                 ctx,
@@ -809,6 +823,8 @@ def eval_scenarios(
         ]
         if mode == "no_faults":
             scorer_args.append("--score-no-faults")
+        if scoped:
+            scorer_args.append("--scoped")
         scorer_result = ctx.run(join_command(scorer_args), hide=True, warn=True)
 
         if scorer_result.failed:
@@ -823,7 +839,13 @@ def eval_scenarios(
             continue
 
         if mode == "no_faults":
-            scenario_logger.detail(f"False positives={score['false_positives']}")
+            if scoped:
+                scenario_logger.detail(
+                    f"Avg FP/svc={score.get('avg_false_positives_per_service', 0):.3f} "
+                    f"({score.get('total_service_false_positives', 0)}/{score.get('service_count', 0)} svcs)"
+                )
+            else:
+                scenario_logger.detail(f"False positives={score['false_positives']}")
         else:
             scenario_logger.detail(
                 f"F1={score.get('f1', 0):.4f}  prec={score.get('precision', 0):.4f}  rec={score.get('recall', 0):.4f}"
@@ -867,7 +889,13 @@ def eval_scenarios(
     main_score = sum(f1_scores) / len(f1_scores) if f1_scores else None
     modes = {r.get("mode", "faults") for r in results}
     total_fp = sum(
-        r["false_positives"] for r in results if r.get("status") == "completed" and r.get("mode") == "no_faults"
+        (
+            r["avg_false_positives_per_service"]
+            if scoped and "avg_false_positives_per_service" in r
+            else r["false_positives"]
+        )
+        for r in results
+        if r.get("status") == "completed" and r.get("mode") == "no_faults"
     )
     if len(modes) > 1:
         main_score = None
@@ -876,12 +904,15 @@ def eval_scenarios(
     main_report = {
         "use_metric_pipeline": use_metric_pipeline,
         "time_mode": time_mode,
+        "scoped": scoped,
         "score": main_score,
         "metadata": {r["name"]: r for r in results},
         "component_configs": config_obj,
         "complete": len(results) == len(scenarios_to_run)
         and all(r.get("status", "completed") == "completed" for r in results),
     }
+    if scoped:
+        main_report["scoped_host_max_severity"] = scoped_host_max_severity.strip().lower()
     if "no_faults" in modes:
         main_report["false_positives"] = total_fp
     if not main_report["complete"]:
