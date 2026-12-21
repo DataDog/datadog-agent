@@ -10,7 +10,7 @@ import (
 	"hash"
 	"hash/fnv"
 	"math"
-	"sort"
+	"slices"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -56,7 +56,7 @@ func (s *instrumentedStorage) digest(detectorName string, dataTime int64) readDi
 	// Combine per-call hashes in sorted order for order-independence.
 	sorted := make([]uint64, len(s.callHashes))
 	copy(sorted, s.callHashes)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 
 	h := fnv.New64a()
 	var buf [8]byte
@@ -134,7 +134,7 @@ func (c *callHasher) mixSeriesSelection(filter observerdef.SeriesFilter) {
 	}
 	if len(filter.MetricTypes) > 0 {
 		types := append([]metrics.MetricType(nil), filter.MetricTypes...)
-		sort.Slice(types, func(i, j int) bool { return types[i] < types[j] })
+		slices.Sort(types)
 		c.mixString("MetricTypes")
 		c.mixInt64(int64(len(types)))
 		for _, metricType := range types {
@@ -155,7 +155,7 @@ func (s *instrumentedStorage) ListSeries(filter observerdef.SeriesFilter) []obse
 		ih.mixSeriesIdentity(m.Namespace, m.Name, m.Tags)
 		perSeries[i] = ih.sum()
 	}
-	sort.Slice(perSeries, func(i, j int) bool { return perSeries[i] < perSeries[j] })
+	slices.Sort(perSeries)
 
 	ch := newCallHasher()
 	ch.mixString("ListSeries")
@@ -191,7 +191,7 @@ func (s *instrumentedStorage) ListSeriesRefsInto(filter observerdef.SeriesFilter
 		ih.mixSeriesIdentity(m.Namespace, m.Name, m.Tags)
 		perSeries[i] = ih.sum()
 	}
-	sort.Slice(perSeries, func(i, j int) bool { return perSeries[i] < perSeries[j] })
+	slices.Sort(perSeries)
 
 	ch := newCallHasher()
 	ch.mixString("ListSeriesRefsInto")

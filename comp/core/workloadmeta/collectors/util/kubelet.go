@@ -90,6 +90,7 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			ephemeralContainerStatuses = convertContainerStatuses(pod.Status.EphemeralContainers)
 		}
 
+		podInitContainers = orderPodContainers(pod.Spec.InitContainers, podInitContainers)
 		podContainers = orderPodContainers(pod.Spec.Containers, podContainers)
 
 		GPUVendors := getGPUVendorsFromContainers(initContainerEvents, containerEvents)

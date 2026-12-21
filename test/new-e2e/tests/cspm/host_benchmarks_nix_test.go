@@ -196,7 +196,7 @@ func parseEvents(t *testing.T, out string) []event {
 // interleaves with them on stdout.
 func jsonOnly(out string) string {
 	var b strings.Builder
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.HasPrefix(line, "{") || strings.HasPrefix(line, "}") || strings.HasPrefix(line, "\t") {
 			b.WriteString(line)
 			b.WriteByte('\n')

@@ -1,0 +1,174 @@
+# Cluster-scope GPU metric specification: metrics sent without a host by the
+# Cluster Agent (the gpu_topology check, pkg/collector/corechecks/cluster/gputopology).
+# Same schema as gpu_metrics.yaml, without `support`, `validator` and the
+# device/workload fields: these metrics don't depend on a GPU architecture or
+# device mode, so they are not part of the per-device validation
+# (KnownGPUConfigs, ExpectedMetricsForConfig). The metadata.csv and billing
+# allowlist generators read them with the device metrics. metadata.csv gets no
+# interval for them: they are unweighted gauges.
+#
+# How to query them (for the "Adding new metrics" correctness checklist):
+# - Always filter or group by topology_level (when the metric has it): summing
+#   over levels counts the same GPUs or domains once per level.
+# - Group by job_scheduler, topology_name, kueue_resource_flavor (Kueue) or
+#   kai_node_pool (KAI), gpu_resource and gpu_type before summing: flavors can
+#   overlap, a KAI node pool is reported once per KAI Topology, resources aren't
+#   comparable, and a rack with two GPU types is counted once per type.
+# - Domain counts (free, partially_occupied, fully_occupied, unusable, total,
+#   degraded) sum across clusters, but across node groups only when they don't
+#   share nodes: Kueue flavors can overlap, a KAI node pool is reported once per
+#   KAI Topology, and the same nodes can be reported under both job_scheduler
+#   values. Percentages are formulas, e.g. 100 * free / total.
+# - largest_free_gpus and largest_free_slots are maxima over one domain: use max
+#   across groups, never sum.
+metric_prefix: gpu
+metrics:
+  scheduling.topology.free:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains (e.g. racks) at the topology_level with no
+        GPU allocated. Not a number of GPUs.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.partially_occupied:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains at the topology_level with some, but not all,
+        usable GPUs allocated. A high value means fragmentation.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.fully_occupied:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains at the topology_level with every usable GPU
+        allocated.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.unusable:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains at the topology_level where the scheduler
+        can't place any GPU pod: every GPU node of the domain is not ready,
+        cordoned, tainted, without allocatable GPUs or missing a topology label.
+        This is about schedulability, not hardware health, and differs from the
+        number of unavailable GPUs of the hardware topology views.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.total:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains at the topology_level: free +
+        partially_occupied + fully_occupied + unusable.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.degraded:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of topology domains at the topology_level, by domain_state, with
+        usable GPU capacity that also contain an unusable node (cordoned, not
+        ready, tainted, no allocatable GPU) or an unhealthy GPU.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+    custom_tags:
+      - domain_state
+  scheduling.topology.gpus:
+    metadata:
+      metric_type: gauge
+      unit: device
+      description: >-
+        Number of usable GPUs at the topology_level, by gpu_state (free or
+        allocated) and by the domain_state of their domain. Free GPUs in
+        partially_occupied domains are stranded.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+    custom_tags:
+      - gpu_state
+      - domain_state
+  scheduling.topology.domain.gpus:
+    metadata:
+      metric_type: gauge
+      unit: device
+      description: >-
+        Number of GPUs of one topology domain (topology_domain, e.g.
+        block-a/rack-2), by gpu_state (free or allocated). Sent
+        for the levels above the host only, and not for a level with more than
+        gpu_topology.max_domains_per_level domains.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+    custom_tags:
+      - topology_domain
+      - gpu_state
+  scheduling.topology.largest_free_gpus:
+    metadata:
+      metric_type: gauge
+      unit: device
+      description: >-
+        Most free GPUs inside one topology domain at the topology_level.
+      aggregation: largest_value
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+  scheduling.topology.largest_free_slots:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Most pods of pod_gpus GPUs each that fit inside one topology domain at
+        the topology_level. A job of P pods of S GPUs fits in one domain when
+        this value for pod_gpus:S is at least P.
+      aggregation: largest_value
+    tagsets:
+      - gpu_topology
+      - gpu_topology_level
+    custom_tags:
+      - pod_gpus
+  # Not in the description (metadata.csv limits it to 400 characters):
+  # unsupported MIG and shared-GPU nodes also carry gpu_slicing_mode or
+  # gpu_sharing_mode, and when KAI Topologies with different level labels
+  # share a node pool, each one counts the GPU nodes labelled for the other as
+  # missing_labels.
+  scheduling.topology.nodes:
+    metadata:
+      metric_type: gauge
+      unit: item
+      description: >-
+        Number of GPU nodes of the Kueue ResourceFlavor or KAI node pool by node_state
+        (in_topology, unavailable, tainted, no_gpu_allocatable, missing_labels,
+        unsupported), sent at 0 too. A Kueue flavor without GPU nodes sends 0
+        with gpu_resource:none. A KAI (Topology, node pool) pair is sent only
+        while a GPU node of the pool has the Topology's coarsest level label.
+      aggregation: absolute_usage
+    tagsets:
+      - gpu_topology
+    custom_tags:
+      - node_state
+      - gpu_slicing_mode
+      - gpu_sharing_mode

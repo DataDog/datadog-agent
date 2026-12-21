@@ -17,20 +17,23 @@ const (
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the key exchange group, as a NamedGroup code point: the TLS 1.3 key_share group or the
-	// TLS 1.2 ECDHE named curve
+	// TLS 1.0 to 1.2 ECDHE named curve
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
 	// TagTLSClientOfferedGroup is a post-quantum or hybrid group the client offered in its ClientHello
 	// supported_groups extension, as a NamedGroup code point
 	TagTLSClientOfferedGroup = "tls.client_offered_group:"
-	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
+	// TagTLSDHEPrimeBits is the bit length of the TLS 1.0 to 1.2 DHE prime, in decimal
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
 	// TagTLSAlert is the description code of a plaintext fatal alert sent during the handshake, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
-	version30   = "ssl_3.0"
-	version10   = "tls_1.0"
-	version11   = "tls_1.1"
-	version12   = "tls_1.2"
-	version13   = "tls_1.3"
+	// TagTLSPreexisting marks a TLS connection whose handshake happened before system-probe started,
+	// so it carries no handshake tags
+	TagTLSPreexisting = "tls.preexisting:true"
+	version30         = "ssl_3.0"
+	version10         = "tls_1.0"
+	version11         = "tls_1.1"
+	version12         = "tls_1.2"
+	version13         = "tls_1.3"
 )
 
 // VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
@@ -121,9 +124,9 @@ type Tags struct {
 	CipherSuite     uint16
 	OfferedVersions uint8
 	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
-	// the ServerKeyExchange named curve for a TLS 1.2 ECDHE suite
+	// the ServerKeyExchange named curve for a TLS 1.0 to 1.2 ECDHE suite
 	KeyExchangeGroup uint16
-	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.2 DHE suite
+	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite
 	DHEPrimeBits uint16
 	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8
@@ -165,6 +168,17 @@ func (t *Tags) IsEmpty() bool {
 	}
 	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 &&
 		t.DHEPrimeBits == 0 && t.AlertDescription == 0 && t.OfferedPQGroups == 0
+}
+
+// HasHandshakeTags reports whether any field set only by parsing a handshake is present. ChosenVersion is left
+// out because it can also come from the record header of application data, which a connection whose
+// handshake was not observed still sends.
+func (t *Tags) HasHandshakeTags() bool {
+	if t == nil {
+		return false
+	}
+	return t.CipherSuite != 0 || t.OfferedVersions != 0 || t.KeyExchangeGroup != 0 || t.DHEPrimeBits != 0 ||
+		t.AlertDescription != 0 || t.OfferedPQGroups != 0
 }
 
 // String returns a string representation of the Tags struct

@@ -21,7 +21,7 @@ const (
 	MetricSubsystem = "api_server"
 	// MetricName is the name of the metric
 	MetricName = "request_duration_seconds"
-	metricHelp = "Request duration distribution by server, method, path, and status (in seconds)."
+	metricHelp = "Request duration distribution by server, method, path, status, auth, and source (in seconds)."
 )
 
 type telemetryMiddlewareFactory struct {
@@ -70,8 +70,20 @@ func (th *telemetryMiddlewareFactory) Middleware(serverName string) func(http.Ha
 
 			auth := th.authTagGetter(r)
 
-			th.requestDuration.Observe(durationSeconds, serverName, strconv.Itoa(statusCode), r.Method, path, auth)
+			th.requestDuration.Observe(durationSeconds, serverName, strconv.Itoa(statusCode), boundedMethod(r.Method), path, auth, sourceTag(r))
 		})
+	}
+}
+
+// boundedMethod keeps the histogram's method label finite even for requests
+// rejected before routing. It does not modify the method seen by the handler.
+func boundedMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect:
+		return method
+	default:
+		return "other"
 	}
 }
 
@@ -91,7 +103,7 @@ func stripMethodFromPattern(pattern string) string {
 }
 
 func newTelemetryMiddlewareFactory(telemetry telemetry.Component, clock clock.Clock, authTagGetter func(r *http.Request) string) TelemetryMiddlewareFactory {
-	tags := []string{"servername", "status_code", "method", "path", "auth"}
+	tags := []string{"servername", "status_code", "method", "path", "auth", "source"}
 	var buckets []float64 // use default buckets
 	requestDuration := telemetry.NewHistogram(MetricSubsystem, MetricName, tags, metricHelp, buckets)
 

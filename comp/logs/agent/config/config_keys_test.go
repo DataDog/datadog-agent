@@ -12,7 +12,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func getLogsConfigKeys(t *testing.T) (config.Component, *LogsConfigKeys) {
@@ -42,8 +41,8 @@ func TestGetAdditionalEndpoints(t *testing.T) {
 	expected := []unmarshalEndpoint{
 		{
 			APIKey:     "apiKey2",
-			IsReliable: pointer.Ptr(true),
-			UseSSL:     pointer.Ptr(true),
+			IsReliable: new(true),
+			UseSSL:     new(true),
 			Endpoint: Endpoint{
 				Host: "http://localhost1",
 				Port: 1234,
@@ -51,7 +50,7 @@ func TestGetAdditionalEndpoints(t *testing.T) {
 		},
 		{
 			APIKey:     "apiKey3",
-			IsReliable: pointer.Ptr(false),
+			IsReliable: new(false),
 			Endpoint: Endpoint{
 				Host: "http://localhost2",
 				Port: 5678,

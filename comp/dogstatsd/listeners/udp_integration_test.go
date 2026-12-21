@@ -40,7 +40,7 @@ func TestStartStopUDPListener(t *testing.T) {
 	s.Stop()
 
 	// check that the port can be bound, try for 100 ms
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		var conn net.Conn
 		conn, err = net.ListenUDP("udp", address)
 		if err == nil {

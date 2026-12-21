@@ -160,6 +160,29 @@ schedule:
 > an override can select an already-existing metric without an upgrade — and conversely an
 > upgrade won't apply new defaults while the override is in place.
 
+### 5. Add the metric name to the backend allowlist (required)
+
+The intake pipeline removes every key in an `agent-metrics` payload's `metrics` map that is not
+on a backend allowlist, so a new metric never reaches the COAT org until its name is added
+there. The allowlist exists because embedded profiles can't be recalled from deployed agents,
+and `agent_telemetry.profiles` lets anyone send arbitrary metric names.
+
+- **Where:** Balto, domain `apm-coat-telemetry-key-filter`, key `coat.metric-allowlist`. The
+  value is a JSON array of strings, edited in the Balto UI; no code change or deploy needed.
+- **What:** the metric's YAML `name`, exactly as written in `defaultProfiles.yaml` (e.g.
+  `checks.runs`, `gpu.collectors__created`). That is also its key in the payload, which you can
+  check with `agent diagnose show-metadata agent-telemetry`. A trailing `.*` (e.g. `checks.*`)
+  allows a whole group; prefer exact names so a group can't silently grow.
+- **When:** before the agent release containing the profile change ships, or the metric is
+  silently stripped. Adding it early is harmless.
+- **Removing a metric:** deleting it from `defaultProfiles.yaml` only stops agents that upgrade
+  to a release without it. Removing it from the allowlist does not stop deployed agents from
+  collecting or sending it; the intake discards it after it arrives. If a wildcard entry (e.g.
+  `checks.*`) also matches it, narrow or remove that wildcard, or the metric is still kept.
+- A payload whose only surviving key is `agent_metadata` is dropped entirely. The list must stay
+  non-empty: an empty or invalid value is rejected and the last good list is kept.
+- Only `agent-metrics` payloads are filtered; events (below) are not affected.
+
 ## Adding an event (not a metric)
 Events go through `Component.SendEvent(eventType string, eventPayload []byte) error` (see
 `def/component.go`). The call marshals the already-encoded `[]byte` payload into a JSON object
@@ -248,42 +271,3 @@ it calls `diagnose show-metadata agent-telemetry`, parses the payload, and asser
 metric is selected with exactly the expected tag set (e.g. `gpu.collectors__created`). Note:
 the payload is built by the **core agent**, so system-probe-only metrics aren't covered by
 that path.
-
-## Before marking the PR ready: file an ASUP card (required)
-
-Every new COAT metric must be tracked on the fleet-automation **ASUP** board:
-<https://datadoghq.atlassian.net/jira/software/projects/ASUP/boards/8889>. Create and fill in
-the card **before you take the PR out of draft** (i.e. before marking it ready for review),
-not after merge — it is the governance/review record, not optional paperwork. Open the draft
-PR first so you can link it on the card, then complete the card as the gate to marking the PR
-ready.
-
-- **Issue type:** Story (Task is also accepted).
-- **Summary:** `COAT: <metric.name>` (list all names if the PR adds several, e.g.
-  `COAT: forwarder.http_errors and forwarder.errors`).
-- **Workflow columns:** `To Do` → `Metric Implemented` (PR merged) → `Metric Submitted`
-  (metric confirmed flowing in the COAT org). Move the card as you progress.
-
-Fill the card **description** with both of these:
-
-**1. Submission checklist**
-1. Added the metric(s) to documentation — a PR against `DataDog/documentation` (the
-   *Telemetry collection* table under `data_security/agent`).
-2. Validated the metric's `utility`, `value`, and `semantics` against the use cases.
-3. Completed the specification table (below).
-4. Linked the `datadog-agent` PR(s) that add the metric.
-5. *(post-deploy follow-up)* Verified the metric shows up in the COAT org
-   (<https://ddcoat.datadoghq.com/>). This can't be done before merge — a built agent has to
-   ship and report first, so it's the gate for the final `Metric Submitted` column, not the
-   pre-draft check. Items 1–4 are what must be done before taking the PR out of draft.
-
-**2. Specification table** — grouped as:
-- **Payload:** reconfirmed date, registered name, description, type (gauge/counter/…), tag
-  list (and which tags COAT keeps), emission frequency (profile + period).
-- **Owner(s):** team, contact.
-- **Deployment:** Agent version + date added/released, approximate agent count.
-- **Usage:** use cases, and any dashboards / monitors / ddcoat queries.
-- **Removed or Changed:** version/date and reason (only if applicable).
-
-See [`ASUP-98`](https://datadoghq.atlassian.net/browse/ASUP-98) (`config.schema_violations`)
-for a complete, well-formed example.

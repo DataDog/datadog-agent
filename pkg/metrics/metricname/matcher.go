@@ -262,6 +262,94 @@ func (m *Matcher) Test(name string) bool {
 	return m.search(unsafe.String(unsafe.SliceData(key), len(key)))
 }
 
+// TestHistogramBase reports whether a histogram or timing with the given base
+// name can safely be dropped before aggregation. Unlike Test, it returns false
+// when the base name matches a prefix rule whose exceptions might allow one or
+// more synthesized aggregate names (e.g. `<name>.avg`), deferring the decision
+// to the post-aggregation filter.
+//
+// TestHistogramBase never allocates.
+func (m *Matcher) TestHistogramBase(name string) bool {
+	if m == nil || m.Len() == 0 {
+		return false
+	}
+
+	if isNormalized(name) {
+		return m.searchHistogramBase(name)
+	}
+
+	var buf [MaxLength]byte
+	key, ok := NormalizeAppend(buf[:0], name)
+	if !ok {
+		return false
+	}
+
+	return m.searchHistogramBase(unsafe.String(unsafe.SliceData(key), len(key)))
+}
+
+// searchHistogramBase is the histogram-base counterpart of search. name must
+// already be normalized.
+func (m *Matcher) searchHistogramBase(name string) bool {
+	if len(m.exact) > 0 {
+		i := sort.SearchStrings(m.exact, name)
+		if i < len(m.exact) && name == m.exact[i] {
+			return true
+		}
+	}
+
+	if len(m.prefixes) > 0 && testPrefixes(m.prefixes, name) {
+		return true
+	}
+
+	if len(m.rulePrefixes) == 0 || !testPrefixes(m.rulePrefixes, name) {
+		return false
+	}
+
+	if len(m.exceptPrefix) > 0 && (testPrefixes(m.exceptPrefix, name) || hasDotChild(m.exceptPrefix, name)) {
+		return false
+	}
+
+	if hasExactOrDotChild(m.exceptExact, name) {
+		return false
+	}
+
+	return true
+}
+
+// hasExactOrDotChild reports whether any entry in sorted (which must be sorted
+// and contain only normalized metric names or prefixes) equals base or starts
+// with base + ".".
+func hasExactOrDotChild(sorted []string, base string) bool {
+	if len(sorted) == 0 {
+		return false
+	}
+	i := sort.SearchStrings(sorted, base)
+	return i < len(sorted) && (sorted[i] == base || isDotChild(sorted[i], base))
+}
+
+// hasDotChild reports whether any entry in sorted (which must be sorted and
+// contain only normalized metric names or prefixes) starts with base + ".".
+//
+// In normalized names the only allowed bytes are '.', '0'-'9', 'A'-'Z', '_',
+// and 'a'-'z'. Because '.' (46) is smaller than every other allowed byte, no
+// normalized string can sort strictly between base and base + ".".
+func hasDotChild(sorted []string, base string) bool {
+	if len(sorted) == 0 {
+		return false
+	}
+	i := sort.SearchStrings(sorted, base)
+	if i < len(sorted) && sorted[i] == base {
+		i++
+	}
+	return i < len(sorted) && isDotChild(sorted[i], base)
+}
+
+func isDotChild(candidate, base string) bool {
+	return len(candidate) > len(base) &&
+		candidate[len(base)] == '.' &&
+		strings.HasPrefix(candidate, base)
+}
+
 // search looks name up in the compiled lists. name must already be normalized.
 func (m *Matcher) search(name string) bool {
 	if len(m.exact) > 0 {

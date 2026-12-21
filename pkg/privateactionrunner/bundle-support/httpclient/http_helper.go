@@ -81,7 +81,7 @@ func (d defaultHTTPClientProvider) wrapClient(client *http.Client) HTTPClient {
 		client.Transport = &domainAllowlistTransport{inner: client.Transport, config: d.runnerConfig}
 	}
 	if d.enforceURLAllowlist && !domainAllowlistSet {
-		return &urlAllowlistClient{inner: client, config: d.runnerConfig}
+		client.Transport = &urlAllowlistTransport{inner: client.Transport, config: d.runnerConfig}
 	}
 	return client
 }
@@ -146,17 +146,22 @@ func (t hideLocationTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return resp, err
 }
 
-// urlAllowlistClient wraps an HTTPClient to enforce the URL allowlist before making requests.
-type urlAllowlistClient struct {
-	inner  HTTPClient
+// urlAllowlistTransport checks every request, including each redirect, against
+// the URL allowlist.
+type urlAllowlistTransport struct {
+	inner  http.RoundTripper
 	config config.Config
 }
 
-func (c *urlAllowlistClient) Do(req *http.Request) (*http.Response, error) {
-	if !c.config.IsURLInAllowlist(req.URL.String()) {
+func (t *urlAllowlistTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !t.config.IsURLInAllowlist(req.URL.String()) {
+		// http.RoundTripper must close the request body, even on error.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, util.DefaultActionError(errors.New("request url is not allowed by runner policy: check your configuration file"))
 	}
-	return c.inner.Do(req)
+	return t.inner.RoundTrip(req)
 }
 
 // domainAllowlistTransport checks every request, including each redirect, against

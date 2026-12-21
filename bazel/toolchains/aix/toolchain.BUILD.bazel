@@ -69,6 +69,7 @@ cc_tool(
         ":sysroot_include",
         ":target_include",
     ],
+    capabilities = ["@rules_cc//cc/toolchains/capabilities:supports_pic"],
     data = [":compiler"],
     visibility = ["//visibility:public"],
 )
@@ -83,6 +84,7 @@ cc_tool(
         ":sysroot_include",
         ":target_include",
     ],
+    capabilities = ["@rules_cc//cc/toolchains/capabilities:supports_pic"],
     data = [":compiler"],
     visibility = ["//visibility:public"],
 )

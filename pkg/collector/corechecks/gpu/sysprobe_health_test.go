@@ -27,6 +27,7 @@ import (
 
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -38,51 +39,39 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	sysprobetestutil "github.com/DataDog/datadog-agent/pkg/system-probe/api/server/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 )
 
-func TestSysprobeDataTracker(t *testing.T) {
-	tracker := newSysprobeDataTracker()
-	start := time.Now()
-	errUnreachable := &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
-
-	tracker.record(gpuenvironment.SystemProbeSourceEBPF, errUnreachable, start)
-	tracker.record(gpuenvironment.SystemProbeSourcePRM, nil, start)
-	assert.Empty(t, tracker.failures(start.Add(sysprobeDataUnavailableThreshold-time.Second)))
-
-	// The first failure time is kept across consecutive failures.
-	tracker.record(gpuenvironment.SystemProbeSourceEBPF, errUnreachable, start.Add(time.Minute))
-	failures := tracker.failures(start.Add(sysprobeDataUnavailableThreshold))
-	require.Len(t, failures, 1)
-	assert.Equal(t, gpuenvironment.SystemProbeSourceEBPF, failures[0].Source)
-	assert.Equal(t, gpuenvironment.SystemProbeErrorUnreachable, failures[0].ErrorClass)
-	assert.Equal(t, errUnreachable.Error(), failures[0].Error)
-
-	// A success resets the source.
-	tracker.record(gpuenvironment.SystemProbeSourceEBPF, nil, start.Add(2*time.Minute))
-	tracker.record(gpuenvironment.SystemProbeSourceEBPF, errUnreachable, start.Add(3*time.Minute))
-	assert.Empty(t, tracker.failures(start.Add(sysprobeDataUnavailableThreshold+time.Minute)))
-}
-
 func TestClassifySysprobeError(t *testing.T) {
 	tests := []struct {
-		name     string
-		err      error
-		expected string
+		name                    string
+		err                     error
+		ebpf, driverEvents, prm string
 	}{
-		{"module not loaded", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}), gpuenvironment.SystemProbeErrorModuleNotLoaded},
-		{"source disabled", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotImplemented}, gpuenvironment.SystemProbeErrorSourceDisabled},
-		{"source unavailable", &sysprobeclient.StatusCodeError{StatusCode: http.StatusServiceUnavailable}, gpuenvironment.SystemProbeErrorSourceUnavailable},
-		{"server error", &sysprobeclient.StatusCodeError{StatusCode: http.StatusInternalServerError}, gpuenvironment.SystemProbeErrorOther},
-		{"deadline exceeded", fmt.Errorf("get: %w", context.DeadlineExceeded), gpuenvironment.SystemProbeErrorTimeout},
-		{"socket missing", &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}, gpuenvironment.SystemProbeErrorUnreachable},
-		{"connection refused", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), gpuenvironment.SystemProbeErrorUnreachable},
-		{"other", errors.New("invalid JSON"), gpuenvironment.SystemProbeErrorOther},
+		{"module not loaded", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}), gpuenvironment.SystemProbeErrorModuleNotLoaded, gpuenvironment.SystemProbeErrorModuleNotLoaded, gpuenvironment.SystemProbeErrorModuleNotLoaded},
+		{"source disabled", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotImplemented}, gpuenvironment.SystemProbeErrorSourceDisabled, gpuenvironment.SystemProbeErrorSourceDisabled, gpuenvironment.SystemProbeErrorSourceDisabled},
+		{"source unavailable", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusServiceUnavailable}), "", "", ""},
+		{"server error", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusInternalServerError}), "", gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther},
+		{"other HTTP error", &sysprobeclient.StatusCodeError{StatusCode: http.StatusBadGateway}, gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther},
+		{"deadline exceeded", fmt.Errorf("get: %w", context.DeadlineExceeded), gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout},
+		{"network timeout", &net.OpError{Op: "read", Net: "unix", Err: os.ErrDeadlineExceeded}, gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout},
+		{"socket missing", &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}, gpuenvironment.SystemProbeErrorUnreachable, gpuenvironment.SystemProbeErrorUnreachable, gpuenvironment.SystemProbeErrorUnreachable},
+		{"connection refused", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), gpuenvironment.SystemProbeErrorUnreachable, gpuenvironment.SystemProbeErrorUnreachable, gpuenvironment.SystemProbeErrorUnreachable},
+		{"other", errors.New("invalid JSON"), gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, classifySysprobeError(tt.err))
+			for source, expected := range map[string]string{
+				gpuenvironment.SystemProbeSourceEBPF:         tt.ebpf,
+				gpuenvironment.SystemProbeSourceDriverEvents: tt.driverEvents,
+				gpuenvironment.SystemProbeSourcePRM:          tt.prm,
+			} {
+				t.Run(source, func(t *testing.T) {
+					assert.Equal(t, expected, classifySysprobeError(source, tt.err))
+				})
+			}
 		})
 	}
 }
@@ -92,7 +81,7 @@ const testHostname = "test-host"
 func TestScopedIssueID(t *testing.T) {
 	id := scopedIssueID(gpuenvironment.DRACDIIssueID, "host-a")
 	assert.Regexp(t, "^"+gpuenvironment.DRACDIIssueID+":[0-9a-f]{16}$", id)
-	assert.Equal(t, id, scopedIssueID(gpuenvironment.DRACDIIssueID, "host-a"))
+	assert.Equal(t, gpuenvironment.DRACDIIssueID+":66fb977456191da5", id)
 	assert.NotEqual(t, id, scopedIssueID(gpuenvironment.DRACDIIssueID, "host-b"))
 }
 
@@ -104,27 +93,54 @@ func reportStaleIssue(t *testing.T, healthStore *healthplatformmock.Mock, issueN
 
 func TestSyncSysprobeDataHealthIssue(t *testing.T) {
 	healthStore := healthplatformmock.New(t)
-	check := &Check{sysprobeData: newSysprobeDataTracker(), hostname: testHostname}
+	check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker(), hostname: testHostname}
 	check.SetIssueReporter(healthStore)
 	issueID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, testHostname)
 	staleID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, "previous-host")
 	reportStaleIssue(t, healthStore, gpuenvironment.SystemProbeDataIssueName, staleID)
 	start := time.Now()
 
-	check.sysprobeData.record(gpuenvironment.SystemProbeSourceDriverEvents, &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}, start)
+	check.sysprobeData.Record(gpuenvironment.SystemProbeSourceDriverEvents, &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}, start)
 	check.syncSysprobeDataHealthIssue(start)
 	assert.Nil(t, healthStore.GetIssue(issueID))
 
-	check.syncSysprobeDataHealthIssue(start.Add(sysprobeDataUnavailableThreshold))
+	check.syncSysprobeDataHealthIssue(start.Add(gpuenvironment.SourceFailureThreshold))
 	issue := healthStore.GetIssue(issueID)
 	require.NotNil(t, issue)
 	assert.Equal(t, gpuenvironment.SystemProbeDataIssueName, issue.IssueName)
 	assert.Contains(t, issue.Title, gpuenvironment.SystemProbeSourceDriverEvents)
 	assert.Nil(t, healthStore.GetIssue(staleID), "issues with a different scope must be resolved")
 
-	check.sysprobeData.record(gpuenvironment.SystemProbeSourceDriverEvents, nil, start.Add(sysprobeDataUnavailableThreshold+time.Minute))
-	check.syncSysprobeDataHealthIssue(start.Add(sysprobeDataUnavailableThreshold + time.Minute))
+	check.sysprobeData.Record(gpuenvironment.SystemProbeSourceDriverEvents, nil, start.Add(gpuenvironment.SourceFailureThreshold+time.Minute))
+	check.syncSysprobeDataHealthIssue(start.Add(gpuenvironment.SourceFailureThreshold + time.Minute))
 	assert.Nil(t, healthStore.GetIssue(issueID))
+}
+
+func TestSyncSysprobeDataHealthIssuePreservesRemoteIssues(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failing=%t", failing), func(t *testing.T) {
+			store := healthplatformmock.New(t)
+			check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker(), hostname: testHostname}
+			check.SetIssueReporter(store)
+			remoteID := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, testHostname)
+			reportStaleIssue(t, store, gpuenvironment.SystemProbeDataIssueName, remoteID)
+			localID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, testHostname)
+			now := time.Now()
+			if failing {
+				check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, context.DeadlineExceeded, now)
+			}
+			check.syncSysprobeDataHealthIssue(now.Add(gpuenvironment.SourceFailureThreshold))
+			require.NotNil(t, store.GetIssue(remoteID))
+			require.Empty(t, store.ResolvedIDs())
+			require.Equal(t, failing, store.GetIssue(localID) != nil)
+
+			check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, nil, now)
+			check.syncSysprobeDataHealthIssue(now.Add(gpuenvironment.SourceFailureThreshold + time.Minute))
+			require.NotNil(t, store.GetIssue(remoteID))
+			require.Nil(t, store.GetIssue(localID))
+			require.NotContains(t, store.ResolvedIDs(), remoteID)
+		})
+	}
 }
 
 func TestSyncDRACDIHealthIssue(t *testing.T) {
@@ -270,21 +286,74 @@ func TestRunRecordsSysprobeDataSources(t *testing.T) {
 	require.NoError(t, check.Run())
 
 	errorClasses := make(map[string]string)
-	for _, failure := range check.sysprobeData.failures(time.Now().Add(sysprobeDataUnavailableThreshold)) {
+	for _, failure := range check.sysprobeData.Failures(time.Now().Add(gpuenvironment.SourceFailureThreshold), classifySysprobeError) {
 		errorClasses[failure.Source] = failure.ErrorClass
 	}
 	assert.Equal(t, map[string]string{
-		gpuenvironment.SystemProbeSourceEBPF:         gpuenvironment.SystemProbeErrorModuleNotLoaded,
-		gpuenvironment.SystemProbeSourcePRM:          gpuenvironment.SystemProbeErrorSourceDisabled,
-		gpuenvironment.SystemProbeSourceDriverEvents: gpuenvironment.SystemProbeErrorSourceUnavailable,
+		gpuenvironment.SystemProbeSourceEBPF: gpuenvironment.SystemProbeErrorModuleNotLoaded,
+		gpuenvironment.SystemProbeSourcePRM:  gpuenvironment.SystemProbeErrorSourceDisabled,
 	}, errorClasses)
 }
 
 func TestHealthIssueSyncWithNilReporter(t *testing.T) {
-	check := &Check{sysprobeData: newSysprobeDataTracker()}
+	check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker()}
 
 	require.NotPanics(t, func() {
 		check.syncSysprobeDataHealthIssue(time.Now())
 		check.syncDRACDIHealthIssue(true, time.Now())
 	})
+}
+
+func TestSysprobeHealthReportOwnershipAndRecovery(t *testing.T) {
+	for _, restored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restored=%t", restored), func(t *testing.T) {
+			store := healthplatformmock.New(t)
+			check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker(), hostname: testHostname}
+			check.SetIssueReporter(store)
+			id := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, testHostname)
+			now := time.Now()
+			if restored {
+				reportStaleIssue(t, store, gpuenvironment.SystemProbeDataIssueName, id)
+			}
+			check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, context.DeadlineExceeded, now)
+			check.syncSysprobeDataHealthIssue(now)
+			require.Equal(t, restored, check.reportedCurrent)
+			require.Empty(t, store.ResolvedIDs(), "immature failures cannot confirm recovery")
+			if !restored {
+				reportStaleIssue(t, store, gpuenvironment.SystemProbeDataIssueName, id)
+				check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, nil, now)
+				check.syncSysprobeDataHealthIssue(now)
+				require.NotNil(t, store.GetIssue(id), "a later remote report must not be adopted")
+				require.Empty(t, store.ResolvedIDs())
+				check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, context.DeadlineExceeded, now)
+				check.syncSysprobeDataHealthIssue(now.Add(gpuenvironment.SourceFailureThreshold))
+				require.True(t, check.reportedCurrent)
+			}
+			check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, nil, now)
+			check.sysprobeData.Record(gpuenvironment.SystemProbeSourceEBPF, &sysprobeclient.StatusCodeError{StatusCode: http.StatusInternalServerError}, now)
+			check.syncSysprobeDataHealthIssue(now)
+			require.Nil(t, store.GetIssue(id), "system-probe-owned failure must not prevent Core recovery")
+			require.False(t, check.reportedCurrent)
+			require.Equal(t, []string{id}, store.ResolvedIDs())
+			check.syncSysprobeDataHealthIssue(now)
+			require.Equal(t, []string{id}, store.ResolvedIDs())
+		})
+	}
+}
+
+func TestSysprobeHealthResolvesLegacyIDsByName(t *testing.T) {
+	store := healthplatformmock.New(t)
+	check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker(), hostname: testHostname}
+	check.SetIssueReporter(store)
+	now := time.Now()
+	check.syncSysprobeDataHealthIssue(now)
+	currentID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, testHostname)
+	for _, id := range []string{currentID, gpuenvironment.SystemProbeDataIssueID, "old-scope"} {
+		reportStaleIssue(t, store, gpuenvironment.SystemProbeDataIssueName, id)
+	}
+	reportStaleIssue(t, store, gpuenvironment.DRACDIIssueName, "unrelated")
+	check.syncSysprobeDataHealthIssue(now)
+	require.ElementsMatch(t, []string{gpuenvironment.SystemProbeDataIssueID, "old-scope"}, store.ResolvedIDs())
+	require.NotNil(t, store.GetIssue(currentID))
+	require.NotNil(t, store.GetIssue("unrelated"))
 }
