@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Stopped Docker containers no longer remain in the Agent's container
+    metadata indefinitely when their stop events are missed while the Docker
+    event stream is disconnected, for example during a Docker daemon restart.
