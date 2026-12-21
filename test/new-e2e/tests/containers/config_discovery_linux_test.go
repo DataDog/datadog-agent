@@ -148,12 +148,12 @@ func TestConfigDiscoverySuite(t *testing.T) {
 // end-to-end: the agent discovers the fake-krakend container via the Docker
 // listener (matching ad_identifiers: [krakend] from the shipped auto_conf.yaml),
 // calls krakend's discover_config callback with the container's host and
-// exposed ports, discover_config probes candidate ports in order (starting
-// with krakend's default metrics port 9090) and returns an OpenMetrics check
-// config for the first one that yields real krakend metrics. The fake
-// container serves a non-krakend decoy on 9090 and the real krakend metrics
-// on 9091, so a successful test proves discover_config actually probes and
-// validates candidates rather than blindly using the first exposed port.
+// exposed ports, discover_config probes krakend's hinted metrics port (9090),
+// validates that it yields real krakend metrics, and returns an OpenMetrics
+// check config for it. The fake container serves the real krakend metrics on
+// 9090 and exposes a non-krakend decoy on unhinted 9091, so a successful test
+// proves discover_config picks the hinted port and validates real krakend
+// output rather than settling on some other exposed port.
 //
 // This also acts as the non-conflict control for the two suppression tests
 // below: the suite runs a host-level static openmetrics config claiming
@@ -179,7 +179,7 @@ func (s *configDiscoverySuite) verifyKrakendConfigDiscovery(c *assert.CollectT) 
 		t.Logf("configcheck output: %s", configCheckOutput)
 		return
 	}
-	if !assert.True(c, strings.Contains(configCheckOutput, ":9091/metrics"), "openmetrics_endpoint should point to port 9091 (the real krakend metrics endpoint, not the 9090 decoy)") {
+	if !assert.True(c, strings.Contains(configCheckOutput, ":9090/metrics"), "openmetrics_endpoint should point to port 9090 (krakend's hinted port serving the real krakend metrics, not the 9091 decoy)") {
 		t.Logf("configcheck output: %s", configCheckOutput)
 		return
 	}
@@ -305,7 +305,7 @@ func (s *configDiscoverySuite) verifyKrakendCheckProvider(c *assert.CollectT) {
 // fake-krakend (used by TestKrakendConfigDiscovery): it's also image-matched
 // to krakend's `ad_identifiers: [krakend]`, but additionally carries a
 // com.datadoghq.ad.checks label configuring a manual "openmetrics" check
-// against the exact same :9091/metrics endpoint krakend's own discovery would
+// against the exact same :9090/metrics endpoint krakend's own discovery would
 // resolve to. Its namespace ("krakend.api") happens to be rooted in krakend's
 // own __NAMESPACE__, but that's incidental: suppression here is name/namespace
 // -agnostic -- once a generic scraper is manually configured against a
