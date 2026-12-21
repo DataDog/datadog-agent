@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -854,41 +853,7 @@ func dataPlaneExplicitlyEnabled(config pkgconfigmodel.Config) bool {
 // It is also called after fleet policy merging because fleet policies may set
 // process_manager.enabled or data_plane.enabled after the initial LoadDatadog pass.
 func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
-	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv, dataPlaneInstalled)
-}
-
-// binaryWithDataPlane is true when the running binary is packaged with ADP,
-// which is the case unless SetBinaryShipsDataPlane says otherwise.
-var binaryWithDataPlane = func() *atomic.Bool {
-	b := &atomic.Bool{}
-	b.Store(true)
-	return b
-}()
-
-// SetBinaryShipsDataPlane records whether the running binary is packaged with
-// Agent Data Plane. flavor.SetFlavor calls it with false for the standalone
-// DogStatsD and IoT Agent binaries, which ship without ADP, so that the
-// data_plane.enabled default turns off for them. It must not be decided from the
-// filesystem alone: a standalone binary finds no .install_root of its own and
-// falls back to the full Agent's install path, where an ADP binary may exist
-// that does not serve it.
-//
-// It lives here rather than in pkg/util/flavor because that package imports
-// this one.
-func SetBinaryShipsDataPlane(ships bool) {
-	binaryWithDataPlane.Store(ships)
-}
-
-// BinaryShipsDataPlane reports the value last set by SetBinaryShipsDataPlane,
-// true by default.
-func BinaryShipsDataPlane() bool {
-	return binaryWithDataPlane.Load()
-}
-
-// dataPlaneInstalled reports whether this binary can hand off to an ADP that it
-// was installed with: its flavor ships ADP, and the binary exists on disk.
-func dataPlaneInstalled() bool {
-	return BinaryShipsDataPlane() && dataPlaneBinaryOnDisk()
+	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv, dataPlaneBinaryOnDisk)
 }
 
 // dataPlaneBinaryOnDisk is a variable so tests can simulate an installed binary.
@@ -901,9 +866,8 @@ var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 // DogStatsD to ADP and stops listening itself. If no ADP runs, DogStatsD traffic
 // is silently dropped. The default therefore stays on only for host installs
 // that ship ADP:
-//   - The install does not ship ADP. The standalone DogStatsD and IoT Agent
-//     binaries say so through their flavor (SetBinaryShipsDataPlane); the
-//     Heroku buildpack sets no flavor and is caught by the missing ADP binary.
+//   - The install does not ship the ADP binary: the IoT Agent, the Heroku
+//     buildpack and the standalone DogStatsD package.
 //   - The Agent runs in a container. Whether ADP runs next to it depends on the
 //     container's launcher, which the Agent cannot see yet, so containers keep
 //     the previous default of false for now.

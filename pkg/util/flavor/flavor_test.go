@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -68,25 +67,4 @@ func TestGetHumanReadableFlavor(t *testing.T) {
 
 		assert.Equal(t, "Unknown Agent", GetHumanReadableFlavor())
 	})
-}
-
-func TestSetFlavorRecordsWhetherBinaryShipsDataPlane(t *testing.T) {
-	_ = configmock.New(t)
-	originalFlavor := agentFlavor
-	t.Cleanup(func() { SetFlavor(originalFlavor) })
-
-	for _, tc := range []struct {
-		flavor string
-		ships  bool
-	}{
-		{DefaultAgent, true},
-		{Dogstatsd, false},
-		{IotAgent, false},
-		{TraceAgent, true},
-	} {
-		t.Run(tc.flavor, func(t *testing.T) {
-			SetFlavor(tc.flavor)
-			assert.Equal(t, tc.ships, pkgconfigsetup.BinaryShipsDataPlane())
-		})
-	}
 }

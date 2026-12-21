@@ -2218,41 +2218,6 @@ func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
 }
 
-func TestSanitizeDataPlaneConfigBinaryWithoutDataPlane(t *testing.T) {
-	// The ADP binary exists, as it does at the full Agent's install path when a
-	// standalone DogStatsD runs on the same host.
-	origOnDisk := dataPlaneBinaryOnDisk
-	dataPlaneBinaryOnDisk = func() bool { return true }
-	t.Cleanup(func() {
-		dataPlaneBinaryOnDisk = origOnDisk
-		SetBinaryShipsDataPlane(true)
-	})
-	noEnv := func(string) string { return "" }
-
-	t.Run("binary that ships ADP keeps the default on", func(t *testing.T) {
-		SetBinaryShipsDataPlane(true)
-		config := newTestConfWithoutOverrides(t)
-		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
-		assert.True(t, config.GetBool(DataPlaneEnabled))
-	})
-
-	t.Run("binary without ADP turns the default off", func(t *testing.T) {
-		SetBinaryShipsDataPlane(false)
-		config := newTestConfWithoutOverrides(t)
-		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
-		assert.False(t, config.GetBool(DataPlaneEnabled))
-		assert.Equal(t, pkgconfigmodel.SourceDefault, config.GetSource(DataPlaneEnabled))
-	})
-
-	t.Run("binary without ADP keeps an explicit true", func(t *testing.T) {
-		SetBinaryShipsDataPlane(false)
-		config := newTestConfWithoutOverrides(t)
-		config.Set(DataPlaneEnabled, true, pkgconfigmodel.SourceFile)
-		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
-		assert.True(t, config.GetBool(DataPlaneEnabled))
-	})
-}
-
 func TestIsRunnableFile(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "executable")
