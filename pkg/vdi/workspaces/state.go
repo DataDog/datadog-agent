@@ -30,6 +30,7 @@ type checkpoint struct {
 	Open           map[uint32]lifetime `json:"open"`
 	Closed         map[uint32]lifetime `json:"closed"`
 	Seen           []string            `json:"seen"`
+	DCV            *dcvState           `json:"dcv,omitempty"`
 }
 
 type lifetime struct {
@@ -51,7 +52,7 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
 			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxSessions ||
-			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen {
+			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen || (state.DCV != nil && !state.DCV.valid()) {
 			return nil, errInvalidCheckpoint
 		}
 		for _, s := range state.Open {
@@ -72,6 +73,9 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		if len(state.BootTimes) > 2 {
 			state.BootTimes = state.BootTimes[:2]
 		}
+	}
+	if state.DCV != nil && state.DCV.Incarnation == "" {
+		state.DCV.Incarnation = state.Incarnation
 	}
 	if state.Open == nil {
 		state.Open = make(map[uint32]lifetime)

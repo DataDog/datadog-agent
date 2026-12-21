@@ -39,11 +39,16 @@ func (t *Tracker) LastRecord() (uint64, int64) {
 
 // ResetStream rotates identity after a confirmed Event Log reset without inferring any logoff.
 func (t *Tracker) ResetStream() {
+	previous := t.state
 	t.state = checkpoint{
 		Incarnation: newIncarnation(),
 		BootTimes:   t.state.BootTimes,
 		Open:        make(map[uint32]lifetime),
 		Closed:      make(map[uint32]lifetime),
+	}
+	if previous.DCV != nil {
+		t.state.DCV = previous.DCV
+		t.state.Seen = previous.Seen
 	}
 }
 

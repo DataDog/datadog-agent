@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 	eventlogtest "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/test"
+	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
 type hooks []compdef.Hook
@@ -40,9 +42,12 @@ func (h *hooks) Append(hook compdef.Hook) { *h = append(*h, hook) }
 type testConfig struct {
 	config.Component
 	enabled bool
+	dcv     bool
 }
 
-func (c testConfig) GetBool(key string) bool { return key == enabledKey && c.enabled }
+func (c testConfig) GetBool(key string) bool {
+	return (key == enabledKey && c.enabled) || (key == dcvEnabledKey && c.dcv)
+}
 
 type testHostname struct{ hostname.Component }
 
@@ -69,8 +74,8 @@ func (l *testLog) Warnf(format string, args ...any) error {
 func TestDisabled(t *testing.T) {
 	var lc hooks
 	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
-	reqs := Requires{Config: testConfig{}, Lc: &lc, EventPlatform: testPlatform{forwarder}}
-	newComponent(reqs, nil, nil, nil)
+	reqs := Requires{Config: testConfig{dcv: true}, Lc: &lc, EventPlatform: testPlatform{forwarder}}
+	newComponent(reqs, nil, nil, nil, nil)
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
 }
@@ -125,7 +130,7 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	// Record the account even though the initial event cannot be enqueued.
 	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
-	}, fwd)
+	}, nil, fwd)
 
 	processed := make(chan error, 1)
 	source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
@@ -137,7 +142,7 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 		account = newAccount
 	}
 	agentAccount := func() (string, error) { return account, accountErr }
-	newComponent(reqs, boot, agentAccount, source)
+	newComponent(reqs, boot, agentAccount, source, nil)
 	require.Len(t, lc, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -202,14 +207,73 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 		// Restore before the original source returns and its shutdown save can run.
 		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			require.NoError(t, visit(record(24, 4, "")))
-		}, fwd)
-	}, fwd)
+		}, nil, fwd)
+	}, nil, fwd)
 
 	msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"title":"WorkSpaces Personal: Windows session disconnected"`)
 	require.NotContains(t, body, `"user"`)
+}
+
+func TestDCVPollerSharesCheckpoint(t *testing.T) {
+	testDCVPollerCheckpoint(t, true)
+}
+
+func TestDCVDisabled(t *testing.T) {
+	testDCVPollerCheckpoint(t, false)
+}
+
+func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
+	t.Helper()
+	configmock.New(t).SetInTest("run_path", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		var lc hooks
+		fwd := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+		reqs := Requires{
+			Config: testConfig{enabled: true, dcv: enabled}, Lc: &lc,
+			EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: &testLog{},
+		}
+		boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
+		account := func() (string, error) { return ".\\ddagentuser", nil }
+		visited := make(chan error, 1)
+		source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+			visited <- visit([]byte(`<Event><System>
+<Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+<EventID>21</EventID><EventRecordID>1</EventRecordID>
+<TimeCreated SystemTime="2026-01-15T08:00:01Z"/>
+</System><UserData><EventXML><User>EXAMPLE\fixture-user</User><SessionID>7</SessionID></EventXML></UserData></Event>`))
+			<-ctx.Done()
+		}
+		input := &fixtureDCVInput{file: "fixture-log"}
+		newComponent(reqs, boot, account, source, func(context.Context) workspaces.DCVLog { return input })
+		require.Len(t, lc, 1)
+		require.NoError(t, lc[0].OnStart(t.Context()))
+		defer func() { require.NoError(t, lc[0].OnStop(t.Context())) }()
+		require.NoError(t, <-visited)
+		synctest.Wait()
+		input.log = fixtureDCVBinding(7) + fixtureDCVConnection(3, true)
+		<-time.After(10 * time.Second)
+		synctest.Wait()
+
+		checkpoint, err := persistentcache.Read(stateKey)
+		require.NoError(t, err)
+		require.Contains(t, checkpoint, `"last_record":1`)
+		msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+		if !enabled {
+			require.Zero(t, input.requests)
+			require.NotContains(t, checkpoint, `"dcv":`)
+			require.Len(t, msgs, 1)
+			return
+		}
+		require.Equal(t, 2, input.requests)
+		require.Contains(t, checkpoint, fmt.Sprintf(`"offset":%d`, len(input.log)))
+		require.Len(t, msgs, 2)
+		body := string(msgs[1].GetContent())
+		require.Contains(t, body, `"event_type":"connection.connected"`)
+		require.NotContains(t, body, `"user"`)
+	})
 }
 
 const (
@@ -297,7 +361,7 @@ func newBookmarkRecoveryFixture(t *testing.T) (evtapi.API, func(uint), func(cont
 	reqs := Requires{Hostname: testHostname{}, Log: &testLog{}}
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	account := func() (string, error) { return `.\ddagentuser`, nil }
-	collect := func(ctx context.Context, source observationSource) { run(ctx, reqs, boot, account, source, fwd) }
+	collect := func(ctx context.Context, source observationSource) { run(ctx, reqs, boot, account, source, nil, fwd) }
 	collect(t.Context(), func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		xml := addSessionFixtureXML("<Event><System><EventID>21</EventID><EventRecordID>1</EventRecordID></System></Event>", recoveryStartTime)
 		require.NoError(t, visit([]byte(xml)))

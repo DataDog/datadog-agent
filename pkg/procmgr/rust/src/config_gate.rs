@@ -1993,8 +1993,7 @@ process_config:
         }
     }
 
-    /// `logon_duration` and `notable_events` are macOS-only modules read from the core
-    /// `datadog.yaml`, and `software_inventory` is Windows and macOS only.
+    /// Modules enabled from core datadog.yaml must honor the same OS gates as Go.
     #[test]
     fn core_agent_modules_follow_the_go_os_gates() {
         for (body, enabled_on) in [
@@ -2003,6 +2002,10 @@ process_config:
             (
                 "software_inventory:\n  enabled: true\n",
                 &[HostOs::MacOs, HostOs::Windows][..],
+            ),
+            (
+                "vdi_sessions:\n  enabled: true\n  dcv:\n    enabled: true\n",
+                &[HostOs::Windows][..],
             ),
         ] {
             for os in EVERY_OS {
@@ -2016,6 +2019,34 @@ process_config:
                 );
             }
         }
+    }
+
+    #[test]
+    fn vdi_sessions_needs_both_keys() {
+        for os in EVERY_OS {
+            for (sessions, dcv) in [(false, false), (true, false), (false, true), (true, true)] {
+                let fx = Gate::on(os);
+                fx.agent(&format!(
+                    "vdi_sessions:\n  enabled: {sessions}\n  dcv:\n    enabled: {dcv}\n"
+                ));
+                let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+                fx.assert_key(
+                    &sysprobe,
+                    SYSTEM_PROBE_CONFIG_KEY,
+                    os == HostOs::Windows && sessions && dcv,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vdi_sessions_is_ignored_in_system_probe_yaml() {
+        let fx = Gate::on(HostOs::Windows);
+        fx.agent(ALL_PROCESS_GATES_OFF);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nvdi_sessions:\n  enabled: true\n  dcv:\n    enabled: true\n",
+        );
+        fx.assert_key(&sysprobe, SYSTEM_PROBE_CONFIG_KEY, false);
     }
 
     #[test]

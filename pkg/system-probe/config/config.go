@@ -231,6 +231,9 @@ func load() (*types.Config, error) {
 		if runtime.GOOS == "darwin" && coreCfg.GetBool("notable_events.enabled") {
 			c.EnabledModules[types.NotableEventsModule] = struct{}{}
 		}
+		if runtime.GOOS == "windows" && coreCfg.GetBool("vdi_sessions.enabled") && coreCfg.GetBool("vdi_sessions.dcv.enabled") {
+			c.EnabledModules[types.VDISessionsModule] = struct{}{}
+		}
 
 		// injector telemetry is enabled by default, disable only if explicitly configured by the user
 		injectorDefaultEnabled := false
