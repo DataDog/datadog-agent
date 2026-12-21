@@ -483,8 +483,8 @@ type ClientGroupedStats struct {
 	PeerTags       []string `protobuf:"bytes,16,rep,name=peer_tags,json=peerTags,proto3" json:"peer_tags,omitempty"`
 	IsTraceRoot    Trilean  `protobuf:"varint,17,opt,name=is_trace_root,json=isTraceRoot,proto3,enum=datadog.trace.Trilean" json:"is_trace_root,omitempty"` // this field's value is equal to span's ParentID == 0.
 	GRPCStatusCode string   `protobuf:"bytes,18,opt,name=GRPC_status_code,json=GRPCStatusCode,proto3" json:"GRPC_status_code,omitempty"`
-	HTTPMethod     string   `protobuf:"bytes,19,opt,name=HTTP_method,json=HTTPMethod,proto3" json:"HTTP_method,omitempty"`                        // HTTP method of the request
-	HTTPEndpoint   string   `protobuf:"bytes,20,opt,name=HTTP_endpoint,json=HTTPEndpoint,proto3" json:"HTTP_endpoint,omitempty"`                  // Http route or quantized/simplified URL path
+	HTTPMethod     string   `protobuf:"bytes,19,opt,name=HTTP_method,json=HTTPMethod,proto3" json:"HTTP_method,omitempty"`          // HTTP method of the request
+	HTTPEndpoint   string   `protobuf:"bytes,20,opt,name=HTTP_endpoint,json=HTTPEndpoint,proto3" json:"HTTP_endpoint,omitempty"`    // Http route or quantized/simplified URL path
 	ServiceSource  string   `protobuf:"bytes,21,opt,name=service_source,json=serviceSource,proto3" json:"service_source,omitempty" msg:"srv_src"` // @inject_tag: msg:"srv_src"
 	// used to identify service override origin
 	// Deprecated: use additional_metric_tags (field 23) instead.
