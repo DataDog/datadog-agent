@@ -2253,6 +2253,21 @@ func TestSanitizeDataPlaneConfigBinaryWithoutDataPlane(t *testing.T) {
 	})
 }
 
+func TestIsRunnableFile(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "executable")
+	require.NoError(t, os.WriteFile(executable, nil, 0o755))
+	notExecutable := filepath.Join(dir, "not-executable")
+	require.NoError(t, os.WriteFile(notExecutable, nil, 0o644))
+
+	assert.True(t, isRunnableFile(executable, "linux"))
+	assert.False(t, isRunnableFile(notExecutable, "linux"))
+	assert.True(t, isRunnableFile(notExecutable, "windows"), "windows has no exec bit")
+	assert.False(t, isRunnableFile(dir, "linux"), "directory")
+	assert.False(t, isRunnableFile(dir, "windows"), "directory")
+	assert.False(t, isRunnableFile(filepath.Join(dir, "missing"), "linux"))
+}
+
 func TestApplyKubernetesContainerDefaults(t *testing.T) {
 	keys := []string{"apm_config.apm_non_local_traffic", "jmx_use_container_support"}
 

@@ -278,6 +278,10 @@ func LoadDatadog(config pkgconfigmodel.Config, secretResolver secrets.Component,
 	// Feature detection running in a defer func as it always  need to run (whether config load has been successful or not)
 	// Because some Agents (e.g. trace-agent) will run even if config file does not exist
 	defer func() {
+		// The data plane gate runs even when loading fails, notably when the main
+		// config file is missing and the caller carries on: data_plane.enabled
+		// defaults to true, which hands DogStatsD to an ADP that may not run here.
+		SanitizeDataPlaneConfig(config)
 		// Environment feature detection needs to run before applying override funcs
 		// as it may provide such overrides
 		pkgconfigenv.DetectFeatures(config)
@@ -320,7 +324,6 @@ func LoadDatadog(config pkgconfigmodel.Config, secretResolver secrets.Component,
 
 	sanitizeAPIKeyConfig(config, "api_key")
 	sanitizeAPIKeyConfig(config, "logs_config.api_key")
-	SanitizeDataPlaneConfig(config)
 	setNumWorkers(config)
 
 	flareStrippedKeys := config.GetStringSlice("flare_stripped_keys")
@@ -929,9 +932,21 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup fun
 }
 
 // dataPlaneBinaryInstalled reports whether the ADP binary exists where the
-// packaging puts it, relative to the running executable.
+// packaging puts it, relative to the running executable, and can be run.
 func dataPlaneBinaryInstalled() bool {
-	return pathExists(defaultpaths.GetDefaultDataPlaneBin())
+	return isRunnableFile(defaultpaths.GetDefaultDataPlaneBin(), runtime.GOOS)
+}
+
+// isRunnableFile reports whether path is a regular file that can be executed.
+// It matches the `s6-test -x` check of the container's data-plane service, which
+// disables itself when the binary is not executable. Windows has no exec bit, so
+// a regular file is enough there.
+func isRunnableFile(path string, goos string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return goos == "windows" || info.Mode().Perm()&0o111 != 0
 }
 
 // sanitizeExternalMetricsProviderChunkSize ensures the value of `external_metrics_provider.chunk_size` is within an acceptable range
