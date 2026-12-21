@@ -287,6 +287,14 @@
     - MICRO_VM_NAME=$(jq --exit-status --arg TAG $TAG --arg ARCH $ARCH --arg TEST_SET $TEST_SET -r '.[$ARCH].microvms | map(select(."vmset-tags"| index($TEST_SET))) | map(select(.tag==$TAG)) | .[].id' $CI_PROJECT_DIR/stack.output)
     - GO_VERSION=$(dda inv go-version)
     - !reference [.setup_ssh_config]
+    - |
+      if [ "$TEST_COMPONENT" = "security-agent" ]; then
+        ${CI_PROJECT_DIR}/tools/ci/retry.sh scp metal_instance:/home/ubuntu/cws_git_ancestor.txt "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
+        ancestor=$(cat "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt") && [ -n "$ancestor" ]
+        echo "DD_CWS_GIT_ANCESTOR_ON_MAIN=${ancestor}" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+      fi
+    - ${CI_PROJECT_DIR}/tools/ci/retry.sh scp metal_instance:/home/ubuntu/connector "$CI_PROJECT_DIR/connector-${ARCH}"
+    - chmod +x "$CI_PROJECT_DIR/connector-${ARCH}"
     # ssh into each micro-vm and run initialization script. This script will also run the tests.
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh scp "$DD_AGENT_TESTING_DIR/job_env.txt" "metal_instance:/home/ubuntu/job_env-${ARCH}-${TAG}-${TEST_SET}.txt"
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh ssh metal_instance "scp /home/ubuntu/job_env-${ARCH}-${TAG}-${TEST_SET}.txt ${MICRO_VM_IP}:/job_env.txt"

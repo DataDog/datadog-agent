@@ -60,14 +60,15 @@ kmt_setup_env_secagent_x64:
     - bazel build --remote_download_toplevel //bazel/kmt:secagent_tar //test/new-e2e/system-probe/connector
     - BAZEL_BIN="$(bazel info bazel-bin)"
     - install -m 0755 "$BAZEL_BIN/test/new-e2e/system-probe/connector/connector_/connector" "$CI_PROJECT_DIR/connector-${ARCH}"
-    # upload tests and connector
+    - ${CI_PROJECT_DIR}/tools/ci/retry.sh git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+    - git merge-base HEAD origin/main > "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
+    # upload tests, connector, and git ancestor
     - !reference [.wait_for_instance]
     - !reference [.get_instance_ip_by_type]
     - !reference [.setup_ssh_config]
     - scp "$BAZEL_BIN/bazel/kmt/secagent_tar.tar.gz" "metal_instance:/opt/kernel-version-testing/$TEST_ARCHIVE_NAME"
     - scp "$CI_PROJECT_DIR/connector-${ARCH}" metal_instance:/home/ubuntu/connector
-    - ${CI_PROJECT_DIR}/tools/ci/retry.sh git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
-    - git merge-base HEAD origin/main > "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
+    - scp "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt" metal_instance:/home/ubuntu/cws_git_ancestor.txt
   after_script:
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
     - !reference [.tag_kmt_ci_job]
@@ -80,11 +81,6 @@ kmt_setup_env_secagent_x64:
     DD_DISABLE_VPA: true
     KUBERNETES_MEMORY_REQUEST: "32Gi"
     KUBERNETES_MEMORY_LIMIT: "32Gi"
-  artifacts:
-    when: always
-    paths:
-      - $CI_PROJECT_DIR/connector-${ARCH}
-      - $CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt
 
 upload_secagent_tests_x64:
   extends:
@@ -162,10 +158,6 @@ upload_secagent_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: security-agent
-  before_script:
-    - !reference [.kmt_run_tests, before_script]
-    - ancestor=$(cat "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt") && [ -n "$ancestor" ]
-    - echo "DD_CWS_GIT_ANCESTOR_ON_MAIN=${ancestor}" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
   after_script:
     - !reference [.collect_outcomes_kmt]
     - !reference [.upload_junit_kmt]
@@ -176,16 +168,20 @@ upload_secagent_tests_arm64:
   tags: ["arch:amd64", "specific:true"]
   needs:
     - kmt_setup_env_secagent_x64
-    - upload_dependencies_secagent_x64
-    - upload_secagent_tests_x64
+    - job: upload_dependencies_secagent_x64
+      artifacts: false
+    - job: upload_secagent_tests_x64
+      artifacts: false
 
 .kmt_run_secagent_tests_arm64:
   extends: .kmt_run_secagent_tests
   tags: ["arch:arm64", "specific:true"]
   needs:
     - kmt_setup_env_secagent_arm64
-    - upload_dependencies_secagent_arm64
-    - upload_secagent_tests_arm64
+    - job: upload_dependencies_secagent_arm64
+      artifacts: false
+    - job: upload_secagent_tests_arm64
+      artifacts: false
 
 kmt_run_secagent_tests_x64:
   extends: .kmt_run_secagent_tests_x64

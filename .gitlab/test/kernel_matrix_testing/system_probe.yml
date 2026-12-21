@@ -110,10 +110,6 @@ kmt_setup_env_sysprobe_x64:
     DD_DISABLE_VPA: true
     KUBERNETES_MEMORY_REQUEST: "32Gi"
     KUBERNETES_MEMORY_LIMIT: "32Gi"
-  artifacts:
-    when: always
-    paths:
-      - $CI_PROJECT_DIR/connector-${ARCH}
 
 upload_sysprobe_tests_x64:
   extends:
@@ -164,8 +160,10 @@ kmt_run_sysprobe_tests_x64:
   tags: ["arch:amd64", "specific:true"]
   needs:
     - kmt_setup_env_sysprobe_x64
-    - upload_dependencies_sysprobe_x64
-    - upload_sysprobe_tests_x64
+    - job: upload_dependencies_sysprobe_x64
+      artifacts: false
+    - job: upload_sysprobe_tests_x64
+      artifacts: false
   variables:
     ARCH: "x86_64"
   parallel:
@@ -206,8 +204,10 @@ kmt_run_sysprobe_tests_arm64:
   tags: ["arch:arm64", "specific:true"]
   needs:
     - kmt_setup_env_sysprobe_arm64
-    - upload_dependencies_sysprobe_arm64
-    - upload_sysprobe_tests_arm64
+    - job: upload_dependencies_sysprobe_arm64
+      artifacts: false
+    - job: upload_sysprobe_tests_arm64
+      artifacts: false
   variables:
     ARCH: "arm64"
   parallel:
