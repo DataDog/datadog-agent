@@ -58,6 +58,29 @@ func TestDetectJobSchedulerEvents(t *testing.T) {
 	}
 }
 
+func TestDetectJobSchedulerGoodput(t *testing.T) {
+	tests := []struct {
+		name   string
+		values map[string]bool
+		want   bool
+	}{
+		{"all off", nil, false},
+		{"kueue goodput without kueue", map[string]bool{"cluster_agent.kueue.goodput.enabled": true}, false},
+		{"kueue and its goodput", map[string]bool{"cluster_agent.kueue.enabled": true, "cluster_agent.kueue.goodput.enabled": true}, true},
+		{"kai and its goodput", map[string]bool{"cluster_agent.kai_scheduler.enabled": true, "cluster_agent.kai_scheduler.goodput.enabled": true}, true},
+		{"events only", map[string]bool{"cluster_agent.kueue.enabled": true, "cluster_agent.kueue.events.enabled": true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("KUBERNETES", "yes")
+			features := FeatureMap{}
+			detectKubernetes(features, boolReader{values: tt.values})
+			_, got := features[JobSchedulerGoodput]
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func Test_merge(t *testing.T) {
 	tests := []struct {
 		name string

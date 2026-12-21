@@ -8,6 +8,7 @@ package retry
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -116,7 +117,6 @@ func TestSetup(t *testing.T) {
 			assert.NotNil(t, err)
 			assert.Contains(t, tc.err.Error(), err.Error())
 		}
-
 	}
 }
 
@@ -157,29 +157,31 @@ func TestOneTryFail(t *testing.T) {
 }
 
 func TestRetryCount(t *testing.T) {
-	mocked := &DummyLogic{}
-	mocked.On("Attempt").Return(errors.New("nope"))
-	config := &Config{
-		Name:          "mocked",
-		AttemptMethod: mocked.Attempt,
-		Strategy:      RetryCount,
-		RetryCount:    5,
-		RetryDelay:    100 * time.Nanosecond,
-	}
-	err := mocked.SetupRetrier(config)
-	assert.Nil(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		mocked := &DummyLogic{}
+		mocked.On("Attempt").Return(errors.New("nope"))
+		config := &Config{
+			Name:          "mocked",
+			AttemptMethod: mocked.Attempt,
+			Strategy:      RetryCount,
+			RetryCount:    5,
+			RetryDelay:    100 * time.Nanosecond,
+		}
+		err := mocked.SetupRetrier(config)
+		assert.Nil(t, err)
 
-	// Try 4 times, should return FailWillRetry
-	for range 4 {
+		// Try 4 times, should return FailWillRetry
+		for range 4 {
+			err = mocked.TriggerRetry()
+			assert.NotNil(t, err)
+			assert.True(t, IsErrWillRetry(err))
+			time.Sleep(time.Nanosecond) // Make sure we expire the delay
+		}
+
+		// 5th time should return PermaFail
 		err = mocked.TriggerRetry()
-		assert.NotNil(t, err)
-		assert.True(t, IsErrWillRetry(err))
-		time.Sleep(time.Nanosecond) // Make sure we expire the delay
-	}
-
-	// 5th time should return PermaFail
-	err = mocked.TriggerRetry()
-	assert.True(t, IsErrPermaFail(err))
+		assert.True(t, IsErrPermaFail(err))
+	})
 }
 
 func TestRetryDelayNotElapsed(t *testing.T) {
@@ -212,27 +214,29 @@ func TestRetryDelayNotElapsed(t *testing.T) {
 }
 
 func TestRetryDelayRecover(t *testing.T) {
-	mocked := &DummyLogic{}
-	mocked.On("Attempt").Return(errors.New("nope")).Once()
-	config := &Config{
-		Name:          "mocked",
-		AttemptMethod: mocked.Attempt,
-		Strategy:      RetryCount,
-		RetryCount:    5,
-		RetryDelay:    100 * time.Millisecond,
-	}
-	err := mocked.SetupRetrier(config)
-	assert.Nil(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		mocked := &DummyLogic{}
+		mocked.On("Attempt").Return(errors.New("nope")).Once()
+		config := &Config{
+			Name:          "mocked",
+			AttemptMethod: mocked.Attempt,
+			Strategy:      RetryCount,
+			RetryCount:    5,
+			RetryDelay:    100 * time.Millisecond,
+		}
+		err := mocked.SetupRetrier(config)
+		assert.Nil(t, err)
 
-	// First call will trigger an attempt
-	err = mocked.TriggerRetry()
-	assert.True(t, IsErrWillRetry(err))
-	time.Sleep(time.Nanosecond) // Make sure we expire the delay
+		// First call will trigger an attempt
+		err = mocked.TriggerRetry()
+		assert.True(t, IsErrWillRetry(err))
+		time.Sleep(time.Nanosecond) // Make sure we expire the delay
 
-	// Second call should return OK
-	mocked.On("Attempt").Return(nil)
-	err = mocked.TriggerRetry()
-	assert.Nil(t, err)
+		// Second call should return OK
+		mocked.On("Attempt").Return(nil)
+		err = mocked.TriggerRetry()
+		assert.Nil(t, err)
+	})
 }
 
 func TestBackoff(t *testing.T) {
@@ -316,28 +320,30 @@ func TestBackoff(t *testing.T) {
 }
 
 func TestLastError(t *testing.T) {
-	mocked := &DummyLogic{}
-	mocked.On("Attempt").Return(errors.New("nope")).Once()
-	retryDelay := 100 * time.Millisecond
-	config := &Config{
-		Name:          "mocked",
-		AttemptMethod: mocked.Attempt,
-		Strategy:      RetryCount,
-		RetryCount:    5,
-		RetryDelay:    retryDelay,
-	}
-	err := mocked.SetupRetrier(config)
-	assert.Nil(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		mocked := &DummyLogic{}
+		mocked.On("Attempt").Return(errors.New("nope")).Once()
+		retryDelay := 100 * time.Millisecond
+		config := &Config{
+			Name:          "mocked",
+			AttemptMethod: mocked.Attempt,
+			Strategy:      RetryCount,
+			RetryCount:    5,
+			RetryDelay:    retryDelay,
+		}
+		err := mocked.SetupRetrier(config)
+		assert.Nil(t, err)
 
-	// First call will trigger an attempt
-	_ = mocked.TriggerRetry()
-	err = mocked.LastError()
-	assert.True(t, IsErrWillRetry(err))
-	time.Sleep(retryDelay) // Make sure we expire the delay
+		// First call will trigger an attempt
+		_ = mocked.TriggerRetry()
+		err = mocked.LastError()
+		assert.True(t, IsErrWillRetry(err))
+		time.Sleep(retryDelay) // Make sure we expire the delay
 
-	// Second call should return OK
-	mocked.On("Attempt").Return(nil)
-	_ = mocked.TriggerRetry()
-	err = mocked.LastError()
-	assert.Nil(t, err)
+		// Second call should return OK
+		mocked.On("Attempt").Return(nil)
+		_ = mocked.TriggerRetry()
+		err = mocked.LastError()
+		assert.Nil(t, err)
+	})
 }

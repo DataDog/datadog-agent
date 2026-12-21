@@ -31,6 +31,8 @@ const (
 	KubeletConfigOrchestratorCheck = "kubelet_config_orchestrator_check"
 	// JobSchedulerEvents can be enabled: the Kueue or KAI Scheduler events of the Cluster Agent
 	JobSchedulerEvents Feature = "job_scheduler_events"
+	// JobSchedulerGoodput can be enabled: the Kueue or KAI Scheduler scheduling goodput of the Cluster Agent
+	JobSchedulerGoodput Feature = "job_scheduler_goodput"
 	// ECSOrchestratorExplorer can be enabled
 	ECSOrchestratorExplorer Feature = "ecs_orchestratorexplorer"
 	// CloudFoundry socket present

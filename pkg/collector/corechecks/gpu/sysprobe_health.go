@@ -18,7 +18,8 @@ import (
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 )
 
-func classifySysprobeError(err error) string {
+// classifySysprobeError returns an empty class for failures reported by system-probe itself.
+func classifySysprobeError(source string, err error) string {
 	if statusErr, ok := errors.AsType[*sysprobeclient.StatusCodeError](err); ok {
 		switch statusErr.StatusCode {
 		case http.StatusNotFound:
@@ -26,7 +27,11 @@ func classifySysprobeError(err error) string {
 		case http.StatusNotImplemented:
 			return gpuenvironment.SystemProbeErrorSourceDisabled
 		case http.StatusServiceUnavailable:
-			return gpuenvironment.SystemProbeErrorSourceUnavailable
+			return ""
+		case http.StatusInternalServerError:
+			if source == gpuenvironment.SystemProbeSourceEBPF {
+				return ""
+			}
 		}
 	}
 

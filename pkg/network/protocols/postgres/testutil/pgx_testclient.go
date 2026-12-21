@@ -5,7 +5,7 @@
 
 //go:build test
 
-package postgres
+package testutil
 
 import (
 	"context"
