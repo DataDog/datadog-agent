@@ -247,6 +247,11 @@ func (nt *networkTracer) Register(httpMux *module.Router) error {
 
 	registerUSMEndpoints(nt, httpMux)
 
+	if nt.dsConsumer != nil {
+		if err := nt.dsConsumer.Start(); err != nil {
+			return err
+		}
+	}
 	return nt.platformRegister(httpMux)
 }
 

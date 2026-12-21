@@ -23,11 +23,8 @@ var NetworkTracer = &module.Factory{
 	Fn:   createNetworkTracerModule,
 }
 
-// platformRegister starts the direct send consumer (if present)
+// platformRegister does nothing
 func (nt *networkTracer) platformRegister(_ *module.Router) error {
-	if nt.dsConsumer != nil {
-		return nt.dsConsumer.Start()
-	}
 	return nil
 }
 
