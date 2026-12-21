@@ -37,6 +37,8 @@ func (s *serviceExtractor) process(event *process) {
 		Pid:     int32(event.Pid),
 		Cmdline: event.Cmdline,
 		Cwd:     event.Cwd,
+		Comm:    event.Comm,
+		Exe:     event.Exe,
 	})
 }
 
