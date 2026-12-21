@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "sizeguard",
     srcs = [
+        "limits.go",
         "markers.go",
         "pack.go",
         "sizeguard.go",
@@ -17,6 +18,7 @@ go_library(
 dd_agent_go_test(
     name = "sizeguard_test",
     srcs = [
+        "limits_test.go",
         "sizeguard_benchmark_test.go",
         "sizeguard_test.go",
     ],
