@@ -12,74 +12,11 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
-	"strings"
 	"syscall"
-	"time"
 
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 )
-
-// sysprobeDataUnavailableThreshold is how long a system-probe data source must
-// keep failing before it is reported, so that transient failures (system-probe
-// restarts, slow startup) don't create issues.
-const sysprobeDataUnavailableThreshold = 5 * time.Minute
-
-type sysprobeSourceState struct {
-	firstFailure time.Time
-	lastErr      error
-}
-
-// sysprobeDataTracker tracks, for each system-probe data source the check
-// expects data from, since when it has been failing. Not thread-safe: it is
-// only used from the Run goroutine.
-type sysprobeDataTracker struct {
-	sources map[string]*sysprobeSourceState
-}
-
-func newSysprobeDataTracker() *sysprobeDataTracker {
-	return &sysprobeDataTracker{sources: make(map[string]*sysprobeSourceState)}
-}
-
-// record stores the result of the latest refresh of a source.
-func (t *sysprobeDataTracker) record(source string, err error, now time.Time) {
-	state, ok := t.sources[source]
-	if !ok {
-		state = &sysprobeSourceState{}
-		t.sources[source] = state
-	}
-
-	if err == nil {
-		state.firstFailure = time.Time{}
-		state.lastErr = nil
-		return
-	}
-
-	if state.firstFailure.IsZero() {
-		state.firstFailure = now
-	}
-	state.lastErr = err
-}
-
-// failures returns the sources that have been failing for at least sysprobeDataUnavailableThreshold.
-func (t *sysprobeDataTracker) failures(now time.Time) []gpuenvironment.SystemProbeSourceFailure {
-	var failures []gpuenvironment.SystemProbeSourceFailure
-	for source, state := range t.sources {
-		if state.lastErr == nil || now.Sub(state.firstFailure) < sysprobeDataUnavailableThreshold {
-			continue
-		}
-		failures = append(failures, gpuenvironment.SystemProbeSourceFailure{
-			Source:     source,
-			ErrorClass: classifySysprobeError(state.lastErr),
-			Error:      state.lastErr.Error(),
-		})
-	}
-	slices.SortFunc(failures, func(a, b gpuenvironment.SystemProbeSourceFailure) int {
-		return strings.Compare(a.Source, b.Source)
-	})
-	return failures
-}
 
 func classifySysprobeError(err error) string {
 	if statusErr, ok := errors.AsType[*sysprobeclient.StatusCodeError](err); ok {

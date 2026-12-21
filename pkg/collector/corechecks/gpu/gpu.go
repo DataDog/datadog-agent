@@ -74,37 +74,37 @@ type Check struct {
 	core.CheckBase
 	resourcePublisher   *gpuresources.Publisher
 	readiness           *Readiness
-	collectors          []nvidia.Collector               // collectors for NVML metrics
-	collectorBuilder    *nvidia.CollectorBuilder         // collectorBuilder builds the collectors and retries the ones that failed to be created
-	excludedDeviceUUIDs map[string]struct{}              // excludedDeviceUUIDs contains normalized device UUIDs whose metrics should not be collected
-	tagger              tagger.Component                 // Tagger instance to add tags to outgoing metrics
-	telemetry           *checkTelemetry                  // Internal telemetry metrics for the check
-	wmeta               workloadmeta.Component           // Workloadmeta store to get the list of containers
-	deviceTags          map[string][]string              // deviceTags is a map of device UUID to tags
-	deviceCache         ddnvml.DeviceCache               // deviceCache is a cache of GPU devices
-	spCache             *nvidia.SystemProbeCache         // spCache holds system-probe GPU process metrics
-	prmCache            *nvidia.PRMCache                 // prmCache holds system-probe privileged NVLink metrics
-	migGrEngineActive   func(string) (float64, error)    // migGrEngineActive reads MIG GPM GRAPHICS_UTIL from system-probe
-	gpuConfig           *gpuconfig.Config                // gpuConfig is shared with the system-probe GPU module
-	deviceEvtGatherer   *nvidia.DeviceEventsGatherer     // deviceEvtGatherer asynchronously listens for device events and gathers them
-	stateChanges        *nvidia.StateChangesGatherer     // stateChanges reads the watched values every second and keeps the events of their changes
-	workloadTagCache    *WorkloadTagCache                // workloadTagCache caches workload tags for GPU metrics
-	containerProvider   proccontainers.ContainerProvider // containerProvider is used as a fallback to get a PID -> CID mapping when workloadmeta does not have the process data
-	rateCalculator      *nvidia.RateCalculator           // rateCalculator calculates the rate of metrics
-	strictIntervals     *nvidia.StrictIntervalProcessor  // strictIntervals timestamps metrics that must be emitted on a fixed cadence
-	parallelCollectors  bool                             // parallelCollectors controls whether NVML collectors are collected concurrently
-	issueReporter       healthplatformstore.Component    // issueReporter reports GPU health issues to the health platform
-	nvmlIssueID         string                           // nvmlIssueID is the ID of the NVML issue being reported, kept stable across runs since the resource_id is resolved best-effort; only touched from the Run goroutine
-	releaseWindowStart  time.Time                        // releaseWindowStart is when the current NVML release window opened (WARN diagnostics); only touched from the Run goroutine
-	sysprobeNvmlState   sysprobeNvmlStateNotifier        // sysprobeNvmlState pushes the release state to the system-probe GPU monitoring probe
-	nodeInfo            nodeLabelReader                  // nodeInfo caches the node metadata client (created lazily: NewNodeInfo goes through kubelet.GetKubeUtil); only touched from the Run goroutine
-	driverEventsEnabled bool                             // driverEventsEnabled is true when driver events are requested from system-probe
-	sysprobeData        *sysprobeDataTracker             // sysprobeData tracks failures of the system-probe data sources; only touched from the Run goroutine
-	draCDIMissingSince  time.Time                        // draCDIMissingSince is when running DRA claims without readable CDI specs were first seen; only touched from the Run goroutine
-	hostname            string                           // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
-	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
-	sysRoot             string                           // sysRoot is the sysfs root used to read the PCI inventory
-	nodeUnschedulable   *nodeunschedulable.Cache         // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
+	collectors          []nvidia.Collector                   // collectors for NVML metrics
+	collectorBuilder    *nvidia.CollectorBuilder             // collectorBuilder builds the collectors and retries the ones that failed to be created
+	excludedDeviceUUIDs map[string]struct{}                  // excludedDeviceUUIDs contains normalized device UUIDs whose metrics should not be collected
+	tagger              tagger.Component                     // Tagger instance to add tags to outgoing metrics
+	telemetry           *checkTelemetry                      // Internal telemetry metrics for the check
+	wmeta               workloadmeta.Component               // Workloadmeta store to get the list of containers
+	deviceTags          map[string][]string                  // deviceTags is a map of device UUID to tags
+	deviceCache         ddnvml.DeviceCache                   // deviceCache is a cache of GPU devices
+	spCache             *nvidia.SystemProbeCache             // spCache holds system-probe GPU process metrics
+	prmCache            *nvidia.PRMCache                     // prmCache holds system-probe privileged NVLink metrics
+	migGrEngineActive   func(string) (float64, error)        // migGrEngineActive reads MIG GPM GRAPHICS_UTIL from system-probe
+	gpuConfig           *gpuconfig.Config                    // gpuConfig is shared with the system-probe GPU module
+	deviceEvtGatherer   *nvidia.DeviceEventsGatherer         // deviceEvtGatherer asynchronously listens for device events and gathers them
+	stateChanges        *nvidia.StateChangesGatherer         // stateChanges reads the watched values every second and keeps the events of their changes
+	workloadTagCache    *WorkloadTagCache                    // workloadTagCache caches workload tags for GPU metrics
+	containerProvider   proccontainers.ContainerProvider     // containerProvider is used as a fallback to get a PID -> CID mapping when workloadmeta does not have the process data
+	rateCalculator      *nvidia.RateCalculator               // rateCalculator calculates the rate of metrics
+	strictIntervals     *nvidia.StrictIntervalProcessor      // strictIntervals timestamps metrics that must be emitted on a fixed cadence
+	parallelCollectors  bool                                 // parallelCollectors controls whether NVML collectors are collected concurrently
+	issueReporter       healthplatformstore.Component        // issueReporter reports GPU health issues to the health platform
+	nvmlIssueID         string                               // nvmlIssueID is the ID of the NVML issue being reported, kept stable across runs since the resource_id is resolved best-effort; only touched from the Run goroutine
+	releaseWindowStart  time.Time                            // releaseWindowStart is when the current NVML release window opened (WARN diagnostics); only touched from the Run goroutine
+	sysprobeNvmlState   sysprobeNvmlStateNotifier            // sysprobeNvmlState pushes the release state to the system-probe GPU monitoring probe
+	nodeInfo            nodeLabelReader                      // nodeInfo caches the node metadata client (created lazily: NewNodeInfo goes through kubelet.GetKubeUtil); only touched from the Run goroutine
+	driverEventsEnabled bool                                 // driverEventsEnabled is true when driver events are requested from system-probe
+	sysprobeData        *gpuenvironment.SourceFailureTracker // sysprobeData tracks failures of the system-probe data sources; only touched from the Run goroutine
+	draCDIMissingSince  time.Time                            // draCDIMissingSince is when running DRA claims without readable CDI specs were first seen; only touched from the Run goroutine
+	hostname            string                               // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
+	skipNVML            bool                                 // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
+	sysRoot             string                               // sysRoot is the sysfs root used to read the PCI inventory
+	nodeUnschedulable   *nodeunschedulable.Cache             // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
 }
 
 type checkTelemetry struct {
@@ -163,7 +163,7 @@ func newCheck(tagger tagger.Component, telemetry telemetry.Component, wmeta work
 		rateCalculator:      nvidia.NewRateCalculator(),
 		strictIntervals:     nvidia.NewStrictIntervalProcessor(0),
 		sysprobeNvmlState:   newSysprobeNvmlStateNotifier(),
-		sysprobeData:        newSysprobeDataTracker(),
+		sysprobeData:        gpuenvironment.NewSourceFailureTracker(),
 	}
 }
 
@@ -279,7 +279,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	c.prmCache = nil
 	c.migGrEngineActive = nil
 	c.driverEventsEnabled = false
-	c.sysprobeData = newSysprobeDataTracker()
+	c.sysprobeData = gpuenvironment.NewSourceFailureTracker()
 	var driverEventsSource nvidia.DriverEventsSource
 	if c.gpuConfig.Enabled {
 		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled || c.gpuConfig.MigGrEndpointEnabled {
@@ -527,7 +527,7 @@ func (c *Check) Run() error {
 	// Refresh system-probe data before collecting metrics.
 	if c.spCache != nil && c.gpuConfig.EnableEBPFProbes {
 		err := c.spCache.Refresh()
-		c.sysprobeData.record(gpuenvironment.SystemProbeSourceEBPF, err, currentExecutionTime)
+		c.sysprobeData.Record(gpuenvironment.SystemProbeSourceEBPF, err, currentExecutionTime)
 		if err != nil && logLimitCheck.ShouldLog() {
 			log.Warnf("error refreshing system-probe stats cache: %v", err)
 			// Continue with NVML-only metrics, SP collectors will return empty metrics
@@ -536,7 +536,7 @@ func (c *Check) Run() error {
 
 	if c.prmCache != nil {
 		err := c.prmCache.Refresh()
-		c.sysprobeData.record(gpuenvironment.SystemProbeSourcePRM, err, currentExecutionTime)
+		c.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, err, currentExecutionTime)
 		if err != nil && logLimitCheck.ShouldLog() {
 			log.Warnf("error refreshing PRM cache: %v", err)
 		}
@@ -569,7 +569,7 @@ func (c *Check) Run() error {
 	// source returns errors here.
 	err = c.deviceEvtGatherer.Refresh(currentExecutionTime)
 	if c.driverEventsEnabled {
-		c.sysprobeData.record(gpuenvironment.SystemProbeSourceDriverEvents, err, currentExecutionTime)
+		c.sysprobeData.Record(gpuenvironment.SystemProbeSourceDriverEvents, err, currentExecutionTime)
 	}
 	if err != nil && logLimitCheck.ShouldLog() {
 		log.Warnf("error refreshing device events cache: %v", err)
@@ -650,13 +650,13 @@ func (c *Check) syncSysprobeDataHealthIssue(now time.Time) {
 		return
 	}
 
-	failures := c.sysprobeData.failures(now)
+	failures := c.sysprobeData.Failures(now, classifySysprobeError)
 	if len(failures) == 0 {
 		c.resolveIssuesByName(gpuenvironment.SystemProbeDataIssueName, "")
 		return
 	}
 
-	issue, err := gpuenvironment.NewSystemProbeDataIssue().BuildIssue(failures)
+	issue, err := gpuenvironment.NewSystemProbeDataIssue().BuildIssueFromFailures(failures)
 	if err != nil {
 		if logLimitCheck.ShouldLog() {
 			log.Warnf("failed to build GPU system-probe data health issue: %v", err)

@@ -8,6 +8,7 @@ package module
 
 import (
 	"errors"
+	"time"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 	"go.uber.org/fx"
@@ -37,6 +38,19 @@ type Module interface {
 	GetStats() map[string]interface{}
 	Register(*Router) error
 	Close()
+}
+
+// HealthReport describes a health issue reported by a module.
+type HealthReport struct {
+	IssueName string
+	Context   map[string]string
+	Tags      []string
+}
+
+// HealthReporter exposes a snapshot of health issues for modules that track them.
+type HealthReporter interface {
+	// HealthReports runs under the loader lock and must not call loader functions.
+	HealthReports(now time.Time) []HealthReport
 }
 
 // FactoryDependencies defines the fx dependencies for a module factory
