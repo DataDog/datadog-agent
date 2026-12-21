@@ -4,6 +4,18 @@ VERSION = "1.9.6"
 
 SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki"
 
+# FIXME(experiment) DO NOT MERGE: linux-amd64 and linux-arm64 point to an unreleased saluki dev build of main
+# (pipeline 162656583, commit 6c557460357cd0a68fa25504190db01e9081d1f3), which has the native trace intake.
+# FIPS, darwin and windows keep the VERSION release above: saluki publishes no dev tarball for them.
+DEV_VERSION = "v162656583-6c557460"
+
+DEV_SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki/dev"
+
+DEV_HASHES = {
+    "linux-amd64": "b4b5b99b49f33358a01dbc2d166a3faeaeb318d943fe1f7a84ab9adc0d2f7b2f",
+    "linux-arm64": "d46242cad90123b53a5c5d744a0fb076ce3038a22bc7776dd36d431c6e1a7bbc",
+}
+
 HASHES = {
     "linux-amd64": "b69595201959bfb9d052fd9704bb09a141d016d2f343f3793f20b3311a891a1f",
     "linux-arm64": "ad726efe7a3e6401d2ab6cf22c9767875f3ff703fd9fe0744f2d1cdf48277e3d",
@@ -53,12 +65,15 @@ _ARTIFACTS = {
         build_file_content = _BUILD_FILE_CONTENT.format(
             binary_name = "agent-data-plane.exe" if os == "windows" else "agent-data-plane",
         ),
-        sha256 = HASHES[hash_key],
+        sha256 = DEV_HASHES.get(
+            hash_key,
+            HASHES[hash_key],
+        ),
         url = "{base}/agent-data-plane-{version}-{target}.{ext}".format(
-            base = SOURCE_URL_BASE,
+            base = DEV_SOURCE_URL_BASE if hash_key in DEV_HASHES else SOURCE_URL_BASE,
             ext = "zip" if os == "windows" else "tar.gz",
             target = hash_key,
-            version = VERSION,
+            version = DEV_VERSION if hash_key in DEV_HASHES else VERSION,
         ),
     )
     for hash_key, os in _ARTIFACTS.items()
