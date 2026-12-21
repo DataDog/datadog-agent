@@ -58,7 +58,7 @@ func TestRollingFileWriterMultipleWrites(t *testing.T) {
 	defer writer.Close()
 
 	// Write multiple messages
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		_, err := writer.Write([]byte("test message\n"))
 		assert.NoError(t, err)
 	}
@@ -334,7 +334,7 @@ func TestRollingFileWriterExceedMaxRolls(t *testing.T) {
 	// Write 6 times to create more rolls than maxRolls allows
 	// This should create: test.log.1, test.log.2, test.log.3, test.log.4, test.log.5, test.log.6
 	// But with maxRolls=3, only the 3 most recent should be kept
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		_, err = writer.Write(data)
 		assert.NoError(t, err)
 	}
@@ -379,7 +379,7 @@ func TestRollingFileWriterExceedMaxRollsPrefix(t *testing.T) {
 	}
 
 	// Write 5 times to exceed maxRolls
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		_, err = writer.Write(data)
 		assert.NoError(t, err)
 	}

@@ -380,7 +380,7 @@ def eval_ddeval(
         experiment_config: Optional base DDEval experiment-config JSON file.
         config: Optional Observer component-config JSON file, as in eval-scenarios.
         testbench_config: Alias for --config.
-        ddsource_dir: dd-source checkout used to run DDEval with Bazel.
+        ddsource_dir: dd-source checkout used for rapid.json discovery and the Bazel fallback.
         ddeval_executable: Path or name of an installed DDEval executable; bypasses dd-source/Bazel discovery.
         aws_profile: Optional AWS CLI profile with write access to qbranch-gensim-recordings.
             When omitted, uses the standard 8-hour agent-sandbox aws-vault profile.
@@ -592,24 +592,32 @@ def _load_json_object(path: str, description: str) -> dict:
     return value
 
 
-def _local_ddeval_command(ddeval_executable: str, ddsource_dir: str) -> tuple[list[str], Path | None]:
-    executable = (ddeval_executable or os.environ.get("DDEVAL_EXECUTABLE", "")).strip()
-    if executable:
-        return [executable], None
-
+def _find_dd_source_root(ddsource_dir: str) -> Path:
     configured_dir = ddsource_dir or os.environ.get("DDSOURCE_DIR") or os.environ.get("DD_SOURCE_DIR")
     candidates = [Path(configured_dir).expanduser()] if configured_dir else [Path.home() / "dd" / "dd-source"]
     for candidate in candidates:
         resolved = candidate.resolve()
         target = resolved / "domains/ai_platform/shared/libs/ddeval/cli/BUILD.bazel"
         if target.is_file():
-            return ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"], resolved
+            return resolved
 
     if configured_dir:
         raise ValueError(f"dd-source checkout does not contain the DDEval target: {candidates[0].resolve()}")
     raise ValueError(
         "could not find dd-source at ~/dd/dd-source; set --ddsource-dir, $DDSOURCE_DIR, or --ddeval-executable"
     )
+
+
+def _local_ddeval_command(ddeval_executable: str, ddsource_dir: str) -> tuple[list[str], Path | None]:
+    executable = (ddeval_executable or os.environ.get("DDEVAL_EXECUTABLE", "")).strip()
+    if executable:
+        return [executable], None
+
+    dd_source_root = _find_dd_source_root(ddsource_dir)
+    installed = shutil.which("ddeval")
+    if installed:
+        return [os.path.abspath(installed)], dd_source_root
+    return ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"], dd_source_root
 
 
 def _local_aws_command(aws_profile: str) -> list[str]:

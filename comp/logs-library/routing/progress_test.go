@@ -556,7 +556,7 @@ func TestProgressCancellationUnblocksFullCheckpointQueue(t *testing.T) {
 		finished := make(chan struct{})
 		go func() {
 			defer close(finished)
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				m := progressMessage("file", "10")
 				if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"a"}); err != nil {
 					t.Error(err)
@@ -877,7 +877,7 @@ func TestProgressNilSinkDoesNotBlockCompletion(t *testing.T) {
 				go func() {
 					defer close(finished)
 					// Exceed both the publication queue and the single in-flight forward.
-					for i := 0; i < 4; i++ {
+					for range 4 {
 						m := progressMessage("file:test", "1")
 						token, err := p.Reserve(context.Background(), m, 1)
 						if err != nil {

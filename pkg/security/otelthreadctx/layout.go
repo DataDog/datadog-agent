@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -402,8 +403,8 @@ func (p *Target) loadTLSCandidateObjects() error {
 
 // recordCandidate records path anchored at exec unless it is already recorded.
 func (p *Target) recordCandidate(path string, exec procmaps.MapsEntry) {
-	for i := len(p.mapsObjects) - 1; i >= 0; i-- {
-		if p.mapsObjects[i].path == path {
+	for _, v := range slices.Backward(p.mapsObjects) {
+		if v.path == path {
 			return
 		}
 	}

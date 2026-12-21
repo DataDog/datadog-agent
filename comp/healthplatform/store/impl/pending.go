@@ -6,6 +6,7 @@
 package storeimpl
 
 import (
+	"maps"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
@@ -114,9 +115,7 @@ func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIss
 func (h *healthPlatformImpl) noteResolved(resolvedAt map[string]time.Time) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	for id, at := range resolvedAt {
-		h.pendingState.resolved[id] = at
-	}
+	maps.Copy(h.pendingState.resolved, resolvedAt)
 }
 
 // parseResolvedAt returns ResolvedAt, or the zero time, outside any retry window, when it is missing or invalid.

@@ -68,7 +68,7 @@ func TestLogFailureColdStartRepetitionFreshnessAndRearm(t *testing.T) {
 	d := NewLogFailureDetector()
 	e := newErrorCountTestEngine(d)
 	ingest := func(sec int64, n int) {
-		for i := 0; i < n; i++ {
+		for range n {
 			e.IngestLog("logs", &logObs{timestampMs: sec * 1000, content: `{"level":"error"}`, tags: []string{"service:api"}})
 		}
 	}
@@ -243,7 +243,7 @@ func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
 	retained := newErrorCountTestEngine()
 	var want []observer.Anomaly
 	for sec := int64(100); sec < 130; sec += 5 {
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			l := &logObs{timestampMs: sec * 1000, content: `{"level":"error"}`, tags: []string{"service:api"}}
 			live.IngestLog("logs", l)
 			retained.IngestLog("logs", l)
@@ -289,7 +289,7 @@ func BenchmarkApplicationLogSeverity(b *testing.B) {
 
 func BenchmarkLogFailureAdvance256(b *testing.B) {
 	s := newTimeSeriesStorage()
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		tags := []string{fmt.Sprintf("service:s%d", i)}
 		for sec := int64(104); sec <= 129; sec += 5 {
 			s.Add(LogErrorCountExtractorName, logErrorCountMetric, 1, sec, tags)
@@ -307,7 +307,7 @@ func BenchmarkLogFailureAdvance256(b *testing.B) {
 func BenchmarkLogFailureFresh256(b *testing.B) {
 	d := NewLogFailureDetector()
 	s := newTimeSeriesStorage()
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		for sec := int64(100); sec < 130; sec += 5 {
 			s.Add(LogErrorCountExtractorName, logErrorCountMetric, 1, sec, []string{fmt.Sprintf("service:%d", i)})
 		}

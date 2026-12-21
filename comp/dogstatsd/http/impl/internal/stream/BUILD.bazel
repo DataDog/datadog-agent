@@ -7,6 +7,8 @@ go_library(
         "decode.go",
         "format.go",
         "reader.go",
+        "resources.go",
+        "tagsets.go",
         "writer.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream",

@@ -37,7 +37,7 @@ def _impl(ctx):
     return [DefaultInfo(
         executable = wrapper,
         runfiles = ctx.runfiles(
-            [go],
+            [go, ctx.executable.tool],
             transitive_files = depset(transitive = [sdk.headers, sdk.libs, sdk.srcs, sdk.tools]),
         ).merge(ctx.attr.tool[DefaultInfo].default_runfiles),
     )] + ([ctx.attr.tool[RunEnvironmentInfo]] if RunEnvironmentInfo in ctx.attr.tool else [])
@@ -49,7 +49,7 @@ go_shim = rule(
         "_template_sh": attr.label(allow_single_file = True, default = ":template.sh"),
         "_windows_constraint": attr.label(default = "@platforms//os:windows"),
         "go": attr.label(allow_files = True, cfg = "exec", executable = True),
-        "tool": attr.label(cfg = "exec", executable = True, mandatory = True),
+        "tool": attr.label(allow_files = True, cfg = "exec", executable = True, mandatory = True),
     },
     executable = True,
     toolchains = [_GO_TOOLCHAIN],
