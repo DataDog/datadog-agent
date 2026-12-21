@@ -19,6 +19,7 @@ go_library(
         "//pkg/config/basic",
         "//pkg/config/helper",
         "//pkg/config/model",
+        "@com_github_cenkalti_backoff_v7//:backoff",
     ],
 )
 
