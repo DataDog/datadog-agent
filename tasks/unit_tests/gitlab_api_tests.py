@@ -157,6 +157,8 @@ class TestProjectIncludes(unittest.TestCase):
             client = MagicMock()
 
             def get_project(project_name, lazy=False):
+                # python-gitlab issues an extra GET for the project itself unless it is created lazily
+                assert lazy, 'project includes must be fetched lazily'
                 proj = MagicMock()
 
                 def raw(file_path, ref):
