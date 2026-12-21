@@ -8625,7 +8625,7 @@ properties:
         type: string
         default: 30s
         format: duration
-        description: Interval between remote agent health report polls.
+        comment: Interval between remote agent health report polls.
         tags:
         - golang_type:duration
       forwarder:
