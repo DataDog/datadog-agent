@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build linux || (windows && npm)
+//go:build linux || (windows && npm) || darwin
 
 package sender
 
@@ -225,7 +225,6 @@ func (d *directSender) encodeConfiguration(builder *model.CollectorConnectionsBu
 	builder.SetKernelVersion(kernelVersion)
 	architecture, _ := kernel.Machine()
 	builder.SetArchitecture(architecture)
-	// TODO do we want to try some auto-correction for incorrect platforms, like we do with BTF?
 	platform, _ := kernel.Platform()
 	builder.SetPlatform(platform)
 	platformVersion, _ := kernel.PlatformVersion()

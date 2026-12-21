@@ -102,6 +102,7 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 
 		subRouter := NewRouter(string(factory.Name), httpMux)
 		if err = module.Register(subRouter); err != nil {
+			module.Close()
 			l.moduleError(factory.Name, err)
 			log.Errorf("error registering HTTP endpoints for module %s: %s", factory.Name, err)
 			continue

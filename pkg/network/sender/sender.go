@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build linux || (windows && npm)
+//go:build linux || (windows && npm) || darwin
 
 // Package sender handles sending CNM data to the backend
 package sender
@@ -24,7 +24,6 @@ import (
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	"github.com/DataDog/datadog-agent/pkg/zstd"
 	"go4.org/intern"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -55,6 +54,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	utillog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/version"
+	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
 
 const clientID = "local_client"

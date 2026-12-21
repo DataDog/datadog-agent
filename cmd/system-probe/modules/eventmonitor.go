@@ -117,11 +117,6 @@ func createEventMonitorModule(_ *sysconfigtypes.Config, deps module.FactoryDepen
 					log.Info("event monitoring direct sender consumer initialized")
 				}
 			}
-		} else if ncfg.DirectSend {
-			err := sender.NewDirectSenderPoller(deps.Log, deps.SysprobeConfig)
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 
