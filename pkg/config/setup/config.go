@@ -863,7 +863,8 @@ func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
 var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
-// no supervisor will run ADP next to this core Agent (e.g. when ADP isn't packaged like IoT agent).
+// no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
+// packaged like IoT agent).
 //
 // Changed at SourceDefault so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {

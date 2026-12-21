@@ -16,7 +16,7 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
-// newPreflightConfig returns a config in which preflight mode runs, now that ADP defaults to on.
+// newPreflightConfig returns a config in which preflight mode runs, now that ADP defaults to on. Pre-flight mode will be removed shortly.
 func newPreflightConfig(t *testing.T) pkgconfigmodel.Config {
 	t.Helper()
 	cfg := configmock.New(t)

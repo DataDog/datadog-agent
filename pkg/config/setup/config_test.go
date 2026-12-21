@@ -2093,7 +2093,6 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 // Heroku, standalone DogStatsD). A default-on data_plane.enabled there would hand DogStatsD to an
 // ADP that never starts.
 func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
-	t.Setenv("DOCKER_DD_AGENT", "")
 	tests := []struct {
 		name       string
 		goos       string
@@ -2186,7 +2185,6 @@ func TestDataPlaneExplicitlyEnabled(t *testing.T) {
 }
 
 func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
-	t.Setenv("DOCKER_DD_AGENT", "")
 	cfg := newTestConfWithoutOverrides(t)
 	assert.True(t, cfg.GetBool("data_plane.enabled"))
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
