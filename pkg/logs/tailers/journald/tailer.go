@@ -41,11 +41,12 @@ const (
 
 // Tailer collects logs from a journal.
 type Tailer struct {
-	decoder    decoder.Decoder
-	source     *sources.LogSource
-	outputChan chan *message.Message
-	journal    Journal
-	exclude    struct {
+	decoder       decoder.Decoder
+	source        *sources.LogSource
+	outputChan    chan *message.Message
+	releaseOutput func()
+	journal       Journal
+	exclude       struct {
 		systemUnits map[string]bool
 		userUnits   map[string]bool
 		matches     map[string]map[string]bool
@@ -94,6 +95,11 @@ func NewTailer(source *sources.LogSource, outputChan chan *message.Message, jour
 		registry:               registry,
 		defaultApplicationName: source.Config.DefaultApplicationName,
 	}
+}
+
+// BindOutput replaces the tailer's output before Start.
+func (t *Tailer) BindOutput(output chan *message.Message, release func()) {
+	t.outputChan, t.releaseOutput = output, release
 }
 
 // Start starts tailing the journal from a given offset.
@@ -209,6 +215,9 @@ func (t *Tailer) setup() error {
 }
 
 func (t *Tailer) forwardMessages() {
+	if t.releaseOutput != nil {
+		defer t.releaseOutput()
+	}
 	defer func() {
 		// the decoder has successfully been flushed
 		close(t.done)

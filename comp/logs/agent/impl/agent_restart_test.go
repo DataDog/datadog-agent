@@ -12,6 +12,9 @@ import (
 	"encoding/json"
 	"expvar"
 	"fmt"
+	"io"
+	stdhttp "net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +41,7 @@ import (
 	kubehealthdef "github.com/DataDog/datadog-agent/comp/logs-library/kubehealth/def"
 	kubehealthmock "github.com/DataDog/datadog-agent/comp/logs-library/kubehealth/mock"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	flareController "github.com/DataDog/datadog-agent/comp/logs/agent/flare"
 	auditorfx "github.com/DataDog/datadog-agent/comp/logs/auditor/fx"
@@ -154,7 +158,7 @@ func createTestAgent(suite *RestartTestSuite, endpoints *config.Endpoints) (*log
 		wmeta:           option.None[workloadmeta.Component](),
 	}
 
-	agent.setupAgent()
+	suite.Require().NoError(agent.setupAgent())
 	suite.T().Cleanup(func() {
 		_ = agent.stop(context.TODO())
 
@@ -175,6 +179,58 @@ func createTestAgent(suite *RestartTestSuite, endpoints *config.Endpoints) (*log
 	})
 
 	return agent, sources, services
+}
+
+func (suite *RestartTestSuite) TestEndpointSelectorFileCheckpointAcrossRestart() {
+	if _, err := ottl.CompileEndpointCondition(`body == "probe"`); err != nil {
+		suite.T().Skip("OTTL is not available in this build")
+	}
+	received := make(chan string, 8)
+	intake := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(stdhttp.StatusBadRequest)
+			return
+		}
+		received <- string(body)
+		w.WriteHeader(stdhttp.StatusOK)
+	}))
+	suite.T().Cleanup(intake.Close)
+	suite.configOverrides[config.PrimaryOTTLSelector] = `IsMatch(body, "^test log1")`
+	suite.configOverrides["logs_config.logs_dd_url"] = intake.URL
+	suite.configOverrides["logs_config.api_key"] = "primary-key"
+	cfg := configmock.New(suite.T())
+	for key, value := range suite.configOverrides {
+		cfg.SetInTest(key, value)
+	}
+	endpoints, err := buildHTTPEndpointsForRestart(cfg)
+	suite.Require().NoError(err)
+	agent, sources, _ := createTestAgent(suite, endpoints)
+	agent.startPipeline()
+	sources.AddSource(suite.source)
+	id := "file:" + suite.testLogFile
+	select {
+	case body := <-received:
+		suite.Contains(body, "test log1")
+		suite.NotContains(body, "test log2")
+	case <-time.After(10 * time.Second):
+		suite.FailNow("filtered primary did not receive the matching record")
+	}
+	suite.Eventually(func() bool {
+		return agent.auditor.GetOffset(id) == "21"
+	}, 10*time.Second, 20*time.Millisecond)
+	suite.Require().NoError(agent.restart(context.Background(), endpoints))
+	fd, err := os.OpenFile(suite.testLogFile, os.O_APPEND|os.O_WRONLY, 0)
+	suite.Require().NoError(err)
+	_, err = fd.WriteString("test log1 after restart\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(fd.Close())
+	select {
+	case body := <-received:
+		suite.Contains(body, "test log1 after restart")
+	case <-time.After(10 * time.Second):
+		suite.FailNow("rebuilt pipeline did not receive the new matching record")
+	}
 }
 
 func (suite *RestartTestSuite) TestAgentStartRestart() {
@@ -499,7 +555,7 @@ func (suite *RestartTestSuite) TestRebuildTransientComponents_PreservesPersisten
 	suite.NoError(err)
 
 	// Execute rebuild - use the agent's existing wmeta and integrationsLogs
-	agent.rebuildTransientComponents(processingRules, nil, agent.wmeta, agent.integrationsLogs, *fingerprintConfig)
+	suite.Require().NoError(agent.rebuildTransientComponents(processingRules, nil, agent.wmeta, agent.integrationsLogs, *fingerprintConfig))
 
 	// Persistent components preserved
 	suite.Same(originalSources, agent.sources)

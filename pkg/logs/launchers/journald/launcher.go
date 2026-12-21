@@ -149,10 +149,21 @@ func (l *Launcher) setupTailer(source *sources.LogSource) (*tailer.Tailer, error
 	}
 
 	tailer := tailer.NewTailer(source, l.pipelineProvider.NextPipelineChan(), journal, source.Config.ShouldProcessRawMessage(), l.tagger, l.registry)
+	output, release, err := pipeline.BindSource(l.pipelineProvider, tailer.Identifier(), nil)
+	if err != nil {
+		journal.Close()
+		return nil, err
+	}
+	if output != nil {
+		tailer.BindOutput(output, release)
+	}
 	cursor := l.registry.GetOffset(tailer.Identifier())
 
 	err = tailer.Start(cursor)
 	if err != nil {
+		if release != nil {
+			release()
+		}
 		return nil, err
 	}
 	return tailer, nil

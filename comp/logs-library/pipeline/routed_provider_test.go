@@ -583,7 +583,7 @@ func TestRoutedProviderStopCancelsRetryingHTTPAfterGrace(t *testing.T) {
 	}
 }
 
-func TestRoutedProviderRetiresSourceWhoseFirstRecordIsInvalid(t *testing.T) {
+func TestRoutedProviderRetiresSourceAfterSelectorError(t *testing.T) {
 	endpoint := config.NewEndpoint("key", "", "localhost", 12345, "", false)
 	endpoints := config.NewEndpointsWithBatchSettings(endpoint, nil, false, true, time.Second, 1, 1, 1024, 2)
 	cfg := configmock.New(t)
@@ -618,8 +618,8 @@ func TestRoutedProviderRetiresSourceWhoseFirstRecordIsInvalid(t *testing.T) {
 	if err := p.RetireSource(context.Background(), "file:invalid-first", 1); err != nil {
 		t.Fatalf("could not retire producer after initial invalid selection: %v", err)
 	}
-	if !p.progress.OwnsSource("file:invalid-first") || p.progress.Pending() != 1 {
-		t.Fatal("retirement removed the checkpoint barrier")
+	if p.progress.OwnsSource("file:invalid-first") || p.progress.Pending() != 0 {
+		t.Fatal("selector error left a checkpoint barrier")
 	}
 	p.lifecycle.RLock()
 	_, retained := p.sourceInputs[sourceInputKey{identifier: "file:invalid-first", generation: 1}]

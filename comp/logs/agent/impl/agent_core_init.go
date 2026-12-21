@@ -8,7 +8,9 @@
 package agentimpl
 
 import (
+	"expvar"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/afero"
@@ -19,6 +21,8 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/pipeline"
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
+	"github.com/DataDog/datadog-agent/comp/logs-library/routing"
 	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
@@ -61,12 +65,15 @@ func (a *logAgent) startTagFiltering() {
 }
 
 // NewAgent returns a new Logs Agent
-func (a *logAgent) SetupPipeline(processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, wmeta option.Option[workloadmeta.Component], integrationsLogs integrations.Component, fingerprintConfig types.FingerprintConfig) {
+func (a *logAgent) SetupPipeline(processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, wmeta option.Option[workloadmeta.Component], integrationsLogs integrations.Component, fingerprintConfig types.FingerprintConfig) error {
 	destinationsCtx := client.NewDestinationsContext()
 	diagnosticMessageReceiver := diagnostic.NewBufferedMessageReceiver(nil, a.hostname, a.config)
 
 	// setup the pipeline provider that Provides pairs of processor and sender
-	pipelineProvider := buildPipelineProvider(a, processingRules, tagFilters, diagnosticMessageReceiver, destinationsCtx)
+	pipelineProvider, err := buildPipelineProvider(a, processingRules, tagFilters, diagnosticMessageReceiver, destinationsCtx)
+	if err != nil {
+		return err
+	}
 
 	// setup the launchers
 	lnchrs := launchers.NewLaunchers(a.sources, pipelineProvider, a.auditor, a.tracker)
@@ -78,6 +85,7 @@ func (a *logAgent) SetupPipeline(processingRules []*config.ProcessingRule, tagFi
 	a.pipelineProvider = pipelineProvider
 	a.launchers = lnchrs
 	a.diagnosticMessageReceiver = diagnosticMessageReceiver
+	return nil
 }
 
 // buildEndpoints builds endpoints for the logs agent, either HTTP or TCP,
@@ -125,8 +133,73 @@ func buildHTTPEndpointsForRestart(coreConfig model.Reader) (*config.Endpoints, e
 	return config.BuildEndpointsWithVectorOverride(coreConfig, config.HTTPConnectivitySuccess, intakeTrackType, config.AgentJSONIntakeProtocol, config.DefaultIntakeOrigin)
 }
 
+var logsEndpointSelectorFailures = expvar.NewInt("LogsEndpointSelectorFailures")
+
+// endpointRoutingTargets resolves selectors against the endpoints built by Logs config.
+// A nil result leaves the default pipeline unchanged.
+func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]routing.EndpointTarget, error) {
+	var targets []routing.EndpointTarget
+	hasSelector := false
+	for i, endpoint := range endpoints.Endpoints {
+		id := fmt.Sprintf("additional-%d", i)
+		expression, configured := endpoint.OTTLSelector()
+		if i == 0 {
+			id = "primary"
+			expression, configured = cfg.GetString(config.PrimaryOTTLSelector), cfg.IsConfigured(config.PrimaryOTTLSelector)
+		}
+		var evaluator routing.Evaluator
+		if configured {
+			hasSelector = true
+			if strings.TrimSpace(expression) == "" {
+				return nil, fmt.Errorf("empty Logs endpoint OTTL selector for %s", id)
+			}
+			match, err := ottl.CompileEndpointCondition(expression)
+			if err != nil {
+				return nil, fmt.Errorf("invalid Logs endpoint OTTL selector for %s: %w", id, err)
+			}
+			evaluator = routing.EvaluatorFunc(func(v routing.RecordView) (bool, error) {
+				matched, err := match(v.Content(), v.LocalTags(), v.Source(), v.Service())
+				if err != nil {
+					logsEndpointSelectorFailures.Add(1)
+				}
+				return matched, err
+			})
+		}
+		stream := *endpoints
+		stream.Main = endpoint
+		stream.Endpoints = []config.Endpoint{endpoint}
+		targets = append(targets, routing.EndpointTarget{ID: id, Endpoints: &stream, Evaluator: evaluator})
+	}
+	if !hasSelector {
+		return nil, nil
+	}
+	if _, err := routing.NewEndpointDefinitions(targets); err != nil {
+		return nil, err
+	}
+	return targets, nil
+}
+
 // buildPipelineProvider builds a new pipeline provider with the given configuration
-func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, diagnosticMessageReceiver *diagnostic.BufferedMessageReceiver, destinationsCtx *client.DestinationsContext) pipeline.Provider {
+func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, diagnosticMessageReceiver *diagnostic.BufferedMessageReceiver, destinationsCtx *client.DestinationsContext) (pipeline.Provider, error) {
+	if config.HasEndpointOTTLSelectors(a.config) {
+		if !a.endpoints.UseHTTP || a.endpoints.UseProto || a.config.GetBool("multi_region_failover.enabled") || a.config.GetBool("vector.logs.enabled") || a.config.GetBool("observability_pipelines_worker.logs.enabled") {
+			return nil, fmt.Errorf("OTTL endpoint selectors require normal HTTP Logs delivery without MRF or Observability Pipelines")
+		}
+		targets, err := endpointRoutingTargets(a.config, a.endpoints)
+		if err != nil {
+			return nil, err
+		}
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("no Logs endpoint selector resolved to a configured destination")
+		}
+		return pipeline.NewRoutedProvider(pipeline.RoutedOptions{
+			NumberOfPipelines: a.config.GetInt("logs_config.pipelines"),
+			Sink:              a.auditor, DiagnosticMessageReceiver: diagnosticMessageReceiver,
+			ProcessingRules: processingRules, TagFilters: tagFilters, Endpoints: targets,
+			DestinationsContext: destinationsCtx, Hostname: a.hostname, Config: a.config,
+			Compression: a.compression, Secrets: a.secrets,
+		})
+	}
 	pipelineProvider := pipeline.NewProvider(
 		a.config.GetInt("logs_config.pipelines"),
 		a.auditor,
@@ -143,7 +216,7 @@ func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule
 		false, // serverless
 		a.secrets,
 	)
-	return pipelineProvider
+	return pipelineProvider, nil
 }
 
 // rebuildTransientComponents recreates only the components that need to change during a restart.
@@ -152,9 +225,12 @@ func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule
 //   - destinationsCtx: New context for new transport connections
 //   - pipelineProvider: New pipeline with updated endpoints and configuration
 //   - launchers: New launchers connected to the new pipeline
-func (a *logAgent) rebuildTransientComponents(processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, wmeta option.Option[workloadmeta.Component], integrationsLogs integrations.Component, fingerprintConfig types.FingerprintConfig) {
+func (a *logAgent) rebuildTransientComponents(processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, wmeta option.Option[workloadmeta.Component], integrationsLogs integrations.Component, fingerprintConfig types.FingerprintConfig) error {
 	destinationsCtx := client.NewDestinationsContext()
-	pipelineProvider := buildPipelineProvider(a, processingRules, tagFilters, a.diagnosticMessageReceiver, destinationsCtx)
+	pipelineProvider, err := buildPipelineProvider(a, processingRules, tagFilters, a.diagnosticMessageReceiver, destinationsCtx)
+	if err != nil {
+		return err
+	}
 
 	// recreate launchers with new pipelineProvider
 	// use OLD: sources, auditor, tracker
@@ -166,6 +242,7 @@ func (a *logAgent) rebuildTransientComponents(processingRules []*config.Processi
 	a.destinationsCtx = destinationsCtx
 	a.pipelineProvider = pipelineProvider
 	a.launchers = lnchers
+	return nil
 }
 
 func (a *logAgent) addLauncherInstances(lnchrs *launchers.Launchers, wmeta option.Option[workloadmeta.Component], integrationsLogs integrations.Component, fingerprintConfig types.FingerprintConfig) {

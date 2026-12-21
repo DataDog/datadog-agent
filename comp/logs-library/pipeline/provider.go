@@ -58,6 +58,17 @@ type Provider interface {
 	Flush(ctx context.Context)
 }
 
+// BindSource uses an ordered source input when the provider supports it.
+// It returns the fallback unchanged for the default pipeline.
+func BindSource(provider Provider, identifier string, fallback chan *message.Message) (chan *message.Message, func(), error) {
+	if binder, ok := provider.(interface {
+		BindSource(string) (chan *message.Message, func(), error)
+	}); ok {
+		return binder.BindSource(identifier)
+	}
+	return fallback, nil, nil
+}
+
 // provider implements providing logic
 type provider struct {
 	numberOfPipelines         int

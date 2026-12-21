@@ -8,6 +8,7 @@ package file
 
 import (
 	"context"
+	"io"
 	"regexp"
 	"slices"
 	"sync"
@@ -597,6 +598,17 @@ func (s *Launcher) tailerPosition(file *tailer.File, t *tailer.Tailer, m config.
 	return offset, whence
 }
 
+func (s *Launcher) startBoundTailer(t *tailer.Tailer, offset int64, whence int) error {
+	output, release, err := pipeline.BindSource(s.pipelineProvider, t.Identifier(), nil)
+	if err != nil {
+		return err
+	}
+	if output != nil {
+		t.BindOutput(output, release)
+	}
+	return t.Start(offset, whence)
+}
+
 // startNewTailer creates a new tailer, making it tail from the last committed offset, the beginning or the end of the file,
 // returns true if the operation succeeded, false otherwise.
 func (s *Launcher) startNewTailer(file *tailer.File, m config.TailingMode, fingerprint *types.Fingerprint) bool {
@@ -611,7 +623,7 @@ func (s *Launcher) startNewTailer(file *tailer.File, m config.TailingMode, finge
 	offset, whence := s.tailerPosition(file, tailer, m, fingerprint)
 
 	log.Infof("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s", file.Path, offset, whence, file.GetScanKey())
-	if err := tailer.Start(offset, whence); err != nil {
+	if err := s.startBoundTailer(tailer, offset, whence); err != nil {
 		log.Warnf("Could not start the tailer for %s, this file is not being tailed and will be retried on the next scan: %v", file.Path, err)
 		return false
 	}
@@ -673,7 +685,7 @@ func (s *Launcher) startNewTailerWithStoredInfo(file *tailer.File, m config.Tail
 
 	log.Infof("Starting new tailer with stored info (pattern: %v) for: %s (offset: %d, whence: %d)",
 		oldInfo.Pattern != nil, file.Path, offset, whence)
-	if err := tailer.Start(offset, whence); err != nil {
+	if err := s.startBoundTailer(tailer, offset, whence); err != nil {
 		log.Warnf("Could not start the tailer for %s after a log rotation, this file is not being tailed and will be retried on the next scan: %v", file.Path, err)
 		return false
 	}
@@ -753,7 +765,7 @@ func (s *Launcher) restartTailerAfterFileRotation(oldTailer *tailer.Tailer, file
 
 	newTailer := s.createRotatedTailer(oldTailer, file, oldRegexPattern, nil)
 	// force reading file from beginning since it has been log-rotated
-	err := newTailer.StartFromBeginning()
+	err := s.startBoundTailer(newTailer, 0, io.SeekStart)
 	if err != nil {
 		log.Warnf("Could not start the replacement tailer for %s after a log rotation, this file is not being tailed and will be retried on the next scan: %v", file.Path, err)
 		return false

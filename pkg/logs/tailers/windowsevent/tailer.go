@@ -50,7 +50,9 @@ type registrySaverWithInitialBookmark struct {
 }
 
 func (s *registrySaverWithInitialBookmark) Save(bookmarkXML string) error {
-	s.registry.SetOffset(s.identifier, bookmarkXML)
+	if s.registry != nil {
+		s.registry.SetOffset(s.identifier, bookmarkXML)
+	}
 	// Update internal bookmark so subsequent Load() calls return the updated value
 	s.currentBookmark = bookmarkXML
 	return nil
@@ -63,11 +65,12 @@ func (s *registrySaverWithInitialBookmark) Load() (string, error) {
 
 // Tailer collects logs from Windows Event Log using a pull subscription
 type Tailer struct {
-	evtapi     evtapi.API
-	source     *sources.LogSource
-	config     *Config
-	decoder    decoder.Decoder
-	outputChan chan *message.Message
+	evtapi        evtapi.API
+	source        *sources.LogSource
+	config        *Config
+	decoder       decoder.Decoder
+	outputChan    chan *message.Message
+	releaseOutput func()
 
 	cancelTail context.CancelFunc
 	doneTail   chan struct{}
@@ -115,6 +118,11 @@ func (t *Tailer) toMessage(m *windowsevent.Map) (*message.Message, error) {
 	return windowsevent.MapToMessage(m, t.source, t.config.ProcessRawMessage)
 }
 
+// BindOutput replaces the tailer's output before Start.
+func (t *Tailer) BindOutput(output chan *message.Message, release func()) {
+	t.outputChan, t.releaseOutput = output, release
+}
+
 // Start starts tailing the event log.
 func (t *Tailer) Start() {
 	log.Infof("Starting windows event log tailing for channel %s query %s", t.config.ChannelPath, t.config.Query)
@@ -145,6 +153,9 @@ func (t *Tailer) Stop() {
 }
 
 func (t *Tailer) forwardMessages() {
+	if t.releaseOutput != nil {
+		defer t.releaseOutput()
+	}
 	defer func() {
 		// the decoder has successfully been flushed
 		close(t.done)
@@ -195,6 +206,11 @@ func (t *Tailer) tail(ctx context.Context, bookmark string) {
 		registry:        t.registry,
 		identifier:      t.Identifier(),
 		currentBookmark: bookmark,
+	}
+	if t.releaseOutput != nil {
+		// The subscription can keep a bookmark for reconnects. Only the
+		// routed auditor may persist the bookmark for restart.
+		bookmarkSaver.registry = nil
 	}
 	opts = append(opts, evtsubscribe.WithBookmarkSaver(bookmarkSaver))
 

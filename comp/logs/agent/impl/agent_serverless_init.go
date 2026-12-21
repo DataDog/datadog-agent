@@ -8,6 +8,7 @@
 package agentimpl
 
 import (
+	"fmt"
 	"time"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -46,7 +47,10 @@ func (a *logAgent) SetupPipeline(
 	wmeta option.Option[workloadmeta.Component],
 	_ integrations.Component,
 	fingerprintConfig types.FingerprintConfig,
-) {
+) error {
+	if config.HasEndpointOTTLSelectors(a.config) {
+		return fmt.Errorf("OTTL endpoint selectors are not supported for serverless Logs")
+	}
 	diagnosticMessageReceiver := diagnostic.NewBufferedMessageReceiver(streamlogs.Formatter{}, a.hostname, a.config)
 	destinationsCtx := client.NewDestinationsContext()
 
@@ -95,6 +99,7 @@ func (a *logAgent) SetupPipeline(
 	a.pipelineProvider = pipelineProvider
 	a.launchers = lnchrs
 	a.diagnosticMessageReceiver = diagnosticMessageReceiver
+	return nil
 }
 
 // buildEndpoints builds endpoints for the logs agent

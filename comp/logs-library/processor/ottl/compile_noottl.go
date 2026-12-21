@@ -20,6 +20,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
+// CompileEndpointCondition rejects endpoint OTTL in this build.
+func CompileEndpointCondition(string) (func([]byte, []string, string, string) (bool, error), error) {
+	return nil, fmt.Errorf("OTTL endpoint selectors are not supported in this Agent build")
+}
+
 // CompileProcessingRules validates rules and rejects OTTL rules in this build.
 func CompileProcessingRules(rules []*config.ProcessingRule) error {
 	if err := config.ValidateProcessingRules(rules); err != nil {

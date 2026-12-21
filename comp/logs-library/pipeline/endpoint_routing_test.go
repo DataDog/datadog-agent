@@ -878,7 +878,7 @@ func TestEndpointFilteringDoesNotConfirmDeliveryFromIncompleteResponse(t *testin
 }
 
 func TestEndpointFilteringEdgeCases(t *testing.T) {
-	t.Run("reliable_selector_error_blocks_checkpoint_after_known_rejection", func(t *testing.T) {
+	t.Run("reliable_selector_error_does_not_block_after_known_rejection", func(t *testing.T) {
 		rejected := newEndpointFilteringIntake(t)
 		rejected.setStatus(http.StatusBadRequest)
 		healthy := newEndpointFilteringIntake(t)
@@ -929,13 +929,17 @@ func TestEndpointFilteringEdgeCases(t *testing.T) {
 			return rejected.requests.Load() == 1 && len(logs) == 2
 		}, 5*time.Second, 10*time.Millisecond)
 
-		select {
-		case cp := <-sink.ch:
-			t.Fatalf("checkpoint passed the unresolved selector: %v", cp.MessageMetas)
-		case <-time.After(150 * time.Millisecond):
+		deadline := time.After(5 * time.Second)
+		for _, offset := range []string{"10", "20"} {
+			select {
+			case cp := <-sink.ch:
+				require.Equal(t, offset, cp.MessageMetas[0].Origin.Offset)
+			case <-deadline:
+				t.Fatalf("missing checkpoint %s", offset)
+			}
 		}
 	})
-	t.Run("skip_empty_and_complete_optional_only_before_reliable_error", func(t *testing.T) {
+	t.Run("complete_non_matches_optional_only_and_selector_errors", func(t *testing.T) {
 		us1 := newEndpointFilteringIntake(t)
 		us5 := newEndpointFilteringIntake(t)
 
@@ -984,7 +988,7 @@ func TestEndpointFilteringEdgeCases(t *testing.T) {
 		in <- newCheckpointedFilteringMessage(src, sourceID, "50", "match-us1", message.StatusWarning)
 
 		deadline := time.After(5 * time.Second)
-		for _, offset := range []string{"10", "20", "30"} {
+		for _, offset := range []string{"10", "20", "30", "40", "50"} {
 			select {
 			case cp := <-sink.ch:
 				require.Equal(t, offset, cp.MessageMetas[0].Origin.Offset)
@@ -1000,11 +1004,6 @@ func TestEndpointFilteringEdgeCases(t *testing.T) {
 		optional, _, _ := us5.snapshot()
 		require.Equal(t, []string{"optional-only"}, optional)
 
-		select {
-		case cp := <-sink.ch:
-			t.Fatalf("open edge cases must not advance checkpoints, got %v", cp.MessageMetas)
-		case <-time.After(150 * time.Millisecond):
-		}
 	})
 
 	t.Run("all_rejected_reliable_advances_checkpoint_as_drop", func(t *testing.T) {

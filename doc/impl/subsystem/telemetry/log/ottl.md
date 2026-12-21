@@ -4,6 +4,8 @@ The Logs Agent supports OTTL (OpenTelemetry Transformation Language) conditions
 for filtering JSON logs and statements for masking sensitive fields or message
 text.
 
+To select records for one destination after common processing, see [experimental endpoint filtering](endpoint-filtering.md).
+
 OTTL is an alternative expression language for the existing `include_at_match`,
 `exclude_at_match`, and `mask_sequences` rules. Put a regular expression in
 `pattern`, or an OTTL expression in `ottl`; a rule must set exactly one of them.

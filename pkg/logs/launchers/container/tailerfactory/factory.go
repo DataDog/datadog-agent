@@ -36,6 +36,17 @@ type dockerUtilGetterImpl struct {
 	cli container.DockerContainerLogInterface // this can trigger a false positive if only linted with kubelet tag
 }
 
+func (tf *factory) bindContainerTailer(t *container.Tailer) (Tailer, error) {
+	output, release, err := pipeline.BindSource(tf.pipelineProvider, t.Identifier(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if output != nil {
+		t.BindOutput(output, release)
+	}
+	return t, nil
+}
+
 // factory encapsulates the information required to determine which kind
 // of tailer to use for a container-related LogSource.
 type factory struct {

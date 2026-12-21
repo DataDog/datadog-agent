@@ -85,6 +85,7 @@ type Tailer struct {
 	ContainerID string
 
 	outputChan      chan *message.Message
+	releaseOutput   func()
 	decoder         decoder.Decoder
 	unsafeLogReader func(context.Context, time.Time) (io.ReadCloser, error)
 	Source          *sources.LogSource
@@ -202,6 +203,11 @@ func NewDockerTailer(
 	return tailer
 }
 
+// BindOutput replaces the tailer's output before Start.
+func (t *Tailer) BindOutput(output chan *message.Message, release func()) {
+	t.outputChan, t.releaseOutput = output, release
+}
+
 // Identifier returns a string that uniquely identifies a source
 func (t *Tailer) Identifier() string {
 	return "docker:" + t.ContainerID
@@ -310,6 +316,9 @@ func (t *Tailer) tail(since string) error {
 	err := t.setupReader()
 	if err != nil {
 		// could not start the tailer
+		if t.releaseOutput != nil {
+			t.releaseOutput()
+		}
 		t.Source.Status().Error(err)
 		return err
 	}
@@ -321,7 +330,12 @@ func (t *Tailer) tail(since string) error {
 	// - readForever, which reads data from the docker API and passes it to..
 	// - the decoder, which runs in its own goroutine(s) and passes messages to..
 	// - forwardMessage, which writes messages to t.outputChan.
-	go t.messageForwarder.forward()
+	go func() {
+		if t.releaseOutput != nil {
+			defer t.releaseOutput()
+		}
+		t.messageForwarder.forward()
+	}()
 	t.decoder.Start()
 	go t.readForever()
 

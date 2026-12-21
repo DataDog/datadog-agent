@@ -75,6 +75,7 @@ type Endpoint struct {
 	// additionalEndpointIdentity binds credential updates to the original endpoint route.
 	additionalEndpointIdentity      [sha256.Size]byte
 	additionalEndpointIdentityValid bool
+	selector                        *endpointSelector
 	// isObsPipelineWorker is true for an Observability Pipelines Worker endpoint, which intake routing never touches.
 	isObsPipelineWorker bool
 	// routedFrom is the configured host of an endpoint whose host was replaced by intake routing, or "".
@@ -131,9 +132,10 @@ func newEndpointCredential(apiKey string, pending bool) *atomic.Pointer[endpoint
 // unmarshalEndpoint is used to load additional endpoints from the configuration which stored as JSON/mapstructure.
 // A different type is used than Endpoint since we want some fields to be private in Endpoint (APIKey, IsReliable, ...).
 type unmarshalEndpoint struct {
-	APIKey     string `mapstructure:"api_key" json:"api_key"`
-	IsReliable *bool  `mapstructure:"is_reliable" json:"is_reliable"`
-	UseSSL     *bool  `mapstructure:"use_ssl" json:"use_ssl"`
+	Experimental *endpointExperimental `mapstructure:"experimental" json:"experimental,omitempty"`
+	APIKey       string                `mapstructure:"api_key" json:"api_key"`
+	IsReliable   *bool                 `mapstructure:"is_reliable" json:"is_reliable"`
+	UseSSL       *bool                 `mapstructure:"use_ssl" json:"use_ssl"`
 
 	// ConnectionResetIntervalSeconds is the per-endpoint connection reset interval in seconds.
 	// A nil value means "not set" and will inherit the main endpoint's value.
@@ -141,6 +143,25 @@ type unmarshalEndpoint struct {
 	ConnectionResetIntervalSeconds *int `mapstructure:"connection_reset_interval" json:"connection_reset_interval"`
 
 	Endpoint `mapstructure:",squash"`
+}
+
+type endpointExperimental struct {
+	IncludeIf *endpointSelector `mapstructure:"include_if" json:"include_if"`
+}
+
+type endpointSelector struct {
+	OTTL string `mapstructure:"ottl" json:"ottl"`
+}
+
+// PrimaryOTTLSelector is the config key for the existing primary destination.
+const PrimaryOTTLSelector = "logs_config.primary_endpoint.experimental.include_if.ottl"
+
+// OTTLSelector returns the configured selector, including an explicitly empty selector.
+func (e Endpoint) OTTLSelector() (string, bool) {
+	if e.selector == nil {
+		return "", false
+	}
+	return e.selector.OTTL, true
 }
 
 func endpointRoutingIdentity(endpoint unmarshalEndpoint) ([sha256.Size]byte, bool) {
@@ -300,6 +321,9 @@ func loadHTTPAdditionalEndpoints(main Endpoint, l *LogsConfigKeys, intakeTrackTy
 		newE.additionalEndpointsIdx = idx
 		newE.additionalEndpointsCount = len(additionals)
 		newE.additionalEndpointIdentity, newE.additionalEndpointIdentityValid = endpointRoutingIdentity(e)
+		if e.Experimental != nil {
+			newE.selector = e.Experimental.IncludeIf
+		}
 		newE.UseCompression = main.UseCompression
 		newE.CompressionKind = main.CompressionKind
 		newE.CompressionLevel = main.CompressionLevel

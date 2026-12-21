@@ -116,6 +116,7 @@ type sourceInputKey struct {
 }
 
 type RoutedProvider struct {
+	nextSourceGeneration atomic.Uint64
 	opts                 RoutedOptions
 	destinationsCtx      *client.DestinationsContext
 	endpointDefs         *routing.EndpointDefinitions
@@ -329,7 +330,8 @@ func (p *RoutedProvider) admit(input <-chan *message.Message, bound *sourceInput
 		var err error
 		if bound != nil {
 			generation = bound.generation
-			if msg.Origin == nil || msg.Origin.Identifier != bound.identifier {
+			// Rotated files can drain records without a checkpoint after a replacement starts.
+			if msg.Origin == nil || (msg.Origin.Identifier != "" && msg.Origin.Identifier != bound.identifier) {
 				err = routing.ErrInvalidSelection
 			}
 		} else if msg.Origin != nil && msg.Origin.Identifier != "" {
@@ -433,20 +435,16 @@ func (p *RoutedProvider) flushSource(identifier string) {
 
 // selectProcessed never waits for delivery or allocates a second reservation.
 func (p *RoutedProvider) selectProcessed(msg *message.Message) bool {
-	reliable, optional, reliableError, err := p.endpointDefs.Evaluate(routing.NewRecordView(msg))
+	reliable, optional, _, err := p.endpointDefs.Evaluate(routing.NewRecordView(msg))
 	if err != nil {
 		p.report(err)
 	}
 	token := msg.RoutingToken()
-	if len(reliable) == 0 && reliableError {
-		p.progress.Invalidate(token)
-		return false
-	}
 	if len(reliable)+len(optional) == 0 {
 		p.progress.CompleteLocal(token)
 		return false
 	}
-	if err := p.progress.AttachEndpointSelection(token, reliable, optional, reliableError); err != nil {
+	if err := p.progress.AttachEndpointSelection(token, reliable, optional, false); err != nil {
 		p.progress.Invalidate(token)
 		p.report(err)
 		return false
@@ -851,6 +849,38 @@ func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan
 		go p.admit(input, &key)
 	}
 	return input, nil
+}
+
+// BindSource opens a generation for a checkpointed producer and returns its release function.
+// Call release only after the producer stops writing to the returned channel.
+func (p *RoutedProvider) BindSource(identifier string) (chan *message.Message, func(), error) {
+	generation := p.nextSourceGeneration.Add(1)
+	input, err := p.SourceInput(identifier, generation)
+	if err != nil {
+		return nil, nil, err
+	}
+	var once sync.Once
+	return input, func() {
+		once.Do(func() { go p.releaseSource(identifier, generation) })
+	}, nil
+}
+
+func (p *RoutedProvider) releaseSource(identifier string, generation uint64) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(p.ctx, 100*time.Millisecond)
+		err := p.RetireSource(ctx, identifier, generation)
+		cancel()
+		if !errors.Is(err, routing.ErrSourcePending) && !errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		select {
+		case <-p.stopRequested:
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // NextPipelineChan returns shared ingress for records without checkpoints.

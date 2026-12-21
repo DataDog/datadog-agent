@@ -48,6 +48,25 @@ properties:
       Disable the SSL encryption. This parameter should only be used when logs are
       forwarded locally to a proxy. It is highly recommended to then handle the SSL encryption
       on the proxy side.
+  primary_endpoint:
+    node_type: section
+    type: object
+    properties:
+      experimental:
+        node_type: section
+        type: object
+        properties:
+          include_if:
+            node_type: section
+            type: object
+            properties:
+              ottl:
+                node_type: setting
+                type: string
+                default: ''
+                description: |-
+                  Experimental OTTL selector for the existing primary Logs endpoint.
+                  If set, send only records that match after common processing.
   processing_rules:
     node_type: setting
     type: array

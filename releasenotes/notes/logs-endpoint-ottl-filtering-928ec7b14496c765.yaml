@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    Add experimental OTTL selectors for HTTP Logs endpoints. Each endpoint can
+    select its own records after common processing. Best-effort copies do not
+    delay delivery to a healthy reliable endpoint.

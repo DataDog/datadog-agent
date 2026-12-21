@@ -21,6 +21,23 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
+func TestEndpointCondition(t *testing.T) {
+	const predicate = `attributes["level"] == "notice" and agent["source"] == "syslog" and agent["service"] == "app" and agent["tags"]["local:yes"] == true`
+	match, err := CompileEndpointCondition(predicate)
+	require.NoError(t, err)
+	body := []byte(`{"level":"notice"}`)
+	selected, err := match(body, []string{"local:yes"}, "syslog", "app")
+	require.NoError(t, err)
+	require.True(t, selected)
+	selected, err = match(body, nil, "syslog", "app")
+	require.NoError(t, err)
+	require.False(t, selected)
+	_, err = match([]byte(`{"level":`), []string{"local:yes"}, "syslog", "app")
+	require.Error(t, err)
+	_, err = compileOTTLCondition(predicate)
+	require.Error(t, err)
+}
+
 func TestOTTLConditions(t *testing.T) {
 	for _, test := range []struct {
 		name, pattern, content string

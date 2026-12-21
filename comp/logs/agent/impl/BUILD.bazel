@@ -45,6 +45,7 @@ go_library(
         "//comp/logs-library/pipeline",
         "//comp/logs-library/processor",
         "//comp/logs-library/processor/ottl",
+        "//comp/logs-library/routing",
         "//comp/logs-library/tagfilter",
         "//comp/logs/agent/config",
         "//comp/logs/agent/def",
@@ -95,6 +96,7 @@ dd_agent_go_test(
         "agent_test.go",
     ],
     embed = [":impl"],
+    gotags_sets = [["otlp"]],
     deps = [
         "//comp/core/autodiscovery/def",
         "//comp/core/autodiscovery/integration",
@@ -118,6 +120,7 @@ dd_agent_go_test(
         "//comp/intakerouting/mock",
         "//comp/logs-library/client/http",
         "//comp/logs-library/client/mock",
+        "//comp/logs-library/processor/ottl",
         "//comp/logs-library/client/tcp",
         "//comp/logs-library/kubehealth/def",
         "//comp/logs-library/kubehealth/mock",
