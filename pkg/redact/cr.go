@@ -49,7 +49,8 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 		return
 	}
 
-	// Do not retain opaque input unless the entire JSON document can be scrubbed.
+	// Retain only a single JSON object, the one shape the Operator accepts. Any other input is opaque: a JSON
+	// string, for example, can hold another encoded document.
 	spec["jsonSpec"] = redactedSecret
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
@@ -60,14 +61,18 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 	if err := decoder.Decode(new(interface{})); err != io.EOF {
 		return
 	}
-	if resourceType, _ := spec["type"].(string); strings.HasPrefix(resourceType, "synthetics_") {
-		scrubSyntheticsTest(value)
+	document, ok := value.(map[string]interface{})
+	if !ok {
+		return
 	}
-	scrubValue(value, scrubber)
+	if resourceType, _ := spec["type"].(string); strings.HasPrefix(resourceType, "synthetics_") {
+		scrubSyntheticsTest(document)
+	}
+	scrubMap(document, scrubber, false)
 	var encoded strings.Builder
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	if err := encoder.Encode(document); err != nil {
 		return
 	}
 	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
@@ -75,15 +80,12 @@ func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber 
 
 // scrubSyntheticsTest redacts every string and number in the config and steps of a Synthetics test. They
 // hold the credentials of the tested endpoint in headers, auth, certificates, proxies, variables, typed text
-// and assertion targets, whose keys the sensitive words do not match.
-func scrubSyntheticsTest(value interface{}) {
-	test, ok := value.(map[string]interface{})
-	if !ok {
-		return
-	}
-	for _, field := range []string{"config", "steps"} {
-		if item, ok := test[field]; ok {
-			test[field] = redactStringsAndNumbers(item)
+// and assertion targets, whose keys the sensitive words do not match. The keys match without case, as the
+// Operator decodes them.
+func scrubSyntheticsTest(test map[string]interface{}) {
+	for key, item := range test {
+		if strings.EqualFold(key, "config") || strings.EqualFold(key, "steps") {
+			test[key] = redactStringsAndNumbers(item)
 		}
 	}
 }

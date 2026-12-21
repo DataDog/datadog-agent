@@ -692,7 +692,7 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 		{
 			name: "array document",
 			raw:  `[{"password":"array-secret","public":"keep"},{"env":{"TOKEN":"token-secret","PUBLIC":"keep"}}]`,
-			want: `[{"password":"********","public":"keep"},{"env":{"PUBLIC":"keep","TOKEN":"********"}}]`,
+			want: redactedSecret,
 		},
 		{
 			name: "monitor query characters",
@@ -704,7 +704,10 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 			raw:  `{"id":9007199254740993,"password":"number-secret","threshold":1.2300}`,
 			want: `{"id":9007199254740993,"password":"********","threshold":1.2300}`,
 		},
-		{name: "null", raw: `null`, want: `null`},
+		{name: "null", raw: `null`, want: redactedSecret},
+		{name: "string document", raw: `"string-secret"`, want: redactedSecret},
+		{name: "double-encoded document", raw: `"{\"password\":\"encoded-secret\"}"`, want: redactedSecret},
+		{name: "number document", raw: `4821`, want: redactedSecret},
 		{name: "empty input", raw: ``, want: redactedSecret},
 		{name: "invalid JSON", raw: `{"password":"malformed-secret"`, want: redactedSecret},
 		{name: "multiple documents", raw: `{"password":"first-secret"} {"password":"second-secret"}`, want: redactedSecret},
@@ -732,6 +735,18 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 			resourceType: "synthetics_api_test",
 			raw:          `{"name":"api","message":"keep","password":"top-secret"}`,
 			want:         `{"message":"keep","name":"api","password":"********"}`,
+		},
+		{
+			name:         "synthetics keys in another case",
+			resourceType: "synthetics_browser_test",
+			raw:          `{"name":"browser","Config":{"request":{"headers":{"Authorization":"Bearer case-secret"},"port":443}},"STEPS":[{"params":{"value":"typed-secret"}}]}`,
+			want:         `{"Config":{"request":{"headers":{"Authorization":"********"},"port":"********"}},"STEPS":[{"params":{"value":"********"}}],"name":"browser"}`,
+		},
+		{
+			name:         "synthetics array document",
+			resourceType: "synthetics_api_test",
+			raw:          `[{"config":{"request":{"headers":{"Authorization":"Bearer array-secret"}}}}]`,
+			want:         redactedSecret,
 		},
 		{
 			name:         "synthetics test with scalar config and steps",
