@@ -332,9 +332,7 @@ func (p *ProcessKiller) Start(ctx context.Context, wg *sync.WaitGroup) {
 		return
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ticker := time.NewTicker(disarmerCacheFlushInterval)
 		pendingKillsTick := time.NewTicker(pendingKillsTicker)
 
@@ -393,7 +391,7 @@ func (p *ProcessKiller) Start(ctx context.Context, wg *sync.WaitGroup) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // updateNextAlarm computes and sets the next pending kills alarm across all disarmers.

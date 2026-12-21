@@ -2,6 +2,20 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+Pinned to datadog-agent v7.86.3: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7863>`_.
+
+
 .. _Release Notes_7.86.2:
 
 7.86.2

@@ -15,7 +15,7 @@ func datadogMatcher(buf []byte) bool {
 		return false
 	}
 
-	for i := 0; i < len(datadogHeader); i++ {
+	for i := range datadogHeader {
 		if i == versionIndex {
 			if buf[i]&datadogHeader[i] != datadogHeader[i] {
 				return false

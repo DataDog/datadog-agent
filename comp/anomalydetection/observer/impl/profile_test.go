@@ -19,7 +19,7 @@ func buildRealisticStorage(numMetrics, numSeconds int) *timeSeriesStorage {
 	storage := newTimeSeriesStorage()
 
 	for sec := int64(0); sec < int64(numSeconds); sec++ {
-		for m := 0; m < numMetrics; m++ {
+		for m := range numMetrics {
 			name := fmt.Sprintf("metric_%d", m)
 			value := 100.0 + rng.Float64()*10
 			if sec > int64(numSeconds*2/3) {
@@ -101,7 +101,7 @@ func BenchmarkReplayStoredData_Small(b *testing.B) {
 // BenchmarkGetSeriesRange isolates storage read cost.
 func BenchmarkGetSeriesRange(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
@@ -113,7 +113,7 @@ func BenchmarkGetSeriesRange(b *testing.B) {
 // BenchmarkForEachPoint isolates the ForEachPoint read path.
 func BenchmarkForEachPoint(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
@@ -125,7 +125,7 @@ func BenchmarkForEachPoint(b *testing.B) {
 // BenchmarkForEachPoint_Small exercises ForEachPoint for a typical incremental read (5 points).
 func BenchmarkForEachPoint_Small(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
@@ -137,7 +137,7 @@ func BenchmarkForEachPoint_Small(b *testing.B) {
 // BenchmarkPointCountUpTo isolates the cheap "has new data" check.
 func BenchmarkPointCountUpTo(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()

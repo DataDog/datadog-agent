@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,8 +123,8 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
 	var closers []io.Closer
 	defer func() {
 		r.stdin, r.stdout, r.stderr = oldIn, oldOut, oldErr
-		for i := len(closers) - 1; i >= 0; i-- {
-			_ = closers[i].Close()
+		for _, closer := range slices.Backward(closers) {
+			_ = closer.Close()
 		}
 	}()
 
@@ -1202,8 +1203,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 				// internal sentinel to the public builtins.ErrVarStorageExceeded
 				// so state-mutating builtins can surface Result.Exiting=true
 				// without needing access to the private interp type.
-				var storageErr *errTotalVarStorageExceeded
-				if errors.As(err, &storageErr) {
+				if _, ok := errors.AsType[*errTotalVarStorageExceeded](err); ok {
 					return fmt.Errorf("%s: %w", err, builtins.ErrVarStorageExceeded)
 				}
 				return err

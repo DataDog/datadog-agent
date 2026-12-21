@@ -33,6 +33,8 @@ const (
 	JobSchedulerEvents Feature = "job_scheduler_events"
 	// GPUTopology can be enabled: the gpu_topology check of the Cluster Agent
 	GPUTopology Feature = "gpu_topology"
+	// JobSchedulerGoodput can be enabled: the Kueue or KAI Scheduler scheduling goodput of the Cluster Agent
+	JobSchedulerGoodput Feature = "job_scheduler_goodput"
 	// ECSOrchestratorExplorer can be enabled
 	ECSOrchestratorExplorer Feature = "ecs_orchestratorexplorer"
 	// CloudFoundry socket present

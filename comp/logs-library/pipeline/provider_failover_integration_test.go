@@ -85,7 +85,7 @@ func (suite *ProviderFailoverIntegrationSuite) TestConcurrentHighThroughput() {
 	var wg sync.WaitGroup
 	var totalSent atomic.Int64
 
-	for tailerID := 0; tailerID < numTailers; tailerID++ {
+	for tailerID := range numTailers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -93,7 +93,7 @@ func (suite *ProviderFailoverIntegrationSuite) TestConcurrentHighThroughput() {
 			require.NotNil(suite.T(), routerChan)
 
 			identifier := fmt.Sprintf("file:/var/log/tailer-%d.log", id)
-			for i := 0; i < messagesPerTailer; i++ {
+			for i := range messagesPerTailer {
 				msg := createIntegrationTestMessage(fmt.Sprintf("tailer-%d-msg-%d", id, i), identifier)
 				select {
 				case routerChan <- msg:
@@ -121,7 +121,7 @@ func (suite *ProviderFailoverIntegrationSuite) TestGracefulShutdownUnderConcurre
 	stopSending := make(chan struct{})
 	var sendWg sync.WaitGroup
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		sendWg.Add(1)
 		go func(senderID int) {
 			defer sendWg.Done()
@@ -168,7 +168,7 @@ func (suite *ProviderFailoverIntegrationSuite) TestGracefulShutdownUnderConcurre
 
 // TestRapidStartStopCycles verifies no resource leaks across repeated lifecycle changes.
 func (suite *ProviderFailoverIntegrationSuite) TestRapidStartStopCycles() {
-	for iteration := 0; iteration < 5; iteration++ {
+	for iteration := range 5 {
 		cfg := configmock.New(suite.T())
 		cfg.SetInTest("logs_config.pipeline_failover.enabled", true)
 		cfg.SetInTest("logs_config.message_channel_size", 5)
@@ -193,7 +193,7 @@ func (suite *ProviderFailoverIntegrationSuite) TestRapidStartStopCycles() {
 		p.Start()
 
 		routerChan := p.NextPipelineChan()
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			msg := createIntegrationTestMessage(fmt.Sprintf("iter-%d-msg-%d", iteration, i), "file:/test.log")
 			select {
 			case routerChan <- msg:

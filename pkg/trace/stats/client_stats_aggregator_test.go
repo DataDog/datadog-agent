@@ -137,7 +137,7 @@ func getTestStatsWithStart(t *testing.T, start time.Time, incPeerTags bool) *pb.
 func generateTestSketch(t *testing.T) *ddsketch.DDSketch {
 	sketch, err := ddsketch.LogCollapsingLowestDenseDDSketch(relativeAccuracy, maxNumBins)
 	assert.NoError(t, err)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		v := rand.NormFloat64()
 		sketch.Add(v)
 	}
@@ -286,7 +286,7 @@ func TestAggregatorForceFlush(t *testing.T) {
 
 func TestMergeMany(t *testing.T) {
 	assert := assert.New(t)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		a := newTestAggregator()
 		msw := &mockStatsWriter{}
 		a.writer = msw
@@ -316,7 +316,7 @@ func TestMergeMany(t *testing.T) {
 func TestConcentratorAggregatorNotAligned(t *testing.T) {
 	var ts time.Time
 	bsize := clientBucketDuration.Nanoseconds()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		fuzzer.Fuzz(&ts)
 		aggTs := alignAggTs(ts)
 		assert.True(t, aggTs.UnixNano()%bsize != 0)
@@ -370,7 +370,7 @@ func TestTimeShifts(t *testing.T) {
 func TestFuzzCountFields(t *testing.T) {
 	assert := assert.New(t)
 	//for i := 0; i < 30; i++ {
-	for i := 0; i < 1; i++ {
+	for range 1 {
 		a := newTestAggregator()
 		msw := &mockStatsWriter{}
 		a.writer = msw
@@ -1266,7 +1266,7 @@ func TestAggregatorDegenerateSketch(t *testing.T) {
 	raw := degenerateSketchBytes(t)
 	k := BucketsAggregationKey{Service: "s", Name: "n", Resource: "r"}
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		p := payloadWithCounts(testTime, k, "", "test-version", "", "", "", 11, 7, 100)
 		p.Stats[0].Stats[0].OkSummary = raw
 		p.Stats[0].Stats[0].ErrorSummary = raw

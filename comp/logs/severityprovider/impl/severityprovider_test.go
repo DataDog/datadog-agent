@@ -389,9 +389,7 @@ func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 			}
 		}(readerIdx)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for iter := range 200 {
 			lvl := severityeventsdef.SeverityLevel(iter % int(severityeventsdef.NumSeverityLevels))
 			obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
@@ -399,7 +397,7 @@ func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 				Event:    severityeventsdef.SeverityEvent{ToLevel: lvl},
 			})
 		}
-	}()
+	})
 	wg.Wait()
 }
 
@@ -871,18 +869,14 @@ anomaly_detection:
 	serviceKey := severityeventsdef.ScopeKeyForService("checkout")
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 300 {
 				_, _ = comp.CurrentForScope(nil)
 				_, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return serviceKey })
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		kinds := []severityeventsdef.ScopeKind{
 			severityeventsdef.ScopeKindService,
 			severityeventsdef.ScopeKindHost,
@@ -896,6 +890,6 @@ anomaly_detection:
 				Event:     severityeventsdef.SeverityEvent{ToLevel: lvl},
 			})
 		}
-	}()
+	})
 	wg.Wait()
 }
