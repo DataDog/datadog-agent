@@ -802,8 +802,8 @@ func TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning(t *testing.T)
 }
 
 // TestFilesToTailOpenFilesLimitWarningWithZeroLimit checks that a limit of zero, which the configuration
-// allows, only reports the warning when it leaves out a file that would otherwise be tailed: every scan
-// selects no file, so "selected files >= limit" alone would report it on empty scans too.
+// allows, only reports the warning when it leaves out a matching file: every scan selects no file, so
+// "selected files >= limit" alone would report it on empty scans too.
 func TestFilesToTailOpenFilesLimitWarningWithZeroLimit(t *testing.T) {
 	modes := []struct {
 		name              string
