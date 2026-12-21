@@ -48,6 +48,8 @@ go_library(
         "//pkg/logs/tailers/file",
         "//pkg/logs/types",
         "//pkg/logs/util/opener",
+        "//pkg/util/containers/metrics/provider",
+        "//pkg/util/containers/metrics/system",
         "//pkg/util/option",
     ],
 )

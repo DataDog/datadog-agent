@@ -36,6 +36,9 @@ import (
 	fileTailer "github.com/DataDog/datadog-agent/pkg/logs/tailers/file"
 	"github.com/DataDog/datadog-agent/pkg/logs/types"
 	"github.com/DataDog/datadog-agent/pkg/logs/util/opener"
+	containermetrics "github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
+	// Register the cgroup-based self-container collector for Agent pod self-identification.
+	_ "github.com/DataDog/datadog-agent/pkg/util/containers/metrics/system"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
 
@@ -154,6 +157,9 @@ func NewComponent(deps Requires) (Provides, error) {
 		launchersMgr.AddLauncher(containerLauncher.NewLauncher(logSources, option.New(wmeta), deps.Tagger))
 
 		sp = newSourceProvider(wmeta, logSources, pauseFilter, logsFilter)
+		sp.selfContainerID = func() (string, error) {
+			return containermetrics.GetProvider(option.New(wmeta)).GetMetaCollector().GetSelfContainerID()
+		}
 
 		services := service.NewServices()
 		adMgr = newADSourceManager(logSources, services, sp)

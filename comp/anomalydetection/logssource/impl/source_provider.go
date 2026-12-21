@@ -25,16 +25,16 @@ type wmetaStore interface {
 	Unsubscribe(ch chan workloadmeta.EventBundle)
 	GetContainer(id string) (*workloadmeta.Container, error)
 	GetKubernetesPodForContainer(containerID string) (*workloadmeta.KubernetesPod, error)
-	GetKubernetesPod(id string) (*workloadmeta.KubernetesPod, error)
 }
 
 // sourceProvider translates workloadmeta container events into LogSources,
 // publishing them to the provided LogSources instance.
 type sourceProvider struct {
-	wmeta       wmetaStore
-	logSources  *sources.LogSources
-	pauseFilter workloadfilter.FilterBundle
-	logsFilter  workloadfilter.FilterBundle
+	wmeta           wmetaStore
+	logSources      *sources.LogSources
+	pauseFilter     workloadfilter.FilterBundle
+	logsFilter      workloadfilter.FilterBundle
+	selfContainerID func() (string, error)
 
 	mu            sync.Mutex
 	activeSources map[string]*sources.LogSource // keyed by container ID
@@ -209,57 +209,44 @@ func (sp *sourceProvider) isExcludedByLogsAnnotationID(containerID string) bool 
 // isAgentContainer returns true for containers that appear to be Datadog agents,
 // preventing the observer from tailing its own logs — which would create an
 // unbounded feedback loop (agent logs → observer → more agent logs → ...).
-// It also excludes Datadog Agent sidecars (such as host-profiler) by checking
-// both the container's own image and, for Datadog Agent DaemonSet pods, the
-// images of its Kubernetes pod siblings.
+// It also excludes Datadog Agent sidecars (such as host-profiler) by matching
+// known Agent component images and identifying sibling containers in the
+// running Agent's own DaemonSet pod.
 func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
 	if isAgentImageName(c.Image.ShortName) {
 		return true
 	}
+	return sp.isInSelfAgentPod(c)
+}
 
-	if sp == nil || sp.wmeta == nil || c.Owner == nil || c.Owner.Kind != workloadmeta.KindKubernetesPod {
+// isInSelfAgentPod reports whether c is the running Agent's own container or a
+// sibling container in the Agent's own DaemonSet pod. Requiring a DaemonSet
+// owner avoids excluding user application containers when the Agent runs as an
+// injected sidecar (for example on EKS Fargate).
+func (sp *sourceProvider) isInSelfAgentPod(c *workloadmeta.Container) bool {
+	if sp == nil || sp.selfContainerID == nil || c == nil || c.EntityID.ID == "" {
 		return false
 	}
-
-	pod, err := sp.wmeta.GetKubernetesPod(c.Owner.ID)
-	if err != nil || !isDatadogAgentPod(pod) {
+	selfID, err := sp.selfContainerID()
+	if err != nil || selfID == "" {
 		return false
 	}
-
-	for _, pc := range pod.Containers {
-		if isAgentImageName(pc.Image.ShortName) {
-			return true
-		}
+	if c.EntityID.ID == selfID {
+		return true
 	}
-	for _, pc := range pod.InitContainers {
-		if isAgentImageName(pc.Image.ShortName) {
+	if sp.wmeta == nil || c.Owner == nil || c.Owner.Kind != workloadmeta.KindKubernetesPod {
+		return false
+	}
+	selfPod, err := sp.wmeta.GetKubernetesPodForContainer(selfID)
+	if err != nil || selfPod == nil || selfPod.EntityID.ID != c.Owner.ID {
+		return false
+	}
+	for _, owner := range selfPod.Owners {
+		if owner.Kind == "DaemonSet" {
 			return true
 		}
 	}
 	return false
-}
-
-// isDatadogAgentPod reports whether pod is a Datadog Agent DaemonSet pod,
-// avoiding pod-wide exclusion of user application containers that share a pod
-// with an injected Agent, DogStatsD, or unrelated "*agent*" sidecar.
-func isDatadogAgentPod(pod *workloadmeta.KubernetesPod) bool {
-	if pod == nil {
-		return false
-	}
-	isDaemonSet := false
-	for _, owner := range pod.Owners {
-		if owner.Kind == "DaemonSet" {
-			isDaemonSet = true
-			break
-		}
-	}
-	if !isDaemonSet {
-		return false
-	}
-	return pod.Labels["agent.datadoghq.com/component"] == "agent" ||
-		pod.Labels["app.kubernetes.io/name"] == "datadog-agent" ||
-		pod.Labels["app"] == "datadog-agent" ||
-		pod.Labels["tags.datadoghq.com/service"] == "datadog-agent"
 }
 
 func isAgentImageName(shortName string) bool {

@@ -49,14 +49,9 @@ func TestADSourceManagerAddSourceSkipsAgentSidecar(t *testing.T) {
 	wmeta := newWMetaMock(t)
 	// Standalone/image-name match (e.g., host-profiler / ddot-ebpf without pod owner yet).
 	wmeta.Set(runningContainer("profiler-container", "ddot-ebpf"))
-	// Sibling sidecar inside a Datadog Agent DaemonSet pod whose own image name has no agent keyword.
+	// Sibling sidecar inside the running Agent's DaemonSet pod whose own image name has no agent keyword.
 	wmeta.Set(&workloadmeta.KubernetesPod{
 		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "dd-agent-pod"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Labels: map[string]string{
-				"agent.datadoghq.com/component": "agent",
-			},
-		},
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "datadog-agent"},
 		},
@@ -65,6 +60,9 @@ func TestADSourceManagerAddSourceSkipsAgentSidecar(t *testing.T) {
 			{ID: "sidecar-id", Image: workloadmeta.ContainerImage{ShortName: "custom-helper"}},
 		},
 	})
+	agentCtr := runningContainer("agent-id", "agent")
+	agentCtr.Owner = &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "dd-agent-pod"}
+	wmeta.Set(agentCtr)
 	sidecar := runningContainer("sidecar-id", "custom-helper")
 	sidecar.Owner = &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "dd-agent-pod"}
 	wmeta.Set(sidecar)
@@ -86,6 +84,7 @@ func TestADSourceManagerAddSourceSkipsAgentSidecar(t *testing.T) {
 
 	logSources := sources.NewLogSources()
 	sp := newSourceProvider(wmeta, logSources, nil, nil)
+	sp.selfContainerID = func() (string, error) { return "agent-id", nil }
 	mgr := newADSourceManager(logSources, service.NewServices(), sp)
 
 	mgr.AddSource(newContainerADSource("profiler-container"))
