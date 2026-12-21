@@ -25,6 +25,8 @@ func TestRedactURL(t *testing.T) {
 		{name: "user and password", in: "http://user:s3cret@proxy.example.com:3128", want: "http://xxxxx@proxy.example.com:3128"},
 		{name: "token as user name", in: "https://s3cret@repo.example.com/apt", want: "https://xxxxx@repo.example.com/apt"},
 		{name: "no scheme", in: "user:s3cret@proxy.example.com:3128", want: "xxxxx@proxy.example.com:3128"},
+		{name: "no scheme, token as user name", in: "s3cret@registry.example.com/agent-package", want: "xxxxx@registry.example.com/agent-package"},
+		{name: "no scheme, @ only in path", in: "registry.example.com/agent@sha256:abc", want: "registry.example.com/agent@sha256:abc"},
 		{name: "host and port only", in: "proxy.example.com:3128", want: "proxy.example.com:3128"},
 		{name: "unparseable", in: "http://user:s3cret@proxy.example.com:port", want: "invalid"},
 	} {

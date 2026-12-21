@@ -28,10 +28,19 @@ func RedactURL(u string) string {
 		parsed.User = url.User(redactedUserInfo)
 		return parsed.String()
 	}
-	// Without a scheme, "user:pass@host:port" parses as scheme "user" with an
-	// opaque "pass@host:port", so the credentials are not in parsed.User.
-	if at := strings.LastIndex(parsed.Opaque, "@"); at >= 0 {
-		return redactedUserInfo + "@" + parsed.Opaque[at+1:]
+	// Without a scheme, url.Parse does not find the user info: "user:pass@host:port"
+	// parses as scheme "user", and "token@host/path" parses as a path. The installer
+	// accepts scheme-less values (for example registry overrides), so redact
+	// anything before an "@" in the leading host part.
+	if !strings.Contains(u, "://") {
+		authority, rest, hasPath := strings.Cut(u, "/")
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			redacted := redactedUserInfo + "@" + authority[at+1:]
+			if hasPath {
+				redacted += "/" + rest
+			}
+			return redacted
+		}
 	}
 	return u
 }
