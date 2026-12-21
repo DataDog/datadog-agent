@@ -216,7 +216,7 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
-    // Marks a containerized Agent, which keeps the `data_plane.enabled` default off.
+    // Marks a containerized Agent.
     "DOCKER_DD_AGENT",
 ];
 

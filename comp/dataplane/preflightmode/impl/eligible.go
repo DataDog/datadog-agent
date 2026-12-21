@@ -32,10 +32,6 @@ import (
 // ADP cannot run at all -- unsupported platforms, and Windows without process_manager.enabled -- which makes this
 // return false there too. That is what we want: there is nothing to pre-flight in an environment ADP could never run
 // in.
-//
-// Since `data_plane.enabled` defaults to true, host installs that ship ADP are no longer eligible. Eligibility remains
-// where the platform gate turns the default off: containers, which keep the previous default, and installs without
-// the ADP binary, where NewComponent is inert anyway.
 func isEligible(config pkgconfigmodel.Reader) (bool, string) {
 	if !config.GetBool(DataPlanePreflightMode) {
 		return false, DataPlanePreflightMode + " is false"

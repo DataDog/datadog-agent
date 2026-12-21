@@ -7166,7 +7166,6 @@ properties:
           Defaults to true. The Agent still forces this to false where ADP cannot run: unsupported platforms,
           Windows without process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone
           DogStatsD). The default also stays false in containers, which must set it explicitly.
-          See sanitizeDataPlaneConfig in pkg/config/setup.
       experimental:
         node_type: section
         type: object

@@ -845,9 +845,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 }
 
 // dataPlaneExplicitlyEnabled reports whether data_plane.enabled is true because
-// someone set it, rather than because of its default. The gate warns only then:
-// with the default on, every unconfigured host on an unsupported platform would
-// otherwise warn about a setting nobody touched.
+// someone set it, rather than because of its default.
 func dataPlaneExplicitlyEnabled(config pkgconfigmodel.Config) bool {
 	return config.GetBool(DataPlaneEnabled) && config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault
 }
@@ -910,11 +908,7 @@ var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 //     container's launcher, which the Agent cannot see yet, so containers keep
 //     the previous default of false for now.
 //
-// Only the default is changed, and it is changed at SourceDefault, so that:
-//   - an explicit true from file, env, fleet policy or remote config still wins.
-//     That covers ADP running in a separate container next to the core Agent,
-//     which is how Helm and the Operator deploy it.
-//   - the value still reads as a default to everything that inspects the source.
+// Only the default is changed, and it is changed at SourceDefault, so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
 		return

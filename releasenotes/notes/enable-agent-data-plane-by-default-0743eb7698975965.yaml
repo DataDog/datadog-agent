@@ -10,7 +10,3 @@ upgrade:
     Installs that do not ship the ADP binary, such as the IoT Agent, the Heroku
     buildpack and the standalone DogStatsD package, keep DogStatsD in the core
     Agent unless ``data_plane.enabled`` is set explicitly.
-
-    Containerized Agents are not affected: the Agent container image keeps
-    DogStatsD in the core Agent unless ``data_plane.enabled`` is set
-    explicitly, as the Datadog Helm chart and Operator do when they deploy ADP.

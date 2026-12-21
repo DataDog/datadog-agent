@@ -173,8 +173,7 @@ func TestLoadDatadogIgnoreMissingFileReadsProxyFromEnv(t *testing.T) {
 	assert.Equal(t, "https://proxy.example.com:3128", config.GetString("proxy.https"))
 }
 
-// The data plane gate must run even when the main config file is missing: the
-// caller can carry on without it, and data_plane.enabled defaults to true.
+// The data plane gate must run even when the main config file is missing
 func TestLoadDatadogMissingMainFileStillSanitizesDataPlane(t *testing.T) {
 	origOnDisk := dataPlaneBinaryOnDisk
 	dataPlaneBinaryOnDisk = func() bool { return false }
