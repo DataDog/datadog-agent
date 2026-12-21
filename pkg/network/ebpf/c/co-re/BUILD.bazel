@@ -33,3 +33,12 @@ ebpf_prog(
 
 # Also runtime-compiled by //pkg/ebpf/bytecode:skb-parse-test.
 exports_files(["skb-parse-test.c"])
+
+filegroup(
+    name = "c_sources",
+    srcs = glob(["*.c"]) + glob(
+        ["*.h"],
+        allow_empty = True,
+    ),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)

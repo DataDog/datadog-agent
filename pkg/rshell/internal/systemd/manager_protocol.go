@@ -355,7 +355,7 @@ func managerJobMethod(action builtins.SystemServiceJobAction) (string, bool) {
 }
 
 func waitSystemdJob(ctx context.Context, signals <-chan *dbus.Signal, overflow <-chan struct{}, expectedPath dbus.ObjectPath, selector string) error {
-	for examined := 0; examined < maxManagerSignalsRead; examined++ {
+	for range maxManagerSignalsRead {
 		select {
 		case <-overflow:
 			return fmt.Errorf("systemd manager signal queue overflowed while waiting for %q", selector)
@@ -637,8 +637,7 @@ func isNoSuchUnitError(err error) bool {
 }
 
 func managerDBusErrorName(err error) string {
-	var value dbus.Error
-	if errors.As(err, &value) {
+	if value, ok := errors.AsType[dbus.Error](err); ok {
 		return value.Name
 	}
 	var pointer *dbus.Error

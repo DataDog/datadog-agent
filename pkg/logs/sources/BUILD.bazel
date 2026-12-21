@@ -25,6 +25,7 @@ dd_agent_go_test(
     name = "sources_test",
     srcs = [
         "config_source_test.go",
+        "replaceable_source_test.go",
         "source_test.go",
         "sources_test.go",
     ],

@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 var apiKeyRegex = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
@@ -149,7 +150,7 @@ func validateAPIKey(apiKey string) (message string, err error) {
 		// Empty may be valid with cloud-based authentication — warn, don't error.
 		return "api_key not set — may be valid with cloud-based auth, but required for most configurations", nil
 	}
-	if scrubber.IsEnc(apiKey) {
+	if secret.IsEnc(apiKey) {
 		// ENC[] notation means the key is managed by a secret backend.
 		return "api_key uses secret management (ENC[]), cannot validate format", nil
 	}
@@ -309,7 +310,7 @@ func runConfigCheck(_ log.Component, cfg config.Component, schemaComp schema.Com
 	}
 
 	// 6. Live API key validation (skip if --no-api, key missing/ENC[], or site invalid)
-	canValidateLive := !noAPICheck && !hasErrors && siteValid && apiKey != "" && !scrubber.IsEnc(apiKey)
+	canValidateLive := !noAPICheck && !hasErrors && siteValid && apiKey != "" && !secret.IsEnc(apiKey)
 	if canValidateLive {
 		if ok, err := checkAPIKeyLive(apiKey, site); err != nil {
 			if ok {

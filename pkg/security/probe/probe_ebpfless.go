@@ -833,10 +833,7 @@ func (p *EBPFLessProbe) handleNewClient(conn net.Conn, ch chan clientMsg) {
 
 	seclog.Debugf("new connection from: %v", conn.RemoteAddr())
 
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-
+	p.wg.Go(func() {
 		msg := clientMsg{
 			client: client,
 		}
@@ -876,7 +873,7 @@ func (p *EBPFLessProbe) handleNewClient(conn net.Conn, ch chan clientMsg) {
 				return
 			}
 		}
-	}()
+	})
 }
 
 // Start the probe
@@ -894,10 +891,7 @@ func (p *EBPFLessProbe) Start() error {
 
 	ch := make(chan clientMsg, 100)
 
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-
+	p.wg.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -911,12 +905,9 @@ func (p *EBPFLessProbe) Start() error {
 			}
 			p.handleNewClient(conn, ch)
 		}
-	}()
+	})
 
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-
+	p.wg.Go(func() {
 		flushTicker := time.NewTicker(ebpflessFlushReportsInterval)
 		defer flushTicker.Stop()
 
@@ -937,7 +928,7 @@ func (p *EBPFLessProbe) Start() error {
 				p.handleClientMsg(msg.client, &msg.Message)
 			}
 		}
-	}()
+	})
 
 	seclog.Infof("starting listening for ebpf less events on : %s", p.config.RuntimeSecurity.EBPFLessSocket)
 

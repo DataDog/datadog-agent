@@ -1110,11 +1110,6 @@ func Test_initCWSInitContainerResources(t *testing.T) {
 	}
 }
 
-// boolPtr returns a pointer to the provided bool value.
-func boolPtr(b bool) *bool {
-	return &b
-}
-
 // newPodWithContainer returns a pod whose single regular container is built
 // from the provided container.
 func newPodWithContainer(c corev1.Container) *corev1.Pod {
@@ -1152,7 +1147,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(false),
+					ReadOnlyRootFilesystem: new(false),
 				},
 			}),
 			container: targetContainer,
@@ -1164,7 +1159,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 			}),
 			container: targetContainer,
@@ -1176,7 +1171,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "tmpdir", MountPath: "/tmp", ReadOnly: false},
@@ -1203,7 +1198,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "rootfs", MountPath: "/", ReadOnly: false},
@@ -1231,7 +1226,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "tmpfoo", MountPath: "/tmpfoo", ReadOnly: false},
@@ -1246,7 +1241,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "subdir", MountPath: "/tmp/foo", ReadOnly: false},
@@ -1261,7 +1256,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "tmpdir", MountPath: "/tmp/", ReadOnly: false},
@@ -1294,7 +1289,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 								{Name: "tmpdir", MountPath: "/tmp", ReadOnly: false},
 							},
 							SecurityContext: &corev1.SecurityContext{
-								ReadOnlyRootFilesystem: boolPtr(true),
+								ReadOnlyRootFilesystem: new(true),
 							},
 						},
 					},
@@ -1309,7 +1304,7 @@ func Test_isDirectoryReadOnly(t *testing.T) {
 			pod: newPodWithContainer(corev1.Container{
 				Name: targetContainer,
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: boolPtr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "tmpdir", MountPath: "/tmp", ReadOnly: false},

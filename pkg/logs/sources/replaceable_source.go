@@ -17,7 +17,9 @@ import (
 // helps ensure there is not any unsafe access to the many underlying properties in a LogSource.
 type ReplaceableSource struct {
 	sync.RWMutex
-	source *LogSource
+	source        *LogSource
+	nextReplaceID uint64
+	onReplace     map[uint64]func()
 }
 
 // NewReplaceableSource returns a new ReplaceableSource
@@ -27,11 +29,42 @@ func NewReplaceableSource(source *LogSource) *ReplaceableSource {
 	}
 }
 
+// OnReplace registers a callback invoked after Replace swaps the underlying source, and returns an idempotent unsubscribe function.
+func (r *ReplaceableSource) OnReplace(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	r.Lock()
+	if r.onReplace == nil {
+		r.onReplace = make(map[uint64]func())
+	}
+	id := r.nextReplaceID
+	r.nextReplaceID++
+	r.onReplace[id] = fn
+	r.Unlock()
+
+	return func() {
+		r.Lock()
+		delete(r.onReplace, id)
+		r.Unlock()
+	}
+}
+
 // Replace replaces the source with a new one
 func (r *ReplaceableSource) Replace(source *LogSource) {
 	r.Lock()
-	defer r.Unlock()
 	r.source = source
+	var callbacks []func()
+	if len(r.onReplace) > 0 {
+		callbacks = make([]func(), 0, len(r.onReplace))
+		for _, fn := range r.onReplace {
+			callbacks = append(callbacks, fn)
+		}
+	}
+	r.Unlock()
+	for _, fn := range callbacks {
+		fn()
+	}
 }
 
 // Status gets the underlying status

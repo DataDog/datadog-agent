@@ -493,9 +493,9 @@ func parseKeyDef(s string) (keySpec, error) {
 	var k keySpec
 	startPart := s
 	endPart := ""
-	if ci := strings.IndexByte(s, ','); ci >= 0 {
-		startPart = s[:ci]
-		endPart = s[ci+1:]
+	if before, after, ok := strings.Cut(s, ","); ok {
+		startPart = before
+		endPart = after
 		if endPart == "" {
 			return k, errors.New("invalid number after ','")
 		}
@@ -597,14 +597,14 @@ func parseFieldSpec(s string) (fieldPos, parsedOpts, error) {
 	}
 
 	// Parse F[.C].
-	dotIdx := strings.IndexByte(numPart, '.')
-	if dotIdx >= 0 {
-		f, err := strconv.Atoi(numPart[:dotIdx])
+	before, after, ok := strings.Cut(numPart, ".")
+	if ok {
+		f, err := strconv.Atoi(before)
 		if err != nil {
 			return fp, po, errors.New("invalid field number in key")
 		}
 		fp.field = f
-		c, err := strconv.Atoi(numPart[dotIdx+1:])
+		c, err := strconv.Atoi(after)
 		if err != nil {
 			return fp, po, errors.New("invalid character position in key")
 		}
@@ -873,11 +873,8 @@ func compareMagnitude(aInt, aFrac, bInt, bFrac string) int {
 	// Integer parts equal: compare fractional parts.
 	// Pad shorter fraction with trailing zeros conceptually.
 	la, lb := len(aFrac), len(bFrac)
-	minLen := la
-	if lb < minLen {
-		minLen = lb
-	}
-	for i := 0; i < minLen; i++ {
+	minLen := min(lb, la)
+	for i := range minLen {
 		if aFrac[i] < bFrac[i] {
 			return -1
 		}
@@ -1132,7 +1129,7 @@ func scanLinesPreserveCR(data []byte, atEOF bool) (advance int, token []byte, er
 	if atEOF && len(data) == 0 {
 		return 0, nil, nil
 	}
-	for i := 0; i < len(data); i++ {
+	for i := range data {
 		if data[i] == '\n' {
 			return i + 1, data[:i], nil
 		}

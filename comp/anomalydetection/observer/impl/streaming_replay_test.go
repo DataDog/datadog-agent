@@ -54,7 +54,7 @@ func TestSynchronousLogStreamUsesBoundedStorage(t *testing.T) {
 		extractors: []observerdef.LogMetricsExtractor{&streamMetricExtractor{}},
 	})}
 
-	for second := int64(0); second < 500; second++ {
+	for second := range int64(500) {
 		obs.IngestLogAndAdvance("parquet", &mockLogView{timestampMs: second * 1000})
 	}
 	obs.FinishReplayStream()

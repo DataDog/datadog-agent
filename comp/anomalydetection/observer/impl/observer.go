@@ -676,6 +676,10 @@ func (*disabledObserver) SubscribeScopedSeverityEvents(_ severityeventsdef.Sever
 	return severityeventsdef.ScopedSeverityEventsSubscription{}, errors.New("no active scoped anomaly scorer")
 }
 
+func (*disabledObserver) WatchScope(_ severityeventsdef.ScopeKey) {}
+
+func (*disabledObserver) UnwatchScope(_ severityeventsdef.ScopeKey) {}
+
 // NewComponent creates an observer.Component.
 func NewComponent(deps Requires) (Provides, error) {
 	cfg := deps.Config
@@ -725,9 +729,11 @@ func NewComponent(deps Requires) (Provides, error) {
 		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerGauges)
 		logging.Infof("anomaly scorer registered (logs=%v, correlation_events=%v, cooldown=%ds)",
 			scorer.config.Logs, scorer.config.CorrelationEvents, scorer.config.CooldownSecs)
-		if anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
+		optInOnly := anomalydetectionconfig.SmartSeverityProfilesOptInOnly(cfg)
+		if optInOnly || anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
 			scopedCfg, perServiceTelemetry := readScopedAnomalyScorerConfig(cfg, scopedScorerConfigPrefix, rawScorer.config)
 			scopedCfg.OnScopeEvicted = obsTelemetry.recordScopedScorerEvicted
+			scopedCfg.FilterWatchedScopes = optInOnly
 			if perServiceTelemetry {
 				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
 			}
@@ -767,7 +773,6 @@ func NewComponent(deps Requires) (Provides, error) {
 	// Wire each injected reporter into its own reporterEventSink subscription.
 	// StorageConsumer reporters receive engine storage for windowed log-rate annotations.
 	for _, r := range deps.Reporters {
-		r := r
 		if sc, ok := r.(reporterdef.StorageConsumer); ok {
 			sc.SetStorage(eng.Storage())
 		}
@@ -1446,6 +1451,26 @@ func (o *observerImpl) SubscribeScopedSeverityEvents(cfg severityeventsdef.Sever
 		return severityeventsdef.ScopedSeverityEventsSubscription{}, errors.New("no active scoped anomaly scorer")
 	}
 	return scopedScorer.SubscribeScopedSeverityEvents(cfg, listener)
+}
+
+// WatchScope registers key in the scoped anomaly scorer allowlist.
+func (o *observerImpl) WatchScope(key severityeventsdef.ScopeKey) {
+	o.engine.mu.RLock()
+	scopedScorer := o.engine.scopedScorer
+	o.engine.mu.RUnlock()
+	if scopedScorer != nil {
+		scopedScorer.WatchScope(key)
+	}
+}
+
+// UnwatchScope removes key from the scoped anomaly scorer allowlist and evicts its child scorer.
+func (o *observerImpl) UnwatchScope(key severityeventsdef.ScopeKey) {
+	o.engine.mu.RLock()
+	scopedScorer := o.engine.scopedScorer
+	o.engine.mu.RUnlock()
+	if scopedScorer != nil {
+		scopedScorer.UnwatchScope(key)
+	}
 }
 
 // --- DebugView implementation ---

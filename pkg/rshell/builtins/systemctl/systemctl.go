@@ -367,10 +367,7 @@ func validateUnits(raw []string, allowEmpty bool) ([]string, error) {
 }
 
 func readableSystemctlUnits(raw []string, unitTypes map[string]struct{}) []string {
-	capacity := len(raw)
-	if capacity > builtins.MaxSystemServiceOperands+1 {
-		capacity = builtins.MaxSystemServiceOperands + 1
-	}
+	capacity := min(len(raw), builtins.MaxSystemServiceOperands+1)
 	units := make([]string, 0, capacity)
 	seen := make(map[string]struct{}, capacity)
 	for _, unit := range raw {
