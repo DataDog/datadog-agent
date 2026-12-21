@@ -390,6 +390,46 @@ class TestProjectIncludes(unittest.TestCase):
 
     @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_resolves_single_mapping_local_include_inside_project_file(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        outer_url = self.raw_url(project, self.ref, 'outer.yml')
+        inner_url = self.raw_url(project, self.ref, 'templates/common.yml')
+        self.serve(
+            get,
+            {
+                outer_url: 'include:\n  local: templates/common.yml\nouter_job: {script: echo outer}\n',
+                inner_url: 'common_job: {script: echo common}\n',
+            },
+        )
+        config = read_includes(
+            MockContext(),
+            [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}],
+            return_config=True,
+            add_file_path=True,
+        )
+        self.assertIn('common_job', config)
+        self.assertIn('outer_job', config)
+        self.assertEqual(config['common_job']['_file_path'], f'{project}@{self.ref}:templates/common.yml')
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_single_mapping_nested_project_include(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        outer_url = self.raw_url(project, self.ref, 'outer.yml')
+        self.serve(
+            get,
+            {
+                outer_url: (
+                    f'include:\n  project: DataDog/other-project\n  ref: {self.nested_ref}\n  file: nested.yml\n'
+                ),
+            },
+        )
+        with self.assertRaisesRegex(ValueError, 'Nested project includes are disallowed for now'):
+            read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}])
+        self.assertEqual(get.call_count, 1)
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
     def test_resolves_scalar_string_include_inside_project_file(self, get):
         project = 'DataDog/benchmarking-platform-tools'
         outer_url = self.raw_url(project, self.ref, 'outer.yml')

@@ -1216,7 +1216,10 @@ def extract_includes(include_list, origin: ProjectInclude | None = None):
     """
 
     if isinstance(include_list, dict):
-        raise ValueError(f"Invalid include list: {include_list}. We only support lists for now.")
+        if origin is not None:
+            include_list = [include_list]
+        else:
+            raise ValueError(f"Invalid include list: {include_list}. We only support lists for now.")
     for include in include_list:
         if isinstance(include, str):
             if origin is not None:
