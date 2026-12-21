@@ -36,6 +36,8 @@
 #define FLAG_SOCKET_FILTER_DELETION 1 << 4
 #define FLAG_SERVER_SIDE            1 << 5
 #define FLAG_CLIENT_SIDE            1 << 6
+// A ClientHello or ServerHello continues in a later segment (see tls_hello_continuation)
+#define FLAG_TLS_HELLO_CONTINUATION 1 << 7
 
 // The enum below represents all different protocols we're able to
 // classify. Entries are segmented such that it is possible to infer the
@@ -110,7 +112,24 @@ typedef struct {
 typedef struct {
     __u64 updated;
     protocol_stack_t stack;
+    // Packets left in which the socket filter still looks for a TLS handshake after a plaintext exchange that may
+    // be followed by one (an HTTP CONNECT, a MySQL server greeting). It uses the struct's padding, so the map value
+    // size doesn't change; it lives here rather than in protocol_stack_t so conn_stats_t doesn't grow.
+    __u8 tls_upgrade_budget;
+    // TLS_SIDE_* bits of the sides whose records are encrypted from now on. The TLS server program sets a side's bit
+    // when the side sends an application data record, or a TLS 1.2 or earlier ChangeCipherSpec once the version is
+    // known.
+    // The entry program then stops sending that side's ChangeCipherSpec and application data records to the TLS
+    // server program. A ClientHello with a new random clears the bits, so a new connection on a reused tuple doesn't
+    // inherit them. Until a side is marked, a segment whose ciphertext happens to start like an application data
+    // record header can also be sent there, which is rare. Also in the padding.
+    __u8 tls_encrypted_sides;
 } protocol_stack_wrapper_t;
+
+// The number of packets after the plaintext exchange in which a TLS handshake is still looked for. The socket filter
+// can see each packet once per interface it crosses (for example a veth and its bridge), and a MySQL client sends an
+// SSL request before its ClientHello, so this leaves room for a few duplicates.
+#define TLS_UPGRADE_BUDGET 8
 
 typedef enum {
     CLASSIFICATION_PROG_UNKNOWN = 0,
@@ -130,10 +149,20 @@ typedef enum {
 _Static_assert(__PROG_ENCRYPTION - __PROG_API == 2,
                "application_layer_next_program skips the API layer, which is only correct while gRPC is its sole program");
 
+// The TLS and QUIC programs share classification_progs with the routed programs, in the slots of the layer markers
+// and in the slots after the last routed program, which routing never tail-calls.
 typedef enum {
-    CLASSIFICATION_TLS_CLIENT_PROG,
-    CLASSIFICATION_TLS_SERVER_PROG,
+    CLASSIFICATION_TLS_CLIENT_PROG = CLASSIFICATION_PROG_UNKNOWN,
+    CLASSIFICATION_TLS_SERVER_PROG = __PROG_APPLICATION,
+    CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG = __PROG_API,
+    CLASSIFICATION_QUIC_PROG = __PROG_ENCRYPTION,
+    // Routing stops at CLASSIFICATION_PROG_MAX without tail calling it.
+    CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG = CLASSIFICATION_PROG_MAX,
+    CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG,
 } classification_tls_prog_t;
+
+// The number of entries of classification_progs
+#define CLASSIFICATION_PROGS_SIZE (CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG + 1)
 
 typedef enum {
     DISPATCHER_KAFKA_PROG = 0,

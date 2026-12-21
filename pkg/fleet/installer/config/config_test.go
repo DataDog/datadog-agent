@@ -13,10 +13,14 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v2" // not v3 due to lenient duplicate mapping-key handling
+
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 )
 
 func TestOperationApply_Patch(t *testing.T) {
@@ -1457,6 +1461,11 @@ logs_config:
 		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "conf.d", "nginx.d", "conf.yaml"), []byte(`
 init_config:
   timeout: 10
+instances:
+  - first: a
+  - second: b
+  - third: c
+empty: []
 `), 0644))
 		return tmpDir
 	}
@@ -1493,6 +1502,36 @@ init_config:
 		assert.NotContains(t, got, "foo")
 	})
 
+	t.Run("restores values inside lists by index", func(t *testing.T) {
+		tmpDir := setup(t)
+		ops := Operations{FileOperations: []FileOperation{
+			{FileOperationType: FileOperationMergePatch, FilePath: "/conf.d/nginx.d/conf.yaml", Patch: []byte(`{"instances": [{"first": "x"}, {"second": "y"}]}`)},
+			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{
+				"second": "RES[/conf.d/nginx.d/conf.yaml:instances.1.second]",
+				"instance": "RES[/conf.d/nginx.d/conf.yaml:instances.2]",
+				"tag": "RES[logs_config.tags.0]",
+				"past_end": "RES[logs_config.tags.2]",
+				"far_past_end": "RES[logs_config.tags.99]",
+				"nested_past_end": "RES[/conf.d/nginx.d/conf.yaml:instances.5.third]",
+				"empty_list": "RES[/conf.d/nginx.d/conf.yaml:empty.0]",
+				"negative": "RES[logs_config.tags.-1]",
+				"not_an_index": "RES[logs_config.tags.first]",
+				"wrong_element_key": "RES[/conf.d/nginx.d/conf.yaml:instances.0.second]"
+			}`)},
+		}}
+		require.NoError(t, ops.Apply(context.Background(), tmpDir))
+		got := readYAML(t, filepath.Join(tmpDir, "datadog.yaml"))
+		assert.Equal(t, "b", got["second"])
+		assert.Equal(t, map[string]any{"third": "c"}, got["instance"])
+		assert.Equal(t, "a", got["tag"])
+		assert.Equal(t, "b", got["past_end"])
+		assert.Equal(t, "b", got["far_past_end"])
+		assert.Equal(t, "c", got["nested_past_end"])
+		for _, key := range []string{"empty_list", "negative", "not_an_index", "wrong_element_key"} {
+			assert.NotContains(t, got, key)
+		}
+	})
+
 	t.Run("restore in jq arguments", func(t *testing.T) {
 		tmpDir := setup(t)
 		ops := Operations{FileOperations: []FileOperation{
@@ -1522,4 +1561,69 @@ init_config:
 			assert.Equal(t, "info", readYAML(t, filepath.Join(tmpDir, "datadog.yaml"))["log_level"])
 		})
 	}
+}
+
+func TestWaitForExperimentRemoval(t *testing.T) {
+	setup := func(t *testing.T, experimentID string) *Directories {
+		d := &Directories{StablePath: t.TempDir(), ExperimentPath: t.TempDir()}
+		if experimentID != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte(experimentID), 0640))
+		}
+		return d
+	}
+
+	t.Run("no experiment", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "")
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, time.Millisecond))
+
+		})
+	})
+
+	t.Run("experiment removed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(50 * time.Millisecond)
+				// The poller may hold .deployment-id open; on Windows paths.RemoveAll retries
+				// the resulting sharing violation instead of failing.
+				assert.NoError(t, paths.RemoveAll(context.Background(), d.ExperimentPath))
+			}()
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+			<-done
+
+		})
+	})
+
+	t.Run("experiment replaced", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(50 * time.Millisecond)
+				assert.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640))
+			}()
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+			<-done
+
+		})
+	})
+
+	t.Run("experiment kept", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			err := d.WaitForExperimentRemoval(context.Background(), 50*time.Millisecond, 10*time.Millisecond)
+			assert.ErrorContains(t, err, "experiment config-1 still in progress")
+
+		})
+	})
 }

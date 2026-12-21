@@ -3,6 +3,7 @@
 
 #include "constants/offsets/netns.h"
 #include "constants/syscall_macro.h"
+#include "helpers/approvers.h"
 #include "helpers/discarders.h"
 #include "helpers/span_fill.h"
 #include "hooks/network/flow.h"
@@ -43,7 +44,7 @@ static __always_inline int sys_connect_ret_impl(void *ctx, int retval, enum TAIL
     }
 
     syscall->retval = retval;
-    approve_syscall(syscall, connect_approvers);
+    approve_syscall_with_tgid(get_connect_tgid(syscall), syscall, connect_approvers);
 
     register_connecting_flow(syscall->connect.sk, syscall->connect.pid_tgid ? syscall->connect.pid_tgid : bpf_get_current_pid_tgid());
 

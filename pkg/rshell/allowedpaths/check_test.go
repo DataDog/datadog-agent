@@ -65,7 +65,7 @@ func TestCheckPathSymlinks(t *testing.T) {
 	assert.NoError(t, sandbox.CheckPath("link", root, PathRead))
 	assert.Error(t, sandbox.CheckPath("link", root, PathWrite))
 	assert.NoError(t, sandbox.CheckPath("link", root, PathRemove))
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		target := "file"
 		if i > 0 {
 			target = fmt.Sprintf("chain-%d", i-1)

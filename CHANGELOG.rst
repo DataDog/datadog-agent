@@ -2,6 +2,262 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+
+- Please refer to the `7.86.3 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7863>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.3_Bug Fixes:
+
+Bug Fixes
+---------
+
+- The Agent now scans each Docker container image by its ID. On the
+  classic image store, and on the containerd image store before
+  Docker 28, an image whose only reference is a repository digest (an
+  image pulled by digest, or, on the classic store, the previous image
+  of a tag that a newer pull moved) was scanned through the image
+  tagged ``latest`` in its repository, when there was one. Its SBOM
+  listed the packages of that image. When the export held several
+  images, the scan failed instead, and retried with a backoff that
+  grows to an hour, exporting the images again each time. On both
+  image stores, an image whose tag moved to a newer image before its
+  scan ran was scanned as that newer image.
+
+
+.. _Release Notes_7.86.2:
+
+7.86.2
+======
+
+.. _Release Notes_7.86.2_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-16
+
+- Please refer to the `7.86.2 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7862>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.2_Enhancement Notes:
+
+Enhancement Notes
+-----------------
+
+- Agents are now built with Go ``1.26.12``.
+
+
+.. _Release Notes_7.86.2_Security Notes:
+
+Security Notes
+--------------
+
+- Redact secrets from container image layer history in the output of
+  ``agent workload-list`` and in the ``workload-list.log`` file of flares.
+  Values of build arguments and ``ENV`` variables with sensitive names, such
+  as ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` or ``GITHUB_TOKEN``, and
+  PEM private keys are now replaced with ``********``. Previously, secrets
+  passed to ``docker build`` with ``--build-arg`` or set with ``ENV`` could
+  appear in plain text in this output.
+
+
+.. _Release Notes_7.86.2_Bug Fixes:
+
+Bug Fixes
+---------
+
+- CWS: decoding a gzip-compressed activity dump (``.gz``) no longer writes
+  the decompressed copy next to the input file; the file is now
+  decompressed in memory.
+
+- The OpenTelemetry Agent's ``datadog`` extension now picks up a rotated Datadog API
+  key without requiring a restart, matching the behaviour of the Datadog exporter.
+  Previously the extension kept using the key it was given at startup and returned
+  ``403 API Key invalid`` on ``/api/v1/metadata`` indefinitely after a rotation.
+
+- Fix a crash in the Windows Nano Server Agent container when PDH-based checks
+  such as ``cpu`` or ``memory`` are configured. These checks now fail gracefully
+  with a clear error message while the Agent continues running. PDH might not be
+  supported on Windows Nano servers such as ltsc2025, so use the Windows Server Core
+  image (``-servercore``) to run PDH-based checks.
+
+- Fix incorrect ``tls.client_version`` tags on Windows network connections: a client
+  that offered TLS 1.2 and TLS 1.3 was reported as offering TLS 1.0 and TLS 1.1.
+
+- GPU Monitoring: fix missing GPU metrics on NVIDIA MIG-backed vGPU where the smallest GPU instance profile is not supported.
+
+- The Podman collector no longer logs a ``Could not get image for container``
+  warning on every poll for containers whose image name cannot be parsed,
+  such as pod infra containers created without an ``infra_image``, which
+  have no image. The message is now logged at debug level, as the
+  containerd and CRI-O collectors do.
+
+
+.. _Release Notes_7.86.1:
+
+7.86.1
+======
+
+.. _Release Notes_7.86.1_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-09
+
+- Please refer to the `7.86.1 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7861>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.1_Upgrade Notes:
+
+Upgrade Notes
+-------------
+
+- GPU Monitoring: the ``kai_fraction`` value of the ``gpu_sharing_mode`` tag,
+  added in 7.86.0 for GPUs shared by KAI Scheduler fractional workloads, is
+  renamed to ``kai-fraction``. Update dashboards and monitors that filter on
+  ``gpu_sharing_mode:kai_fraction``.
+
+
+.. _Release Notes_7.86.1_Security Notes:
+
+Security Notes
+--------------
+
+- Update the embedded OpenSSL from 3.5.9 to 3.5.10, which brings security fixes.
+
+- On Windows, process collection in the Process Agent and system-probe no
+  longer logs full process command lines when parsing fails. Command-line
+  arguments may contain credentials. Warnings report only parsing metadata,
+  including the process ID and executable when available. Parsing behavior
+  is unchanged. Security process resolver trace logs report process IDs and
+  argument counts instead of full process entries or argument values.
+
+
+.. _Release Notes_7.86.1_Bug Fixes:
+
+Bug Fixes
+---------
+
+- On AIX, the embedded libxml2 is now built with Schematron support. This fixes
+  a bug which prevented the IBM WAS check from loading.
+
+- APM : The trace-agent no longer fails to obfuscate PostgreSQL dollar-quoted
+  strings whose content starts with ``$``, including empty strings such as
+  ``$tag$$tag$``.
+
+- APM: When ``apm_config.debugger_additional_endpoints`` or
+  ``apm_config.symdb_additional_endpoints`` is set, the Agent now finishes
+  sending Dynamic Instrumentation and Symbol Database data to the additional
+  endpoints when the tracing library closes its connection early. Before,
+  this data could be lost for the additional endpoints.
+
+- APM: When Multi-Region Failover is set up but not active, the Agent no
+  longer sends Data Streams Monitoring pipeline stats to the failover data
+  center. Traces and APM stats already work this way. Errors from additional
+  pipeline stats endpoints now name the endpoint that failed.
+
+- APM: Fixes a rare crash of the trace-agent when Remote Configuration turns
+  Multi-Region Failover for APM on or off while the Agent is sending data.
+
+- APM: The Agent no longer writes the raw SQL query to its error log when it
+  cannot obfuscate a query in the stats that a tracing library sends. The
+  raw query could contain sensitive values. The message is now logged at
+  debug level, without the query.
+
+- APM : Repair invalid UTF-8 in strings received through the v1.0 trace protocol
+  to prevent trace payloads from being rejected when a string contains a
+  truncated multi-byte character.
+
+- Fix ECS Fargate tasks missing from Cloud Network Monitoring on Agent
+  7.85+, where ``network_config.direct_send`` is enabled by default. On
+  ECS Fargate, CNM connections payloads now include the Agent's global
+  tags (such as ``task_arn``, ``ecs_cluster_name`` and ``task_family``)
+  as host tags, so the task can be identified without a hostname. This
+  applies to payloads from both system-probe and the process-agent.
+
+- Fix a ``system-probe`` crash caused by a race condition when updating OpenTelemetry process tracer metadata concurrently with event processing.
+
+- CWS evaluates rules again on the processes started after systemd
+  re-executes itself, as it does on ``systemctl daemon-reexec`` or on a
+  systemd package upgrade. The Agent reported a broken process lineage
+  for them and skipped most of their events until it restarted.
+
+- The DDOT Collector in standalone mode with
+  ``otelcollector.standalone.use_kubelet_collector`` set to ``false`` no
+  longer tries to reach the kubelet, to collect container metrics or host
+  metadata, which made it log ``Impossible to reach Kubelet`` warnings
+  indefinitely when the kubelet is unreachable or when its service account
+  has no kubelet API permissions. It now resolves container IDs from the
+  ``k8s.pod.uid`` and ``k8s.container.name`` resource attributes using the
+  pods it watches through the Kubernetes API server.
+
+- Fix a system-probe crash loop on macOS when Cloud Network Monitoring is
+  enabled and another application has created a ``pktap`` packet capture
+  interface. system-probe now skips ``pktap`` interfaces, and truncates
+  captured packets that are longer than the snapshot length instead of
+  crashing.
+
+- Fix missing Kueue workload tags on pods and containers.
+
+- Fix Windows multi-instance PDH performance counter collection dropping all instances when the last instance in a wildcard counter array returns ``PDH_CALC_NEGATIVE_VALUE``, ``PDH_CALC_NEGATIVE_DENOMINATOR``, or ``PDH_CALC_NEGATIVE_TIMEBASE``.
+
+- Fix a steady growth of kernel memory (reclaimable slab) on Linux hosts with
+  ``logs_enabled: true``, introduced in 7.84.4. After each successful write of
+  ``registry.json``, the logs auditor removed a temporary file that no longer
+  existed, leaving one negative dentry in the kernel per write.
+
+- Reduced the chance that CNM and USM connections from long-running
+  processes are missing their container ID and process tags after
+  system-probe restarts. When system-probe starts, it replays all running
+  processes to the network module, and the module's event channel was
+  small enough that part of this burst could be dropped. The channel is
+  now larger, though a very large burst can still overflow it.
+
+- Private Action Runner: stop auto-creating a Remote Action connection when
+  an owned runner enrolls with ``com.datadoghq.remoteaction`` actions in its
+  allowlist. Datadog no longer runs Remote Actions through connections, so
+  these connections always failed. Run Remote Actions through Execution
+  Policies on a runner enrolled with ``api_key_only_enrollment``. To move an
+  existing owned runner to API-key-only enrollment, make sure
+  ``private_action_runner.api_key_only_enrollment`` is ``true`` (the default
+  since 7.84, so remove any explicit ``false``), then run the
+  ``rotate-identity`` command and restart the runner.
+
+- Limit the inflated size of Helm release payloads in the Helm check to 32 MiB
+  to prevent memory exhaustion from highly compressed releases or malicious payloads.
+
+- Fix privileged logs rejecting valid UTF-8 log files with ``not a text file``
+  when the first 128 bytes of the file end partway through a multi-byte
+  character, which was common with Japanese and other CJK text. The
+  character that crosses byte 128 is now read in full and accepted when it
+  is valid. Files with invalid UTF-8 in their first 128 bytes or in that
+  character are still rejected, as are files that end partway through a
+  character.
+
+- Fix the remote workloadmeta stream when the name, executable path, working
+  directory or command line of a process contains bytes that are not valid
+  UTF-8. Before this fix, one such process made the core Agent end the stream
+  on each connection attempt, so remote clients such as ``system-probe`` got
+  no container, pod or process updates. The Agent now replaces the invalid
+  bytes with the Unicode replacement character (U+FFFD).
+
+- Fix a deadlock that could stop Workloadmeta from processing updates when a
+  remote Workloadmeta or remote process collector resync happened while the
+  store's event queue was full.
+
+
 .. _Release Notes_7.86.0:
 
 7.86.0
@@ -1927,6 +2183,190 @@ Other Notes
 - Update ``xz`` to 5.8.4.
 
 - Update ``zlib`` to 1.3.2.
+
+
+.. _Release Notes_7.85.5:
+
+7.85.5
+======
+
+.. _Release Notes_7.85.5_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-11-19
+
+- Please refer to the `7.85.5 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7855>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.85.5_Enhancement Notes:
+
+Enhancement Notes
+-----------------
+
+- The Agent's embedded Python has been upgraded from 3.13.17 to 3.13.18
+
+- Update Agent Data Plane to 1.7.3. The Remote Agents section of
+  ``agent status`` now reports Agent Data Plane Forwarder transaction
+  status, and Agent Data Plane reports additional aggregator and forwarder
+  telemetry through the Agent telemetry endpoint and flares.
+
+- Agents are now built with Go ``1.26.11``.
+
+
+.. _Release Notes_7.85.5_Security Notes:
+
+Security Notes
+--------------
+
+- CWS: when ``runtime_security_config.socket`` (or ``runtime_security_config.cmd_socket``)
+  is a TCP address, which is the default on Windows, the gRPC endpoints between
+  ``system-probe`` and ``security-agent`` now require TLS and the Agent IPC auth token.
+  Previously, any local user could connect to them. Unix and vsock sockets are unchanged.
+
+- The Jetson check now runs only when its configuration comes from a local file, such as ``conf.d/jetson.d/conf.yaml``.
+  Configurations supplied by Autodiscovery, including container labels, pod annotations, and cluster checks, are rejected.
+  Set ``tegrastats_path`` and ``use_sudo`` in a local configuration file.
+
+
+.. _Release Notes_7.85.5_Bug Fixes:
+
+Bug Fixes
+---------
+
+- APM: Fix an issue where the error sampler and rare sampler could accidentally 
+  override the probabilistic sampler for V1 trace payloads.
+
+- APM: Restore the behavior of dropping traces whose 128-bit trace ID is zero, including empty
+  or missing trace IDs, and counts them as dropped with reason ``trace_id_zero``,
+  in the V1 trace pipeline..
+
+- APM: Fix inconsistency with processing of v1 trace payloads where non-string
+  span attributes, and fields like "component", "version", and "env" were not
+  properly truncated with the default limits: 200 bytes for keys, 25,000 for values.
+
+- Agent Data Plane 1.7.3 no longer counts API key validation requests, or
+  events and service checks in discarded payloads, in its forwarder and
+  aggregator flush telemetry.
+
+- Fix ``infrastructure_mode: end_user_device`` not enabling the system-probe
+  software inventory module (Windows and macOS) and notable events module
+  (macOS) unless ``software_inventory.enabled`` or ``notable_events.enabled``
+  was set explicitly in ``datadog.yaml``.
+
+- The node agent now evicts the ``language_detection_dca_client_processed_events``
+  telemetry series for a pod when that pod is deleted. Previously these per-pod
+  series accumulated without bound as pods churned, which could cause the
+  ``agent_telemetry`` check to hit its ``max_returned_metrics`` limit and drop
+  other agent telemetry.
+
+- Keys added to the scrubber through ``scrubber.additional_keys``, ``flare_stripped_keys``, or
+  configuration values resolved from secrets are now matched regardless of case when scrubbing
+  structured YAML and JSON data.
+
+
+.. _Release Notes_7.85.4:
+
+7.85.4
+======
+
+.. _Release Notes_7.85.4_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-11-10
+
+- Please refer to the `7.85.4 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7854>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.85.4_Bug Fixes:
+
+Bug Fixes
+---------
+
+- Disable the Agent Health Platform by default on Kubernetes to avoid Autodiscovery stalls.
+  Reporting Autodiscovery annotation and template errors to the Health Platform
+  could block Autodiscovery for several seconds, causing workloadmeta to drop
+  event bundles. This applies to both the node Agent and the Cluster Agent when
+  running on Kubernetes (including EKS Fargate); other environments keep the
+  Health Platform enabled by default. To turn it back on in Kubernetes, set
+  ``health_platform.enabled: true`` in ``datadog.yaml`` or
+  ``DD_HEALTH_PLATFORM_ENABLED=true``.
+
+
+.. _Release Notes_7.85.3:
+
+7.85.3
+======
+
+.. _Release Notes_7.85.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-11-10
+
+- Please refer to the `7.85.3 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7853>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.85.3_Bug Fixes:
+
+Bug Fixes
+---------
+
+- On AIX, the ``dd-agent`` user is now created with a 512MiB data-segment
+  limit instead of the 128MiB system default, which agent-data-plane could
+  exhaust on busy hosts, causing allocation failures and repeated restarts.
+  Higher or unlimited limits are left unchanged.
+
+- APM: The trace-agent's ``/v0.4/traces``, ``/v0.5/traces``, and
+  ``/v1.0/traces`` payload decoders now check that a payload is long enough
+  to contain the elements an array or map header declares before allocating
+  memory for them. Previously, a request of a few bytes could make the
+  trace-agent allocate hundreds of megabytes or more. Array and map headers
+  in these payloads, other than string tables, are now also limited to
+  500,000 elements, matching the limit already applied to the v0.4 msgpack
+  decoder used when trace conversion is disabled.
+
+- CWS: Short DNS responses that cannot be decoded, and all short DNS
+  responses when DNS resolution is disabled, are no longer handled as regular
+  events, which decoded process, span and cgroup context from the DNS packet.
+  The ``failed_dns`` internal monitoring event is still sent for responses
+  that cannot be decoded.
+
+- Fix the bundled OpenTelemetry Collector failing to start after a Linux FIPS
+  Agent upgrade through Fleet Automation. The Collector now loads the FIPS
+  libraries from its Agent package instead of the previous installation directory.
+
+- Fix a system-probe crash when reading DNS packets from the AF_PACKET ring
+  buffer. The TPACKET_V3 reader could read a block header before the kernel
+  had handed the block over; on a newly created ring the header could still
+  be zero, causing the reader to walk past the end of the block and crash.
+  Corrupted frames are now detected and skipped instead.
+
+- Fix Cloud Network Monitoring failing to start on GKE nodes running
+  Container-Optimized OS (Standard and Autopilot) with
+  ``could not start ebpf manager: probes activation validation failed:
+  {UID:net EBPFFuncName:socket__classifier_entry}: cannot allocate memory``.
+  The protocol classification socket filter no longer exceeds the
+  ``net.core.optmem_max`` limit of 20 KiB on these nodes. If the socket
+  filter still can't be attached for lack of memory, the error now
+  suggests raising ``net.core.optmem_max`` or disabling protocol
+  classification.
+
+- The Private Action Runner no longer crashes when an HTTP action decodes
+  an odd-length response body as ``utf16le`` or ``ucs2``. The trailing
+  byte is now ignored.
+
+- Health Platform: health reports are no longer sent to ``dd_url``, which
+  only overrides the metrics intake and rejected them with a 404, logging a
+  ``Health platform egress: failed to send`` warning on every report. They
+  now go to the health platform intake of the configured ``site``, and can
+  be redirected with the new ``health_platform.forwarder.dd_url`` setting,
+  like the other dedicated intakes (``apm_config.apm_dd_url``,
+  ``logs_config.logs_dd_url``).
 
 
 .. _Release Notes_7.85.2:

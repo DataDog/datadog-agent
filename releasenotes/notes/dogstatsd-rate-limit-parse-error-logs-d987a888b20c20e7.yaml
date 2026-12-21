@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    DogStatsD now rate-limits the logs it emits for invalid messages and
+    message fields: after the first 100, at most one is logged every 10
+    seconds. This applies to the core Agent, the standalone DogStatsD
+    binary, and serverless-init, and prevents a high rate of invalid
+    messages from growing the Agent's log buffer faster than it can be
+    written.

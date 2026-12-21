@@ -10,7 +10,7 @@ set response_file=%sourcedir%\PCbuild\msbuild.rsp
 
 set script_errorlevel=0
 
-:: Avoid import-time bytecode writes during the build and ensurepip bootstrap.
+:: Avoid import-time bytecode writes during the build.
 set PYTHONDONTWRITEBYTECODE=1
 
 :: Point MSBuild at the hermetic MSVC, Windows SDK and VC project system from
@@ -132,6 +132,8 @@ if %errorlevel% neq 0 (
    set script_errorlevel=%errorlevel%
    goto :cleanup
 )
+
+rmdir /q /s %destdir%Lib\ensurepip || set script_errorlevel=1
 
 :cleanup
 :: Clean so that no artifacts produced by the build remain

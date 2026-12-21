@@ -17,6 +17,7 @@ type Content interface {
 		ApplianceListResponse |
 		DirectorStatus |
 		AnalyticsMetricsResponse |
+		AnalyticsTimeseriesResponse |
 		InterfaceListResponse |
 		InterfaceMetricsResponse |
 		InterfaceMetricsCollection |
@@ -333,6 +334,34 @@ type AnalyticsMetricsResponse struct {
 	AaData               [][]interface{} `json:"aaData"`
 }
 
+// AnalyticsTimeseriesResponse is the body returned for a qt=timeseries query. Where
+// tableData returns one aggregate row per entity in aaData, a timeseries response returns
+// one series per (entity, metric) pair, each holding a point per time bucket.
+type AnalyticsTimeseriesResponse struct {
+	QTime int                   `json:"qTime"`
+	Data  []AnalyticsTimeseries `json:"data"`
+}
+
+// AnalyticsTimeseries is a single (entity, metric) series from a timeseries query. Name is
+// the same comma joined drill key that tableData returns in column zero, so the group by
+// fields can be recovered by splitting it.
+type AnalyticsTimeseries struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Metric     string `json:"metric"`
+	MetricName string `json:"metricName"`
+	Label      string `json:"label"`
+	// Data holds [epochMillis, value] pairs, oldest first.
+	Data [][]interface{} `json:"data"`
+}
+
+// timestamped is implemented by the metric types that can carry the bucket timestamp of a
+// timeseries query. Types that do not implement it keep the tableData behavior of being
+// submitted at collection time.
+type timestamped interface {
+	setBucket(timestamp, closedAt int64)
+}
+
 // SLAMetrics represents the columns to parse from the SLAMetricsResponse interface/API call
 type SLAMetrics struct {
 	// TODO: utilize this ordered list of fields for AaData
@@ -348,7 +377,17 @@ type SLAMetrics struct {
 	FwdLossRatio        float64
 	RevLossRatio        float64
 	PDULossRatio        float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *SLAMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // IPAddress returns the first management IP address of the director
 // or an error if no management IPs are found
@@ -431,7 +470,17 @@ type LinkUsageMetrics struct {
 	VolumeRx          float64
 	BandwidthTx       float64
 	BandwidthRx       float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *LinkUsageMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // SiteMetrics represents the columns to parse from the Site metrics response
 type SiteMetrics struct {
@@ -445,7 +494,17 @@ type SiteMetrics struct {
 	BandwidthTx    float64
 	BandwidthRx    float64
 	Availability   float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *SiteMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // LinkStatusMetrics represents the columns to parse from the LinkStatusMetricsResponse
 type LinkStatusMetrics struct {
@@ -453,7 +512,17 @@ type LinkStatusMetrics struct {
 	Site          string
 	AccessCircuit string
 	Availability  float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *LinkStatusMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // ApplicationsByApplianceMetrics represents the columns to parse from the ApplicationsByApplianceMetricsResponse
 type ApplicationsByApplianceMetrics struct {
@@ -490,7 +559,17 @@ type TunnelMetrics struct {
 	VpnProfName string
 	VolumeRx    float64
 	VolumeTx    float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *TunnelMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // QoSMetrics represents the columns to parse from the QoS (Class of Service) metrics response
 type QoSMetrics struct {
@@ -513,7 +592,57 @@ type QoSMetrics struct {
 	TotalDrop            float64
 	PercentDrop          float64
 	Bandwidth            float64
+	// PercentDropUnset is true when PercentDrop has no value to report: a timeseries
+	// bucket with no transmitted volume.
+	PercentDropUnset bool
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *QoSMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
+
+// CircuitQoSMetrics represents the columns to parse from the per access circuit QoS
+// (Class of Service) metrics response
+type CircuitQoSMetrics struct {
+	DrillKey             string
+	Site                 string
+	AccessCircuit        string
+	BestEffortTx         float64
+	BestEffortTxDrop     float64
+	ExpeditedForwardTx   float64
+	ExpeditedForwardDrop float64
+	AssuredForwardTx     float64
+	AssuredForwardDrop   float64
+	NetworkControlTx     float64
+	NetworkControlDrop   float64
+	BestEffortBandwidth  float64
+	ExpeditedForwardBW   float64
+	AssuredForwardBW     float64
+	NetworkControlBW     float64
+	VolumeTx             float64
+	TotalDrop            float64
+	PercentDrop          float64
+	Bandwidth            float64
+	// PercentDropUnset is true when PercentDrop has no value to report: a timeseries
+	// bucket with no transmitted volume.
+	PercentDropUnset bool
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
+}
+
+func (m *CircuitQoSMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // DIAMetrics represents the columns to parse from the DIA (Direct Internet Access) metrics response
 type DIAMetrics struct {
@@ -525,7 +654,17 @@ type DIAMetrics struct {
 	VolumeRx      float64
 	BandwidthTx   float64
 	BandwidthRx   float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
 }
+
+func (m *DIAMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // AnalyticsInterfaceMetrics represents the columns to parse from the Analytics Interface metrics response
 type AnalyticsInterfaceMetrics struct {
@@ -541,4 +680,16 @@ type AnalyticsInterfaceMetrics struct {
 	BandwidthRx float64
 	BandwidthTx float64
 	Bandwidth   float64
+	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
+	// for a tableData query, which aggregates the whole lookback window into one row.
+	Timestamp int64
+	// ClosedAt is when the bucket closed, in epoch milliseconds: the latest close
+	// inferred across the row's series (see seriesCadence). Zero when none of the
+	// row's series provides a close, and for a tableData query; the bucket then
+	// follows normal deduplication without replay.
+	ClosedAt int64
+}
+
+func (m *AnalyticsInterfaceMetrics) setBucket(ts, closedAt int64) {
+	m.Timestamp, m.ClosedAt = ts, closedAt
 }

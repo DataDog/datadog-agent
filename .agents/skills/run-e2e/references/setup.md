@@ -1,6 +1,6 @@
 # One-time E2E setup
 
-`/doc/how-to/test/e2e/running.md` is the authoritative guide to `dda inv -- e2e.setup`. This file adds
+`/doc/dev/test/e2e/run.md` is the authoritative guide to `dda inv -- e2e.setup`. This file adds
 only which machine to run it on, and how to run it as an agent. It is idempotent, so suggesting it is
 cheap even when you are unsure.
 
@@ -21,8 +21,7 @@ revisit it if SSH-based steps later fail.
 OS username, which is `dd` in every container, so an interactive run there mints a second keypair in the
 shared account. Worse, it then only works once: the task hard-fails when a keypair exists in AWS but not
 on disk, which is exactly what the next container sees, and the only way out is deleting the keypair by
-hand. `--no-interactive` is the safe in-container form — it does the Pulumi work and skips the AWS and
-config-file work entirely.
+hand.
 
 Note one host mutation: the run task's preflight appends the SSO profile to `~/.aws/config` when absent,
 and `~/.aws` is bind-mounted read-write into a dev env, so a run inside a container can write to the

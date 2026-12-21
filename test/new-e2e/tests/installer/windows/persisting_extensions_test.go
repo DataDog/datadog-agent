@@ -16,7 +16,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -38,14 +39,7 @@ type testExtensionsSuite struct {
 func TestExtensionPersistence(t *testing.T) {
 	s := &testExtensionsSuite{}
 	s.CreateStableAgent = func() (*AgentVersionManager, error) {
-		oci, err := NewPackageConfig(
-			WithName(consts.AgentPackage),
-			WithVersion(stableExtensionsVersion),
-			WithRegistry(consts.BetaS3OCIRegistry),
-		)
-		if err != nil {
-			return nil, err
-		}
+		oci := packages.Package{Image: packages.AgentImage, Version: stableExtensionsVersion, Registry: packages.BetaRegistry}
 		msi, err := windowsagent.NewPackage(
 			windowsagent.WithProduct("datadog-agent"),
 			windowsagent.WithArch("x86_64"),
@@ -67,13 +61,11 @@ func TestExtensionPersistence(t *testing.T) {
 // runInstallerCommand runs a datadog-installer.exe command on the remote host.
 func (s *testExtensionsSuite) runInstallerCommand(args string) (string, error) {
 	binaryPath := fmt.Sprintf(`%s\%s`, consts.Path, consts.BinaryName)
-	envVars := fmt.Sprintf(`$env:DD_API_KEY='%s'; $env:DD_SITE='datadoghq.com'; `, installer.GetAPIKey())
-	cmd := fmt.Sprintf(`%s& "%s" %s`, envVars, binaryPath, args)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.Env().RemoteHost.Execute(fmt.Sprintf(`& "%s" %s`, binaryPath, args), client.WithEnvVariables(packages.Env()))
 }
 
 // installExtension installs an extension using the datadog-installer.
-func (s *testExtensionsSuite) installExtension(pkg TestPackageConfig, extensionName string) {
+func (s *testExtensionsSuite) installExtension(pkg packages.Package, extensionName string) {
 	output, err := s.runInstallerCommand(fmt.Sprintf("extension install %s %s", pkg.URL(), extensionName))
 	s.Require().NoError(err, "Failed to install extension: %s", output)
 }
@@ -140,7 +132,7 @@ func (s *testExtensionsSuite) verifyServiceNotFound(serviceName string) {
 func (s *testExtensionsSuite) setAgentConfig(registryURL string) {
 	configPath := `C:\ProgramData\Datadog\datadog.yaml`
 	s.Env().RemoteHost.MkdirAll(`C:\ProgramData\Datadog`)
-	apiKey := installer.GetAPIKey()
+	apiKey := packages.APIKey()
 	registryBlock := ""
 	if registryURL != "" {
 		registryBlock = `
@@ -192,7 +184,7 @@ func (s *testExtensionsSuite) installCurrentAgentVersion(opts ...MsiOption) {
 //
 // Scenario: Install previous MSI -> install extension -> upgrade MSI -> verify extension restored
 func (s *testExtensionsSuite) TestExtensionPersistThroughMSIUpgrade() {
-	s.setAgentConfig(consts.PipelineOCIRegistry)
+	s.setAgentConfig(packages.PipelineRegistry)
 	s.installPreviousAgentVersion()
 	defer func() {
 		if err := s.Installer().Uninstall(WithMSILogFile("teardown-uninstall-persist-through-upgrade.log")); err != nil {
@@ -214,32 +206,31 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 	// both start with RegistryOverride = "". This ensures StartExperiment successfully
 	// downloads the pipeline package from the catalog URL (installtesting.datad0g.com).
 	s.setAgentConfig("")
-	s.installPreviousAgentVersion()
 	defer func() {
 		if err := s.Installer().Uninstall(WithMSILogFile("teardown-uninstall-msi-rollback.log")); err != nil {
 			s.T().Logf("teardown: uninstall agent: %v", err)
 		}
 	}()
+	s.installPreviousAgentVersion()
 	s.installExtension(s.StableAgentVersion().OCIPackage(), "ddot")
 	s.verifyDDOTRunningSCM(s.StableAgentVersion().Version())
-	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1"})
 
-	// Override MSI args to include the pipeline registry URL for the experiment MSI.
-	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1", "DD_INSTALLER_REGISTRY_URL=" + consts.PipelineOCIRegistry})
+	// Include the pipeline registry URL in the experiment MSI args.
+	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1", "DD_INSTALLER_REGISTRY_URL=" + packages.PipelineRegistry})
 
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
 
-		// Set installer.registry.url to BetaS3OCIRegistry so that restoreAgentExtensions
+		// Set installer.registry.url to packages.BetaRegistry so that restoreAgentExtensions
 		// (called from the MSI postinst hook during stable reinstatement after rollback)
 		// uses the correct registry for the stable beta package.
-		// The experiment MSI's rollback postinst already has DD_INSTALLER_REGISTRY_URL=PipelineOCIRegistry
+		// The experiment MSI's rollback postinst already has DD_INSTALLER_REGISTRY_URL=packages.PipelineRegistry
 		// (from StartExperimentMSIArgs), which takes precedence over datadog.yaml for that subprocess.
 		// The stable MSI's postinst has no DD_INSTALLER_REGISTRY_URL, so it reads from datadog.yaml
-		// and uses BetaS3OCIRegistry to download agent-package:<stableVersion>.
-		s.setAgentConfig(consts.BetaS3OCIRegistry)
-	})
+		// and uses packages.BetaRegistry to download agent-package:<stableVersion>.
+		s.setAgentConfig(packages.BetaRegistry)
+	}, 30, 30*time.Second)
 
 	err := s.WaitForInstallerService("Running")
 	s.Require().NoError(err)
@@ -263,7 +254,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 //
 // Scenario: Install MSI -> install extension -> uninstall MSI -> verify extension removed
 func (s *testExtensionsSuite) TestExtensionRemovedOnUninstall() {
-	s.setAgentConfig(consts.PipelineOCIRegistry)
+	s.setAgentConfig(packages.PipelineRegistry)
 
 	// 1. Install current agent version
 	s.installCurrentAgentVersion()

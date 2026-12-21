@@ -67,13 +67,13 @@ def create_openshift(
         "scenario": scenario_name,
         "ddinfra:env": f"gcp/{cfg.get_gcp().account}",
         "ddinfra:gcp/openshift/pullSecretPath": pull_secret_path,
-        "ddinfra:gcp/enableNestedVirtualization": True,
+        # The OpenShift VM shape is fixed by VMOptions in test/e2e-framework/scenarios/gcp/openshiftvm/run.go;
+        # this only sizes the fakeintake VM.
         "ddinfra:gcp/defaultInstanceType": "n2-standard-8",
         "ddinfra:gcp/fakeintakeWithLB": use_loadBalancer,
     }
 
     deploy(
-        ctx,
         scenario_name,
         config_path,
         stack_name=stack_name,
@@ -106,7 +106,6 @@ def destroy_openshift(
     Destroy an environment created by invoke gcp.create-openshift.
     """
     destroy(
-        ctx,
         scenario_name=scenario_name,
         config_path=config_path,
         stack=stack_name,

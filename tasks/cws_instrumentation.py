@@ -35,6 +35,7 @@ def build(
     arch_suffix=False,
     injector_only=False,
     enable_bazel=False,
+    install_path=None,
 ):
     """
     Build cws-instrumentation
@@ -46,6 +47,8 @@ def build(
     if enable_bazel:
         if arch_suffix:
             raise NotImplementedError("--enable-bazel does not support --arch-suffix.")
+        if install_path is not None:
+            raise NotImplementedError("--enable-bazel does not support --install-path.")
         target = (
             "//cmd/cws-instrumentation:cws-instrumentation-injector_only"
             if injector_only
@@ -84,6 +87,7 @@ def build(
         env=env,
         check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 

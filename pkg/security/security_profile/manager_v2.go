@@ -199,6 +199,7 @@ type ManagerV2 struct {
 	sampleRefreshReceived *atomic.Uint64
 	sampleRefreshHits     *atomic.Uint64
 	sampleRefreshMisses   *atomic.Uint64
+	agentOpensSkipped     *atomic.Uint64
 
 	// Counters accumulated outside the SendStats path (ticker callbacks, tag
 	// resolution) and flushed once per SendStats cycle, like the other counters above.
@@ -216,6 +217,7 @@ type ManagerV2 struct {
 
 	containerFilters workloadfilter.FilterBundle
 	imageExcluder    *imageExcluder
+	agentWorkload    *agentWorkload
 
 	// excludedCgroupsMap holds host/systemd cgroup inodes the v2 syscall sampler must skip.
 	// The sampler samples every cgroup by default; userspace is the sole writer of exclusions.
@@ -374,6 +376,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		sampleRefreshReceived:       atomic.NewUint64(0),
 		sampleRefreshHits:           atomic.NewUint64(0),
 		sampleRefreshMisses:         atomic.NewUint64(0),
+		agentOpensSkipped:           atomic.NewUint64(0),
 		tagResolutionEventsDropped:  atomic.NewUint64(0),
 		tagResolutionCgroupsExpired: atomic.NewUint64(0),
 		tagResolutionCappedCgroup:   atomic.NewUint64(0),
@@ -383,6 +386,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		evictionNodesEvicted:        atomic.NewUint64(0),
 		containerFilters:            containerFilter,
 		imageExcluder:               imgExcluder,
+		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
 		sampleMaps:                  sampleMaps,
 		cooldownExpiries:            make(map[*activity_tree.NodeBase]*cooldownExpiry),
@@ -415,7 +419,7 @@ func enabledSampleMaps(cfg *config.Config, ebpfManager *ebpfmanager.Manager) (ma
 
 // initMetricsMap initializes the event filtering metrics map with all combinations of event types, states, and results
 func (m *ManagerV2) initMetricsMap() {
-	for i := model.EventType(0); i < model.MaxKernelEventType; i++ {
+	for i := range model.MaxKernelEventType {
 		for _, errorType := range activity_tree.InsertionErrorTypes {
 			for _, outcome := range insertionErrorOutcomes {
 				m.insertionErrors[insertionErrorKey{eventType: i, errorType: errorType, outcome: outcome}] = atomic.NewUint64(0)
@@ -889,13 +893,22 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 		return
 	}
 
+	// The scanners of the Agent open the files of the host and of its
+	// containers, for SBOMs and compliance benchmarks. Their opens that reach
+	// system-probe only for profiling, which the rule engine skips as well,
+	// stay out of the profiles.
+	if eventType == model.FileOpenEventType && event.IsSavedByActivityDumps() && m.agentWorkload.Match(&event.ProcessContext.Process) {
+		m.agentOpensSkipped.Inc()
+		return
+	}
+
 	workloadID := getWorkloadIDFromEvent(event)
 	if workloadID == nil {
 		return
 	}
 
-	if event.Error != nil && !activity_tree.IsInsertableEventError(event.Error) {
-		m.incrementInsertionError(eventType, event.Error, insertionErrorDropped)
+	if activity_tree.EventInsertionError(event) != nil {
+		m.incrementEventWithError(event, insertionErrorDropped)
 		return
 	}
 
@@ -1396,45 +1409,53 @@ func (m *ManagerV2) SendStats() error {
 		return err
 	}
 
-	// Profile count by image name. Enabled and disabled profiles both count.
-	var tags [][]string
+	// V2 tracks one profile per image name, shared by all its image tags.
+	// The gauge is 1 per profile, enabled or disabled.
+	type trackedProfile struct {
+		selector   cgroupModel.WorkloadSelector
+		prof       *profile.Profile
+		shortImage string
+	}
+
 	m.profilesLock.Lock()
-	profiles := make([]*profile.Profile, 0, len(m.profiles))
-	profileCounts := make(map[string]int)
+	tracked := make([]trackedProfile, 0, len(m.profiles))
 	for selector, prof := range m.profiles {
-		profiles = append(profiles, prof)
-		profileCounts[selector.Image]++
-		if prof.IsEnabled() {
-			continue
-		}
-		tags = append(tags, []string{"profile_image_name:" + selector.Image, "profile_image_tag:" + selector.Tag})
+		tracked = append(tracked, trackedProfile{selector: selector, prof: prof})
 	}
 	m.profilesLock.Unlock()
 
-	// Total profiles tracked on this host, enabled and disabled, broken down per image. A sum
-	// across series and hosts is the fleet-wide profile count. Disabled profiles are also broken
-	// out per image and tag by MetricSecurityProfileV2DisabledProfiles.
-	if len(profileCounts) == 0 {
+	if len(tracked) == 0 {
 		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, 0, []string{}, 1.0); err != nil {
 			return err
 		}
 	}
-	for imageName, count := range profileCounts {
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, float64(count), []string{"profile_image_name:" + imageName}, 1.0); err != nil {
+
+	// Read the short images outside profilesLock: ShortImage takes the profile lock.
+	// Disabled profiles are also broken out per image and tag.
+	for i := range tracked {
+		tp := &tracked[i]
+		tp.shortImage = tp.prof.ShortImage()
+		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, 1, metrics.WithProfileShortImage([]string{
+			"profile_image_name:" + tp.selector.Image,
+		}, tp.shortImage), 1.0); err != nil {
 			return err
 		}
-	}
-
-	for _, tag := range tags {
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2DisabledProfiles, 1, tag, 1.0); err != nil {
+		if tp.prof.IsEnabled() {
+			continue
+		}
+		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2DisabledProfiles, 1, metrics.WithProfileShortImage([]string{
+			"profile_image_name:" + tp.selector.Image,
+			"profile_image_tag:" + tp.selector.Tag,
+		}, tp.shortImage), 1.0); err != nil {
 			return err
 		}
 	}
 
 	// Profile.SendStats takes the profile lock, so iterate outside profilesLock.
-	for _, prof := range profiles {
-		if err := prof.SendStats(m.statsdClient); err != nil {
-			seclog.Debugf("couldn't send metrics for [%s]: %v", prof.GetSelectorStr(), err)
+	for _, tp := range tracked {
+		extra := metrics.WithProfileShortImage(nil, tp.shortImage)
+		if err := tp.prof.SendStats(m.statsdClient, extra...); err != nil {
+			seclog.Debugf("couldn't send metrics for [%s]: %v", tp.prof.GetSelectorStr(), err)
 		}
 	}
 
@@ -1451,6 +1472,11 @@ func (m *ManagerV2) SendStats() error {
 	}
 	if value := m.sampleRefreshMisses.Swap(0); value > 0 {
 		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SampleRefreshMisses, int64(value), []string{}, 1.0); err != nil {
+			return err
+		}
+	}
+	if value := m.agentOpensSkipped.Swap(0); value > 0 {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2AgentOpensSkipped, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
@@ -1552,27 +1578,19 @@ func (m *ManagerV2) SendStats() error {
 	}
 
 	// Per-profile size (RAM and disk reported under the same metric, differentiated by storage tag).
-	// Snapshot the active-profiles map under the lock and then call ComputeHeapSize / statsd
-	// outside it — ComputeHeapSize takes the per-profile lock, and we don't want to hold
-	// profilesLock across that or across the statsd send.
-	type profileEntry struct {
-		selector cgroupModel.WorkloadSelector
-		profile  *profile.Profile
-	}
-	m.profilesLock.Lock()
-	ramEntries := make([]profileEntry, 0, len(m.profiles))
-	for selector, p := range m.profiles {
-		ramEntries = append(ramEntries, profileEntry{selector: selector, profile: p})
-	}
-	m.profilesLock.Unlock()
-
-	for _, entry := range ramEntries {
-		tags := []string{
-			"profile_image_name:" + entry.selector.Image,
-			"profile_image_tag:" + entry.selector.Tag,
-			"storage:ram",
+	// ComputeHeapSize takes the per-profile lock, so it is called outside profilesLock, on the
+	// snapshot taken above.
+	shortImageBySelector := m.localStorage.ShortImagesBySelector()
+	for _, tp := range tracked {
+		if tp.shortImage != "" {
+			shortImageBySelector[tp.selector] = tp.shortImage
 		}
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(entry.profile.ComputeHeapSize()), tags, 1.0); err != nil {
+		tags := metrics.WithProfileShortImage([]string{
+			"profile_image_name:" + tp.selector.Image,
+			"profile_image_tag:" + tp.selector.Tag,
+			"storage:ram",
+		}, tp.shortImage)
+		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(tp.prof.ComputeHeapSize()), tags, 1.0); err != nil {
 			return err
 		}
 	}
@@ -1583,11 +1601,11 @@ func (m *ManagerV2) SendStats() error {
 		if !selector.IsReady() {
 			continue
 		}
-		tags := []string{
+		tags := metrics.WithProfileShortImage([]string{
 			"profile_image_name:" + selector.Image,
 			"profile_image_tag:" + selector.Tag,
 			"storage:disk",
-		}
+		}, shortImageBySelector[selector])
 		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(size), tags, 1.0); err != nil {
 			return err
 		}
@@ -1664,24 +1682,25 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 	secprof.Unlock()
 	if err != nil {
 		switch {
+		case errors.Is(err, activity_tree.ErrBrokenLineage) && errors.Is(event.Error, model.ErrNoProcessContext):
+			// the tree only finds the lineage of the placeholder process broken
+			m.incrementEventWithError(event, insertionErrorDropped)
 		case !activity_tree.IsExpectedFilterError(err):
 			m.incrementInsertionError(event.GetEventType(), err, insertionErrorDropped)
 			seclog.Debugf("couldn't insert event into profile: %v", err)
 		case event.Error != nil:
-			m.incrementInsertionError(profileEventType(event), event.Error, insertionErrorDropped)
+			m.incrementEventWithError(event, insertionErrorDropped)
 		}
 		return nil, false, nil
 	}
-	if unattributed || event.Error != nil {
-		outcome, countedErr := insertionErrorKept, event.Error
-		if unattributed {
-			outcome = insertionErrorUnattributed
-			// the activity tree may find the lineage broken although the event doesn't carry the error
-			if countedErr == nil {
-				countedErr = activity_tree.ErrBrokenLineage
-			}
-		}
-		m.incrementInsertionError(event.GetEventType(), countedErr, outcome)
+	switch {
+	case unattributed && event.Error == nil:
+		// the activity tree may find the lineage broken although the event doesn't carry the error
+		m.incrementInsertionError(profileEventType(event), activity_tree.ErrBrokenLineage, insertionErrorUnattributed)
+	case unattributed:
+		m.incrementEventWithError(event, insertionErrorUnattributed)
+	case event.Error != nil:
+		m.incrementEventWithError(event, insertionErrorKept)
 	}
 
 	// the unattributed activity isn't compared with the activity of the processes, what is new there may not be new
@@ -2243,6 +2262,16 @@ func (m *ManagerV2) incrementInsertionError(eventType model.EventType, err error
 	}
 }
 
+// incrementEventWithError records an event carrying an error, labeled with the error that kept it out of the tree if
+// there is one
+func (m *ManagerV2) incrementEventWithError(event *model.Event, outcome string) {
+	err := activity_tree.EventInsertionError(event)
+	if err == nil {
+		err = event.Error
+	}
+	m.incrementInsertionError(profileEventType(event), err, outcome)
+}
+
 // evictUnusedNodes performs periodic eviction of non-touched nodes from all active profiles
 func (m *ManagerV2) evictUnusedNodes() {
 	// Accumulate eviction run count; flushed in SendStats
@@ -2450,8 +2479,9 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	entry, ok := m.sampleCookieMap.Get(cookie)
 	if !ok {
-		// Cookie never registered, usually because the first EVENT_SYSCALLS was dropped. Nothing
-		// to refresh; the kernel entry self-heals by re-sampling once it goes stale or is evicted.
+		// Cookie never registered, usually because the first EVENT_SYSCALLS was dropped, or because
+		// the cookie came on an open of the Agent's scanners, which profiles skip. Nothing to
+		// refresh; the kernel entry self-heals by re-sampling once it goes stale or is evicted.
 		m.sampleRefreshMisses.Inc()
 		return
 	}
@@ -2483,9 +2513,9 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 		return
 	}
 
-	entry.processNode.AppendImageTagID(imageTagID, now)
+	entry.profile.ActivityTree.Stats.SizeBytes += entry.processNode.AppendImageTagID(imageTagID, now)
 	if entry.eventNodeBase != nil {
-		entry.eventNodeBase.AppendImageTagID(imageTagID, now)
+		entry.profile.ActivityTree.Stats.SizeBytes += entry.eventNodeBase.AppendImageTagID(imageTagID, now)
 	}
 }
 

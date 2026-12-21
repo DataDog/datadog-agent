@@ -124,7 +124,7 @@ func NewSNMPListener(ServiceListernerDeps) (ServiceListener, error) {
 }
 
 // Listen periodically refreshes devices
-func (l *SNMPListener) Listen(newSvc chan<- Service, delSvc chan<- Service) {
+func (l *SNMPListener) Listen(newSvc, delSvc chan<- Service, _ chan<- ServiceUpdate) {
 	// setup the I/O channels
 	l.newService = newSvc
 	l.delService = delSvc
@@ -466,12 +466,10 @@ func (l *SNMPListener) checkDevices() {
 					subnet:    subnet,
 					currentIP: jobIP,
 				}
-				jobs <- job
-
 				select {
+				case jobs <- job:
 				case <-l.stop:
 					return
-				default:
 				}
 			}
 		}
@@ -637,7 +635,11 @@ func (l *SNMPListener) registerService(pendingDevice devicededuper.PendingDevice
 	if !pendingDevice.AddedFromCache {
 		l.writeCache(svc.subnet)
 	}
-	l.newService <- svc
+	select {
+	case l.newService <- svc:
+	case <-l.stop:
+		return
+	}
 }
 
 func (l *SNMPListener) resetFailures(entityID string, subnet *snmpSubnet) {
@@ -672,7 +674,11 @@ func (l *SNMPListener) deleteService(entityID string, subnet *snmpSubnet) {
 	subnet.devices[entityID] = device
 
 	if l.config.AllowedFailures != -1 && device.Failures >= l.config.AllowedFailures {
-		l.delService <- svc
+		select {
+		case l.delService <- svc:
+		case <-l.stop:
+			return
+		}
 		delete(l.services, entityID)
 		delete(subnet.devices, entityID)
 	}

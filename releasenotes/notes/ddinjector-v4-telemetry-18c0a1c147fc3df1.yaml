@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    On Windows, system-probe now reports the new
+    ``injector.crashes_during_injection_by_exit_class`` metric when the APM
+    injector driver supports it. Its ``exit_class`` tag is ``loader_error``,
+    ``access_denied``, ``terminated``, or ``other``. The four classes add up
+    to ``injector.crashes_during_injection``, which is unchanged.

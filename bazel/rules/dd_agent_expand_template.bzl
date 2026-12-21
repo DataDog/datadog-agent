@@ -8,7 +8,6 @@ def _dd_agent_expand_template_impl(ctx):
     common = ctx.attr._variables[DdBuildTimeInfo].values
 
     subs = {}
-    subs["{output_config_dir}"] = common["output_config_dir"]
     subs["{install_dir}"] = common["install_dir"]
     subs["{etc_dir}"] = common["etc_dir"]
 
@@ -75,8 +74,7 @@ some default substitutions which are computed from the build environment.
 
 Default substitutions:
   {install_dir}:  The value of the flag //:install_dir
-  {output_config_dir}:  The value of the flag //:output_config_dir
-  {etc_dir}: The output_config_dir + "/etc"
+  {etc_dir}: The config root on the target system, from etc_dir() in //packages/rules:agent_path.bzl
   {TARGET_CPU}: Target CPU arch
   {COMPILATION_MODE}: usually fastbuild, opt, or release.
 

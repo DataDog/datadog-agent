@@ -8,11 +8,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 STAGE_NAME="06-python-extensions"
 SENTINEL="$BUILD_DIR/.done/$STAGE_NAME"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
-
-# Redirect all output to log file (follow with: tail -f "$LOG")
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 
@@ -91,19 +86,20 @@ trap cleanup EXIT
 extract_version() {
     _pkg=$1
     # Match "pkgname @ https://...pkgname-VERSION-..." and extract VERSION
-    grep -i "^${_pkg} @ " "$LOCKFILE" | head -1 \
-        | sed "s/.*${_pkg}-\([0-9][0-9.]*\)-.*/\1/"
+    grep -i "^${_pkg} @ " "$LOCKFILE" | head -1 | tr '[:upper:]' '[:lower:]' \
+        | sed -n "s|.*/${_pkg}-\([0-9][0-9.]*\)-.*|\1|p"
 }
 
 CFFI_VERSION=$(extract_version cffi)
 PSUTIL_VERSION=$(extract_version psutil)
 LXML_VERSION=$(extract_version lxml)
 CRYPTOGRAPHY_VERSION=$(extract_version cryptography)
+PYNACL_VERSION=$(extract_version pynacl)
 
-if [ -z "$CFFI_VERSION" ] || [ -z "$PSUTIL_VERSION" ] || [ -z "$LXML_VERSION" ] || [ -z "$CRYPTOGRAPHY_VERSION" ]; then
+if [ -z "$CFFI_VERSION" ] || [ -z "$PSUTIL_VERSION" ] || [ -z "$LXML_VERSION" ] || [ -z "$CRYPTOGRAPHY_VERSION" ] || [ -z "$PYNACL_VERSION" ]; then
     log "ERROR: could not read one or more package versions from $LOCKFILE"
-    log "  cffi=$CFFI_VERSION psutil=$PSUTIL_VERSION lxml=$LXML_VERSION cryptography=$CRYPTOGRAPHY_VERSION"
-    log "  Check that $LOCKFILE contains cffi, psutil, lxml, cryptography entries."
+    log "  cffi=$CFFI_VERSION psutil=$PSUTIL_VERSION lxml=$LXML_VERSION cryptography=$CRYPTOGRAPHY_VERSION pynacl=$PYNACL_VERSION"
+    log "  Check that $LOCKFILE contains cffi, psutil, lxml, cryptography, pynacl entries."
     exit 1
 fi
 
@@ -112,6 +108,7 @@ log "  cffi==$CFFI_VERSION"
 log "  psutil==$PSUTIL_VERSION"
 log "  lxml==$LXML_VERSION"
 log "  cryptography==$CRYPTOGRAPHY_VERSION"
+log "  pynacl==$PYNACL_VERSION"
 
 # ─── Step 1: cffi (C extension, bundled libffi) ────────────────────────────────
 #
@@ -182,9 +179,17 @@ log "psutil==$PSUTIL_VERSION installed successfully"
 # The libxml2 headers are under include/libxml2/ so we add that path explicitly.
 
 log "Installing lxml==$LXML_VERSION (C extension, bundled libxml2/libxslt)"
+# A cached wheel (or an already-installed copy) can still import the old
+# Toolbox archive names after the native libraries change. --no-binary alone
+# does not prevent pip from reusing a locally built wheel.
 CFLAGS="-maix64 -I$EMBEDDED_DESTDIR/include/libxml2" \
 LDFLAGS="-maix64 -Wl,-brtl -L$EMBEDDED_DESTDIR/lib" \
-    $PIP install --no-binary lxml "lxml==$LXML_VERSION"
+    $PIP install --no-cache-dir --force-reinstall --no-binary lxml "lxml==$LXML_VERSION"
+# lxml's setup finds libxslt through the build host's pkg-config, so confirm
+# that it linked the embedded libraries: no stored path, and every import
+# shipped in the package or part of base AIX.
+sh "$SCRIPT_DIR/../lib/check-xcoff-imports.sh" "$STAGING/opt/datadog-agent" \
+    "$EMBEDDED_DESTDIR/lib/python${PYTHON_MAJ_MIN}/site-packages/lxml"
 log "lxml==$LXML_VERSION installed successfully"
 
 # ─── Step 4: cryptography (Rust/PyO3 extension) ───────────────────────────────
@@ -269,6 +274,17 @@ else
 fi
 
 log "cryptography==$CRYPTOGRAPHY_VERSION installed successfully"
+
+# ─── Step 4b: pynacl (C extension, bundled libsodium) ─────────────────────────
+# Required by securesystemslib[pynacl] for datadog-checks-downloader (Stage 08);
+# no AIX wheel exists on PyPI. --no-build-isolation reuses the AIX-patched cffi
+# from Step 1 (a fresh one fails to link with .__lwsync); -D__STDC_NO_THREADS__
+# makes libsodium take its no-TLS fallback (ELF TLS doesn't exist on AIX XCOFF).
+
+log "Installing pynacl==$PYNACL_VERSION (C extension, bundled libsodium)"
+CFLAGS="-maix64 -D__STDC_NO_THREADS__" \
+    $PIP install --no-build-isolation --no-binary pynacl "pynacl==$PYNACL_VERSION"
+log "pynacl==$PYNACL_VERSION installed successfully"
 
 # ─── Step 5: pymqi (conditional — IBM MQ Client required) ─────────────────────
 #

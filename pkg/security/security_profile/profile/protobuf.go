@@ -25,6 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 func securityContextToProto(sc *securitycontext.SecurityContext) *adprotov1.SecurityContext {
@@ -247,6 +248,11 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 		return nil
 	}
 
+	// the encoded tree must hold the invariants: sync under the same lock as the encoding
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
+	}
+
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
 		Host:                 p.Header.Host,
@@ -368,6 +374,11 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 		return nil, errors.New("can't get profile selector, tags shouldn't be resolved yet")
 	}
 
+	// the encoded tree must hold the invariants: sync under the same lock as the encoding
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
+	}
+
 	output := adprotov1.SecurityProfile{
 		Metadata:             mtdt.ToProto(&p.Metadata),
 		ProfileContexts:      make(map[string]*adprotov1.ProfileContext),
@@ -455,6 +466,7 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 		}
 		copy(outCtx.Syscalls, ctx.Syscalls)
 		copy(outCtx.Tags, ctx.Tags)
+		output.learnShortImage(outCtx.Tags)
 		output.versionContexts[key] = outCtx
 	}
 
@@ -462,6 +474,18 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(output.ActivityTree, input.UnattributedActivity)
 }
+
+// ShortImageFromProto returns the first short_image found in the version contexts of a protobuf profile
+func ShortImageFromProto(input *adprotov1.SecurityProfile) string {
+	for _, ctx := range input.GetProfileContexts() {
+		if shortImage := utils.GetTagValue("short_image", ctx.GetTags()); shortImage != "" {
+			return shortImage
+		}
+	}
+	return ""
+}
+
+var ErrDecodeProtobufProfile = errors.New("couldn't decode protobuf profile")
 
 // LoadProtoFromFile loads proto profile from file
 func LoadProtoFromFile(filepath string) (*adprotov1.SecurityProfile, error) {
@@ -472,7 +496,7 @@ func LoadProtoFromFile(filepath string) (*adprotov1.SecurityProfile, error) {
 
 	pp := &adprotov1.SecurityProfile{}
 	if err = pp.UnmarshalVT(raw); err != nil {
-		return nil, fmt.Errorf("couldn't decode protobuf profile: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrDecodeProtobufProfile, err)
 	}
 
 	return pp, nil

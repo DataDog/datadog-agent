@@ -116,18 +116,32 @@ _aix_kill_stale_scripts() {
 
 # Copy files to/from the AIX host with rsync. Transfers to the AIX cloud LPAR
 # occasionally stall with the connection kept alive, so abort after 3 minutes
-# of inactivity and retry (up to 3 times) instead of burning the job timeout.
+# of inactivity. The connection can also stay up but become extremely slow,
+# which never trips rsync's inactivity timeout, so also cap each attempt at
+# AIX_TRANSFER_TIMEOUT seconds overall. Either way, retry (up to 3 times)
+# instead of burning the job timeout.
 # Future: --partial-dir=.rsync-partial would let retries resume an interrupted
 # transfer instead of restarting from scratch.
+AIX_TRANSFER_TIMEOUT=300
+
 _aix_transfer() {
-    local attempt
+    local attempt rc
     for attempt in 1 2 3; do
-        rsync -avz --timeout=180 \
+        rc=0
+        # --kill-after: SIGKILL rsync (and its ssh child) if it ignores SIGTERM.
+        timeout --kill-after=30 "$AIX_TRANSFER_TIMEOUT" \
+            rsync -avz --timeout=180 \
             --rsync-path=/opt/freeware/bin/rsync \
             -e "ssh $AIX_SSH_COMMON_OPTS" \
             "$@" \
-        && return 0
-        echo "=== AIX: transfer attempt $attempt/3 failed" >&2
+            || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            return 0
+        elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo "=== AIX: transfer attempt $attempt/3 timed out after ${AIX_TRANSFER_TIMEOUT}s" >&2
+        else
+            echo "=== AIX: transfer attempt $attempt/3 failed (exit $rc)" >&2
+        fi
         # Back off before retrying: immediate retries tend to land in the same
         # incident window.
         if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
@@ -141,4 +155,36 @@ copy_file_from_aix() {
 }
 copy_file_to_aix() {
     _aix_transfer "$1" "$AIX_SSH_DEST:$2"
+}
+
+# Reboot the AIX host and wait until it is reachable again (up to 25 min).
+# Succeeds only once the host's boot time has actually changed: until then
+# the shutdown hasn't taken effect, and returning early would hand a
+# rebooting host to the next aix_ci_host job.
+aix_reboot_and_wait() {
+    local boot_before boot_now deadline
+    boot_before=$(aix_run_cmd 'who -b' | tr -d '\r' | tr -s ' ')
+    # Run the shutdown directly as the remote command: backgrounding it through
+    # aix_run_cmd can get it killed when the SSH session closes, leaving the
+    # host up. The connection dropping here is expected — the host is going
+    # down — so ignore the SSH error.
+    # shellcheck disable=SC2086  # AIX_SSH_COMMON_OPTS intentionally word-splits into multiple ssh options
+    ssh $AIX_SSH_COMMON_OPTS $AIX_SSH_DEST '/usr/sbin/shutdown -Fr' || true
+    deadline=$(( $(date +%s) + 1500 ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        sleep 30
+        # Raw ssh + ConnectTimeout so probes fail fast while the host is down.
+        # shellcheck disable=SC2086  # AIX_SSH_COMMON_OPTS intentionally word-splits into multiple ssh options
+        if boot_now=$(ssh $AIX_SSH_COMMON_OPTS -o ConnectTimeout=10 $AIX_SSH_DEST 'who -b' 2>/dev/null | tr -d '\r' | tr -s ' '); then
+            if [ -n "$boot_now" ] && [ "$boot_now" != "$boot_before" ]; then
+                echo "Host back up, new boot time: $boot_now"
+                return 0
+            fi
+            echo "Host still up — waiting for the reboot to take effect ($(( deadline - $(date +%s) ))s left)"
+        else
+            echo "Host unreachable ($(( deadline - $(date +%s) ))s left)"
+        fi
+    done
+    echo "ERROR: host did not reboot within 25 minutes (boot time still: $boot_before)" >&2
+    return 1
 }

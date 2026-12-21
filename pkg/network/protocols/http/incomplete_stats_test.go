@@ -124,3 +124,95 @@ func TestFlushMatchesOutOfOrderTransactionsByTimestamp(t *testing.T) {
 	assert.Equal(t, "/c", string(pathC))
 	assert.Equal(t, uint16(404), flushed[2].StatusCode())
 }
+
+func TestIncompleteBufferLimit(t *testing.T) {
+	cfg := config.New()
+	cfg.MaxHTTPStatsBuffered = 3
+	tel := NewTelemetry("http")
+	buffer := NewIncompleteBuffer(cfg, tel).(*incompleteBuffer)
+
+	now, err := ebpf.NowNanoseconds()
+	require.NoError(t, err)
+	newRequest := func(sport uint16, started int64) *EbpfEvent {
+		e := &EbpfEvent{Http: EbpfTx{
+			Request_fragment: requestFragment([]byte("GET /foo")),
+			Request_started:  uint64(started),
+		}}
+		e.Tuple.Sport = sport
+		return e
+	}
+	newResponse := func(sport uint16, lastSeen int64) *EbpfEvent {
+		e := &EbpfEvent{Http: EbpfTx{
+			Response_status_code: 200,
+			Response_last_seen:   uint64(lastSeen),
+		}}
+		e.Tuple.Sport = sport
+		return e
+	}
+	// telemetry counters are process-wide, so compare against the starting value
+	droppedBase := tel.dropped.Get()
+	dropped := func() int64 { return tel.dropped.Get() - droppedBase }
+	buffered := func() int {
+		n := 0
+		for _, parts := range buffer.data {
+			n += len(parts.requests) + len(parts.responses)
+		}
+		return n
+	}
+
+	// The limit applies to the transactions of a single connection.
+	for i := range 5 {
+		buffer.Add(newRequest(60000, now+int64(i)))
+	}
+	assert.Equal(t, 3, buffered())
+	assert.Equal(t, int64(2), dropped())
+
+	// The limit applies across connections.
+	buffer.Add(newRequest(60001, now))
+	buffer.Add(newResponse(60001, now))
+	assert.Equal(t, 3, buffered())
+	assert.Len(t, buffer.data, 1)
+	assert.Equal(t, int64(4), dropped())
+
+	// Requests kept by Flush count against the limit.
+	assert.Empty(t, buffer.Flush())
+	assert.Equal(t, 3, buffered())
+	buffer.Add(newRequest(60001, now))
+	assert.Equal(t, int64(5), dropped())
+
+	// At capacity, responses that pair with buffered requests are still accepted.
+	for i := range 4 {
+		buffer.Add(newResponse(60000, now+10+int64(i)))
+	}
+	assert.Equal(t, 6, buffered())
+	assert.Equal(t, int64(6), dropped())
+	joined := buffer.Flush()
+	require.Len(t, joined, 3)
+	for _, tx := range joined {
+		assert.Equal(t, uint16(200), tx.StatusCode())
+	}
+	assert.Zero(t, buffered())
+
+	// At capacity, requests that pair with buffered responses are still accepted.
+	for i := range 3 {
+		buffer.Add(newResponse(60004, now+10+int64(i)))
+	}
+	for i := range 4 {
+		buffer.Add(newRequest(60004, now+int64(i)))
+	}
+	assert.Equal(t, 6, buffered())
+	assert.Equal(t, int64(7), dropped())
+	require.Len(t, buffer.Flush(), 3)
+	assert.Zero(t, buffered())
+
+	// Space is reclaimed once requests age out.
+	for range 3 {
+		buffer.Add(newRequest(60002, now))
+	}
+	buffer.minAgeNano = 0
+	assert.Empty(t, buffer.Flush())
+	assert.Zero(t, buffered())
+	buffer.Add(newRequest(60003, now))
+	assert.Equal(t, 1, buffered())
+	assert.Equal(t, int64(7), dropped())
+}

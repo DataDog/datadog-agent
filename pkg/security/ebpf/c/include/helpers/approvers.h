@@ -137,28 +137,67 @@ static __always_inline int sample_entry_is_stale(struct sample_entry_t *entry, u
     return sample_entry_ttl_ns > 0 && (now - entry->last_refresh_ns) >= sample_entry_ttl_ns;
 }
 
+// get_net_syscall_tgid returns the tgid of the process that issued the syscall: the io_uring
+// submitter when the request is run by a worker thread, the current task otherwise.
+static u32 __attribute__((always_inline)) get_net_syscall_tgid(u64 syscall_pid_tgid) {
+    u64 pid_tgid = syscall_pid_tgid ? syscall_pid_tgid : bpf_get_current_pid_tgid();
+    return pid_tgid >> 32;
+}
+
+static u32 __attribute__((always_inline)) get_bind_tgid(struct syscall_cache_t *syscall) {
+    return get_net_syscall_tgid(syscall->bind.pid_tgid);
+}
+
+static u32 __attribute__((always_inline)) get_connect_tgid(struct syscall_cache_t *syscall) {
+    return get_net_syscall_tgid(syscall->connect.pid_tgid);
+}
+
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
 // first hit is sampled, later hits only emit a refresh heartbeat.
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(void *samples, u64 event_type, u32 limiter_key, u16 rate, u8 threshold, struct bind_connect_sample_key_t *key, struct syscall_cache_t *syscall) {
-    u64 sample_refresh_period_ns = 0;
-    LOAD_CONSTANT("sample_refresh_period_ns", sample_refresh_period_ns);
-
-    if (key->family != AF_INET && key->family != AF_INET6) {
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(
+    void *samples,
+    u64 event_type,
+    u32 limiter_key,
+    u64 enabled,
+    u16 rate,
+    u8 threshold,
+    u64 syscall_pid_tgid,
+    u16 family,
+    u16 port,
+    u16 protocol,
+    u64 *addr,
+    struct syscall_cache_t *syscall) {
+    // Sampling only feeds v2 profiles.
+    if (!enabled || !is_security_profile_v2_enabled()) {
         return DISCARDED;
     }
 
-    // ignore kworkers. key->pid is the process that issued the syscall, which differs from the
-    // current task for io_uring requests run by a worker thread
-    u32 pid = key->pid;
+    if (family != AF_INET && family != AF_INET6) {
+        return DISCARDED;
+    }
+
+    u32 pid = get_net_syscall_tgid(syscall_pid_tgid);
     if (IS_KERNEL_THREAD(pid)) {
         return DISCARDED;
     }
+
+    u64 sample_refresh_period_ns = 0;
+    LOAD_CONSTANT("sample_refresh_period_ns", sample_refresh_period_ns);
+
+    struct bind_connect_sample_key_t key;
+    __builtin_memset(&key, 0, sizeof(key));
+    key.pid = pid;
+    key.family = family;
+    key.port = port;
+    key.protocol = protocol;
+    key.addr[0] = addr[0];
+    key.addr[1] = addr[1];
 
     monitor_event_sample_total(event_type);
 
     u64 now = bpf_ktime_get_ns();
 
-    struct sample_entry_t *existing = bpf_map_lookup_elem(samples, key);
+    struct sample_entry_t *existing = bpf_map_lookup_elem(samples, &key);
     if (existing != NULL) {
         if (sample_entry_is_stale(existing, now)) {
             if (!sampling_admission_check(event_type, limiter_key, rate, threshold)) {
@@ -189,7 +228,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
         .cookie = gen_sample_cookie(),
         .last_refresh_ns = now,
     };
-    if (bpf_map_update_elem(samples, key, &new_entry, BPF_NOEXIST) < 0) {
+    if (bpf_map_update_elem(samples, &key, &new_entry, BPF_NOEXIST) < 0) {
         return DISCARDED;
     }
 
@@ -201,46 +240,39 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     return SAMPLED;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_connect_sample(struct bind_connect_sample_key_t *key, struct syscall_cache_t *syscall) {
-    // Sampling only feeds v2 profiles.
-    if (!is_security_profile_v2_enabled()) {
-        return DISCARDED;
-    }
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_connect_sample(struct syscall_cache_t *syscall) {
+    u64 enabled = 0;
+    LOAD_CONSTANT("event_sampling_connect_enabled", enabled);
+    u64 rate = 0;
+    LOAD_CONSTANT("event_sampling_connect_rate", rate);
+    u64 threshold = 40;
+    LOAD_CONSTANT("event_sampling_connect_threshold", threshold);
 
-    u64 event_sampling_connect_enabled = 0;
-    LOAD_CONSTANT("event_sampling_connect_enabled", event_sampling_connect_enabled);
-    u64 event_sampling_connect_rate = 0;
-    LOAD_CONSTANT("event_sampling_connect_rate", event_sampling_connect_rate);
-    u64 event_sampling_connect_threshold = 40;
-    LOAD_CONSTANT("event_sampling_connect_threshold", event_sampling_connect_threshold);
-
-    if (!event_sampling_connect_enabled) {
-        return DISCARDED;
-    }
-
-    return approve_bind_connect_sample(&connect_samples, EVENT_CONNECT, CONNECT_SAMPLE_LIMITER, event_sampling_connect_rate, (u8)event_sampling_connect_threshold, key, syscall);
+    return approve_bind_connect_sample(
+        &connect_samples, EVENT_CONNECT, CONNECT_SAMPLE_LIMITER,
+        enabled, rate, (u8)threshold,
+        syscall->connect.pid_tgid, syscall->connect.family, syscall->connect.port,
+        syscall->connect.protocol, syscall->connect.addr, syscall);
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_sample(struct bind_connect_sample_key_t *key, struct syscall_cache_t *syscall) {
-    // Sampling only feeds v2 profiles.
-    if (!is_security_profile_v2_enabled()) {
-        return DISCARDED;
-    }
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_sample(struct syscall_cache_t *syscall) {
+    u64 enabled = 0;
+    LOAD_CONSTANT("event_sampling_bind_enabled", enabled);
+    u64 rate = 0;
+    LOAD_CONSTANT("event_sampling_bind_rate", rate);
+    u64 threshold = 60;
+    LOAD_CONSTANT("event_sampling_bind_threshold", threshold);
 
-    u64 event_sampling_bind_enabled = 0;
-    LOAD_CONSTANT("event_sampling_bind_enabled", event_sampling_bind_enabled);
-    u64 event_sampling_bind_rate = 0;
-    LOAD_CONSTANT("event_sampling_bind_rate", event_sampling_bind_rate);
-    u64 event_sampling_bind_threshold = 60;
-    LOAD_CONSTANT("event_sampling_bind_threshold", event_sampling_bind_threshold);
-
-    if (!event_sampling_bind_enabled) {
-        return DISCARDED;
-    }
-
-    return approve_bind_connect_sample(&bind_samples, EVENT_BIND, BIND_SAMPLE_LIMITER, event_sampling_bind_rate, (u8)event_sampling_bind_threshold, key, syscall);
+    return approve_bind_connect_sample(
+        &bind_samples, EVENT_BIND, BIND_SAMPLE_LIMITER,
+        enabled, rate, (u8)threshold,
+        syscall->bind.pid_tgid, syscall->bind.family, syscall->bind.port,
+        syscall->bind.protocol, syscall->bind.addr, syscall);
 }
 
+// The *_approvers functions return the state of the first approver approving the event: the auid approver, the only
+// one returning ACCEPTED, comes first so that an event it approves bypasses the discarders whatever else approves it,
+// then the others from the cheapest to the most costly, approve_by_basename last.
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_auid(struct syscall_cache_t *syscall, u64 event_type) {
     u32 pid = bpf_get_current_pid_tgid() >> 32;
     struct pid_cache_t *pid_entry = (struct pid_cache_t *)bpf_map_lookup_elem(&pid_cache, &pid);
@@ -357,18 +389,18 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_in_upper_lay
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) chmod_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->setattr.dentry, EVENT_CHMOD);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_CHMOD);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_CHMOD);
+        state = approve_by_basename(syscall->setattr.dentry, EVENT_CHMOD);
     }
 
     return state;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) chown_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->setattr.dentry, EVENT_CHOWN);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_CHOWN);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_CHOWN);
+        state = approve_by_basename(syscall->setattr.dentry, EVENT_CHOWN);
     }
 
     return state;
@@ -416,17 +448,12 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_mmap_by_protect
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) mmap_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = DISCARDED;
-
-    if (syscall->mmap.dentry != NULL) {
-        state = approve_by_basename(syscall->mmap.dentry, EVENT_MMAP);
-    }
-
-    if (state == DISCARDED) {
-        state = approve_mmap_by_protection_flags(syscall);
-    }
+    enum SYSCALL_STATE state = approve_mmap_by_protection_flags(syscall);
     if (state == DISCARDED) {
         state = approve_mmap_by_flags(syscall);
+    }
+    if (state == DISCARDED && syscall->mmap.dentry != NULL) {
+        state = approve_by_basename(syscall->mmap.dentry, EVENT_MMAP);
     }
 
     return state;
@@ -442,18 +469,18 @@ static enum SYSCALL_STATE __attribute__((always_inline)) link_approvers(struct s
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) mkdir_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->mkdir.dentry, EVENT_MKDIR);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_MKDIR);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_MKDIR);
+        state = approve_by_basename(syscall->mkdir.dentry, EVENT_MKDIR);
     }
 
     return state;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) chdir_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->chdir.dentry, EVENT_CHDIR);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_CHDIR);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_CHDIR);
+        state = approve_by_basename(syscall->chdir.dentry, EVENT_CHDIR);
     }
 
     return state;
@@ -617,15 +644,15 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
 
 static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_OPEN);
+    if (state == DISCARDED) {
+        state = approve_by_in_upper_layer(EVENT_OPEN, &syscall->open.file);
+    }
     if (state == DISCARDED) {
         state = approve_open_by_flags(syscall);
     }
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_OPEN);
-    }
-    if (state == DISCARDED) {
-        state = approve_by_in_upper_layer(EVENT_OPEN, &syscall->open.file);
+        state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
     }
 
     if (state == DISCARDED && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
@@ -636,21 +663,21 @@ static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct s
 }
 
 static __always_inline enum SYSCALL_STATE rename_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->rename.src_dentry, EVENT_RENAME);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_RENAME);
     if (state == DISCARDED) {
-        state = approve_by_basename(syscall->rename.target_dentry, EVENT_RENAME);
+        state = approve_by_basename(syscall->rename.src_dentry, EVENT_RENAME);
     }
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_RENAME);
+        state = approve_by_basename(syscall->rename.target_dentry, EVENT_RENAME);
     }
 
     return state;
 }
 
 static __always_inline enum SYSCALL_STATE rmdir_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->rmdir.dentry, EVENT_RMDIR);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_RMDIR);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_RMDIR);
+        state = approve_by_basename(syscall->rmdir.dentry, EVENT_RMDIR);
     }
     return state;
 }
@@ -686,34 +713,29 @@ static __always_inline enum SYSCALL_STATE approve_splice_by_exit_flags(struct sy
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) splice_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = DISCARDED;
-
-    if (syscall->splice.dentry != NULL) {
-        state = approve_by_basename(syscall->splice.dentry, EVENT_SPLICE);
-    }
-
-    if (state == DISCARDED) {
-        state = approve_splice_by_exit_flags(syscall);
-    }
+    enum SYSCALL_STATE state = approve_splice_by_exit_flags(syscall);
     if (state == DISCARDED) {
         state = approve_splice_by_entry_flags(syscall);
+    }
+    if (state == DISCARDED && syscall->splice.dentry != NULL) {
+        state = approve_by_basename(syscall->splice.dentry, EVENT_SPLICE);
     }
 
     return state;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) unlink_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->unlink.dentry, EVENT_UNLINK);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_UNLINK);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_UNLINK);
+        state = approve_by_basename(syscall->unlink.dentry, EVENT_UNLINK);
     }
     return state;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) utime_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->setattr.dentry, EVENT_UTIME);
+    enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_UTIME);
     if (state == DISCARDED) {
-        state = approve_by_auid(syscall, EVENT_UTIME);
+        state = approve_by_basename(syscall->setattr.dentry, EVENT_UTIME);
     }
     return state;
 }
@@ -740,61 +762,50 @@ static enum SYSCALL_STATE __attribute__((always_inline)) sysctl_approvers(struct
     return DISCARDED;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) connect_approvers(struct syscall_cache_t *syscall) {
-    u32 key = 0;
-    struct u64_flags_filter_t *filter = bpf_map_lookup_elem(&connect_addr_family_approvers, &key);
-    u64 family = syscall->connect.family;
-    enum SYSCALL_STATE state = flag_approver(filter, syscall->type, family);
-
-    if (state == DISCARDED && (syscall->retval == 0 || syscall->retval == -EINPROGRESS || syscall->retval == -EAGAIN)) {
-        u32 pid = bpf_get_current_pid_tgid() >> 32;
-        struct bind_connect_sample_key_t conn_key;
-        __builtin_memset(&conn_key, 0, sizeof(conn_key));
-        conn_key.pid = pid;
-        conn_key.family = syscall->connect.family;
-        conn_key.port = syscall->connect.port;
-        conn_key.protocol = syscall->connect.protocol;
-        conn_key.addr[0] = syscall->connect.addr[0];
-        conn_key.addr[1] = syscall->connect.addr[1];
-
-        if (approve_connect_sample(&conn_key, syscall) == SAMPLED) {
-            return SAMPLED;
-        }
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_port(void *port_approvers, u64 event_type, u16 family, u16 be_port) {
+    if (family != AF_INET && family != AF_INET6) {
+        return DISCARDED;
     }
 
+    u16 port = ntohs(be_port);
+    if (port == 0) {
+        return DISCARDED;
+    }
+
+    u8 *approved = bpf_map_lookup_elem(port_approvers, &port);
+    if (approved && *approved) {
+        monitor_event_approved(event_type, FLAG_APPROVER_TYPE);
+        return APPROVED;
+    }
+
+    return DISCARDED;
+}
+
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_net_addr(void *family_approvers, void *port_approvers, u64 event_type, u16 family, u16 be_port) {
+    u32 key = 0;
+    struct u64_flags_filter_t *filter = bpf_map_lookup_elem(family_approvers, &key);
+    enum SYSCALL_STATE state = flag_approver(filter, event_type, family);
+    if (state == DISCARDED) {
+        state = approve_by_port(port_approvers, event_type, family, be_port);
+    }
     return state;
 }
 
-// get_bind_tgid returns the tgid of the process that issued the bind: the io_uring submitter when the
-// request is run by a worker thread, the current task otherwise
-static u32 __attribute__((always_inline)) get_bind_tgid(struct syscall_cache_t *syscall) {
-    u64 pid_tgid = syscall->bind.pid_tgid ? syscall->bind.pid_tgid : bpf_get_current_pid_tgid();
-    return pid_tgid >> 32;
+static enum SYSCALL_STATE __attribute__((always_inline)) connect_approvers(struct syscall_cache_t *syscall) {
+    enum SYSCALL_STATE state = approve_by_net_addr(&connect_addr_family_approvers, &connect_port_approvers, syscall->type, syscall->connect.family, syscall->connect.port);
+    if (state == DISCARDED && (syscall->retval == 0 || syscall->retval == -EINPROGRESS || syscall->retval == -EAGAIN)) {
+        return approve_connect_sample(syscall);
+    }
+    return state;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) bind_approvers(struct syscall_cache_t *syscall) {
-    u32 key = 0;
-    struct u64_flags_filter_t *filter = bpf_map_lookup_elem(&bind_addr_family_approvers, &key);
-    u64 family = syscall->bind.family;
-    enum SYSCALL_STATE state = flag_approver(filter, syscall->type, family);
-
+    enum SYSCALL_STATE state = approve_by_net_addr(&bind_addr_family_approvers, &bind_port_approvers, syscall->type, syscall->bind.family, syscall->bind.port);
     // Only sample successful binds: profiles drop failed ones, so a failure would take the
     // bind_samples entry and suppress a later successful bind to the same endpoint.
     if (state == DISCARDED && syscall->retval == 0) {
-        struct bind_connect_sample_key_t bind_key;
-        __builtin_memset(&bind_key, 0, sizeof(bind_key));
-        bind_key.pid = get_bind_tgid(syscall);
-        bind_key.family = syscall->bind.family;
-        bind_key.port = syscall->bind.port;
-        bind_key.protocol = syscall->bind.protocol;
-        bind_key.addr[0] = syscall->bind.addr[0];
-        bind_key.addr[1] = syscall->bind.addr[1];
-
-        if (approve_bind_sample(&bind_key, syscall) == SAMPLED) {
-            return SAMPLED;
-        }
+        return approve_bind_sample(syscall);
     }
-
     return state;
 }
 

@@ -1,0 +1,37 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "intake",
+    srcs = [
+        "card.go",
+        "payload.go",
+        "rank.go",
+        "sort.go",
+        "tagsets.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake",
+    visibility = ["//comp/dogstatsd/http/impl:__subpackages__"],
+    deps = [
+        "//comp/dogstatsd/http/impl/internal/stream",
+        "//pkg/proto/pbgo/dogstatsdhttp",
+    ],
+)
+
+dd_agent_go_test(
+    name = "intake_test",
+    srcs = [
+        "card_test.go",
+        "payload_test.go",
+        "rank_test.go",
+        "sort_test.go",
+        "tagsets_test.go",
+    ],
+    embed = [":intake"],
+    deps = [
+        "//comp/dogstatsd/http/impl/internal/stream",
+        "//pkg/proto/pbgo/dogstatsdhttp",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//encoding/protowire",
+    ],
+)

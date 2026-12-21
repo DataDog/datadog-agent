@@ -126,12 +126,6 @@ Package autodiscovery provides the autodiscovery component for the Datadog Agent
 Package config implements a component to handle agent configuration.  This
 component temporarily wraps pkg/config.
 
-### [comp/core/configfilesdiscovery](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configfilesdiscovery)
-
-*Datadog Team*: agent-discovery
-
-Package configfilesdiscovery defines the config files discovery component.
-
 ### [comp/core/configstream](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configstream)
 
 *Datadog Team*: fleet-automation
@@ -417,6 +411,28 @@ Package hostprofiler implements the "host-profiler" bundle,
 
 Package collector defines the host profiler collector component.
 
+## [comp/instrumentation](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation) (Component Bundle)
+
+*Datadog Team*: container-platform
+
+Package instrumentation provides the DatadogInstrumentation controller and product handlers.
+
+### [comp/instrumentation/apm](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/apm)
+
+Package apm defines the DatadogInstrumentation apm handler component.
+
+### [comp/instrumentation/checks](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/checks)
+
+Package checks defines the DatadogInstrumentation checks handler component.
+
+### [comp/instrumentation/controller](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/controller)
+
+Package controller defines the DatadogInstrumentation reconciliation component.
+
+### [comp/instrumentation/logs](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/logs)
+
+Package logs defines the DatadogInstrumentation logs handler component.
+
 ## [comp/kubeactions](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/kubeactions) (Component Bundle)
 
 *Datadog Team*: container-integrations
@@ -585,7 +601,7 @@ Package forwarder exposes the event platform forwarder for netflow.
 
 ## [comp/netflow](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/netflow) (Component Bundle)
 
-*Datadog Team*: ndm-integrations
+*Datadog Team*: network-device-monitoring-integrations
 
 Package netflow implements the "netflow" bundle, which listens for netflow
 packets, processes them, and forwards relevant data to the backend.
@@ -965,6 +981,12 @@ Package logonduration provides a component that monitors the duration of a user 
 
 Package metriclookback defines the metric lookback component.
 
+### [comp/ndm/rcconfig](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndm/rcconfig)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package rcconfig reports which network devices NDM Remote Configuration schedules.
+
 ### [comp/ndmconnectivitycheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmconnectivitycheck)
 
 *Datadog Team*: network-device-monitoring-core
@@ -980,7 +1002,7 @@ devices it finds to Network Device Monitoring. It never schedules a check.
 
 ### [comp/networkconfigmanagement](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkconfigmanagement)
 
-*Datadog Team*: ndm-integrations
+*Datadog Team*: network-device-monitoring-integrations
 
 Package networkconfigmanagement provides the component for retrieving network device configurations.
 
@@ -1024,7 +1046,7 @@ Package publishermetadatacache provides a cache for Windows Event Log publisher 
 
 ### [comp/rdnsquerier](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/rdnsquerier)
 
-*Datadog Team*: ndm-integrations network-path
+*Datadog Team*: network-device-monitoring-integrations network-path
 
 Package rdnsquerier provides the reverse DNS querier component.
 

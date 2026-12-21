@@ -14,6 +14,9 @@ GPU e2e tests are located in `test/new-e2e/tests/gpu/` and verify GPU monitoring
 ### Kubernetes Tests
 - `TestGPUK8sSuiteUbuntu2204`: Tests GPU monitoring in Kubernetes on Ubuntu 22.04
 - `TestGPUMokkaK8sSuite`: Tests GPU monitoring in Kubernetes on a CPU-only kind cluster, with two NVIDIA T4 GPUs simulated by Mokka (see [Mokka (simulated GPUs)](#mokka-simulated-gpus))
+- `TestGPUMokkaTimeSlicingK8sSuite`: Tests GPU time-slicing detection on a CPU-only kind cluster, with one NVIDIA T4 GPU simulated by Mokka and shared into 4 replicas by the NVIDIA GPU Operator's device plugin
+- `TestGPUMokkaKAISuite`: Tests the KAI Scheduler integration (`job_scheduler*` and `kai_*` tags on container and allocated-GPU metrics) on the same Mokka setup, with KAI installed by `kindvm.WithKAIScheduler`
+- `TestGPUMokkaKueueSuite`: Tests the Kueue integration (`job_scheduler*` and `kueue_*` tags on container and allocated-GPU metrics) on the same Mokka setup, with Kueue installed by `kindvm.WithKueue`
 
 ## Key Components
 
@@ -22,6 +25,9 @@ GPU e2e tests are located in `test/new-e2e/tests/gpu/` and verify GPU monitoring
 - `provisioner.go`: Infrastructure provisioning logic
 - `capabilities.go`: Environment-specific capabilities (host vs k8s)
 - `mokka_provisioner.go`, `mokka_test.go`: Mokka suite (simulated GPUs)
+- `mokka_timeslicing_test.go`: Mokka time-slicing suite
+- `mokka_kai_test.go`, `mokka_kueue_test.go`: KAI Scheduler and Kueue suites on Mokka
+- `mokka_scheduler_helpers_test.go`: Shared helpers to run a one-GPU Job through a batch scheduler and check its tags
 
 ### Test Cases
 
@@ -35,6 +41,8 @@ GPU e2e tests are located in `test/new-e2e/tests/gpu/` and verify GPU monitoring
 8. **TestGPUResourcesPublished**: Checks that each physical GPU from the host’s nvidia-smi inventory produces a gpu_device event in fakeintake with the expected source, Agent hostname, TTL, model, driver, and PCI bus ID.
 9. **TestZZAgentDidNotRestart**: Ensures agent didn't restart during tests
 10. **TestMockGPUAllocationTags** (Mokka suite only): A pod requesting one GPU gets its tags on the metrics of exactly one GPU
+11. **TestTimeSlicedGPUMetrics** (Mokka time-slicing suite only): Pods holding 1 and 2 replicas of a time-sliced GPU get `gpu_sharing_mode:time-slicing` and their `gpu.device.sharing_replicas_used`, and the GPU reports its `gpu.device.sharing_replicas`
+12. **TestKAIJobTags** (KAI suite only) and **TestKueueJobTags** (Kueue suite only): A one-GPU Job submitted through the scheduler gets the scheduler tags (`tags.Scheduler`, `tags.SchedulerQueue`, and the scheduler-specific queue tags) on `container.memory.usage` and on the `gpu.core.limit` of the allocated GPU only. `assertSchedulerTags` also checks that `tags.SchedulerWorkload` and the scheduler workload tag (`kai_pod_group` or `kueue_workload`) name the same workload. For Kueue, `tags.SchedulerQueue` is the ClusterQueue, not the LocalQueue. Tag names come from `comp/core/tagger/tags`, so the suites follow the Agent.
 
 ## Provisioning
 
@@ -135,6 +143,13 @@ injects it into containers with an NRI plugin. The reusable pieces live in the e
 
 - `components/kubernetes/mokka`: installs the `nvml-mock` chart (pinned version) and the NVIDIA
   device plugin, so nodes advertise `nvidia.com/gpu`.
+- `mokka.WithGPUOperator(...)`: deploys the NVIDIA GPU Operator (pinned version) instead of the
+  standalone device plugin, following [NVIDIA's overlay](https://nvidia.github.io/k8s-test-infra/guides/gpu-operator/).
+  Its GPU Feature Discovery labels the nodes (`nvidia.com/gpu.*`), and
+  `mokka.WithGPUOperatorDevicePluginConfig` sets the device plugin config, e.g. time-slicing.
+  It must be the only `WithMokka` installation: the operator deploys its device plugin on every
+  Mokka node, so it can't share the cluster with another GPU pool. With the operator, the
+  devices are injected through CDI, so `NVIDIA_VISIBLE_DEVICES` is `void` in GPU containers.
 - `kindvm.WithMokka(...)`: installs it before the Agent and adds `mokka.AgentHelmValues()`
   (the `nvml-mock.nvidia.com/devices` pod annotation, and an empty `gpuMonitoring.runtimeClassName`).
   Call it once per GPU pool (`mokka.WithName`, `mokka.WithNodeSelector`) to mix profiles.
@@ -154,7 +169,10 @@ Gotchas:
 - The Mokka, KAI Scheduler and Kueue charts are pulled by Pulumi on the machine that runs the test
   (the CI runner in CI), not by the VM, so the hosts they come from (`ghcr.io`, and `registry.k8s.io`
   for Kueue) must be reachable from it: in CI that means the egress ACL of the datadog-agent GitLab
-  project. Locally the suites work as long as your machine can reach them.
+  project. Locally the suites work as long as your machine can reach them. `registry.k8s.io`
+  redirects chart downloads to `us-east4-docker.pkg.dev`, which that ACL still blocks, so
+  `TestGPUMokkaKueueSuite` is not in the `new-e2e-gpu-mokka` CI matrix yet (see
+  `.gitlab/test/e2e/e2e_gpu.yml` for when to add it back).
 - Set `E2E_GPU_CHART_MIRROR` to a registry that mirrors `ghcr.io` and `registry.k8s.io` under the
   `ghcr` and `k8s` prefixes (for example an internal ECR with pull-through caches) to pull the charts through it.
   If the registry is one of the `imagePullRegistry` ones, the charts are pulled with their credentials.

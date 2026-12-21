@@ -2,6 +2,86 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+Pinned to datadog-agent v7.86.3: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7863>`_.
+
+
+.. _Release Notes_7.86.2:
+
+7.86.2
+======
+
+.. _Release Notes_7.86.2_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-16
+Pinned to datadog-agent v7.86.2: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7862>`_.
+
+
+.. _Release Notes_7.86.2_New Features:
+
+New Features
+------------
+
+- Add ``admission_controller.auto_instrumentation.excluded_containers`` to
+  add to the built-in APM container exclusion list. The setting defaults to an
+  empty list; ``istio-proxy`` is always excluded.
+  Exact-name matches skip library and tracing configuration injection while
+  preserving Agent connection settings, socket mounts, and standard tags.
+  The comma-separated environment variable is
+  ``DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS``.
+
+
+.. _Release Notes_7.86.1:
+
+7.86.1
+======
+
+.. _Release Notes_7.86.1_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-09
+Pinned to datadog-agent v7.86.1: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7861>`_.
+
+
+.. _Release Notes_7.86.1_Bug Fixes:
+
+Bug Fixes
+---------
+
+- Fix a request to Datadog that never completes blocking the refresh of all
+  external metrics, which made every ``DatadogMetric`` and every HPA external
+  metric stale. Requests to Datadog now time out after
+  ``external_metrics_provider.endpoint_timeout`` seconds (default ``30``, ``0``
+  disables the timeout) and are reported as failed, while the results of the
+  other requests are still used. The timeout applies to every request sent to
+  every endpoint, and requests are sent in batches, so a refresh with several
+  stalled requests can still take a multiple of it. Requests that
+  legitimately take longer than the default now fail, increase the setting if
+  you have such requests. A warning is logged at startup if the timeout is not
+  lower than the default ``external_metrics_provider.max_age``.
+
+- Fix the external metrics provider failing to refresh all ``DatadogMetric`` queries
+  with ``missing result from reply`` when a query too long to be sent to Datadog
+  (more than about 7000 URL-escaped characters) was batched first. A query that is
+  too long is now consistently skipped on its own, wherever it is in the batch, and
+  no longer affects the other queries.
+
+
 .. _Release Notes_7.86.0:
 
 7.86.0

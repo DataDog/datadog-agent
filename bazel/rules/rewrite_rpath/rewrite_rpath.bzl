@@ -42,7 +42,8 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
     The selected rpath rewriter toolchain provides separate tools for regular
     files and TreeArtifacts. A `None` tool means rpath rewriting is not
     applicable for that artifact kind on the target platform; in that case, the
-    original input is returned unchanged and no copy action is registered.
+    output is a symlink to the original input, so that it still belongs to the
+    rule's package.
 
     Args:
       ctx: the rule context.
@@ -60,8 +61,7 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
 
     Returns:
       A list of rewritten outputs, in the same order as inputs. Rewritten
-      artifacts preserve the input basename. On platforms where rewriting is a
-      no-op, some or all entries may be the original inputs.
+      artifacts preserve the input basename.
     """
     toolchain = ctx.toolchains[_RPATH_REWRITER_TOOLCHAIN]
 
@@ -70,17 +70,17 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         target = input.target
         tool = toolchain.tree_rewriter_tool if target.is_directory else toolchain.rewriter_tool
 
-        # No-op: just pass this input through.
-        if tool == None:
-            outputs.append(target)
-            continue
-
         if target.is_directory:
             output = ctx.actions.declare_directory("patched_dirs/" + target.basename)
         else:
             # Namespace the output by the rule's name so multiple rewrite_rpath
             # instances sharing the same input basename don't collide.
             output = ctx.actions.declare_file("patched/" + ctx.label.name + "/" + target.basename)
+
+        if tool == None:
+            ctx.actions.symlink(output = output, target_file = target)
+            outputs.append(output)
+            continue
 
         resolved_rpath = relative_rpath(input, rpath) if relative else rpath
 
@@ -89,10 +89,14 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         args.add(resolved_rpath)
         args.add(output.path)
         ctx.actions.run(
+            mnemonic = "DdRewriteRpathTree" if target.is_directory else "DdRewriteRpath",
             inputs = [target],
             outputs = [output],
             arguments = [args],
             executable = tool,
+            # Large patched binaries are cheap to rebuild locally and saturate
+            # remote cache uploads; local --disk_cache still caches them.
+            execution_requirements = {"no-remote-cache": ""},
             toolchain = _RPATH_REWRITER_TOOLCHAIN,
         )
         outputs.append(output)

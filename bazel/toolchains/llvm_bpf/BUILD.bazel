@@ -35,3 +35,13 @@ alias(
     }),
     tags = ["manual"],
 )
+
+alias(
+    name = "clang-bpf",
+    actual = select({
+        "//:linux_x86_64": "@llvm_bpf_amd64//:clang-bpf",
+        "//:linux_arm64": "@llvm_bpf_arm64//:clang-bpf",
+    }),
+    tags = ["manual"],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)

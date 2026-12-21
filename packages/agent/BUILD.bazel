@@ -11,6 +11,7 @@ string_flag(
     # These values match omnibus, minus fips.
     values = [
         "base",
+        "dogstatsd",
         "heroku",
         "iot",
         "recorder",
@@ -25,6 +26,11 @@ alias(
 config_setting(
     name = "base_flavor",
     flag_values = {"//packages/agent:flavor": "base"},
+)
+
+config_setting(
+    name = "dogstatsd_flavor",
+    flag_values = {"//packages/agent:flavor": "dogstatsd"},
 )
 
 config_setting(
@@ -107,4 +113,12 @@ config_setting(
 config_setting(
     name = "distribution_suse",
     flag_values = {"//packages/agent:host_distribution": "suse"},
+)
+
+alias(
+    name = "license_files_install",
+    actual = select({
+        "@platforms//os:linux": "//packages/agent/linux:license_files_install",
+        "//conditions:default": "//packages/agent/dependencies:license_files_install",
+    }),
 )

@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -61,8 +62,8 @@ from tasks.libs.ciproviders.gitlab_api import (
     resolve_gitlab_ci_configuration,
 )
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.git import get_current_branch
-from tasks.libs.common.utils import get_build_flags
+from tasks.libs.common.git import get_common_ancestor, get_current_branch
+from tasks.libs.common.utils import get_build_flags, join_command
 from tasks.libs.pipeline.tools import GitlabJobStatus, loop_status
 from tasks.libs.releasing.json import load_release_json
 from tasks.libs.releasing.version import VERSION_RE, check_version
@@ -77,6 +78,7 @@ from tasks.system_probe import (
     TEST_HELPER_CBINS,
     TEST_PACKAGES_LIST,
     bazel_build_ebpf,
+    build_dyninst_test_programs_with_bazel,
     build_rust_binaries,
     check_for_ninja,
     compute_go_parallelism,
@@ -85,7 +87,6 @@ from tasks.system_probe import (
     get_sysprobe_test_buildtags,
     get_test_timeout,
     go_package_dirs,
-    ninja_add_dyninst_test_programs,
     setup_runtime_clang,
 )
 
@@ -858,6 +859,8 @@ def prepare(
         stack = "ci"
         return _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only)
 
+    _check_local_kmt_host(arch_obj)
+
     if stack is None:
         raise Exit("stack is required")
 
@@ -874,6 +877,19 @@ def prepare(
     _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only, domains=domains)
 
 
+def _check_local_kmt_host(arch_obj: Arch) -> bool:
+    """Return True if local KMT builds must run in the compiler container, False to run natively."""
+    host_os = platform.system()
+    host_arch = Arch.local()
+    if host_arch.kmt_arch != arch_obj.kmt_arch:
+        raise Exit(
+            f"Building {arch_obj.kmt_arch} KMT bundles requires a matching {arch_obj.kmt_arch} host "
+            f"(detected {host_os} {host_arch.kmt_arch}). "
+            f"Run `dda inv kmt.prepare` / `dda inv kmt.test` from a matching {arch_obj.kmt_arch} host."
+        )
+    return host_os != "Linux"
+
+
 def _prepare(
     ctx: Context,
     stack: str,
@@ -885,42 +901,19 @@ def _prepare(
     compile_only=False,
     domains: list[LibvirtDomain] | None = None,
 ):
-    if not ci:
-        cc = get_compiler(ctx)
-
-    pkgs = ""
-    if packages:
-        pkgs = f"--packages {packages}"
-
-    inv_echo = "-e" if ctx.config.run["echo"] else ""
-
-    info(f"[+] Compiling artifacts for {arch_obj}, component = {component}")
-    if component == "security-agent":
-        if ci:
-            kmt_secagent_prepare(ctx, stack, arch_obj, packages, verbose, ci)
-        else:
-            cc.exec(
-                f"git config --global --add safe.directory {CONTAINER_AGENT_PATH} && dda inv -- {inv_echo} kmt.kmt-secagent-prepare --stack={stack} {pkgs} --arch={arch_obj.name}",
-                run_dir=CONTAINER_AGENT_PATH,
-                buildbarn_token=True,
-            )
-    elif component == "system-probe":
-        if ci:
-            kmt_sysprobe_prepare(ctx, arch_obj, ci=True)
-        else:
-            cc.exec(
-                f"git config --global --add safe.directory {CONTAINER_AGENT_PATH} && dda inv -- {inv_echo} kmt.kmt-sysprobe-prepare --stack={stack} {pkgs} --arch={arch_obj.name}",
-                run_dir=CONTAINER_AGENT_PATH,
-                buildbarn_token=True,
-            )
-    else:
-        raise Exit(f"Component can only be 'system-probe' or 'security-agent'. {component} not supported.")
-
-    info(f"[+] Preparing helper binaries for {arch_obj}")
-
     paths = KMTPaths(stack, arch_obj)
 
+    info(f"[+] Compiling artifacts for {arch_obj}, component = {component}")
+    if component not in ("security-agent", "system-probe"):
+        raise Exit(f"Component can only be 'system-probe' or 'security-agent'. {component} not supported.")
+
     if ci:
+        if component == "security-agent":
+            kmt_secagent_prepare(ctx, stack, arch_obj, packages, verbose, ci)
+        else:
+            kmt_sysprobe_prepare(ctx, arch_obj, ci=True)
+
+        info(f"[+] Preparing helper binaries for {arch_obj}")
         # In CI, these binaries are always present
         clang_path = CLANG_PATH_CI
 
@@ -935,20 +928,18 @@ def _prepare(
         for src, dst in copy_static_files.items():
             ctx.run(f"install -D {src} {dst}")
     else:
-        bazel(
-            "run",
-            f"//internal/tools:install_gotestsum_linux_{arch_obj.kmt_arch}",
-            "--",
-            f"--destdir={paths.dependencies / "go/bin"}",
-        )
-
-        # We cannot use the pre-built local clang binary, as it
-        # might not be built for the target architecture.
-        clang_path = paths.tools / "clang-bpf"
-        setup_runtime_clang(ctx, arch_obj, paths.tools)
-
-        # Later on, we will copy these binaries to the target VMs
-        # We do not copy them to the same locations we do in CI, as here we want arch-specific paths
+        use_container = _check_local_kmt_host(arch_obj)
+        paths.arch_dir.mkdir(exist_ok=True, parents=True)
+        bundle = "secagent" if component == "security-agent" else "sysprobe"
+        flags = [f"--//bazel/kmt:packages={packages}"] if component == "system-probe" and packages else []
+        target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
+        if use_container:
+            container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()
+            bazel_cmd = join_command(["bazel", "run", *flags, target, "--", f"--destdir={container_destdir}"])
+            get_compiler(ctx).exec(bazel_cmd, run_dir=CONTAINER_AGENT_PATH, buildbarn_token=True)
+        else:
+            bazel("run", *flags, target, "--", f"--destdir={paths.arch_dir}")
+        clang_path = paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf"
 
     if ci or compile_only:
         return
@@ -1019,7 +1010,7 @@ def build_target_packages(filter_packages: list[str], build_tags: list[str]):
 
 def build_object_files(ctx, arch: Arch):
     info("[+] Building eBPF object files via Bazel...")
-    bazel_build_ebpf(ctx, arch, verify=True)
+    bazel_build_ebpf(ctx, arch, verify=True, tests=True)
 
 
 def compute_package_dependencies(ctx: Context, packages: list[str], build_tags: list[str]) -> dict[str, set[str]]:
@@ -1103,6 +1094,9 @@ def kmt_sysprobe_prepare(
         packages=[os.path.relpath(p, os.getcwd()) for p in target_packages],
     )
 
+    info("[+] Building dyninst test programs with Bazel...")
+    build_dyninst_test_programs_with_bazel(kmt_paths.sysprobe_tests)
+
     info("[+] Generating build instructions..")
     with open(nf_path, 'w') as ninja_file:
         nw = NinjaWriter(ninja_file)
@@ -1119,12 +1113,6 @@ def kmt_sysprobe_prepare(
         ninja_define_rules(nw, debug=True, ci=ci)
         ninja_build_dependencies(ctx, nw, kmt_paths, go_path, arch)
         ninja_copy_ebpf_files(nw, "system-probe", kmt_paths, arch)
-        ninja_add_dyninst_test_programs(
-            ctx,
-            nw,
-            kmt_paths.sysprobe_tests,
-            go_path,
-        )
 
         build_tags = get_sysprobe_test_buildtags(False, False)
         for pkg in target_packages:
@@ -1361,6 +1349,8 @@ def test(
 
     if not quick:
         for arch in used_archs:
+            _check_local_kmt_host(arch)
+        for arch in used_archs:
             info(f"[+] Preparing {component} for {arch}")
             _prepare(ctx, stack, component, arch, packages=packages, verbose=verbose, domains=domains)
 
@@ -1374,6 +1364,7 @@ def test(
     paths = KMTPaths(stack, Arch.local())  # Arch is not relevant to the test result paths, which is what we want now
     shutil.rmtree(paths.test_results, ignore_errors=True)  # Reset test-results folder
 
+    extra_env = _build_test_extra_env(ctx, component, test_extra_env)
     run_config = build_run_config(run, pkgs)
     with tempfile.NamedTemporaryFile(mode='w') as tmp:
         json.dump(run_config, tmp)
@@ -1382,19 +1373,29 @@ def test(
         remote_run_config = os.path.join(remote_tmp, os.path.basename(tmp.name))
 
         args = [
-            f"-packages-run-config {remote_run_config}",
-            f"-retry {retry}",
-            "-verbose" if test_logs else "",
-            f"-run-count {run_count}",
-            f"-test-root /opt/{component}-tests",
-            f"-extra-params {test_extra_arguments}" if test_extra_arguments is not None else "",
-            f"-extra-env {test_extra_env}" if test_extra_env is not None else "",
-            "-test-tools /opt/testing-tools",
+            "/opt/micro-vm-init.sh",
+            "-packages-run-config",
+            remote_run_config,
+            "-retry",
+            str(retry),
+            "-run-count",
+            str(run_count),
+            "-test-root",
+            f"/opt/{component}-tests",
+            "-test-tools",
+            "/opt/testing-tools",
         ]
+        if test_logs:
+            args.append("-verbose")
+        if test_extra_arguments is not None:
+            args.extend(["-extra-params", test_extra_arguments])
+        if extra_env:
+            args.extend(["-extra-env", extra_env])
+        init_cmd = join_command(args)
         for d in domains:
             info(f"[+] Running tests on {d}")
             d.copy(ctx, f"{tmp.name}", remote_tmp)
-            d.run_cmd(ctx, f"/opt/micro-vm-init.sh {' '.join(args)}", verbose=verbose, allow_fail=True)
+            d.run_cmd(ctx, init_cmd, verbose=verbose, allow_fail=True)
 
             info(f"[+] Showing summary of results for {d}")
             d.run_cmd(ctx, "/opt/testing-tools/test-json-review", verbose=verbose, allow_fail=True)
@@ -1406,6 +1407,15 @@ def test(
 
     info("[+] All domains finished, showing summary table of test results")
     show_last_test_results(ctx, stack)
+
+
+def _build_test_extra_env(ctx: Context, component: str, test_extra_env: str | None) -> str:
+    parts: list[str] = []
+    if component == "security-agent":
+        parts.append(f"DD_CWS_GIT_ANCESTOR_ON_MAIN={get_common_ancestor(ctx, 'HEAD')}")
+    if test_extra_env:
+        parts.append(test_extra_env)
+    return " ".join(parts)
 
 
 def build_layout(ctx, domains, layout: str, verbose: bool):

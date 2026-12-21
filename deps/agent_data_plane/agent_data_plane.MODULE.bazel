@@ -1,18 +1,18 @@
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-VERSION = "1.9.0"
+VERSION = "1.9.6"
 
 SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki"
 
 HASHES = {
-    "linux-amd64": "e78965d1f3ce12ec46144dc521933ad121c56a1d2f0f85e54aeabf7041e781d2",
-    "linux-arm64": "c19fac87b3190b927af4dd8a7099e92090fed831689e32d5ce36482b47240d41",
-    "fips-linux-amd64": "ba55811e29a238b7a2548f178bf004ed0527175d9f3773fecd80c0e8b68c64ee",
-    "fips-linux-arm64": "cfb3a374e92901eed01f412227513cd673980992d63853d015991c7378277531",
-    "darwin-amd64": "d04147f60e4f7019b52cf4e97574c359de85ed1b8744f19a8c48dc8e8faa834b",
-    "darwin-arm64": "276d67f7dae1b522c97d37810b87b9b6237002255509189ce41e0cab428a593a",
-    "windows-amd64": "b16da0bd2ca54370b212247e162148ddf2aab08f43f5cd1e5a1575ca2550fd39",
-    "windows-amd64-fips": "fb223acd57870d811901c53b6dfcffdb122e1580f5ac10699516d53cb98b9fcd",
+    "linux-amd64": "b69595201959bfb9d052fd9704bb09a141d016d2f343f3793f20b3311a891a1f",
+    "linux-arm64": "ad726efe7a3e6401d2ab6cf22c9767875f3ff703fd9fe0744f2d1cdf48277e3d",
+    "fips-linux-amd64": "5155dd5f226c67c99e71bc0a2092479d977a19480936b8c3d9184b8847ff9cb9",
+    "fips-linux-arm64": "91256d7d3bfa1b2784e97b4c14acb5d4032736190ded066fe3a98ab22988f238",
+    "darwin-amd64": "3f3b9c02c33947c89ea2dd7c4ffa081a86f1d12e2e6f28750b2d966dad3f94be",
+    "darwin-arm64": "132576f8254c21772fc704f150c0d68fd05c664050f3680bb163dfb0a030a32b",
+    "windows-amd64": "7bbee2febeed7b7f697a6a8bd39f2591b13da5798b1950a982439ecafb449aa4",
+    "windows-amd64-fips": "f25c28c20a73f2776258cc1c2ce4afe0ffab23aed82e3fc07d2a4d74e008a142",
 }
 
 _BUILD_FILE_CONTENT = """\

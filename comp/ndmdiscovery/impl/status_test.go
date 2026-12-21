@@ -26,9 +26,7 @@ func newStatusTestDiscovery(t *testing.T, workers int64) (*ndmDiscovery, *memCur
 	cursors := newMemCursorStore()
 	sw := newTestSweeper(t, answerAll(), &recordingReporter{}, cursors, workers)
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		Workers:      workers,
-		MaxAddresses: 65536,
-		Credentials:  testSchedulerStore(),
+		Credentials: testSchedulerStore(),
 	})
 	return &ndmDiscovery{log: logmock.New(t), sched: s, enabled: true}, cursors
 }
@@ -194,15 +192,15 @@ func TestScheduleRecordsTheRangesItRejects(t *testing.T) {
 
 	errs := comp.Schedule([]ndmdiscovery.Range{
 		{ID: "ad-1", NetworkAddress: "10.0.0.0/24", Probes: snmp},
-		{ID: "ad-big", NetworkAddress: "11.0.0.0/12", Probes: snmp},
+		{ID: "ad-big", NetworkAddress: "2001:db8::/64", Probes: snmp},
 	})
 
 	require.Contains(t, errs, "ad-big")
 	got := statusProvider{d: d}.status()
 	require.Len(t, got.Rejected, 1)
 	assert.Equal(t, "ad-big", got.Rejected[0].ID)
-	assert.Equal(t, "11.0.0.0/12", got.Rejected[0].NetworkAddress)
-	assert.Contains(t, got.Rejected[0].Error, "exceeds the maximum of 65536")
+	assert.Equal(t, "2001:db8::/64", got.Rejected[0].NetworkAddress)
+	assert.Contains(t, got.Rejected[0].Error, "IPv4")
 	require.Len(t, got.Ranges, 1)
 	assert.Equal(t, "ad-1", got.Ranges[0].ID)
 
@@ -241,11 +239,12 @@ func TestStatusShowsANewRunBeforeItsFirstChunkCompletes(t *testing.T) {
 	scanner := newBlockingScanner()
 	sw := newTestSweeper(t, &scanner.recordingScanner, &recordingReporter{}, cursors, 10)
 	sw.newRunID = func() string { return "run-new" }
-	d := &ndmDiscovery{log: logmock.New(t), sched: newScheduler(sw, logmock.New(t), schedulerOptions{Workers: 10, MaxAddresses: 65536})}
+	d := &ndmDiscovery{log: logmock.New(t), sched: newScheduler(sw, logmock.New(t), schedulerOptions{})}
 	addStatusRange(d, testRangeConfig("ad-1", "10.0.0.0/24"))
 
+	req := testSweepRequest(t, "10.0.0.0/24", nil)
 	done := make(chan error, 1)
-	go func() { done <- sw.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil)) }()
+	go func() { done <- sw.sweep(context.Background(), req) }()
 	<-scanner.entered
 
 	r := statusAt(d, statusNowMs).Ranges[0]

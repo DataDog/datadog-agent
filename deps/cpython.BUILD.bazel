@@ -3,7 +3,6 @@ load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dep
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//deps/cpython:macros.bzl", "cpython_frozen_modules", "cpython_shared_modules")
 load("@@//deps/cpython:srcs.bzl", "BUILTIN_MODULES", "FROZEN_MODULES", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS", "MACOS_SHARED_MODULES", "MODULE_SRCS", "OBJECT_SRCS", "PARSER_SRCS", "PLATFORMS", "PYTHON_SRCS", "SHARED_MODULES", "sysconfig_vars")
-load("@//deps/openssl:version.bzl", "OPENSSL_VERSION")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
@@ -11,10 +10,11 @@ load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR", "PYTHON_MAJOR_MINOR_FLAT", "PYTHON_SOURCE_URL", "PYTHON_VERSION")
+load("@openssl_constants//:constants.bzl", OPENSSL_VERSION = "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@pythons_hub//:versions.bzl", "DEFAULT_PYTHON_VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "pkg_mklink", "strip_prefix")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -39,19 +39,16 @@ package_metadata(
 license(
     name = "license",
     # 2.0 is the version of the python license, not the python code version.
-    license_kinds = ["@rules_license//licenses/spdx:Python-2.0"],
+    kind = "@package_metadata//licenses/spdx:Python-2.0",
     # Instead of the LICENSE file upstream, we use the license text previously approved
     # and locally cached at https://dd-agent-omnibus.s3.amazonaws.com/licenses/Python-2.0"
     # Switching to the upstream one would add historical notes that point to obsolete
     # license terms, making the actual license obligations less clear and costing 4K of disk space.
-    license_text = "@@//third_party/licenses:text/Python-2.0",
+    text = "@@//third_party/licenses:text/Python-2.0",
     visibility = ["//visibility:public"],
 )
 
 DEFAULT_PYTHON = "@python_{}//:python3".format(DEFAULT_PYTHON_VERSION.replace(".", "_"))
-
-# The interpreter alone is not enough to run it remotely: it needs its stdlib next to it.
-DEFAULT_PYTHON_FILES = "@python_{}//:files".format(DEFAULT_PYTHON_VERSION.replace(".", "_"))
 
 LINUX_SO = "libpython{}.so.1.0".format(PYTHON_MAJOR_MINOR)
 
@@ -401,6 +398,7 @@ cc_library(
 cc_library(
     name = "core",
     srcs = PARSER_SRCS + OBJECT_SRCS + PYTHON_SRCS + MODULE_SRCS + select({
+        "@platforms//os:aix": [":config_c"],
         "@platforms//os:macos": [":config_c"],
         "//conditions:default": [
             "Python/asm_trampoline.S",
@@ -409,6 +407,10 @@ cc_library(
     }),
     copts = COPTS,
     linkopts = select({
+        "@platforms//os:aix": [
+            "-lm",
+            "-pthread",
+        ],
         "@platforms//os:macos": [
             "-framework",
             "CoreFoundation",
@@ -446,10 +448,7 @@ cc_library(
         condition: [
             'PLATFORM=\\"{}\\"'.format(platform["machdep"]),
             'MULTIARCH=\\"{}\\"'.format(platform["multiarch"]),
-            'SOABI=\\"cpython-{}-{}\\"'.format(
-                PYTHON_MAJOR_MINOR_FLAT,
-                platform["multiarch"],
-            ),
+            'SOABI=\\"{}\\"'.format(platform["soabi"]),
         ]
         for condition, platform in PLATFORMS.items()
     }),
@@ -525,6 +524,7 @@ cc_shared_library(
     }),
     target_compatible_with = UNIX_ONLY,
     user_link_flags = select({
+        "@platforms//os:aix": [],
         "@platforms//os:macos": ["-Wl,-install_name,@rpath/libpython{}.dylib".format(PYTHON_MAJOR_MINOR)],
         "//conditions:default": ["-Wl,-soname," + LINUX_SO],
     }),
@@ -563,6 +563,7 @@ cc_binary(
     copts = COPTS,
     dynamic_deps = [":libpython"],
     linkopts = select({
+        "@platforms//os:aix": [],
         "@platforms//os:macos": [
             "-Wl,-rpath,@loader_path/../lib",
             # From upstream's LINKFORSHARED: macOS fixes the main thread stack size at
@@ -697,7 +698,8 @@ dd_cc_packaged(
     mode = "0755",
 )
 
-# The excludes mirror what upstream's libinstall (Makefile.pre.in) leaves out.
+# The excludes mirror what upstream's libinstall (Makefile.pre.in) leaves out,
+# plus ensurepip since pip is installed separately.
 # Re-check them when bumping the CPython version.
 pkg_files(
     name = "stdlib_files",
@@ -706,6 +708,7 @@ pkg_files(
         exclude = [
             "Lib/**/__pycache__/**",
             "Lib/__phello__/ham/**",
+            "Lib/ensurepip/**",
             "Lib/idlelib/idle_test/**",
             "Lib/test/**",
             "Lib/venv/scripts/nt/**",
@@ -769,12 +772,9 @@ run_binary(
     srcs = [
         ":pyconfig_h",
         ":sysconfig_vars",
-        "@@//deps/cpython:gen_sysconfigdata.py",
-        DEFAULT_PYTHON_FILES,
     ],
     outs = ["sysconfigdata.py"],
     args = [
-        "$(execpath @@//deps/cpython:gen_sysconfigdata.py)",
         "--pyconfig",
         "$(execpath :pyconfig_h)",
         "--vars",
@@ -784,7 +784,7 @@ run_binary(
         "--out",
         "$@",
     ],
-    tool = DEFAULT_PYTHON,
+    tool = "@@//deps/cpython:gen_sysconfigdata",
     toolchains = ["@@//:install_dir"],
 )
 
@@ -813,6 +813,13 @@ copy_file(
 )
 
 copy_file(
+    name = "unix_libpython_aix",
+    src = ":libpython",
+    out = "unix/lib/libpython{}.so".format(PYTHON_MAJOR_MINOR),
+    target_compatible_with = ["@platforms//os:aix"],
+)
+
+copy_file(
     name = "python_stable_lib_linux",
     src = ":libpython3",
     out = "unix/lib/libpython3.so",
@@ -830,6 +837,7 @@ copy_to_directory(
         exclude = [
             "Lib/**/__pycache__/**",
             "Lib/__phello__/ham/**",
+            "Lib/ensurepip/**",
             "Lib/idlelib/idle_test/**",
             "Lib/test/**",
             "Lib/venv/scripts/nt/**",
@@ -876,6 +884,7 @@ filegroup(
             ":python_stable_lib_linux",
             ":unix_libpython_linux",
         ],
+        "@platforms//os:aix": [":unix_libpython_aix"],
         "@platforms//os:macos": [":unix_libpython_macos"],
         "//conditions:default": [],
     }),

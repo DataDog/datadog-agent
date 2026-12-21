@@ -1,15 +1,15 @@
 """Collect licenses for a product package in a way we can ship them."""
 
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "filter_directory", "pkg_attributes", "pkg_files")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//compliance:license_csv.bzl", "license_csv")
 
 visibility("public")
 
-def package_licenses(name = None, src = None, visibility = None, **kwargs):
+def package_licenses(name = None, src = None, licenses_dir = "LICENSES", visibility = None, **kwargs):
     """Collects all the licenses for a source target and makes them available for packaging.
 
-    This result of this rule is a pkg_filegorup suitable for use in pkg_* rules.
+    This result of this rule is a pkg_filegroup suitable for use in pkg_* rules.
     The pkg_install target '{name}_install' is provided as a convenience.
     The '{name}_manifest_info' target exposes a PackageLicenseManifestInfo provider
     (see //compliance:license_csv.bzl) pointing at the structured license data, for
@@ -19,6 +19,7 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         name: name
         src: target to search. This is typically a filegroup of the top level
              elements that will be bundled into a distribution artifact.
+        licenses_dir: name of the directory the license files are shipped in.
         visibility: visisibility
         **kwargs: other args
     """
@@ -48,7 +49,6 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         visibility = visibility or ["//visibility:public"],
     )
 
-    # Turn the copied licenses into a target we can feed to other rules.
     native.filegroup(
         name = "%s_copied_license_dir_" % name,
         srcs = [":%s_licenses_" % name],
@@ -56,16 +56,6 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         tags = ["manual"],
     )
 
-    # This silliness strips the directory name of the license TreeArtifact.
-    filter_directory(
-        name = "%s_license_dir_stripped_" % name,
-        src = ":%s_copied_license_dir_" % name,
-        outdir_name = "LICENSES",
-        strip_prefix = ".",
-        tags = ["manual"],
-    )
-
-    # Turn the copied offers into a target we can feed to other rules.
     native.filegroup(
         name = "%s_copied_offer_dir_" % name,
         srcs = [":%s_licenses_" % name],
@@ -73,29 +63,27 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         tags = ["manual"],
     )
 
-    # This silliness strips the directory name of the offer TreeArtifact.
-    filter_directory(
-        name = "%s_offer_dir_stripped_" % name,
-        src = ":%s_copied_offer_dir_" % name,
-        outdir_name = "sources",
-        strip_prefix = ".",
-        tags = ["manual"],
-    )
-
-    # You would expect that filter_directory returns something usuable to pkg_* rules.
-    # It does not, so we have to wrap it.
     pkg_files(
         name = name,
         attributes = pkg_attributes(rpm_own_tree_dirs = True),
         srcs = [
-            ":%s_license_dir_stripped_" % name,
+            ":%s_copied_license_dir_" % name,
         ] + select({
             # None of the deps that declare ship_source_offer (freetds, openscap, attr, etc.) are included in the
             # Windows build; offers_dir is therefore always empty there. rules_python 1.9.0 makes `bazel run` copy
             # runfiles to a fresh temp dir and skips empty dirs, causing pkg_install to fail with FileNotFoundError
             # (Linux/macOS use symlinks so empty TreeArtifacts are fine); remove this select when Windows does.
             "@platforms//os:windows": [],  #TODO(ABLD-351): deal with products that don't have source offers
-            "//conditions:default": [":%s_offer_dir_stripped_" % name],
+            "//conditions:default": [":%s_copied_offer_dir_" % name],
+        }),
+        renames = select({
+            "@platforms//os:windows": {
+                ":%s_copied_license_dir_" % name: licenses_dir,
+            },
+            "//conditions:default": {
+                ":%s_copied_license_dir_" % name: licenses_dir,
+                ":%s_copied_offer_dir_" % name: "sources",
+            },
         }),
         tags = ["manual"],
         visibility = visibility or ["//visibility:public"],

@@ -10,7 +10,6 @@ package tests
 
 import (
 	"errors"
-	"fmt"
 	"math/big"
 	"net/http"
 	"sync"
@@ -27,36 +26,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 )
 
-func upstreamEventSchemaURL(ref string) string {
-	return fmt.Sprintf("https://raw.githubusercontent.com/DataDog/datadog-agent/%s/docs/cloud-workload-security/backend_linux.schema.json", ref)
-}
-
 // resolveUpstreamEventSchema returns the public schema URL pinned to the common ancestor with main. When that
 // commit doesn't exist on the public repository (e.g. a mirror whose history has internal-only commits), it
 // falls back to the schema at the tip of the public main branch instead of failing every test with a 404.
 var resolveUpstreamEventSchema = sync.OnceValue(func() string {
-	pinned := upstreamEventSchemaURL(GitAncestorOnMain)
-	if GitAncestorOnMain == "main" {
-		return pinned
-	}
-
-	// retry the probe so that a transient network error doesn't pin us to a URL that may not exist
-	client := &http.Client{Timeout: 10 * time.Second}
-	for attempt := 0; attempt < 5; attempt++ {
-		resp, err := client.Head(pinned)
-		if err != nil {
-			time.Sleep(time.Duration(attempt+1) * time.Second)
-			continue
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			return pinned
-		}
-		fallback := upstreamEventSchemaURL("main")
-		fmt.Printf("Upstream schema not found at %s, falling back to %s\n", pinned, fallback)
-		return fallback
-	}
-	return pinned // still unreachable: let validateURLSchema retry and report the error
+	return resolveUpstreamEventSchemaWithClient(&http.Client{Timeout: 10 * time.Second})
 })
 
 //nolint:unused

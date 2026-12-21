@@ -31,6 +31,7 @@ go_library(
         "@com_github_datadog_datadog_agent_pkg_logs_util_testutils//:__subpackages__",
     ],
     deps = [
+        "//comp/anomalydetection/config",
         "//comp/anomalydetection/severityevents/def",
         "//comp/core/telemetry/def",
         "//comp/logs-library/metrics",
@@ -72,6 +73,7 @@ dd_agent_go_test(
     deps = [
         "//comp/anomalydetection/severityevents/def",
         "//comp/logs/agent/config",
+        "//comp/logs/severityprovider/def",
         "//pkg/config/mock",
         "//pkg/config/model",
         "//pkg/config/setup/constants",

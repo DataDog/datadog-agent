@@ -34,6 +34,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/flare"
 	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/status/render"
+	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
@@ -44,7 +45,8 @@ type ProfileData map[string][]byte
 
 // CreateDCAArchive packages up the files
 func CreateDCAArchive(local bool, distPath, logFilePath string, pdata ProfileData, flareArgs flaretypes.FlareArgs, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) (string, error) {
-	fb, err := flarehelpers.NewFlareBuilder(local, flareArgs)
+	flareHostname, _ := hostname.Get(context.Background())
+	fb, err := flarehelpers.NewFlareBuilder(flareHostname, local, flareArgs)
 	if err != nil {
 		return "", err
 	}

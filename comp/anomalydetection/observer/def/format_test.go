@@ -5,7 +5,11 @@
 
 package observer
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/DataDog/datadog-agent/pkg/tagset"
+)
 
 func TestFormatAnomaly(t *testing.T) {
 	series := SeriesDescriptor{Name: "cpu.user", Aggregate: AggregateAverage}
@@ -21,6 +25,10 @@ func TestFormatAnomaly(t *testing.T) {
 			"ScanMW changepoint: cpu.user:avg", "cpu.user:avg decreased (pre_median=25.0000, post_median=10.0000, p=2.00e-09, effect=-0.70, 4.0 MADs)"},
 		{"stable scanmw", Anomaly{Source: series, DetectorName: "stable_pipeline:scanmw", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 25, PValue: 1e-8, EffectSize: 0.85, DeviationSigma: 5}},
 			"ScanMW changepoint: cpu.user:avg", "cpu.user:avg increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)"},
+		{"linear scanmw down", Anomaly{Source: series, DetectorName: "linear_pipeline:scanmw", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 0, PValue: 1e-8, EffectSize: -0.95, DeviationSigma: 8, IsSlope: true}},
+			"ScanMW slope changepoint: cpu.user:avg", "cpu.user:avg slope decreased (pre_slope=10.0000/s, post_slope=0.0000/s, p=1.00e-08, effect=-0.95, 8.0 MADs)"},
+		{"linear scanmw up", Anomaly{Source: series, DetectorName: "linear_pipeline:scanmw", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 1, CurrentValue: 5, PValue: 1e-9, EffectSize: 0.9, DeviationSigma: 6, IsSlope: true}},
+			"ScanMW slope changepoint: cpu.user:avg", "cpu.user:avg slope increased (pre_slope=1.0000/s, post_slope=5.0000/s, p=1.00e-09, effect=0.90, 6.0 MADs)"},
 		{"scanwelch up", Anomaly{Source: series, DetectorName: "scanwelch", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 25, TestStatistic: 7.2, PValue: 3e-9, EffectSize: 0.8, DeviationSigma: 4}},
 			"ScanWelch changepoint: cpu.user:avg", "cpu.user:avg increased (pre_median=10.0000, post_median=25.0000, t=7.20, p=3.00e-09, effect=0.80, 4.0 MADs)"},
 		{"scanwelch down", Anomaly{Source: series, DetectorName: "scanwelch", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 25, CurrentValue: 10, TestStatistic: 8.4, PValue: 1e-8, EffectSize: -0.85, DeviationSigma: 5}},
@@ -33,10 +41,14 @@ func TestFormatAnomaly(t *testing.T) {
 			"BOCPD changepoint detected: cpu.user:avg", "cpu.user:avg short-run posterior mass 0.70 exceeded threshold 0.50 (cp=0.20, short-run<=3 mass=0.70)"},
 		{"holt", Anomaly{Source: series, DetectorName: "holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, ValueMADs: 5}},
 			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, 5.0 valueMADs)"},
+		{"linear holt", Anomaly{Source: series, DetectorName: "linear_pipeline:holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, ValueMADs: 5}},
+			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, 5.0 valueMADs)"},
 		{"tukey down", Anomaly{Source: series, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: -5, TukeyBiweightSampleCount: 80}},
 			"Tukey biweight: cpu.user:avg", "below biweight baseline (z=-5.00, mu=10.0000, sigma=0.5000, n=80)"},
 		{"tukey up no aggregate", Anomaly{Source: SeriesDescriptor{Name: "requests"}, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: 5, TukeyBiweightSampleCount: 80}},
 			"Tukey biweight: requests", "above biweight baseline (z=5.00, mu=10.0000, sigma=0.5000, n=80)"},
+		{"log failure defaults", Anomaly{Source: SeriesDescriptor{Name: "log.errors.count", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout", "env:prod"}), Aggregate: AggregateAverage}, DetectorName: "log_failure", DebugInfo: &AnomalyDebugInfo{CurrentValue: 5, Threshold: 3, FailureMinIntervals: 2, FailureWindowSeconds: 30}},
+			"Repeated application errors: log.errors.count:avg{host:web-1,service:checkout,env:prod}", "5 explicit application errors across at least 2 five-second intervals in the last 30 seconds (threshold: 3 errors)"},
 		{"missing debug", Anomaly{Source: series, DetectorName: "scanmw"},
 			"Anomaly detected: scanmw: cpu.user:avg", ""},
 		{"unknown trigger", Anomaly{Source: series, DetectorName: "bocpd", DebugInfo: &AnomalyDebugInfo{BOCPDTrigger: BOCPDTriggerUnknown}},

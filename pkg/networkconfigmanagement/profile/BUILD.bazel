@@ -44,6 +44,10 @@ go_library(
         "fixtures/pan-os/running/initial.txt",
         "fixtures/tmos/running/expected.txt",
         "fixtures/tmos/running/initial.txt",
+        "fixtures/unifi-os/running/expected.txt",
+        "fixtures/unifi-os/running/initial.txt",
+        "fixtures/unifi/running/expected.txt",
+        "fixtures/unifi/running/initial.txt",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/profile",
     visibility = ["//visibility:public"],
@@ -65,5 +69,6 @@ dd_agent_go_test(
         "//pkg/util/log",
         "@com_github_google_go_cmp//cmp",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

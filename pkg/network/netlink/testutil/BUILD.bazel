@@ -1,8 +1,15 @@
 load("@rules_go//go:def.bzl", "go_library")
 
+filegroup(
+    name = "testdata",
+    srcs = ["testdata/wait_if.sh"],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 go_library(
     name = "testutil",
     srcs = ["conntrack.go"],
+    data = [":testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/netlink/testutil",
     visibility = ["//visibility:public"],
     deps = select({

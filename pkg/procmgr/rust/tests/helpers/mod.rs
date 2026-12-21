@@ -696,8 +696,11 @@ impl DescribeClient {
 pub struct DaemonHandle {
     child: Child,
     log_lines: Arc<Mutex<Vec<String>>>,
-    _reader_thread: std::thread::JoinHandle<()>,
-    _stderr_thread: std::thread::JoinHandle<()>,
+    stdout_reader: Option<std::thread::JoinHandle<()>>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
+    /// Directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, empty but for the
+    /// daemon's own log file, kept for the life of the daemon.
+    _isolated_dir: tempfile::TempDir,
 }
 
 impl DaemonHandle {
@@ -732,6 +735,24 @@ impl DaemonHandle {
         for name in dd_procmgrd::config_gate::gate_env_var_names() {
             cmd.env_remove(name);
         }
+        // The daemon reads `log_level` from `datadog.yaml` and from a fleet policy, and tests
+        // wait on INFO lines. A fleet policy outranks `DD_LOG_LEVEL`, which outranks the file.
+        // So both locations point at an empty directory, and `DD_LOG_LEVEL` is pinned for what
+        // is left. On Windows the service environment and the registry still outrank the
+        // process environment, so this narrows the host's influence there without removing it.
+        // The daemon's child processes inherit all three variables. A test that needs a
+        // `fleet_policies_dir` of its own sets `DD_FLEET_POLICIES_DIR` in `extra_env`, because
+        // the environment outranks the file key.
+        let isolated_dir = tempfile::tempdir().expect("failed to create temp dir");
+        cmd.env("DD_CONF_DIR", isolated_dir.path())
+            .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
+        cmd.env("DD_LOG_LEVEL", "info");
+        // The cleanup variables are per-test opt-ins. Drop any inherited from the runner's shell,
+        // so a developer environment cannot make a test daemon remove a real directory.
+        cmd.env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN");
+        // Isolate the Linux log file from `/var/log/datadog` (ignored on macOS and Windows).
+        cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
@@ -747,15 +768,22 @@ impl DaemonHandle {
         let stderr = child.stderr.take().expect("failed to capture stderr");
         let log_lines = Arc::new(Mutex::new(Vec::<String>::new()));
 
-        let _reader_thread = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
-        let _stderr_thread = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
+        let stdout_reader = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
+        let stderr_reader = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
 
         Self {
             child,
             log_lines,
-            _reader_thread,
-            _stderr_thread,
+            stdout_reader: Some(stdout_reader),
+            stderr_reader: Some(stderr_reader),
+            _isolated_dir: isolated_dir,
         }
+    }
+
+    /// The daemon's own log file on Linux and macOS. Windows ignores `DD_PM_LOG_FILE`.
+    #[cfg(not(windows))]
+    pub fn isolated_log_file(&self) -> std::path::PathBuf {
+        self._isolated_dir.path().join("dd-procmgr.log")
     }
 
     pub fn pid(&self) -> u32 {
@@ -802,6 +830,23 @@ impl DaemonHandle {
     /// Wait until a log line containing `pattern` appears using the default timeout.
     pub fn wait_for_log_default(&self, pattern: &str) -> bool {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
+    }
+
+    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`.
+    #[cfg(target_os = "linux")]
+    pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        loop {
+            if let Ok(content) = std::fs::read_to_string(path)
+                && content.contains(pattern)
+            {
+                return Some(content);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Count how many log lines contain `pattern`.
@@ -881,6 +926,52 @@ impl DaemonHandle {
         self.wait_with_timeout(DEFAULT_TIMEOUT)
     }
 
+    /// Stop the daemon, then wait until both output readers have seen end of file, so
+    /// [`captured_logs`](Self::captured_logs) and [`count_log_matches`](Self::count_log_matches)
+    /// hold everything the daemon wrote.
+    ///
+    /// Only when no surviving child holds the daemon's pipes open: such a child would keep the
+    /// readers from reaching end of file, which fails the test after `DEFAULT_TIMEOUT` instead
+    /// of hanging it.
+    pub fn stop_and_drain_output(&mut self) -> ExitStatus {
+        let status = self.stop();
+        self.drain_output();
+        status
+    }
+
+    /// Wait until both output readers have seen end of file, for a daemon that has already
+    /// exited. The limits are those of [`stop_and_drain_output`](Self::stop_and_drain_output).
+    pub fn drain_output(&mut self) {
+        assert!(
+            self.try_exit_status().is_some(),
+            "drain_output needs a daemon that has already exited"
+        );
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        // A waiter per reader reports when it has joined, so the wait is event-driven.
+        let waiters: Vec<_> = [self.stdout_reader.take(), self.stderr_reader.take()]
+            .into_iter()
+            .flatten()
+            .map(|reader| {
+                let (done, finished) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = done.send(reader.join());
+                });
+                finished
+            })
+            .collect();
+        for finished in waiters {
+            let outcome = finished
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "daemon output did not reach end of file (does a child process hold its pipes?): {:?}",
+                        self.captured_logs()
+                    )
+                });
+            outcome.expect("daemon output reader panicked");
+        }
+    }
+
     /// Wait for the daemon to exit within the given timeout.
     pub fn wait_with_timeout(&mut self, timeout: Duration) -> ExitStatus {
         let deadline = Instant::now() + timeout;
@@ -937,6 +1028,17 @@ impl CliOutput {
         assert!(
             !self.status.success(),
             "expected non-zero exit, got 0\nstdout: {}\nstderr: {}",
+            self.stdout,
+            self.stderr,
+        );
+        self
+    }
+
+    pub fn assert_exit_code(&self, expected: i32) -> &Self {
+        assert_eq!(
+            self.status.code(),
+            Some(expected),
+            "unexpected exit code\nstdout: {}\nstderr: {}",
             self.stdout,
             self.stderr,
         );
@@ -1807,6 +1909,34 @@ impl TestEnv {
 
     pub fn stop_daemon(&mut self) -> ExitStatus {
         self.daemon.as_mut().expect("daemon not started").stop()
+    }
+
+    /// Stop the daemon and wait for its output to be fully captured. See
+    /// [`DaemonHandle::stop_and_drain_output`].
+    pub fn stop_daemon_and_drain_output(&mut self) -> ExitStatus {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .stop_and_drain_output()
+    }
+
+    /// Wait until the daemon's output is fully captured, for a daemon that has already exited.
+    /// See [`DaemonHandle::drain_output`].
+    #[cfg(unix)]
+    pub fn drain_daemon_output(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .drain_output();
+    }
+
+    /// Send SIGTERM to the daemon and return at once, so a test can act while it shuts down.
+    #[cfg(unix)]
+    pub fn send_daemon_sigterm(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .send_signal(Signal::SIGTERM);
     }
 }
 

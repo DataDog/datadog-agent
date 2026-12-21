@@ -320,14 +320,24 @@ instances:
       # exclude_databases:
       #   - <DATABASE_REGEX>
 
-    ## Configure Data Observability.
+    ## Configure the Data Observability async job, which executes monitoring
+    ## queries delivered via Remote Configuration.
     #
     # data_observability:
 
       ## @param enabled - boolean - optional - default: false
-      ## Set to `true` to enable Data Observability features
+      ## Enable the Data Observability job.
       #
       # enabled: false
+
+      ## @param collection_interval - number - optional - default: 10
+      ## How often (in seconds) the Agent checks for due queries configured on
+      ## this instance. Each query has its own interval or cron schedule.
+      ## Use an interval no longer than the shortest time between query runs.
+      ## A longer interval can delay queries or skip cron runs.
+      ## For queries delivered via Remote Configuration, the Agent checks every 10 seconds.
+      #
+      # collection_interval: 10
 
     ## Configure collection of process memory usage
     #

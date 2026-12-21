@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -172,9 +173,7 @@ func consolidateBody(
 			}
 
 			// Merge maps
-			for k, v := range evaluatedBodyMap {
-				inputBodyMap[k] = v
-			}
+			maps.Copy(inputBodyMap, evaluatedBodyMap)
 
 			return inputBodyMap, nil
 		}
@@ -303,13 +302,9 @@ func buildFormDataWithCredentialFormData(
 	}
 
 	formData := make(map[string]FormDataEntry)
-	for key, val := range formInputs {
-		formData[key] = val
-	}
+	maps.Copy(formData, formInputs)
 	// value from connection overwrites inputs
-	for key, val := range fromCreds {
-		formData[key] = val
-	}
+	maps.Copy(formData, fromCreds)
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 	for key, val := range formData {

@@ -6,6 +6,7 @@
 package message
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"testing"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
 func TestMessage(t *testing.T) {
@@ -381,5 +385,53 @@ func TestGetStructuredAttribute_EscapedDotInKey(t *testing.T) {
 		val, ok := msg.GetStructuredAttribute(`back\\slash`)
 		assert.True(t, ok)
 		assert.Equal(t, "found", val)
+	})
+}
+
+func TestRoutingBarrierMetadataCopiesPreserveValues(t *testing.T) {
+	var original MessageMetadata
+	require.Nil(t, original.RoutingBarrier())
+	require.Nil(t, original.RoutingBarrierContext())
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	firstDone, secondDone := make(chan struct{}), make(chan struct{})
+	// Both setters must preserve the other value, regardless of setter order.
+	original.SetRoutingBarrierContext(firstCtx)
+	original.SetRoutingBarrier(firstDone)
+	snapshot := original
+	original.SetRoutingBarrierContext(secondCtx)
+	require.Equal(t, firstDone, original.RoutingBarrier())
+	original.SetRoutingBarrier(secondDone)
+	require.Equal(t, firstDone, snapshot.RoutingBarrier())
+	require.Same(t, firstCtx, snapshot.RoutingBarrierContext())
+	require.Equal(t, secondDone, original.RoutingBarrier())
+	require.Same(t, secondCtx, original.RoutingBarrierContext())
+	snapshot.SetRoutingBarrier(nil)
+	require.Same(t, firstCtx, snapshot.RoutingBarrierContext())
+}
+
+func TestRecordProcessingRuleFailure(t *testing.T) {
+	source := sources.NewLogSource("nginx", &config.LogsConfig{})
+	msg := NewMessage([]byte("hello"), NewOrigin(source), "", 0)
+
+	assert.EqualValues(t, 1, msg.RecordProcessingRuleFailure("mask_sequences", "mask_password", "not JSON", "dropped"))
+	assert.EqualValues(t, 2, msg.RecordProcessingRuleFailure("mask_sequences", "mask_password", "not JSON", "dropped"))
+	assert.EqualValues(t, 1, msg.RecordProcessingRuleFailure("include_at_match", "keep", "not JSON", "skipped"))
+
+	assert.EqualValues(t, 2, source.ProcessingInfo.GetFailureCount("mask_sequences:mask_password", "not JSON", "dropped"))
+	assert.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount("include_at_match:keep", "not JSON", "skipped"))
+	// A failure is not an application of the rule.
+	assert.EqualValues(t, 0, source.ProcessingInfo.GetCount("mask_sequences:mask_password"))
+	assert.Equal(t, []string{
+		"Rule [include_at_match:keep] could not run on 1 log(s): not JSON (skipped)",
+		"Rule [mask_sequences:mask_password] could not run on 2 log(s): not JSON (dropped)",
+	}, source.ProcessingInfo.Info())
+
+	// Without a source there is nothing to record on, as for RecordProcessingRule.
+	assert.NotPanics(t, func() {
+		assert.Zero(t, NewMessage([]byte("hello"), nil, "", 0).RecordProcessingRuleFailure("mask_sequences", "m", "not JSON", "dropped"))
+		assert.Zero(t, NewMessage([]byte("hello"), &Origin{}, "", 0).RecordProcessingRuleFailure("mask_sequences", "m", "not JSON", "dropped"))
 	})
 }

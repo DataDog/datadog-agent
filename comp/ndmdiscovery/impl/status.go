@@ -109,7 +109,7 @@ func (p statusProvider) status() discoveryStatus {
 	})
 
 	return discoveryStatus{
-		Workers:  p.d.sched.opts.Workers,
+		Workers:  p.d.sched.sweeper.budget,
 		Ranges:   ranges,
 		Rejected: rejected,
 	}
@@ -127,7 +127,7 @@ func (p statusProvider) rangeStatus(snap rangeSnapshot, now time.Time) rangeStat
 		Issues:         snap.issues,
 	}
 
-	if plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, p.d.sched.opts.MaxAddresses); err == nil {
+	if plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses); err == nil {
 		rs.Total = int64(plan.totalAddresses())
 	}
 

@@ -49,15 +49,17 @@ func TestCheckDataPlaneOwnsDogstatsd(t *testing.T) {
 			wantOwned: false,
 		},
 		{
+			name: "data plane disabled",
+			setupCfg: func(cfg cconfig.Component) {
+				cfg.SetInTest("data_plane.enabled", false)
+			},
+			wantOwned: false,
+		},
+		{
 			name:      "deprecated DD_ADP_ENABLED env var",
 			setupCfg:  func(_ cconfig.Component) {},
 			setEnv:    "true",
 			wantOwned: true,
-		},
-		{
-			name:      "defaults (no data plane, no env var)",
-			setupCfg:  func(_ cconfig.Component) {},
-			wantOwned: false,
 		},
 	}
 

@@ -18,6 +18,7 @@ import (
 	"runtime"
 	runtimedebug "runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -27,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -38,13 +40,20 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
 
-// FlareBuilderFactory creates an instance of FlareBuilder
-type flareBuilderFactory func(localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error)
+// flareBuilderFactory creates an instance of FlareBuilder
+type flareBuilderFactory func(hostname string, localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error)
 
 var fbFactory flareBuilderFactory = helpers.NewFlareBuilder
 
+// hostname returns the hostname to name the flare directory after; an empty
+// string (failed resolution) makes the builder fall back to "unknown".
+func (f *flare) hostname() string {
+	hostname, _ := f.hostnameComp.Get(context.Background())
+	return hostname
+}
+
 // sendToFunc is used to send a flare to the backend. Overridden in tests to avoid real HTTP calls.
-var sendToFunc func(model.Reader, string, string, string, string, string, helpers.FlareSource) (string, error)
+var sendToFunc func(model.Reader, string, string, string, string, string, string, helpers.FlareSource) (string, error)
 
 type dependencies struct {
 	fx.In
@@ -55,6 +64,7 @@ type dependencies struct {
 	Providers []*types.FlareFiller `group:"flare"`
 	WMeta     option.Option[workloadmeta.Component]
 	IPC       ipc.Component
+	Hostname  hostnameinterface.Component
 }
 
 type provides struct {
@@ -66,24 +76,26 @@ type provides struct {
 }
 
 type flare struct {
-	log       log.Component
-	config    config.Component
-	params    Params
-	providers []*types.FlareFiller
+	log          log.Component
+	config       config.Component
+	params       Params
+	providers    []*types.FlareFiller
+	hostnameComp hostnameinterface.Component
 }
 
 func newFlare(deps dependencies) provides {
 	f := &flare{
-		log:       deps.Log,
-		config:    deps.Config,
-		params:    deps.Params,
-		providers: fxutil.GetAndFilterGroup(deps.Providers),
+		log:          deps.Log,
+		config:       deps.Config,
+		hostnameComp: deps.Hostname,
+		params:       deps.Params,
+		providers:    fxutil.GetAndFilterGroup(deps.Providers),
 	}
 
 	// Register legacy and internal providers here because registering them through Fx creates dependency cycles.
 	//
 	// Do not extend this legacy list. To add flare data, follow the provider guide at
-	// https://datadoghq.dev/datadog-agent/how-to/components/flares/.
+	// https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/flare/.
 	f.providers = append(
 		f.providers,
 		pkgFlare.ExtraFlareProviders(deps.WMeta, deps.IPC)...,
@@ -155,8 +167,12 @@ func (f *flare) onAgentTaskEvent(taskType rcclienttypes.TaskType, task rcclientt
 	f.log.Infof("Flare was created by remote-config at %s", filePath)
 
 	source := helpers.NewRemoteConfigFlareSource(task.Config.UUID).WithFlareSourceTags(flareSource, tags)
-	_, err = f.Send(filePath, caseID, userHandle, source)
-	return true, err
+	if _, err := f.Send(filePath, caseID, userHandle, source); err != nil {
+		// Remove the archive on failure too: nobody retries a remote-config upload by hand.
+		f.removeArchive(filePath)
+		return true, err
+	}
+	return true, nil
 }
 
 func (f *flare) createAndReturnFlarePath(w http.ResponseWriter, r *http.Request) {
@@ -213,18 +229,22 @@ func (f *flare) Send(flarePath string, caseID string, email string, source helpe
 	if sendFn == nil {
 		sendFn = helpers.SendTo
 	}
-	response, err := sendFn(f.config, flarePath, caseID, email, f.config.GetString("api_key"), utils.GetInfraEndpoint(f.config), source)
+	response, err := sendFn(f.config, flarePath, caseID, email, f.config.GetString("api_key"), utils.GetInfraEndpoint(f.config), f.hostname(), source)
 	if err != nil {
 		return response, err
 	}
 	if !f.params.KeepArchiveAfterSend && flarePath != "" {
-		if removeErr := os.Remove(flarePath); removeErr != nil {
-			f.log.Warnf("Could not remove local flare archive %s: %v", flarePath, removeErr)
-		} else {
-			f.log.Infof("Removed local flare archive %s", flarePath)
-		}
+		f.removeArchive(flarePath)
 	}
 	return response, nil
+}
+
+func (f *flare) removeArchive(flarePath string) {
+	if err := os.Remove(flarePath); err != nil {
+		f.log.Warnf("Could not remove local flare archive %s: %v", flarePath, err)
+	} else {
+		f.log.Infof("Removed local flare archive %s", flarePath)
+	}
 }
 
 // Create creates a new flare and returns the path to the final archive file.
@@ -246,7 +266,7 @@ func (f *flare) create(flareArgs types.FlareArgs, providerTimeout time.Duration,
 		providerTimeout = f.config.GetDuration("flare_provider_timeout")
 	}
 
-	fb, err := fbFactory(f.params.local, flareArgs)
+	fb, err := fbFactory(f.hostname(), f.params.local, flareArgs)
 	if err != nil {
 		return "", err
 	}
@@ -259,16 +279,17 @@ func (f *flare) create(flareArgs types.FlareArgs, providerTimeout time.Duration,
 		if ipcError != nil {
 			msg = fmt.Sprintf("unable to contact the agent to retrieve flare: %s", ipcError)
 		}
-		content := fmt.Sprintf("%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version())
+		var content strings.Builder
+		fmt.Fprintf(&content, "%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version())
 		if bi, ok := runtimedebug.ReadBuildInfo(); ok {
-			for _, s := range bi.Settings {
-				switch s.Key {
+			for _, setting := range bi.Settings {
+				switch setting.Key {
 				case "vcs.revision", "vcs.time", "vcs.modified":
-					content += fmt.Sprintf("\n%s: %s", s.Key, s.Value)
+					fmt.Fprintf(&content, "\n%s: %s", setting.Key, setting.Value)
 				}
 			}
 		}
-		fb.AddFile("local", []byte(content)) //nolint:errcheck
+		fb.AddFile("local", []byte(content.String())) //nolint:errcheck
 	}
 
 	for name, data := range pdata {

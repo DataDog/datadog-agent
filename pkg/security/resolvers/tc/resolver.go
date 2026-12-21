@@ -20,6 +20,7 @@ import (
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/hashicorp/go-multierror"
 	"github.com/vishvananda/netlink"
+	"go.uber.org/atomic"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/probes"
@@ -54,6 +55,7 @@ type programEntry struct {
 	programID  uint32
 	probe      *manager.Probe
 	deviceName string
+	attachMode manager.TCAttachMode
 }
 
 // Resolver defines a TC resolver
@@ -63,15 +65,28 @@ type Resolver struct {
 	// taken after the locks of the network namespace resolver, and before the RWMutex.
 	probesLock sync.Mutex
 	config     *config.Config
+	attachMode manager.TCAttachMode
 	programs   map[ProgramKey]programEntry
+	staleLinks atomic.Int64
 }
 
-// NewResolver returns a TC resolver
+// NewResolver returns a TC resolver, whose attach mode is read once from a config already checked against the kernel
 func NewResolver(config *config.Config) *Resolver {
-	return &Resolver{
-		config:   config,
-		programs: make(map[ProgramKey]programEntry),
+	attachMode := manager.TCAttachModeLegacy
+	if config.NetworkTCXEnabled {
+		attachMode = manager.TCAttachModeTCX
 	}
+
+	return &Resolver{
+		config:     config,
+		attachMode: attachMode,
+		programs:   make(map[ProgramKey]programEntry),
+	}
+}
+
+// AttachMode returns how the classifiers are attached to their devices
+func (tcr *Resolver) AttachMode() manager.TCAttachMode {
+	return tcr.attachMode
 }
 
 // SendTCProgramsStats sends TC programs stats
@@ -79,14 +94,15 @@ func (tcr *Resolver) SendTCProgramsStats(statsdClient statsd.ClientInterface) {
 	tcr.RLock()
 	defer tcr.RUnlock()
 
-	if val := float64(len(tcr.programs)); val > 0 {
-		_ = statsdClient.Gauge(metrics.MetricTCProgram, val, []string{}, 1.0)
+	counts := make(map[manager.TCAttachMode]int)
+	for _, entry := range tcr.programs {
+		counts[entry.attachMode]++
 	}
-}
 
-// AttachMode returns the way the classifiers are attached to their hooks
-func (tcr *Resolver) AttachMode() AttachMode {
-	return AttachModeLegacy
+	for mode, count := range counts {
+		_ = statsdClient.Gauge(metrics.MetricTCProgram, float64(count), []string{"attach_mode:" + mode.String()}, 1.0)
+	}
+	tcr.sendStaleLinksStats(statsdClient)
 }
 
 // FilterPriority returns the priority of the filters of the classifiers
@@ -183,13 +199,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		newProbe.IfIndexNetns = uint64(netnsHandle.Fd())
 		newProbe.IfIndexNetnsID = device.NetNS
 		newProbe.KeepProgramSpec = false
-		newProbe.TCFilterPrio = tcr.config.NetworkClassifierPriority
-
-		if slices.Contains(probes.RawPacketTCProgram, tcProbe.EBPFFuncName) {
-			newProbe.TCFilterHandle = netlink.MakeHandle(0, tcr.config.RawNetworkClassifierHandle)
-		} else {
-			newProbe.TCFilterHandle = netlink.MakeHandle(0, tcr.config.NetworkClassifierHandle)
-		}
+		tcr.setAttachPoint(newProbe)
 
 		netnsEditor := []manager.ConstantEditor{
 			{
@@ -210,6 +220,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 				programID:  newProbe.ID(),
 				probe:      newProbe,
 				deviceName: device.Name,
+				attachMode: newProbe.TCAttachMode,
 			}
 
 			tcr.programs[progKey] = entry
@@ -219,6 +230,23 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		}
 	}
 	return combinedErr.ErrorOrNil()
+}
+
+// setAttachPoint sets where a clone is attached on its device
+func (tcr *Resolver) setAttachPoint(probe *manager.Probe) {
+	probe.TCAttachMode = tcr.attachMode
+	if tcr.attachMode == manager.TCAttachModeTCX {
+		// as with legacy filters sharing a priority, the clone attached last runs first: raw packet, in both modes
+		probe.TCXAnchor = manager.TCXAnchorHead
+		return
+	}
+
+	probe.TCFilterPrio = tcr.config.NetworkClassifierPriority
+	if slices.Contains(probes.RawPacketTCProgram, probe.EBPFFuncName) {
+		probe.TCFilterHandle = netlink.MakeHandle(0, tcr.config.RawNetworkClassifierHandle)
+	} else {
+		probe.TCFilterHandle = netlink.MakeHandle(0, tcr.config.NetworkClassifierHandle)
+	}
 }
 
 // AddProgramNameMappings registers the TC programs in the eBPF telemetry again, after the mappings of the module were
@@ -269,35 +297,24 @@ func (tcr *Resolver) CleanupNetworkNamespace(namespaceID uint32, m *manager.Mana
 	}
 }
 
-// FlushInactiveProbes detaches and deletes inactive probes. This function returns a map containing the count of interfaces
-// per network namespace (ignoring the interfaces that are lazily deleted).
-func (tcr *Resolver) FlushInactiveProbes(m *manager.Manager, isLazy func(string) bool) map[uint32]int {
+// FlushInactiveProbes detaches and deletes inactive probes. This function returns a map containing the count of active
+// probes per network namespace, only counting the probes of the interfaces for which keepsNetNS returns true.
+func (tcr *Resolver) FlushInactiveProbes(m *manager.Manager, keepsNetNS func(netlink.Link) bool) map[uint32]int {
 	tcr.probesLock.Lock()
 	defer tcr.probesLock.Unlock()
 	tcr.Lock()
 	defer tcr.Unlock()
 
-	probesCountNoLazyDeletion := make(map[uint32]int)
-
-	var linkName string
+	probesCount := make(map[uint32]int)
 	for tcKey, entry := range tcr.programs {
 		if !entry.probe.IsTCFilterActive() {
-			tcr.detachHook(tcKey, entry, m)
-		} else {
-			link, err := entry.probe.ResolveLink()
-			if err == nil {
-				linkName = link.Attrs().Name
-			} else {
-				linkName = ""
-			}
-			// ignore interfaces that are lazily deleted
-			if link.Attrs().HardwareAddr.String() != "" && !isLazy(linkName) {
-				probesCountNoLazyDeletion[tcKey.NetNS]++
-			}
+			tcr.detachInactiveHook(tcKey, entry, m)
+		} else if link, err := entry.probe.ResolveLink(); err == nil && keepsNetNS(link) {
+			probesCount[tcKey.NetNS]++
 		}
 	}
 
-	return probesCountNoLazyDeletion
+	return probesCount
 }
 
 // ResolveNetworkDeviceIfName resolves network device name

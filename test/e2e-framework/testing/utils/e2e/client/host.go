@@ -295,8 +295,8 @@ func (h *Host) FileExists(path string) (bool, error) {
 
 // EnsureFileIsReadable add readable rights to a remote file
 func (h *Host) EnsureFileIsReadable(path string) error {
-	// ensure the file is readable on the remote host
-	if h.osFamily != oscomp.WindowsFamily {
+	// ensure the file is readable on the remote host (AIX sessions run as root)
+	if h.osFamily != oscomp.WindowsFamily && h.osFamily != oscomp.AIXFamily {
 		_, err := h.Execute("sudo chmod +r " + path)
 		if err != nil {
 			return fmt.Errorf("failed to make file readable: %w", err)
@@ -420,6 +420,13 @@ func (h *Host) FindFiles(name string) ([]string, error) {
 			return nil, err
 		}
 		return strings.Split(out, "\n"), nil
+	case oscomp.AIXFamily:
+		// running as root on the AIX CI host, no sudo
+		out, err := h.Execute("find / -name " + name)
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(out, "\n"), nil
 	default:
 		return nil, errors.ErrUnsupported
 	}
@@ -470,20 +477,36 @@ func (h *Host) RemoveAll(path string) error {
 	return sftpClient.RemoveAll(path)
 }
 
-// DialPort creates a connection from the remote host to its `port`.
-func (h *Host) DialPort(port uint16) (net.Conn, error) {
-	h.context.Logf("Creating connection to host port %d", port)
+// DialPort creates a connection from the remote host to its `port`, on the
+// network n (e.g. "tcp").
+func (h *Host) DialPort(ctx context.Context, n string, port uint16) (net.Conn, error) {
+	h.context.Logf("Creating %s connection to host port %d", n, port)
 	address := fmt.Sprintf("127.0.0.1:%d", port)
-	protocol := "tcp"
-	// TODO add context to host
-	context := context.Background()
-	connection, err := h.client.DialContext(context, protocol, address)
+	connection, err := h.client.DialContext(ctx, n, address)
+	if err != nil {
+		// don't reconnect the shared ssh client if the caller canceled the dial
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		err = h.Reconnect()
+		if err != nil {
+			return nil, err
+		}
+		connection, err = h.client.DialContext(ctx, n, address)
+	}
+	return connection, err
+}
+
+// DialUnix creates a connection from the remote host to its unix socket at `path`.
+func (h *Host) DialUnix(ctx context.Context, path string) (net.Conn, error) {
+	h.context.Logf("Creating connection to host unix socket %s", path)
+	connection, err := h.client.DialContext(ctx, "unix", path)
 	if err != nil {
 		err = h.Reconnect()
 		if err != nil {
 			return nil, err
 		}
-		connection, err = h.client.DialContext(context, protocol, address)
+		connection, err = h.client.DialContext(ctx, "unix", path)
 	}
 	return connection, err
 }
@@ -497,7 +520,7 @@ func (h *Host) GetTmpFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out), nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.MacOSFamily, oscomp.AIXFamily:
 		return "/tmp", nil
 	default:
 		return "", errors.ErrUnsupported
@@ -513,7 +536,7 @@ func (h *Host) GetAgentConfigFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out) + "\\Datadog", nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/etc/datadog-agent", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/etc", nil
@@ -527,7 +550,7 @@ func (h *Host) GetLogsFolder() (string, error) {
 	switch h.osFamily {
 	case oscomp.WindowsFamily:
 		return `C:\ProgramData\Datadog\logs`, nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/var/log/datadog/", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/logs", nil
@@ -630,7 +653,7 @@ func (h *Host) NewHTTPClient() *http.Client {
 
 func (h *Host) newHTTPTransport() *http.Transport {
 	return &http.Transport{
-		DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			hostname, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
@@ -654,7 +677,7 @@ func (h *Host) newHTTPTransport() *http.Transport {
 			if err != nil {
 				return nil, err
 			}
-			return h.DialPort(uint16(portInt))
+			return h.DialPort(ctx, network, uint16(portInt))
 		},
 		// skip verify like we do when reaching out to the agent; present the
 		// host's IPC certificate when agent servers ask for it
@@ -723,13 +746,23 @@ func buildCommandOnWindows(command string, envVar EnvVar) string {
 	return builder.String()
 }
 
+// buildCommandOnLinuxAndMacOS exports the environment variables before running the command,
+// so that they apply to the whole command line (pipes, `&&`, `;`, subshells, ...).
+//
+// ssh.Session.Setenv is not used because sshd only accepts the variables listed in its
+// `AcceptEnv` setting, which by default does not include arbitrary names.
 func buildCommandOnLinuxAndMacOS(command string, envVar EnvVar) string {
 	var builder strings.Builder
 	for envName, envValue := range envVar {
-		fmt.Fprintf(&builder, "%s='%s' ", envName, envValue)
+		fmt.Fprintf(&builder, "export %s=%s; ", envName, quoteForPosixShell(envValue))
 	}
 	builder.WriteString(command)
 	return builder.String()
+}
+
+// quoteForPosixShell wraps value in single quotes, so that a POSIX shell uses it verbatim.
+func quoteForPosixShell(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // convertToForwardSlashOnWindows replaces backslashes in the path with forward slashes for Windows remote hosts.
