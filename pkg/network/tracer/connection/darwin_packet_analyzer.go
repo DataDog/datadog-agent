@@ -184,8 +184,8 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 
 // classify classifies the prefix of one direction when it has grown. A TLS hello is parsed when first seen, then
 // only once the prefix has doubled, reached the length the last parse stopped short of, holds the whole hello or
-// fills the window, since tags are published only once settled. After a TLS 1.2 ServerHello, parsing goes on until the
-// walk to the ServerKeyExchange is done. Otherwise the application checks run until the application is known, at most
+// fills the window, since tags are published only once settled. After a TLS 1.0 to 1.2 ServerHello, parsing goes on
+// until the walk to the ServerKeyExchange is done. Otherwise the application checks run until the application is known, at most
 // darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
@@ -606,7 +606,7 @@ func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
 }
 
 // parseDarwinTLSHello is parseDarwinTLSHandshake that also returns the data length the parse stopped short of, or 0
-// when it needed no more bytes. After a TLS 1.2 ServerHello, that includes the walk to the ServerKeyExchange.
+// when it needed no more bytes. After a TLS 1.0 to 1.2 ServerHello, that includes the walk to the ServerKeyExchange.
 func parseDarwinTLSHello(data []byte) (tlstags.Tags, int, bool) {
 	handshakeType, helloEnd, ok := darwinTLSHelloHeader(data)
 	if !ok {
@@ -619,7 +619,7 @@ func parseDarwinTLSHello(data []byte) (tlstags.Tags, int, bool) {
 		tags = reader.parseClientHello(offset, helloEnd)
 	} else {
 		tags = reader.parseServerHello(offset, helloEnd)
-		if reader.need == 0 && tags.ChosenVersion == tls.VersionTLS12 {
+		if reader.need == 0 && hasDarwinServerKeyExchange(tags.ChosenVersion) {
 			reader.need = parseDarwinServerKeyExchange(data, &tags)
 		}
 	}
@@ -903,6 +903,14 @@ func offeredDarwinTLSVersion(version uint16) uint8 {
 	}
 }
 
+// hasDarwinServerKeyExchange reports whether a ServerHello for version can be followed by a ServerKeyExchange that
+// parseDarwinServerKeyExchange reads. TLS 1.0 to 1.2 lay out the ECDHE and DHE parameters the same way (RFC 2246 Section
+// 7.4.3, RFC 4346 Section 7.4.3, RFC 5246 Section 7.4.3, RFC 8422 Section 5.4); only the signature after them differs,
+// as TLS 1.2 adds its algorithm. SSL 3.0 is left out, and TLS 1.3 has no ServerKeyExchange.
+func hasDarwinServerKeyExchange(version uint16) bool {
+	return version >= tls.VersionTLS10 && version <= tls.VersionTLS12
+}
+
 type darwinKeyExchange uint8
 
 const (
@@ -911,9 +919,9 @@ const (
 	darwinKeyExchangeECDHE
 )
 
-// darwinTLS12KeyExchange returns the ServerKeyExchange format of a cipher suite. PSK suites prefix the parameters with
+// darwinTLSKeyExchange returns the ServerKeyExchange format of a cipher suite. PSK suites prefix the parameters with
 // an identity hint and count as other.
-func darwinTLS12KeyExchange(cipherSuite uint16) darwinKeyExchange {
+func darwinTLSKeyExchange(cipherSuite uint16) darwinKeyExchange {
 	switch cipherSuite {
 	case 0x0011, 0x0012, 0x0013, 0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x0019, 0x001A, 0x001B,
 		0x0032, 0x0033, 0x0034, 0x0038, 0x0039, 0x003A, 0x0040, 0x0044, 0x0045, 0x0046,
@@ -933,12 +941,12 @@ func darwinTLS12KeyExchange(cipherSuite uint16) darwinKeyExchange {
 	}
 }
 
-// parseDarwinServerKeyExchange walks the handshake messages after a TLS 1.2 ServerHello at the start of data to the
-// ServerKeyExchange (RFC 5246 Section 7.4.3, RFC 8422 Section 5.4). It records the ECDHE named curve or the DHE prime
+// parseDarwinServerKeyExchange walks the handshake messages after a TLS 1.0 to 1.2 ServerHello at the start of data to
+// the ServerKeyExchange (RFC 5246 Section 7.4.3, RFC 8422 Section 5.4). It records the ECDHE named curve or the DHE prime
 // size, and leaves tags unchanged when the message is not complete within data. It returns an estimate of the data
 // length the walk needs to go on, or 0 when it is done.
 func parseDarwinServerKeyExchange(data []byte, tags *tlstags.Tags) int {
-	kind := darwinTLS12KeyExchange(tags.CipherSuite)
+	kind := darwinTLSKeyExchange(tags.CipherSuite)
 	if kind == darwinKeyExchangeOther {
 		return 0
 	}

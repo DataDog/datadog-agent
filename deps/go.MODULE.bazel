@@ -269,6 +269,7 @@ use_repo(
     "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_sampling",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_attributesprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_cumulativetodeltaprocessor",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatocumulativeprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatorateprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_filterprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_groupbyattrsprocessor",
@@ -441,6 +442,7 @@ use_repo(
     "io_opentelemetry_go_collector_confmap_xconfmap",
     "io_opentelemetry_go_collector_connector",
     "io_opentelemetry_go_collector_connector_connectortest",
+    "io_opentelemetry_go_collector_connector_forwardconnector",
     "io_opentelemetry_go_collector_consumer",
     "io_opentelemetry_go_collector_consumer_consumererror",
     "io_opentelemetry_go_collector_consumer_consumertest",
@@ -625,8 +627,6 @@ go_deps.module_override(
 inject_repo(go_deps, "systemd", "libpcap")
 
 use_repo_rule("//bazel/rules/go_e2e:repo.bzl", "go_e2e")(name = "go_e2e")
-
-use_repo_rule("//bazel/rules/go_fast:repo.bzl", "go_fast")(name = "go_fast")
 
 use_repo_rule("//bazel/rules/go_sdk_overrides:repo.bzl", "go_sdk_overrides")(name = "go_sdk_overrides")
 

@@ -1023,7 +1023,7 @@ JSON_SCHEMA_KEYWORDS = frozenset(
     }
 )
 
-# The Agent extensions, documented in doc/reference/agent-schema/keywords.md. They are only valid on the schema
+# The Agent extensions, documented in doc/impl/framework/config/reference/keyword.md. They are only valid on the schema
 # nodes (settings and sections), not in the schema of a setting's value.
 AGENT_KEYWORDS = frozenset(
     {
@@ -1094,7 +1094,7 @@ def check_unknown_keywords(schema):
                     (
                         node_path,
                         f"Unknown keyword '{key}'. Fix: check its spelling. The supported keywords are listed in "
-                        f"doc/reference/agent-schema/keywords.md.",
+                        f"doc/impl/framework/config/reference/keyword.md.",
                     )
                 )
         if node.get("node_type") == "section":
