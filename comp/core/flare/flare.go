@@ -18,6 +18,7 @@ import (
 	"runtime"
 	runtimedebug "runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -94,7 +95,7 @@ func newFlare(deps dependencies) provides {
 	// Register legacy and internal providers here because registering them through Fx creates dependency cycles.
 	//
 	// Do not extend this legacy list. To add flare data, follow the provider guide at
-	// https://datadoghq.dev/datadog-agent/how-to/components/flares/.
+	// https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/flare/.
 	f.providers = append(
 		f.providers,
 		pkgFlare.ExtraFlareProviders(deps.WMeta, deps.IPC)...,
@@ -278,16 +279,17 @@ func (f *flare) create(flareArgs types.FlareArgs, providerTimeout time.Duration,
 		if ipcError != nil {
 			msg = fmt.Sprintf("unable to contact the agent to retrieve flare: %s", ipcError)
 		}
-		content := fmt.Sprintf("%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version())
+		var content strings.Builder
+		fmt.Fprintf(&content, "%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version())
 		if bi, ok := runtimedebug.ReadBuildInfo(); ok {
-			for _, s := range bi.Settings {
-				switch s.Key {
+			for _, setting := range bi.Settings {
+				switch setting.Key {
 				case "vcs.revision", "vcs.time", "vcs.modified":
-					content += fmt.Sprintf("\n%s: %s", s.Key, s.Value)
+					fmt.Fprintf(&content, "\n%s: %s", setting.Key, setting.Value)
 				}
 			}
 		}
-		fb.AddFile("local", []byte(content)) //nolint:errcheck
+		fb.AddFile("local", []byte(content.String())) //nolint:errcheck
 	}
 
 	for name, data := range pdata {

@@ -228,7 +228,7 @@ func NewEventStreamMonitor(config *config.Config, eRPC *erpc.ERPC, manager *mana
 			usrLostEvents = append(usrLostEvents, atomic.NewUint64(0))
 		}
 
-		for i := 0; i < int(maxInvalidEventCause); i++ {
+		for i := range int(maxInvalidEventCause) {
 			stats := makeGenericStats()
 			invalidEventStats[i] = &stats
 		}
@@ -248,7 +248,7 @@ func (s *GenericStats) getAndReset() (uint64, uint64) {
 
 func initEventStatsArray() [model.MaxKernelEventType]EventStats {
 	var arr [model.MaxKernelEventType]EventStats
-	for i := 0; i < len(arr); i++ {
+	for i := range len(arr) {
 		arr[i] = makeEventStats()
 	}
 	return arr
@@ -256,7 +256,7 @@ func initEventStatsArray() [model.MaxKernelEventType]EventStats {
 
 func initMapStatsArray() [model.MaxKernelEventType]MapStats {
 	var arr [model.MaxKernelEventType]MapStats
-	for i := 0; i < len(arr); i++ {
+	for i := range len(arr) {
 		arr[i] = makeMapStats()
 	}
 	return arr

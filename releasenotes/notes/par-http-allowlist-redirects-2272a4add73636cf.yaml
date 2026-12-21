@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Private Action Runner HTTP actions now check
+    ``private_action_runner.http_allowlist`` on every redirect, not only on
+    the first request. A redirect to a host outside the list now fails the
+    action instead of being followed. Redirects to listed hosts are still
+    followed. This applies while ``private_action_runner.domain_allowlist``
+    is unset, which already checks every redirect.

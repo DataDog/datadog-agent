@@ -13,8 +13,12 @@ import (
 
 const (
 	defaultProcmgrSocketLinux = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
-	defaultProcmgrSocketWin   = `\\.\pipe\datadog-procmgrd`
-	processesDirRel           = "processes.d"
+	// aioProcmgrSocketLinux is the all-in-one container socket path exported via DD_PM_SOCKET_PATH
+	// by the Linux all-in-one entrypoint. Processes launched via `docker exec` do not inherit
+	// DD_PM_SOCKET_PATH from the entrypoint, so COAT mirrors dd-procmgr's fallback.
+	aioProcmgrSocketLinux   = "/opt/datadog-agent/run/dd-procmgrd.sock"
+	defaultProcmgrSocketWin = `\\.\pipe\datadog-procmgrd`
+	processesDirRel         = "processes.d"
 
 	// ManagementModeNone means the service is not supervised by procmgr or a known legacy supervisor.
 	ManagementModeNone ManagementMode = "none"
@@ -134,11 +138,36 @@ type Snapshot struct {
 }
 
 func procmgrSocketPath() string {
-	if path := os.Getenv("DD_PM_SOCKET_PATH"); path != "" {
-		return path
+	return selectProcmgrSocketPath(
+		os.Getenv("DD_PM_SOCKET_PATH"),
+		runtime.GOOS,
+		func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+		defaultProcmgrSocketLinux,
+		aioProcmgrSocketLinux,
+	)
+}
+
+// selectProcmgrSocketPath resolves the dd-procmgrd IPC endpoint, mirroring dd-procmgr:
+// an explicit DD_PM_SOCKET_PATH always wins; Windows uses the named pipe without probing
+// (probing a named pipe opens it); Unix tries the default socket first and falls back to
+// the all-in-one container socket when only the latter exists.
+func selectProcmgrSocketPath(envPath, goos string, exists func(string) bool, unixCandidates ...string) string {
+	if envPath != "" {
+		return envPath
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return defaultProcmgrSocketWin
 	}
-	return defaultProcmgrSocketLinux
+	if len(unixCandidates) == 0 {
+		return defaultProcmgrSocketLinux
+	}
+	for _, candidate := range unixCandidates {
+		if exists(candidate) {
+			return candidate
+		}
+	}
+	return unixCandidates[0]
 }

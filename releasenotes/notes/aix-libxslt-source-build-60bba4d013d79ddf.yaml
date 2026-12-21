@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    On AIX, the IBM WebSphere (ibm_was) check no longer fails to load lxml on
+    hosts without the AIX Toolbox libxml2, libgcrypt and libgpg-error packages.

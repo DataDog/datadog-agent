@@ -5,13 +5,14 @@
 
 use crate::clock::Clock;
 use crate::config::{ProcessConfig, RestartPolicy};
+use crate::config_gate::{GateOutcome, Stall};
 use crate::env::expand_env_vars;
 use crate::handle::ProcessHandle;
 use crate::platform;
 use crate::spawn::SpawnProfile;
 use crate::state::ProcessState;
 use anyhow::{Result, bail};
-use log::{info, warn};
+use log::{debug, info, warn};
 use std::collections::VecDeque;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -119,6 +120,13 @@ enum RestartBlock {
 enum HoldLog {
     Emit,
     Silent,
+}
+
+/// Which gate evaluation a reload recovery pass runs on a candidate row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReloadGateEval {
+    StartPass,
+    Respawn,
 }
 
 /// What it takes to force-kill a child, held apart from [`ManagedProcess`] so a
@@ -260,6 +268,11 @@ impl StopWait {
     }
 }
 
+/// Source of restart timer generations. Process-wide, so a process removed and
+/// re-added under the same name never gets a generation an old timer can match.
+/// Starts at 1, so 0 is never issued.
+static NEXT_RESTART_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct ManagedProcess {
     name: String,
     uuid: String,
@@ -278,6 +291,9 @@ pub struct ManagedProcess {
     /// Set only where a respawn was skipped because a start condition was
     /// closed, and cleared in `spawn()`.
     restart_block: RestartBlock,
+    /// Generation of the live restart timer, with the exit state that queued it. A timer whose
+    /// generation no longer matches is stale and does nothing.
+    pending_restart: Option<(u64, ProcessState)>,
     origin: ProcessOrigin,
     last_exit_status: Option<std::process::ExitStatus>,
     skip_reasons: Vec<String>,
@@ -331,6 +347,7 @@ impl ManagedProcess {
             stop_requested: false,
             graceful_stop_failed: false,
             restart_block: RestartBlock::None,
+            pending_restart: None,
             origin,
             last_exit_status: None,
             skip_reasons: Vec::new(),
@@ -453,19 +470,6 @@ impl ManagedProcess {
         self.transition_to(ProcessState::Running);
     }
 
-    /// Conditions only, deliberately ignoring `auto_start`: a process that was
-    /// started once should keep its restart policy even though `auto_start`
-    /// only governs boot.
-    ///
-    /// For a path that declines a respawn, use `evaluate_respawn` instead and
-    /// record what it returns: the labels then describe the same evaluation
-    /// that refused the spawn.
-    #[must_use]
-    pub(crate) fn may_respawn(&self) -> bool {
-        self.collect_condition_skip_reasons(HoldLog::Emit)
-            .is_empty()
-    }
-
     /// Whether any start condition is declared. Reload re-evaluates conditions
     /// only for such processes: one with no conditions that is still `Created`
     /// was never attempted rather than blocked, and starting it on an unrelated
@@ -479,7 +483,7 @@ impl ManagedProcess {
 
     /// Whether a respawn this process was otherwise due was skipped because a
     /// start condition was closed. Reload restarts exactly these, so it must
-    /// only ever be set right after a `may_respawn()` check fails.
+    /// only ever be set right after `evaluate_respawn()` returns holds.
     #[must_use]
     pub(crate) fn restart_blocked_by_conditions(&self) -> bool {
         self.restart_block != RestartBlock::None
@@ -538,39 +542,92 @@ impl ManagedProcess {
 
     /// Runtime start-hold labels (`path_missing`, `config_gate`, `config_veto`).
     /// `auto_start` is not included: it only governs the boot / reload start
-    /// pass, and `may_respawn` ignores it.
+    /// pass, and `evaluate_respawn` ignores it.
     #[must_use]
     fn collect_condition_skip_reasons(&self, log: HoldLog) -> Vec<String> {
         let mut reasons = Vec::new();
         if let Some(raw) = &self.config.condition_path_exists {
             let path = expand_env_vars(raw);
-            if !std::path::Path::new(&path).exists() {
-                if log == HoldLog::Emit {
-                    info!("[{}] condition_path_exists not met: {path}", self.name);
-                }
-                reasons.push(Self::SKIP_REASON_PATH_MISSING.to_string());
-            }
+            self.push_condition_outcome(
+                &mut reasons,
+                crate::config_gate::path_exists_outcome(&path),
+                (
+                    "condition_path_exists",
+                    "not met",
+                    Self::SKIP_REASON_PATH_MISSING,
+                ),
+                || path,
+                log,
+            );
         }
-        if !crate::config_gate::condition_config_any_met(&self.config.condition_config_any) {
-            if log == HoldLog::Emit {
-                info!(
-                    "[{}] condition_config_any not met: {}",
-                    self.name,
-                    crate::config_gate::condition_config_summary(&self.config.condition_config_any)
-                );
-            }
-            reasons.push(Self::SKIP_REASON_CONFIG_GATE.to_string());
+        // Once a stop is requested, later reads would only be interrupted and the labels
+        // would be wrong. The caller drops this result in that case.
+        if crate::stop::is_requested() {
+            return reasons;
         }
-        if !crate::config_gate::condition_config_none_met(&self.config.condition_config_none) {
-            if log == HoldLog::Emit {
-                let vetoed = crate::config_gate::condition_config_summary(
-                    &self.config.condition_config_none,
-                );
-                info!("[{}] condition_config_none vetoed: {vetoed}", self.name);
-            }
-            reasons.push(Self::SKIP_REASON_CONFIG_VETO.to_string());
+        let any = &self.config.condition_config_any;
+        self.push_condition_outcome(
+            &mut reasons,
+            crate::config_gate::condition_config_any_outcome(any),
+            (
+                "condition_config_any",
+                "not met",
+                Self::SKIP_REASON_CONFIG_GATE,
+            ),
+            || crate::config_gate::condition_config_summary(any),
+            log,
+        );
+        if crate::stop::is_requested() {
+            return reasons;
         }
+        let none = &self.config.condition_config_none;
+        self.push_condition_outcome(
+            &mut reasons,
+            crate::config_gate::condition_config_none_outcome(none),
+            (
+                "condition_config_none",
+                "vetoed",
+                Self::SKIP_REASON_CONFIG_VETO,
+            ),
+            || crate::config_gate::condition_config_summary(none),
+            log,
+        );
         reasons
+    }
+
+    /// Records the skip reason of a condition that is not open, logging it when `log` is
+    /// `HoldLog::Emit`. The tuple is `(condition name, verb for a closed gate, skip reason)`. A stop
+    /// that cut a read short logs at debug.
+    fn push_condition_outcome(
+        &self,
+        reasons: &mut Vec<String>,
+        outcome: GateOutcome,
+        (condition, closed, reason): (&str, &str, &str),
+        summary: impl FnOnce() -> String,
+        log: HoldLog,
+    ) {
+        match outcome {
+            GateOutcome::Open => return,
+            GateOutcome::Closed if log == HoldLog::Emit => {
+                info!("[{}] {condition} {closed}: {}", self.name, summary());
+            }
+            GateOutcome::Stalled(stall) if log == HoldLog::Emit => {
+                let Stall { path, kind, detail } = stall;
+                if kind == std::io::ErrorKind::Interrupted && crate::stop::is_requested() {
+                    debug!(
+                        "[{}] {condition} held, read of {path} interrupted ({detail})",
+                        self.name
+                    );
+                } else {
+                    warn!(
+                        "[{}] {condition} held: {path} did not answer ({detail}). Holding until a later reload can read the path. An explicit start bypasses the hold",
+                        self.name
+                    );
+                }
+            }
+            GateOutcome::Closed | GateOutcome::Stalled(_) => {}
+        }
+        reasons.push(reason.to_string());
     }
 
     #[must_use]
@@ -612,13 +669,6 @@ impl ManagedProcess {
         self.collect_condition_skip_reasons(HoldLog::Emit)
     }
 
-    /// Whether the boot / reload start pass would spawn this row, ignoring
-    /// dependency-cycle exclusion (`ordering`).
-    #[must_use]
-    pub(crate) fn start_pass_would_spawn(&self) -> bool {
-        self.collect_skip_reasons().is_empty()
-    }
-
     /// Record the holds that denied a spawn, plus any `extra` label the caller
     /// owns (`ordering`). `reasons` must come from the evaluation that made the
     /// decision, so the row cannot rest without the reason that stopped it.
@@ -646,7 +696,31 @@ impl ManagedProcess {
             ProcessState::Created | ProcessState::Skipped => self.collect_skip_reasons(),
             _ => self.collect_condition_skip_reasons(HoldLog::Silent),
         };
+        // A stop during the reads makes the reasons interruptions, not closed gates. Keep the
+        // labels the row already has.
+        if crate::stop::is_requested() {
+            return;
+        }
         self.record_start_hold(reasons, extra);
+    }
+
+    /// How a reload recovery pass re-evaluates this row's start gate, or `None` if the row is
+    /// not a reload recovery candidate.
+    #[must_use]
+    pub(crate) fn reload_gate_eval(&self) -> Option<ReloadGateEval> {
+        match self.state {
+            ProcessState::Created if self.has_start_conditions() => Some(ReloadGateEval::StartPass),
+            ProcessState::Skipped => Some(ReloadGateEval::StartPass),
+            ProcessState::Exited
+            | ProcessState::Crashed
+            | ProcessState::Failed
+            | ProcessState::Stopped
+                if self.restart_blocked_by_conditions() =>
+            {
+                Some(ReloadGateEval::Respawn)
+            }
+            _ => None,
+        }
     }
 
     /// Start the child and return its PID, so the manager can record the child's process group.
@@ -665,6 +739,9 @@ impl ManagedProcess {
         match self.try_spawn() {
             Ok(handle) => {
                 let pid = self.pid;
+                // Only a successful spawn supersedes the queued restart: a failed manual
+                // start keeps its timer.
+                self.pending_restart = None;
                 self.start_exit_watcher(handle, exit_tx);
                 Ok(pid)
             }
@@ -919,21 +996,27 @@ impl ManagedProcess {
         &self.config.restart
     }
 
-    #[must_use]
-    pub fn handle_restart(&mut self) -> Option<Duration> {
+    /// Whether the restart policy restarts an exit that left the process in `exit`, or `None` when
+    /// `exit` is not an exit state.
+    pub(crate) fn policy_restarts(&self, exit: ProcessState) -> Option<bool> {
         // `Crashed` is restartable exactly like `Failed`: both are unsuccessful
         // exits, and treating them differently would silently stop supervising
         // a segfaulting child under `restart: always`.
-        let should_restart = match (self.state, &self.config.restart) {
+        match (exit, &self.config.restart) {
             (
                 ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed,
                 RestartPolicy::Always,
-            ) => true,
-            (ProcessState::Crashed | ProcessState::Failed, RestartPolicy::OnFailure) => true,
-            (ProcessState::Exited, RestartPolicy::OnSuccess) => true,
-            (ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed, _) => false,
-            _ => return None,
-        };
+            ) => Some(true),
+            (ProcessState::Crashed | ProcessState::Failed, RestartPolicy::OnFailure) => Some(true),
+            (ProcessState::Exited, RestartPolicy::OnSuccess) => Some(true),
+            (ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed, _) => Some(false),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn handle_restart(&mut self) -> Option<(Duration, u64)> {
+        let should_restart = self.policy_restarts(self.state)?;
 
         if !should_restart {
             if self.config.restart != RestartPolicy::Never {
@@ -945,9 +1028,19 @@ impl ManagedProcess {
             return None;
         }
 
+        if crate::stop::is_requested() {
+            debug!("[{}] stop requested, not restarting", self.name);
+            return None;
+        }
+
         // Checked before the burst limit so a closed gate neither consumes
         // burst budget nor advances the backoff.
         let holds = self.evaluate_respawn();
+        // A stop during the gate read makes `holds` nonempty. That is not a closed gate.
+        if crate::stop::is_requested() {
+            debug!("[{}] stop requested, not restarting", self.name);
+            return None;
+        }
         if !holds.is_empty() {
             info!("[{}] start conditions not met, not restarting", self.name);
             self.restart_block = RestartBlock::AccountingOwed;
@@ -974,7 +1067,32 @@ impl ManagedProcess {
         );
         self.restarts
             .advance_backoff(self.config.max_restart_delay());
-        Some(delay)
+        let generation = NEXT_RESTART_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.pending_restart = Some((generation, self.state));
+        Some((delay, generation))
+    }
+
+    /// Cancels the restart queued after an exit. Returns false when none is
+    /// queued or the process is not down.
+    pub(crate) fn cancel_pending_restart(&mut self) -> bool {
+        let down = matches!(
+            self.state,
+            ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed
+        );
+        if !(self.pending_restart.is_some() && down) {
+            return false;
+        }
+        self.pending_restart = None;
+        true
+    }
+
+    /// Consumes the timer with this generation and returns the exit state that queued it, or
+    /// `None` when the timer is stale.
+    pub(crate) fn take_fired_restart(&mut self, generation: u64) -> Option<ProcessState> {
+        let (_, exit) = self
+            .pending_restart
+            .take_if(|(pending, _)| *pending == generation)?;
+        Some(exit)
     }
 }
 
@@ -1634,6 +1752,57 @@ pub mod tests {
             proc.evaluate_start_pass(),
             vec![ManagedProcess::SKIP_REASON_PATH_MISSING]
         );
+    }
+
+    /// A file that does not answer holds each condition family, whatever it would have said.
+    #[test]
+    fn test_start_pass_declines_when_condition_stalls() {
+        type SetCondition = fn(&mut ProcessConfig, String);
+
+        fn process_collection(path: String) -> Vec<crate::config_gate::ConditionConfigFile> {
+            vec![crate::config_gate::ConditionConfigFile {
+                path,
+                keys: vec!["process_config.process_collection.enabled".into()],
+            }]
+        }
+
+        let _env = crate::config_gate::test_env_guard();
+        let cases: [(&str, &str, SetCondition, &str); 3] = [
+            (
+                "ready",
+                "",
+                |cfg, path| cfg.condition_path_exists = Some(path),
+                ManagedProcess::SKIP_REASON_PATH_MISSING,
+            ),
+            (
+                "any.yaml",
+                "process_config:\n  process_collection:\n    enabled: true\n",
+                |cfg, path| cfg.condition_config_any = process_collection(path),
+                ManagedProcess::SKIP_REASON_CONFIG_GATE,
+            ),
+            (
+                "none.yaml",
+                "process_config:\n  process_collection:\n    enabled: false\n",
+                |cfg, path| cfg.condition_config_none = process_collection(path),
+                ManagedProcess::SKIP_REASON_CONFIG_VETO,
+            ),
+        ];
+        for (file, body, set_condition, expected) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file);
+            std::fs::write(&path, body).unwrap();
+            let _stalled = crate::stop::testing::stall(&path);
+            let (cmd, args) = test_helpers::true_cmd();
+            let mut cfg = test_helpers::make_config(cmd, args);
+            set_condition(&mut cfg, path.to_string_lossy().into_owned());
+            let proc = ManagedProcess::new_config("test".into(), test_helpers::test_uuid(), cfg);
+
+            assert_eq!(
+                proc.evaluate_start_pass(),
+                vec![expected],
+                "only the stall can hold {file}"
+            );
+        }
     }
 
     /// A hold that opens after the start pass declined the spawn, but before
@@ -2455,6 +2624,71 @@ runtime_success_sec: 5
         proc.set_last_status(status);
     }
 
+    /// A stop requested before the restart decision returns before the gate is
+    /// read, so the read is never attempted and the restart state is untouched.
+    #[tokio::test]
+    async fn test_handle_restart_under_stop_does_not_read_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("gate");
+        std::fs::write(&gate, b"").unwrap();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            condition_gated_config(&gate),
+        );
+        run_to_exit(&mut proc).await;
+
+        let _stop = crate::stop::testing::force_stop();
+        let before = crate::stop::testing::reads_of(&gate);
+        assert!(proc.handle_restart().is_none());
+
+        assert_eq!(
+            crate::stop::testing::reads_of(&gate) - before,
+            0,
+            "a restart decided under stop must not read the path condition"
+        );
+        assert_eq!(proc.restart_count(), 0);
+        assert!(!proc.restart_blocked_by_conditions());
+        assert!(proc.skip_reasons().is_empty());
+    }
+
+    /// A stop that lands during the gate read makes the read come back
+    /// interrupted. That is not a closed gate, so the restart must not be
+    /// recorded as blocked by a condition.
+    #[tokio::test]
+    async fn test_handle_restart_stop_during_gate_read_is_not_a_closed_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("gate");
+        std::fs::write(&gate, b"").unwrap();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            condition_gated_config(&gate),
+        );
+        run_to_exit(&mut proc).await;
+
+        // The first check passes, and the stop lands on the gate read.
+        let _stop = crate::stop::testing::stop_after(1);
+        let before = crate::stop::testing::reads_of(&gate);
+        assert!(proc.handle_restart().is_none());
+        assert_eq!(
+            crate::stop::testing::reads_of(&gate) - before,
+            1,
+            "the stop must land on the gate read"
+        );
+
+        assert_eq!(
+            proc.restart_count(),
+            0,
+            "a refused restart must not consume budget"
+        );
+        assert!(
+            !proc.restart_blocked_by_conditions(),
+            "a read interrupted by a stop must not block the restart"
+        );
+        assert!(proc.skip_reasons().is_empty());
+    }
+
     #[tokio::test]
     async fn test_spawn_clears_restart_blocked_flag() {
         let dir = tempfile::tempdir().unwrap();
@@ -2472,7 +2706,7 @@ runtime_success_sec: 5
         // The condition reopens and the process is spawned again, which is the
         // only place the flag is cleared.
         std::fs::write(&gate, b"").unwrap();
-        assert!(proc.may_respawn());
+        assert!(proc.evaluate_respawn().is_empty());
         run_to_exit(&mut proc).await;
         assert!(
             !proc.restart_blocked_by_conditions(),

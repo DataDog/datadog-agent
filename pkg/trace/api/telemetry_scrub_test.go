@@ -697,7 +697,7 @@ func TestTelemetryProxy_InflightBytesAccountingWithScrubbing(t *testing.T) {
 			recv.telemetryForwarder.containerIDProvider = getTestContainerIDProvider()
 			mux := recv.buildMux()
 
-			for i := 0; i < requests; i++ {
+			for i := range requests {
 				req, err := http.NewRequest("POST", "/telemetry/proxy"+apmTelemetryProxyPath, bytes.NewReader(c.body))
 				require.NoError(t, err)
 				req.Header.Set(telemetryRequestTypeHeader, apmTelemetryRequestType)
@@ -709,7 +709,7 @@ func TestTelemetryProxy_InflightBytesAccountingWithScrubbing(t *testing.T) {
 			// Every payload has reached the intake, so every forward is
 			// underway; Stop then waits for the workers to finish, which is
 			// what releases the reserved bytes.
-			for i := 0; i < requests; i++ {
+			for range requests {
 				<-forwarded
 			}
 			recv.telemetryForwarder.Stop()

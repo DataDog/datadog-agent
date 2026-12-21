@@ -433,6 +433,7 @@ func (m *Manager) finalizeKernelEventCollection(ad *dump.ActivityDump, releaseTr
 		vCtx := &profile.VersionContext{
 			FirstSeenNano:  nowNano,
 			LastSeenNano:   nowNano,
+			LastEditNano:   nowNano,
 			EventTypeState: make(map[model.EventType]*profile.EventTypeState),
 			Syscalls:       ad.Profile.ComputeSyscallsList(),
 			Tags:           make([]string, len(tags)),
