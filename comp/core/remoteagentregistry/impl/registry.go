@@ -27,7 +27,6 @@ import (
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/expvarcompat"
-	remoteagentregistryStatus "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/status"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -67,7 +66,7 @@ func NewComponent(reqs Requires) Provides {
 		Comp:          registry,
 		ExpvarSource:  registry.getRemoteAgentExpvars,
 		FlareProvider: flaretypes.NewProviderWithTimeout(registry.fillFlare, registry.flareQueryTimeout),
-		Status:        status.NewInformationProvider(remoteagentregistryStatus.GetProvider(registry)),
+		Status:        status.NewInformationProvider(statusProvider{registry: registry}),
 	}
 }
 

@@ -29,7 +29,8 @@ const (
 	emitterMetricTagName = "emitter"
 )
 
-func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
+// getRegisteredAgentStatuses queries every registered remote agent exposing the status service for its status details.
+func (ra *remoteAgentRegistry) getRegisteredAgentStatuses() []remoteagentregistry.StatusData {
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetStatusDetailsResponse, error) {
 		return remoteAgent.GetStatusDetails(ctx, &pb.GetStatusDetailsRequest{}, opts...)
 	}
