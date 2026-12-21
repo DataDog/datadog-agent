@@ -154,10 +154,7 @@ const maxFrameStartLookbehind = maxOctetLenDigits + 1 + maxPRIDigits + 2
 // adjacent to the previous boundary so a frame-start signature split across
 // reads is still found.
 func (m *syslogFrameMatcher) scanMalformed(buf []byte, seen int, continuation bool) ([]byte, int, bool) {
-	start := seen - maxFrameStartLookbehind
-	if start < 1 {
-		start = 1
-	}
+	start := max(seen-maxFrameStartLookbehind, 1)
 	for i := start; i < len(buf); i++ {
 		if isSyslogFrameStart(buf, i) || buf[i] == '\n' || buf[i] == 0 {
 			content := buf[:i]
@@ -374,10 +371,7 @@ func (m *syslogFrameMatcher) findOctetCounted(buf []byte, seen int) ([]byte, int
 	if len(buf) < m.contentLenLimit {
 		return nil, 0, false
 	}
-	emit := len(buf) - headerLen
-	if emit > m.contentLenLimit {
-		emit = m.contentLenLimit
-	}
+	emit := min(len(buf)-headerLen, m.contentLenLimit)
 	m.recordOversized()
 	m.octetRemaining = msgLen - emit
 	m.overflow = overflowOctet
@@ -393,10 +387,7 @@ func (m *syslogFrameMatcher) findOctetCounted(buf []byte, seen int) ([]byte, int
 // only for a single chunk's worth of bytes, so the buffer never exceeds the
 // limit.
 func (m *syslogFrameMatcher) emitOctetContinuation(buf []byte) ([]byte, int, bool) {
-	chunk := m.octetRemaining
-	if chunk > m.contentLenLimit {
-		chunk = m.contentLenLimit
-	}
+	chunk := min(m.octetRemaining, m.contentLenLimit)
 	if len(buf) < chunk {
 		return nil, 0, false
 	}
@@ -413,10 +404,7 @@ func (m *syslogFrameMatcher) emitOctetContinuation(buf []byte) ([]byte, int, boo
 // findNonTransparent scans a fresh non-transparent frame for its LF/NUL
 // delimiter, skipping the bytes already scanned on a prior call (seen).
 func (m *syslogFrameMatcher) findNonTransparent(buf []byte, seen int) ([]byte, int, bool) {
-	start := seen
-	if start < 0 {
-		start = 0
-	}
+	start := max(seen, 0)
 	return m.scanNonTransparent(buf, start, false)
 }
 

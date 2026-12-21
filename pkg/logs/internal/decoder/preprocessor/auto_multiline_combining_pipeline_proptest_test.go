@@ -92,7 +92,7 @@ func genPipelineInput() *rapid.Generator[pipelineInput] {
 		}
 		tagCount := rapid.IntRange(0, 2).Draw(t, "tagCount")
 		tags := make([]string, tagCount)
-		for i := 0; i < tagCount; i++ {
+		for i := range tagCount {
 			tags[i] = rapid.SampledFrom([]string{"env:prod", "service:web"}).Draw(t, "tag")
 		}
 		return pipelineInput{content: content, tags: tags}
@@ -210,8 +210,7 @@ func TestPathCPipeline_EndToEndByteConservation_Property(t *testing.T) {
 			}
 			s := string(e.GetContent())
 			s = strings.ReplaceAll(s, marker, "")
-			parts := strings.Split(s, separator)
-			for _, p := range parts {
+			for p := range strings.SplitSeq(s, separator) {
 				if p == "" {
 					continue
 				}

@@ -48,7 +48,7 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 			{
 				Kind:       "ReplicaSet",
 				Name:       "rs1",
-				Controller: ptr.To(true),
+				Controller: new(true),
 			},
 		},
 		InitContainers: []workloadmeta.OrchestratorContainer{
@@ -186,10 +186,10 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 			InitialDelaySeconds: 10,
 		},
 		Resources: workloadmeta.ContainerResources{
-			CPURequest:    ptr.To(10.0),              // 10% = 0.1 cores = 100m
-			MemoryRequest: ptr.To(uint64(209715200)), // 200Mi in bytes
-			CPULimit:      ptr.To(20.0),              // 20% = 0.2 cores = 200m
-			MemoryLimit:   ptr.To(uint64(419430400)), // 400Mi in bytes
+			CPURequest:    new(10.0),              // 10% = 0.1 cores = 100m
+			MemoryRequest: new(uint64(209715200)), // 200Mi in bytes
+			CPULimit:      new(20.0),              // 20% = 0.2 cores = 200m
+			MemoryLimit:   new(uint64(419430400)), // 400Mi in bytes
 		},
 	}
 
@@ -213,7 +213,7 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 				{
 					Kind:       "ReplicaSet",
 					Name:       "rs1",
-					Controller: ptr.To(true),
+					Controller: new(true),
 				},
 			},
 		},
@@ -252,10 +252,10 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 							Add:  []corev1.Capability{"CAP_SYS_ADMIN"},
 							Drop: []corev1.Capability{"CAP_NET_RAW"},
 						},
-						Privileged: ptr.To(true),
+						Privileged: new(true),
 						SeccompProfile: &corev1.SeccompProfile{
 							Type:             corev1.SeccompProfileTypeRuntimeDefault,
-							LocalhostProfile: ptr.To("localhost-profile"),
+							LocalhostProfile: new("localhost-profile"),
 						},
 					},
 					Resources: corev1.ResourceRequirements{
@@ -287,7 +287,7 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 				RunAsGroup: ptr.To[int64](2000),
 				FSGroup:    ptr.To[int64](3000),
 			},
-			RuntimeClassName: ptr.To("runtime-class"),
+			RuntimeClassName: new("runtime-class"),
 			Tolerations: []corev1.Toleration{
 				{
 					Key:      "key1",

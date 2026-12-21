@@ -6,6 +6,8 @@
 package logssourceimpl
 
 import (
+	"sync"
+
 	logsconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/schedulers"
 	"github.com/DataDog/datadog-agent/pkg/logs/service"
@@ -23,6 +25,11 @@ type adSourceManager struct {
 	logSources *sources.LogSources
 	services   *service.Services
 	sp         *sourceProvider
+
+	// accepted tracks container sources whose suppression this manager owns, so
+	// removing a rejected source cannot release another source's suppression.
+	mu       sync.Mutex
+	accepted map[*sources.LogSource]struct{}
 }
 
 var _ schedulers.SourceManager = (*adSourceManager)(nil)
@@ -32,6 +39,7 @@ func newADSourceManager(logSources *sources.LogSources, services *service.Servic
 		logSources: logSources,
 		services:   services,
 		sp:         sp,
+		accepted:   make(map[*sources.LogSource]struct{}),
 	}
 }
 
@@ -47,8 +55,15 @@ func (m *adSourceManager) AddSource(src *sources.LogSource) {
 	if isContainerSource(src) && m.sp.isExcludedByLogsAnnotationID(src.Config.Identifier) {
 		return
 	}
-	m.logSources.AddSource(src)
+	// A rejected source (invalid config, OTTL that fails to compile) never
+	// collects logs, so it must not evict the working generic source.
+	if !m.logSources.AddSource(src) {
+		return
+	}
 	if isContainerSource(src) {
+		m.mu.Lock()
+		m.accepted[src] = struct{}{}
+		m.mu.Unlock()
 		m.sp.suppressIdentifier(src.Config.Identifier)
 	}
 }
@@ -59,7 +74,13 @@ func (m *adSourceManager) AddSource(src *sources.LogSource) {
 // can immediately re-create the generic source without waiting for another event.
 func (m *adSourceManager) RemoveSource(src *sources.LogSource) {
 	if isContainerSource(src) {
-		m.sp.unsuppressIdentifier(src.Config.Identifier)
+		m.mu.Lock()
+		_, owned := m.accepted[src]
+		delete(m.accepted, src)
+		m.mu.Unlock()
+		if owned {
+			m.sp.unsuppressIdentifier(src.Config.Identifier)
+		}
 	}
 	m.logSources.RemoveSource(src)
 }

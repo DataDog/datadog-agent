@@ -29,7 +29,7 @@ func newDetectorTestStorage() *timeSeriesStorage {
 // timestamps starting at startTs.
 func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, value float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, value, startTs+int64(i), nil)
 	}
 }
@@ -39,7 +39,7 @@ func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count in
 // (1-indexed within the call).
 func addRamp(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, baseValue, slope float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, baseValue+slope*float64(i+1), startTs+int64(i), nil)
 	}
 }

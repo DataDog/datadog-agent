@@ -101,14 +101,17 @@ dd_collect_dependencies(
             "//cmd/agent",
             "//cmd/privateactionrunner",
             "//cmd/process-agent",
+            "//cmd/secret-generic-connector",
             "//cmd/security-agent",
             "//cmd/trace-agent",
             "@openssl//:openssl_bin_pkg",
         ],
         # Not part of :all_files on Windows (CPython is installed by
-        # datadog-agent-integrations-py3.rb); listed here so that
-        # :license_files picks up the CPython license.
+        # datadog-agent-integrations-py3.rb, secret-generic-connector by
+        # datadog-agent.rb); listed here so that :license_files picks up their
+        # licenses.
         "@platforms//os:windows": [
+            "//cmd/secret-generic-connector",
             "@cpython//:all_files",
         ],
         "//conditions:default": [],

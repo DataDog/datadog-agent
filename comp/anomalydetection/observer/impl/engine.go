@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -469,9 +470,7 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 		old := e.sourceTagCache.Load()
 		newMap := make(map[string]cachedSourceTag, 4)
 		if old != nil {
-			for k, v := range *old {
-				newMap[k] = v
-			}
+			maps.Copy(newMap, *old)
 		}
 		newMap[source] = tag
 		if e.sourceTagCache.CompareAndSwap(old, &newMap) {
@@ -1795,12 +1794,12 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			}
 			for j := range p.registrations {
 				inner := &p.registrations[j]
-				if stable, ok := inner.detector.(*StablePipeline); ok {
+				if gated, ok := inner.detector.(gatedPipelineDetector); ok {
 					t.recordGatedDetections(
 						inner.detector.Name(),
 						inner.kind.String(),
 						relativeChangeGateName,
-						stable.drainGatedRejections(),
+						gated.drainGatedRejections(),
 					)
 				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())

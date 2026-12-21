@@ -190,8 +190,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	cmd.Flags().BoolVar(&disableDetailedTelemetry, "disable-detailed-telemetry", false, "suppress the rshell.run.command and rshell.run.options.* tags on the top-level run telemetry span (on by default; set this when the raw command or effective sandbox configuration is too sensitive to report)")
 
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		var status interp.ExitStatus
-		if errors.As(err, &status) {
+		if status, ok := errors.AsType[interp.ExitStatus](err); ok {
 			return int(status)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {

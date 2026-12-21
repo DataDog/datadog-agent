@@ -120,7 +120,7 @@ func (s *PodDeletionSourceTestSuite) SetupTest() {
 		return true, p.getFakeWatcher(), nil
 	})
 
-	p.watcher = NewPodDeletionSource(p.fakeClient)
+	p.watcher = NewPodDeletionSource(p.fakeClient, metav1.NamespaceAll)
 	_, err := p.watcher.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj interface{}) { p.podChan <- obj.(*corev1.Pod) },
 	})
@@ -361,7 +361,7 @@ func (s *PodDeletionSourceTestSuite) TestResourceVersionAdvances() {
 
 // TestRegistrationHasSynced verifies that a handler registration can be used like the registration of an informer.
 func (s *PodDeletionSourceTestSuite) TestRegistrationHasSynced() {
-	registration, err := NewPodDeletionSource(fake.NewSimpleClientset()).AddEventHandler(cache.ResourceEventHandlerFuncs{})
+	registration, err := NewPodDeletionSource(fake.NewSimpleClientset(), metav1.NamespaceAll).AddEventHandler(cache.ResourceEventHandlerFuncs{})
 	s.Require().NoError(err)
 	s.True(registration.HasSynced())
 	s.True(cache.IsDone(registration.HasSyncedChecker()))

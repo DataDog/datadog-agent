@@ -49,25 +49,29 @@ func ExtractStatefulSet(ctx processors.ProcessorContext, sts *v1.StatefulSet) *m
 	}
 
 	if len(sts.Status.Conditions) > 0 {
-		sConditions, conditionTags := extractStatefulSetConditions(sts)
-		statefulSet.Conditions = sConditions
-		statefulSet.Tags = append(statefulSet.Tags, conditionTags...)
+		statefulSet.Conditions = extractStatefulSetConditions(sts)
 	}
 
 	statefulSet.Spec.ResourceRequirements = ExtractPodTemplateResourceRequirements(sts.Spec.Template)
 
-	statefulSet.Tags = append(statefulSet.Tags, transformers.RetrieveUnifiedServiceTags(sts.ObjectMeta.Labels)...)
-	statefulSet.Tags = append(statefulSet.Tags, transformers.RetrieveTeamTag(sts.ObjectMeta.Labels, sts.ObjectMeta.Annotations)...)
+	statefulSet.Tags = append(statefulSet.Tags, StatefulSetTags(sts)...)
 
 	return &statefulSet
 }
 
-// extractStatefulSetConditions iterates over stateful conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractStatefulSetConditions(s *v1.StatefulSet) ([]*model.StatefulSetCondition, []string) {
+// StatefulSetTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func StatefulSetTags(s *v1.StatefulSet) []string {
+	var tags []string
+	for _, condition := range s.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(s.ObjectMeta.Labels, s.ObjectMeta.Annotations)...)
+}
+
+// extractStatefulSetConditions returns the payload representation of the conditions.
+func extractStatefulSetConditions(s *v1.StatefulSet) []*model.StatefulSetCondition {
 	conditions := make([]*model.StatefulSetCondition, 0, len(s.Status.Conditions))
-	conditionTags := make([]string, 0, len(s.Status.Conditions))
 
 	for _, condition := range s.Status.Conditions {
 		c := &model.StatefulSetCondition{
@@ -81,10 +85,7 @@ func extractStatefulSetConditions(s *v1.StatefulSet) ([]*model.StatefulSetCondit
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

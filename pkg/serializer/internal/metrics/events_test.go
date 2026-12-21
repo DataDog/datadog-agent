@@ -109,7 +109,7 @@ func createBenchmarkEvents(numberOfItem int) []*event.Event {
 	events := make([]*event.Event, 0, numberOfItem)
 
 	maxValue := int(math.Sqrt(float64(numberOfItem)))
-	for i := 0; i < numberOfItem; i++ {
+	for i := range numberOfItem {
 		events = append(events, createEvent(strconv.Itoa(i%maxValue)))
 	}
 	return events

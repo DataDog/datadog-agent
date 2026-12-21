@@ -37,6 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
@@ -81,6 +82,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		invalidconfig.Module(),
 		invalidsysprobeconfig.Module(),
 		missedbytes.Module(),
+		missingclcrunners.Module(),
 		rofspermissions.Module(),
 		fx.Provide(newSelfIdent),
 		registryfx.Module(),
