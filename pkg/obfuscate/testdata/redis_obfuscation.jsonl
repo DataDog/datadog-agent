@@ -196,6 +196,7 @@
 {"fn":"obfuscate","in":"EVALSHA_RO sha 1 key arg","out":"EVALSHA_RO sha 1 key ?"}
 {"fn":"obfuscate","in":"EVAL script 2 k1 k2","out":"EVAL script 2 k1 k2"}
 {"fn":"obfuscate","in":"EVAL script 9223372036854775807 k1 k2","out":"EVAL script 9223372036854775807 k1 k2"}
+{"fn":"obfuscate","in":"FCALL myfunc 4294967296 k1 k2","out":"FCALL myfunc 4294967296 k1 k2"}
 {"fn":"obfuscate","in":"EVAL script notanumber k1 a1","out":"EVAL script notanumber ?"}
 {"fn":"obfuscate","in":"EVAL script -1 a1","out":"EVAL script -1 ?"}
 {"fn":"obfuscate","in":"EVAL script 1","out":"EVAL script 1"}

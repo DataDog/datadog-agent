@@ -503,9 +503,11 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			break
 		}
 		start := 2
-		if numkeys, err := strconv.Atoi(args[1]); err == nil && numkeys > 0 {
+		// numkeys is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		if numkeys, err := strconv.ParseInt(args[1], 10, 64); err == nil && numkeys > 0 {
 			// clamp numkeys so that a huge value can't overflow start
-			start += min(numkeys, len(args))
+			start += int(min(numkeys, int64(len(args))))
 		}
 		if start < len(args) {
 			args[start] = "?"
