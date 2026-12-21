@@ -2729,6 +2729,108 @@ func TestExecSkipsMismatchedProcfsFallback(t *testing.T) {
 			assertChildrenConsistency(t, resolver)
 		})
 	})
+
+	t.Run("exec-bomb-guard-respects-pre-exec-inode-mismatch", func(t *testing.T) {
+		t.Run("does-not-collapse-A-B-A-when-pre-exec-inode-mismatches", func(t *testing.T) {
+			resolver, err := newResolver()
+			require.NoError(t, err)
+
+			initEv := newFakeForkEvent(0, 1, 100, resolver)
+			initEv.ProcessCacheEntry.SetAsExec()
+			require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+			parentFork := newFakeForkEvent(1, 3, 100, resolver)
+			require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+			childFork := newFakeForkEvent(3, 4, 100, resolver)
+			childFork.PIDContext.ExecInode = 100
+			require.NoError(t, resolver.AddForkEntry(childFork, model.CGroupContext{}, nil))
+
+			// First exec of binary A (inode 200).
+			execA1 := newFakeExecEvent(3, 4, 200, resolver)
+			execA1.PIDContext.ExecInode = 100
+			execA1.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+			execA1.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+			require.NoError(t, resolver.AddExecEntry(execA1, model.CGroupContext{}))
+
+			// Mismatched procfs fallback stacked on top of execA1 (e.g. from missing intermediate B).
+			procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+			procfsNode.PPid = 3
+			procfsNode.FileEvent.PathnameStr = "/usr/bin/helper"
+			procfsNode.FileEvent.BasenameStr = "helper"
+			procfsNode.FileEvent.Inode = 300
+			procfsNode.IsParentMissing = true
+			procfsNode.IsProcfsInodeMismatched = true
+			procfsNode.SetExecParent(execA1.ProcessCacheEntry)
+			resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+			// Second exec of identical binary A (inode 200), but pre-exec inode identifies B (300).
+			execA2 := newFakeExecEvent(3, 4, 200, resolver)
+			execA2.PIDContext.ExecInode = 300
+			execA2.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+			execA2.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+			require.True(t, execA1.ProcessCacheEntry.Equals(execA2.ProcessCacheEntry))
+			require.NoError(t, resolver.AddExecEntry(execA2, model.CGroupContext{}))
+
+			// Must not collapse into execA1; must preserve IsParentMissing and link execA2 under execA1.
+			assert.Same(t, execA2.ProcessCacheEntry, resolver.entryCache[4])
+			assert.Same(t, execA1.ProcessCacheEntry, execA2.ProcessCacheEntry.Ancestor)
+			assert.True(t, execA2.ProcessCacheEntry.IsExec)
+			assert.True(t, execA2.ProcessCacheEntry.IsExecExec)
+			assert.True(t, execA2.ProcessCacheEntry.IsParentMissing)
+			assert.False(t, execA1.ProcessCacheEntry.StopExecutionTime.IsZero())
+			assert.False(t, procfsNode.StopExecutionTime.IsZero())
+			assert.Equal(t, int64(1), resolver.inodeErrStats[inodeErrTagExecParentMissing].Load())
+			assertChildrenConsistency(t, resolver)
+		})
+
+		t.Run("collapses-true-exec-bomb-when-pre-exec-inode-matches", func(t *testing.T) {
+			resolver, err := newResolver()
+			require.NoError(t, err)
+
+			initEv := newFakeForkEvent(0, 1, 100, resolver)
+			initEv.ProcessCacheEntry.SetAsExec()
+			require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+			parentFork := newFakeForkEvent(1, 3, 100, resolver)
+			require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+			childFork := newFakeForkEvent(3, 4, 100, resolver)
+			childFork.PIDContext.ExecInode = 100
+			require.NoError(t, resolver.AddForkEntry(childFork, model.CGroupContext{}, nil))
+
+			execA1 := newFakeExecEvent(3, 4, 200, resolver)
+			execA1.PIDContext.ExecInode = 100
+			execA1.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+			execA1.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+			require.NoError(t, resolver.AddExecEntry(execA1, model.CGroupContext{}))
+
+			procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+			procfsNode.PPid = 3
+			procfsNode.FileEvent.PathnameStr = "/usr/bin/other"
+			procfsNode.FileEvent.Inode = 200
+			procfsNode.IsParentMissing = true
+			procfsNode.IsProcfsInodeMismatched = true
+			procfsNode.SetExecParent(execA1.ProcessCacheEntry)
+			resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+			// Identical binary A re-execing itself with matching pre-exec inode (200).
+			execA2 := newFakeExecEvent(3, 4, 200, resolver)
+			execA2.PIDContext.ExecInode = 200
+			execA2.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+			execA2.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+			require.True(t, execA1.ProcessCacheEntry.Equals(execA2.ProcessCacheEntry))
+			require.NoError(t, resolver.AddExecEntry(execA2, model.CGroupContext{}))
+
+			// Collapses into execA1 and restores execA1 in entryCache[4].
+			assert.Same(t, execA1.ProcessCacheEntry, resolver.entryCache[4])
+			assert.Equal(t, execA2.ProcessCacheEntry.ExecTime, execA1.ProcessCacheEntry.ExecTime)
+			assert.False(t, execA1.ProcessCacheEntry.IsParentMissing)
+			assert.False(t, procfsNode.StopExecutionTime.IsZero())
+			assert.Equal(t, int64(0), resolver.inodeErrStats[inodeErrTagExecParentMissing].Load())
+			assertChildrenConsistency(t, resolver)
+		})
+	})
 }
 
 func TestSameExecutableImage(t *testing.T) {

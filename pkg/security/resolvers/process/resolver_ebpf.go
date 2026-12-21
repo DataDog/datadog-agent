@@ -1087,8 +1087,10 @@ func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uin
 				p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
 			}
 
-			// check exec bomb, keep the ancestor entry and update it
-			if ancestor.Equals(entry) {
+			// check exec bomb, keep the ancestor entry and update it (only when the
+			// pre-exec inode is consistent so an A -> B -> A transition with a
+			// missing intermediate B is not collapsed into the earlier A entry)
+			if !entry.IsParentMissing && ancestor.Equals(entry) {
 				ancestor.ApplyExecTimeOf(entry)
 				p.entryCache[entry.Pid] = ancestor
 				return
