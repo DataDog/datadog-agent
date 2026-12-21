@@ -1392,9 +1392,9 @@ func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
 	now := time.Now()
 	// the process cache entry of the event (lineage included) is what insertion walks
 	event := newExecTestEventWithAncestors([]model.Process{{
-		PIDContext: model.PIDContext{Pid: 100},
-		FileEvent:  model.FileEvent{PathnameStr: "/bin/app"},
-		ExecTime:   now,
+		Pid:       100,
+		FileEvent: model.FileEvent{PathnameStr: "/bin/app"},
+		ExecTime:  now,
 	}})
 	// the validator only accepts the processes of the container "123"
 	event.ProcessCacheEntry.ContainerContext.ContainerID = "123"
@@ -1418,9 +1418,9 @@ func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
 	// Register "v2" with the activity of another process, so that the lookups below run the dry run
 	// of the insertion instead of returning early on an unknown image tag.
 	other := newExecTestEventWithAncestors([]model.Process{{
-		PIDContext: model.PIDContext{Pid: 200},
-		FileEvent:  model.FileEvent{PathnameStr: "/bin/other"},
-		ExecTime:   now,
+		Pid:       200,
+		FileEvent: model.FileEvent{PathnameStr: "/bin/other"},
+		ExecTime:  now,
 	}})
 	other.ProcessCacheEntry.ContainerContext.ContainerID = "123"
 	other.Type = uint32(model.FileOpenEventType)
@@ -1548,9 +1548,9 @@ func newAddedCountTestEvent(lineage []model.Process, path string, at time.Time) 
 func TestInsertBranchWithoutImageTagCountsNewProcesses(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
-	shell := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/sh", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 11}}}, ExecTime: now}
-	app := model.Process{PIDContext: model.PIDContext{Pid: 101}, FileEvent: model.FileEvent{PathnameStr: "/bin/app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 12}}}, ExecTime: now}
-	tool := model.Process{PIDContext: model.PIDContext{Pid: 102}, FileEvent: model.FileEvent{PathnameStr: "/bin/tool", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 13}}}, ExecTime: now}
+	shell := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/sh", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 11}}}, ExecTime: now}
+	app := model.Process{Pid: 101, FileEvent: model.FileEvent{PathnameStr: "/bin/app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 12}}}, ExecTime: now}
+	tool := model.Process{Pid: 102, FileEvent: model.FileEvent{PathnameStr: "/bin/tool", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 13}}}, ExecTime: now}
 	execAdded := func() uint64 { return tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load() }
 
 	// without an image tag (an activity dump, for example), the new processes still count as added nodes
@@ -1572,7 +1572,7 @@ func TestInsertBranchWithoutImageTagCountsNewProcesses(t *testing.T) {
 func TestInsertNewImageTagOnSingleComponentFileCountsAsAddedNode(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
 
 	for _, path := range []string{"/entrypoint.sh", "/etc/hosts"} {
@@ -1596,7 +1596,7 @@ func TestInsertNewImageTagOnSingleComponentFileCountsAsAddedNode(t *testing.T) {
 func TestInsertNewImageTagOnDirectoryOnlyIsNotAnAddedNode(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
 
 	for _, tag := range []string{"v1", "v2"} {
@@ -1622,7 +1622,7 @@ func TestInsertNewImageTagOnDirectoryOnlyIsNotAnAddedNode(t *testing.T) {
 func TestEvictImageTagReturnsTheRemovedEntries(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	for _, tag := range []string{"v1", "v2"} {
 		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
 		require.NoError(t, err)
@@ -1652,7 +1652,7 @@ func newAddedCountDNSTestEvent(lineage []model.Process, qname string, qtype uint
 func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	dnsAdded := func() uint64 { return tree.Stats.counts[model.DNSEventType].addedCount[Runtime].Load() }
 	insert := func(tag string, qtype uint16) {
 		_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", qtype, now), true, tag, Runtime, nil)
@@ -1677,7 +1677,7 @@ func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
 	old := now.Add(-time.Hour)
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 1, now), true, "v1", Runtime, nil)
 	require.NoError(t, err)
 	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), true, "v1", Runtime, nil)
@@ -1699,7 +1699,7 @@ func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
 	old := now.Add(-time.Hour)
-	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	for _, tag := range []string{"v1", "v2"} {
 		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
 		require.NoError(t, err)

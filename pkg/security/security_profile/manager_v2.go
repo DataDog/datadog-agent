@@ -1707,20 +1707,20 @@ func (m *ManagerV2) SendStats() error {
 	for src := range m.eventMetrics {
 		for _, em := range m.eventMetrics[src] {
 			if value := em.eventsImmediate.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:immediate")
+				tags := append(slices.Clip(em.tags), "resolution:immediate")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDelayed.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:delayed")
+				tags := append(slices.Clip(em.tags), "resolution:delayed")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDropped.Swap(0); value > 0 {
-				// Full slice expression: the append must not write into em.tags' backing array.
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "reason:stale_timeout")
+				// Clip prevents append from writing into em.tags' backing array.
+				tags := append(slices.Clip(em.tags), "reason:stale_timeout")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
 					return err
 				}

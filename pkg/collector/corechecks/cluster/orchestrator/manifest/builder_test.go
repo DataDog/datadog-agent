@@ -74,11 +74,10 @@ func TestBuilderUnstructured(t *testing.T) {
 			cfg.IsManifestCollectionEnabled = true
 			cfg.IsScrubbingEnabled = true
 			apiVersion := tc.object.GetAPIVersion()
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1, ManifestProducer: true,
 				NodeType: tc.nodeType, Kind: tc.object.GetKind(), APIVersion: apiVersion,
-				CollectorGroup: tc.group, CollectorName: tc.resource, CollectorTags: []string{"kube_api_version:" + apiVersion},
-			}}
+				CollectorGroup: tc.group, CollectorName: tc.resource, CollectorTags: []string{"kube_api_version:" + apiVersion}}
 			fakeTagger := processorstest.NewFakeTagger(tc.taggerTags)
 			list := []interface{}{tc.object}
 			existing, _, _ := processors.NewProcessor(k8sProcessors.NewCRHandlers(fakeTagger, !tc.isCustom)).Process(ctx, list)
@@ -112,10 +111,9 @@ func TestBuilderSendsDeletedObjects(t *testing.T) {
 	orchestrator.KubernetesManifestCache().Flush()
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	cfg.KubeClusterName = "test-cluster"
-	ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+	ctx := &processors.K8sProcessorContext{
 		Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", ManifestProducer: true, NodeType: orchestrator.K8sCR,
-		Kind: "Rollout", APIVersion: "argoproj.io/v1alpha1", CollectorGroup: "argoproj.io", CollectorName: "rollouts",
-	}}
+		Kind: "Rollout", APIVersion: "argoproj.io/v1alpha1", CollectorGroup: "argoproj.io", CollectorName: "rollouts"}
 	rollout := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "argoproj.io/v1alpha1",
 		"kind":       "Rollout",
@@ -144,10 +142,9 @@ func TestBuilderSendsDeletedObjects(t *testing.T) {
 func TestBuilderRetriesFailedObjects(t *testing.T) {
 	orchestrator.KubernetesManifestCache().Flush()
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+	ctx := &processors.K8sProcessorContext{
 		Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", ManifestProducer: true, NodeType: orchestrator.K8sCluster,
-		CollectorName: "clusters",
-	}}
+		CollectorName: "clusters"}
 	builder := manifest.NewBuilder(nil, nil, nil)
 	build := func(content any) int {
 		manifests, err := builder.Build(ctx, []manifest.Object{&manifest.Derived{UID: "cluster-uid", ResourceVersion: "1", Content: content}})

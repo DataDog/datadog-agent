@@ -46,10 +46,8 @@ func clusterNode(name, region string) *corev1.Node {
 		corev1.ResourceName("nvidia.com/gpu"): resource.MustParse("1"),
 	}
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1",
-			Labels: map[string]string{labelInstanceType: "m5.large", labelRegionDeprecated: region},
-		},
+		Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1",
+		Labels: map[string]string{labelInstanceType: "m5.large", labelRegionDeprecated: region},
 		Status: corev1.NodeStatus{
 			NodeInfo: corev1.NodeSystemInfo{
 				KubeletVersion: "v1.33.0", Architecture: "arm64", OperatingSystem: "linux", OSImage: "Debian",
@@ -68,9 +66,8 @@ func TestClusterManifests(t *testing.T) {
 	orchestrator.KubernetesManifestCache().Flush()
 	// The informer store is not ordered, so the nodes are not in name order.
 	nodes := []*corev1.Node{clusterNode("node-b", "eu-west-1"), clusterNode("node-a", "us-east-1")}
-	kubeSystem := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name: metav1.NamespaceSystem, CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-	}}
+	kubeSystem := &corev1.Namespace{
+		Name: metav1.NamespaceSystem, CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}
 	client := fake.NewClientset(nodes[0], nodes[1], kubeSystem)
 	client.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.33.1"}
 	informer := informers.NewSharedInformerFactory(client, 0).Core().V1().Nodes().Informer()
@@ -82,10 +79,8 @@ func TestClusterManifests(t *testing.T) {
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	cfg.KubeClusterName = "test-cluster"
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1, ManifestProducer: true,
-			CollectorName: "clusters", Kind: "Cluster", NodeType: orchestrator.K8sCluster,
-		},
+		Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1, ManifestProducer: true,
+		CollectorName: "clusters", Kind: "Cluster", NodeType: orchestrator.K8sCluster,
 		APIClient: &apiserver.APIClient{Cl: client},
 	}
 	existing, _, _, err := k8sProcessors.NewClusterProcessor().Process(ctx, nodes)

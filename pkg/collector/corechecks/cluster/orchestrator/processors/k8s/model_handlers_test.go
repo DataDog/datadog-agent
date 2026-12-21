@@ -176,8 +176,8 @@ func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h pr
 // definitions.
 func TestPlainHandlersManifests(t *testing.T) {
 	helmRelease := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1"},
-		Data:       map[string]string{"release": "payload"},
+		Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1",
+		Data: map[string]string{"release": "payload"},
 	}
 	for _, tc := range []struct {
 		name     string
@@ -197,11 +197,10 @@ func TestPlainHandlersManifests(t *testing.T) {
 			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 			cfg.IsScrubbingEnabled = true
 			cfg.IsManifestCollectionEnabled = true
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
 				CollectorGroup: "group", CollectorName: tc.name, Kind: tc.kind, Clock: clock.New(), ManifestProducer: true,
-				NodeType: tc.nodeType,
-			}}
+				NodeType: tc.nodeType}
 			// The labels, the tagger tags and the field-manager history that the manifests of these kinds leave out.
 			tc.resource.SetLabels(map[string]string{"tags.datadoghq.com/service": "service", "team": "team"})
 			tc.resource.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl"}})

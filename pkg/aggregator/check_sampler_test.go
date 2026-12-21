@@ -306,10 +306,8 @@ func TestCheckHistogramBucketSampling(t *testing.T) {
 
 		// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
 		metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
-			DistributionMetadata: metrics.DistributionMetadata{
-				Name: "my.histogram",
-				Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
-			},
+			Name: "my.histogram",
+			Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
 			Points: []metrics.SketchPoint{
 				{Ts: 12349.0, Sketch: expSketch},
 			},
@@ -340,10 +338,8 @@ func TestCheckHistogramBucketSampling(t *testing.T) {
 		assert.Equal(t, 1, len(flushed))
 		// ~3% error seen in this test case for sums (sum error is additive so it's always the worst)
 		metrics.AssertSketchSeriesApproxEqual(t, &metrics.SketchSeries{
-			DistributionMetadata: metrics.DistributionMetadata{
-				Name: "my.histogram",
-				Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
-			},
+			Name: "my.histogram",
+			Tags: tagset.CompositeTagsFromSlice([]string{"foo", "bar"}),
 			Points: []metrics.SketchPoint{
 				{Ts: 12401.0, Sketch: expSketch},
 			},

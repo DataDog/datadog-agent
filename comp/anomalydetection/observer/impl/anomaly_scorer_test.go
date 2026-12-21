@@ -2838,7 +2838,7 @@ func TestScorerScoringAlgorithmConfig(t *testing.T) {
 }
 
 func TestScorerStrideReplayAllOffsets(t *testing.T) {
-	for offset := int64(0); offset < replayCheckpointStrideSecs; offset++ {
+	for offset := range replayCheckpointStrideSecs {
 		cfg := DefaultAnomalyScorerConfig()
 		cfg.ReorderingWindowSecs = 45
 		cfg.WindowSecs = 5
@@ -2967,7 +2967,7 @@ func BenchmarkScopedAnomalyScorerReplayMemory(b *testing.B) {
 	b.ReportAllocs()
 	for idx := 0; idx < b.N; idx++ {
 		router := newScopedAnomalyScorer(cfg)
-		for svc := 0; svc < 128; svc++ {
+		for svc := range 128 {
 			a := makeAnomaly("bocpd", 1000, nil)
 			a.SourceRef = &observer.QueryHandle{Ref: observer.SeriesRef(svc + 1), Aggregate: observer.AggregateAverage}
 			a.Context = &observer.MetricContext{Service: fmt.Sprintf("svc-%d", svc)}

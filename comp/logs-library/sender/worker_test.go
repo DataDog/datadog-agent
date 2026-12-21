@@ -482,7 +482,7 @@ func TestSenderBlocksWhenMainRetriesWithInactiveMRFFailover(t *testing.T) {
 		h.fillMainAndFailIt(t)
 
 		// More non-MRF payloads arrive while main is unhealthy.
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			h.input <- &message.Payload{}
 		}
 
@@ -493,7 +493,7 @@ func TestSenderBlocksWhenMainRetriesWithInactiveMRFFailover(t *testing.T) {
 
 		// Main recovers: every payload must be delivered, none dropped.
 		h.mainDest.isRetrying <- false
-		for delivered := 0; delivered < 5; delivered++ {
+		for delivered := range 5 {
 			select {
 			case <-h.mainDest.input:
 			case <-time.After(5 * time.Second):
