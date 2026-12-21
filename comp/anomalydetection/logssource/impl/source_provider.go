@@ -249,32 +249,31 @@ func (sp *sourceProvider) isInSelfAgentPod(c *workloadmeta.Container) bool {
 	return false
 }
 
-// isAgentImage matches known Datadog Agent and sidecar component images without
-// broadly excluding unrelated user containers whose names contain "agent"
-// (such as vault-agent or consul-agent).
+// isAgentImage matches known standalone Datadog Agent component image names
+// without broadly excluding unrelated user containers (such as vault-agent,
+// consul-agent, or dogstatsd-exporter). DaemonSet Agent sidecars are handled
+// by isInSelfAgentPod regardless of image name.
 func isAgentImage(img workloadmeta.ContainerImage) bool {
 	shortName := strings.ToLower(img.ShortName)
-	for _, token := range []string{
-		"datadog-agent",
+	if idx := strings.LastIndex(shortName, "/"); idx >= 0 {
+		shortName = shortName[idx+1:]
+	}
+	switch shortName {
+	case "datadog-agent",
 		"dd-agent",
 		"cluster-agent",
-		"otel-agent",
-		"agent-ddot",
-		"ddot-collector",
-		"agent-data-plane",
-		"host-profiler",
-		"ddot-ebpf",
 		"dogstatsd",
-		"system-probe",
-	} {
-		if strings.Contains(shortName, token) {
-			return true
-		}
-	}
-	if shortName == "agent" {
+		"ddot-ebpf",
+		"ddot-collector",
+		"agent-ddot":
+		return true
+	case "agent":
 		fullName := strings.ToLower(img.Name)
 		if fullName == "" {
 			fullName = strings.ToLower(img.RawName)
+		}
+		if fullName == "" {
+			fullName = strings.ToLower(img.ShortName)
 		}
 		return strings.Contains(fullName, "datadog")
 	}
