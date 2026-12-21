@@ -67,11 +67,22 @@ type observation struct {
 	source string
 	metric metricHandoff
 	// hasMetric distinguishes a metric observation from the zero-value union.
-	hasMetric bool
-	log       *logObs
+	hasMetric      bool
+	log            *logObs
+	errorHeartbeat *errorCountHeartbeat
 	// flush, when non-nil, is closed by the dispatch loop once this observation
 	// is reached, signalling that all prior observations in its queue have been processed.
 	flush chan struct{}
+}
+
+// errorCountHeartbeat notifies the engine that an active (host, service, env)
+// scope produced a below-minimum log so its zero-compressed log.errors.count
+// series stays populated without admitting the log into pattern extractors.
+type errorCountHeartbeat struct {
+	host      string
+	service   string
+	env       string
+	timestamp int64
 }
 
 // metricHandoff is the immutable value queued by metric producers. Scalar
@@ -1127,6 +1138,21 @@ func (o *observerImpl) run() {
 			close(obs.flush)
 			continue
 		}
+		if obs.errorHeartbeat != nil {
+			if !o.skipAnalysis {
+				o.replayMu.Lock()
+				hb := obs.errorHeartbeat
+				requests := o.engine.IngestErrorCountHeartbeat(hb.host, hb.service, hb.env, hb.timestamp)
+				for _, req := range requests {
+					_ = o.engine.advanceWithReason(req.upToSec, req.reason)
+				}
+				if len(requests) > 0 {
+					o.publishSeriesCount()
+				}
+				o.replayMu.Unlock()
+			}
+			continue
+		}
 		var metric *metricObs
 		if obs.hasMetric {
 			decision := prepareMetricHandoff(obs.source, obs.metric, o.metricFilter, keyGenerator)
@@ -1972,6 +1998,9 @@ type handle struct {
 
 	filteredSource       *shardedAtomicCounter
 	droppedMetricsSource *shardedAtomicCounter
+
+	heartbeatMu   sync.Mutex
+	lastHeartbeat map[errorCountScopeKey]int64
 }
 
 const telemetryFlushInterval = time.Second
@@ -2140,6 +2169,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	if logSource == "" {
 		if h.logFilter != nil && h.logFilter.kubelet.minBucket == h.logFilter.containers.minBucket && bucket < h.logFilter.containers.minBucket {
 			if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.containers.minBucket {
+				h.maybeSendErrorCountHeartbeat(msg, rawSource, service, hasService, rawTags, hasRawTags)
 				return
 			}
 		}
@@ -2151,6 +2181,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	}
 	if h.logFilter != nil && bucket < h.logFilter.minBucketForSource(logSource) {
 		if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.minBucketForSource(logSource) {
+			h.maybeSendErrorCountHeartbeat(msg, rawSource, service, hasService, rawTags, hasRawTags)
 			return
 		}
 	}
@@ -2200,5 +2231,68 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 			h.telemetry.decrementLogsInFlight(logSource)
 			h.recordDroppedLog(logSource, uint64(timestampMs))
 		}
+	}
+}
+
+// maybeSendErrorCountHeartbeat forwards at most one zero-count heartbeat per
+// five-second bucket per (host, service, env) when a below-minimum log is
+// dropped by min_severity while error-count extraction is active.
+func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource, service string, hasService bool, rawTags []string, hasRawTags bool) {
+	if h.logFilter == nil || !h.logFilter.admitDeclaredErrors {
+		return
+	}
+	if !hasService {
+		service = msg.GetService()
+	}
+	if !hasRawTags {
+		rawTags = msg.Tags()
+	}
+	scopeService, env := extractErrorCountScopeFromSlice(service, rawTags)
+	host := msg.GetHostname()
+	ts := msg.GetTimestampUnixMilli() / 1000
+	if ts == 0 {
+		ts = time.Now().Unix()
+	}
+	bucket := ts / defaultLogCountBucketSeconds
+	key := errorCountScopeKey{host: host, service: scopeService, env: env}
+
+	h.heartbeatMu.Lock()
+	if h.lastHeartbeat == nil {
+		h.lastHeartbeat = make(map[errorCountScopeKey]int64)
+	}
+	if last, ok := h.lastHeartbeat[key]; ok && last >= bucket {
+		h.heartbeatMu.Unlock()
+		return
+	}
+	if _, exists := h.lastHeartbeat[key]; !exists && len(h.lastHeartbeat) >= errorCountMaxPendingSeries {
+		pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
+		for k, last := range h.lastHeartbeat {
+			if last < pruneBefore {
+				delete(h.lastHeartbeat, k)
+			}
+		}
+		if len(h.lastHeartbeat) >= errorCountMaxPendingSeries {
+			h.heartbeatMu.Unlock()
+			return
+		}
+	}
+	if h.logFilter.rules != nil && !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
+		h.heartbeatMu.Unlock()
+		return
+	}
+	h.lastHeartbeat[key] = bucket
+	h.heartbeatMu.Unlock()
+
+	select {
+	case h.logsCh <- observation{
+		source: h.source,
+		errorHeartbeat: &errorCountHeartbeat{
+			host:      host,
+			service:   scopeService,
+			env:       env,
+			timestamp: ts,
+		},
+	}:
+	default:
 	}
 }
