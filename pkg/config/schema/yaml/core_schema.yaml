@@ -9255,6 +9255,24 @@ properties:
     type: integer
     default: 0
     comment: 0 == default interval from inventories. The value is in seconds.
+  metadata_size_guard:
+    node_type: section
+    type: object
+    comment: |-
+      The metadata payload size guard applies the limit the intake advertises in its responses
+      to metadata payloads, when the intake asks it to enforce it.
+    properties:
+      mode:
+        node_type: setting
+        type: string
+        default: reshape
+        comment: |-
+          What the Agent does with a metadata payload over the limit of an intake that enforces
+          it: "report" sends it unchanged and only reports its size, "drop_only" drops it, and
+          "reshape" splits and trims it to fit. Trimming removes data, and "reshape" still drops
+          a payload it can't reshape to fit. An unknown value behaves like "report". With any
+          mode, payloads are only reported when the intake advertises a limit without enforcing
+          it.
   iot_host:
     node_type: setting
     type: boolean
