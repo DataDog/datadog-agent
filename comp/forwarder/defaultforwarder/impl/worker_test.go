@@ -293,7 +293,13 @@ func TestWorkerStopWaitsForInFlight(t *testing.T) {
 		t.Run(fmt.Sprintf("purgeHighPrio=%t", purge), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				server := newTestServer(func(_ http.ResponseWriter, _ *http.Request) { <-release })
+				server := newTestServer(func(_ http.ResponseWriter, r *http.Request) {
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						panic(http.ErrAbortHandler)
+					}
+				})
 				cfg := mock.New(t)
 				cfg.SetInTest("forwarder_stop_wait_for_inflight", true)
 				w := newTestWorker(t, cfg, newTestConcurrencyDomain(1, 10), 1, server.transport())
