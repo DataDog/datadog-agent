@@ -15,6 +15,7 @@ go_library(
         "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/secrets/def",
         "//comp/logs-library/client",
+        "//comp/logs-library/client/droppedlogs",
         "//comp/logs-library/client/http",
         "//comp/logs-library/diagnostic",
         "//comp/logs-library/metrics",
@@ -40,6 +41,7 @@ go_library(
 dd_agent_go_test(
     name = "pipeline_test",
     srcs = [
+        "encode_loss_test.go",
         "endpoint_routing_test.go",
         "provider_failover_integration_test.go",
         "provider_failover_test.go",

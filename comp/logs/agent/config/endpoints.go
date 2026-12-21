@@ -567,6 +567,27 @@ func (e *Endpoint) IsReliable() bool {
 	return e.isReliable
 }
 
+// AdditionalEndpointIndex returns this endpoint's position in
+// logs_config.additional_endpoints, and false for any other endpoint.
+func (e *Endpoint) AdditionalEndpointIndex() (int, bool) {
+	if !e.isAdditionalEndpoint || e.isObsPipelineWorker {
+		return 0, false
+	}
+	return e.additionalEndpointsIdx, true
+}
+
+// IsObsPipelineWorker reports whether this endpoint is an Observability Pipelines
+// Worker, either replacing the main endpoint or alongside it.
+func (e *Endpoint) IsObsPipelineWorker() bool {
+	return e.isObsPipelineWorker
+}
+
+// IsObsPipelineWorkerDualShip reports whether this endpoint is an Observability
+// Pipelines Worker endpoint the Agent sends to alongside the main one.
+func (e *Endpoint) IsObsPipelineWorkerDualShip() bool {
+	return e.isAdditionalEndpoint && e.isObsPipelineWorker
+}
+
 // Endpoints holds the main endpoint and additional ones to dualship logs.
 type Endpoints struct {
 	Main                   Endpoint
