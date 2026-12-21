@@ -7,36 +7,52 @@ use log::warn;
 use nix::libc;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::Stdio;
 
 use crate::spawn::StdioSetting;
 
-pub(crate) fn to_command_stdio(setting: &StdioSetting, inheritable: bool) -> Stdio {
-    match setting {
-        StdioSetting::Null => Stdio::null(),
+/// Refuses the spawn on a stop (`ErrorKind::Interrupted`). Any other [`crate::stop::bounded`]
+/// failure (timeout, refusal, thread spawn failure, or helper panic) or open error warns and
+/// falls back to inherit.
+///
+/// Returns the [`Stdio`] along with the path if a file was actually opened.
+pub(crate) fn to_command_stdio(
+    setting: &StdioSetting,
+    inheritable: bool,
+) -> io::Result<(Stdio, Option<&Path>)> {
+    Ok(match setting {
+        StdioSetting::Null => (Stdio::null(), None),
         StdioSetting::Inherit => {
-            if inheritable {
+            let stdio = if inheritable {
                 Stdio::inherit()
             } else {
                 Stdio::null()
-            }
+            };
+            (stdio, None)
         }
-        StdioSetting::File(path) => file_to_stdio(path),
-    }
+        StdioSetting::File(path) => file_to_stdio(path)?,
+    })
 }
 
-fn file_to_stdio(path: &Path) -> Stdio {
-    match open_stdio_file(path) {
-        Ok(f) => f.into(),
+fn file_to_stdio(path: &Path) -> io::Result<(Stdio, Option<&Path>)> {
+    let owned = path.to_path_buf();
+    let opened = match crate::stop::bounded(path, move || open_stdio_file(&owned)) {
+        Ok(opened) => opened,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+            return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display())));
+        }
+        Err(e) => Err(e),
+    };
+    match opened {
+        Ok(f) => Ok((f.into(), Some(path))),
         Err(e) => {
             warn!(
                 "failed to open stdio file {}: {e}, falling back to inherit",
                 path.display()
             );
-            Stdio::inherit()
+            Ok((Stdio::inherit(), None))
         }
     }
 }
@@ -74,7 +90,7 @@ fn open_stdio_file(path: &Path) -> io::Result<File> {
         ));
     }
 
-    clear_nonblock(&file)?;
+    crate::platform::clear_nonblock(&file)?;
     Ok(file)
 }
 
@@ -88,43 +104,45 @@ fn stdio_file_type_name(file_type: &std::fs::FileType) -> &'static str {
     }
 }
 
-fn clear_nonblock(file: &File) -> io::Result<()> {
-    let fd = file.as_raw_fd();
-    // SAFETY: `fd` belongs to `file`, which outlives both calls.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let rc = unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) };
-    if rc < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::spawn::parse_stdio_setting;
     use crate::test_helpers;
     use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::fd::AsRawFd;
     use std::sync::mpsc;
     use std::time::Duration;
 
     fn command_stdio(yaml: &str) -> Stdio {
         to_command_stdio(&parse_stdio_setting(yaml), true)
+            .unwrap()
+            .0
     }
 
-    fn c_string(path: &Path) -> std::ffi::CString {
-        std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap()
+    #[test]
+    fn a_stalled_stdio_open_falls_back_to_inherit() {
+        let path = Path::new("/unused/stalled-stdio.log");
+        let _stall = crate::stop::testing::stall(path);
+        let setting = StdioSetting::File(path.to_path_buf());
+        let (_, opened) = to_command_stdio(&setting, true)
+            .expect("a stalled stdio open must fall back to inherit");
+        assert!(opened.is_none());
+        assert!(
+            crate::stop::testing::has_given_up_read(path),
+            "the fallback must come from a timed-out read, not a normal open error"
+        );
     }
 
-    fn make_fifo(path: &Path) {
-        let c_path = c_string(path);
-        // SAFETY: `c_path` is a NUL-terminated path and outlives the call.
-        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
+    #[test]
+    fn a_stopped_stdio_open_fails_the_spawn() {
+        let path = Path::new("/unused/stopped-stdio.log");
+        let _stop = crate::stop::testing::force_stop();
+        let Err(err) = to_command_stdio(&StdioSetting::File(path.to_path_buf()), true) else {
+            panic!("a stop must refuse the stdio open");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(err.to_string().contains("stopped-stdio.log"), "{err}");
     }
 
     fn assert_append_and_blocking(file: &File) {
@@ -164,7 +182,8 @@ mod tests {
 
     #[test]
     fn inherit_without_console_maps_to_null() {
-        let stdio = to_command_stdio(&StdioSetting::Inherit, false);
+        let (stdio, opened) = to_command_stdio(&StdioSetting::Inherit, false).unwrap();
+        assert!(opened.is_none());
         let (cmd, args) = test_helpers::true_cmd();
         let status = std::process::Command::new(cmd)
             .args(&args)
@@ -304,7 +323,7 @@ mod tests {
     fn fifo_without_reader_returns_promptly() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stdio.fifo");
-        make_fifo(&path);
+        test_helpers::make_fifo(&path);
 
         let (tx, rx) = mpsc::channel();
         let opened = path.clone();
@@ -325,7 +344,7 @@ mod tests {
     fn fifo_with_reader_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stdio.fifo");
-        make_fifo(&path);
+        test_helpers::make_fifo(&path);
         let _reader = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)

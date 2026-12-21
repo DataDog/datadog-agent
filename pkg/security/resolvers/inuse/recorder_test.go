@@ -8,12 +8,16 @@
 package inuse
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -203,6 +207,29 @@ func TestRecordDrift(t *testing.T) {
 	assert.Equal(t, 1, r.Stats().Drifted)
 }
 
+// TestRecordDriftOfReplay checks that a run of a file of no layer, as a replay
+// gives, counts as of the upper layer when the file lies there, those that
+// wait for the image of the container included.
+func TestRecordDriftOfReplay(t *testing.T) {
+	image, known := "", false
+	r, sent, now := testRecorder(t, func(string) (string, bool) { return image, known })
+	r.upperDatabases = func(string) bool { return true }
+	upgraded := filepath.Join(r.hostRoot, "/layers/c1/fs/usr/lib/libssl.so.3")
+	require.NoError(t, os.MkdirAll(filepath.Dir(upgraded), 0o755))
+	require.NoError(t, os.WriteFile(upgraded, nil, 0o644))
+
+	for _, p := range []string{"/usr/lib/libssl.so.3", "/usr/bin/bash"} {
+		r.RecordRun(containerRun(p))
+	}
+	image, known = imageID, true
+	r.retryPending(*now)
+	r.RecordRun(containerRun("/usr/lib/libssl.so.3"))
+	r.Forward(*now)
+
+	require.Len(t, *sent, 1)
+	assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
+}
+
 // TestRecordDriftAtFirstSight checks that a container whose upper layer
 // already holds package databases, as one that installed packages before
 // system-probe started, drifts from its first record, those that wait for its
@@ -272,6 +299,164 @@ func TestRecordPendingAtEnd(t *testing.T) {
 	require.Len(t, *sent, 1)
 	assert.Equal(t, keysOf("/usr/bin/a", "/usr/bin/b"), (*sent)[0].Keys)
 	assert.True(t, (*sent)[0].Truncated)
+}
+
+// TestRecordHeldUntilRelease checks that the reports wait for the settle loop
+// to pass releaseDelay after the release, and keep going once it did, through
+// a clock that steps back.
+func TestRecordHeldUntilRelease(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	r.Forward(*now)
+	assert.Empty(t, *sent)
+
+	r.Release()
+	r.settle(now.Add(settleDelay))
+	r.Forward(now.Add(settleDelay))
+	assert.Empty(t, *sent, "sent before the opens queued at the release settled")
+	r.settle(now.Add(releaseDelay - time.Nanosecond))
+	*now = now.Add(releaseDelay)
+	r.Forward(*now)
+	assert.Empty(t, *sent, "sent before the settle loop passed the end of the hold")
+
+	r.settle(*now)
+	r.Forward(*now)
+	require.Len(t, *sent, 1)
+	assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
+
+	*now = now.Add(-time.Minute)
+	_, ls := containerRun("/usr/bin/ls")
+	r.RecordRun(pc, ls)
+	r.Forward(*now)
+	assert.Len(t, *sent, 2, "held again after the clock stepped back")
+}
+
+// TestRecordHoldLapses checks that a hold the settle loop leaves in place lapses
+// a ForwardInterval after releaseAt.
+func TestRecordHoldLapses(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	r.Release()
+	end := now.Add(releaseDelay)
+	r.Forward(end.Add(r.cfg.ForwardInterval - time.Nanosecond))
+	assert.Empty(t, *sent)
+	r.Forward(end.Add(r.cfg.ForwardInterval))
+	assert.Len(t, *sent, 1)
+
+	*now = end.Add(r.cfg.ForwardInterval)
+	var replayed []*usage.Report
+	r.Replay(func(report *usage.Report) { replayed = append(replayed, report) })
+	assert.Len(t, replayed, 1, "the replay waited past the lapse")
+}
+
+// TestRecordHoldBypassedAtEnd checks that the last report of a workload that
+// goes, at the end of its container or at its eviction, leaves during the
+// hold.
+func TestRecordHoldBypassedAtEnd(t *testing.T) {
+	t.Run("container end", func(t *testing.T) {
+		r, sent, _ := testRecorder(t, func(string) (string, bool) { return "", true })
+		r.held.Store(true)
+		r.RecordRun(containerRun("/usr/bin/bash"))
+		r.OnCGroupDeleted(cgroupModel.NewCacheEntry(model.ContainerContext{ContainerID: containerID}, model.CGroupContext{}, 0), nil)
+		require.Len(t, *sent, 1)
+		assert.Equal(t, usage.KeyContainer, (*sent)[0].KeyKind)
+		assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
+	})
+	t.Run("eviction", func(t *testing.T) {
+		r, sent, _ := testRecorder(t, func(id string) (string, bool) { return "sha256:" + id, true })
+		r.held.Store(true)
+		r.cfg.NodeKeys = 2
+		run := func(container, p string) {
+			pc, file := containerRun(p)
+			pc.ContainerContext.ContainerID = containerutils.ContainerID(container)
+			r.RecordRun(pc, file)
+		}
+		run("gone", "/usr/bin/a")
+		run("gone", "/usr/bin/b")
+		run("new", "/usr/bin/c")
+		require.Len(t, *sent, 1)
+		assert.Equal(t, "sha256:gone", (*sent)[0].ImageID)
+		assert.Equal(t, keysOf("/usr/bin/a", "/usr/bin/b"), (*sent)[0].Keys)
+	})
+}
+
+// TestRecordReleaseThroughLoops checks the hold through the loops of Start: the
+// settle ticks before Release and the minute tick before its end keep it, and
+// the first reports go at the minute tick after it ends, with a host open made
+// just before Release and a record that waited for its image.
+func TestRecordReleaseThroughLoops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var known atomic.Bool
+		r, sent, _ := testRecorder(t, func(string) (string, bool) { return imageID, known.Load() })
+		r.now = time.Now
+		r.kernelRelease = nil
+		r.held.Store(true)
+		var mu sync.Mutex
+		send := r.send
+		r.send = func(report *usage.Report) bool { mu.Lock(); defer mu.Unlock(); return send(report) }
+		reports := func() []*usage.Report { mu.Lock(); defer mu.Unlock(); return slices.Clone(*sent) }
+		hasKey := func(kind usage.KeyKind, p string) bool {
+			for _, report := range reports() {
+				if report.KeyKind == kind && slices.Contains(report.Keys, usage.Key(usage.Clean(p))) {
+					return true
+				}
+			}
+			return false
+		}
+		lib := filepath.Join(r.hostRoot, "usr/lib/libfoo.so.1")
+		require.NoError(t, os.MkdirAll(filepath.Dir(lib), 0o755))
+		require.NoError(t, os.WriteFile(lib, []byte("\x7fELF"), 0o644))
+		var st syscall.Stat_t
+		require.NoError(t, syscall.Stat(lib, &st))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r.Start(ctx)
+
+		time.Sleep(57 * time.Second)
+		synctest.Wait()
+		r.RecordRun(containerRun("/usr/bin/bash"))
+
+		time.Sleep(400 * time.Millisecond)
+		pc := &model.ProcessContext{}
+		pc.Pid = uint32(os.Getpid())
+		pc.Source = model.ProcessCacheEntryFromEvent
+		open := &model.FileEvent{}
+		open.SetPathnameStr("/usr/lib/libfoo.so.1")
+		open.Mode = syscall.S_IFREG | 0o644
+		open.Inode = st.Ino
+		r.RecordOpen(pc, open)
+
+		time.Sleep(100 * time.Millisecond)
+		known.Store(true)
+		r.Release()
+
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		assert.Empty(t, reports(), "sent at the minute tick during the hold")
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		assert.Empty(t, reports(), "sent ahead of the minute tick after the hold")
+
+		time.Sleep(58 * time.Second)
+		synctest.Wait()
+		assert.True(t, hasKey(usage.KeyHost, "/usr/lib/libfoo.so.1"), "the open just before Release missed the first report")
+		assert.True(t, hasKey(usage.KeyImage, "/usr/bin/bash"), "the record that waited for its image missed the first report")
+		n := len(reports())
+
+		r.RecordRun(containerRun("/usr/bin/ls"))
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		assert.Len(t, reports(), n, "forwarded ahead of the next minute tick")
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		assert.True(t, hasKey(usage.KeyImage, "/usr/bin/ls"), "the minute tick left the new run")
+	})
 }
 
 func TestRecordSkipsPlaceholder(t *testing.T) {
@@ -354,10 +539,43 @@ func TestRecordLatches(t *testing.T) {
 	r.Forward(*now)
 	require.Len(t, *sent, 3, "a run past the gap goes out")
 	assert.Equal(t, []int64{now.Unix()}, (*sent)[2].LastSeen)
+}
 
-	r.Resend()
+// TestRecordReplay checks that a stream that opens gets the report of every
+// workload at the end of the hold, and that a report changed since the last
+// forward goes out once.
+func TestRecordReplay(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	var replayed []*usage.Report
+	push := func(report *usage.Report) { replayed = append(replayed, report) }
+	r.Replay(push)
+	assert.Empty(t, replayed, "a replay waits for the release")
+
+	r.Release()
+	r.settle(now.Add(releaseDelay - time.Nanosecond))
+	r.Replay(push)
+	assert.Empty(t, replayed, "a replay during the hold handed reports")
+	assert.Empty(t, *sent, "a replay during the hold sent reports")
+	*now = now.Add(releaseDelay)
+	r.settle(*now)
 	r.Forward(*now)
-	assert.Len(t, *sent, 4, "a new stream gets every workload")
+	require.Len(t, *sent, 1)
+	r.Replay(push)
+	require.Len(t, replayed, 1)
+	assert.Equal(t, (*sent)[0], replayed[0])
+
+	r.Forward(*now)
+	assert.Len(t, *sent, 1, "a replay leaves nothing to forward")
+
+	r.RecordRun(containerRun("/usr/bin/ls"))
+	r.Replay(push)
+	assert.Len(t, replayed, 1, "a changed report goes to every stream, the new one included")
+	require.Len(t, *sent, 2)
+	r.Forward(*now)
+	assert.Len(t, *sent, 2, "a changed report goes out once")
 }
 
 func TestRecordHost(t *testing.T) {
@@ -515,5 +733,68 @@ func TestHoldsCode(t *testing.T) {
 		file.SetPathnameStr(tc.path)
 		file.Mode = syscall.S_IFREG | tc.perm
 		assert.Equal(t, tc.want, HoldsCode(file), "%s %o", tc.path, tc.perm)
+	}
+
+	// Only a regular file holds code, and a mode of unknown kind passes.
+	for _, tc := range []struct {
+		mode uint16
+		want bool
+	}{
+		{syscall.S_IFIFO | 0755, false},
+		{syscall.S_IFCHR | 0755, false},
+		{syscall.S_IFSOCK | 0755, false},
+		{syscall.S_IFDIR | 0755, false},
+		{0755, true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/usr/bin/tool")
+		file.Mode = tc.mode
+		assert.Equal(t, tc.want, HoldsCode(file), "%o", tc.mode)
+	}
+}
+
+// TestHoldsHostCode checks which host files hold code, and that a FIFO that a
+// writer holds open answers at once by its mode, while a read of it would wait
+// for data.
+func TestHoldsHostCode(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{"tool": "\x7fELF\x02\x01", "script": "#!/bin/sh\n", "data": "plain text"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fifo := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+
+	r, _, _ := testRecorder(t, knownImage)
+	r.hostRoot = root
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"tool", true},
+		{"script", true},
+		{"data", false},
+		{"pipe", true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/" + tc.name)
+		done := make(chan bool, 1)
+		go func() { done <- r.holdsHostCode(file) }()
+		select {
+		case got := <-done:
+			if got != tc.want {
+				t.Errorf("holdsHostCode(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("holdsHostCode(%s) waited for data", tc.name)
+		}
 	}
 }

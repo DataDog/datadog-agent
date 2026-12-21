@@ -178,7 +178,7 @@ func (l *workerPool) resizeUnsafe() {
 			// Backoff quickly on sender error
 			l.virtualLatency = 0
 			workersToDrop := l.inUseWorkers - l.minWorkers
-			for i := 0; i < workersToDrop; i++ {
+			for range workersToDrop {
 				<-l.pool
 				l.inUseWorkers--
 			}

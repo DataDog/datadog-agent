@@ -173,7 +173,7 @@ func ComparePodAutoscalers(expected any, actual any) string {
 	return cmp.Diff(
 		expected, actual,
 		cmp.Exporter(func(t reflect.Type) bool {
-			return t == reflect.TypeOf(PodAutoscalerInternal{})
+			return t == reflect.TypeFor[PodAutoscalerInternal]()
 		}),
 		cmp.FilterValues(func(x, y any) bool {
 			_, ok1 := x.(error)

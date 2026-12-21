@@ -544,8 +544,13 @@ func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEve
 	c.handleImagesMut.Lock()
 	defer c.handleImagesMut.Unlock()
 
+	if event.Action == events.ActionPull || event.Action == events.ActionLoad {
+		// A pull or a load can bring back an image that was missing.
+		c.dockerUtil.ForgetMissingImageNames()
+	}
+
 	switch event.Action {
-	case events.ActionPull, events.ActionTag, events.ActionUnTag, imageEventActionSbom:
+	case events.ActionPull, events.ActionTag, events.ActionUnTag, events.ActionLoad, imageEventActionSbom:
 		imgMetadata, err := c.getImageMetadata(ctx, event.ImageID, bom)
 		if err != nil {
 			return fmt.Errorf("could not get image metadata for image %q: %w", event.ImageID, err)
@@ -559,6 +564,9 @@ func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEve
 
 		c.store.Notify([]workloadmeta.CollectorEvent{workloadmetaEvent})
 	case events.ActionDelete:
+		// getImageMetadata caches the names of images, so drop the name here,
+		// after its last write.
+		c.dockerUtil.ForgetImageName(event.ImageID)
 		workloadmetaEvent := workloadmeta.CollectorEvent{
 			Source: workloadmeta.SourceRuntime,
 			Type:   workloadmeta.EventTypeUnset,
@@ -582,7 +590,7 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 		return nil, err
 	}
 
-	imageHistory, err := c.dockerUtil.ImageHistory(ctx, imageID)
+	imageHistory, err := c.dockerUtil.ImageHistory(ctx, imgInspect.ID)
 	if err != nil {
 		// Not sure if it's possible to get the image history in all the
 		// environments. If it's not, return the rest of metadata instead of an
@@ -614,7 +622,7 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	// of the name that includes a digest. This is just to show names that are
 	// more user-friendly (the digests are already present in other attributes
 	// like ID, and repo digest).
-	existingImg, err := c.store.GetImage(imageID)
+	existingImg, err := c.store.GetImage(imgInspect.ID)
 	if err == nil {
 		if strings.Contains(imageName, "sha256:") && !strings.Contains(existingImg.Name, "sha256:") {
 			imageName = existingImg.Name
@@ -712,10 +720,10 @@ func layersFromDockerHistoryAndInspect(history []image.HistoryResponseItem, insp
 	inspectIdx := 0
 
 	// Docker returns the history layers in reverse-chronological order
-	for i := len(history) - 1; i >= 0; i-- {
-		created := time.Unix(history[i].Created, 0)
-		isEmptyLayer := history[i].Size == 0
-		isInheritedLayer := isInheritedLayer(history[i])
+	for _, h := range slices.Backward(history) {
+		created := time.Unix(h.Created, 0)
+		isEmptyLayer := h.Size == 0
+		isInheritedLayer := isInheritedLayer(h)
 
 		diffID := ""
 		if shouldAssignDigests && (isInheritedLayer || !isEmptyLayer) {
@@ -726,16 +734,16 @@ func layersFromDockerHistoryAndInspect(history []image.HistoryResponseItem, insp
 			inspectIdx++
 		} else {
 			// Fallback to previous behavior
-			diffID = history[i].ID
+			diffID = h.ID
 		}
 
 		layer := workloadmeta.ContainerImageLayer{
 			DiffID:    diffID,
-			SizeBytes: history[i].Size,
+			SizeBytes: h.Size,
 			History: &v1.History{
 				Created:    &created,
-				CreatedBy:  history[i].CreatedBy,
-				Comment:    history[i].Comment,
+				CreatedBy:  h.CreatedBy,
+				Comment:    h.Comment,
 				EmptyLayer: isEmptyLayer,
 			},
 		}

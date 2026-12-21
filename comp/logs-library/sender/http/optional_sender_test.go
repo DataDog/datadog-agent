@@ -63,7 +63,7 @@ func TestOptionalHTTPSenderNonBlockingDropAndDelivery(t *testing.T) {
 
 	// Fill bounded queue while server blocks; TrySend must return immediately and drop excess.
 	dropped := 0
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		p := message.NewPayload([]*message.MessageMetadata{{}}, []byte(`[{"message":"x"}]`), "", 1)
 		if !s.TrySend(p) {
 			dropped++

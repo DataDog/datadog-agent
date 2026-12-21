@@ -42,6 +42,14 @@ const (
 	aioContInitMarker91 = "cont-init-marker-91-no-suffix"
 	aioContInitMarker92 = "cont-init-marker-92-symlink-target"
 	aioContInitMarker93 = "cont-init-marker-93-equals-in-name"
+
+	// A name the image does not ship, so the entrypoint treats the directory as custom.
+	aioCustomService        = "custom-keepalive"
+	aioCustomServiceCwd     = "custom-service-cwd="
+	aioCustomServiceStaged  = "/services/" + aioCustomService
+	aioCustomServiceZero    = "custom-service-zero="
+	aioCustomServiceRun     = "/services/" + aioCustomService + "/run"
+	aioCustomServiceSibling = "custom-service-sibling=keepalive-sibling"
 )
 
 // aioContInitSetupScript creates the injected cont-init files in one remote
@@ -71,6 +79,26 @@ cat > "$dir/93-a=b" <<'EOF'
 echo ` + aioContInitMarker93 + `
 EOF
 chmod 0644 "$dir/93-a=b"
+printf '%s\n' "$dir"
+EOS
+`
+
+const aioCustomServiceSetupScript = `bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/run" <<'EOF'
+#!/bin/sh
+echo "custom-service-cwd=$(pwd)"
+echo "custom-service-zero=$0"
+echo "custom-service-sibling=$(cat "$(dirname "$0")/sibling.txt")"
+exec /bin/sleep 3600
+EOF
+echo keepalive-sibling > "$dir/sibling.txt"
+# mktemp creates the directory 0700, which the entrypoint skips. Other users must be able to
+# search it and read its files.
+chmod 0755 "$dir"
+chmod 0644 "$dir/sibling.txt"
+chmod 0755 "$dir/run"
 printf '%s\n' "$dir"
 EOS
 `
@@ -556,7 +584,7 @@ EOS
 	s.GreaterOrEqual(elapsed, 4, "the watchdog should stay until it SIGKILLs the child")
 }
 
-// Containers can share one /var/run/s6 volume. Each launch stages cont-init into its own
+// Containers can share one /var/run/datadog-procmgr-staging volume. Each launch stages cont-init into its own
 // directory, so a second container neither removes the copies a first one still runs from nor
 // leaves any behind itself. A noexec /tmp makes the entrypoint stage on the volume.
 func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageContInitIndependently() {
@@ -591,7 +619,7 @@ EOS
 	s.removeContainerNowAndOnCleanup(t, second)
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(first),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -606,7 +634,7 @@ EOS
 	}, 2*time.Minute, 2*time.Second)
 	stagedDirs := func(c require.TestingT, container string) []string {
 		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
-			"docker exec %s sh -c 'for d in /var/run/s6/procmgr-cont-init.d.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			"docker exec %s sh -c 'for d in /var/run/datadog-procmgr-staging/procmgr-cont-init.d.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
 			shSingleQuote(container)))
 		return strings.Fields(out)
 	}
@@ -614,7 +642,7 @@ EOS
 	s.Require().Len(firstDirs, 1, "the first container stages one directory while its script runs")
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging %s",
 		shSingleQuote(second),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -634,7 +662,7 @@ EOS
 	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(second))
 	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(first))
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "a graceful stop leaves no staging directory on the volume")
 }
@@ -668,7 +696,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-fail:ro %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-fail:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -689,7 +717,7 @@ EOS
 	s.NotContains(logs, "===== STARTING dd-procmgrd =====")
 
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "a failed cont-init script must remove its staging directory from the volume")
 }
@@ -724,7 +752,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -747,7 +775,7 @@ EOS
 	s.Equal("143", exitCode, "SIGINT during cont-init should exit 143, like SIGTERM\n%s", logs)
 
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "SIGINT during cont-init must remove the staging directory from the volume")
 }
@@ -842,6 +870,316 @@ EOS
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		assertField(c, run(c, "describe", process), "State", "Running")
 	}, 2*time.Minute, 2*time.Second)
+}
+
+func (s *procmgrAIODockerSuite) TestCustomServiceStarts() {
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(aioCustomServiceSetupScript))
+	s.Require().NotEmpty(dir)
+	image := s.agentImage(s.T())
+	name := "aio-custom-" + path.Base(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+
+	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+		}
+	})
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/%s:ro %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir),
+		aioCustomService,
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== ADDING custom service /etc/services.d/"+aioCustomService+" =====",
+			"===== STARTING dd-procmgrd =====",
+			aioCustomServiceCwd,
+			aioCustomServiceStaged,
+			aioCustomServiceZero,
+			aioCustomServiceRun,
+			aioCustomServiceSibling,
+		)
+		assert.Equal(c, 1, strings.Count(logs, "===== ADDING custom service "), "only the custom service should be added")
+	}, 2*time.Minute, 2*time.Second)
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		for _, process := range []string{"datadog-agent", aioCustomService} {
+			stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+				name,
+				"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", process,
+			)
+			require.NoError(c, err, stderr)
+			assertField(c, stdout, "State", "Running")
+		}
+	}, time.Minute, 2*time.Second)
+}
+
+// The generated service sets S6_KEEP_ENV=1, or its with-contenv run script fails and restarts.
+func (s *procmgrAIODockerSuite) TestCustomServiceWithContenvRunsWhenS6KeepEnvIsZero() {
+	const service = "custom-with-contenv"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+mkdir -m 0755 "$dir/service"
+mkdir "$dir/marker"
+cat > "$dir/service/run" <<'EOF'
+#!/usr/bin/with-contenv sh
+printf '%s' "$AIO_CONTENV_VALUE" > /marker/value.tmp
+mv /marker/value.tmp /marker/value
+exec /bin/sleep 3600
+EOF
+chmod 0755 "$dir/service/run"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+	image := s.agentImage(s.T())
+	name := "aio-svc-contenv-" + path.Base(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+
+	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+		}
+	})
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/services.d/%s:ro -v %s:/marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/service"),
+		service,
+		shSingleQuote(dir+"/marker"),
+		shSingleQuote(image),
+	))
+
+	describe := func(c require.TestingT) string {
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			name,
+			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", service,
+		)
+		require.NoError(c, err, stderr)
+		return stdout
+	}
+
+	var pid string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== ADDING custom service /etc/services.d/"+service+" =====",
+			"===== STARTING dd-procmgrd =====",
+		)
+		value := s.Env().RemoteHost.MustExecuteOn(c, "cat "+shSingleQuote(dir+"/marker/value")+" 2>/dev/null || true")
+		assert.Equal(c, "from-container", strings.TrimSpace(value))
+		out := describe(c)
+		assertField(c, out, "State", "Running")
+		assertField(c, out, "Restarts", "0")
+		pid = fieldValue(out, "PID")
+		assert.NotEmpty(c, pid)
+	}, 2*time.Minute, 2*time.Second)
+
+	// A failing script would restart within this window.
+	require.Never(t, func() bool {
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			name,
+			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", service,
+		)
+		if err != nil || fieldValue(stdout, "Restarts") != "0" || fieldValue(stdout, "PID") != pid {
+			t.Logf("describe %s changed or failed (err=%v, stderr=%q):\n%s", service, err, stderr, stdout)
+			return true
+		}
+		return false
+	}, 5*time.Second, 500*time.Millisecond, "the with-contenv service must not restart")
+}
+
+// Containers can share one /var/run/datadog-procmgr-staging volume. Each launch stages into its own directories, so a
+// second container does not interfere with the first one's catalog or running services. On the
+// image's root-owned sticky volume, dd-procmgrd removes each container's staged directories on stop.
+func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(aioCustomServiceSetupScript))
+	s.Require().NotEmpty(dir)
+	image := s.agentImage(s.T())
+	suffix := path.Base(dir)
+	volume := "aio-shared-s6-" + suffix
+	first := "aio-shared-first-" + suffix
+	second := "aio-shared-second-" + suffix
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// Registered before the containers, so it runs after their removal.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker volume rm -f "+shSingleQuote(volume)+" >/dev/null 2>&1 || true")
+	})
+	s.removeContainerNowAndOnCleanup(t, first)
+	s.removeContainerNowAndOnCleanup(t, second)
+	for _, container := range []string{first, second} {
+		t.Cleanup(func() {
+			if t.Failed() {
+				logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(container) + " 2>&1")
+				t.Logf("container %s logs (err=%v):\n%s", container, err, logs)
+			}
+		})
+	}
+
+	run := func(name string) {
+		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/services.d/%s:ro %s",
+			shSingleQuote(name),
+			shSingleQuote(aioThrowawayAPIKey),
+			shSingleQuote(aioBareHostname),
+			shSingleQuote(volume),
+			shSingleQuote(dir),
+			aioCustomService,
+			shSingleQuote(image),
+		))
+	}
+	stagedDirs := func(c require.TestingT, container, prefix string) []string {
+		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
+			"docker exec %s sh -c 'for d in /var/run/datadog-procmgr-staging/%s.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			shSingleQuote(container), prefix))
+		return strings.Fields(out)
+	}
+	waitForServices := func(container string) {
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			for _, process := range []string{"datadog-agent", aioCustomService} {
+				stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+					container,
+					"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", process,
+				)
+				require.NoError(c, err, stderr)
+				assertField(c, stdout, "State", "Running")
+			}
+		}, 2*time.Minute, 2*time.Second)
+	}
+
+	run(first)
+	waitForServices(first)
+	firstCatalog := stagedDirs(t, first, "procmgr-processes.d")
+	s.Require().Len(firstCatalog, 1, "the first container stages one catalog directory")
+	s.Empty(stagedDirs(t, first, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
+
+	run(second)
+	waitForServices(second)
+	bothCatalogs := stagedDirs(t, second, "procmgr-processes.d")
+	s.Require().Len(bothCatalogs, 2, "each launch has its own catalog directory")
+	s.Contains(bothCatalogs, firstCatalog[0], "the second launch must keep the first one's catalog")
+	s.Empty(stagedDirs(t, second, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
+
+	// The shared directory is root-owned and sticky, so dd-procmgrd removes only the stopping
+	// container's catalog on graceful stop. The first one's catalog and running services stay.
+	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(second))
+	s.Equal(firstCatalog, stagedDirs(t, first, "procmgr-processes.d"),
+		"stopping the second container must remove its own catalog and leave the first one's")
+	waitForServices(first)
+
+	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(first))
+	left := strings.Fields(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'for d in /var/run/datadog-procmgr-staging/procmgr-*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "after both containers stop, no catalog directory is left on the volume")
+}
+
+// The image declares VOLUME for the staging directory, so a --read-only run with no mount there gets
+// an anonymous read-write volume. /tmp is read-only, so cont-init staging must fall back to that
+// volume, and the staging directory must be removed from it once the scripts have run.
+func (s *procmgrAIODockerSuite) TestReadOnlyWithoutStagingMountStagesOnImageVolume() {
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-ok" <<'EOF'
+#!/bin/sh
+echo aio-readonly-cont-init-marker
+EOF
+chmod 0755 "$dir/90-ok"
+# The shipped 59-defaults.sh and 60-network-check.sh write under /etc/datadog-agent, which is not a
+# volume, so under --read-only they fail unless the config exists and /host/proc is a directory.
+touch "$dir/datadog.yaml"
+mkdir "$dir/host-proc"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	image := s.agentImage(s.T())
+	name := "aio-readonly-fallback"
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// docker rm -fv also removes the anonymous volume created by the image VOLUME.
+	s.removeContainerNowAndOnCleanup(t, name)
+
+	// Run a fresh container that never executes procmgr-all-in-one, so the sticky bit below comes
+	// only from the image directory. --rm also removes the anonymous volume it creates.
+	statOut := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --read-only --entrypoint /bin/sh %s -c 'stat -c \"%%U:%%G %%a\" /var/run/datadog-procmgr-staging'",
+		shSingleQuote(image))))
+	statFields := strings.Fields(statOut)
+	s.Require().Len(statFields, 2, "unexpected stat output: %q", statOut)
+	s.Equal("root:root", statFields[0], "the image VOLUME must be owned by root:root")
+	parsedMode, err := strconv.ParseUint(statFields[1], 8, 32)
+	s.Require().NoError(err, "parse octal mode %q", statFields[1])
+	s.Equal(uint64(0o1777), parsedMode&0o1777, "the image VOLUME must be sticky and world-writable (got %s)", statFields[1])
+
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --read-only -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/datadog.yaml"),
+		shSingleQuote(dir+"/host-proc"),
+		shSingleQuote(dir+"/90-ok"),
+		shSingleQuote(image),
+	))
+
+	readOnly := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' " + shSingleQuote(name)))
+	s.Equal("true", readOnly, "the container must run with a read-only root filesystem")
+
+	// Only the image's VOLUME declaration can provide this mount, since the run supplies none.
+	mount := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		`docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/datadog-procmgr-staging"}}{{.Type}} {{.RW}} {{.Name}}{{end}}{{end}}' ` + shSingleQuote(name)))
+	fields := strings.Fields(mount)
+	s.Require().Len(fields, 3, "the image VOLUME should be mounted at the staging path\n%s", mount)
+	s.Equal("volume", fields[0])
+	s.Equal("true", fields[1], "the anonymous volume must be writable under --read-only")
+	volume := fields[2]
+
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== STAGING cont-init in /var/run/datadog-procmgr-staging/procmgr-cont-init.d.",
+			"===== RUNNING /etc/cont-init.d/90-ok =====",
+			"aio-readonly-cont-init-marker",
+			"===== STARTING dd-procmgrd =====",
+		)
+	}, 2*time.Minute, 2*time.Second)
+
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "cont-init staging must be removed from the image volume once the scripts have run")
 }
 
 // UID 100 is dd-agent. Group 0 is root, which owns the group-writable runtime directories.
@@ -947,7 +1285,7 @@ func requireHostPID(t require.TestingT, pid string) {
 
 func environHas(environ, name string) bool {
 	prefix := name + "="
-	for _, entry := range strings.Split(environ, "\x00") {
+	for entry := range strings.SplitSeq(environ, "\x00") {
 		if strings.HasPrefix(entry, prefix) {
 			return true
 		}
@@ -957,7 +1295,7 @@ func environHas(environ, name string) bool {
 
 func environValue(environ, name string) string {
 	prefix := name + "="
-	for _, entry := range strings.Split(environ, "\x00") {
+	for entry := range strings.SplitSeq(environ, "\x00") {
 		if value, ok := strings.CutPrefix(entry, prefix); ok {
 			return value
 		}

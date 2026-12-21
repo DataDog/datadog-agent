@@ -54,61 +54,6 @@
       }
     ]
   },
-  "buildozer": {
-    "version": "v10.1.0",
-    "binaries": [
-      {
-        "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.1.0/buildozer-darwin-amd64",
-        "sha256": "e9809d8ca40da421e1b5420dd735f32d13a0b01ebadfb7f519d5b7f4316061b4",
-        "os": "macos",
-        "cpu": "x86_64",
-        "size": 9926608,
-        "published_at": "2026-09-22T22:32:01Z",
-        "asset_url": "https://api.github.com/repos/bazel-contrib/buildtools/releases/assets/582390458"
-      },
-      {
-        "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.1.0/buildozer-darwin-arm64",
-        "sha256": "9e5d300659253c9235c50f792b46cfc5148e62513a8056e916fa2ca738b904f2",
-        "os": "macos",
-        "cpu": "arm64",
-        "size": 9483890,
-        "published_at": "2026-09-22T22:32:01Z",
-        "asset_url": "https://api.github.com/repos/bazel-contrib/buildtools/releases/assets/582390456"
-      },
-      {
-        "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.1.0/buildozer-linux-amd64",
-        "sha256": "3513b8b23619f5fb7ccad546e955af6e318475582ce7b6f2b47b634bd3b8dcbd",
-        "os": "linux",
-        "cpu": "x86_64",
-        "size": 9916016,
-        "published_at": "2026-09-22T22:32:01Z",
-        "asset_url": "https://api.github.com/repos/bazel-contrib/buildtools/releases/assets/582390480"
-      },
-      {
-        "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.1.0/buildozer-linux-arm64",
-        "sha256": "add0e7e45e10231746c6bb193e466361183dfe9d2df8f951b62c49a047508f30",
-        "os": "linux",
-        "cpu": "arm64",
-        "size": 9473662,
-        "published_at": "2026-09-22T22:32:01Z",
-        "asset_url": "https://api.github.com/repos/bazel-contrib/buildtools/releases/assets/582390483"
-      },
-      {
-        "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.1.0/buildozer-windows-amd64.exe",
-        "sha256": "025217f54dc8a9abdb7647d559a607c365a63fdc1e6beb44c3b4a54773596d0f",
-        "os": "windows",
-        "cpu": "x86_64",
-        "size": 10353664,
-        "published_at": "2026-09-22T22:32:01Z",
-        "asset_url": "https://api.github.com/repos/bazel-contrib/buildtools/releases/assets/582390497"
-      }
-    ]
-  },
   "unused-deps": {
     "version": "v10.1.0",
     "binaries": [

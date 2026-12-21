@@ -21,6 +21,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
@@ -30,6 +31,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -39,59 +41,12 @@ import (
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 )
 
-func TestGetResource(t *testing.T) {
-	tests := []struct {
-		name     string
-		resource interface{}
-		wantOk   bool
-	}{
-		{
-			name:     "nil resource",
-			resource: nil,
-			wantOk:   false,
-		},
-		{
-			name: "DeletedFinalStateUnknown with nil object",
-			resource: cache.DeletedFinalStateUnknown{
-				Obj: nil,
-			},
-			wantOk: false,
-		},
-		{
-			name: "DeletedFinalStateUnknown with ReplicaSet",
-			resource: cache.DeletedFinalStateUnknown{
-				Obj: &appsv1.ReplicaSet{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "rs",
-					},
-				},
-			},
-			wantOk: true,
-		},
-		{
-			name: "direct ReplicaSet",
-			resource: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "rs",
-				},
-			},
-			wantOk: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := getResource(tt.resource)
-			require.Equal(t, tt.wantOk, err == nil)
-		})
-	}
-}
-
-// fakeK8sCollector is a minimal K8sCollector whose Process returns a
+// fakeK8sCollector is a minimal k8s.Collector whose Process returns a
 // fixed result containing manifest messages.
 type fakeK8sCollector struct {
 	metadata      *collectors.CollectorMetadata
 	processResult *collectors.CollectorRunResult
+	source        sources.EventSource
 }
 
 func (f *fakeK8sCollector) Init(*collectors.CollectorRunConfig) {}
@@ -104,7 +59,12 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Informer() cache.SharedInformer { return nil }
+func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
+func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
+	return schema.GroupVersionResource{}
+}
+func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
+func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.

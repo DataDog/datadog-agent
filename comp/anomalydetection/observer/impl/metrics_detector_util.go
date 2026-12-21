@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -105,7 +106,7 @@ func (w *stableDetectorWorkspace) medianPointInterval(points []observer.Point) i
 	for i := 1; i < len(points); i++ {
 		w.intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(w.intervals, func(i, j int) bool { return w.intervals[i] < w.intervals[j] })
+	slices.Sort(w.intervals)
 	return w.intervals[len(w.intervals)/2]
 }
 
@@ -148,7 +149,7 @@ func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter
 		for metricType := range filter.MetricAggregations {
 			selection.MetricTypes = append(selection.MetricTypes, metricType)
 		}
-		sort.Slice(selection.MetricTypes, func(i, j int) bool { return selection.MetricTypes[i] < selection.MetricTypes[j] })
+		slices.Sort(selection.MetricTypes)
 	}
 	if len(filter.ExcludeNamespaces) > 0 {
 		selection.ExcludeNamespaces = append(selection.ExcludeNamespaces, filter.ExcludeNamespaces...)
@@ -432,7 +433,7 @@ func medianPointInterval(points []observer.Point) int64 {
 	for i := 1; i < len(points); i++ {
 		intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 
@@ -447,7 +448,7 @@ func medianTimestampInterval(timestamps []int64) int64 {
 	for i := 1; i < len(timestamps); i++ {
 		intervals[i-1] = timestamps[i] - timestamps[i-1]
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 
@@ -485,4 +486,50 @@ func normalCDFUpper(z float64) float64 {
 	t5 := t4 * t
 	phi := math.Exp(-z*z/2) / math.Sqrt(2*math.Pi)
 	return phi * (b1*t + b2*t2 + b3*t3 + b4*t4 + b5*t5)
+}
+
+// localizeChangepointCUSUM refines a detected split index in [minPre, len(values)-minPost]
+// via capped CUSUM around preMedian + dir*departureThresh. Used by ScanMW and ScanWelch.
+func localizeChangepointCUSUM(values []float64, minPre, minPost int, preMedian, postMedian, departureThresh float64) int {
+	if departureThresh <= 0 {
+		return minPre
+	}
+	dir := 1.0
+	if postMedian < preMedian {
+		dir = -1.0
+	}
+	tau := preMedian + dir*departureThresh
+	maxK := len(values) - minPost
+	if minPre < 1 {
+		minPre = 1
+	}
+	if maxK <= minPre {
+		return minPre
+	}
+
+	score := func(v float64) float64 {
+		d := (v - tau) * dir
+		if d > departureThresh {
+			return departureThresh
+		}
+		if d < -departureThresh {
+			return -departureThresh
+		}
+		return d
+	}
+
+	var prefix float64
+	for i := 0; i < minPre; i++ {
+		prefix += score(values[i])
+	}
+	bestSum := prefix
+	bestIdx := minPre
+	for k := minPre + 1; k <= maxK; k++ {
+		prefix += score(values[k-1])
+		if prefix <= bestSum {
+			bestSum = prefix
+			bestIdx = k
+		}
+	}
+	return bestIdx
 }

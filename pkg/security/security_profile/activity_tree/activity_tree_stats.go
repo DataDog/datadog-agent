@@ -103,7 +103,7 @@ func NewActivityTreeNodeStats() *Stats {
 	}
 
 	// generate counters
-	for i := model.EventType(0); i < model.MaxKernelEventType; i++ {
+	for i := range model.MaxKernelEventType {
 		spet := &statsPerEventType{
 			processedCount: atomic.NewUint64(0),
 			addedCount: map[NodeGenerationType]*atomic.Uint64{

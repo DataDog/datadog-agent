@@ -327,7 +327,7 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 			f := newConcurrencyFixture(t, 1)
 			close(f.out.release) // nothing blocks
 
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				require.Equal(t, http.StatusOK, f.post(f.series, body).Code)
 			}
 			require.Equal(t, 3.0, requestCount(t, f.tlm, "series", "ok"))
@@ -341,7 +341,7 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 
 			const requests = 4
 			done := make(chan *httptest.ResponseRecorder, requests)
-			for i := 0; i < requests; i++ {
+			for range requests {
 				go func() { done <- f.post(f.series, body) }()
 			}
 			// All four park in the serializer at once. Under a limit of 1 only
@@ -349,7 +349,7 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 			synctest.Wait()
 
 			close(f.out.release)
-			for i := 0; i < requests; i++ {
+			for range requests {
 				require.Equal(t, http.StatusOK, (<-done).Code)
 			}
 			require.Zero(t, requestCount(t, f.tlm, "series", "overloaded"))

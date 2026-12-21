@@ -7,6 +7,7 @@ package anomalydetection
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -201,8 +202,8 @@ func (s *smartSeverityProfilesSuite) TestSmartSeverityProfilesDriveAdaptiveSampl
 func (s *smartSeverityProfilesSuite) sendMetricTicks(metricPrefix string, seriesCount int, value float64, ticks int) {
 	s.T().Helper()
 	s.T().Logf("sending metric ticks prefix=%s series=%d ticks=%d value=%.1f", metricPrefix, seriesCount, ticks, value)
-	for tick := 0; tick < ticks; tick++ {
-		for series := 0; series < seriesCount; series++ {
+	for tick := range ticks {
+		for series := range seriesCount {
 			sendGauge(s, fmt.Sprintf("%s%d", metricPrefix, series), value)
 		}
 		s.T().Logf("sent metric tick %d/%d value=%.1f", tick+1, ticks, value)
@@ -281,18 +282,15 @@ func (s *smartSeverityProfilesSuite) waitForLogsDelivered(message string, wantCo
 func countLogsWithTag(logs []*aggregator.Log, want string) int {
 	count := 0
 	for _, log := range logs {
-		for _, tag := range log.GetTags() {
-			if tag == want {
-				count++
-				break
-			}
+		if slices.Contains(log.GetTags(), want) {
+			count++
 		}
 	}
 	return count
 }
 
 func findMetricLine(output string, prefixes ...string) string {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
