@@ -174,6 +174,8 @@
 {"fn":"obfuscate","in":"hsetex key fields 2 f1 v1 f2 v2 fnx keepttl","out":"hsetex key fields 2 f1 ? f2 ? fnx keepttl"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 2 f1 v1 f2","out":"HSETEX key FIELDS 2 f1 ? f2"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 9223372036854775807 field value","out":"HSETEX key FIELDS 9223372036854775807 field ?"}
+{"fn":"obfuscate","in":"HSETEX key FIELDS 9223372036854775808 field value","out":"HSETEX key FIELDS 9223372036854775808 ?"}
+{"fn":"obfuscate","in":"HSETEX key FIELDS 4294967296 field value","out":"HSETEX key FIELDS 4294967296 field ?"}
 {"fn":"obfuscate","in":"HSETEX session:42 EX 3600 token s3cret","out":"HSETEX session:42 ?"}
 {"fn":"obfuscate","in":"hsetex user:1 60 email alice@example.com","out":"hsetex user:1 ?"}
 {"fn":"obfuscate","in":"HSETEX user:1 FIELDS email alice@example.com name alice","out":"HSETEX user:1 FIELDS email ?"}
@@ -256,6 +258,8 @@
 {"fn":"obfuscate","in":"MSETEX 0 key value","out":"MSETEX 0 ?"}
 {"fn":"obfuscate","in":"MSETEX k1 v1 k2 v2","out":"MSETEX k1 ?"}
 {"fn":"obfuscate","in":"MSETEX 1 k1 v1 ex s3cret","out":"MSETEX 1 k1 ? ?"}
+{"fn":"obfuscate","in":"MSETEX 4294967297 k1 v1","out":"MSETEX 4294967297 ?"}
+{"fn":"obfuscate","in":"MSETEX 18446744073709551615 k1 v1","out":"MSETEX 18446744073709551615 ?"}
 {"fn":"obfuscate","in":"saddex online:users mnx ex 300 members 2 alice@example.com bob","out":"saddex online:users mnx ex 300 members 2 ?"}
 {"fn":"obfuscate","in":"SEXPIRE key 60 NX MEMBERS 2 member1 member2","out":"SEXPIRE key 60 NX MEMBERS 2 ?"}
 {"fn":"obfuscate","in":"SEXPIREAT key 1767225600 GT MEMBERS 1 alice@example.com","out":"SEXPIREAT key 1767225600 GT MEMBERS 1 ?"}

@@ -463,7 +463,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		if i+1 == len(args) {
 			break
 		}
-		numfields, err := strconv.Atoi(args[i+1])
+		// numfields is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		numfields, err := strconv.ParseInt(args[i+1], 10, 64)
 		if err != nil || numfields <= 0 {
 			// numfields is invalid, likely missing:
 			// fail closed by obfuscating everything after it.
@@ -474,7 +476,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			break
 		}
 		// clamp numfields so that a huge value can't overflow end
-		end := min(i+2+2*min(numfields, len(args)), len(args))
+		end := min(i+2+2*int(min(numfields, int64(len(args)))), len(args))
 		obfuscateRedisArgsStep(args[:end], i+2, 2)
 		if end < len(args) && skipRedisExpireFlags(args, end, redisHsetexConditions) < len(args) {
 			// Unknown arguments after the pairs, likely because numfields is wrong:
@@ -514,8 +516,10 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Every 2nd argument of the numkeys key/value pairs. The condition and
 		// expiration flags that follow can appear in any order.
 		// • MSETEX numkeys key value [key value ...] [NX|XX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
-		numkeys, err := strconv.Atoi(args[0])
-		if err != nil || numkeys <= 0 || numkeys > (len(args)-1)/2 {
+		// numkeys is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		numkeys64, err := strconv.ParseInt(args[0], 10, 64)
+		if err != nil || numkeys64 <= 0 || numkeys64 > int64((len(args)-1)/2) {
 			// numkeys is invalid or doesn't match the arguments:
 			// fail closed by obfuscating everything after numkeys.
 			if len(args) > 1 {
@@ -524,7 +528,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 			break
 		}
-		end := 1 + 2*numkeys
+		end := 1 + 2*int(numkeys64)
 		obfuscateRedisArgsStep(args[:end], 1, 2)
 		if end < len(args) && skipRedisExpireFlags(args, end, redisMsetexConditions) < len(args) {
 			// Unknown arguments after the pairs, likely because numkeys is wrong:
