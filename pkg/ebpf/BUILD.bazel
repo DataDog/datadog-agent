@@ -19,9 +19,39 @@ expand_template(
     template = "include_headers.go",
 )
 
+config_setting(
+    name = "msgo_linux_arm64",
+    constraint_values = [
+        "@platforms//cpu:arm64",
+        "@platforms//os:linux",
+    ],
+    flag_values = {"@rules_go//go/toolchain:sdk_name": "msgo"},
+)
+
 go_binary(
-    name = "include_headers",
+    name = "include_headers_default",
     srcs = [":include_headers_gen.go"],
+    tags = ["manual"],
+)
+
+# Microsoft Go's ARM64 stdlib uses TLS relocations that require PIE for internal linking.
+go_binary(
+    name = "include_headers_pie",
+    srcs = [":include_headers_gen.go"],
+    linkmode = "pie",
+    tags = ["manual"],
+    target_compatible_with = select({
+        ":msgo_linux_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+alias(
+    name = "include_headers",
+    actual = select({
+        ":msgo_linux_arm64": ":include_headers_pie",
+        "//conditions:default": ":include_headers_default",
+    }),
     visibility = ["//visibility:public"],
 )
 
