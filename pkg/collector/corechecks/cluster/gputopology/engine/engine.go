@@ -31,6 +31,13 @@ type Topology struct {
 	// AssumedTolerations are tolerated on top of Tolerations (from config),
 	// for taints every workload is known to tolerate.
 	AssumedTolerations []Toleration
+	// ExtendedResourceToleration tells whether a NoSchedule taint keyed on
+	// the GPU resource is tolerated, as the ExtendedResourceToleration
+	// admission plugin adds that toleration to the pods requesting the
+	// resource. True for KAI, which schedules the pods. False for Kueue: TAS
+	// places a workload from its pod template, before the pods exist, so the
+	// flavor must tolerate such a taint.
+	ExtendedResourceToleration bool
 }
 
 // Node is a node of the node group.
@@ -290,7 +297,7 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 	var taintKeys []string
 	counts := map[NodeCount]int{}
 	for _, n := range nodes {
-		c, ok := classify(n, levels, implicit, tols)
+		c, ok := classify(n, levels, implicit, tols, t.ExtendedResourceToleration)
 		if !ok {
 			continue
 		}
@@ -303,7 +310,7 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 			}
 			if state == NodeTainted {
 				for _, taint := range n.Taints {
-					if !tolerated([]Taint{taint}, tols, r) {
+					if !tolerated([]Taint{taint}, tols, r, t.ExtendedResourceToleration) {
 						taintKeys = append(taintKeys, taint.Key)
 					}
 				}

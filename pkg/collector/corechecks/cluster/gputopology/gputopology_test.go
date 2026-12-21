@@ -559,8 +559,12 @@ func TestUnsupportedAndUnusableNodes(t *testing.T) {
 		n.Taints = []workloadmeta.KubernetesNodeTaint{
 			{Key: "dedicated", Value: "ml", Effect: "NoSchedule"},
 			{Key: "maintenance", Effect: "NoSchedule"},
-			{Key: nvidiaGPU, Value: "present", Effect: "NoSchedule"},
 		}
+	})
+	// Kueue TAS doesn't apply ExtendedResourceToleration: the flavor must
+	// tolerate the GPU resource taint
+	e.setNode("gke-tainted", rackNode("rack-1", "gke-tainted"), 4, func(n *workloadmeta.KubernetesNode) {
+		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: nvidiaGPU, Value: "present", Effect: "NoSchedule"}}
 	})
 	e.setNode("not-ready", rackNode("rack-1", "not-ready"), 4, func(n *workloadmeta.KubernetesNode) {
 		n.Conditions = []workloadmeta.KubernetesNodeCondition{{Type: "Ready", Status: "False"}}
@@ -574,7 +578,7 @@ func TestUnsupportedAndUnusableNodes(t *testing.T) {
 
 	assert.Equal(t, 3.0, got.get(t, metricNodes, "node_state:in_topology", "gpu_resource:nvidia.com/gpu", "gpu_type:h100"))
 	assert.Equal(t, 3.0, got.get(t, metricNodes, "node_state:unavailable", "gpu_type:h100"))
-	assert.Equal(t, 1.0, got.get(t, metricNodes, "node_state:tainted", "gpu_type:h100"))
+	assert.Equal(t, 2.0, got.get(t, metricNodes, "node_state:tainted", "gpu_type:h100"))
 	assert.Equal(t, 1.0, got.get(t, metricNodes, "node_state:unsupported", "gpu_slicing_mode:mig"))
 	assert.Equal(t, 1.0, got.get(t, metricNodes, "node_state:unsupported", "gpu_resource:nvidia.com/gpu.shared", "gpu_sharing_mode:mps"))
 	assert.Equal(t, 1.0, got.get(t, metricDegraded, rack, "domain_state:free", "gpu_type:h100"))

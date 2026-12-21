@@ -283,6 +283,8 @@ func (c *Check) computeKAI(in *inputs) []engine.Result {
 				NodeGroup:          pool,
 				Levels:             t.Levels,
 				AssumedTolerations: c.assumedTolerations,
+				// KAI schedules the pods, which carry the plugin's toleration
+				ExtendedResourceToleration: true,
 			}, pools[pool], alloc)
 			c.logTaintedKAIPair(result)
 			results = append(results, result)

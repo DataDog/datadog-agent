@@ -1115,9 +1115,11 @@ properties:
           are not counted as available. With the KAI Scheduler there are no flavor tolerations:
           list here the taints that the KAI jobs of a node pool tolerate (e.g. a
           dedicated=gpu:NoSchedule pool taint), otherwise those nodes are reported as
-          node_state:tainted and their domains as unusable. A NoSchedule taint whose key is the
-          GPU resource (e.g. nvidia.com/gpu:NoSchedule) is always tolerated for that resource, as
-          Kubernetes' ExtendedResourceToleration does; a NoExecute one must be listed here.
+          node_state:tainted and their domains as unusable. With the KAI Scheduler, a NoSchedule
+          taint whose key is the GPU resource (e.g. nvidia.com/gpu:NoSchedule) is tolerated for
+          that resource, as Kubernetes' ExtendedResourceToleration does. Kueue doesn't apply it, so
+          with Kueue that taint must be tolerated by the ResourceFlavor or listed here, like any
+          NoExecute taint.
           Uses the Kubernetes toleration format, for example:
             - key: dedicated
               operator: Equal

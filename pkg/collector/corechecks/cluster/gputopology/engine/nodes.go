@@ -137,7 +137,7 @@ func HasGPU(n Node) bool {
 
 // classify returns the node's states, or false for a node with no GPU at all
 // (see HasGPU).
-func classify(n Node, levels []string, implicit bool, tols []Toleration) (classified, bool) {
+func classify(n Node, levels []string, implicit bool, tols []Toleration, extendedResource bool) (classified, bool) {
 	c := classified{node: n, states: map[string]NodeState{}, gpuTypes: map[string]string{}}
 	resources := attributedResources(n)
 	if r, slicing, sharing := unsupported(n); r != "" {
@@ -156,7 +156,7 @@ func classify(n Node, levels []string, implicit bool, tols []Toleration) (classi
 		c.path = path
 	}
 	for _, r := range resources {
-		ok := tolerated(n.Taints, tols, r)
+		ok := tolerated(n.Taints, tols, r, extendedResource)
 		c.gpuTypes[r] = gpuType(n, r)
 		switch {
 		case !labelled:
@@ -402,18 +402,18 @@ func (t Toleration) tolerates(taint Taint) bool {
 }
 
 // tolerated reports whether every NoSchedule/NoExecute taint is tolerated by
-// a pod requesting resource. A NoSchedule taint keyed on resource itself is
-// tolerated: the ExtendedResourceToleration admission plugin adds an Exists
-// NoSchedule toleration for each extended resource a pod requests (GKE taints
-// GPU pools nvidia.com/gpu=present:NoSchedule). It adds nothing for
-// NoExecute, nor for another vendor's resource: an amd.com/gpu pod doesn't
-// tolerate a nvidia.com/gpu taint.
-func tolerated(taints []Taint, tols []Toleration, resource string) bool {
+// a pod requesting resource. With extendedResource, a NoSchedule taint keyed
+// on resource itself is tolerated: the ExtendedResourceToleration admission
+// plugin adds an Exists NoSchedule toleration for each extended resource a
+// pod requests (GKE taints GPU pools nvidia.com/gpu=present:NoSchedule). It
+// adds nothing for NoExecute, nor for another vendor's resource: an
+// amd.com/gpu pod doesn't tolerate a nvidia.com/gpu taint.
+func tolerated(taints []Taint, tols []Toleration, resource string, extendedResource bool) bool {
 	for _, taint := range taints {
 		if taint.Effect != EffectNoSchedule && taint.Effect != EffectNoExecute {
 			continue
 		}
-		if taint.Key == resource && taint.Effect == EffectNoSchedule {
+		if extendedResource && taint.Key == resource && taint.Effect == EffectNoSchedule {
 			continue
 		}
 		if !slices.ContainsFunc(tols, func(t Toleration) bool { return t.tolerates(taint) }) {
