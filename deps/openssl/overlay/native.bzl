@@ -52,13 +52,8 @@ _PERL = "@rules_perl//perl:exec_toolchain_type"
 def _codegen_impl(ctx):
     perl = ctx.toolchains[_PERL].perl_runtime
     cc = find_cc_toolchain(ctx)
-
-    # OpenSSL's unix-checker.pm requires Unix file semantics for mingw64.
-    # On a Windows executor use the MSYS2 Perl already used by openssl_fips.
-    msys = ctx.attr.target == "mingw64" and perl.interpreter.basename.endswith(".exe")
-    run = ctx.actions.run_shell if msys else ctx.actions.run
-    runner = {"command": '/usr/bin/perl "$@"'} if msys else {"executable": perl.interpreter}
-    run(
+    ctx.actions.run(
+        executable = perl.interpreter,
         arguments = [
             ctx.file.script.path,
             ctx.file.configure.dirname,
@@ -73,7 +68,6 @@ def _codegen_impl(ctx):
         progress_message = "Generating OpenSSL sources for " + ctx.attr.target,
         toolchain = _PERL,
         use_default_shell_env = True,
-        **runner
     )
 
 _codegen = rule(
