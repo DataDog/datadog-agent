@@ -32,6 +32,7 @@ import (
 	taggerdef "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadfilterdef "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmetadef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 	"github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -65,6 +66,10 @@ type CLIParams struct {
 
 	// RetainParquet retains and sorts raw metric and log rows in headless mode.
 	RetainParquet bool
+
+	ScopedScorer          bool
+	ScopedHostAndWorkload bool
+	ScopedHostMaxSeverity string
 }
 
 func main() {
@@ -89,12 +94,25 @@ func main() {
 	baselineDuration := flag.String("baseline-duration", "", "Baseline analysis window duration (e.g. \"7m\", \"0\" to disable). Default: enabled with 2m window.")
 	muteNoisyMetrics := flag.Bool("mute-noisy-metrics", true, "Mute metrics that fire anomalies during the baseline window")
 	allowedTypes := flag.String("allowed_types", "", "Comma-separated allowed metric types (e.g. \"Gauge,Count,Unknown\"); empty allows all types")
+	scopedScorer := flag.Bool("scoped-scorer", false, "Enable per-service scoped anomaly scorer and emit scoped_output in headless JSON")
+	scopedHostAndWorkload := flag.Bool("scoped-host-and-workload", true, "Enable host and workload scopes in the replay scoped anomaly scorer")
+	scopedHostMaxSeverity := flag.String("scoped-host-max-severity", "high", "Maximum host severity cap recorded in scoped_output (low, medium, high)")
 	flag.Parse()
 
 	componentSettings, err := loadCLIComponentSettings(*configFile, *enableStr, *disableStr, *onlyStr, *useMetricPipeline)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *scopedScorer {
+		if _, err := scoring.ParseSeverityLevel(*scopedHostMaxSeverity); err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid --scoped-host-max-severity: %v\n", err)
+			os.Exit(1)
+		}
+		componentSettings.ScopedScorer = &observerimpl.ScopedAnomalyScorerConfig{
+			HostScoringEnabled:     *scopedHostAndWorkload,
+			WorkloadScoringEnabled: *scopedHostAndWorkload,
+		}
 	}
 	fmt.Printf("Metric workflow: %s\n", metricWorkflowName(componentSettings.UseMetricPipeline))
 
@@ -194,6 +212,9 @@ func main() {
 			LogsOnly:                 *logsOnly,
 			ParquetFormat:            bench.ParquetFormat(*parquetFormat),
 			RetainParquet:            *retainParquet,
+			ScopedScorer:             *scopedScorer,
+			ScopedHostAndWorkload:    *scopedHostAndWorkload,
+			ScopedHostMaxSeverity:    *scopedHostMaxSeverity,
 		}),
 	)
 	if err != nil {
@@ -230,6 +251,9 @@ func run(
 		StreamParquet:            params.Headless != "" && !params.RetainParquet,
 		IncludeDetectorAnomalies: params.IncludeDetectorAnomalies,
 		TrackScorerHistory:       params.Headless == "",
+		ScopedScorer:             params.ScopedScorer,
+		ScopedHostAndWorkload:    params.ScopedHostAndWorkload,
+		ScopedHostMaxSeverity:    params.ScopedHostMaxSeverity,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create test bench: %v\n", err)

@@ -18,8 +18,6 @@ import (
 	"testing"
 	"text/template"
 
-	docker "github.com/moby/moby/client"
-
 	"github.com/stretchr/testify/assert"
 	"k8s.io/client-go/dynamic"
 
@@ -32,7 +30,7 @@ type suite struct {
 	rootDir  string
 	hostRoot string
 
-	dockerClient docker.APIClient
+	dockerClient compliance.DockerClient
 	auditClient  compliance.LinuxAuditClient
 	kubeClient   dynamic.Interface
 
@@ -73,7 +71,7 @@ func (s *suite) WithHostRoot(root string) *suite {
 	return s
 }
 
-func (s *suite) WithDockerClient(cl docker.APIClient) *suite {
+func (s *suite) WithDockerClient(cl compliance.DockerClient) *suite {
 	s.dockerClient = cl
 	return s
 }
@@ -117,7 +115,7 @@ func (s *suite) Run() {
 				options.LinuxAuditProvider = func(context.Context) (compliance.LinuxAuditClient, error) { return s.auditClient, nil }
 			}
 			if s.dockerClient != nil {
-				options.DockerProvider = func(context.Context) (docker.APIClient, error) { return s.dockerClient, nil }
+				options.DockerProvider = func(context.Context) (compliance.DockerClient, error) { return s.dockerClient, nil }
 			}
 			if s.kubeClient != nil {
 				options.KubernetesProvider = providerFromK8sClient(s.kubeClient)

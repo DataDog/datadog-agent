@@ -39,6 +39,7 @@ import (
 	registrydef "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	dogstatsdclientdrops "github.com/DataDog/datadog-agent/comp/healthplatform/issues/dogstatsdclientdrops"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
@@ -464,10 +465,16 @@ func TestAllModulesIssueNameMatchesBuiltIssueName(t *testing.T) {
 		schemanoopfx.Module(),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	)
+	_, registered := deps.Registry.GetTemplate(gpuenvironment.SystemProbeDataIssueName)
+	require.True(t, registered, "the Core Agent must be able to build system-probe reports")
 	mods := fxutil.GetAndFilterGroup(deps.Modules)
 	require.NotEmpty(t, mods, "no modules registered")
 	for _, mod := range mods {
-		issue, err := mod.BuildIssue(map[string]string{})
+		issueContext := map[string]string{}
+		if mod.IssueName() == gpuenvironment.SystemProbeDataIssueName {
+			issueContext = gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{Source: gpuenvironment.SystemProbeSourceEBPF}})
+		}
+		issue, err := mod.BuildIssue(issueContext)
 		require.NoError(t, err, "module %s: BuildIssue failed", mod.IssueName())
 		assert.Equal(t, mod.IssueName(), issue.IssueName,
 			"module IssueName() %q must equal BuildIssue().IssueName %q",
