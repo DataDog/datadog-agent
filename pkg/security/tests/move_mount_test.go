@@ -346,7 +346,7 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 		var openTreeMu sync.Mutex
 		openTreeMounts := make(map[uint32]struct{})
 		var lastOpenTreeTimestamp uint64
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			var openErr error
 			fd, openErr = unix.OpenTree(0, te.submountDirSrc, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE)
 			return openErr
