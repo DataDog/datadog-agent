@@ -6,6 +6,7 @@
 package obfuscate
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -445,7 +446,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Every 2nd argument of the numfields field/value pairs. The condition
 		// and expiration flags can appear before or after the FIELDS block.
 		// • HSETEX key [FNX|FXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] FIELDS numfields field value [field value ...]
-		i := skipRedisExpireFlags(args, 1, "FNX", "FXX")
+		// Valkey also accepts the NX|XX key condition:
+		// • HSETEX key [NX|XX] [FNX|FXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] FIELDS numfields field value [field value ...]
+		i := skipRedisExpireFlags(args, 1, redisHsetexConditions)
 		if i == len(args) {
 			// No FIELDS block, so no values.
 			break
@@ -473,7 +476,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// clamp numfields so that a huge value can't overflow end
 		end := min(i+2+2*min(numfields, len(args)), len(args))
 		obfuscateRedisArgsStep(args[:end], i+2, 2)
-		if end < len(args) && skipRedisExpireFlags(args, end, "FNX", "FXX") < len(args) {
+		if end < len(args) && skipRedisExpireFlags(args, end, redisHsetexConditions) < len(args) {
 			// Unknown arguments after the pairs, likely because numfields is wrong:
 			// fail closed by obfuscating everything after the pairs.
 			args[end] = "?"
@@ -523,7 +526,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 		end := 1 + 2*numkeys
 		obfuscateRedisArgsStep(args[:end], 1, 2)
-		if end < len(args) && skipRedisExpireFlags(args, end, "NX", "XX") < len(args) {
+		if end < len(args) && skipRedisExpireFlags(args, end, redisMsetexConditions) < len(args) {
 			// Unknown arguments after the pairs, likely because numkeys is wrong:
 			// fail closed by obfuscating everything after the pairs.
 			args[end] = "?"
@@ -714,17 +717,24 @@ func obfuscateRedisCompareValues(args []string, start int) {
 	}
 }
 
+// Condition flags accepted by MSETEX, and by HSETEX in Redis (FNX, FXX) and
+// Valkey (NX, XX, FNX, FXX).
+var (
+	redisMsetexConditions = []string{"NX", "XX"}
+	redisHsetexConditions = []string{"NX", "XX", "FNX", "FXX"}
+)
+
 // skipRedisExpireFlags returns the index of the first argument at or after i
-// that is neither one of the given condition flags nor an expiration flag, as
-// accepted by MSETEX (NX, XX) and HSETEX (FNX, FXX).
+// that is neither one of the given condition flags nor an expiration flag.
 //
 // An expiration flag only counts as one when its argument is an integer, as
 // Redis requires: otherwise the flag is returned as an unknown argument, so a
 // field or value that happens to be named EX can't keep the value after it.
-func skipRedisExpireFlags(args []string, i int, condition1, condition2 string) int {
+func skipRedisExpireFlags(args []string, i int, conditions []string) int {
 	for i < len(args) {
-		switch strings.ToUpper(args[i]) {
-		case condition1, condition2, "KEEPTTL":
+		arg := strings.ToUpper(args[i])
+		switch arg {
+		case "KEEPTTL":
 			i++
 		case "EX", "PX", "EXAT", "PXAT":
 			if i+1 < len(args) {
@@ -734,7 +744,10 @@ func skipRedisExpireFlags(args []string, i int, condition1, condition2 string) i
 			}
 			i += 2 // seconds|milliseconds|unix-time
 		default:
-			return i
+			if !slices.Contains(conditions, arg) {
+				return i
+			}
+			i++
 		}
 	}
 	return len(args)

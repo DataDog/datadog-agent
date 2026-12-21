@@ -184,6 +184,8 @@
 {"fn":"obfuscate","in":"HSETEX key FIELDS 1 f1 v1 px s3cret v2","out":"HSETEX key FIELDS 1 f1 ? ?"}
 {"fn":"obfuscate","in":"HSETEX key EX s3cret FIELDS 1 f v","out":"HSETEX key ?"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 1 field value PXAT 1767225600000","out":"HSETEX key FIELDS 1 field ? PXAT 1767225600000"}
+{"fn":"obfuscate","in":"HSETEX key NX FNX EX 60 FIELDS 1 field value","out":"HSETEX key NX FNX EX 60 FIELDS 1 field ?"}
+{"fn":"obfuscate","in":"hsetex key fields 1 field value xx keepttl","out":"hsetex key fields 1 field ? xx keepttl"}
 {"fn":"obfuscate","in":"EVAL \"return redis.call('set', KEYS[1], ARGV[1])\" 1 key value","out":"EVAL \"return redis.call('set', KEYS[1], ARGV[1])\" 1 key ?"}
 {"fn":"obfuscate","in":"EVALSHA 1b936e3fe509bcbc9cd0664897bbe8fd0ac95f9e 2 k1 k2 a1 a2","out":"EVALSHA 1b936e3fe509bcbc9cd0664897bbe8fd0ac95f9e 2 k1 k2 ?"}
 {"fn":"obfuscate","in":"fcall myfunc 0 a1 a2","out":"fcall myfunc 0 ?"}
