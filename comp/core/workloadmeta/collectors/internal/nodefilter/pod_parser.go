@@ -213,14 +213,21 @@ func parsePodContainers(
 
 		runtime, containerID := containers.SplitEntityName(status.ContainerID)
 
-		imageID := strings.TrimPrefix(status.ImageID, dockerImageIDPrefix)
+		// cri-dockerd's repo digest can keep a tag on Docker's containerd
+		// image store. Drop the tag, as the kubelet collector does.
+		imageRef := status.ImageID
+		imageID := imageRef
+		if id, ok := strings.CutPrefix(imageRef, dockerImageIDPrefix); ok {
+			imageRef = id
+			imageID = pkgcontainersimage.RepoDigest(id)
+		}
 		image, err := workloadmeta.NewContainerImage(imageID, status.Image)
 		if err != nil {
 			if stdErrors.Is(err, pkgcontainersimage.ErrImageIsSha256) {
-				image, err = workloadmeta.NewContainerImage(imageID, imageID)
+				image, err = workloadmeta.NewContainerImage(imageID, imageRef)
 			}
 			if err != nil {
-				log.Debugf("cannot parse image name %q / %q for container %q: %s", status.Image, imageID, status.Name, err)
+				log.Debugf("cannot parse image name %q / %q for container %q: %s", status.Image, imageRef, status.Name, err)
 			}
 		}
 
