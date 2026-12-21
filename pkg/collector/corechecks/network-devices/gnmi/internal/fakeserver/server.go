@@ -36,8 +36,10 @@ type streamState struct {
 	delaySync      bool
 	sendMu         sync.Mutex
 	stopPublishing bool
-	closeOnce      sync.Once
-	closeCh        chan struct{}
+	// unregistered is set under sendMu before Subscribe returns: gRPC forbids Send after that.
+	unregistered bool
+	closeOnce    sync.Once
+	closeCh      chan struct{}
 }
 
 func newStreamState(stream grpc.BidiStreamingServer[gnmipb.SubscribeRequest, gnmipb.SubscribeResponse], delaySync bool) *streamState {
@@ -279,10 +281,16 @@ func (s *Server) registerStream(stream grpc.BidiStreamingServer[gnmipb.Subscribe
 	return id, state
 }
 
-func (s *Server) unregisterStream(id int) {
+func (s *Server) unregisterStream(id int, state *streamState) {
 	s.mu.Lock()
 	delete(s.streams, id)
 	s.mu.Unlock()
+
+	// Wait for an in-flight Send and reject later ones from senders that looked the stream up first.
+	state.sendMu.Lock()
+	state.unregistered = true
+	state.sendMu.Unlock()
+
 	s.activeStreams.Add(-1)
 }
 
@@ -307,12 +315,19 @@ func (s *Server) sendResponse(streamID int, response *gnmipb.SubscribeResponse) 
 		return fmt.Errorf("stream %d not found", streamID)
 	}
 
-	stream.sendMu.Lock()
-	defer stream.sendMu.Unlock()
-	if stream.stopPublishing {
+	return stream.send(streamID, response)
+}
+
+func (s *streamState) send(streamID int, response *gnmipb.SubscribeResponse) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	if s.unregistered {
+		return fmt.Errorf("stream %d is closed", streamID)
+	}
+	if s.stopPublishing {
 		return fmt.Errorf("stream %d is not publishing", streamID)
 	}
-	return stream.stream.Send(response)
+	return s.stream.Send(response)
 }
 
 func (s *Server) sendNotification(streamID int, notification *gnmipb.Notification) error {
@@ -344,7 +359,7 @@ func (g *gnmiService) Subscribe(stream grpc.BidiStreamingServer[gnmipb.Subscribe
 	g.server.mu.RUnlock()
 
 	streamID, state := g.server.registerStream(stream, delaySync)
-	defer g.server.unregisterStream(streamID)
+	defer g.server.unregisterStream(streamID, state)
 
 	recvCh := make(chan recvResult)
 	go func() {

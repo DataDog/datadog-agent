@@ -36,7 +36,6 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 # Expose repos for legacy rules, inspired by https://github.com/bazel-contrib/bazel-gazelle/pull/2361
 inject_repo(
     go_deps,
-    com_google_protobuf = "protobuf",
     protobuf = "protobuf",
 )
 
@@ -71,9 +70,9 @@ go_deps.gazelle_override(
     build_extra_args = ["-build_tags=requirefips"],
     path = "go.opentelemetry.io/collector/config/configtls",
 )
-go_deps.module_override(
-    patch_strip = 1,
-    patches = ["//deps:openconfig/patches/openconfig-gnmi-drop-cc-grpc-library.patch"],
+go_deps.gazelle_override(
+    # Upstream BUILD files need cc_grpc_library; regenerate pure Go targets from the shipped .pb.go files.
+    build_file_generation = "clean",
     path = "github.com/openconfig/gnmi",
 )
 go_deps.gazelle_override(

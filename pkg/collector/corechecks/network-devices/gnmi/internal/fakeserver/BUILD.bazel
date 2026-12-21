@@ -9,7 +9,7 @@ go_library(
         "values.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver",
-    visibility = ["//visibility:public"],
+    visibility = ["//pkg/collector/corechecks/network-devices/gnmi:__subpackages__"],
     deps = [
         "@com_github_openconfig_gnmi//proto/gnmi",
         "@org_golang_google_grpc//:grpc",
@@ -23,9 +23,12 @@ go_library(
 
 dd_agent_go_test(
     name = "fakeserver_test",
-    srcs = ["server_test.go"],
+    srcs = [
+        "server_internal_test.go",
+        "server_test.go",
+    ],
+    embed = [":fakeserver"],
     deps = [
-        ":fakeserver",
         "@com_github_openconfig_gnmi//proto/gnmi",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//:grpc",

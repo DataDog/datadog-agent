@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,9 +47,12 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	go publishLoop(ctx, server, *interfaceName)
+	// Join publishLoop before the deferred Close so no SendUpdate races with shutdown.
+	var wg sync.WaitGroup
+	wg.Go(func() { publishLoop(ctx, server, *interfaceName) })
 
 	<-ctx.Done()
+	wg.Wait()
 }
 
 func publishLoop(ctx context.Context, server *fakeserver.Server, interfaceName string) {
@@ -78,7 +82,7 @@ func publishCounters(server *fakeserver.Server, streamID int, interfaceName stri
 		fakeserver.InterfaceInOctetsUpdate(interfaceName, inOctets),
 		fakeserver.InterfaceOutOctetsUpdate(interfaceName, inOctets*2),
 		hostnameUpdate("gnmi-router-1"),
-		interfaceNameUpdate(interfaceName),
+		fakeserver.InterfaceNameUpdate(interfaceName),
 	}
 	for _, update := range updates {
 		if err := server.SendUpdate(streamID, update); err != nil {
@@ -98,20 +102,6 @@ func hostnameUpdate(hostname string) *gnmipb.Update {
 			},
 		},
 		Val: fakeserver.ScalarString(hostname),
-	}
-}
-
-func interfaceNameUpdate(interfaceName string) *gnmipb.Update {
-	return &gnmipb.Update{
-		Path: &gnmipb.Path{
-			Elem: []*gnmipb.PathElem{
-				{Name: "interfaces"},
-				{Name: "interface", Key: map[string]string{"name": interfaceName}},
-				{Name: "state"},
-				{Name: "name"},
-			},
-		},
-		Val: fakeserver.ScalarString(interfaceName),
 	}
 }
 
