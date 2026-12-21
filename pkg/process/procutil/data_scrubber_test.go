@@ -7,6 +7,7 @@ package procutil
 
 import (
 	"flag"
+	"runtime"
 	"testing"
 	"time"
 
@@ -106,12 +107,17 @@ func setupSensitiveCmdlines() []testCase {
 		{[]string{"java -1_password 1234"}, []string{"java", "-1_password", "********"}},
 		{[]string{"agent", "1_password:1234"}, []string{"agent", "1_password:********"}},
 		{[]string{"agent 1_password:1234"}, []string{"agent", "1_password:********"}},
+		{[]string{"kubelet", "--manifest-url=https://example.com/pods?sig=1234", "--manifest-url-header=X-Auth-Token:1234"}, []string{"kubelet", "--manifest-url=********", "--manifest-url-header=********"}},
+		{[]string{"kubelet", "--manifest-url", "https://user:1234@example.com/pods"}, []string{"kubelet", "--manifest-url", "********"}},
 	}
 }
 
 func setupInsensitiveCmdlines() []testCase {
 	return []testCase{
 		{[]string{"agent", "-password/123"}, []string{"agent", "-password/123"}},
+		{[]string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}, []string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}},
+		{[]string{"app", "--web-manifest-url=https://example.com/manifest.json"}, []string{"app", "--web-manifest-url=https://example.com/manifest.json"}},
+		{[]string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}, []string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}},
 		{[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"},
 			[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"}},
 		{[]string{":usr:local:bin:bash -c cat :etc:vaultd:secrets:haproxy-crt.pem > :etc:vaultd:secrets:haproxy.pem; echo >> :etc:vaultd:secrets:haproxy.pem; cat :etc:vaultd:secrets:haproxy-key.pem >> :etc:vaultd:secrets:haproxy.pem"},
@@ -550,4 +556,57 @@ func benchmarkWithoutCache(b *testing.B) {
 		}
 	}
 	avoidOptimization = r
+}
+
+// BenchmarkScrubArgs compares scrubArgs with ScrubCommand on the command
+// lines of several arguments in setupTestProcessesForBench, the ones that
+// ScrubProcessCommand passes to scrubArgs on Linux.
+func BenchmarkScrubArgs(b *testing.B) {
+	customSensitiveWords := []string{
+		"*consul_token",
+		"*dd_password",
+		"*blocked_from_yaml",
+	}
+	scrubber := NewDefaultDataScrubber()
+	scrubber.AddCustomSensitiveWords(customSensitiveWords)
+	var cmdlines [][]string
+	for _, p := range setupTestProcessesForBench() {
+		if len(p.Cmdline) > 1 {
+			cmdlines = append(cmdlines, p.Cmdline)
+		}
+	}
+	for _, bm := range []struct {
+		name  string
+		scrub func([]string) ([]string, bool)
+	}{
+		{"ScrubCommand", scrubber.ScrubCommand},
+		{"scrubArgs", scrubber.scrubArgs},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			var r []string
+			for n := 0; n < b.N; n++ {
+				for _, c := range cmdlines {
+					r, _ = bm.scrub(c)
+				}
+			}
+			avoidOptimization = r
+		})
+	}
+}
+
+func TestScrubProcessCommandArguments(t *testing.T) {
+	for i, tt := range []struct{ cmdline, linux, joined []string }{
+		{[]string{"agent --password my pass"}, []string{"agent", "--password", "********", "pass"}, []string{"agent", "--password", "********", "pass"}},
+		{[]string{"agent", "--password=my pass"}, []string{"agent", "--password=********"}, []string{"agent", "--password=********", "pass"}},
+		{[]string{"agent", "--password", "my pass"}, []string{"agent", "--password", "********"}, []string{"agent", "--password", "********", "pass"}},
+	} {
+		p := &Process{Pid: int32(i + 1), Cmdline: tt.cmdline, Stats: &Stats{CreateTime: 1}}
+		want := tt.joined
+		if runtime.GOOS == "linux" {
+			want = tt.linux
+		}
+		assert.Equal(t, want, NewDefaultDataScrubber().ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+		got, _ := NewDefaultDataScrubber().ScrubCommand(tt.cmdline)
+		assert.Equal(t, tt.joined, got, "ScrubCommand(%q)", tt.cmdline)
+	}
 }

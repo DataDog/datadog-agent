@@ -1,7 +1,16 @@
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+filegroup(
+    name = "testdata",
+    srcs = ["testdata/docker-compose.yml"],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/protocols/tls/gotls/testutil:__pkg__",
+    ],
+)
+
 dd_agent_go_test(
     name = "gotls_test",
     srcs = ["dummy_test.go"],
-    data = glob(["testdata/**"]),
+    data = [":testdata"],
 )

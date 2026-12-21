@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/payload"
 	"github.com/DataDog/datadog-agent/pkg/trace/remoteconfighandler"
 	"github.com/DataDog/datadog-agent/pkg/trace/sampler"
+	"github.com/DataDog/datadog-agent/pkg/trace/semantics"
 	"github.com/DataDog/datadog-agent/pkg/trace/stats"
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/trace/timing"
@@ -63,7 +64,7 @@ const (
 	probabilitySamplingV1 = 9
 
 	// tagDecisionMaker specifies the sampling decision maker
-	tagDecisionMaker = "_dd.p.dm"
+	tagDecisionMaker = string(semantics.ConceptDDDecisionMaker)
 
 	// tagAPMMode specifies whether running APM in "edge" mode (may support other modes in the future)
 	tagAPMMode = "_dd.apm_mode"
@@ -290,11 +291,11 @@ func (a *Agent) Run() {
 
 	log.Infof("Processing Pipeline configured with %d workers", workers)
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.work()
 	}
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.workV1()
 	}
 
@@ -526,6 +527,9 @@ func (a *Agent) Process(p *api.Payload) {
 			p.ContainerTags = cTags
 		}
 	}
+	if a.conf.PeerK8sScopeEnabled() {
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, p.TracerPayload.Tags[tagContainersTags])
+	}
 
 	if a.TracerPayloadModifier != nil {
 		a.TracerPayloadModifier.Modify(p.TracerPayload)
@@ -684,6 +688,17 @@ func enrichTracesWithCtags(p *writer.SampledChunks, ctags []string, err error, d
 	p.TracerPayload.Tags[tagContainersTags] = strings.Join(ctags, ",")
 }
 
+// callerKubeNamespace returns the Kubernetes namespace of the container that sent a
+// payload, for the peer.k8s.* stats tags. It prefers the container tags resolved by the
+// Agent over payloadContainerTags, the comma-separated container tags sent with the
+// payload, which OTLP payloads take from resource attributes.
+func callerKubeNamespace(containerTags []string, payloadContainerTags string) string {
+	if ns := stats.KubeNamespaceFromTags(containerTags); ns != "" {
+		return ns
+	}
+	return stats.KubeNamespaceFromTagString(payloadContainerTags)
+}
+
 // ProcessV1 is the default work unit for a V1 payload that receives a trace, transforms it and
 // passes it downstream.
 // The payload and its nested pointer slices must not contain nil entries;
@@ -712,6 +727,10 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 			p.ContainerTags = cTags
 		}
 	}
+	if a.conf.PeerK8sScopeEnabled() {
+		payloadContainerTags, _ := p.TracerPayload.GetAttributeAsString(tagContainersTags)
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, payloadContainerTags)
+	}
 
 	if a.TracerPayloadModifierV1 != nil {
 		a.TracerPayloadModifierV1.ModifyV1(p.TracerPayload)
@@ -732,6 +751,11 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 
 		tracen := int64(len(chunk.Spans))
 		ts.SpansReceived.Add(tracen)
+		if p.TracerPayload.ChunkEnvVersionOverridesEnabled() {
+			// Keep a single, normalized "env"/"version" attribute per chunk so the forwarded
+			// chunk carries exactly the values used for sampling and stats.
+			chunk.CanonicalizeEnvVersion(normalize.NormalizeTagValue)
+		}
 		err := a.normalizeTraceChunkV1(ts, chunk)
 		if err != nil {
 			log.Debugf("Dropping invalid trace: %s", err)
@@ -771,7 +795,7 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 			if a.SpanModifierV1 != nil {
 				a.SpanModifierV1.ModifySpanV1(chunk, span)
 			}
-			a.obfuscateSpanInternal(span)
+			a.obfuscateSpanV1(span)
 			a.TruncateV1(span)
 			if p.ClientComputedTopLevel {
 				traceutil.UpdateTracerTopLevelV1(span)
@@ -931,6 +955,16 @@ func processedTraceV1(p *api.PayloadV1, chunk *idx.InternalTraceChunk, root *idx
 		Lang:                   p.TracerPayload.LanguageName(),
 		ClientDroppedP0sWeight: float64(p.ClientDroppedP0s) / float64(len(p.TracerPayload.Chunks)),
 		GitCommitSha:           gitCommitSha,
+	}
+	// A chunk-level env/app version overrides the payload-level value for this chunk only.
+	// Only native v1 payloads opt in; converted legacy payloads keep their chunk tags as plain attributes.
+	if p.TracerPayload.ChunkEnvVersionOverridesEnabled() {
+		if env := chunk.Env(); env != "" {
+			pt.TracerEnv = env
+		}
+		if version := chunk.AppVersion(); version != "" {
+			pt.AppVersion = version
+		}
 	}
 	pt.ImageTag = imageTag
 	if payloadGitCommitSha, ok := p.TracerPayload.GetAttributeAsString("_dd.git.commit.sha"); ok {

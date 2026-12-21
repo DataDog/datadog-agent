@@ -11,7 +11,6 @@ package kubeapiserver
 import (
 	"context"
 	"math"
-	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -23,9 +22,11 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/autoscalinggate"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -44,6 +45,8 @@ type dependencies struct {
 
 	Config          config.Component
 	AutoscalingGate *autoscalinggate.Gate
+	// GPUTopologyGate is only provided by the Cluster Agent
+	GPUTopologyGate *gputopologygate.Gate `optional:"true"`
 }
 
 // storeGenerator returns a new store specific to a given resource
@@ -67,9 +70,10 @@ func podsRequiredAtStartup(cfg config.Reader) bool {
 	return cfg.GetBool("cluster_agent.collect_kubernetes_tags") ||
 		cfg.GetBool("autoscaling.cluster.spot.enabled") ||
 		// The kube metadata stream sends each node the KAI PodGroups and Kueue
-		// Workloads of its pods.
+		// Workloads of its pods, and the autoscalers of its workloads.
 		shouldHaveKAIMetadata(cfg) ||
-		shouldScopeKueueWorkloadsPerNode(cfg) ||
+		shouldHaveKueueMetadata(cfg) ||
+		shouldHaveAutoscalerStores(cfg) ||
 		len(metadataAsTags.GetPodLabelsAsTags()) > 0 ||
 		len(metadataAsTags.GetPodAnnotationsAsTags()) > 0
 }
@@ -110,7 +114,7 @@ func resourcesWithRequiredMetadataCollection(cfg config.Reader) []string {
 
 	for groupResource, labelsAsTags := range metadataAsTags.GetResourcesLabelsAsTags() {
 
-		if strings.HasPrefix(groupResource, "pods") || strings.HasPrefix(groupResource, "deployments") || groupResource == "nodes" || len(labelsAsTags) == 0 {
+		if isDedicatedGroupResource(groupResource) || len(labelsAsTags) == 0 {
 			continue
 		}
 		requestedResource := groupResourceToGVRString(groupResource)
@@ -120,7 +124,7 @@ func resourcesWithRequiredMetadataCollection(cfg config.Reader) []string {
 	}
 
 	for groupResource, annotationsAsTags := range metadataAsTags.GetResourcesAnnotationsAsTags() {
-		if strings.HasPrefix(groupResource, "pods") || strings.HasPrefix(groupResource, "deployments") || groupResource == "nodes" || len(annotationsAsTags) == 0 {
+		if isDedicatedGroupResource(groupResource) || len(annotationsAsTags) == 0 {
 			continue
 		}
 		requestedResource := groupResourceToGVRString(groupResource)
@@ -159,18 +163,8 @@ func resourcesWithExplicitMetadataCollectionEnabled(cfg config.Reader) []string 
 	var resources []string
 	requestedResources := cfg.GetStringSlice("cluster_agent.kube_metadata_collection.resources")
 	for _, resource := range requestedResources {
-		if strings.HasSuffix(resource, "pods") {
-			log.Debugf("skipping pods from metadata collection because a separate pod store is initialised in workload metadata store.")
-			continue
-		}
-
-		if strings.HasSuffix(resource, "deployments") {
-			log.Debugf("skipping deployments from metadata collection because a separate deployment store is initialised in workload metadata store.")
-			continue
-		}
-
-		if group, _, resourceName := parseRequestedResource(resource); group == "" && resourceName == "nodes" {
-			log.Debugf("skipping nodes from metadata collection because a separate node store is initialised in workload metadata store.")
+		if group, _, resourceName := parseRequestedResource(resource); util.IsDedicatedResource(group, resourceName) {
+			log.Debugf("skipping %s from metadata collection because a separate store is initialised in workload metadata store.", resource)
 			continue
 		}
 
@@ -215,6 +209,7 @@ type collector struct {
 	catalog         workloadmeta.AgentType
 	config          config.Reader
 	autoscalingGate *autoscalinggate.Gate
+	gpuTopologyGate *gputopologygate.Gate
 }
 
 // NewCollector returns a kubeapiserver CollectorProvider that instantiates its colletor
@@ -225,6 +220,7 @@ func NewCollector(deps dependencies) (workloadmeta.CollectorProvider, error) {
 			catalog:         workloadmeta.ClusterAgent,
 			config:          deps.Config,
 			autoscalingGate: deps.AutoscalingGate,
+			gpuTopologyGate: deps.GPUTopologyGate,
 		},
 	}, nil
 }
@@ -270,6 +266,16 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 	objectStores = append(objectStores, nodeStore)
 	go nodeReflector.Run(ctx.Done())
 
+	warnIfGPUTopologyWithoutScheduler(c.config)
+	warnIfGPUTopologyWithoutLeaderElection(c.config)
+	gpuTopologyEnabled := shouldHaveGPUTopologyData(c.config)
+	if gpuTopologyEnabled {
+		c.gpuTopologyGate.AddStores(newGateStore(nodeStore))
+	}
+
+	// gpuTopologyPodStore is set on the GPU topology gate once every other
+	// store it waits for is registered (see gputopologygate.Gate.SetPodStore).
+	var gpuTopologyPodStore *reflectorStore
 	if shouldHavePodStore(c.config) {
 		autoscalingEnabled := c.config.GetBool("autoscaling.workload.enabled")
 		lazyStart := !podsRequiredAtStartup(c.config) && autoscalingEnabled
@@ -280,6 +286,10 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 			go c.startPodStoreOnGate(ctx, wlmetaStore, client, newPodStore)
 		} else {
 			reflector, store := newPodStore(wlmetaStore, c.config, client)
+			if gpuTopologyEnabled {
+				// Kueue and KAI already need pods at startup, on every replica
+				gpuTopologyPodStore = store
+			}
 			objectStores = append(objectStores, store)
 			go reflector.Run(ctx.Done())
 			if autoscalingEnabled {
@@ -315,18 +325,24 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 			}
 		}
 
-		gvrs, err = getGVRsForRequestedResources(client.Discovery(), kueueResourceFlavorGVRStrings())
-		if err != nil {
-			log.Errorf("failed to discover Kueue ResourceFlavor resources: %v", err)
+		if gpuTopologyEnabled {
+			// The GPU topology needs Topologies too. Both are probed first, so
+			// that missing RBAC doesn't block readiness.
+			objectStores = append(objectStores, startGPUTopologyKueueStores(ctx, wlmetaStore, client.Discovery(), apiserverClient.DynamicCl, apiserverClient.DynamicInformerCl, c.gpuTopologyGate)...)
 		} else {
-			for _, gvr := range gvrs {
-				reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
-				if err != nil {
-					log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
-					continue
+			gvrs, err = getGVRsForRequestedResources(client.Discovery(), kueueResourceFlavorGVRStrings())
+			if err != nil {
+				log.Errorf("failed to discover Kueue ResourceFlavor resources: %v", err)
+			} else {
+				for _, gvr := range gvrs {
+					reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr, false)
+					if err != nil {
+						log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
+						continue
+					}
+					objectStores = append(objectStores, store)
+					go reflector.Run(ctx.Done())
 				}
-				objectStores = append(objectStores, store)
-				go reflector.Run(ctx.Done())
 			}
 		}
 
@@ -355,9 +371,15 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 				// Not added to objectStores: the PodGroups RBAC may be missing
 				// with older Helm charts or Operators, and it must not block
 				// readiness.
-				reflector, _ := newKAIPodGroupStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
+				reflector, _ := newKAIPodGroupStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr, c.config)
 				go reflector.Run(ctx.Done())
 			}
+		}
+
+		if gpuTopologyEnabled {
+			// Probed first, so that missing RBAC is skipped with one warning.
+			// Only the gpu_topology check waits for it, not the readiness.
+			startGPUTopologyKAIStores(ctx, wlmetaStore, client.Discovery(), apiserverClient.DynamicCl, apiserverClient.DynamicInformerCl, c.gpuTopologyGate)
 		}
 	}
 
@@ -378,6 +400,13 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		}
 	}
 	go collectKubeCapabilities(ctx, apiserverClient.Cl.Discovery(), wlmetaStore)
+
+	if gpuTopologyPodStore != nil {
+		// Last, once the scheduler stores, started after the RBAC probes, are
+		// registered: the gate isn't synced without a pod store, so it can't
+		// open while a store it must wait for is still missing.
+		c.gpuTopologyGate.SetPodStore(newGateStore(gpuTopologyPodStore))
+	}
 
 	go runStartupCheck(ctx, objectStores)
 
@@ -519,5 +548,14 @@ func runStartupCheck(ctx context.Context, stores []syncedStore) {
 
 	// Once synced, validate startup health check
 	log.Infof("All (%d) K8S reflectors synced to workloadmeta", len(stores))
+
+	// The handle starts full and the check is unhealthy until it is read.
 	<-startupHealthCheck.C
+
+	// Keep the handle registered while the collector runs, and release it when the collector stops,
+	// so that the health catalog does not keep a goroutine for it.
+	<-ctx.Done()
+	if err := startupHealthCheck.Deregister(); err != nil {
+		log.Debugf("Error de-registering the startup health check: %v", err)
+	}
 }

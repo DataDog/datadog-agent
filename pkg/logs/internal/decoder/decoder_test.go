@@ -9,10 +9,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	severityprovider "github.com/DataDog/datadog-agent/comp/logs/severityprovider/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder/preprocessor"
@@ -37,31 +41,34 @@ func InitializeDecoderForTest(source *sources.LogSource, parser parsers.Parser) 
 }
 
 func TestDecoderWithDockerHeader(t *testing.T) {
-	source := sources.NewLogSource("config", &config.LogsConfig{})
-	d := InitializeDecoderForTest(source, noop.New())
-	d.Start()
+	synctest.Test(t, func(t *testing.T) {
 
-	input := []byte("hello\n")
-	input = append(input, []byte{1, 0, 0, 0, 0, 10, 0, 0}...) // docker header
-	input = append(input, []byte("2018-06-14T18:27:03.246999277Z app logs\n")...)
-	d.InputChan() <- NewInput(input)
+		source := sources.NewLogSource("config", &config.LogsConfig{})
+		d := InitializeDecoderForTest(source, noop.New())
+		d.Start()
 
-	var output *message.Message
-	output = <-d.OutputChan()
-	assert.Equal(t, "hello", string(output.GetContent()))
-	assert.Equal(t, len("hello")+1, output.RawDataLen)
+		input := []byte("hello\n")
+		input = append(input, []byte{1, 0, 0, 0, 0, 10, 0, 0}...) // docker header
+		input = append(input, []byte("2018-06-14T18:27:03.246999277Z app logs\n")...)
+		d.InputChan() <- NewInput(input)
 
-	output = <-d.OutputChan()
-	expected := []byte{1, 0, 0, 0, 0}
-	assert.Equal(t, expected, output.GetContent())
-	assert.Equal(t, 6, output.RawDataLen)
+		var output *message.Message
+		output = <-d.OutputChan()
+		assert.Equal(t, "hello", string(output.GetContent()))
+		assert.Equal(t, len("hello")+1, output.RawDataLen)
 
-	output = <-d.OutputChan()
-	expected = append([]byte{0, 0}, []byte("2018-06-14T18:27:03.246999277Z app logs")...)
-	assert.Equal(t, expected, output.GetContent())
-	assert.Equal(t, len(expected)+1, output.RawDataLen)
+		output = <-d.OutputChan()
+		expected := []byte{1, 0, 0, 0, 0}
+		assert.Equal(t, expected, output.GetContent())
+		assert.Equal(t, 6, output.RawDataLen)
 
-	d.Stop()
+		output = <-d.OutputChan()
+		expected = append([]byte{0, 0}, []byte("2018-06-14T18:27:03.246999277Z app logs")...)
+		assert.Equal(t, expected, output.GetContent())
+		assert.Equal(t, len(expected)+1, output.RawDataLen)
+
+		d.Stop()
+	})
 }
 
 func TestDecoderWithDockerHeaderSingleline(t *testing.T) {
@@ -96,47 +103,50 @@ func TestDecoderWithDockerHeaderSingleline(t *testing.T) {
 }
 
 func TestDecoderWithDockerHeaderMultiline(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+	synctest.Test(t, func(t *testing.T) {
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
+		var output *message.Message
+		var line []byte
+		var lineLen int
+
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
 			},
-		},
-	}
+		}
 
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerstream.New("abc123"))
-	d.Start()
-	defer d.Stop()
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerstream.New("abc123"))
+		d.Start()
+		defer d.Stop()
 
-	line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852911Z 1234 hello\n")...)
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852911Z 1234 hello\n")...)
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852912Z world\n")...)
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852912Z world\n")...)
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = append([]byte{2, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852913Z 1234 bye\n")...)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{2, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852913Z 1234 bye\n")...)
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
 
-	lineLen = len(line)
+		lineLen = len(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 // A multi-line group is sent with the metadata of its last line, so an empty or
@@ -227,47 +237,50 @@ func TestDecoderWithDockerJSONSingleline(t *testing.T) {
 }
 
 func TestDecoderWithDockerJSONMultiline(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+	synctest.Test(t, func(t *testing.T) {
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
+		var output *message.Message
+		var line []byte
+		var lineLen int
+
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
 			},
-		},
-	}
+		}
 
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerfile.New())
-	d.Start()
-	defer d.Stop()
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerfile.New())
+		d.Start()
+		defer d.Stop()
 
-	line = []byte(`{"log":"1234 hello\n","stream":"stdout","time":"2019-06-06T16:35:55.930852911Z"}` + "\n")
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"1234 hello\n","stream":"stdout","time":"2019-06-06T16:35:55.930852911Z"}` + "\n")
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte(`{"log":"world\n","stream":"stdout","time":"2019-06-06T16:35:55.930852912Z"}` + "\n")
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"world\n","stream":"stdout","time":"2019-06-06T16:35:55.930852912Z"}` + "\n")
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte(`{"log":"1234 bye\n","stream":"stderr","time":"2019-06-06T16:35:55.930852913Z"}` + "\n")
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"1234 bye\n","stream":"stderr","time":"2019-06-06T16:35:55.930852913Z"}` + "\n")
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
 
-	lineLen = len(line)
+		lineLen = len(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 func TestDecoderWithDockerJSONSplittedByDocker(t *testing.T) {
@@ -463,47 +476,143 @@ func TestDecoderWithInterleavedPartialStreams(t *testing.T) {
 	}
 }
 
-func TestDecoderWithMultilineKubernetes(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+func TestSampledDecoderPartialCheckpoints(t *testing.T) {
+	const timestamp = "2024-01-01T00:00:00.000000000Z "
+	const first = timestamp + "stdout F repeat job\n"
+	const partial = timestamp + "stderr P repeat \n"
+	const zeroDrop = timestamp + "stdout F repeat job\n"
+	const heldKeep = timestamp + "stdout F hold checkpoint\n"
+	const catchupDrop = timestamp + "stderr F job\n"
+	const last = timestamp + "stdout F last keep\n"
+	synctest.Test(t, func(t *testing.T) {
+		d := InitializeDecoderForTest(sources.NewLogSource("checkpoint-test", samplingTestConfig(false)), kubernetes.New())
+		d.Start()
+		d.InputChan() <- NewInput([]byte(first + partial + zeroDrop + heldKeep))
+		for _, want := range []struct {
+			text string
+			raw  int
+			cp   int
+		}{{"repeat job", len(first), len(first)}, {"hold checkpoint", len(heldKeep), 0}} {
+			m := <-d.OutputChan()
+			require.False(t, m.IsCheckpointOnly())
+			require.Equal(t, want.text, string(m.GetContent()))
+			require.Equal(t, want.raw, m.RawDataLen)
+			require.Equal(t, want.cp, m.RawDataLenForCheckpoint())
+		}
+		// The next completion is dropped and must emit without a later keep.
+		d.InputChan() <- NewInput([]byte(catchupDrop))
+		synctest.Wait()
+		select {
+		case m := <-d.OutputChan():
+			require.True(t, m.IsCheckpointOnly())
+			require.Equal(t, len(partial+zeroDrop+heldKeep+catchupDrop), m.RawDataLenForCheckpoint())
+		default:
+			t.Fatal("positive catch-up delta was not emitted immediately")
+		}
+		d.InputChan() <- NewInput([]byte(last))
+		m := <-d.OutputChan()
+		require.Equal(t, "last keep", string(m.GetContent()))
+		require.Equal(t, len(last), m.RawDataLenForCheckpoint())
+		d.Stop()
+		_, open := <-d.OutputChan()
+		require.False(t, open)
+		require.EqualValues(t, 6, d.GetLineCount())
+	})
+}
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
-			},
+func TestSampledDecoderShutdownCheckpoint(t *testing.T) {
+	const group = "2024-01-15 10:30:45 routine request\nrequest details\n"
+	for _, mode := range []string{"regex", "combining"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := samplingTestConfig(mode == "combining")
+				if mode == "regex" {
+					cfg.ProcessingRules = []*config.ProcessingRule{{Type: config.MultiLine, Regex: regexp.MustCompile(`^2024-`)}}
+				}
+				d := InitializeDecoderForTest(sources.NewLogSource("checkpoint-test", cfg), noop.New())
+				d.Start()
+				d.InputChan() <- NewInput([]byte(group + group))
+				first := <-d.OutputChan()
+				require.False(t, first.IsCheckpointOnly())
+				require.Equal(t, `2024-01-15 10:30:45 routine request\nrequest details`, string(first.GetContent()))
+				require.Equal(t, len(group), first.RawDataLenForCheckpoint())
+				synctest.Wait()
+				select {
+				case m := <-d.OutputChan():
+					t.Fatalf("second group was emitted before shutdown: %+v", m)
+				default:
+				}
+				d.Stop()
+				marker, open := <-d.OutputChan()
+				require.True(t, open)
+				require.True(t, marker.IsCheckpointOnly())
+				require.Equal(t, len(group), marker.RawDataLenForCheckpoint())
+				_, open = <-d.OutputChan()
+				require.False(t, open)
+				require.EqualValues(t, 4, d.GetLineCount())
+			})
+		})
+	}
+}
+
+func samplingTestConfig(autoMultiline bool) *config.LogsConfig {
+	enabled, rate, burst, threshold := true, 0.0, 1.0, 1.0
+	return &config.LogsConfig{
+		AutoMultiLine: &autoMultiline,
+		ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+			Enabled:        &enabled,
+			RateLimit:      &rate,
+			BurstSize:      &burst,
+			MatchThreshold: &threshold,
+			Include:        []*config.AdaptiveSamplingRule{{Regex: `^(?:2024-|repeat job$)`}},
 		},
 	}
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), kubernetes.New())
-	d.Start()
-	defer d.Stop()
+}
 
-	line = []byte("2019-06-06T16:35:55.930852911Z stdout F 1234 hello\n")
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+func TestDecoderWithMultilineKubernetes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 
-	line = []byte("2019-06-06T16:35:55.930852912Z stdout F world\n")
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		var output *message.Message
+		var line []byte
+		var lineLen int
 
-	line = []byte("2019-06-06T16:35:55.930852913Z stderr F 1234 bye\n")
-	d.InputChan() <- NewInput(line)
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
+			},
+		}
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), kubernetes.New())
+		d.Start()
+		defer d.Stop()
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		line = []byte("2019-06-06T16:35:55.930852911Z stdout F 1234 hello\n")
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	lineLen = len(line)
+		line = []byte("2019-06-06T16:35:55.930852912Z stdout F world\n")
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		line = []byte("2019-06-06T16:35:55.930852913Z stderr F 1234 bye\n")
+		d.InputChan() <- NewInput(line)
+
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+
+		lineLen = len(line)
+
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 func TestResolveTokenizerAndLabelerMaxInputBytes(t *testing.T) {
@@ -855,7 +964,7 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 
 	globalSourceDiscrepancy := sourceSmartSeverityProfileDiscrepancies(global)
 	require.Len(t, globalSourceDiscrepancy, 1)
-	assert.False(t, registry.markSourceProfile(global[severityeventsdef.SeverityLow]), "the global low-to-medium discrepancy should not be repeated for a source")
+	assert.False(t, registry.markSourceProfile(global), "the global low-to-medium discrepancy should not be repeated for a source")
 
 	burstOnly := profiles(
 		preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 4},
@@ -864,8 +973,8 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 	)
 	burstDiscrepancy := sourceSmartSeverityProfileDiscrepancies(burstOnly)
 	require.Len(t, burstDiscrepancy, 1)
-	assert.True(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "a distinct source profile should be reported")
-	assert.False(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "an identical source profile should be deduplicated")
+	assert.True(t, registry.markSourceProfile(burstOnly), "a distinct source profile should be reported")
+	assert.False(t, registry.markSourceProfile(burstOnly), "an identical source profile should be deduplicated")
 
 	passThrough := profiles(
 		preprocessor.SamplerProfile{RateLimit: 10, BurstSize: 10},
@@ -1117,6 +1226,134 @@ func TestResolveAdaptiveSamplerConfig(t *testing.T) {
 
 		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 1.0, BurstSize: 1.0}, got.Profiles[severityeventsdef.SeverityHigh])
 	})
+
+	t.Run("smart severity profiles: source enabled=false opts out when global is enabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := false
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: source enabled=true is ignored when global is disabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: field-level source overrides merge and cascade", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", 5.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", 200.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", 500.0, pkgconfigmodel.SourceAgentRuntime)
+		defer func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", pkgconfigmodel.SourceAgentRuntime)
+		}()
+
+		lowRate := 2.0
+		medRate := 10.0
+		highPassThrough := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			RateLimit: &lowRate,
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{
+					RateLimit: &medRate,
+				},
+				High: &config.SourceSmartSeverityProfileOptions{
+					PassThrough: &highPassThrough,
+				},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.True(t, got.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, got.SeverityProvider)
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 2.0, BurstSize: 50.0}, got.Profiles[severityeventsdef.SeverityLow])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 200.0}, got.Profiles[severityeventsdef.SeverityMedium])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 500.0, PassThrough: true}, got.Profiles[severityeventsdef.SeverityHigh])
+	})
+
+	t.Run("smart severity profiles: non-positive source burst sizes are clamped to 1", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		medBurst := 0.0
+		highBurst := -10.0
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{BurstSize: &medBurst},
+				High:   &config.SourceSmartSeverityProfileOptions{BurstSize: &highBurst},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityMedium].BurstSize)
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityHigh].BurstSize)
+	})
+}
+
+func TestSourceSmartSeverityProfileDiscrepancies(t *testing.T) {
+	low := preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 10}
+	cases := []struct {
+		name     string
+		profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile
+		wantLen  int
+	}{
+		{
+			name: "medium rate_limit > high rate_limit",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 20, BurstSize: 20},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium burst_size > high burst_size",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 100},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 50},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium pass_through without high pass_through",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 20, PassThrough: true},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30, PassThrough: false},
+			},
+			wantLen: 3,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			discrepancies := sourceFullSmartSeverityProfileDiscrepancies(tc.profiles)
+			assert.Len(t, discrepancies, tc.wantLen)
+			for _, d := range discrepancies {
+				assert.NotContains(t, d, "logs_config.experimental_adaptive_sampling")
+			}
+		})
+	}
 }
 
 func TestDecoderWithDockerJSONPartialLineMarksOversizedLogicalLineTruncated(t *testing.T) {
@@ -1516,4 +1753,902 @@ func TestDecoderAutoMultilineTimestampBlankLine(t *testing.T) {
 		assert.Equal(t, "2024-03-28 13:45:31 INFO next", string(outs[1].GetContent()))
 		assert.False(t, outs[1].ParsingExtra.IsMultiLine)
 	})
+}
+
+func TestBuildSeverityProvider(t *testing.T) {
+	t.Cleanup(func() {
+		severityprovider.SetSeverityProvider(nil)
+		severityprovider.SetScopedSeverityProvider(nil)
+	})
+
+	checkout := severityeventsdef.ScopeKeyForService("checkout")
+	billing := severityeventsdef.ScopeKeyForService("billing")
+	severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+		switch getScope() {
+		case checkout:
+			return severityeventsdef.SeverityHigh, true
+		case billing:
+			return severityeventsdef.SeverityMedium, true
+		default:
+			return severityeventsdef.SeverityLow, true
+		}
+	})
+
+	nilProvider, _ := buildSmartSeverityCallbacks(nil, nil)
+	lvl, ok := nilProvider()
+	require.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityLow, lvl)
+
+	emptyLogSource := sources.NewLogSource("empty", &config.LogsConfig{})
+	emptyProvider, _ := buildSmartSeverityCallbacks(sources.NewReplaceableSource(emptyLogSource), emptyLogSource)
+	lvl, ok = emptyProvider()
+	require.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityLow, lvl)
+
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, resolver := buildSmartSeverityCallbacks(src, initial)
+	lvl, ok = provider()
+	require.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityHigh, lvl)
+
+	src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+	_, changed := resolver()
+	assert.True(t, changed)
+	lvl, ok = provider()
+	require.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityMedium, lvl)
+}
+
+func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
+	t.Cleanup(func() {
+		severityprovider.SetSeverityProvider(nil)
+		severityprovider.SetScopedSeverityProvider(nil)
+	})
+
+	cfg := configmock.New(t)
+	cfg.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("logs_config.experimental_adaptive_sampling.max_patterns", 10, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("logs_config.experimental_adaptive_sampling.burst_size", 1, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("logs_config.experimental_adaptive_sampling.rate_limit", 0.001, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through", true, pkgconfigmodel.SourceAgentRuntime)
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	elevated := false
+	severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+		if elevated && getScope() == checkoutKey {
+			return severityeventsdef.SeverityHigh, true
+		}
+		return severityeventsdef.SeverityLow, true
+	})
+
+	checkoutOut := make(chan *message.Message, 20)
+	billingOut := make(chan *message.Message, 20)
+	checkoutHandler, _ := buildLineHandler(
+		sources.NewReplaceableSource(sources.NewLogSource("checkout", &config.LogsConfig{Service: "checkout"})),
+		nil, status.NewInfoRegistry(), checkoutOut, &DetectedPattern{}, preprocessor.NewTokenizer(0), 0, 0,
+	)
+	billingHandler, _ := buildLineHandler(
+		sources.NewReplaceableSource(sources.NewLogSource("billing", &config.LogsConfig{Service: "billing"})),
+		nil, status.NewInfoRegistry(), billingOut, &DetectedPattern{}, preprocessor.NewTokenizer(0), 0, 0,
+	)
+
+	// Burn the initial BurstSize=1 credit for both services under Low severity.
+	checkoutHandler.process(NewInput([]byte("checkout request 1")))
+	billingHandler.process(NewInput([]byte("billing request 1")))
+	require.Len(t, checkoutOut, 1)
+	require.Len(t, billingOut, 1)
+
+	// Elevate checkout only: checkout passes through while billing remains rate-limited.
+	elevated = true
+	checkoutHandler.process(NewInput([]byte("checkout request 2")))
+	checkoutHandler.process(NewInput([]byte("checkout request 3")))
+	billingHandler.process(NewInput([]byte("billing request 2")))
+	billingHandler.process(NewInput([]byte("billing request 3")))
+
+	countMessages := func(ch chan *message.Message) (content, checkpointOnly int) {
+		for {
+			select {
+			case msg := <-ch:
+				if msg.HasContent() {
+					content++
+				} else {
+					checkpointOnly++
+				}
+			default:
+				return content, checkpointOnly
+			}
+		}
+	}
+
+	checkoutContent, checkoutCheckpoints := countMessages(checkoutOut)
+	billingContent, billingCheckpoints := countMessages(billingOut)
+	assert.Equal(t, 3, checkoutContent)
+	assert.Equal(t, 0, checkoutCheckpoints)
+	assert.Equal(t, 1, billingContent)
+	assert.Equal(t, 2, billingCheckpoints)
+}
+
+func BenchmarkBuildSeverityProvider(b *testing.B) {
+	b.Cleanup(func() {
+		severityprovider.SetSeverityProvider(nil)
+		severityprovider.SetScopedSeverityProvider(nil)
+	})
+	severityprovider.SetScopedSeverityProvider(func(_ func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+		return severityeventsdef.SeverityLow, true
+	})
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, _ := buildSmartSeverityCallbacks(src, initial)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, _ = provider()
+	}
+}
+
+func BenchmarkBuildSeverityProviderActive(b *testing.B) {
+	b.Cleanup(func() {
+		severityprovider.SetSeverityProvider(nil)
+		severityprovider.SetScopedSeverityProvider(nil)
+	})
+	checkout := severityeventsdef.ScopeKeyForService("checkout")
+	severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+		if getScope() == checkout {
+			return severityeventsdef.SeverityHigh, true
+		}
+		return severityeventsdef.SeverityLow, true
+	})
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, _ := buildSmartSeverityCallbacks(src, initial)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, _ = provider()
+	}
+}
+
+func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
+	setup := func(t *testing.T, optInOnly bool) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey) {
+		t.Helper()
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
+		t.Cleanup(func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", pkgconfigmodel.SourceAgentRuntime)
+			severityprovider.SetScopeAcquirer(nil)
+		})
+
+		var acquired, released []severityeventsdef.ScopeKey
+		severityprovider.SetScopeAcquirer(func(key severityeventsdef.ScopeKey) func() {
+			acquired = append(acquired, key)
+			return func() {
+				released = append(released, key)
+			}
+		})
+		return &acquired, &released
+	}
+
+	t.Run("opt_in_only leaves unannotated source disabled", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		got := resolveAdaptiveSamplerConfig(nil, preprocessor.NewTokenizer(0))
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("opt_in_only with enabled=true and service acquires and releases on Stop", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service: "checkout",
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		wantKey := severityeventsdef.ScopeKeyForService("checkout")
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+
+		d.Start()
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *released)
+	})
+
+	t.Run("unstarted decoder does not acquire scope", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service: "checkout",
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		_ = NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("buildSmartSeverityCallbacks shares snapshot and follows ReplaceSource", func(t *testing.T) {
+		initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+		src := sources.NewReplaceableSource(initial)
+		provider, resolver := buildSmartSeverityCallbacks(src, initial)
+		src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+
+		var lookedUp []severityeventsdef.ScopeKey
+		severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+			lookedUp = append(lookedUp, getScope())
+			return severityeventsdef.SeverityMedium, true
+		})
+		t.Cleanup(func() { severityprovider.SetScopedSeverityProvider(nil) })
+
+		// Before resolver syncs, provider stays pinned to the initial source snapshot (no TOCTOU).
+		level, ok := provider()
+		assert.True(t, ok)
+		assert.Equal(t, severityeventsdef.SeverityMedium, level)
+		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("checkout")}, lookedUp)
+
+		// Once resolver syncs, provider switches to the replacement source.
+		_, changed := resolver()
+		assert.True(t, changed)
+		level, ok = provider()
+		assert.True(t, ok)
+		assert.Equal(t, severityeventsdef.SeverityMedium, level)
+		assert.Equal(t, []severityeventsdef.ScopeKey{
+			severityeventsdef.ScopeKeyForService("checkout"),
+			severityeventsdef.ScopeKeyForService("billing"),
+		}, lookedUp)
+	})
+
+	t.Run("opt_in_only with enabled=true and empty service skips and does not acquire", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("opt_in_only with medium/high overrides but no enabled=true stays disabled", func(t *testing.T) {
+		setup(t, true)
+		medRate := 10.0
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{RateLimit: &medRate},
+			},
+		}, preprocessor.NewTokenizer(0))
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("opt_in_only=false keeps all-on and source opt-out without acquiring scope", func(t *testing.T) {
+		acquired, _ := setup(t, false)
+		gotDefault := resolveAdaptiveSamplerConfig(nil, preprocessor.NewTokenizer(0))
+		assert.True(t, gotDefault.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotDefault.SeverityProvider)
+
+		disabled := false
+		gotOptOut := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled},
+		}, preprocessor.NewTokenizer(0))
+		assert.False(t, gotOptOut.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotOptOut.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+	})
+}
+
+func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
+	setup := func(t *testing.T, enabled bool, optInOnly bool, allowServices []string, blockServices []string) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey) {
+		t.Helper()
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", enabled, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", allowServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", blockServices, pkgconfigmodel.SourceAgentRuntime)
+		t.Cleanup(func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", pkgconfigmodel.SourceAgentRuntime)
+			severityprovider.SetScopeAcquirer(nil)
+		})
+
+		var acquired, released []severityeventsdef.ScopeKey
+		severityprovider.SetScopeAcquirer(func(key severityeventsdef.ScopeKey) func() {
+			acquired = append(acquired, key)
+			return func() {
+				released = append(released, key)
+			}
+		})
+		return &acquired, &released
+	}
+
+	t.Run("global enabled=false ignores allow_services and block_services", func(t *testing.T) {
+		acquired, released := setup(t, false, true, []string{"checkout"}, []string{"billing"})
+		got := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("opt_in_only=true with allow_services", func(t *testing.T) {
+		acquired, released := setup(t, true, true, []string{"checkout"}, []string{"billing"})
+
+		gotCheckout := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
+		assert.True(t, gotCheckout.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotCheckout.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		wantKey := severityeventsdef.ScopeKeyForService("checkout")
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+		d.Start()
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *released)
+
+		*acquired = nil
+		*released = nil
+		disabled := false
+		gotOptOut := resolveAdaptiveSamplerConfigForService(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled},
+		}, preprocessor.NewTokenizer(0), "checkout")
+		assert.False(t, gotOptOut.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotOptOut.SeverityProvider)
+
+		srcOptOut := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service: "checkout",
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled},
+			},
+		}))
+		dOptOut := NewDecoderWithFraming(srcOptOut, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		dOptOut.Start()
+		dOptOut.Stop()
+		for range dOptOut.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+
+		gotBilling := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "billing")
+		assert.False(t, gotBilling.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotBilling.SeverityProvider)
+
+		medRate := 10.0
+		highRate := 25.0
+		gotOverrides := resolveAdaptiveSamplerConfigForService(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{RateLimit: &medRate},
+				High:   &config.SourceSmartSeverityProfileOptions{RateLimit: &highRate},
+			},
+		}, preprocessor.NewTokenizer(0), "checkout")
+		assert.True(t, gotOverrides.SmartSeverityProfilesEnabled)
+		assert.Equal(t, 10.0, gotOverrides.Profiles[severityeventsdef.SeverityMedium].RateLimit)
+		assert.Equal(t, 25.0, gotOverrides.Profiles[severityeventsdef.SeverityHigh].RateLimit)
+	})
+
+	t.Run("opt_in_only=false with block_services", func(t *testing.T) {
+		acquired, released := setup(t, true, false, []string{"checkout"}, []string{"billing"})
+
+		gotBilling := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "billing")
+		assert.False(t, gotBilling.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotBilling.SeverityProvider)
+
+		enabled := true
+		gotOptIn := resolveAdaptiveSamplerConfigForService(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+		}, preprocessor.NewTokenizer(0), "billing")
+		assert.True(t, gotOptIn.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotOptIn.SeverityProvider)
+
+		gotCheckout := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
+		assert.True(t, gotCheckout.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotCheckout.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("legacy auto multiline skips scope acquisition", func(t *testing.T) {
+		acquired, released := setup(t, true, true, []string{"checkout"}, nil)
+		legacyEnabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service:                 "checkout",
+			AutoMultiLine:           &legacyEnabled,
+			AutoMultiLineSampleSize: 500,
+		}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("empty service never matches allow_services or block_services", func(t *testing.T) {
+		setup(t, true, true, []string{""}, []string{""})
+		gotOptIn := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "")
+		assert.False(t, gotOptIn.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotOptIn.SeverityProvider)
+
+		setup(t, true, false, []string{""}, []string{""})
+		gotOptOut := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "")
+		assert.True(t, gotOptOut.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotOptOut.SeverityProvider)
+	})
+}
+
+func TestDecoderSmartSeverityReplaceSourceTransitions(t *testing.T) {
+	setupEnv := func(t *testing.T, optInOnly bool, allowServices, blockServices []string) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey, func(severityeventsdef.ScopeKey, severityeventsdef.SeverityLevel), *sync.Mutex) {
+		t.Helper()
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.auto_multi_line_detection", false, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.burst_size", 2.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.protect_important_logs", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", allowServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", blockServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", 4.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", 6.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through", false, pkgconfigmodel.SourceAgentRuntime)
+
+		var mu sync.Mutex
+		var acquired, released []severityeventsdef.ScopeKey
+		severities := make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel)
+
+		severityprovider.SetScopeAcquirer(func(key severityeventsdef.ScopeKey) func() {
+			mu.Lock()
+			acquired = append(acquired, key)
+			mu.Unlock()
+			return func() {
+				mu.Lock()
+				released = append(released, key)
+				mu.Unlock()
+			}
+		})
+		severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+			key := severityeventsdef.ScopeKey(0)
+			if getScope != nil {
+				key = getScope()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			hostLevel := severities[0]
+			svcLevel := severities[key]
+			return max(hostLevel, svcLevel), true
+		})
+
+		t.Cleanup(func() {
+			for _, k := range []string{
+				"logs_config.experimental_adaptive_sampling.enabled",
+				"logs_config.auto_multi_line_detection",
+				"logs_config.experimental_adaptive_sampling.rate_limit",
+				"logs_config.experimental_adaptive_sampling.burst_size",
+				"logs_config.experimental_adaptive_sampling.protect_important_logs",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through",
+			} {
+				mockConfig.UnsetForSource(k, pkgconfigmodel.SourceAgentRuntime)
+			}
+			severityprovider.SetScopeAcquirer(nil)
+			severityprovider.SetScopedSeverityProvider(nil)
+		})
+
+		setSeverity := func(key severityeventsdef.ScopeKey, level severityeventsdef.SeverityLevel) {
+			mu.Lock()
+			severities[key] = level
+			mu.Unlock()
+		}
+		return &acquired, &released, setSeverity, &mu
+	}
+
+	makeSource := func(svc string, ssp *config.SourceSmartSeverityProfilesOptions) *sources.LogSource {
+		return sources.NewLogSource("app", &config.LogsConfig{
+			Service: svc,
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: ssp,
+			},
+		})
+	}
+
+	// sendBatch sends count lines sharing patternPrefix followed by a protected ERROR sync line,
+	// returning how many patternPrefix lines were emitted before the sync line.
+	sendBatch := func(t *testing.T, d Decoder, patternPrefix string, count int, syncID string) int {
+		t.Helper()
+		syncLine := "ERROR sync-" + syncID
+		doneSending := make(chan struct{})
+		go func() {
+			defer close(doneSending)
+			for i := range count {
+				d.InputChan() <- NewInput([]byte(fmt.Sprintf("%s item=%d\n", patternPrefix, i)))
+			}
+			d.InputChan() <- NewInput([]byte(syncLine + "\n"))
+		}()
+		kept := 0
+		for msg := range d.OutputChan() {
+			content := string(msg.GetContent())
+			if content == syncLine {
+				<-doneSending
+				return kept
+			}
+			if strings.HasPrefix(content, patternPrefix) {
+				kept++
+			}
+		}
+		<-doneSending
+		t.Fatalf("output channel closed before sync marker %q", syncID)
+		return kept
+	}
+
+	stopAndDrain := func(d Decoder) {
+		d.Stop()
+		for range d.OutputChan() {
+		}
+	}
+
+	t.Run("opt_in_only disabled to enabled to disabled and empty service", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, []string{"allowed-svc"}, nil)
+		enabled := true
+		disabled := false
+		passThroughTrue := true
+		passThroughFalse := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		allowedKey := severityeventsdef.ScopeKeyForService("allowed-svc")
+		billingKey := severityeventsdef.ScopeKeyForService("billing")
+
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(allowedKey, severityeventsdef.SeverityHigh)
+		setSeverity(billingKey, severityeventsdef.SeverityHigh)
+
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		// Starts disabled: High severity for billing is ignored and Low burst=2 applies.
+		assert.Equal(t, 2, sendBatch(t, d, "patA", 5, "1"))
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+
+		// Replace disabled -> enabled (annotation): acquires checkout scope and escalates to High burst=6.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		assert.Equal(t, 6, sendBatch(t, d, "patA", 8, "2"))
+
+		// Replace enabled -> enabled (allow_services with High pass_through=true): swaps scope and passes all.
+		src.Replace(makeSource("allowed-svc", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughTrue},
+		}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 10, sendBatch(t, d, "patA", 10, "3"))
+
+		// Replace enabled -> enabled with changed High profile (pass_through=false, burst=4) on same service: no scope churn.
+		burstFour := 4.0
+		src.Replace(makeSource("allowed-svc", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughFalse, BurstSize: &burstFour},
+		}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 4, sendBatch(t, d, "patA", 7, "4"))
+
+		// Replace enabled -> disabled (explicit false): releases scope and restores Low burst=2 despite High severity.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 2, sendBatch(t, d, "disabled phase / distinct-struct: alpha beta", 5, "5"))
+
+		// Replace disabled -> enabled (allow_services), then -> empty service with host severity=High:
+		// scope releases and sampler disables rather than falling back to host severity.
+		src.Replace(makeSource("allowed-svc", nil))
+		assert.Equal(t, 6, sendBatch(t, d, "allowed phase [gamma] delta epsilon zeta", 8, "6"))
+
+		setSeverity(0, severityeventsdef.SeverityHigh)
+		src.Replace(makeSource("", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey, allowedKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 2, sendBatch(t, d, "empty service (theta) iota kappa lambda mu nu", 5, "7"))
+	})
+
+	t.Run("opt_in_only ReplaceSource before Start and after Stop plus host anomaly gating", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, nil, nil)
+		enabled := true
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		// Host-only anomaly elevates key=0.
+		setSeverity(0, severityeventsdef.SeverityHigh)
+
+		// Replace disabled -> enabled between NewDecoder and Start.
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+
+		d.Start()
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		// Opted-in source escalates from host anomaly (High burst=6).
+		assert.Equal(t, 6, sendBatch(t, d, "patOptIn", 8, "1"))
+
+		// Stop releases scope and unsubscribes OnReplace.
+		stopAndDrain(d)
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		src.Replace(makeSource("other", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+
+		// Disabled source ignores host anomaly.
+		srcDisabled := sources.NewReplaceableSource(makeSource("billing", nil))
+		dDisabled := NewDecoderWithFraming(srcDisabled, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		dDisabled.Start()
+		defer stopAndDrain(dDisabled)
+		assert.Equal(t, 2, sendBatch(t, dDisabled, "patDisabled", 5, "2"))
+	})
+
+	t.Run("opt_in_only=false enabled/disabled transitions and profile overrides", func(t *testing.T) {
+		acquired, _, setSeverity, mu := setupEnv(t, false, nil, []string{"blocked-svc"})
+		enabled := true
+		disabled := false
+		passThroughTrue := true
+		passThroughFalse := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		blockedKey := severityeventsdef.ScopeKeyForService("blocked-svc")
+
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(blockedKey, severityeventsdef.SeverityHigh)
+
+		// Start disabled via block_services, then swap to enabled -> escalates immediately.
+		src := sources.NewReplaceableSource(makeSource("blocked-svc", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		assert.Equal(t, 2, sendBatch(t, d, "pat1", 5, "1"))
+
+		src.Replace(makeSource("checkout", nil))
+		assert.Equal(t, 6, sendBatch(t, d, "pat1", 8, "2"))
+
+		// Override High pass_through=true -> passes all, then enabled=false -> reseeds to Low burst=2.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughTrue},
+		}))
+		assert.Equal(t, 9, sendBatch(t, d, "pat1", 9, "3"))
+
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}))
+		assert.Equal(t, 2, sendBatch(t, d, "pat1", 5, "4"))
+
+		// Re-enable on blocked-svc via explicit enabled=true with custom High burst=4, then disable via block_services.
+		burstFour := 4.0
+		src.Replace(makeSource("blocked-svc", &config.SourceSmartSeverityProfilesOptions{
+			Enabled: &enabled,
+			High:    &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughFalse, BurstSize: &burstFour},
+		}))
+		assert.Equal(t, 4, sendBatch(t, d, "reenabled phase / blocked override: one two", 6, "5"))
+
+		src.Replace(makeSource("blocked-svc", nil))
+		assert.Equal(t, 2, sendBatch(t, d, "blocked again [three] four five six seven eight", 5, "6"))
+
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+	})
+
+	t.Run("noisy log detection mode reloads smart severity on ReplaceSource", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, nil, nil)
+		enabled := true
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+
+		makeNoisySource := func(svc string, ssp *config.SourceSmartSeverityProfilesOptions) *sources.LogSource {
+			noisy := true
+			disabledSampling := false
+			return sources.NewLogSource("app", &config.LogsConfig{
+				Service:                       svc,
+				ExperimentalNoisyLogDetection: &noisy,
+				ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+					Enabled:               &disabledSampling,
+					SmartSeverityProfiles: ssp,
+				},
+			})
+		}
+
+		src := sources.NewReplaceableSource(makeNoisySource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		countNoisyTags := func(patternPrefix string, count int, syncID string) int {
+			syncLine := "ERROR sync-" + syncID
+			doneSending := make(chan struct{})
+			go func() {
+				defer close(doneSending)
+				for i := range count {
+					d.InputChan() <- NewInput([]byte(fmt.Sprintf("%s item=%d\n", patternPrefix, i)))
+				}
+				d.InputChan() <- NewInput([]byte(syncLine + "\n"))
+			}()
+			noisyCount := 0
+			for msg := range d.OutputChan() {
+				content := string(msg.GetContent())
+				if content == syncLine {
+					<-doneSending
+					return noisyCount
+				}
+				for _, tag := range msg.ParsingExtra.Tags {
+					if tag == "noisy_log:true" {
+						noisyCount++
+					}
+				}
+			}
+			<-doneSending
+			return noisyCount
+		}
+
+		// Initially disabled: Low burst=2, so 5 lines produce 3 noisy_log tags.
+		assert.Equal(t, 3, countNoisyTags("noisyA", 5, "1"))
+
+		// Swap to opted-in checkout: High burst=6, so 5 lines produce 0 noisy_log tags.
+		src.Replace(makeNoisySource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		assert.Equal(t, 0, countNoisyTags("noisyA", 5, "2"))
+
+		// Swap back to disabled: scope releases and Low burst=2 resumes.
+		src.Replace(makeNoisySource("billing", nil))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 3, countNoisyTags("noisyB / distinct noisy struct: alpha beta", 5, "3"))
+	})
+
+	t.Run("concurrent ReplaceSource, message processing, and Stop", func(t *testing.T) {
+		_, _, setSeverity, _ := setupEnv(t, true, []string{"allowed-svc"}, nil)
+		enabled := true
+		disabled := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		allowedKey := severityeventsdef.ScopeKeyForService("allowed-svc")
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(allowedKey, severityeventsdef.SeverityMedium)
+
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+
+		var draining sync.WaitGroup
+		draining.Add(1)
+		go func() {
+			defer draining.Done()
+			for range d.OutputChan() {
+			}
+		}()
+
+		var stopInput atomic.Bool
+		var producers sync.WaitGroup
+		producers.Add(2)
+		go func() {
+			defer producers.Done()
+			candidates := []*sources.LogSource{
+				makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}),
+				makeSource("billing", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}),
+				makeSource("allowed-svc", nil),
+				makeSource("", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}),
+			}
+			for i := range 200 {
+				src.Replace(candidates[i%len(candidates)])
+			}
+		}()
+		go func() {
+			defer producers.Done()
+			for i := range 200 {
+				if stopInput.Load() {
+					return
+				}
+				d.InputChan() <- NewInput([]byte(fmt.Sprintf("concurrent line %d\n", i)))
+			}
+		}()
+
+		producers.Wait()
+		stopInput.Store(true)
+		d.Stop()
+		draining.Wait()
+
+		// Replace after Stop must remain safe and idempotent.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+	})
+}
+
+func BenchmarkBuildSmartSeverityResolverUnchanged(b *testing.B) {
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	_, resolver := buildSmartSeverityCallbacks(src, initial)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, _ = resolver()
+	}
 }

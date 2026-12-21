@@ -49,26 +49,6 @@ ENV DEBIAN_FRONTEND=noninteractive
 FROM baseimage AS extract-base
 RUN apt update && apt install --no-install-recommends -y curl ca-certificates xz-utils
 
-############################################################
-#  Preparation stage: retrieval of 3rd party dependencies  #
-############################################################
-
-FROM extract-base AS external-deps
-ARG TARGETARCH
-ARG GENERAL_ARTIFACTS_CACHE_BUCKET_URL
-
-WORKDIR /output
-
-# Get s6-overlay
-ENV S6_VERSION="v2.2.0.3"
-ENV JUST_CONTAINERS_DOWNLOAD_LOCATION=${GENERAL_ARTIFACTS_CACHE_BUCKET_URL:+${GENERAL_ARTIFACTS_CACHE_BUCKET_URL}/s6-overlay}
-ENV JUST_CONTAINERS_DOWNLOAD_LOCATION=${JUST_CONTAINERS_DOWNLOAD_LOCATION:-https://github.com/just-containers/s6-overlay/releases/download}
-RUN S6ARCH=$([ "$TARGETARCH" = "amd64" ] && echo "amd64" || echo "aarch64") && curl -L ${JUST_CONTAINERS_DOWNLOAD_LOCATION}/${S6_VERSION}/s6-overlay-${S6ARCH}.tar.gz -o /output/s6.tgz
-COPY s6.$TARGETARCH.sha256 /output/s6.$TARGETARCH.sha256
-# To calculate S6_SHA256SUM for a specific version, run:
-# curl -L https://github.com/just-containers/s6-overlay/releases/download/${S6_VERSION}/s6-overlay-<arch>.tar.gz | sha256sum
-RUN echo "$(cat /output/s6.$TARGETARCH.sha256) /output/s6.tgz" | sha256sum -c - && rm -f /output/s6.$TARGETARCH.sha256
-
 ########################################################################
 #  Construct the base image for the release, everything but the Agent  #
 ########################################################################
@@ -113,13 +93,12 @@ RUN if [ -n "$WITH_JMX" ]; then echo "Pulling openjdk-11 from testing" \
 # - The debian image is now built with merged-usr explicitly disabled,
 #   see https://github.com/debuerreotype/debuerreotype/pull/50
 # - Ubuntu 20.10 uses the symlink /bin -> /usr/bin
-COPY --from=external-deps /output/s6.tgz /
-RUN tar xzf s6.tgz -C / --exclude="./bin" \
-  && tar xzf s6.tgz -C /usr ./bin \
-  && rm s6.tgz
+RUN --mount=type=bind,source=s6.tgz,target=/tmp/s6.tgz \
+  tar xzf /tmp/s6.tgz -C / --exclude=./usr/bin/execlineb \
+    --transform='s,^\./bin\(/\|$\),./usr/bin\1,' \
+    --transform='s,^\./etc/s6/init/init-stage3$,&-original,'
 
 # Override the exit script by ours to fix --pid=host operations
-RUN  mv /etc/s6/init/init-stage3 /etc/s6/init/init-stage3-original
 COPY init-stage3          /etc/s6/init/init-stage3
 COPY init-stage3-host-pid /etc/s6/init/init-stage3-host-pid
 
@@ -201,6 +180,10 @@ ENV \
 # Copy agent from extract stage
 COPY --from=extract /output/ /
 
+# COPY --chmod=644 also sets the processes.d directories to 0644, which a non-root user cannot
+# traverse. Set them after the copy above so nothing can reset them.
+RUN find /opt/datadog-agent/processes.d -type d -exec chmod 0755 {} +
+
 # Prepare for running without root
 # - Create a dd-agent:root user and give it permissions on relevant folders
 # - Remove the /var/run -> /run symlink and create a legit /var/run folder
@@ -209,7 +192,8 @@ RUN adduser --system --no-create-home --disabled-password --ingroup root dd-agen
   && install -o dd-agent -g root -m 0440 /dev/null /opt/datadog-agent/.dd-agent-identity \
   && addgroup --system secret-manager \
   && usermod -a -G secret-manager dd-agent \
-  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /opt/datadog-agent/run \
+  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /var/run/datadog-procmgr-staging /opt/datadog-agent/run \
+  && chown root:root /var/run/datadog-procmgr-staging && chmod 01777 /var/run/datadog-procmgr-staging \
   && if [ -f /etc/datadog-agent/private-action-runner/script-config.yaml.example ]; then \
        cp -n /etc/datadog-agent/private-action-runner/script-config.yaml.example /etc/datadog-agent/private-action-runner/script-config.yaml; \
      fi \
@@ -277,8 +261,10 @@ EXPOSE 8125/udp 8126/tcp
 HEALTHCHECK --interval=30s --timeout=5s --retries=2 \
   CMD ["/probe.sh"]
 
-# Leave following directories RW to allow use of kubernetes readonlyrootfs flag
-VOLUME ["/var/run/s6", "/opt/datadog-agent/run", "/var/log/datadog"]
+# Leave following directories RW to allow use of kubernetes readonlyrootfs flag.
+# /var/run/datadog-procmgr-staging is root-owned and sticky, so dd-agent cannot rename or remove
+# root's staged entries in it, while non-root containers can still stage there.
+VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/opt/datadog-agent/run", "/var/log/datadog"]
 
 # Ensure the glibc doesn't try to call syscalls that may not be supported
 COPY --from=artifacts nosys.so /opt/lib/nosys.so

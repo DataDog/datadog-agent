@@ -56,8 +56,7 @@ func testRawResources(key, value string) provisioners.RawResources {
 	return provisioners.RawResources{key: []byte(fmt.Sprintf(`{"myField":"%s"}`, value))}
 }
 
-// TestMain makes the runner use its local profile, faking what that reads: the keys BaseSuite
-// needs for its unused Datadog client, and the home dir holding its config file.
+// TestMain makes the runner use its local profile with an isolated home dir holding its config file.
 func TestMain(m *testing.M) {
 	home, err := os.MkdirTemp("", "home")
 	if err != nil {
@@ -66,8 +65,6 @@ func TestMain(m *testing.M) {
 	for key, value := range map[string]string{
 		"CI":          "false",
 		"E2E_PROFILE": "local",
-		"E2E_API_KEY": "fake-api-key",
-		"E2E_APP_KEY": "fake-app-key",
 		"HOME":        home, // for os.UserHomeDir on Unix
 		"USERPROFILE": home, // and on Windows
 	} {

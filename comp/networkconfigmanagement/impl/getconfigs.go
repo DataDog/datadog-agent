@@ -41,10 +41,12 @@ func retrieveAndStoreConfig(ctx context.Context, dc *DeviceContext, conn ncmremo
 	if err != nil {
 		return nil, false, fmt.Errorf("unable to process rules for %s config for device %s: %s", mode, deviceID, err)
 	}
-	configID, configHash, stored := "", "", false
+	// Hash the unredacted config so that changes to redacted values are still
+	// detectable when no local store is in use.
+	configID, configHash, stored := "", ncmstore.HashConfig(string(result.Raw)), false
 	if configStore != nil {
 		var err error
-		configID, configHash, stored, err = configStore.StoreConfig(deviceID, confType, string(result.Raw))
+		configID, stored, err = configStore.StoreConfig(deviceID, confType, string(result.Raw), configHash)
 		if err != nil {
 			logger.Warnf("unable to store %s config: %v", mode, err)
 		}
@@ -62,8 +64,9 @@ func retrieveAndStoreConfig(ctx context.Context, dc *DeviceContext, conn ncmremo
 	return &conf, stored, nil
 }
 
-// retrieveAndStoreBothConfigs runs retrieveAndStoreConfig for both running and
-// startup config. It returns the configs that were successfully fetched, a
+// retrieveAndStoreBothConfigs runs retrieveAndStoreConfig for the running config
+// and, if the profile defines a startup command, the startup config.
+// It returns the configs that were successfully fetched, a
 // boolean indicating if anything new was written to the configstore, and a list
 // of errors that happened during processing. Note that if either the startup or
 // the running config fails, the other will still be attempted; thus, configs
@@ -76,6 +79,10 @@ func retrieveAndStoreBothConfigs(ctx context.Context, dc *DeviceContext, conn nc
 	} else {
 		storeChanged = storeChanged || stored
 		configs = append(configs, *runningConfig)
+	}
+
+	if dc.profile.Commands.GetStartup == nil {
+		return configs, storeChanged, errors
 	}
 
 	if startupConfig, stored, err := retrieveAndStoreConfig(ctx, dc, conn, store, ncmtypes.STARTUP, ncmSender); err != nil {

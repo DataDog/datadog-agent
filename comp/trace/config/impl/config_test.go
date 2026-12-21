@@ -978,7 +978,7 @@ func TestFileLoggingDisabled(t *testing.T) {
 }
 
 func TestUndocumentedYamlConfig(t *testing.T) {
-	config := buildConfigComponentFromYAML(t, true, "./testdata/undocumented.yaml")
+	config, coreConfig := buildConfigComponentAndCoreFromYAML(t, true, "./testdata/undocumented.yaml")
 	cfg := config.Object()
 
 	require.NotNil(t, cfg)
@@ -1001,6 +1001,8 @@ func TestUndocumentedYamlConfig(t *testing.T) {
 	// Assert Trace Writer
 	assert.Equal(t, 1, cfg.TraceWriter.ConnectionLimit)
 	assert.Equal(t, 2, cfg.TraceWriter.QueueSize)
+	assert.Equal(t, 0.5, cfg.TraceWriter.FlushPeriodSeconds)
+	assert.True(t, coreConfig.IsKnown("apm_config.trace_writer.flush_period_seconds"))
 	assert.Equal(t, 5, cfg.StatsWriter.ConnectionLimit)
 	assert.Equal(t, 6, cfg.StatsWriter.QueueSize)
 	// analysis legacy
@@ -2275,6 +2277,44 @@ func TestSetMaxMemCPU(t *testing.T) {
 		config.SetMaxMemCPU(true)
 		assert.Equal(t, 0.3, cfg.MaxCPU)
 		assert.Equal(t, 300.0, cfg.MaxMemory)
+	})
+}
+
+func TestPeerTagsK8sScope(t *testing.T) {
+	t.Run("default outside Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("default in Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.NotNil(t, cfg.KubeClusterUID)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_k8s_scope.enabled": false,
+		}).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		t.Setenv("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", "false")
+		cfg := buildConfigComponent(t, true).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("peer tags aggregation disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_aggregation": false,
+		}).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
 	})
 }
 

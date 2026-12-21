@@ -286,7 +286,7 @@ func (suite *ecsSuite) TestRedisECS() {
 				`^ecs_container_name:redis$`,
 				`^ecs_service:` + regexp.QuoteMeta(strings.TrimSuffix(suite.ecsClusterName, "-ecs")) + `-redis-ec2$`,
 				`^ecs_launch_type:ec2$`,
-				`^git\.commit\.sha:[[:xdigit:]]{40}$`,                                    // org.opencontainers.image.revision docker image label
+				`^git\.commit\.sha:[[:xdigit:]]{40}$`, // org.opencontainers.image.revision docker image label
 				`^git.repository_url:https://github.com/DataDog/test-infra-definitions$`, // org.opencontainers.image.source   docker image label
 				`^image_id:sha256:`,
 				"^image_name:.*/redis$",
@@ -532,8 +532,9 @@ func (suite *ecsSuite) TestCPU() {
 				`^task_version:[[:digit:]]+$`,
 			},
 			Value: &testMetricExpectValueArgs{
-				Max: 160000000,
-				Min: 140000000,
+				Max:          160000000,
+				Min:          140000000,
+				RecentWindow: time.Minute,
 			},
 		},
 		Timeout: 6 * time.Minute,

@@ -9,8 +9,8 @@ package driver
 
 /*
 //! These includes are needed to use constants defined in the ddnpmapi
-#include <WinDef.h>
-#include <WinIoCtl.h>
+#include <windef.h>
+#include <winioctl.h>
 
 //! Defines the objects used to communicate with the driver as well as its control codes
 #include "ddnpmapi.h"
@@ -130,6 +130,9 @@ const (
 
 	ALPNProtocolHTTP2  = C.ALPN_PROTOCOL_HTTP2
 	ALPNProtocolHTTP11 = C.ALPN_PROTOCOL_HTTP11
+
+	TLSVersion12 = C.TLS_VERSION_1_2
+	TLSVersion13 = C.TLS_VERSION_1_3
 
 	ClassificationResponseUnclassified = C.CLASSIFICATION_RESPONSE_UNCLASSIFIED
 	ClassificationResponseHTTP         = C.CLASSIFICATION_RESPONSE_HTTP

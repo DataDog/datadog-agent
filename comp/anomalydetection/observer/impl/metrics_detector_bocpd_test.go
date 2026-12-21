@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -79,7 +80,7 @@ func TestBOCPDDetector_StableData(t *testing.T) {
 	d := testBOCPDDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		storage.Add("ns", "test.metric", 100+float64(i%3-1), int64(i+1), nil)
 	}
 
@@ -91,7 +92,7 @@ func TestBOCPDDetector_DetectsStepChange(t *testing.T) {
 	d := testBOCPDDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -107,11 +108,126 @@ func TestBOCPDDetector_DetectsStepChange(t *testing.T) {
 	assert.GreaterOrEqual(t, result.Anomalies[0].Timestamp, int64(21))
 }
 
+func TestBOCPDDetector_LevelChangeEvidence_DefaultDisabled(t *testing.T) {
+	d := testBOCPDDetector()
+	storage := newTimeSeriesStorage()
+	for i := range 20 {
+		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
+	}
+	for i := 20; i < 40; i++ {
+		storage.Add("ns", "test.metric", 140, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 40, observer.DetectionFilter{})
+	require.NotEmpty(t, result.Anomalies)
+	assert.Nil(t, result.Anomalies[0].LevelChange)
+}
+
+func TestBOCPDDetector_LevelChangeEvidence_ProbabilityTrigger(t *testing.T) {
+	config := DefaultBOCPDConfig()
+	config.WarmupPoints = 20
+	config.CPThreshold = 0.04
+	config.CPMassThreshold = 0.99
+	d := newBOCPDDetector(config, true)
+	storage := newTimeSeriesStorage()
+	for i := range 20 {
+		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
+	}
+	for i := 20; i < 40; i++ {
+		storage.Add("ns", "test.metric", 140, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 40, observer.DetectionFilter{})
+	require.NotEmpty(t, result.Anomalies)
+	require.Equal(t, observer.BOCPDTriggerChangePointProbability, result.Anomalies[0].DebugInfo.BOCPDTrigger)
+	require.NotNil(t, result.Anomalies[0].LevelChange)
+	assert.InDelta(t, 100, result.Anomalies[0].LevelChange.BeforeMedian, 1)
+	assert.InDelta(t, 140, result.Anomalies[0].LevelChange.AfterMedian, 1)
+}
+
+func TestBOCPDDetector_LevelChangeEvidence_ShortRunTrigger(t *testing.T) {
+	config := DefaultBOCPDConfig()
+	config.WarmupPoints = 20
+	config.CPThreshold = 0.99
+	config.CPMassThreshold = 0.55
+	config.ShortRunLength = 6
+	d := newBOCPDDetector(config, true)
+
+	storage := newTimeSeriesStorage()
+	for i := range 30 {
+		storage.Add("ns", "test.metric", 100+float64(i%3-1)*5, int64(i+1), nil)
+	}
+	for i := 30; i < 60; i++ {
+		storage.Add("ns", "test.metric", 115, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
+	require.NotEmpty(t, result.Anomalies)
+	require.Equal(t, observer.BOCPDTriggerShortRunMass, result.Anomalies[0].DebugInfo.BOCPDTrigger)
+	require.NotNil(t, result.Anomalies[0].LevelChange)
+	assert.InDelta(t, 100, result.Anomalies[0].LevelChange.BeforeMedian, 10)
+	assert.InDelta(t, 115, result.Anomalies[0].LevelChange.AfterMedian, 10)
+}
+
+func TestBOCPDDetector_LevelChangeEvidence_MultipleAlerts(t *testing.T) {
+	config := DefaultBOCPDConfig()
+	config.WarmupPoints = 20
+	d := newBOCPDDetector(config, true)
+	storage := newTimeSeriesStorage()
+
+	addPoints := func(namespace string, count int, value float64) {
+		for i := range count {
+			storage.Add(namespace, "m", value, int64(i+1), nil)
+		}
+	}
+	addPoints("series-one", 25, 100)
+	addPoints("series-two", 25, 100)
+	for _, namespace := range []string{"series-one", "series-two"} {
+		for i := range 10 {
+			storage.Add(namespace, "m", 300, int64(26+i), nil)
+		}
+	}
+	result := d.Detect(storage, 35, observer.DetectionFilter{})
+	require.Len(t, result.Anomalies, 2)
+	for _, anomaly := range result.Anomalies {
+		require.NotNil(t, anomaly.LevelChange)
+		assert.InDelta(t, 100, anomaly.LevelChange.BeforeMedian, 1)
+		assert.InDelta(t, 300, anomaly.LevelChange.AfterMedian, 1)
+	}
+}
+
+func BenchmarkBOCPDDetectorAlertWithMedianEvidence(b *testing.B) {
+	storage := newTimeSeriesStorage()
+	for i := range 20 {
+		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
+	}
+	for i := 20; i < 40; i++ {
+		storage.Add("ns", "test.metric", 140, int64(i+1), nil)
+	}
+
+	for _, evidence := range []bool{false, true} {
+		b.Run(fmt.Sprintf("evidence=%t", evidence), func(b *testing.B) {
+			config := DefaultBOCPDConfig()
+			config.WarmupPoints = 20
+			d := newBOCPDDetector(config, evidence)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				d.Reset()
+				result := d.Detect(storage, 40, observer.DetectionFilter{})
+				if len(result.Anomalies) == 0 {
+					b.Fatal("expected an alert")
+				}
+			}
+		})
+	}
+}
+
 func TestBOCPDDetector_DetectsDownwardStepChange(t *testing.T) {
 	d := testBOCPDDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
 	}
 	for i := 25; i < 50; i++ {
@@ -139,7 +255,7 @@ func TestBOCPDDetector_DetectsSustainedShiftViaShortRunMass(t *testing.T) {
 	// Use jittered warmup so the detector learns real variance (~10 stddev)
 	// rather than relying on the MinVariance floor. This keeps the 100→115
 	// shift small enough to trigger via short-run mass rather than cpProb.
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "test.metric", 100+float64(i%3-1)*5, int64(i+1), nil)
 	}
 	for i := 30; i < 60; i++ {
@@ -158,7 +274,7 @@ func TestBOCPDDetector_SustainedIncidentEmitsOnce(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// 20 stable points, then 40 shifted points.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
 	}
 	for i := 20; i < 60; i++ {
@@ -182,7 +298,7 @@ func TestBOCPDDetector_IncrementalAdvance(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// First advance: 20 stable points.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
 	}
 	result1 := d.Detect(storage, 20, observer.DetectionFilter{})
@@ -209,7 +325,7 @@ func TestBOCPDDetector_RecoveryAndReAlert(t *testing.T) {
 	ts := int64(0)
 
 	addN := func(n int, val float64) {
-		for i := 0; i < n; i++ {
+		for range n {
 			ts++
 			storage.Add("ns", "m", val, ts, nil)
 		}
@@ -247,7 +363,7 @@ func TestBOCPDDetector_Reset(t *testing.T) {
 	d := testBOCPDDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "test.metric", 100, int64(i+1), nil)
 	}
 	d.Detect(storage, 30, observer.DetectionFilter{})
@@ -261,7 +377,7 @@ func TestBOCPDDetector_DeterministicReplay(t *testing.T) {
 	makeDetector := func() *BOCPDDetector { return testBOCPDDetector() }
 
 	storage := newTimeSeriesStorage()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "m", 100, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -308,7 +424,7 @@ func TestFindingH3_CPProbUsesOnlyPriorPredictiveNotSumOverRunLengths(t *testing.
 	d := NewBOCPDDetector(config)
 
 	storage := newTimeSeriesStorage()
-	for i := 0; i < warmup; i++ {
+	for i := range warmup {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := warmup; i < warmup+150; i++ {
@@ -461,7 +577,7 @@ func TestFindingM7_WarmupPointsOneCausesNaN(t *testing.T) {
 	// Feed a few points. With WarmupPoints=1, the first point triggers
 	// initializeFromWarmup with warmupCount=1, causing 0/0 = NaN in
 	// variance = warmupM2 / (warmupCount - 1).
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		storage.Add("ns", "metric", 100.0+float64(i), int64(i+1), nil)
 	}
 

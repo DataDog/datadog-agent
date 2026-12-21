@@ -167,7 +167,7 @@ func (a *AWSAuth) credentialProvider(cfg pkgconfigmodel.Reader) (aws.Credentials
 			roleARN:     os.Getenv("AWS_ROLE_ARN"),
 			tokenFile:   os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"),
 			sessionName: sessionName,
-			stsURL:      "https://" + fmt.Sprintf(regionalStsHost, a.resolveRegion()) + "/",
+			stsURL:      "https://" + regionalStsHost(a.resolveRegion()) + "/",
 			client:      &http.Client{Timeout: 10 * time.Second, Transport: httputils.CreateHTTPTransport(cfg)},
 		}, creds.SourceWebIdentity, nil
 
@@ -217,8 +217,9 @@ func (p imdsProvider) Retrieve(ctx context.Context) (aws.Credentials, error) {
 
 // resolveRegion returns the region for the STS web-identity call, in the same precedence the SDK
 // uses, with a final fallback so a region always exists: delegated_auth.aws.region (a.region),
-// then AWS_REGION / AWS_DEFAULT_REGION, then defaultRegion. This mirrors the signing path and
-// keeps the IRSA STS call working when no region is configured.
+// then AWS_REGION / AWS_DEFAULT_REGION, then defaultRegion. This keeps the IRSA STS call working
+// when no region is configured. The signing path uses it only for China regions; see
+// getConnectionParameters.
 func (a *AWSAuth) resolveRegion() string {
 	if a.region != "" {
 		return a.region

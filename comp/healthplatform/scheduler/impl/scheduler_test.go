@@ -115,6 +115,38 @@ func TestTickDiffResolveDisappeared(t *testing.T) {
 	assert.Equal(t, []string{"B"}, store.ResolvedIDs())
 }
 
+// TestTickDroppedResolutionIsNotRetried verifies that a resolution the store drops, which it only does while it stops,
+// is not retried: the scheduler stops tracking the ID either way.
+func TestTickDroppedResolutionIsNotRetried(t *testing.T) {
+	store := storemock.New(t)
+	ids := []string{"A", "B"}
+	runner := runnermock.New(t, store, runnermock.WithRunFunc(
+		func(_ string, _ runnerdef.HealthCheckFunc) ([]string, error) { return ids, nil },
+	))
+	s := newTestScheduler(t, runner, store)
+	check := &registeredHealthCheck{
+		source:       "mycomp",
+		fn:           func() ([]runnerdef.IssueReport, error) { return nil, nil },
+		lastIssueIDs: make(map[string]struct{}),
+		stopCh:       make(chan struct{}),
+	}
+	s.checks["mycomp"] = check
+	s.tick(check)
+
+	// B recovers, but the store drops its resolution.
+	ids = []string{"A"}
+	store.SetResolveIssueError(storedef.ErrQueueFull)
+	s.tick(check)
+	assert.Empty(t, store.ResolvedIDs())
+	s.checkMux.RLock()
+	assert.NotContains(t, check.lastIssueIDs, "B", "a dropped resolution is not kept for a retry")
+	s.checkMux.RUnlock()
+
+	store.SetResolveIssueError(nil)
+	s.tick(check)
+	assert.Empty(t, store.ResolvedIDs(), "a dropped resolution is not retried")
+}
+
 func TestTickEmptyResultResolvesAll(t *testing.T) {
 	store := storemock.New(t)
 	runner := runnermock.New(t, store, runnermock.WithRunFunc(
@@ -183,11 +215,11 @@ func TestTickErrorDoesNotResolveActiveIssues(t *testing.T) {
 }
 
 func TestSchedulerLifecycle(t *testing.T) {
-	var callCount int32
+	var callCount atomic.Int32
 	store := storemock.New(t)
 	runner := runnermock.New(t, store, runnermock.WithRunFunc(
 		func(_ string, _ runnerdef.HealthCheckFunc) ([]string, error) {
-			atomic.AddInt32(&callCount, 1)
+			callCount.Add(1)
 			return nil, nil
 		},
 	))
@@ -198,9 +230,9 @@ func TestSchedulerLifecycle(t *testing.T) {
 
 	require.NoError(t, s.start(context.Background()))
 
-	assert.Eventually(t, func() bool { return atomic.LoadInt32(&callCount) >= 2 },
+	assert.Eventually(t, func() bool { return callCount.Load() >= 2 },
 		500*time.Millisecond, 10*time.Millisecond)
 
 	require.NoError(t, s.stop(context.Background()))
-	assert.GreaterOrEqual(t, atomic.LoadInt32(&callCount), int32(2))
+	assert.GreaterOrEqual(t, callCount.Load(), int32(2))
 }

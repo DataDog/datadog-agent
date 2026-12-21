@@ -1,0 +1,5 @@
+---
+security:
+  - |
+    The process-agent IPC API server now uses mTLS to authenticate clients,
+    for security purposes.

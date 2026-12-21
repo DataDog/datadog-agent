@@ -62,9 +62,7 @@ func (sp *sourceProvider) run(ctx context.Context) {
 		Build()
 	ch := sp.wmeta.Subscribe("observer-logssource", workloadmeta.NormalPriority, filter)
 
-	sp.stopped.Add(1)
-	go func() {
-		defer sp.stopped.Done()
+	sp.stopped.Go(func() {
 		defer sp.wmeta.Unsubscribe(ch)
 		for {
 			select {
@@ -89,7 +87,7 @@ func (sp *sourceProvider) run(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 func (sp *sourceProvider) handleSet(c *workloadmeta.Container) {

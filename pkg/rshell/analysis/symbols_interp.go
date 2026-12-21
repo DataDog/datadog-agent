@@ -27,6 +27,7 @@ var interpAllowedSymbols = []string{
 	"context.WithTimeout",         // 🟢 derives a context with a deadline; needed for execution timeout support.
 	"context.WithValue",           // 🟢 derives a context carrying a key-value pair; pure function.
 	"errors.As",                   // 🟢 error type assertion; pure function, no I/O.
+	"errors.AsType",               // 🟢 generic error type assertion; pure function, no I/O.
 	"errors.Is",                   // 🟢 sentinel-error equivalence check; pure function, no I/O.
 	"errors.New",                  // 🟢 creates a sentinel error value; pure function, no I/O.
 	"fmt.Errorf",                  // 🟢 formatted error creation; pure function, no I/O.
@@ -47,6 +48,8 @@ var interpAllowedSymbols = []string{
 	"io/fs.ModeType",              // 🟢 bitmask for file type bits in FileMode; pure constant.
 	"io/fs.ReadDirFile",           // 🟢 read-only directory handle interface; no write capability.
 	"maps.Insert",                 // 🟢 inserts all key-value pairs from one map into another; pure function.
+	"slices.Backward",             // 🟢 iterates over a slice in reverse order; pure in-memory operation.
+	"slices.Contains",             // 🟢 checks whether a slice contains a value; pure function, no I/O.
 	"os.DirEntry",                 // 🟢 type alias for fs.DirEntry; no side effects.
 	"os.ErrNotExist",              // 🟢 sentinel error for missing file; pure error value. Only used in remediation files.
 	"os.File",                     // 🟠 file handle type; interpreter needs file I/O for redirects and pipes.
@@ -71,6 +74,7 @@ var interpAllowedSymbols = []string{
 	"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
 	"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 	"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
+	"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
 	"strings.Builder",             // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
 	"strings.ContainsRune",        // 🟢 checks if a rune is in a string; pure function, no I/O.
 	"strings.NewReader",           // 🟢 wraps a string as an io.Reader; pure function, no I/O; used by ParseScript.
@@ -79,6 +83,7 @@ var interpAllowedSymbols = []string{
 	"strings.HasPrefix",           // 🟢 pure function for prefix matching; no I/O.
 	"strings.HasSuffix",           // 🟢 pure function for suffix matching; no I/O.
 	"strings.Contains",            // 🟢 checks for a substring; pure function, no I/O.
+	"strings.Cut",                 // 🟢 splits a string around the first separator; pure function, no I/O.
 	"strings.TrimSuffix",          // 🟢 removes a suffix; pure function, no I/O.
 	"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 	"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
@@ -203,6 +208,7 @@ var interpPerModeSymbols = map[string][]string{
 		"context.WithTimeout",         // 🟢 derives a context with a deadline; needed for execution timeout support.
 		"context.WithValue",           // 🟢 derives a context carrying a key-value pair; pure function.
 		"errors.As",                   // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",               // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",                   // 🟢 sentinel-error equivalence check; pure function, no I/O.
 		"errors.New",                  // 🟢 creates a sentinel error value; pure function, no I/O.
 		"fmt.Errorf",                  // 🟢 formatted error creation; pure function, no I/O.
@@ -221,6 +227,8 @@ var interpPerModeSymbols = map[string][]string{
 		"io/fs.FileInfo",              // 🟢 interface type for file metadata; no side effects.
 		"io/fs.ReadDirFile",           // 🟢 read-only directory handle interface; no write capability.
 		"maps.Insert",                 // 🟢 inserts all key-value pairs from one map into another; pure function.
+		"slices.Backward",             // 🟢 iterates over a slice in reverse order; pure in-memory operation.
+		"slices.Contains",             // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"os.DirEntry",                 // 🟢 type alias for fs.DirEntry; no side effects.
 		"os.File",                     // 🟠 file handle type; interpreter needs file I/O for redirects and pipes.
 		"os.FileMode",                 // 🟢 file permission bits type; pure type.
@@ -240,6 +248,7 @@ var interpPerModeSymbols = map[string][]string{
 		"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
 		"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 		"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
+		"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
 		"strings.Builder",             // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
 		"strings.ContainsRune",        // 🟢 checks if a rune is in a string; pure function, no I/O.
 		"strings.NewReader",           // 🟢 wraps a string as an io.Reader; pure function, no I/O; used by ParseScript.
@@ -248,6 +257,7 @@ var interpPerModeSymbols = map[string][]string{
 		"strings.HasPrefix",           // 🟢 pure function for prefix matching; no I/O.
 		"strings.HasSuffix",           // 🟢 pure function for suffix matching; no I/O.
 		"strings.Contains",            // 🟢 checks for a substring; pure function, no I/O.
+		"strings.Cut",                 // 🟢 splits a string around the first separator; pure function, no I/O.
 		"strings.TrimSuffix",          // 🟢 removes a suffix; pure function, no I/O.
 		"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 		"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.

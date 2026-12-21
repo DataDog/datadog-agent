@@ -1,0 +1,15 @@
+---
+enhancements:
+  - |
+    On Azure App Service, serverless-init now turns on
+    ``logs_config.unreliable_mount.enabled`` when the configuration does not
+    set it. The ``/home`` share can report a log file as smaller than before.
+    With this setting, a sidecar that collects the file then does not read the
+    same lines again. To keep the previous behavior, set
+    ``DD_LOGS_CONFIG_UNRELIABLE_MOUNT_ENABLED=false``. Cloud Run and Container
+    Apps keep the default, ``false``.
+
+    serverless-init also logs a warning on App Service when the setting is on
+    and ``DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY`` is
+    ``disabled``. With fingerprinting disabled, the setting does not stop
+    these repeated reads.

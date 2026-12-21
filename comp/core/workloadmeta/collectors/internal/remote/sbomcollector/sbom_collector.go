@@ -13,15 +13,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"io"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/grpclog"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -32,9 +36,13 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	sbomtelemetry "github.com/DataDog/datadog-agent/pkg/sbom/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
+	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -52,7 +60,8 @@ const (
 )
 
 type client struct {
-	cl sbompb.SBOMCollectorClient
+	cl    sbompb.SBOMCollectorClient
+	usage *sbompkg.UsageStream
 }
 
 func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
@@ -62,24 +71,56 @@ func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
 		&sbompb.SBOMStreamParams{},
 	)
 	if err != nil {
+		c.usage.Lost(time.Now())
 		return nil, err
 	}
-	return &stream{cl: streamcl}, nil
+	c.usage.Opened(time.Now())
+	return &stream{ctx: ctx, cl: streamcl, usage: c.usage}, nil
 }
 
 type stream struct {
-	cl sbompb.SBOMCollector_GetSBOMStreamClient
+	ctx   context.Context // of the stream, which the collector cancels
+	cl    sbompb.SBOMCollector_GetSBOMStreamClient
+	usage *sbompkg.UsageStream
 }
 
+// Recv returns the next report of the stream. A server without the usage
+// service ends each stream at once with codes.Unimplemented, which Recv warns
+// of once and returns as io.EOF, so that the collector opens the next stream
+// quietly, and a report of the files that ran in another version than this
+// Agent reads counts the same way, as an answer without usage. A stream that
+// system-probe ends, as when it stops or rejects the token of the client, puts
+// it out of reach until the next stream opens. A stream that the collector
+// cancels itself, as at its receive timeout, tells nothing of system-probe.
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
-	return s.cl.Recv()
+	msg, err := s.cl.Recv()
+	switch {
+	case err == nil:
+		if v := msg.GetUsage().GetVersion(); msg.GetUsage() != nil && v != usage.Version {
+			if s.usage.Unserved() {
+				log.Warnf("system-probe reports runtime usage in version %d, which this Agent reads in version %d, so SBOMs go out without waiting for it", v, usage.Version)
+			}
+			return msg, nil
+		}
+		s.usage.Reported()
+	case status.Code(err) == codes.Unimplemented:
+		if s.usage.Unserved() {
+			log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
+		}
+		return msg, io.EOF
+	case s.ctx.Err() == nil:
+		s.usage.Lost(time.Now())
+	}
+	return msg, err
 }
 
 type streamHandler struct {
 	agentConfig       model.Reader
 	systemProbeConfig model.Reader
 	pending           *pendingReports
+	usage             *sbompkg.UsageStream
+	ipc               ipc.Component
 }
 
 // errNotReady marks a report that arrived before its container, its image or
@@ -282,6 +323,9 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		GenerationMethod:   existingImage.SBOM.GenerationMethod,
 		Error:              existingImage.SBOM.Error,
 		OSFallback:         existingImage.SBOM.OSFallback,
+		// This copy takes precedence in the store, so it keeps the index of
+		// the SBOM it copies for the sbom check to stamp it.
+		UsageIndex: existingImage.SBOM.UsageIndex,
 	}
 
 	finalCompressedSBOM, err := sbomutil.CompressSBOM(sbomToCompress)
@@ -327,11 +371,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 		// Kubelet reports Image.ID as the manifest/repo digest (e.g. "docker.io/foo@sha256:9fb3...")
 		// but images are stored by config digest. Fall back to a linear search on RepoDigests.
 		for _, img := range store.ListImages() {
-			for _, digest := range img.RepoDigests {
-				if digest == imageID {
-					existingImage = img
-					break
-				}
+			if slices.Contains(img.RepoDigests, imageID) {
+				existingImage = img
 			}
 			if existingImage != nil {
 				break
@@ -348,7 +389,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 
 	// A failed scan merged here would outlive the retry that replaces it, since
 	// this collector's source takes precedence in the store. So would an SBOM
-	// of the OS packages alone, left by a scan that ran out of time.
+	// of the OS packages alone, left by a scan that failed or ran out of time,
+	// which a later scan replaces.
 	if existingImage.SBOM.Status != workloadmeta.Success {
 		return nil, "", fmt.Errorf("image %s SBOM is in state %q: %w", imageID, existingImage.SBOM.Status, errNotReady)
 	}
@@ -460,7 +502,7 @@ func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
 	cfg := pkgconfigsetup.Datadog() //nolint:depguard
 	// TODO(components): make sure StreamHandler uses the config component not pkg/config
-	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe()}
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage(), ipc: ipc}
 	// A report waits only for an image SBOM that the runtime collectors scan.
 	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
 		handler.pending = newPendingReports()
@@ -494,28 +536,24 @@ func (s *streamHandler) Port() int {
 
 func (s *streamHandler) Address() string {
 	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
-		return cmdSocket
-	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
-	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
-	if mainSocket == "" {
+	cmdSocket, err := common.GetCmdSocketPath(
+		s.systemProbeConfig.GetString("runtime_security_config.socket"),
+		s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"),
+	)
+	if err != nil {
+		log.Debugf("unable to get the runtime security cmd socket: %v", err)
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
-	}
-
-	return mainSocket
+	return cmdSocket
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	// system-probe requires TLS on a TCP command socket, a unix socket is protected by its permissions
+	if address := s.Address(); address != "" && s.ipc != nil {
+		if family, _ := socket.GetSocketAddress(address); family == "tcp" {
+			return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+		}
+	}
 	return insecure.NewCredentials()
 }
 
@@ -531,7 +569,7 @@ func (s *streamHandler) IsEnabled() bool {
 func (s *streamHandler) NewClient(cc grpc.ClientConnInterface) remote.GrpcClient {
 	log.Debug("creating grpc client")
 
-	return &client{cl: sbompb.NewSBOMCollectorClient(cc)}
+	return &client{cl: sbompb.NewSBOMCollectorClient(cc), usage: s.usage}
 }
 
 func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interface{}) ([]workloadmeta.CollectorEvent, error) {
@@ -549,6 +587,14 @@ func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interf
 
 func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEvents []workloadmeta.CollectorEvent, sbomEvents []*sbompb.SBOMMessage, convertFunc func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error)) []workloadmeta.CollectorEvent {
 	for _, protoEvent := range sbomEvents {
+		// A report of the files that ran leaves a report of packages of the
+		// same container waiting for its image.
+		if protoEvent != nil && protoEvent.Usage != nil {
+			if err := s.setUsage(protoEvent); err != nil {
+				log.Warnf("%v", err)
+			}
+			continue
+		}
 		workloadmetaEvent, err := convertFunc(store, protoEvent)
 		if errors.Is(err, errNotReady) {
 			if s.pending == nil {
@@ -588,6 +634,29 @@ func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEven
 // use chunked snapshots.
 func (s *streamHandler) IsResyncComplete(_ interface{}) bool {
 	return true
+}
+
+// setUsage hands msg, a report of the files that ran, to the usage stream of
+// s, for the sbom check, which stamps the SBOMs it sends from the usage index
+// of each.
+func (s *streamHandler) setUsage(msg *sbompb.SBOMMessage) error {
+	if msg.Usage.GetVersion() != usage.Version {
+		// Recv logged the version, and usage reads as unserved.
+		sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "unknown_version")
+		return nil
+	}
+	report, err := sbompkg.UsageFromProto(msg.Usage)
+	if err != nil {
+		sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "rejected")
+		return fmt.Errorf("invalid usage report of %s %q: %w", msg.Kind, msg.ID, err)
+	}
+	sbomtelemetry.SBOMUsageReports.Inc(msg.Kind, "accepted")
+	stream := s.usage
+	if stream == nil {
+		stream = sbompkg.Usage()
+	}
+	stream.Set(report)
+	return nil
 }
 
 // HandleResync notifies the events of the first response after a reconnect, as

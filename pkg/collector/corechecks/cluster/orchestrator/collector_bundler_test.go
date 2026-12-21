@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,13 +29,20 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/cache"
 
+	model "github.com/DataDog/agent-payload/v5/process"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
+	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
 
@@ -105,9 +114,9 @@ func TestImportBuiltinCollectors(t *testing.T) {
 	cb := CollectorBundle{
 		collectorDiscovery:  collectorDiscovery,
 		activatedCollectors: make(map[string]struct{}),
-		collectors: []collectors.K8sCollector{
-			k8s.NewUnassignedPodCollector(nil, nil, nil),
-			k8s.NewCRDCollector(),
+		collectors: []k8s.Collector{
+			k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{}),
+			k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{}),
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
@@ -145,7 +154,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 		check: &OrchestratorCheck{
 			orchestratorConfig: &orchcfg.OrchestratorConfig{},
 		},
-		collectors:         []collectors.K8sCollector{},
+		collectors:         []k8s.Collector{},
 		collectorDiscovery: collectorDiscovery,
 		inventory:          inventory.NewCollectorInventory(mockconfig.New(t), nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
@@ -304,9 +313,9 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 
 			collectorDiscovery.SetCache(testCase.supportedResources)
 
-			cb.collectors = []collectors.K8sCollector{}
+			cb.collectors = []k8s.Collector{}
 			if testCase.hasCrdCollectors {
-				cb.collectors = []collectors.K8sCollector{k8s.NewCRDCollector()}
+				cb.collectors = []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})}
 			}
 
 			crCollectors := cb.getBuiltinCustomResourceCollectors()
@@ -321,7 +330,9 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 	}
 }
 
-func TestGetTerminatedPodCollector(t *testing.T) {
+// TestTerminatedPodCompanionCollector checks that the terminated pod collector comes with the unassigned pod collector,
+// when it is enabled.
+func TestTerminatedPodCompanionCollector(t *testing.T) {
 	cfg := mockconfig.New(t)
 
 	// add pod to discovery cache to ensure that pod collector is supported
@@ -337,46 +348,43 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 		name                  string
 		terminatedPodsEnabled bool
 		unassignedPod         bool
-		expected              collectors.K8sCollector
+		expected              []string
 	}{
 		{
 			name:                  "Terminated pods collector disabled",
 			terminatedPodsEnabled: false,
 			unassignedPod:         true,
-			expected:              nil,
 		},
 		{
 			name:                  "Terminated pods collector enabled",
 			terminatedPodsEnabled: true,
 			unassignedPod:         true,
-			expected:              k8s.NewTerminatedPodCollector(nil, nil, nil),
+			expected:              []string{"v1/terminated-pods"},
 		},
 		{
 			name:                  "Terminated pods collector enabled without unassigned pod collector",
 			terminatedPodsEnabled: true,
 			unassignedPod:         false,
-			expected:              nil,
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			cfg.SetInTest("orchestrator_explorer.terminated_pods.enabled", testCase.terminatedPodsEnabled)
 
 			cb := CollectorBundle{
-				collectors:         []collectors.K8sCollector{},
+				collectors:         []k8s.Collector{},
 				collectorDiscovery: collectorDiscovery,
 				inventory:          inventory.NewCollectorInventory(cfg, nil, nil),
 			}
 
 			if testCase.unassignedPod {
-				cb.collectors = []collectors.K8sCollector{k8s.NewUnassignedPodCollector(nil, nil, nil)}
+				cb.collectors = []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{})}
 			}
 
-			collector := cb.getTerminatedPodCollector()
-			if testCase.expected == nil {
-				require.Nil(t, collector)
-			} else {
-				require.Equal(t, testCase.expected.Metadata().FullName(), collector.Metadata().FullName())
+			var names []string
+			for _, collector := range cb.companionCollectors() {
+				names = append(names, collector.Metadata().FullName())
 			}
+			require.Equal(t, testCase.expected, names)
 		})
 	}
 }
@@ -528,22 +536,22 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			}
 			if testCase.version != "" {
 				cache.CollectorForVersion[discovery.CollectorVersion{
-					GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+					GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 					Kind:         "inferencepools",
 				}] = struct{}{}
 				cache.Groups = []*v1.APIGroup{{
-					Name: GAIEAPIGroup,
+					Name: registry.GAIEAPIGroup,
 					Versions: []v1.GroupVersionForDiscovery{{
-						GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+						GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 						Version:      testCase.version,
 					}},
 				}}
 			}
 			collectorDiscovery := &discovery.DiscoveryCollector{}
 			collectorDiscovery.SetCache(cache)
-			cb := CollectorBundle{collectorDiscovery: collectorDiscovery}
+			cb := CollectorBundle{collectorDiscovery: collectorDiscovery, inventory: inventory.NewCollectorInventory(cfg, nil, nil)}
 			for _, config := range newBuiltinCRDConfigs() {
-				if config.group != GAIEAPIGroup {
+				if config.group != registry.GAIEAPIGroup {
 					continue
 				}
 				crCollectors := cb.collectorsForBuiltinCRD(config)
@@ -564,24 +572,24 @@ func TestNewBuiltinKServeCRDConfigs(t *testing.T) {
 
 	var kserveConfigs []builtinCRDConfig
 	for _, config := range newBuiltinCRDConfigs() {
-		if config.group == KServeAPIGroup {
+		if config.group == registry.KServeAPIGroup {
 			kserveConfigs = append(kserveConfigs, config)
 		}
 	}
 
 	expectedConfigs := []builtinCRDConfig{
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferenceservices", true, "v1beta1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferenceservices", true, "v1beta1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
 	}
 
 	require.ElementsMatch(t, expectedConfigs, kserveConfigs)
@@ -668,15 +676,15 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 			configs := newBuiltinCRDConfigs()
 
-			gatewayAPIGroups := map[string]bool{GatewayAPIGroup: true}
+			gatewayAPIGroups := map[string]bool{registry.GatewayAPIGroup: true}
 			serviceMeshGroups := map[string]bool{
-				IstioNetworkingAPIGroup: true, EnvoyGatewayAPIGroup: true,
-				TraefikLegacyAPIGroup: true, LinkerdPolicyAPIGroup: true,
-				ConsulAPIGroup: true, ConsulMeshAPIGroup: true, KumaAPIGroup: true,
+				registry.IstioNetworkingAPIGroup: true, registry.EnvoyGatewayAPIGroup: true,
+				registry.TraefikLegacyAPIGroup: true, registry.LinkerdPolicyAPIGroup: true,
+				registry.ConsulAPIGroup: true, registry.ConsulMeshAPIGroup: true, registry.KumaAPIGroup: true,
 			}
 			ingressGroups := map[string]bool{
-				NginxAPIGroup: true, TraefikAPIGroup: true, KongAPIGroup: true,
-				HAProxyCoreAPIGroup: true, HAProxyIngressV1APIGroup: true,
+				registry.NginxAPIGroup: true, registry.TraefikAPIGroup: true, registry.KongAPIGroup: true,
+				registry.HAProxyCoreAPIGroup: true, registry.HAProxyIngressV1APIGroup: true,
 			}
 
 			var gatewayCount, meshCount, ingressCount int
@@ -703,11 +711,11 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 func TestFilterCRCollectorsByPermission(t *testing.T) {
 	// Create test collectors
-	c1, err := k8s.NewCRCollector("datadogmetrics", "datadoghq.com/v1alpha1")
+	c1, err := k8s.NewCRCollectorForTest("datadogmetrics", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c2, err := k8s.NewCRCollector("datadogmonitors", "datadoghq.com/v1alpha1")
+	c2, err := k8s.NewCRCollectorForTest("datadogmonitors", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c3, err := k8s.NewCRCollector("datadogagents", "datadoghq.com/v1alpha2")
+	c3, err := k8s.NewCRCollectorForTest("datadogagents", "datadoghq.com/v1alpha2")
 	require.NoError(t, err)
 
 	// Test case 1: All collectors have permissions
@@ -718,12 +726,12 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 			"datadoghq.com/v1alpha2/datadogagents":   false,
 		}
 
-		isForbidden := func(gvr schema.GroupVersionResource) bool {
+		isForbidden := func(gvr schema.GroupVersionResource, _ bool) bool {
 			key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
 			return permissionMap[key]
 		}
 
-		input := []collectors.K8sCollector{c1, c2, c3}
+		input := []k8s.Collector{c1, c2, c3}
 		result := filterCRCollectorsByPermission(input, isForbidden)
 
 		require.Len(t, result, 3)
@@ -740,11 +748,11 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 
 	// Test case 2: No collectors have permissions
 	t.Run("No collectors have permissions", func(t *testing.T) {
-		isForbidden := func(_ schema.GroupVersionResource) bool {
+		isForbidden := func(_ schema.GroupVersionResource, _ bool) bool {
 			return true // All resources are forbidden
 		}
 
-		input := []collectors.K8sCollector{c1, c2, c3}
+		input := []k8s.Collector{c1, c2, c3}
 		result := filterCRCollectorsByPermission(input, isForbidden)
 
 		require.Len(t, result, 0)
@@ -758,12 +766,12 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 			"datadoghq.com/v1alpha2/datadogagents":   false,
 		}
 
-		isForbidden := func(gvr schema.GroupVersionResource) bool {
+		isForbidden := func(gvr schema.GroupVersionResource, _ bool) bool {
 			key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
 			return permissionMap[key]
 		}
 
-		input := []collectors.K8sCollector{c1, c2, c3}
+		input := []k8s.Collector{c1, c2, c3}
 		result := filterCRCollectorsByPermission(input, isForbidden)
 
 		require.Len(t, result, 2)
@@ -779,10 +787,10 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 
 	// Test case 4: Empty input
 	t.Run("Empty input", func(t *testing.T) {
-		isForbidden := func(_ schema.GroupVersionResource) bool {
+		isForbidden := func(_ schema.GroupVersionResource, _ bool) bool {
 			return true // All resources are forbidden (doesn't matter for empty input)
 		}
-		result := filterCRCollectorsByPermission([]collectors.K8sCollector{}, isForbidden)
+		result := filterCRCollectorsByPermission([]k8s.Collector{}, isForbidden)
 		require.Len(t, result, 0)
 	})
 }
@@ -1203,38 +1211,38 @@ func TestCollectorBundleRefreshDiscovery(t *testing.T) {
 
 func TestCollectorBundleMergeCollectors(t *testing.T) {
 	var (
-		cronjobV1Beta1Collector = k8s.NewCronJobV1Beta1Collector(nil)
-		cronjobV1Collector      = k8s.NewCronJobV1Collector(nil)
-		jobCollector            = k8s.NewJobCollector(nil)
+		cronjobV1Beta1Collector = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, registry.Dependencies{})
+		cronjobV1Collector      = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1, registry.Dependencies{})
+		jobCollector            = k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{})
 	)
 
 	cases := []struct {
 		name     string
-		previous []collectors.K8sCollector
-		selected []collectors.K8sCollector
-		expected []collectors.K8sCollector
+		previous []k8s.Collector
+		selected []k8s.Collector
+		expected []k8s.Collector
 	}{
 		{
 			name:     "Success - New selected collector",
-			previous: []collectors.K8sCollector{cronjobV1Collector},
-			selected: []collectors.K8sCollector{jobCollector},
-			expected: []collectors.K8sCollector{cronjobV1Collector, jobCollector},
+			previous: []k8s.Collector{cronjobV1Collector},
+			selected: []k8s.Collector{jobCollector},
+			expected: []k8s.Collector{cronjobV1Collector, jobCollector},
 		},
 		{
 			name:     "Success - No previous collector",
-			selected: []collectors.K8sCollector{jobCollector},
-			expected: []collectors.K8sCollector{jobCollector},
+			selected: []k8s.Collector{jobCollector},
+			expected: []k8s.Collector{jobCollector},
 		},
 		{
 			name:     "Success - No selected collector",
-			previous: []collectors.K8sCollector{jobCollector},
-			expected: []collectors.K8sCollector{jobCollector},
+			previous: []k8s.Collector{jobCollector},
+			expected: []k8s.Collector{jobCollector},
 		},
 		{
 			name:     "Success - Previous collector kept for the same resource",
-			previous: []collectors.K8sCollector{cronjobV1Collector},
-			selected: []collectors.K8sCollector{cronjobV1Beta1Collector},
-			expected: []collectors.K8sCollector{cronjobV1Collector},
+			previous: []k8s.Collector{cronjobV1Collector},
+			selected: []k8s.Collector{cronjobV1Beta1Collector},
+			expected: []k8s.Collector{cronjobV1Collector},
 		},
 	}
 	for _, tt := range cases {
@@ -1251,13 +1259,13 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 	stopCh := make(chan struct{})
 	cb := CollectorBundle{
-		collectors:            []collectors.K8sCollector{k8s.NewDeploymentCollector(nil)},
+		collectors:            []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
 			Config: &orchcfg.OrchestratorConfig{},
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 		},
 		startedInformers: map[cache.Store]struct{}{},
@@ -1275,7 +1283,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		"apps/v1/deployments": {},
 	}
 	expectedStartedInformers := map[cache.Store]struct{}{
-		cb.collectors[0].Informer().GetStore(): {},
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1283,7 +1291,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 
 	// A new selected collector after a discovery retry is initialized.
 
-	cb.collectors = append(cb.collectors, k8s.NewJobCollector(nil))
+	cb.collectors = append(cb.collectors, k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{}))
 	cb.Initialize()
 
 	expectedInitializedCollectors = map[string]struct{}{
@@ -1291,8 +1299,8 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		"batch/v1/jobs":       {},
 	}
 	expectedStartedInformers = map[cache.Store]struct{}{
-		cb.collectors[0].Informer().GetStore(): {},
-		cb.collectors[1].Informer().GetStore(): {},
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
+		cb.collectors[1].Source().(cache.SharedInformer).GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1468,7 +1476,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 		stopCh := make(chan struct{})
 
 		cb := CollectorBundle{
-			collectors:            []collectors.K8sCollector{k8s.NewCRDCollector()},
+			collectors:            []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})},
 			collectedGroups:       map[string]struct{}{"datadoghq.com": {}},
 			extraSyncTimeout:      defaultExtraSyncTimeout,
 			initializedCollectors: map[string]struct{}{},
@@ -1476,7 +1484,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				Config: &orchcfg.OrchestratorConfig{},
 				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 					APIClient:                   apiClient,
-					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 				},
 			},
 			startedInformers: map[cache.Store]struct{}{},
@@ -1632,4 +1640,199 @@ func TestImportBuiltinHelmReleaseConfigMapCollector(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInitializeSendsDeletedNodes checks that the bundle attaches the deleted resource handler of the node collector to
+// the informer that it shares with the cluster collector, whatever the order of the two collectors in the check
+// configuration.
+func TestInitializeSendsDeletedNodes(t *testing.T) {
+	for _, order := range [][]string{{utilTypes.ClusterName, utilTypes.NodeName}, {utilTypes.NodeName, utilTypes.ClusterName}} {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			testInitializeSendsDeletedNodes(t, order)
+		})
+	}
+}
+
+func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
+	synctest.Test(t, func(t *testing.T) {
+		node := &corev1.Node{ObjectMeta: v1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}
+		client := k8sfake.NewClientset(node)
+		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
+		stopCh := make(chan struct{})
+		// Stop the informers, also when an assertion fails, so the bubble goroutines exit before the test returns.
+		defer func() {
+			close(stopCh)
+			synctest.Wait()
+		}()
+
+		stable := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil).StableCollectors()
+		var selected []k8s.Collector
+		for _, name := range order {
+			for _, collector := range stable {
+				if collector.Metadata().Name == name {
+					selected = append(selected, collector)
+				}
+			}
+		}
+		runCfg := &collectors.CollectorRunConfig{
+			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+				APIClient:                   apiClient,
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
+			},
+		}
+		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+		terminatedResources.Enable()
+		cb := CollectorBundle{
+			collectors:               selected,
+			extraSyncTimeout:         defaultExtraSyncTimeout,
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   stopCh,
+			terminatedResourceBundle: terminatedResources,
+		}
+		cb.Initialize()
+		synctest.Wait()
+
+		require.NoError(t, client.CoreV1().Nodes().Delete(t.Context(), node.Name, v1.DeleteOptions{}))
+		// Waits until the informer delivered the event and every bubble goroutine is idle.
+		synctest.Wait()
+
+		deleted := map[string][]string{}
+		for collector, resources := range terminatedResources.terminatedResources {
+			for _, resource := range resources {
+				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Node).Name)
+			}
+		}
+		require.Equal(t, map[string][]string{"v1/nodes": {"node"}}, deleted)
+	})
+}
+
+// recordingEventSource records the handlers that the collector bundle adds, and the runs.
+type recordingEventSource struct {
+	handlers []cache.ResourceEventHandler
+	runs     int
+	// store, when set, makes the source store its resources, like an informer.
+	store cache.Store
+}
+
+func (r *recordingEventSource) AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
+	r.handlers = append(r.handlers, handler)
+	return nil, nil
+}
+
+func (r *recordingEventSource) Run(<-chan struct{}) { r.runs++ }
+
+func (r *recordingEventSource) GetStore() cache.Store { return r.store }
+
+// TestInitializeHandlesEventSources checks that the bundle adds the handler of deleted resources to the event source of
+// a collector and runs it, like an informer.
+func TestInitializeHandlesEventSources(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := &recordingEventSource{}
+		var terminatedPods registry.Resource
+		for _, resource := range registry.Resources() {
+			if resource.Resource == utilTypes.TerminatedPodName {
+				terminatedPods = resource
+			}
+		}
+		terminatedPods.Watch.EventSource = func(*collectors.CollectorRunConfig) sources.EventSource { return source }
+		collector := k8s.NewResourceCollector(terminatedPods, utilTypes.PodVersion, registry.Dependencies{})
+
+		runCfg := &collectors.CollectorRunConfig{Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10}}
+		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+		terminatedResources.Enable()
+		cb := CollectorBundle{
+			collectors:               []k8s.Collector{collector},
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   make(chan struct{}),
+			terminatedResourceBundle: terminatedResources,
+		}
+		cb.Initialize()
+		synctest.Wait()
+		for _, handler := range source.handlers {
+			handler.OnDelete(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "pod"}})
+		}
+
+		type result struct {
+			Handlers, Runs int
+			Deleted        map[string][]string
+		}
+		deleted := map[string][]string{}
+		for collector, resources := range terminatedResources.terminatedResources {
+			for _, resource := range resources {
+				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Pod).Name)
+			}
+		}
+		require.Equal(t, result{Handlers: 1, Runs: 1, Deleted: map[string][]string{"v1/terminated-pods": {"pod"}}},
+			result{Handlers: len(source.handlers), Runs: source.runs, Deleted: deleted})
+	})
+}
+
+// TestInitializeRunsThePodDeletionSource checks that the terminated pods collector watches the pod deletions with the
+// client of the check, until the bundle stops.
+func TestInitializeRunsThePodDeletionSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := k8sfake.NewClientset()
+		runCfg := &collectors.CollectorRunConfig{
+			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{APIClient: &apiserver.APIClient{Cl: client}},
+			Config:                &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+		}
+		cb := CollectorBundle{
+			collectors:               []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{})},
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   make(chan struct{}),
+			terminatedResourceBundle: NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{}),
+		}
+
+		cb.Initialize()
+		synctest.Wait()
+		close(cb.stopCh)
+		synctest.Wait()
+
+		var actions []string
+		for _, action := range client.Actions() {
+			actions = append(actions, action.GetVerb()+" "+action.GetResource().Resource)
+		}
+		assert.Equal(t, []string{"list pods", "watch pods"}, actions)
+	})
+}
+
+// TestRunKeepsTheCacheStatsOfStoredCollectors checks that a collector that stores nothing, like the terminated pods,
+// does not reset the cache stats of its node type after the collector that stores the resources.
+func TestRunKeepsTheCacheStatsOfStoredCollectors(t *testing.T) {
+	result := func(listed, messages int) *collectors.CollectorRunResult {
+		return &collectors.CollectorRunResult{
+			Result:          processors.ProcessResult{MetadataMessages: make([]model.MessageBody, messages)},
+			ResourcesListed: listed,
+		}
+	}
+	pods := &fakeK8sCollector{
+		metadata:      &collectors.CollectorMetadata{Name: utilTypes.PodName, NodeType: orchestrator.K8sPod},
+		processResult: result(3, 1),
+		source:        &recordingEventSource{store: cache.NewStore(cache.MetaNamespaceKeyFunc)},
+	}
+	terminatedPods := &fakeK8sCollector{
+		metadata:      &collectors.CollectorMetadata{Name: utilTypes.TerminatedPodName, NodeType: orchestrator.K8sPod},
+		processResult: result(0, 0),
+		source:        &recordingEventSource{},
+	}
+	check := &OrchestratorCheck{}
+	runCfg := &collectors.CollectorRunConfig{Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10}}
+	cb := &CollectorBundle{
+		check:                    check,
+		collectors:               []k8s.Collector{pods, terminatedPods},
+		runCfg:                   runCfg,
+		terminatedResourceBundle: NewTerminatedResourceBundle(check, runCfg, &ManifestBuffer{}),
+	}
+
+	cb.Run(nil)
+
+	stats, _ := orchestrator.KubernetesResourceCache.Get(pkgorchestratormodel.BuildStatsKey(orchestrator.K8sPod))
+	assert.Equal(t, pkgorchestratormodel.CheckStats{CacheHits: 2, CacheMiss: 1, NodeType: orchestrator.K8sPod}, stats)
 }

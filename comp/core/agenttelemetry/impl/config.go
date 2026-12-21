@@ -8,6 +8,7 @@ package agenttelemetryimpl
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -103,6 +104,11 @@ type Event struct {
 // ------------------------------------------------
 // When included, specifies whether metrics with zero value should be excluded from the
 // agent telemetry metrics payloads. If not specified, default value of `false` will be used.
+// The value checked is each timeseries' value before tag aggregation: for counters and
+// histograms, the per-flush delta (a histogram is zero when all its buckets, including "+Inf",
+// had no new observations); for gauges, the sampled value. A counter that stops moving is
+// therefore excluded until it moves again, and its next delta still accounts for the flushes it
+// was excluded from.
 //
 // profiles[].metric.exclude.tags[] (optional)
 // ------------------------------------------
@@ -123,7 +129,10 @@ type Event struct {
 // Every emitted metric includes the mandatory system tag "emitter". preserve_tags allowlists
 // additional user labels to keep during aggregation. If omitted or empty, timeseries aggregate
 // by emitter alone. If specified, only emitter and the listed labels are emitted; timeseries
-// missing every listed label are removed from the metric's JSON object. Listing emitter remains
+// missing every listed label are removed from the metric's JSON object. A listed label with an
+// empty value is not emitted (Prometheus treats an empty label value as unset), so a label that
+// only some timeseries define is sent only by them. A timeseries whose listed labels are all
+// empty is still emitted, tagged with emitter alone. Listing emitter remains
 // accepted for compatibility but is a no-op because emitter is always included.
 // The primary goal is to prevent accidental privacy leaks by requiring explicit tag allowlists.
 //
@@ -137,7 +146,9 @@ type Event struct {
 // -----------------------------------------------------
 // When included, emits one total independently for each emitter. A special tag "total"
 // containing that emitter's source-timeseries count is added to the metric's JSON object
-// (accordingly "total" is a reserved tag).
+// (accordingly "total" is a reserved tag). The count only includes the timeseries that pass the
+// profile's and the metric's filters: with zero_metric, a counter or histogram timeseries that
+// did not move during the flush is not counted, even though it still exists.
 //
 // profiles[].remote_flag (optional)
 // ---------------------------------
@@ -269,10 +280,8 @@ func compileMetric(p *Profile, m *MetricConfig) error {
 	// AggregateTotal synthesizes total=<timeseries count>; preserving a source
 	// total tag could emit two series with the same metric name and tags.
 	if m.AggregateTotal {
-		for _, tag := range tags {
-			if tag == "total" {
-				return fmt.Errorf("profile '%s' metric '%s' cannot preserve reserved tag 'total' when aggregate_total is enabled", p.Name, m.Name)
-			}
+		if slices.Contains(tags, "total") {
+			return fmt.Errorf("profile '%s' metric '%s' cannot preserve reserved tag 'total' when aggregate_total is enabled", p.Name, m.Name)
 		}
 	}
 	m.preserveTagsMap = make(map[string]any)

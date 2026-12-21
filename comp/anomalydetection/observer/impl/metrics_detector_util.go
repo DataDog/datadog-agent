@@ -7,17 +7,19 @@ package observerimpl
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 const scanMaxPoints = 120
 
-// scanDetectorWorkspace is bounded detector-local scratch space for scan
-// statistics. Detectors are single-writer, so a workspace can be reused across
-// series and aggregations instead of allocating proportional to every scan.
-type scanDetectorWorkspace struct {
+// stableDetectorWorkspace is bounded detector-local scratch space for
+// stable-series statistics. Detectors are single-writer, so a workspace can be
+// reused across series and aggregations instead of allocating per scan.
+type stableDetectorWorkspace struct {
 	values      []float64
 	ranks       []float64
 	indexed     []scanIndexedValue
@@ -30,7 +32,7 @@ type scanIndexedValue struct {
 	index int
 }
 
-func (w *scanDetectorWorkspace) valuesFromPoints(points []observer.Point) []float64 {
+func (w *stableDetectorWorkspace) valuesFromPoints(points []observer.Point) []float64 {
 	w.values = reuseFloat64(w.values, len(points))
 	for i, point := range points {
 		w.values[i] = point.Value
@@ -38,7 +40,7 @@ func (w *scanDetectorWorkspace) valuesFromPoints(points []observer.Point) []floa
 	return w.values
 }
 
-func (w *scanDetectorWorkspace) assignRanks(values []float64) ([]float64, float64) {
+func (w *stableDetectorWorkspace) assignRanks(values []float64) ([]float64, float64) {
 	n := len(values)
 	w.indexed = reuseScanIndexedValues(w.indexed, n)
 	for i, value := range values {
@@ -66,7 +68,7 @@ func (w *scanDetectorWorkspace) assignRanks(values []float64) ([]float64, float6
 	return w.ranks, tieCorrection
 }
 
-func (w *scanDetectorWorkspace) median(values []float64) float64 {
+func (w *stableDetectorWorkspace) median(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
@@ -80,7 +82,7 @@ func (w *scanDetectorWorkspace) median(values []float64) float64 {
 	return w.sortScratch[n/2]
 }
 
-func (w *scanDetectorWorkspace) mad(values []float64, median float64) float64 {
+func (w *stableDetectorWorkspace) mad(values []float64, median float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
@@ -96,7 +98,7 @@ func (w *scanDetectorWorkspace) mad(values []float64, median float64) float64 {
 	return w.sortScratch[n/2]
 }
 
-func (w *scanDetectorWorkspace) medianPointInterval(points []observer.Point) int64 {
+func (w *stableDetectorWorkspace) medianPointInterval(points []observer.Point) int64 {
 	if len(points) < 2 {
 		return 0
 	}
@@ -104,7 +106,7 @@ func (w *scanDetectorWorkspace) medianPointInterval(points []observer.Point) int
 	for i := 1; i < len(points); i++ {
 		w.intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(w.intervals, func(i, j int) bool { return w.intervals[i] < w.intervals[j] })
+	slices.Sort(w.intervals)
 	return w.intervals[len(w.intervals)/2]
 }
 
@@ -142,7 +144,108 @@ func appendPointWindow(buf []observer.Point, maxPoints int, point observer.Point
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
+	if len(filter.MetricAggregations) > 0 {
+		selection.MetricTypes = make([]metrics.MetricType, 0, len(filter.MetricAggregations))
+		for metricType := range filter.MetricAggregations {
+			selection.MetricTypes = append(selection.MetricTypes, metricType)
+		}
+		slices.Sort(selection.MetricTypes)
+	}
+	if len(filter.ExcludeNamespaces) > 0 {
+		selection.ExcludeNamespaces = append(selection.ExcludeNamespaces, filter.ExcludeNamespaces...)
+	}
 	return selection
+}
+
+// detectorSeriesSelection caches identities and their preferred aggregates together.
+// Input types change only with SeriesGeneration; point writes reuse both slices.
+type detectorSeriesSelection struct {
+	refs       []observer.SeriesRef
+	aggregates []observer.Aggregate
+	generation uint64
+}
+
+func (c *detectorSeriesSelection) refresh(storage observer.StorageReader, filter observer.DetectionFilter) {
+	generation := storage.SeriesGeneration()
+	if c.refs != nil && c.generation == generation {
+		return
+	}
+	c.refs = listSeriesRefs(storage, detectorSeriesFilter(filter), c.refs)
+	c.generation = generation
+	if len(filter.MetricAggregations) == 0 {
+		c.aggregates = nil
+		return
+	}
+	if cap(c.aggregates) < len(c.refs) {
+		c.aggregates = make([]observer.Aggregate, len(c.refs))
+	}
+	c.aggregates = c.aggregates[:len(c.refs)]
+	typed, fast := storage.(interface {
+		SeriesKindAndType(observer.SeriesRef) (observer.MetricKind, metrics.MetricType, bool)
+	})
+	for i, ref := range c.refs {
+		metricType, exists := observer.UnknownType, false
+		if fast {
+			_, metricType, exists = typed.SeriesKindAndType(ref)
+		} else if meta := storage.GetSeriesMeta(ref); meta != nil {
+			metricType, exists = meta.MetricType, true
+		}
+		aggregate, supported := filter.MetricAggregations[metricType]
+		c.aggregates[i] = observer.AggregateNone
+		if exists && supported {
+			c.aggregates[i] = aggregate
+		}
+	}
+}
+
+func (c *detectorSeriesSelection) allows(index int, aggregate observer.Aggregate) bool {
+	return c.aggregates == nil || c.aggregates[index] == aggregate
+}
+
+func detectorAggregationCandidates(filter observer.DetectionFilter) ([3]observer.Aggregate, int) {
+	if len(filter.MetricAggregations) == 0 || len(filter.Aggregations) > 0 {
+		return detectorAggregations(filter.Aggregations)
+	}
+	var mask uint8
+	for _, aggregate := range filter.MetricAggregations {
+		switch aggregate {
+		case observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount:
+			mask |= aggregateMask(aggregate)
+		}
+	}
+	var values [3]observer.Aggregate
+	count := 0
+	for _, aggregate := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
+		if mask&aggregateMask(aggregate) != 0 {
+			values[count] = aggregate
+			count++
+		}
+	}
+	return values, count
+}
+
+func detectorTypeAggregations(metricType metrics.MetricType, filter observer.DetectionFilter, defaults [3]observer.Aggregate, count int) ([3]observer.Aggregate, int) {
+	if len(filter.MetricAggregations) == 0 {
+		return defaults, count
+	}
+	aggregate, supported := filter.MetricAggregations[metricType]
+	if !supported {
+		return [3]observer.Aggregate{}, 0
+	}
+	return detectorSelectedAggregate(aggregate, filter.Aggregations)
+}
+
+func detectorSelectedAggregate(aggregate observer.Aggregate, requested []observer.Aggregate) ([3]observer.Aggregate, int) {
+	if len(requested) > 0 {
+		selected := false
+		for _, value := range requested {
+			selected = selected || aggregate == value
+		}
+		if !selected {
+			return [3]observer.Aggregate{}, 0
+		}
+	}
+	return detectorAggregations([]observer.Aggregate{aggregate})
 }
 
 // detectorAggregations returns valid, unique selections in invocation order.
@@ -330,7 +433,7 @@ func medianPointInterval(points []observer.Point) int64 {
 	for i := 1; i < len(points); i++ {
 		intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 
@@ -345,7 +448,7 @@ func medianTimestampInterval(timestamps []int64) int64 {
 	for i := 1; i < len(timestamps); i++ {
 		intervals[i-1] = timestamps[i] - timestamps[i-1]
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 
@@ -383,4 +486,50 @@ func normalCDFUpper(z float64) float64 {
 	t5 := t4 * t
 	phi := math.Exp(-z*z/2) / math.Sqrt(2*math.Pi)
 	return phi * (b1*t + b2*t2 + b3*t3 + b4*t4 + b5*t5)
+}
+
+// localizeChangepointCUSUM refines a detected split index in [minPre, len(values)-minPost]
+// via capped CUSUM around preMedian + dir*departureThresh. Used by ScanMW and ScanWelch.
+func localizeChangepointCUSUM(values []float64, minPre, minPost int, preMedian, postMedian, departureThresh float64) int {
+	if departureThresh <= 0 {
+		return minPre
+	}
+	dir := 1.0
+	if postMedian < preMedian {
+		dir = -1.0
+	}
+	tau := preMedian + dir*departureThresh
+	maxK := len(values) - minPost
+	if minPre < 1 {
+		minPre = 1
+	}
+	if maxK <= minPre {
+		return minPre
+	}
+
+	score := func(v float64) float64 {
+		d := (v - tau) * dir
+		if d > departureThresh {
+			return departureThresh
+		}
+		if d < -departureThresh {
+			return -departureThresh
+		}
+		return d
+	}
+
+	var prefix float64
+	for i := 0; i < minPre; i++ {
+		prefix += score(values[i])
+	}
+	bestSum := prefix
+	bestIdx := minPre
+	for k := minPre + 1; k <= maxK; k++ {
+		prefix += score(values[k-1])
+		if prefix <= bestSum {
+			bestSum = prefix
+			bestIdx = k
+		}
+	}
+	return bestIdx
 }

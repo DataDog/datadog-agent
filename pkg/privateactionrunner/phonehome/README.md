@@ -1,26 +1,31 @@
 # RC- and AAA-gated PAR startup
 
-Core Agent owns the initial startup of packaged Linux host split-mode PAR. After RC's
+Core Agent owns the initial startup of packaged Linux and Windows host split-mode PAR. After RC's
 last successful `Enabled && Authorized`, AAA `GET /api/v2/validate` must confirm
 `private_action_runner_enroll` before core starts PAR, including a stopped runner with
 a saved identity. Neither gate changes Go enrollment/persistence/retries or Rust
 bootstrap. Running children and potential credential holders are left alone.
 
-The worker is enabled by `private_action_runner.enabled` on non-Windows platforms;
-there is no separate phone-home opt-in. Linux process-manager packages register both PAR children
+The worker is enabled by `private_action_runner.enabled` on Linux and Windows;
+there is no separate phone-home opt-in. Linux and Windows process-manager packages register both PAR children
 without auto-start. Core starts the Rust control plane after its prerequisites pass;
-Rust's existing bootstrap starts the Go executor. Monolithic startup, Windows and
+Rust's existing bootstrap starts the Go executor. Monolithic startup and
 container registrations are unchanged. Unsupported configurations report a blocked
 state; they do not cause core to launch or stop a monolithic runner.
 
 ## Configuration
 
 - Core: PAR enabled, split mode enabled, local RC enabled.
-- Non-containerized, non-FIPS Linux core Agent; matching core/executor config, API key,
-  site, proxy, secrets and user. RC-specific credentials/unsupported endpoint overrides
+- Non-containerized, non-FIPS Linux or Windows core Agent (Windows also needs
+  `process_manager.enabled`); matching core/executor config, API key,
+  site, proxy, secrets and user. PAR may override the Agent's API key and site with
+  `private_action_runner.api_key` and `private_action_runner.site`; core and executor
+  must see the same overrides. RC and telemetry continue to use the Agent's settings.
+  RC-specific credentials/unsupported endpoint overrides
   and extra PAR config files are not supported. Live credential/endpoint changes need
   a coordinated restart.
-- The standard supervisor socket is `/var/run/datadog-procmgrd/dd-procmgrd.sock`.
+- The standard supervisor socket is `/var/run/datadog-procmgrd/dd-procmgrd.sock` on Linux
+  and the named pipe `\\.\pipe\datadog-procmgrd` on Windows.
   `DD_PM_SOCKET_PATH` may override it with an absolute path. Same-user children
   receive it from the supervisor. Core needs it set when core is not one of
   those children.

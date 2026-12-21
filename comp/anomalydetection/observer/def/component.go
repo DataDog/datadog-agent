@@ -32,4 +32,15 @@ type Component interface {
 	// whose GetSeverity() reflects the latest delivered level, plus the
 	// unsubscribe function that stops the underlying subscription.
 	SubscribeSeverityEventsReader(cfg severityeventsdef.SeverityEventsConfiguration) (severityeventsdef.SeverityEventsReaderSubscription, error)
+
+	// SubscribeScopedSeverityEvents registers listener for per-scope severity
+	// transitions, filtered and cooled down per cfg, and returns a subscription
+	// handle whose Unsubscribe stops delivery.
+	SubscribeScopedSeverityEvents(cfg severityeventsdef.SeverityEventsConfiguration, listener severityeventsdef.ScopedSeverityEventListener) (severityeventsdef.ScopedSeverityEventsSubscription, error)
+
+	// WatchScope registers key in the scoped anomaly scorer allowlist when opt-in filtering is active.
+	WatchScope(key severityeventsdef.ScopeKey)
+
+	// UnwatchScope removes key from the scoped anomaly scorer allowlist and evicts its child scorer.
+	UnwatchScope(key severityeventsdef.ScopeKey)
 }

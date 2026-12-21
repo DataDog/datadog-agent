@@ -3,7 +3,8 @@
 Replaces omnibus/config/software/datadog-agent-data-plane.rb.
 """
 
-load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "strip_prefix")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files", "strip_prefix")
+load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -26,38 +27,59 @@ alias(
     }),
 )
 
-pkg_files(
-    name = "binary_files",
-    srcs = select({
-        condition: ["@{}//:binary".format(repo)]
+alias(
+    name = "binary",
+    actual = select({
+        condition: "@{}//:binary".format(repo)
         for condition, repo in _ARCHIVE_BY_CONDITION.items()
     }),
-    attributes = pkg_attributes(mode = "0755"),
+)
+
+agent_binary_for_package(
+    name = "agent_data_plane_binary",
     prefix = select({
         "@platforms//os:windows": "bin/agent",
         "//conditions:default": "embedded/bin",
     }),
+    target = ":binary",
 )
 
 pkg_files(
-    name = "license_files",
-    srcs = [
-        ":archive_license_3rdparty",
-    ] + select({
-        condition: ["@{}//:license_files".format(repo)]
-        for condition, repo in _ARCHIVE_BY_CONDITION.items()
-    }),
-    prefix = "LICENSES",
+    name = "archive_license_3rdparty_file",
+    srcs = [":archive_license_3rdparty"],
     renames = {
         ":archive_license_3rdparty": "LICENSE-agent-data-plane-3rdparty.csv",
     },
     strip_prefix = strip_prefix.files_only(),
 )
 
+# The archive ships its own THIRD-PARTY-* license texts (the licenses
+# of the agent-data-plane dependencies). Namespace them under
+# LICENSES/agent-data-plane/ so they don't collide with the agent-wide
+# THIRD-PARTY-* texts.
+pkg_files(
+    name = "archive_licenses",
+    srcs = select({
+        condition: ["@{}//:license_files".format(repo)]
+        for condition, repo in _ARCHIVE_BY_CONDITION.items()
+    }),
+    prefix = "agent-data-plane",
+    strip_prefix = strip_prefix.files_only(),
+)
+
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":archive_license_3rdparty_file",
+        ":archive_licenses",
+    ],
+    prefix = "LICENSES",
+)
+
 pkg_filegroup(
     name = "all_files",
     srcs = [
-        ":binary_files",
+        ":agent_data_plane_binary",
         ":license_files",
     ],
 )

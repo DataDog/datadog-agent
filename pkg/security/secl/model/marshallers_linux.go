@@ -62,19 +62,13 @@ func (e *FileFields) MarshalBinary(data []byte) (int, error) {
 
 	timeSec := time.Unix(0, int64(e.CTime)).Unix()
 	timeNsec := time.Unix(0, int64(e.CTime)).UnixNano()
-	timeNsec = timeNsec - timeSec*int64(math.Pow10(9))
-	if timeNsec < 0 {
-		timeNsec = 0
-	}
+	timeNsec = max(timeNsec-timeSec*int64(math.Pow10(9)), 0)
 	binary.NativeEndian.PutUint64(data[40:48], uint64(timeSec))
 	binary.NativeEndian.PutUint64(data[48:56], uint64(timeNsec))
 
 	timeSec = time.Unix(0, int64(e.MTime)).Unix()
 	timeNsec = time.Unix(0, int64(e.MTime)).UnixNano()
-	timeNsec = timeNsec - timeSec*int64(math.Pow10(9))
-	if timeNsec < 0 {
-		timeNsec = 0
-	}
+	timeNsec = max(timeNsec-timeSec*int64(math.Pow10(9)), 0)
 	binary.NativeEndian.PutUint64(data[56:64], uint64(timeSec))
 	binary.NativeEndian.PutUint64(data[64:72], uint64(timeNsec))
 
@@ -210,13 +204,16 @@ func (adlc *ActivityDumpLoadConfig) MarshalBinary() ([]byte, error) {
 	return raw, nil
 }
 
-// MarshalBinary returns the binary representation of a path key
+// MarshalBinary returns the binary representation of a path leaf
 func (pl *PathLeaf) MarshalBinary() ([]byte, error) {
 	buff := make([]byte, PathLeafSize)
 
-	pl.Parent.Write(buff)
-	copy(buff[16:], pl.Name[:])
-	binary.NativeEndian.PutUint16(buff[16+len(pl.Name):], pl.Len)
+	pl.Key.Write(buff[0:16])
+	pl.Parent.Write(buff[16:32])
+	copy(buff[32:], pl.Name[:])
+	binary.NativeEndian.PutUint16(buff[32+len(pl.Name):], pl.Len)
+	binary.NativeEndian.PutUint16(buff[32+len(pl.Name)+2:], pl.Padding)
+	binary.NativeEndian.PutUint32(buff[32+len(pl.Name)+4:], pl.KeyTag)
 
 	return buff, nil
 }

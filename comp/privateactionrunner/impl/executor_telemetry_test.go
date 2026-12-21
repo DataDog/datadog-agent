@@ -11,7 +11,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -22,13 +26,13 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	testopms "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/runners"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
-	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
 func TestStopFlushesTracesAfterDraining(t *testing.T) {
@@ -70,7 +74,7 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 		payloads <- body.Payload.Traces
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 	})}
-	runner := newStartedRunnerForStopTest(nil, false)
+	runner := newStartedRunnerForStopTest(&recordingMetricsClient{}, false)
 	runner.logger = logmock.New(t)
 	runner.telemetry = telemetry.NewTelemetry(client, "test-api-key", "datadoghq.com", observability.ParService)
 
@@ -79,9 +83,7 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 	finish := make(chan struct{})
 	var tasks sync.WaitGroup
 	for i := range 2 {
-		tasks.Add(1)
-		go func() {
-			defer tasks.Done()
+		tasks.Go(func() {
 			ctx := telemetry.WithService(context.Background(), observability.ParService)
 			action, ctx := telemetry.StartSpanFromUint64IDs(ctx, observability.ActionRunOperation, uint64(9007199254740993+i), 42)
 			child, _ := telemetry.StartSpanFromContext(telemetry.WithService(ctx, observability.RshellService), "rshell.run")
@@ -94,7 +96,7 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 			ready <- struct{}{}
 			<-finish
 			action.Finish(actionErr)
-		}()
+		})
 	}
 	<-ready
 	<-ready
@@ -109,8 +111,8 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 		// Use the real workflow wait group: Stop must wait for an in-flight poll.
 		// CommonRunner.Stop only cancels its loop; it does not wait for it.
 		cfg := coreconfig.NewMock(t)
-		runnerConfig, err := parconfig.FromDDConfig(cfg, nil)
-		require.NoError(t, err)
+		runnerConfig := parconfig.New(cfg)
+		var err error
 		pollStarted := make(chan struct{})
 		markPollStarted := sync.OnceFunc(func() { close(pollStarted) })
 		opmsClient := &testopms.FakeOpmsClient{
@@ -120,7 +122,13 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 				return nil, 0, nil
 			},
 		}
-		runner.workflowRunner, err = runners.NewWorkflowRunner(runnerConfig, cfg, telemetryTestRCClient{}, telemetryTestKeysManager{}, nil, opmsClient, nil, nil, nil, nil, nil, nil, nil)
+		runner.workflowRunner, err = runners.NewWorkflowRunner(runnerConfig, runners.WorkflowRunnerDeps{
+			MetricsClient: runner.metricsClient,
+			CoreConfig:    cfg,
+			RCClient:      rcmock.New(),
+			KeysManager:   telemetryTestKeysManager{},
+			OPMSClient:    opmsClient,
+		})
 		require.NoError(t, err)
 		require.NoError(t, runner.workflowRunner.Start(context.Background()))
 		<-pollStarted
@@ -185,18 +193,62 @@ func (f telemetryTestTransport) RoundTrip(r *http.Request) (*http.Response, erro
 	return f(r)
 }
 
-type telemetryTestRCClient struct{}
-
-func (telemetryTestRCClient) Subscribe(string, func(map[string]state.RawConfig, func(string, state.ApplyStatus))) {
-}
-func (telemetryTestRCClient) GetConfigTUFProof(string) (state.ConfigTUFProof, bool) {
-	return state.ConfigTUFProof{}, false
-}
-
 type telemetryTestKeysManager struct{}
 
 func (telemetryTestKeysManager) Start(context.Context) {}
 func (telemetryTestKeysManager) WaitForReady()         {}
 func (telemetryTestKeysManager) GetKey(string) (types.DecodedKey, *types.DirectorKeyProof) {
 	return nil, nil
+}
+
+func TestTelemetryKeepsMainAgentBackend(t *testing.T) {
+	received := make(chan [2]string, 1)
+	intake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- [2]string{r.Host, r.Header.Get("DD-API-KEY")}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer intake.Close()
+	// Tunnel telemetry to a local intake without changing its requested hostname.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.Equal(t, http.MethodConnect, r.Method) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		upstream, err := net.DialTimeout("tcp", intake.Listener.Addr().String(), time.Second)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer upstream.Close()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer conn.Close()
+		_, err = fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		if !assert.NoError(t, err) {
+			return
+		}
+		go func() { _, _ = io.Copy(upstream, conn) }()
+		_, _ = io.Copy(conn, upstream)
+	}))
+	defer proxy.Close()
+	cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+		"api_key": "agent-key", "site": "datadoghq.eu",
+		"private_action_runner.api_key": "par-key", "private_action_runner.site": "datadoghq.com",
+		"skip_ssl_validation": true,
+		"proxy.https":         proxy.URL,
+		"proxy.no_proxy":      []string{},
+	})
+	runner := &PrivateActionRunner{coreConfig: cfg}
+	runner.startTelemetry()
+	span, _ := telemetry.StartSpanFromUint64IDs(telemetry.WithService(context.Background(), observability.ParService), "test", 42, 0)
+	span.Finish(nil)
+	runner.stopTelemetry()
+	select {
+	case got := <-received:
+		require.Equal(t, [2]string{"instrumentation-telemetry-intake.datadoghq.eu", "agent-key"}, got)
+	default:
+		t.Fatal("telemetry did not reach the main Agent intake")
+	}
 }

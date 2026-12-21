@@ -310,8 +310,7 @@ func (e *exitStatus) fatal(err error) {
 
 func (e *exitStatus) fromHandlerError(err error) {
 	if err != nil {
-		var es ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[ExitStatus](err); ok {
 			e.err = err
 			e.code = uint8(es)
 		} else {
@@ -963,12 +962,10 @@ func parseAllowedCommands(names []string) (map[string]bool, error) {
 		if n == "" {
 			return nil, errors.New("AllowedCommands: empty command name")
 		}
-		idx := strings.Index(n, ":")
-		if idx < 0 {
+		ns, cmd, ok := strings.Cut(n, ":")
+		if !ok {
 			return nil, fmt.Errorf("AllowedCommands: %q missing namespace prefix (expected \"rshell:<command>\")", n)
 		}
-		ns := n[:idx]
-		cmd := n[idx+1:]
 		if strings.Contains(cmd, ":") {
 			return nil, fmt.Errorf("AllowedCommands: %q contains multiple colons; expected format \"rshell:<command>\"", n)
 		}
@@ -1164,8 +1161,7 @@ func classifyRunOutcome(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	}
-	var status ExitStatus
-	if errors.As(err, &status) {
+	if _, ok := errors.AsType[ExitStatus](err); ok {
 		return "success"
 	}
 	return "fatal"

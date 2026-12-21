@@ -98,7 +98,7 @@ func TestSender(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			s.Push(expectResponses(200))
 		}
 		s.Stop()
@@ -138,7 +138,7 @@ func TestSender(t *testing.T) {
 
 		s, err := newTestSender(server.URL)
 		assert.NoError(err)
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			s.Push(expectResponses(404))
 		}
 		s.Stop()
@@ -171,6 +171,24 @@ func TestSender(t *testing.T) {
 		assert.Equal(1, server.Accepted(), "accepted")
 	})
 
+	t.Run("retry-exhausted-logs", func(t *testing.T) {
+		var logs bytes.Buffer
+		old := log.SetLogger(log.NewBufferLogger(&logs))
+		defer log.SetLogger(old)
+		server := newTestServer()
+		defer server.Close()
+		defer useBackoffDuration(time.Nanosecond)()
+
+		s, err := newTestSender(server.URL)
+		require.NoError(t, err)
+		s.Push(expectResponses(503, 503, 503, 503))
+		s.Stop()
+
+		assert.Equal(t, 4, server.Total(), "total")
+		assert.NotContains(t, logs.String(), "Retried payload")
+		assert.Contains(t, logs.String(), "Dropping Payload after 4 retries")
+	})
+
 	t.Run("many", func(t *testing.T) {
 		assert := assert.New(t)
 		server := newTestServer()
@@ -180,7 +198,7 @@ func TestSender(t *testing.T) {
 		s, err := newTestSender(server.URL)
 		assert.NoError(err)
 		s.Push(expectResponses(503, 503, 200))
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			s.Push(expectResponses(404))
 		}
 
@@ -226,14 +244,14 @@ func TestSender(t *testing.T) {
 		s.Push(expectResponses(503, 503, 200))
 		s.Push(expectResponses(200))
 		s.Push(expectResponses(200))
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			s.Push(expectResponses(404))
 		}
 		s.Stop()
 
 		retried := recorder.data(eventTypeRetry)
 		assert.Equal(2, len(retried))
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			assert.True(retried[i].bytes > len("|503,503,200"))
 			assert.Equal(`server responded with "503 Service Unavailable"`, retried[i].err.(*retriableError).err.Error())
 			assert.Equal(1, retried[i].count)
@@ -242,7 +260,7 @@ func TestSender(t *testing.T) {
 
 		sent := recorder.data(eventTypeSent)
 		assert.Equal(3, len(sent))
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			assert.True(sent[i].bytes > len("|404"))
 			assert.NoError(sent[i].err)
 			assert.Equal(1, sent[i].count)
@@ -251,7 +269,7 @@ func TestSender(t *testing.T) {
 
 		failed := recorder.data(eventTypeRejected)
 		assert.Equal(4, len(failed))
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			assert.True(failed[i].bytes > len("|404"))
 			assert.Equal("404 Not Found", failed[i].err.Error())
 			assert.Equal(1, failed[i].count)
@@ -286,7 +304,7 @@ func TestSender(t *testing.T) {
 		assert.False(senders[1].isEnabled())
 		assert.True(senders[2].isEnabled())
 
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			sendPayloads(senders, expectResponses(404), false)
 		}
 		for _, s := range senders {

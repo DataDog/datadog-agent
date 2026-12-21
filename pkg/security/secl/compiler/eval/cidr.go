@@ -65,7 +65,7 @@ func (c *CIDRValues) AppendCIDR(cidr string) error {
 }
 
 func isZeros(p net.IP) bool {
-	for i := 0; i < len(p); i++ {
+	for i := range p {
 		if p[i] != 0 {
 			return false
 		}

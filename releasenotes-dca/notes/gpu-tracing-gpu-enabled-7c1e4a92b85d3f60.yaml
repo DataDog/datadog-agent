@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    The GPU tracing target enabled by ``gpu.tracing.enabled`` now configures
+    the C SDK with ``DD_GPU_ENABLED=true`` instead of the
+    ``DD_TRACE_HOOK_MODULES=gpu`` compatibility alias. It requires C SDK
+    0.36.0 or later when ``gpu.tracing.tracer_versions`` pins a version.

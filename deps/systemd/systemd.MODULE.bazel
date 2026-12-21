@@ -1,0 +1,28 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+SYSTEMD_VERSION = "253"
+
+SYSTEMD_URL = "https://github.com/systemd/systemd/archive/refs/tags/v{}.tar.gz".format(SYSTEMD_VERSION)
+
+# Read by systemd.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "systemd_constants",
+    items = {
+        "URL": SYSTEMD_URL,
+        "VERSION": SYSTEMD_VERSION,
+    },
+)
+
+http_archive(
+    name = "systemd",
+    files = {
+        "BUILD.bazel": "//deps/systemd:systemd.BUILD.bazel",
+    },
+    sha256 = "acbd86d42ebc2b443722cb469ad215a140f504689c7a9133ecf91b235275a491",
+    strip_prefix = "systemd-{}".format(SYSTEMD_VERSION),
+    urls = [
+        SYSTEMD_URL,
+    ],
+)

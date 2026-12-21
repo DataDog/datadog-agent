@@ -15,7 +15,7 @@ import (
 
 func benchmarkPopulateDeviceField(numberOfTags int, b *testing.B) {
 	tags := make([]string, 0, numberOfTags+1)
-	for i := 0; i < numberOfTags; i++ {
+	for range numberOfTags {
 		tags = append(tags, "some:tag")
 	}
 	t := tagset.CompositeTagsFromSlice(append(tags, "device:test"))
@@ -28,7 +28,7 @@ func benchmarkPopulateDeviceField(numberOfTags int, b *testing.B) {
 	for n := 0; n < b.N; n++ {
 		serie.Tags = t
 		for _, serie := range series {
-			serie.PopulateDeviceField()
+			serie.PopulateDeviceAndResources()
 		}
 	}
 }
@@ -68,7 +68,7 @@ func BenchmarkPopulateResources(b *testing.B) {
 			for n := 0; n < b.N; n++ {
 				serie.Tags = t
 				for _, serie := range series {
-					serie.PopulateResources()
+					serie.PopulateDeviceAndResources()
 				}
 			}
 		})

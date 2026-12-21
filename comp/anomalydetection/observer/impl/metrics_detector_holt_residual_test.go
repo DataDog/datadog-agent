@@ -29,7 +29,7 @@ func newDetectorTestStorage() *timeSeriesStorage {
 // timestamps starting at startTs.
 func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, value float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, value, startTs+int64(i), nil)
 	}
 }
@@ -39,7 +39,7 @@ func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count in
 // (1-indexed within the call).
 func addRamp(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, baseValue, slope float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, baseValue+slope*float64(i+1), startTs+int64(i), nil)
 	}
 }
@@ -247,7 +247,7 @@ func TestHoltResidual_RemoveSeries(t *testing.T) {
 
 	d.RemoveSeries([]observer.SeriesRef{ref})
 	assert.Empty(t, d.series, "RemoveSeries must drop per-series state for freed refs")
-	assert.Nil(t, d.cachedRefs, "RemoveSeries should invalidate the series cache")
+	assert.Nil(t, d.selection.refs, "RemoveSeries should invalidate the series cache")
 }
 
 // TestHoltResidual_Reset confirms that Reset wipes per-series state.
@@ -261,7 +261,7 @@ func TestHoltResidual_Reset(t *testing.T) {
 
 	d.Reset()
 	assert.Empty(t, d.series, "Reset must clear per-series state")
-	assert.Nil(t, d.cachedRefs, "Reset must clear cached series")
+	assert.Nil(t, d.selection.refs, "Reset must clear cached series")
 }
 
 // TestHoltResidual_DefaultsApplied verifies constructor normalization.

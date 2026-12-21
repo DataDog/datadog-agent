@@ -6,550 +6,86 @@
 package obfuscate
 
 import (
+	"bufio"
+	"bytes"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-type redisTestCase struct {
-	query            string
-	expectedResource string
+// redisCorpus holds the Redis obfuscation test cases. libdatadog's Rust obfuscator
+// (libdd-trace-obfuscation) checks its output against a copy of this file, so add
+// new cases here rather than in Go code. See testdata/README.md for the format.
+//
+//go:embed testdata/redis_obfuscation.jsonl
+var redisCorpus []byte
+
+// redisCorpusCase is one line of testdata/redis_obfuscation.jsonl.
+type redisCorpusCase struct {
+	// Fn is the function under test: "quantize" (QuantizeRedisString),
+	// "obfuscate" (ObfuscateRedisString) or "remove_all_args" (RemoveAllRedisArgs).
+	Fn string `json:"fn"`
+	// In is the Redis command passed to Fn.
+	In string `json:"in"`
+	// Out is what Fn must return.
+	Out string `json:"out"`
+	// line is the case's 1-based line number in the corpus file.
+	line int
 }
 
-func TestRedisQuantizer(t *testing.T) {
-	assert := assert.New(t)
-	o := NewObfuscator(Config{})
-
-	queryToExpected := []redisTestCase{
-		{"CLIENT",
-			"CLIENT"}, // regression test for DataDog/datadog-trace-agent#421
-
-		{"CLIENT LIST",
-			"CLIENT LIST"},
-
-		{"get my_key",
-			"GET"},
-
-		{"SET le_key le_value",
-			"SET"},
-
-		{"\n\n  \nSET foo bar  \n  \n\n  ",
-			"SET"},
-
-		{"CONFIG SET parameter value",
-			"CONFIG SET"},
-
-		{"SET toto tata \n \n  EXPIRE toto 15  ",
-			"SET EXPIRE"},
-
-		{"MSET toto tata toto tata toto tata \n ",
-			"MSET"},
-
-		{"MULTI\nSET k1 v1\nSET k2 v2\nSET k3 v3\nSET k4 v4\nDEL to_del\nEXEC",
-			"MULTI SET SET ..."},
-
-		{"DEL k1\nDEL k2\nHMSET k1 \"a\" 1 \"b\" 2 \"c\" 3\nHMSET k2 \"d\" \"4\" \"e\" \"4\"\nDEL k3\nHMSET k3 \"f\" \"5\"\nDEL k1\nDEL k2\nHMSET k1 \"a\" 1 \"b\" 2 \"c\" 3\nHMSET k2 \"d\" \"4\" \"e\" \"4\"\nDEL k3\nHMSET k3 \"f\" \"5\"\nDEL k1\nDEL k2\nHMSET k1 \"a\" 1 \"b\" 2 \"c\" 3\nHMSET k2 \"d\" \"4\" \"e\" \"4\"\nDEL k3\nHMSET k3 \"f\" \"5\"\nDEL k1\nDEL k2\nHMSET k1 \"a\" 1 \"b\" 2 \"c\" 3\nHMSET k2 \"d\" \"4\" \"e\" \"4\"\nDEL k3\nHMSET k3 \"f\" \"5\"",
-			"DEL DEL HMSET ..."},
-
-		{"GET...",
-			"..."},
-
-		{"GET k...",
-			"GET"},
-
-		{"GET k1\nGET k2\nG...",
-			"GET GET ..."},
-
-		{"GET k1\nGET k2\nDEL k3\nGET k...",
-			"GET GET DEL ..."},
-
-		{"GET k1\nGET k2\nHDEL k3 a\nG...",
-			"GET GET HDEL ..."},
-
-		{"GET k...\nDEL k2\nMS...",
-			"GET DEL ..."},
-
-		{"GET k...\nDE...\nMS...",
-			"GET ..."},
-
-		{"GET k1\nDE...\nGET k2",
-			"GET GET"},
-
-		{"GET k1\nDE...\nGET k2\nHDEL k3 a\nGET k4\nDEL k5",
-			"GET GET HDEL ..."},
-
-		{"UNKNOWN 123",
-			"UNKNOWN"},
-	}
-
-	for _, testCase := range queryToExpected {
-		out := o.QuantizeRedisString(testCase.query)
-		assert.Equal(testCase.expectedResource, out)
-	}
+var redisCorpusFns = map[string]func(*Obfuscator, string) string{
+	"quantize":        (*Obfuscator).QuantizeRedisString,
+	"obfuscate":       (*Obfuscator).ObfuscateRedisString,
+	"remove_all_args": (*Obfuscator).RemoveAllRedisArgs,
 }
 
-func TestRedisObfuscator(t *testing.T) {
-	o := NewObfuscator(Config{})
+// loadRedisCorpus parses the embedded corpus and fails the test on any malformed
+// line, unknown field or unknown function, so a bad edit can't silently drop cases.
+func loadRedisCorpus(t *testing.T) []redisCorpusCase {
+	t.Helper()
+	var cases []redisCorpusCase
+	sc := bufio.NewScanner(bytes.NewReader(redisCorpus))
+	sc.Buffer(nil, 1<<20)
+	for line := 1; sc.Scan(); line++ {
+		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec.DisallowUnknownFields()
+		var c redisCorpusCase
+		require.NoError(t, dec.Decode(&c), "testdata/redis_obfuscation.jsonl:%d", line)
+		require.Contains(t, redisCorpusFns, c.Fn, "testdata/redis_obfuscation.jsonl:%d: unknown fn", line)
+		c.line = line
+		cases = append(cases, c)
+	}
+	require.NoError(t, sc.Err())
+	require.NotEmpty(t, cases)
+	return cases
+}
 
-	for ti, tt := range [...]struct {
-		in, out string
-	}{
-		{
-			"AUTH my-secret-password",
-			"AUTH ?",
-		},
-		{
-			"AUTH james my-secret-password",
-			"AUTH ?",
-		},
-		{
-			"AUTH",
-			"AUTH",
-		},
-		{
-			"MIGRATE host port key destination-db timeout",
-			"MIGRATE ?",
-		},
-		{
-			"MIGRATE host port key destination-db timeout COPY REPLACE",
-			"MIGRATE ?",
-		},
-		{
-			"MIGRATE host port \"\" destination-db timeout KEYS key1 key2 key3",
-			"MIGRATE ?",
-		},
-		{
-			"MIGRATE",
-			"MIGRATE",
-		},
-		{
-			"HELLO 3",
-			"HELLO ?",
-		},
-		{
-			"HELLO 3 AUTH username password",
-			"HELLO ?",
-		},
-		{
-			"HELLO 3 AUTH username password SETNAME clientname",
-			"HELLO ?",
-		},
-		{
-			"HELLO",
-			"HELLO",
-		},
-		{
-			"ACL SETUSER alice on >password ~* &* +@all",
-			"ACL SETUSER ?",
-		},
-		{
-			"ACL SETUSER bob on >mysecretpassword ~keys:* resetchannels &channel:* +@all -@dangerous",
-			"ACL SETUSER ?",
-		},
-		{
-			"ACL GETUSER alice",
-			"ACL GETUSER ?",
-		},
-		{
-			"ACL DELUSER alice",
-			"ACL DELUSER ?",
-		},
-		{
-			"ACL DELUSER alice bob charlie",
-			"ACL DELUSER ?",
-		},
-		{
-			"ACL LIST",
-			"ACL LIST",
-		},
-		{
-			"ACL WHOAMI",
-			"ACL WHOAMI",
-		},
-		{
-			"ACL",
-			"ACL",
-		},
-		{
-			"APPEND key value",
-			"APPEND key ?",
-		},
-		{
-			"GETSET key value",
-			"GETSET key ?",
-		},
-		{
-			"LPUSHX key value",
-			"LPUSHX key ?",
-		},
-		{
-			"LPUSHX key value1 value2 value3",
-			"LPUSHX key ?",
-		},
-		{
-			"GEORADIUSBYMEMBER key member radius m|km|ft|mi [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count] [ASC|DESC] [STORE key] [STOREDIST key]",
-			"GEORADIUSBYMEMBER key ? radius m|km|ft|mi [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count] [ASC|DESC] [STORE key] [STOREDIST key]",
-		},
-		{
-			"RPUSHX key value",
-			"RPUSHX key ?",
-		},
-		{
-			"RPUSHX key value1 value2 value3",
-			"RPUSHX key ?",
-		},
-		{
-			"SET key value",
-			"SET key ?",
-		},
-		{
-			"SET key value [expiration EX seconds|PX milliseconds] [NX|XX]",
-			"SET key ? [expiration EX seconds|PX milliseconds] [NX|XX]",
-		},
-		{
-			"SETNX key value",
-			"SETNX key ?",
-		},
-		{
-			"SISMEMBER key member",
-			"SISMEMBER key ?",
-		},
-		{
-			"ZRANK key member",
-			"ZRANK key ?",
-		},
-		{
-			"ZREVRANK key member",
-			"ZREVRANK key ?",
-		},
-		{
-			"ZSCORE key member",
-			"ZSCORE key ?",
-		},
-		{
-			"BITFIELD key GET type offset SET type offset value INCRBY type",
-			"BITFIELD key GET type offset SET type offset ? INCRBY type",
-		},
-		{
-			"BITFIELD key SET type offset value INCRBY type",
-			"BITFIELD key SET type offset ? INCRBY type",
-		},
-		{
-			"BITFIELD key GET type offset INCRBY type",
-			"BITFIELD key GET type offset INCRBY type",
-		},
-		{
-			"BITFIELD key SET type offset",
-			"BITFIELD key SET type offset",
-		},
-		{
-			"BITFIELD key SET i8 0 100 SET i8 8 200",
-			"BITFIELD key SET i8 0 ? SET i8 8 ?",
-		},
-		{
-			"BITFIELD key set i8 0 100 INCRBY i8 0 5 OVERFLOW SAT SET u4 4 7 GET u4 4",
-			"BITFIELD key set i8 0 ? INCRBY i8 0 5 OVERFLOW SAT SET u4 4 ? GET u4 4",
-		},
-		{
-			"CONFIG SET parameter value",
-			"CONFIG SET parameter ?",
-		},
-		{
-			"CONFIG foo bar baz",
-			"CONFIG foo bar baz",
-		},
-		{
-			"GEOADD key longitude latitude member longitude latitude member longitude latitude member",
-			"GEOADD key longitude latitude ? longitude latitude ? longitude latitude ?",
-		},
-		{
-			"GEOADD key longitude latitude member longitude latitude member",
-			"GEOADD key longitude latitude ? longitude latitude ?",
-		},
-		{
-			"GEOADD key longitude latitude member",
-			"GEOADD key longitude latitude ?",
-		},
-		{
-			"GEOADD key longitude latitude",
-			"GEOADD key longitude latitude",
-		},
-		{
-			"GEOADD key",
-			"GEOADD key",
-		},
-		{
-			"GEOHASH key\nGEOPOS key\n GEODIST key",
-			"GEOHASH key\nGEOPOS key\nGEODIST key",
-		},
-		{
-			"GEOHASH key member\nGEOPOS key member\nGEODIST key member\n",
-			"GEOHASH key ?\nGEOPOS key ?\nGEODIST key ?",
-		},
-		{
-			"GEOHASH key member member member\nGEOPOS key member member \n  GEODIST key member member member",
-			"GEOHASH key ?\nGEOPOS key ?\nGEODIST key ?",
-		},
-		{
-			"GEOPOS key member [member ...]",
-			"GEOPOS key ?",
-		},
-		{
-			"SREM key member [member ...]",
-			"SREM key ?",
-		},
-		{
-			"ZREM key member [member ...]",
-			"ZREM key ?",
-		},
-		{
-			"SADD key member [member ...]",
-			"SADD key ?",
-		},
-		{
-			"GEODIST key member1 member2 [unit]",
-			"GEODIST key ?",
-		},
-		{
-			"LPUSH key value [value ...]",
-			"LPUSH key ?",
-		},
-		{
-			"RPUSH key value [value ...]",
-			"RPUSH key ?",
-		},
-		{
-			"HSET key field value \nHSETNX key field value\nBLAH",
-			"HSET key field ?\nHSETNX key field ?\nBLAH",
-		},
-		{
-			"HSET key field value",
-			"HSET key field ?",
-		},
-		{
-			"HSET key field1 value field2 value",
-			"HSET key field1 ? field2 ?",
-		},
-		{
-			"HSETNX key field value",
-			"HSETNX key field ?",
-		},
-		{
-			"LREM key count value",
-			"LREM key count ?",
-		},
-		{
-			"LSET key index value",
-			"LSET key index ?",
-		},
-		{
-			"SETBIT key offset value",
-			"SETBIT key offset ?",
-		},
-		{
-			"SETRANGE key offset value",
-			"SETRANGE key offset ?",
-		},
-		{
-			"SETEX key seconds value",
-			"SETEX key seconds ?",
-		},
-		{
-			"PSETEX key milliseconds value",
-			"PSETEX key milliseconds ?",
-		},
-		{
-			"ZINCRBY key increment member",
-			"ZINCRBY key increment ?",
-		},
-		{
-			"SMOVE source destination member",
-			"SMOVE source destination ?",
-		},
-		{
-			"RESTORE key ttl serialized-value [REPLACE]",
-			"RESTORE key ttl ? [REPLACE]",
-		},
-		{
-			"LINSERT key BEFORE pivot value",
-			"LINSERT key BEFORE pivot ?",
-		},
-		{
-			"LINSERT key AFTER pivot value",
-			"LINSERT key AFTER pivot ?",
-		},
-		{
-			"HMSET key field value field value",
-			"HMSET key field ? field ?",
-		},
-		{
-			"HMSET key field value \n HMSET key field value\n\n ",
-			"HMSET key field ?\nHMSET key field ?",
-		},
-		{
-			"HMSET key field",
-			"HMSET key field",
-		},
-		{
-			"MSET key value key value",
-			"MSET key ? key ?",
-		},
-		{
-			"MSET\nMSET key value",
-			"MSET\nMSET key ?",
-		},
-		{
-			"MSET key value",
-			"MSET key ?",
-		},
-		{
-			"MSETNX key value key value",
-			"MSETNX key ? key ?",
-		},
-		{
-			"ZADD key score member score member",
-			"ZADD key score ? score ?",
-		},
-		{
-			"ZADD key NX score member score member",
-			"ZADD key NX score ? score ?",
-		},
-		{
-			"ZADD key NX CH score member score member",
-			"ZADD key NX CH score ? score ?",
-		},
-		{
-			"ZADD key NX CH INCR score member score member",
-			"ZADD key NX CH INCR score ? score ?",
-		},
-		{
-			"ZADD key XX INCR score member score member",
-			"ZADD key XX INCR score ? score ?",
-		},
-		{
-			"ZADD key XX INCR score member",
-			"ZADD key XX INCR score ?",
-		},
-		{
-			"ZADD key XX INCR score",
-			"ZADD key XX INCR score",
-		},
-		{
-			"zadd key nx score member",
-			"zadd key nx score ?",
-		},
-		{
-			"zadd key nx ch score member score member",
-			"zadd key nx ch score ? score ?",
-		},
-		{
-			"ZADD key GT CH score member score member",
-			"ZADD key GT CH score ? score ?",
-		},
-		{
-			"ZADD key XX LT score member",
-			"ZADD key XX LT score ?",
-		},
-		{
-			`
-CONFIG command
-SET k v
-			`,
-			`CONFIG command
-SET k ?`,
-		},
-	} {
-		t.Run(strconv.Itoa(ti), func(t *testing.T) {
-			out := o.ObfuscateRedisString(tt.in)
-			assert.Equal(t, tt.out, out, tt.in)
+func runRedisCorpus(t *testing.T, fn string) {
+	o := NewObfuscator(Config{})
+	ran := 0
+	for _, c := range loadRedisCorpus(t) {
+		if c.Fn != fn {
+			continue
+		}
+		ran++
+		t.Run("line_"+strconv.Itoa(c.line), func(t *testing.T) {
+			assert.Equal(t, c.Out, redisCorpusFns[fn](o, c.In), c.In)
 		})
 	}
+	require.NotZero(t, ran, "no %q cases in testdata/redis_obfuscation.jsonl", fn)
 }
 
-func TestRemoveAllRedisArgs(t *testing.T) {
-	o := NewObfuscator(Config{})
+func TestRedisQuantizer(t *testing.T) { runRedisCorpus(t, "quantize") }
 
-	for ti, tt := range [...]struct {
-		in, out string
-	}{
-		{
-			"",
-			"",
-		},
-		{
-			"SET key value",
-			"SET ?",
-		},
-		{
-			"GET k",
-			"GET ?",
-		},
-		{
-			"FAKECMD key value hash",
-			"FAKECMD ?",
-		},
-		{
-			"AUTH password",
-			"AUTH ?",
-		},
-		{
-			"GET",
-			"GET",
-		},
-		{
-			"CONFIG SET key value",
-			"CONFIG SET ?",
-		},
-		{
-			"CONFIG GET key",
-			"CONFIG GET ?",
-		},
-		{
-			"CONFIG key",
-			"CONFIG ?",
-		},
-		{
-			"BITFIELD key SET key value GET key",
-			"BITFIELD ? SET ? GET ?",
-		},
-		{
-			"BITFIELD key INCRBY value",
-			"BITFIELD ? INCRBY ?",
-		},
-		{
-			"BITFIELD secret key",
-			"BITFIELD ?",
-		},
-		{
-			"set key value",
-			"set ?",
-		},
-		{
-			"Get key",
-			"Get ?",
-		},
-		{
-			"config key",
-			"config ?",
-		},
-		{
-			"CONFIG get key",
-			"CONFIG get ?",
-		},
-		{
-			"bitfield key SET key value incrby 3",
-			"bitfield ? SET ? incrby ?",
-		},
-	} {
-		t.Run(strconv.Itoa(ti), func(t *testing.T) {
-			out := o.RemoveAllRedisArgs(tt.in)
-			assert.Equal(t, tt.out, out, tt.in)
-		})
-	}
-}
+func TestRedisObfuscator(t *testing.T) { runRedisCorpus(t, "obfuscate") }
+
+func TestRemoveAllRedisArgs(t *testing.T) { runRedisCorpus(t, "remove_all_args") }
 
 func BenchmarkRedisObfuscator(b *testing.B) {
 	cmd := strings.Repeat("GEOADD key longitude latitude member longitude latitude member longitude latitude member\n", 5)

@@ -118,6 +118,51 @@ func TestParseKubeletPods_ImageFromContainerSpec(t *testing.T) {
 	assert.Equal(t, "nginx", container.Image.ShortName)
 }
 
+// TestParseKubeletPods_InitContainerWithoutStatus checks that an init container
+// present in the spec but without a runtime status yet stays in the pod entity.
+func TestParseKubeletPods_InitContainerWithoutStatus(t *testing.T) {
+	pod := &kubelet.Pod{
+		Metadata: kubelet.PodMetadata{Name: "test-pod", Namespace: "default", UID: "test-uid-init"},
+		Spec: kubelet.Spec{
+			InitContainers: []kubelet.ContainerSpec{
+				{Name: "init-fabric-proxy", Image: "init:1"},
+				{Name: "fabric-proxy", Image: "proxy:1"},
+			},
+			Containers: []kubelet.ContainerSpec{{Name: "app", Image: "app:1"}},
+		},
+		Status: kubelet.Status{
+			// Only the first init container has been created by the runtime.
+			InitContainers: []kubelet.ContainerStatus{
+				{Name: "init-fabric-proxy", ID: "containerd://init1", Image: "init:1"},
+				{Name: "fabric-proxy", Image: "proxy:1"},
+			},
+			Containers: []kubelet.ContainerStatus{{Name: "app", Image: "app:1"}},
+		},
+	}
+
+	mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	events := ParseKubeletPods([]*kubelet.Pod{pod}, false, mockStore)
+
+	var wmPod *workloadmeta.KubernetesPod
+	for i := range events {
+		if p, ok := events[i].Entity.(*workloadmeta.KubernetesPod); ok {
+			wmPod = p
+		}
+	}
+	require.NotNil(t, wmPod)
+
+	names := []string{}
+	for _, c := range wmPod.InitContainers {
+		names = append(names, c.Name)
+	}
+	require.Equal(t, []string{"init-fabric-proxy", "fabric-proxy"}, names, "init containers keep spec order, including the one without status")
+	assert.Equal(t, "init1", wmPod.InitContainers[0].ID)
+	assert.Empty(t, wmPod.InitContainers[1].ID)
+}
+
 // TestParseKubeletPods_NamespaceMetadataFromCache tests that namespace labels and annotations
 // are applied to pods from cached namespace metadata entities
 func TestParseKubeletPods_NamespaceMetadataFromCache(t *testing.T) {
@@ -363,4 +408,21 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 			assert.Equal(t, tc.wantRawLimits, got.RawLimits)
 		})
 	}
+}
+
+func TestExtractEnvFromSpec_BoundsSelfReferencingExpansion(t *testing.T) {
+	envSpec := []kubelet.EnvVar{
+		{Name: "DD_SERVICE", Value: "svc"},
+		{Name: "DD_ENV", Value: "AAAAAAAA"},
+	}
+	// Each duplicate doubles DD_ENV; 30 doublings would reach 8 GiB unbounded.
+	for range 30 {
+		envSpec = append(envSpec, kubelet.EnvVar{Name: "DD_ENV", Value: "$(DD_ENV)$(DD_ENV)"})
+	}
+	envSpec = append(envSpec, kubelet.EnvVar{Name: "DD_VERSION", Value: "$(DD_SERVICE)-1"})
+
+	env := extractEnvFromSpec(envSpec)
+
+	assert.NotContains(t, env, "DD_ENV")
+	assert.Equal(t, map[string]string{"DD_SERVICE": "svc", "DD_VERSION": "svc-1"}, env)
 }

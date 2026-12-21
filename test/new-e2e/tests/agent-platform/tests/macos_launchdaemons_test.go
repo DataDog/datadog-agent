@@ -8,6 +8,7 @@ package agentplatform
 import (
 	"encoding/json"
 	"fmt"
+	stdos "os"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-platform/common"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-platform/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-platform/install/installparams"
@@ -24,11 +26,17 @@ import (
 const (
 	// macosInstallerBinary is the installer the .dmg postinstall script runs to do the install.
 	macosInstallerBinary = "/opt/datadog-agent/embedded/bin/installer"
-	// macosProcmgrCLI talks to dd-procmgrd over its socket. It runs as root because the socket
-	// is mode 0660 and owned by root:daemon.
+	// macosProcmgrCLI talks to dd-procmgrd over its root:daemon 0660 socket. Mutations need root: _dd-agent is in
+	// group daemon, so it can connect but is not root.
 	macosProcmgrCLI         = "/opt/datadog-agent/embedded/bin/dd-procmgr"
 	macosPostinstallLogPath = "/opt/datadog-agent/logs/postinstall.log"
 	macosPreinstallLogPath  = "/opt/datadog-agent/logs/preinstall.log"
+	macosProcmgrLogPath     = "/opt/datadog-agent/logs/launchd_procmgr.log"
+
+	macosInstallDir        = "/opt/datadog-agent"
+	macosProcessesDir      = macosInstallDir + "/processes.d"
+	macosSysprobeProcess   = "datadog-agent-sysprobe"
+	macosSysprobeEntryPath = macosProcessesDir + "/" + macosSysprobeProcess + ".yaml"
 
 	// Lines omnibus/package-scripts/agent-dmg/preinst writes to its log.
 	macosPreinstPreRemoveRan    = "# Running the installed version's pre-remove"
@@ -89,10 +97,12 @@ func macosReadRemoteFile(t require.TestingT, client *common.MacOSTestClient, pat
 }
 
 // macosLogLaunchDaemonDiagnostics logs what is needed to understand a LaunchDaemon failure: the
-// tail of the postinstall log, the job definitions on disk and what launchd reports for each job.
+// tail of the postinstall and procmgr logs, the job definitions on disk and launchd's view of each job.
 func macosLogLaunchDaemonDiagnostics(t *testing.T, client *common.MacOSTestClient) {
 	out, _ := client.Execute("sudo tail -n 100 " + macosPostinstallLogPath + " 2>&1")
 	t.Logf("tail of %s:\n%s", macosPostinstallLogPath, out)
+	out, _ = client.Execute("sudo tail -n 100 " + macosProcmgrLogPath + " 2>&1")
+	t.Logf("tail of %s:\n%s", macosProcmgrLogPath, out)
 	out, _ = client.Execute("ls -le /Library/LaunchDaemons/ " + macosInstallerBinary + "* 2>&1")
 	t.Logf("job definitions and installer:\n%s", out)
 	for _, label := range append(append(append([]string{}, macosStableLaunchDaemons...), macosInstallerLaunchDaemon), macosUnexpectedLaunchDaemons...) {
@@ -101,6 +111,12 @@ func macosLogLaunchDaemonDiagnostics(t *testing.T, client *common.MacOSTestClien
 	}
 	out, _ = client.Execute("sudo " + macosProcmgrCLI + " status --json 2>&1")
 	t.Logf("dd-procmgr status:\n%s", out)
+	out, _ = client.Execute("sudo " + macosProcmgrCLI + " list 2>&1")
+	t.Logf("dd-procmgr list:\n%s", out)
+	out, _ = client.Execute("sudo /bin/ls -led " + macosInstallDir + " " + macosProcessesDir + " 2>&1")
+	t.Logf("install root and processes.d:\n%s", out)
+	out, _ = client.Execute("sudo /bin/ls -le " + macosProcessesDir + " 2>&1")
+	t.Logf("processes.d entries:\n%s", out)
 }
 
 // macosLogDiagnosticsOnFailure registers a cleanup that logs LaunchDaemon diagnostics if the test
@@ -124,11 +140,11 @@ func assertMacosInstallerPostinstSucceeded(t *testing.T, client *common.MacOSTes
 
 // assertMacosStableLaunchDaemons checks each stable LaunchDaemon is installed from the definition
 // the installer embeds, owned by root:wheel with mode 644, and loaded. It also checks that
-// dd-procmgrd answers on its socket and is supervising nothing.
+// dd-procmgrd answers on its socket and lists the inert system-probe entry without running it.
 func assertMacosStableLaunchDaemons(t *testing.T, client *common.MacOSTestClient) {
 	for _, label := range macosStableLaunchDaemons {
 		plist := macosLaunchDaemonPath(label)
-		expected, err := embedded.GetLaunchdJob(label)
+		expected, err := embedded.GetLaunchdJob(label, embedded.LaunchdStable)
 		require.NoError(t, err)
 		installed := macosReadRemoteFile(t, client, plist)
 		assert.Equal(t, string(expected), installed, "%s differs from the definition the installer embeds", plist)
@@ -147,29 +163,77 @@ func assertMacosStableLaunchDaemons(t *testing.T, client *common.MacOSTestClient
 		}
 	}, 60*time.Second, 2*time.Second)
 
-	assertMacosProcmgrAnswers(t, client)
+	assertMacosProcmgrAnswers(t, client, 1)
+	assertMacosProcmgrCatalogFiles(t, client)
 }
 
-// assertMacosProcmgrAnswers checks dd-procmgrd is up and its catalog is empty.
-//
-// status is the call that proves the socket works. describe needs a process name, and no
-// processes.d entry is shipped on macOS yet, so there is nothing to describe.
-func assertMacosProcmgrAnswers(t *testing.T, client *common.MacOSTestClient) {
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		out, err := client.Execute("sudo " + macosProcmgrCLI + " status --json")
+// assertMacosProcmgrAnswers checks dd-procmgrd lists the shipped entries, all skipped and none
+// running. auto_start_false must be the only skip reason: a missing binary would add path_missing.
+// It returns false when a non-fatal check failed; fatal checks stop the caller.
+func assertMacosProcmgrAnswers(t *testing.T, client *common.MacOSTestClient, expected int) bool {
+	ready := assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		out, err := client.Execute(macosBoundedProcmgrCommand(macosProcmgrRPCTimeout, "status --json"))
 		if !assert.NoError(c, err, "dd-procmgr status failed:\n%s", out) {
 			return
 		}
 		var status struct {
-			Ready          bool `json:"ready"`
-			TotalProcesses int  `json:"total_processes"`
+			Ready                  bool `json:"ready"`
+			TotalProcesses         int  `json:"total_processes"`
+			RunningProcesses       int  `json:"running_processes"`
+			SkippedProcesses       int  `json:"skipped_processes"`
+			InvalidConfigProcesses int  `json:"invalid_config_processes"`
 		}
 		if !assert.NoError(c, json.Unmarshal([]byte(strings.TrimSpace(out)), &status), "dd-procmgr status output:\n%s", out) {
 			return
 		}
 		assert.True(c, status.Ready, "dd-procmgrd is not ready:\n%s", out)
-		assert.Equal(c, 0, status.TotalProcesses, "dd-procmgrd should be supervising nothing yet:\n%s", out)
+		assert.Equal(c, expected, status.TotalProcesses, "dd-procmgrd should list the shipped catalog:\n%s", out)
+		assert.Equal(c, 0, status.RunningProcesses, "dd-procmgrd should be running nothing yet:\n%s", out)
+		assert.Equal(c, expected, status.SkippedProcesses, "every shipped entry should be skipped:\n%s", out)
+		assert.Equal(c, 0, status.InvalidConfigProcesses, "a shipped entry did not parse:\n%s", out)
 	}, 60*time.Second, 2*time.Second)
+
+	if expected != 1 {
+		return ready
+	}
+
+	out, err := client.Execute(macosBoundedProcmgrCommand(macosProcmgrRPCTimeout, "list --json"))
+	require.NoError(t, err, "dd-procmgr list failed:\n%s", out)
+	var list []struct {
+		Name        string   `json:"name"`
+		State       string   `json:"state"`
+		SkipReasons []string `json:"skip_reasons"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(out)), &list), "dd-procmgr list output:\n%s", out)
+	require.Len(t, list, 1, "dd-procmgr list output:\n%s", out)
+	ok := assert.Equal(t, macosSysprobeProcess, list[0].Name) && ready
+	ok = assert.Equal(t, "Skipped", list[0].State) && ok
+	ok = assert.Equal(t, []string{"auto_start_false"}, list[0].SkipReasons) && ok
+
+	out, err = client.Execute(macosBoundedProcmgrCommand(macosProcmgrRPCTimeout, "describe "+macosSysprobeProcess+" --json"))
+	require.NoError(t, err, "dd-procmgr describe failed:\n%s", out)
+	var detail struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(out)), &detail), "dd-procmgr describe output:\n%s", out)
+	ok = assert.Equal(t, macosInstallDir+"/embedded/bin/system-probe", detail.Command) && ok
+	ok = assert.Equal(t, []string{"run", "-c", macosInstallDir + "/etc"}, detail.Args) && ok
+	return ok
+}
+
+// assertMacosProcmgrCatalogFiles checks the owner and mode of the install root, processes.d,
+// and the entry.
+func assertMacosProcmgrCatalogFiles(t *testing.T, client *common.MacOSTestClient) {
+	for path, expected := range map[string]string{
+		macosInstallDir:        "root 755",
+		macosProcessesDir:      "root 755",
+		macosSysprobeEntryPath: "root 644",
+	} {
+		attributes, err := client.Execute("sudo /usr/bin/stat -f '%Su %Lp' " + path)
+		require.NoError(t, err)
+		assert.Equal(t, expected, strings.TrimSpace(attributes), "%s has the wrong owner or mode", path)
+	}
 }
 
 // assertMacosInstallerLaunchDaemon checks the installer loaded its own daemon's job, root:wheel 644,
@@ -203,12 +267,35 @@ func assertNoMacosUnexpectedLaunchDaemons(t *testing.T, client *common.MacOSTest
 	}
 }
 
+const macosPostinstallWorkDir = "/tmp/e2e-dmg-postinstall"
+
 // macosExtractPipelinePostinstall downloads this pipeline's .dmg and extracts the postinstall
-// script of the .pkg it ships, so the script can be re-run on its own. Returns the script's path on
-// the host.
+// script of the .pkg it ships. See macosExtractPostinstall.
 func macosExtractPipelinePostinstall(t *testing.T, client *common.MacOSTestClient, dmgURL string) string {
+	return macosExtractPostinstall(t, client, fmt.Sprintf(
+		"for i in 1 2 3 4 5; do curl -fsSL %s -o %s/agent.dmg && break || sleep $((2**i)); done", dmgURL, macosPostinstallWorkDir))
+}
+
+// macosExtractLocalPostinstall copies the local .dmg to the host and extracts the postinstall
+// script of the .pkg it ships. See macosExtractPostinstall.
+func macosExtractLocalPostinstall(t *testing.T, host *components.RemoteHost, client *common.MacOSTestClient, localDMG string) string {
+	const remoteDMG = "/tmp/e2e-postinstall-local-agent.dmg"
+	t.Cleanup(func() {
+		if _, err := client.Execute("rm -f " + remoteDMG); err != nil {
+			t.Logf("cleanup: failed to remove %s: %v", remoteDMG, err)
+		}
+	})
+	host.CopyFile(localDMG, remoteDMG)
+	return macosExtractPostinstall(t, client, fmt.Sprintf("cp %s %s/agent.dmg", remoteDMG, macosPostinstallWorkDir))
+}
+
+// macosExtractPostinstall runs fetchDMG to put a .dmg at <work dir>/agent.dmg, then extracts the
+// postinstall script of the .pkg it ships, so the script can be re-run on its own. Returns the
+// script's path on the host. A reinstall cannot be used to exercise the fallback: the .pkg
+// payload, which replaces the installer binary, is laid down before the postinstall script runs.
+func macosExtractPostinstall(t *testing.T, client *common.MacOSTestClient, fetchDMG string) string {
 	const (
-		workDir    = "/tmp/e2e-dmg-postinstall"
+		workDir    = macosPostinstallWorkDir
 		mountPoint = "/Volumes/e2e_datadog_agent"
 	)
 	t.Cleanup(func() {
@@ -219,7 +306,7 @@ func macosExtractPipelinePostinstall(t *testing.T, client *common.MacOSTestClien
 	client.MustExecuteOn(t, fmt.Sprintf(`set -e
 sudo rm -rf %[1]s
 mkdir -p %[1]s/scripts
-for i in 1 2 3 4 5; do curl -fsSL %[3]s -o %[1]s/agent.dmg && break || sleep $((2**i)); done
+%[3]s
 test -s %[1]s/agent.dmg
 sudo hdiutil detach %[2]s >/dev/null 2>&1 || true
 sudo hdiutil attach %[1]s/agent.dmg -mountpoint %[2]s -nobrowse >/dev/null
@@ -242,7 +329,7 @@ if [ ! -f %[1]s/scripts/postinstall ]; then
     find %[1]s/expanded -ls >&2
     exit 1
 fi
-`, workDir, mountPoint, dmgURL))
+`, workDir, mountPoint, fetchDMG))
 	return workDir + "/scripts/postinstall"
 }
 
@@ -252,19 +339,25 @@ fi
 // `installer -pkg` report a failed install. It does not touch the LaunchDaemons itself, so the
 // Agent left running before keeps running.
 //
-// The pipeline's own postinstall script is re-run on its own after the installer is removed or
-// replaced with one that always fails: a reinstall cannot be used, since the .pkg payload, which
-// replaces the installer binary, is laid down before the postinstall script runs.
+// The postinstall script of the build under test (the pipeline's .dmg, or the local .dmg named
+// by E2E_MACOS_LOCAL_DMG) is re-run on its own after the installer is removed or replaced with one
+// that always fails: a reinstall cannot be used, since the .pkg payload, which replaces the
+// installer binary, is laid down before the postinstall script runs.
 //
 // The ZY prefix runs this after the read-only tests and before TestZZUninstallAgent. Each case
 // restores the real installer and leaves the Agent healthy.
 func (m *macosInstallSuite) TestZYPostinstFailsWhenTheInstallerFails() {
-	params := installparams.NewParams(installparams.WithArch("x64"))
-	if params.PipelineID == "" {
-		m.T().Skip("E2E_PIPELINE_ID is not set: there is no pipeline .dmg to extract the postinstall script from")
-	}
 	macosTestClient := common.NewMacOSTestClient(m.Env().RemoteHost)
-	postinstall := macosExtractPipelinePostinstall(m.T(), macosTestClient, install.MacOSPipelineRepoURL(params.PipelineID, params.Arch)+"/datadog-agent-7-latest.dmg")
+	var postinstall string
+	if localDMG := stdos.Getenv(macosLocalDMGEnvVar); localDMG != "" {
+		postinstall = macosExtractLocalPostinstall(m.T(), m.Env().RemoteHost, macosTestClient, localDMG)
+	} else {
+		params := installparams.NewParams(installparams.WithArch(macosPipelineArch(m.Env().RemoteHost)))
+		if params.PipelineID == "" {
+			m.T().Skip("neither E2E_PIPELINE_ID nor " + macosLocalDMGEnvVar + " is set: there is no .dmg to extract the postinstall script from")
+		}
+		postinstall = macosExtractPipelinePostinstall(m.T(), macosTestClient, install.MacOSPipelineRepoURL(params.PipelineID, params.Arch)+"/datadog-agent-7-latest.dmg")
+	}
 
 	const savedInstaller = macosInstallerBinary + ".e2e-orig"
 	for _, tc := range []struct {
@@ -353,7 +446,7 @@ func (m *macosInstallSuite) TestZYReinstallSameVersion() {
 	agentPIDBefore := macosLaunchdPID(t, macosTestClient, "system/com.datadoghq.agent")
 	macosTestClient.MustExecuteOn(t, fmt.Sprintf("echo %q | sudo tee -a %s >/dev/null", marker, confFilePath))
 
-	install.MacOS(t, macosTestClient, installparams.WithUsername(m.Env().RemoteHost.Username), installparams.WithArch("x64"))
+	macosInstallAgentUnderTest(t, m.Env().RemoteHost, macosTestClient)
 	require.False(t, t.Failed(), "the reinstall failed")
 
 	assert.Equal(t, versionBefore, macosTestClient.MustExecuteOn(t, macosAgentBinary+" version"), "the same version should have been reinstalled")

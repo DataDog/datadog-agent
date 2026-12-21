@@ -6,6 +6,8 @@
 package observerimpl
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -14,22 +16,113 @@ import (
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 )
 
+// gatedPipelineDetector is implemented by kind-routed pipelines that track
+// relative-change gate rejections for telemetry.
+type gatedPipelineDetector interface {
+	drainGatedRejections() uint64
+}
+
 // relativeChangeGateName identifies the relative-change gate in telemetry.
 const relativeChangeGateName = "relative_change"
 
 const defaultStableMinRelativeChange = 0.05
+
+// StableScanMWConfig exposes the stable ScanMW tuning surface.
+type StableScanMWConfig struct {
+	MinPoints  int `json:"min_points"`
+	MaxPoints  int `json:"max_points"`
+	MinSegment int `json:"min_segment"`
+}
+
+// StableScanWelchConfig exposes the stable ScanWelch tuning surface.
+type StableScanWelchConfig struct {
+	MinPoints  int `json:"min_points"`
+	MaxPoints  int `json:"max_points"`
+	MinSegment int `json:"min_segment"`
+}
+
+// StableBOCPDConfig exposes the stable BOCPD tuning surface.
+type StableBOCPDConfig struct {
+	WarmupPoints int `json:"warmup_points"`
+	MaxRunLength int `json:"max_run_length"`
+}
 
 // StablePipelineConfig holds construction-time stable pipeline parameters.
 type StablePipelineConfig struct {
 	// MinRelativeChange is the minimum relative change between the before and
 	// after medians required to emit an anomaly. Zero disables the gate.
 	MinRelativeChange float64 `json:"min_relative_change"`
+	// ScanMW selects ScanMW when non-nil. An empty block uses defaults.
+	ScanMW *StableScanMWConfig `json:"scanmw,omitempty"`
+	// ScanWelch selects ScanWelch when non-nil. An empty block uses defaults.
+	ScanWelch *StableScanWelchConfig `json:"scanwelch,omitempty"`
+	// BOCPD selects BOCPD when non-nil. An empty block uses defaults.
+	BOCPD *StableBOCPDConfig `json:"bocpd,omitempty"`
 }
 
 // DefaultStablePipelineConfig gates stable detection at a 5% minimum change.
 func DefaultStablePipelineConfig() StablePipelineConfig {
 	return StablePipelineConfig{
 		MinRelativeChange: defaultStableMinRelativeChange,
+	}
+}
+
+// validateStableDetectorSelection enforces the single-detector rule.
+func validateStableDetectorSelection(cfg StablePipelineConfig) error {
+	selected := 0
+	for _, present := range []bool{cfg.ScanMW != nil, cfg.ScanWelch != nil, cfg.BOCPD != nil} {
+		if present {
+			selected++
+		}
+	}
+	if selected > 1 {
+		return errors.New("stable pipeline accepts at most one detector block")
+	}
+	return nil
+}
+
+// ParseStablePipelineConfigJSON decodes stable pipeline JSON configuration.
+func ParseStablePipelineConfigJSON(raw []byte) (*StablePipelineConfig, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	stable := DefaultStablePipelineConfig()
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&stable); err != nil {
+		return nil, fmt.Errorf("parse stable pipeline config: %w", err)
+	}
+	if err := validateStableDetectorSelection(stable); err != nil {
+		return nil, err
+	}
+	return &stable, nil
+}
+
+// newStableDetector selects the detector configured by stable-pipeline blocks.
+func newStableDetector(cfg StablePipelineConfig) (stableDetector, error) {
+	if err := validateStableDetectorSelection(cfg); err != nil {
+		return nil, err
+	}
+	switch {
+	case cfg.ScanMW != nil:
+		return NewScanMWDetector(ScanMWConfig{
+			MinPoints:  cfg.ScanMW.MinPoints,
+			MaxPoints:  cfg.ScanMW.MaxPoints,
+			MinSegment: cfg.ScanMW.MinSegment,
+		}), nil
+	case cfg.ScanWelch != nil:
+		return NewScanWelchDetector(ScanWelchConfig{
+			MinPoints:  cfg.ScanWelch.MinPoints,
+			MaxPoints:  cfg.ScanWelch.MaxPoints,
+			MinSegment: cfg.ScanWelch.MinSegment,
+		}), nil
+	case cfg.BOCPD != nil:
+		return newBOCPDDetector(BOCPDConfig{
+			WarmupPoints: cfg.BOCPD.WarmupPoints,
+			MaxRunLength: cfg.BOCPD.MaxRunLength,
+		}, true), nil
+	default:
+		return NewScanMWDetector(DefaultScanMWConfig()), nil
 	}
 }
 
@@ -63,6 +156,36 @@ func newStablePipeline(detector stableDetector, cfg StablePipelineConfig) (*Stab
 		gate = &relativeChangeGate{minChange: threshold}
 	}
 	return &StablePipeline{detector: detector, gate: gate}, nil
+}
+
+// effectiveConfig builds the post-normalization StablePipelineConfig lazily from
+// the live detector and gate. Kept alongside newStableDetector so detector
+// selection and effective-config resolution stay in sync.
+func (p *StablePipeline) effectiveConfig() StablePipelineConfig {
+	var cfg StablePipelineConfig
+	if p.gate != nil {
+		cfg.MinRelativeChange = p.gate.minChange
+	}
+	switch d := p.detector.(type) {
+	case *ScanMWDetector:
+		cfg.ScanMW = &StableScanMWConfig{
+			MinPoints:  d.config.MinPoints,
+			MaxPoints:  d.config.MaxPoints,
+			MinSegment: d.config.MinSegment,
+		}
+	case *ScanWelchDetector:
+		cfg.ScanWelch = &StableScanWelchConfig{
+			MinPoints:  d.config.MinPoints,
+			MaxPoints:  d.config.MaxPoints,
+			MinSegment: d.config.MinSegment,
+		}
+	case *BOCPDDetector:
+		cfg.BOCPD = &StableBOCPDConfig{
+			WarmupPoints: d.config.WarmupPoints,
+			MaxRunLength: d.config.MaxRunLength,
+		}
+	}
+	return cfg
 }
 
 // Name identifies the composed workflow and its detector, e.g.

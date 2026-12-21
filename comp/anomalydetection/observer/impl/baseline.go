@@ -10,10 +10,10 @@ import "sort"
 // BaselineConfig controls detector-specific baseline qualification windows.
 // DurationSec is the qualification duration after a detector becomes ready.
 type BaselineConfig struct {
-	Enabled          bool
-	DurationSec      int64
-	MuteNoisyMetrics bool
-	Verbose          bool // log each muted series when every baseline has completed
+	Enabled          bool  `json:"enabled"`
+	DurationSec      int64 `json:"duration_sec"`
+	MuteNoisyMetrics bool  `json:"mute_noisy_metrics"`
+	Verbose          bool  `json:"-"` // log each muted series when every baseline has completed
 }
 
 // DefaultBaselineConfig returns the default baseline config (enabled, 10m qualification, muting on).
@@ -83,8 +83,23 @@ func newBaselineController(cfg BaselineConfig, detectorNames []string) *baseline
 func detectorNames(detectors []detectorRegistration) []string {
 	names := make([]string, 0, len(detectors))
 	for _, registration := range detectors {
-		detector := registration.detector
-		names = append(names, detector.Name())
+		names = append(names, registration.detector.Name())
+	}
+	return names
+}
+
+// baselineDetectorNames gives each routed detector its own qualification window.
+// The outer pipeline name remains the workflow identity for diagnostics.
+func baselineDetectorNames(detectors []detectorRegistration) []string {
+	names := make([]string, 0, len(detectors))
+	for _, registration := range detectors {
+		if pipeline, ok := registration.detector.(*MetricPipeline); ok {
+			for _, route := range pipeline.registrations {
+				names = append(names, route.detector.Name())
+			}
+		} else {
+			names = append(names, registration.detector.Name())
+		}
 	}
 	return names
 }

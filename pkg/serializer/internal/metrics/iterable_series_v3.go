@@ -302,7 +302,7 @@ func (pb *payloadsBuilderV3) finishPayload() error {
 
 		compressedPayloadSize := pb.payloadHeaderSizeBound
 		uncompressedMetricDataSize := 0
-		for i := 0; i < numberOfColumns; i++ {
+		for i := range numberOfColumns {
 			uncompressedLen := pb.compressor.UncompressedLen(i)
 			compressedBytes := pb.compressor.CompressedBytes(i)
 
@@ -323,7 +323,7 @@ func (pb *payloadsBuilderV3) finishPayload() error {
 			return err
 		}
 
-		for i := 0; i < numberOfColumns; i++ {
+		for i := range numberOfColumns {
 			uncompressedLen := pb.compressor.UncompressedLen(i)
 			compressedBytes := pb.compressor.CompressedBytes(i)
 
@@ -448,8 +448,7 @@ func (pb *payloadsBuilderV3) writeSerie(serie *metrics.Serie) error {
 		return err
 	}
 
-	serie.PopulateDeviceField()
-	serie.PopulateResources()
+	serie.PopulateDeviceAndResources()
 
 	for {
 		pb.writeSerieToTxn(serie)
@@ -598,7 +597,7 @@ func (pb *payloadsBuilderV3) WriteDDSketch(meta metrics.DistributionMetadata, nu
 	}
 
 	pb.sketchStats = pb.sketchStats[:0]
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		// Must not hold k and n across loop iterations.
 		ts, cnt, min, max, sum, _, k, n := points.GetDDSketchPoint(i)
 		pb.sketchStats = append(pb.sketchStats, v3SketchStat{cnt: cnt, min: min, max: max, sum: sum})
@@ -698,7 +697,7 @@ func (pb *payloadsBuilderV3) WriteOtelExplicitHistogram(
 
 	pointKind := pointKindZero
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		_, haveMin, haveMax, haveSum, min, max, sum, _, bounds, _ := points.GetOtelExplicitHistogramPoint(i)
 
 		if haveSum {
@@ -723,7 +722,7 @@ func (pb *payloadsBuilderV3) WriteOtelExplicitHistogram(
 
 	pb.txn.Int64(columnType, typeValue)
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		ts, haveMin, haveMax, haveSum, min, max, sum, cnt, bounds, counts := points.GetOtelExplicitHistogramPoint(i)
 
 		pb.writePointCommon(ts)
@@ -818,7 +817,7 @@ func (pb *payloadsBuilderV3) WriteOtelExponentialHistogram(
 
 	pointKind := pointKindZero
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		_, haveMin, haveMax, haveSum, min, max, sum, zeroThr, _, _, _, _, _, _, _ := points.GetOtelExponentialHistogramPoint(i)
 
 		if haveMin {
@@ -841,7 +840,7 @@ func (pb *payloadsBuilderV3) WriteOtelExponentialHistogram(
 
 	pb.txn.Int64(columnType, typeValue)
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		ts, haveMin, haveMax, haveSum, min, max, sum, zeroThr, cnt, zeroCnt, scale, posOffs, negOffs, posCnt, negCnt := points.GetOtelExponentialHistogramPoint(i)
 
 		pb.writePointCommon(ts)
@@ -1086,12 +1085,15 @@ func (db *dictionaryBuilder) appendTagsSlice(tags []string) {
 }
 
 func (db *dictionaryBuilder) internTags1(prefixID int64, tags []string) int64 {
-	defer func() { db.tagsStringBuf = db.tagsStringBuf[:0] }()
-	db.tagsStringBuf = append(db.tagsStringBuf, tags...)
-	slices.Sort(db.tagsStringBuf)
+	sorted := tags
+	if !slices.IsSorted(tags) {
+		db.tagsStringBuf = append(db.tagsStringBuf[:0], tags...)
+		slices.Sort(db.tagsStringBuf)
+		sorted = db.tagsStringBuf
+	}
 
 	var hash1, hash2 uint64 = uint64(prefixID), 0
-	for _, s := range db.tagsStringBuf {
+	for _, s := range sorted {
 		hash1, hash2 = murmur3.SeedStringSum128(hash1, hash2, s)
 	}
 
@@ -1104,7 +1106,7 @@ func (db *dictionaryBuilder) internTags1(prefixID int64, tags []string) int64 {
 	if prefixID > 0 {
 		db.tagsBuffer = append(db.tagsBuffer, -prefixID)
 	}
-	db.appendTagsSlice(db.tagsStringBuf)
+	db.appendTagsSlice(sorted)
 	slices.Sort(db.tagsBuffer)
 	deltaEncode(db.tagsBuffer)
 

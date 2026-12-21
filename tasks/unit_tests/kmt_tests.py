@@ -1,11 +1,18 @@
+import json
 import os
+import shlex
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import invoke.exceptions as ie
+from invoke import Context
 
-from tasks.kernel_matrix_testing import compiler, platforms, tool, vmconfig
+from tasks import kmt
+from tasks.kernel_matrix_testing import compiler, infra, platforms, tool, vmconfig
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS
 from tasks.libs.types.arch import Arch
 
@@ -248,6 +255,112 @@ class TestCompilerUser(unittest.TestCase):
         exec_.assert_called_once_with("getent passwd 0", user="root")
 
 
+class TestCompilerGitMounts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.main = self.tmp / "main"
+        (self.main / ".git" / "objects" / "info").mkdir(parents=True)
+        self.repo_root = self.main
+        self.enterContext(patch.object(compiler, "get_repo_root", side_effect=lambda: self.repo_root))
+        self.ctx = MagicMock()
+        self.ctx.config.run = {"dry": False, "echo": False}
+        self.cc = compiler.CompilerImage(self.ctx, Arch.local())
+
+    def _worktree(self, gitdir: str | None = None) -> Path:
+        git_dir = self.main / ".git" / "worktrees" / "wt"
+        git_dir.mkdir(parents=True)
+        (git_dir / "commondir").write_text("../..\n")
+        wt = self.tmp / "wt"
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {gitdir or git_dir}\n")
+        self.repo_root = wt
+        return git_dir
+
+    def _docker_run_cmd(self) -> str:
+        """Run start() up to `docker run`, which fails, and return that command."""
+        self.enterContext(patch.object(compiler.CompilerImage, "is_loaded", False))
+        self.enterContext(patch.object(compiler.CompilerImage, "expected_image_name", "img"))
+        self.enterContext(patch.object(compiler.CompilerImage, "host_repository_cache", return_value=None))
+        self.enterContext(patch.object(compiler.CompilerImage, "host_go_caches", return_value={}))
+        self.ctx.run.side_effect = lambda cmd, **_: _result(not cmd.startswith("docker run"))
+        with self.assertRaises(ValueError):
+            self.cc.start()
+        return next(c.args[0] for c in self.ctx.run.call_args_list if c.args[0].startswith("docker run"))
+
+    def test_clone_mounts_only_repo_root(self):
+        cmd = self._docker_run_cmd()
+        self.assertIn(f"source={self.main},target={compiler.CONTAINER_AGENT_PATH}", cmd)
+        self.assertEqual(cmd.count("--mount"), 1)
+
+    def test_worktree_mounts_common_dir_at_same_path(self):
+        self._worktree()
+        common = self.main / ".git"
+        cmd = self._docker_run_cmd()
+        self.assertIn(f"source={self.repo_root},target={compiler.CONTAINER_AGENT_PATH}", cmd)
+        self.assertIn(f"type=bind,source={common},target={common}", cmd)
+
+    def test_worktree_with_relative_gitdir_is_refused(self):
+        self._worktree(gitdir="../main/.git/worktrees/wt")
+        with self.assertRaises(ie.Exit):
+            self.cc.host_git_mounts()
+
+    def test_missing_git_dir_is_refused(self):
+        self.repo_root = self.tmp
+        with self.assertRaises(ie.Exit):
+            self.cc.host_git_mounts()
+
+    def test_absolute_alternates_are_mounted(self):
+        store = self.tmp / "store" / "objects"
+        (self.main / ".git" / "objects" / "info" / "alternates").write_text(f"# comment\n{store}\n")
+        self.assertEqual(self.cc.host_git_mounts(), [store])
+
+    def test_relative_alternates_are_refused(self):
+        (self.main / ".git" / "objects" / "info" / "alternates").write_text("../../store/objects\n")
+        with self.assertRaises(ie.Exit):
+            self.cc.host_git_mounts()
+
+    def _inspect(self, mounts: list[dict]):
+        self.enterContext(patch.object(compiler.CompilerImage, "is_loaded", True))
+        self.ctx.run.return_value = _result(True, json.dumps(mounts))
+
+    def test_container_from_same_worktree_is_reused(self):
+        self._worktree()
+        common = str(self.main / ".git")
+        self._inspect(
+            [
+                {"Source": str(self.repo_root), "Destination": compiler.CONTAINER_AGENT_PATH},
+                {"Source": common, "Destination": common},
+            ]
+        )
+        self.cc.ensure_mounts_current_repo()
+
+    def test_container_from_other_checkout_is_refused(self):
+        self._worktree()
+        self._inspect([{"Source": str(self.main), "Destination": compiler.CONTAINER_AGENT_PATH}])
+        with self.assertRaises(ie.Exit):
+            self.cc.ensure_mounts_current_repo()
+
+    def test_chained_alternates_are_mounted_once(self):
+        first = self.tmp / "first" / "objects"
+        second = self.tmp / "second" / "objects"
+        (first / "info").mkdir(parents=True)
+        (second / "info").mkdir(parents=True)
+        (self.main / ".git" / "objects" / "info" / "alternates").write_text(f"{first}\n")
+        (first / "info" / "alternates").write_text(f"{second}\n")
+        (second / "info" / "alternates").write_text(f"{first}\n")  # cycle back to the first store
+        self.assertEqual(self.cc.host_git_mounts(), [first, second])
+
+    def test_other_checkout_is_refused_before_image_refresh(self):
+        self._worktree()
+        self._inspect([{"Source": str(self.main), "Destination": compiler.CONTAINER_AGENT_PATH}])
+        self.enterContext(patch.object(compiler.CompilerImage, "running_image_name", "old"))
+        self.enterContext(patch.object(compiler.CompilerImage, "expected_image_name", "new"))
+        start = self.enterContext(patch.object(compiler.CompilerImage, "start"))
+        with self.assertRaises(ie.Exit):
+            compiler.get_compiler(self.ctx)
+        start.assert_not_called()
+
+
 def _proc(code: int) -> MagicMock:
     return MagicMock(returncode=code)
 
@@ -332,3 +445,172 @@ class TestAuthenticateSudo(unittest.TestCase):
         run.side_effect = [_proc(1), _proc(1)]
         with self.assertRaises(ie.Exit):
             tool.authenticate_sudo()
+
+
+class TestBuildTestExtraEnv(unittest.TestCase):
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_adds_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", None),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890",
+        )
+        mock_ancestor.assert_called_once_with(ctx, "HEAD")
+
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_preserves_user_extra_env_override(self, _mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", "FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom"),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890 FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom",
+        )
+
+    @patch("tasks.kmt.get_common_ancestor")
+    def test_system_probe_skips_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", None), "")
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", "FOO=1"), "FOO=1")
+        mock_ancestor.assert_not_called()
+
+
+class TestLibvirtDomainRunCmdQuoting(unittest.TestCase):
+    def _run_ssh_command(self, user: str, remote_cmd: str, arch: str = "local") -> list[str]:
+        ctx = MagicMock()
+        ctx.run.return_value = MagicMock(ok=True)
+        instance = infra.HostInstance("127.0.0.1", arch, "/tmp/host_key")
+        domain = infra.LibvirtDomain("10.0.0.2", "vm-1", "ubuntu", [], "/tmp/key", arch, instance, user=user)
+
+        domain.run_cmd(ctx, remote_cmd)
+        ssh_cmd = ctx.run.call_args.args[0]
+
+        # Parse the local ssh command with a real POSIX shell and capture the remote command arg.
+        local_argv = shlex.split(ssh_cmd)
+        remote_shell_cmd = local_argv[-1]
+        if user != "root":
+            sudo_argv = shlex.split(remote_shell_cmd)
+            self.assertEqual(sudo_argv[:3], ["sudo", "bash", "-c"])
+            remote_shell_cmd = sudo_argv[3]
+
+        # Execute the remote command string under bash with a stub that prints argv as JSON.
+        script = "set -- " + remote_shell_cmd + '; python3 -c "import json, sys; print(json.dumps(sys.argv[1:]))" "$@"'
+        out = subprocess.check_output(["/bin/bash", "-c", script], text=True)
+        return json.loads(out)
+
+    @patch("tasks.libs.common.utils.is_windows", return_value=False)
+    def test_extra_env_with_spaces_survives_ssh_as_single_arg(self, _is_windows):
+        extra_env = "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef FOO=1"
+        init_cmd = infra.join_command(
+            ["/opt/micro-vm-init.sh", "-extra-env", extra_env, "-test-tools", "/opt/testing-tools"]
+        )
+
+        for user, arch in (("root", "local"), ("ubuntu", "local"), ("root", "x86_64")):
+            with self.subTest(user=user, arch=arch):
+                argv = self._run_ssh_command(user, init_cmd, arch=arch)
+                self.assertEqual(
+                    argv,
+                    ["/opt/micro-vm-init.sh", "-extra-env", extra_env, "-test-tools", "/opt/testing-tools"],
+                )
+
+    @patch("tasks.libs.common.utils.is_windows", return_value=False)
+    def test_braces_in_remote_cmd_survive_format_substitution(self, _is_windows):
+        remote_cmd = infra.join_command(["echo", "{literal}"])
+        argv = self._run_ssh_command("root", remote_cmd)
+        self.assertEqual(argv, ["echo", "{literal}"])
+
+
+class TestLocalBazelPrepare(unittest.TestCase):
+    def test_prepare_fail_fast_unsupported_host(self):
+        ctx = Context()
+        arm64, amd64 = Arch.from_str("arm64"), Arch.from_str("x86_64")
+        for host_os in ("Darwin", "Linux"):
+            with (
+                patch.object(kmt.platform, "system", return_value=host_os),
+                patch.object(kmt.Arch, "local", return_value=arm64),
+                patch.object(kmt, "get_target_domains") as mock_domains,
+                patch.object(kmt, "get_compiler") as mock_compiler,
+                patch.object(kmt, "bazel") as mock_bazel,
+                self.assertRaises(ie.Exit) as cm,
+            ):
+                kmt.prepare(ctx, "system-probe", stack="st", arch=amd64, ci=False, compile_only=False)
+            msg = str(cm.exception)
+            self.assertIn("requires a matching x86_64 host", msg)
+            self.assertNotIn("Linux x86_64 host", msg)
+            mock_domains.assert_not_called()
+            mock_compiler.assert_not_called()
+            mock_bazel.assert_not_called()
+
+    def test_prepare_local_vs_ci_dispatch(self):
+        ctx = MagicMock()
+        amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            destdir = f"--destdir={tmp_path / 'kmt-deps/st/x86_64'}"
+            with (
+                patch.object(kmt.KMTPaths, "repo_root", new_callable=lambda: property(lambda _self: tmp_path)),
+                patch.object(kmt, "bazel") as mock_bazel,
+                patch.object(kmt, "get_compiler") as mock_get_compiler,
+                patch.object(kmt, "kmt_sysprobe_prepare") as mock_ci_sysprobe,
+                patch.object(kmt.platform, "system", return_value="Linux"),
+                patch.object(kmt.Arch, "local", return_value=amd64),
+            ):
+                kmt._prepare(ctx, "st", "system-probe", amd64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_bazel.assert_called_once_with(
+                    "run", "--//bazel/kmt:packages=./pkg/ebpf", "//bazel/kmt:install_sysprobe_x86_64", "--", destdir
+                )
+                mock_get_compiler.assert_not_called()
+
+                mock_bazel.reset_mock()
+                kmt._prepare(ctx, "st", "security-agent", amd64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_bazel.assert_called_once_with("run", "//bazel/kmt:install_secagent_x86_64", "--", destdir)
+                mock_get_compiler.assert_not_called()
+
+                mock_bazel.reset_mock()
+                kmt._prepare(ctx, "ci", "system-probe", amd64, packages=None, ci=True, compile_only=True)
+                mock_ci_sysprobe.assert_called_once_with(ctx, amd64, ci=True)
+                mock_bazel.assert_not_called()
+                mock_get_compiler.assert_not_called()
+
+            container_destdir = f"{kmt.CONTAINER_AGENT_PATH}/kmt-deps/st/arm64"
+            with (
+                patch.object(kmt.KMTPaths, "repo_root", new_callable=lambda: property(lambda _self: tmp_path)),
+                patch.object(kmt, "bazel") as mock_bazel,
+                patch.object(kmt, "get_compiler") as mock_get_compiler,
+                patch.object(kmt.platform, "system", return_value="Darwin"),
+                patch.object(kmt.Arch, "local", return_value=arm64),
+            ):
+                kmt._prepare(ctx, "st", "system-probe", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_get_compiler.assert_called_once_with(ctx)
+                mock_get_compiler.return_value.exec.assert_called_once_with(
+                    f"bazel run --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
+                    run_dir=kmt.CONTAINER_AGENT_PATH,
+                    buildbarn_token=True,
+                )
+                mock_bazel.assert_not_called()
+
+                mock_get_compiler.reset_mock()
+                kmt._prepare(ctx, "st", "security-agent", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_get_compiler.return_value.exec.assert_called_once_with(
+                    f"bazel run //bazel/kmt:install_secagent_arm64 -- --destdir={container_destdir}",
+                    run_dir=kmt.CONTAINER_AGENT_PATH,
+                    buildbarn_token=True,
+                )
+                mock_bazel.assert_not_called()
+
+    def test_test_preflights_all_archs_before_prepare(self):
+        ctx = Context()
+        amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
+        domains = [MagicMock(arch="x86_64"), MagicMock(arch="arm64")]
+        for host_os, host_arch, foreign_arch in (("Linux", amd64, arm64), ("Darwin", arm64, amd64)):
+            for used_archs in ([host_arch, foreign_arch], [foreign_arch, host_arch]):
+                with (
+                    patch.object(kmt.platform, "system", return_value=host_os),
+                    patch.object(kmt.Arch, "local", return_value=host_arch),
+                    patch.object(kmt, "get_kmt_or_alien_stack", return_value="st"),
+                    patch.object(kmt, "get_target_domains", return_value=domains),
+                    patch.object(kmt, "get_archs_in_domains", return_value=used_archs),
+                    patch.object(kmt, "_prepare") as mock_prepare,
+                    self.assertRaises(ie.Exit) as cm,
+                ):
+                    kmt.test(ctx, component="system-probe", stack="st")
+                self.assertIn(f"requires a matching {foreign_arch.kmt_arch} host", str(cm.exception))
+                mock_prepare.assert_not_called()

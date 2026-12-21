@@ -53,15 +53,12 @@ func ExtractDeployment(ctx processors.ProcessorContext, d *appsv1.Deployment) *m
 	deploy.ConditionMessage = extractDeploymentConditionMessage(d.Status.Conditions)
 
 	if len(d.Status.Conditions) > 0 {
-		deployConditions, conditionTags := extractDeploymentConditions(d)
-		deploy.Conditions = deployConditions
-		deploy.Tags = append(deploy.Tags, conditionTags...)
+		deploy.Conditions = extractDeploymentConditions(d)
 	}
 
 	deploy.ResourceRequirements = ExtractPodTemplateResourceRequirements(d.Spec.Template)
 
-	deploy.Tags = append(deploy.Tags, transformers.RetrieveUnifiedServiceTags(d.ObjectMeta.Labels)...)
-	deploy.Tags = append(deploy.Tags, transformers.RetrieveTeamTag(d.ObjectMeta.Labels, d.ObjectMeta.Annotations)...)
+	deploy.Tags = append(deploy.Tags, DeploymentTags(d)...)
 
 	return &deploy
 }
@@ -93,12 +90,19 @@ func extractDeploymentConditionMessage(conditions []appsv1.DeploymentCondition) 
 	return ""
 }
 
-// extractDeploymentConditions iterates over deployment conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractDeploymentConditions(p *appsv1.Deployment) ([]*model.DeploymentCondition, []string) {
+// DeploymentTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func DeploymentTags(p *appsv1.Deployment) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractDeploymentConditions returns the payload representation of the conditions.
+func extractDeploymentConditions(p *appsv1.Deployment) []*model.DeploymentCondition {
 	conditions := make([]*model.DeploymentCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.DeploymentCondition{
@@ -116,10 +120,7 @@ func extractDeploymentConditions(p *appsv1.Deployment) ([]*model.DeploymentCondi
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

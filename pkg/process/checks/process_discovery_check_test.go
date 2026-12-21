@@ -184,3 +184,27 @@ func TestPidMapToProcDiscoveriesScrubbed(t *testing.T) {
 		})
 	}
 }
+
+// TestProcessDiscoveryCheckAgesScrubber checks that a sensitive word added
+// after a process was first scrubbed hides its value once the cache resets.
+func TestProcessDiscoveryCheckAgesScrubber(t *testing.T) {
+	check, probe := processDiscoveryCheckWithMockProbe(t)
+	check.maxBatchSize = 10
+	proc := makeProcessWithCreateTime(1, "mysqld --user=root", time.Now().Unix())
+	probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(map[int32]*procutil.Process{1: proc}, nil)
+	run := func() []string {
+		result, err := check.Run(testGroupID(0), nil)
+		require.NoError(t, err)
+		require.Len(t, result.Payloads(), 1)
+		procs := result.Payloads()[0].(*model.CollectorProcDiscovery).ProcessDiscoveries
+		require.Len(t, procs, 1)
+		return procs[0].Command.Args
+	}
+
+	assert.Equal(t, []string{"mysqld", "--user=root"}, run())
+	check.scrubber.AddCustomSensitiveWords([]string{"user"})
+	for n := 2; n <= 25; n++ {
+		require.Equal(t, []string{"mysqld", "--user=root"}, run(), "run %d", n)
+	}
+	assert.Equal(t, []string{"mysqld", "--user=********"}, run(), "run 26")
+}

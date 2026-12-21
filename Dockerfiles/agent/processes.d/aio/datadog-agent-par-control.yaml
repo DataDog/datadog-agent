@@ -12,15 +12,22 @@ condition_config_any:
   - path: /etc/datadog-agent/datadog.yaml
     keys:
       - private_action_runner.split_enabled
-# FIPS falls back to the monolith, so split stays down.
+# PAR is not supported in FIPS, so split stays down.
 condition_config_none:
   - path: /etc/datadog-agent/datadog.yaml
     keys:
       - fips.enabled
-# par-control drains for at most 170 seconds, including terminal publication.
-stop_timeout: 180
+# par-control drains for 60s, then gets 5s to publish interrupted results.
+stop_timeout: 70
 restart: on-failure
 restart_sec: 2
+# A bootstrap failure (e.g. an executor configuration error) exits after a few
+# seconds. With the default 1-second runtime_success_sec that counts as a
+# healthy run, so the delay would reset to restart_sec on every cycle and
+# par-control would restart every ~3s forever. Only a run of at least a minute
+# counts as healthy, so repeated failures back off up to restart_max_delay_sec.
+runtime_success_sec: 60
+restart_max_delay_sec: 300
 start_limit_interval_sec: 10
 start_limit_burst: 5
 env:

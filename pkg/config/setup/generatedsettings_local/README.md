@@ -18,7 +18,7 @@ The `*.go` files other than `doc.go` (`all_settings.go`, `generated.go`,
   `BUILD.bazel`.
 
 Do not edit them by hand. Any change is overwritten by the next build. To
-change a setting, edit the schema (see `doc/how-to/agent-schema/settings.md`).
+change a setting, edit the schema (see `doc/impl/framework/config/setting.md`).
 
 ## Committed files
 
@@ -28,5 +28,5 @@ change a setting, edit the schema (see `doc/how-to/agent-schema/settings.md`).
   resolvable on a fresh checkout, before codegen has run. Update it only when the
   generated code starts depending on a new module.
 
-The committed snapshot in `../generatedsettings` is refreshed automatically by
-release automation. Do not refresh it in your PRs (see its README).
+The committed snapshot in `../generatedsettings` is regenerated automatically by
+release automation for every RC and final version. Do not refresh it in your PRs (see its README).

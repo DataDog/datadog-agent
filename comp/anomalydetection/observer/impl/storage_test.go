@@ -745,7 +745,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Writer goroutine: continuously add data.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
@@ -753,7 +753,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Reader goroutine: call Namespaces() concurrently.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.Namespaces()
 		}
 	}()
@@ -769,14 +769,14 @@ func TestFindingH1_StorageTimeBoundsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_, _, _ = s.TimeBounds()
 		}
 	}()
@@ -792,14 +792,14 @@ func TestFindingH1_StorageMaxTimestampRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.MaxTimestamp()
 		}
 	}()
@@ -815,14 +815,14 @@ func TestFindingH1_StorageListAllSeriesCompactRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.ListAllSeriesCompact()
 		}
 	}()
@@ -1100,7 +1100,7 @@ func TestTimeSeriesStorage_SeriesRefIndexBoundedUnderChurn(t *testing.T) {
 	s := newTimeSeriesStorage()
 	lastRef := observer.SeriesRef(-1)
 
-	for i := 0; i < 1_000; i++ {
+	for i := range 1_000 {
 		res := s.Add("workload", fmt.Sprintf("churn-%d", i), 1, int64(i), nil)
 		require.Greater(t, res.Ref, lastRef, "new refs must be monotonic and never reused")
 		lastRef = res.Ref
@@ -1292,7 +1292,7 @@ func TestTimeSeriesStorage_TagIntern_IgnoresDuplicateCompositeTags(t *testing.T)
 func TestTimeSeriesStorage_TagIntern_Cap(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	for i := 0; i < tagInternMaxSize; i++ {
+	for i := range tagInternMaxSize {
 		s.Add("ns", fmt.Sprintf("m%d", i), 1.0, 1000, []string{fmt.Sprintf("unique:tag%d", i)})
 	}
 	assert.Equal(t, tagInternMaxSize, s.TagInternedCount(), "pool should be at cap")
@@ -1543,11 +1543,37 @@ func TestStorageSeriesCountByKind(t *testing.T) {
 	s.AddWithKeyAndHostComposite(observer.TelemetryNamespace, "internal", "", 1, 1, tagset.CompositeTags{}, 4, metrics.GaugeType)
 	s.SetSeriesKind(stable, observer.STABLE)
 	s.SetSeriesKind(linear, observer.LINEAR)
-	require.Equal(t, [metricKindCount]uint64{0, 0, 1, 1}, s.SeriesCountByKind())
+	require.Equal(t, [metricKindCount]uint64{1, 0, 1, 1}, s.SeriesCountByKind())
 	s.SetSeriesKind(stable, observer.UNKNOWN)
-	require.Equal(t, [metricKindCount]uint64{0, 1, 0, 1}, s.SeriesCountByKind())
+	require.Equal(t, [metricKindCount]uint64{1, 1, 0, 1}, s.SeriesCountByKind())
 	s.ResetSeriesKinds()
-	require.Equal(t, [metricKindCount]uint64{2, 0, 0, 0}, s.SeriesCountByKind())
+	require.Equal(t, [metricKindCount]uint64{3, 0, 0, 0}, s.SeriesCountByKind())
 	s.RemoveSeriesByRefs([]observer.SeriesRef{linear})
-	require.Equal(t, [metricKindCount]uint64{1, 0, 0, 0}, s.SeriesCountByKind())
+	require.Equal(t, [metricKindCount]uint64{2, 0, 0, 0}, s.SeriesCountByKind())
+}
+
+func TestTimeSeriesStorage_RemoveSeriesByMetricNameIndexConsistency(t *testing.T) {
+	s := newTimeSeriesStorage()
+
+	r1 := s.Add("ns", "pat.a", 1, 1, []string{"env:a"}).Ref
+	r2 := s.Add("ns", "pat.a", 1, 2, []string{"env:b"}).Ref
+	r3 := s.Add("ns", "pat.a", 1, 3, []string{"env:c"}).Ref
+	otherNS := s.Add("other", "pat.a", 1, 4, []string{"env:a"}).Ref
+	otherName := s.Add("ns", "pat.b", 1, 5, []string{"env:a"}).Ref
+
+	// Remove middle slot via RemoveSeriesByRefs to exercise swap-with-last index update.
+	require.Equal(t, []observer.SeriesRef{r2}, s.RemoveSeriesByRefs([]observer.SeriesRef{r2}))
+
+	// Remove remaining variants of ("ns", "pat.a") via indexed metric-name lookup.
+	removed := s.RemoveSeriesByMetricName("ns", "pat.a")
+	require.ElementsMatch(t, []observer.SeriesRef{r1, r3}, removed)
+	require.Empty(t, s.RemoveSeriesByMetricName("ns", "pat.a"))
+
+	// Unrelated namespace and metric name remain untouched and indexed.
+	require.NotNil(t, s.GetSeriesMeta(otherNS))
+	require.NotNil(t, s.GetSeriesMeta(otherName))
+	require.Equal(t, 2, s.TotalSeriesCount())
+	require.Equal(t, []observer.SeriesRef{otherNS}, s.RemoveSeriesByMetricName("other", "pat.a"))
+	require.Equal(t, []observer.SeriesRef{otherName}, s.RemoveSeriesByMetricName("ns", "pat.b"))
+	require.Empty(t, s.seriesByMetricName)
 }

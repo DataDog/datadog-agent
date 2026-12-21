@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/api/loader"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
 	"github.com/DataDog/datadog-agent/pkg/trace/info"
+	"github.com/DataDog/datadog-agent/pkg/trace/log"
 	"github.com/DataDog/datadog-agent/pkg/trace/sampler"
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/trace/testutil"
@@ -202,11 +203,9 @@ func TestServerShutdown(t *testing.T) {
 	wg := &sync.WaitGroup{}
 
 	// Send requests to both TCP and UDS endpoints
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < 200; n++ {
+	for range 50 {
+		wg.Go(func() {
+			for range 200 {
 				// Send to TCP endpoint
 				req, _ := http.NewRequest("POST", fmt.Sprintf("http://%s/v0.4/traces", receiver.Addr()), bytes.NewReader(bts))
 				req.Header.Set("Content-Type", "application/msgpack")
@@ -223,7 +222,7 @@ func TestServerShutdown(t *testing.T) {
 					resp.Body.Close()
 				}
 			}
-		}()
+		})
 	}
 
 	time.Sleep(100 * time.Millisecond)
@@ -975,6 +974,42 @@ func TestReceiverV1DecodingError(t *testing.T) {
 	assert.EqualValues(traceCount, r.Stats.GetTagStats(info.Tags{EndpointVersion: "v1.0"}).TracesDropped.DecodingError.Load())
 }
 
+// TestReceiverV1DuplicateStreamingString verifies that a v1 payload re-sending a string inline is
+// counted as dropped with the duplicate_streaming_string reason, not as a generic decoding error.
+func TestReceiverV1DuplicateStreamingString(t *testing.T) {
+	conf := newTestReceiverConfig()
+	r := newTestReceiverFromConfig(conf)
+	server := httptest.NewServer(r.handleWithVersion(V10, r.handleTraces))
+	defer server.Close()
+
+	// A tracer payload whose explicit string table (field 1) lists "a" twice.
+	var data []byte
+	data = msgp.AppendMapHeader(data, 1)
+	data = msgp.AppendUint32(data, 1)
+	data = msgp.AppendArrayHeader(data, 3)
+	data = msgp.AppendString(data, "")
+	data = msgp.AppendString(data, "a")
+	data = msgp.AppendString(data, "a")
+
+	req, err := http.NewRequest("POST", server.URL, bytes.NewBuffer(data))
+	require.NoError(t, err)
+	traceCount := 10
+	req.Header.Set(header.TraceCount, strconv.Itoa(traceCount))
+	req.Header.Set("Content-Type", "application/msgpack")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(body), "duplicate streaming string")
+	dropped := r.Stats.GetTagStats(info.Tags{EndpointVersion: "v1.0"}).TracesDropped
+	assert.EqualValues(t, traceCount, dropped.DuplicateStreamingString.Load())
+	assert.Zero(t, dropped.DecodingError.Load())
+}
+
 func TestReceiverTagStatsBoundsKeyLength(t *testing.T) {
 	r := newTestReceiverFromConfig(newTestReceiverConfig())
 
@@ -1558,9 +1593,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 				req.Header.Set(header.ComputedStats, "false")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1571,7 +1604,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -1635,7 +1668,7 @@ func TestHandleTraces(t *testing.T) {
 	// response recorder
 	handler := receiver.handleWithVersion(v04, receiver.handleTraces)
 
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		// consume the traces channel without doing anything
 		select {
 		case <-receiver.outV1:
@@ -1847,9 +1880,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 				req.Header.Set(header.ComputedTopLevel, "yes")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1860,7 +1891,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -2060,10 +2091,10 @@ func buildV05Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 		14: "_sampling_priority_v1",
 	}
 	traces := make([][][12]interface{}, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		spans := make([][12]interface{}, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {
@@ -2112,10 +2143,10 @@ var benchIDProvider = NewIDProvider("", func(_ origindetection.OriginInfo) (stri
 func buildV04Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 	b.Helper()
 	traces := make(pb.Traces, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		trace := make(pb.Trace, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {
@@ -2767,4 +2798,80 @@ func msgpTraces(t *testing.T, traces pb.Traces) []byte {
 		t.Fatal(err)
 	}
 	return bts
+}
+
+// headerContainerIDProvider returns the container ID that the request header
+// gives, like the real provider does for tracers that send it.
+type headerContainerIDProvider struct{}
+
+func (headerContainerIDProvider) GetContainerID(_ context.Context, h http.Header) string {
+	return h.Get(header.ContainerID)
+}
+
+func TestDecodeErrorLogNamesClient(t *testing.T) {
+	var output bytes.Buffer
+	oldLogger := log.SetLogger(log.NewBufferLogger(&output))
+	t.Cleanup(func() { log.SetLogger(oldLogger) })
+
+	// The request sets the lang and tracer version headers, and the container
+	// has more tags. The log line has neither: the lang and tracer version are
+	// already tags on the receiver metrics, and the other tags do not name the app.
+	for name, features := range map[string][]string{
+		"v1":     nil,
+		"legacy": {"disable-convert-traces"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output.Reset()
+			conf := newTestReceiverConfigWithFeatures(features...)
+			conf.MaxRequestBytes = 2
+			conf.ContainerTags = func(cid string) ([]string, error) {
+				require.Equal(t, "abc123", cid)
+				return []string{"service:checkout", "kube_namespace:shop", "kube_deployment:checkout", "pod_name:checkout-7d9f-x2", "container_name:app", "short_image:checkout", "image_id:sha256:deadbeef", "kube_ownerref_kind:replicaset"}, nil
+			}
+			r := newTestReceiverFromConfig(conf)
+			r.containerIDProvider = headerContainerIDProvider{}
+
+			req := httptest.NewRequest(http.MethodPost, "/v0.4/traces", strings.NewReader(" []"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(header.ContainerID, "abc123")
+			req.Header.Set(header.Lang, "go")
+			req.Header.Set(header.TracerVersion, "v1.2.3")
+			req.RemoteAddr = "10.1.2.3:41234"
+			rec := httptest.NewRecorder()
+			r.handleWithVersion(v04, r.handleTraces).ServeHTTP(rec, req)
+			require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+
+			_, line, found := strings.Cut(output.String(), "[ERROR] ")
+			require.True(t, found, "no error logged: %s", output.String())
+			assert.Equal(t, `Cannot decode v0.4 traces payload (content_length:3, remote_addr:"10.1.2.3:41234", container_id:"abc123", service:"checkout", kube_namespace:"shop", kube_deployment:"checkout", pod_name:"checkout-7d9f-x2", container_name:"app", short_image:"checkout"): read limit reached`, line)
+		})
+	}
+}
+
+func TestDecodeErrorClientQuotesTagValues(t *testing.T) {
+	conf := newTestReceiverConfig()
+	conf.ContainerTags = func(string) ([]string, error) {
+		return []string{"service:fake\n2026-01-01 00:00:00 UTC | TRACE | ERROR | forged line"}, nil
+	}
+	r := newTestReceiverFromConfig(conf)
+	r.containerIDProvider = headerContainerIDProvider{}
+	req := httptest.NewRequest(http.MethodPost, "/v0.4/traces", nil)
+	req.Header.Set(header.ContainerID, "abc123")
+	got := r.decodeErrorClient(req)
+	assert.NotContains(t, got, "\n")
+	assert.Contains(t, got, `service:"fake\n2026-01-01 00:00:00 UTC | TRACE | ERROR | forged line"`)
+}
+
+func TestDecodeErrorLogWithoutContainer(t *testing.T) {
+	conf := newTestReceiverConfig()
+	conf.ContainerTags = func(string) ([]string, error) {
+		t.Fatal("container tags must not be looked up without a container ID")
+		return nil, nil
+	}
+	r := newTestReceiverFromConfig(conf)
+	r.containerIDProvider = headerContainerIDProvider{}
+	req := httptest.NewRequest(http.MethodPost, "/v0.4/traces", nil)
+	req.ContentLength = 42
+	req.RemoteAddr = "@"
+	assert.Equal(t, `content_length:42, remote_addr:"@", container_id:""`, r.decodeErrorClient(req))
 }

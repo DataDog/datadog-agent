@@ -7,13 +7,13 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend",
     visibility = ["//visibility:public"],
     deps = [
-        "//test/e2e-framework/components/os",
-        "//test/e2e-framework/testing/environments",
+        "//test/new-e2e/tests/fleet/framework/daemon",
+        "//test/new-e2e/tests/fleet/framework/packages",
         "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_google_go_containerregistry//pkg/crane",
         "@com_github_google_go_containerregistry//pkg/v1:pkg",
+        "@com_github_hashicorp_go_version//:go-version",
         "@com_github_stretchr_testify//require",
-        "@org_golang_x_crypto//nacl/box",
         "@org_golang_x_mod//semver",
     ],
 )
@@ -23,5 +23,8 @@ dd_agent_go_test(
     srcs = ["backend_test.go"],
     embed = [":backend"],
     tags = ["go_link:enormous"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//test/new-e2e/tests/fleet/framework/daemon",
+        "@com_github_stretchr_testify//require",
+    ],
 )

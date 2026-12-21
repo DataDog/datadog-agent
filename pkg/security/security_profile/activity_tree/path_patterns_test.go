@@ -850,7 +850,7 @@ func TestInsertFileEvent_PatternAbsorbsVariants(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	count := stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
 		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
 	}
@@ -977,12 +977,14 @@ func TestFinalizePatterns_RecordsMovedNodes(t *testing.T) {
 	require.NotNil(t, pattern)
 	want := &pattern.Children["file"].NodeBase
 	for _, leaf := range leaves {
+		assert.Same(t, want, leaf.Live(), "a folded node should lead to the node that absorbed it")
 		if to, ok := moved[leaf]; ok {
 			leaf = to
 		}
 		assert.Same(t, want, leaf)
 	}
 	assert.Empty(t, at.Stats.TakeMovedNodes())
+	assert.Same(t, want, want.Live())
 }
 
 func TestInsertFileEvent_NewFileUnderPatternGetsPatternPath(t *testing.T) {
@@ -1098,7 +1100,7 @@ func TestInsertFileEvent_ReturnsLiveNodeAfterMerge(t *testing.T) {
 
 	count := stats.PathPatternConfig().MaxChildren + 1
 	var last *NodeBase
-	for i := 0; i < count; i++ {
+	for i := range count {
 		ev := newTestEvent("/data/" + strconv.Itoa(1000+i))
 		_, last = pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, nil, nil)
 	}
@@ -1121,7 +1123,7 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 	assert.False(t, stats.PathPatternConfig().Enabled)
 
 	count := DefaultPathPatternConfig().MaxChildren + 5
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
 		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
 	}
@@ -1149,7 +1151,7 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 func TestPathPatterns_InvalidUTF8Names(t *testing.T) {
 	at, pn := newPatternTestTree()
 	count := at.Stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
+	for i := range count {
 		insertTestPath(pn, "/tmp/\xff-"+strconv.Itoa(i), at.Stats, false)
 	}
 	at.FinalizePatterns()
@@ -1239,7 +1241,7 @@ func TestInsertFileEvent_MergesInRounds(t *testing.T) {
 	insert := func(name string) { insertTestPath(pn, "/data/"+name, at.Stats, false) }
 	firstRound := at.Stats.PathPatternConfig().MaxChildren + 1
 
-	for i := 0; i < firstRound; i++ {
+	for i := range firstRound {
 		insert(fixedAlnumName(i))
 	}
 	data := pn.Files["data"]

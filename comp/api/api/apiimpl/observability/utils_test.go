@@ -75,6 +75,31 @@ func TestWrapWithRouteTemplate(t *testing.T) {
 	})
 }
 
+func TestWithFallbackRouteTemplate(t *testing.T) {
+	inner := http.NewServeMux()
+	WrapWithRouteTemplate(inner, "GET", "/items/{id}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	handler := WithFallbackRouteTemplate("unknown", MountWithPrefix("/checks", inner))
+
+	for _, tc := range []struct {
+		name, method, path, wantTemplate string
+		wantStatus                       int
+	}{
+		{"matched", "GET", "/checks/items/one", "/checks/items/{id}", 200},
+		{"unmatched", "GET", "/checks/missing", "unknown", 404},
+		{"wrong method", "POST", "/checks/items/one", "unknown", 405},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, capture := withRouteCapture(httptest.NewRequest(tc.method, tc.path, nil))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			assert.Equal(t, tc.wantStatus, w.Code)
+			assert.Equal(t, tc.wantTemplate, capture.template)
+		})
+	}
+}
+
 func TestMountWithPrefix(t *testing.T) {
 	t.Run("prepends prefix to template set by inner handler", func(t *testing.T) {
 		inner := http.NewServeMux()

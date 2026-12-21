@@ -238,7 +238,7 @@ func isUUID(s string) bool {
 	if len(s) != uuidLen {
 		return false
 	}
-	for k := 0; k < uuidLen; k++ {
+	for k := range uuidLen {
 		c := s[k]
 		switch k {
 		case 8, 13, 18, 23:
@@ -827,7 +827,7 @@ func (fn *FileNode) mergeInto(src *FileNode, stats *Stats) {
 		return
 	}
 	stats.recordMovedNode(&src.NodeBase, &fn.NodeBase)
-	fn.mergeSeen(&src.NodeBase)
+	fn.absorb(&src.NodeBase)
 
 	fn.MatchedRules = model.AppendMatchedRule(fn.MatchedRules, src.MatchedRules)
 

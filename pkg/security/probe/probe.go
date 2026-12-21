@@ -80,10 +80,7 @@ type EventConsumer struct {
 
 // Start the consumer
 func (p *EventConsumer) Start(ctx context.Context, wg *sync.WaitGroup) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
@@ -92,7 +89,7 @@ func (p *EventConsumer) Start(ctx context.Context, wg *sync.WaitGroup) {
 				p.consumer.HandleEvent(event)
 			}
 		}
-	}()
+	})
 }
 
 // DiscarderPushedCallback describe the callback used to retrieve pushed discarders information
@@ -137,6 +134,7 @@ func newProbe(config *config.Config, opts Opts) (*Probe, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create event scrubber: %w", err)
 	}
+	scrubber.WithEnvsWithValue(config.Probe.EnvsWithValue)
 
 	return &Probe{
 		Opts:            opts,

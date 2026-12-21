@@ -15,7 +15,7 @@ use crate::agent_yaml;
 /// children, so it cannot override `ipc_cert_file_path` the way `DD_IPC_CERT_FILE_PATH` would.
 pub const IPC_CERT_FILE_PATH_VAR: &str = "DD_PM_IPC_CERT_FILE_PATH";
 
-const AGENT_CONFIG_PATH: &str = "/etc/datadog-agent/datadog.yaml";
+pub(crate) const AGENT_CONFIG_PATH: &str = "/etc/datadog-agent/datadog.yaml";
 const IPC_CERT_FILE_NAME: &str = "ipc_cert.pem";
 
 static IPC_CERT_FILE_PATH: OnceLock<String> = OnceLock::new();
@@ -25,7 +25,11 @@ fn lookup_env(name: &str) -> Option<String> {
         return std::env::var(name).ok();
     }
     ipc_cert_file_path()
-        .inspect_err(|e| warn!("could not resolve the Agent IPC certificate path: {e:#}"))
+        .inspect_err(|e| {
+            if !crate::stop::is_stop_refusal(e) {
+                warn!("could not resolve the Agent IPC certificate path: {e:#}");
+            }
+        })
         .ok()
 }
 
@@ -63,6 +67,13 @@ pub(crate) fn expand_env_vars_checked(input: &str) -> Result<String> {
     Ok(expand_env_vars(input))
 }
 
+/// Expands like [`try_expand_env_vars`], but fails when the input references the IPC certificate
+/// path and it cannot be resolved, instead of silently omitting the variable.
+pub(crate) fn try_expand_env_vars_checked(input: &str) -> Result<Option<String>> {
+    require_ipc_cert_file_path(input, ipc_cert_file_path)?;
+    Ok(try_expand_env_vars(input))
+}
+
 fn require_ipc_cert_file_path(input: &str, resolve: impl FnOnce() -> Result<String>) -> Result<()> {
     if input.contains(&format!("${{{IPC_CERT_FILE_PATH_VAR}}}")) {
         resolve().context("resolving the Agent IPC certificate path")?;
@@ -90,7 +101,7 @@ pub(crate) fn resolve_ipc_cert_file_path(
         return Ok(path);
     }
 
-    let root = match std::fs::read_to_string(config_path) {
+    let root = match crate::stop::read_to_string(config_path) {
         Ok(contents) => agent_yaml::load(&contents)
             .with_context(|| format!("parsing {}", config_path.display()))?,
         Err(e) if e.kind() == ErrorKind::NotFound => serde_yaml::Value::Null,
@@ -122,13 +133,12 @@ pub(crate) fn resolve_ipc_cert_file_path(
 
 /// Matches `IsEnc` in `comp/core/secrets/utils`.
 fn reject_secret_handle(setting: &str, value: Option<String>) -> Result<Option<String>> {
-    if let Some(value) = &value {
-        let trimmed = value.trim_matches([' ', '\t']);
-        if trimmed.starts_with("ENC[") && trimmed.ends_with(']') {
-            anyhow::bail!(
-                "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
-            );
-        }
+    if let Some(value) = &value
+        && crate::agent_yaml::is_secret_handle(value)
+    {
+        anyhow::bail!(
+            "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
+        );
     }
     Ok(value)
 }
@@ -137,7 +147,7 @@ pub(crate) fn expand_env_vars(input: &str) -> String {
     expand_vars_with(input, lookup_env)
 }
 
-pub(crate) fn try_expand_env_vars(input: &str) -> Option<String> {
+fn try_expand_env_vars(input: &str) -> Option<String> {
     try_expand_vars_with(input, lookup_env)
 }
 
@@ -190,7 +200,7 @@ pub(crate) fn try_expand_vars_with(
 }
 
 pub fn parse_environment_file(path: &str) -> Result<Vec<(String, String)>> {
-    let contents = std::fs::read_to_string(path)
+    let contents = crate::stop::read_to_string(Path::new(path))
         .with_context(|| format!("reading environment file: {path}"))?;
     let mut vars = Vec::new();
     for line in contents.lines() {
@@ -378,6 +388,39 @@ LANG=en_US.UTF-8
             ],
         );
         assert_eq!(path.unwrap(), cert_in(&config_dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_cert_refuses_a_fifo_config_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("datadog.yaml");
+        crate::test_helpers::make_fifo(&config);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(resolve_ipc_cert_file_path(&config, |_| None));
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reading a FIFO config must not wait for a writer")
+            .expect_err("a FIFO config must not guess the path");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::InvalidInput),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn ipc_cert_times_out_on_a_stalled_config_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("etc").join("datadog.yaml");
+        let _stall = crate::stop::testing::stall(&config);
+        let err = resolve_ipc_cert_file_path(&config, |_| None)
+            .expect_err("a stalled config read must fail, not guess the path");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::TimedOut),
+            "{err:#}"
+        );
     }
 
     #[test]

@@ -30,4 +30,14 @@ func (component) Current() (severityeventsdef.SeverityLevel, bool) {
 	return severityeventsdef.SeverityLow, false
 }
 
+// CurrentForScope reports that severity profiles are unavailable in this build.
+func (component) CurrentForScope(_ func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+	return severityeventsdef.SeverityLow, false
+}
+
+// AcquireScope is a no-op in builds without Python.
+func (component) AcquireScope(_ severityeventsdef.ScopeKey) func() {
+	return func() {}
+}
+
 var _ severityprovider.Component = component{}

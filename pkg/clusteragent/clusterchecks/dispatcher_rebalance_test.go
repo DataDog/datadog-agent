@@ -80,7 +80,7 @@ func TestMoveCheck(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("case %d", i), func(t *testing.T) {
 			fakeTagger := taggerfxmock.SetupFakeTagger(t)
-			dispatcher := newDispatcher(fakeTagger)
+			dispatcher := newDispatcher(fakeTagger, nil)
 
 			// setup check id
 			id := checkid.BuildID(tc.check.config.Name, tc.check.config.FastDigest(), tc.check.config.Instances[0], tc.check.config.InitConfig)
@@ -117,7 +117,7 @@ func TestMoveCheck(t *testing.T) {
 
 func TestMoveConfigNotOnSource(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := integration.Config{
 		Name:       "check1",
 		Instances:  []integration.Data{integration.Data("")},
@@ -148,7 +148,7 @@ func TestMoveConfigNotOnSource(t *testing.T) {
 
 func TestRebalanceAlreadyInProgress(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	dispatcher.rebalanceMu.Lock()
 	_, err := dispatcher.rebalance(true)
@@ -171,7 +171,7 @@ func TestRebalanceUsingUtilization(t *testing.T) {
 
 	configmock.New(t).SetInTest("cluster_checks.stickiness_enabled", false)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 
 	// Create a mock CLC runner client to avoid nil pointer errors
 	mockClient := &rebalanceTestClcRunnerClient{
@@ -268,7 +268,7 @@ func TestRebalanceUsingUtilization(t *testing.T) {
 func TestRebalanceUsingUtilization_GroupsAndSpreadsMultiInstanceConfigs(t *testing.T) {
 	configmock.New(t).SetInTest("cluster_checks.stickiness_enabled", false)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 
 	mockClient := &rebalanceTestClcRunnerClient{
 		testStats: make(map[string]types.CLCRunnersStats),
@@ -318,16 +318,16 @@ func TestRebalanceUsingUtilization_GroupsAndSpreadsMultiInstanceConfigs(t *testi
 
 	// Verify currentDistribution groups each config's instances into one entry.
 	dist := testDispatcher.currentDistribution()
-	require.Len(t, dist.Configs, 3)
-	require.Contains(t, dist.Configs, "digestMultiA")
-	require.Contains(t, dist.Configs, "digestMultiB")
-	require.Contains(t, dist.Configs, "digestLight")
-	assert.Equal(t, "node1", dist.Configs["digestMultiA"].Runner)
-	assert.Equal(t, "node1", dist.Configs["digestMultiB"].Runner)
-	assert.Equal(t, "node2", dist.Configs["digestLight"].Runner)
+	require.Len(t, dist.configs, 3)
+	require.Contains(t, dist.configs, "digestMultiA")
+	require.Contains(t, dist.configs, "digestMultiB")
+	require.Contains(t, dist.configs, "digestLight")
+	assert.Equal(t, "node1", dist.configs["digestMultiA"].Runner)
+	assert.Equal(t, "node1", dist.configs["digestMultiB"].Runner)
+	assert.Equal(t, "node2", dist.configs["digestLight"].Runner)
 	// This ensures that the tracking of workersNeeded is accurate relative to 1 instance configs.
-	assert.InDelta(t, dist.Configs["digestMultiA"].WorkersNeeded, dist.Configs["digestLight"].WorkersNeeded*8, 0.001)
-	assert.InDelta(t, dist.Configs["digestMultiB"].WorkersNeeded, dist.Configs["digestLight"].WorkersNeeded*8, 0.001)
+	assert.InDelta(t, dist.configs["digestMultiA"].WorkersNeeded, dist.configs["digestLight"].WorkersNeeded*8, 0.001)
+	assert.InDelta(t, dist.configs["digestMultiB"].WorkersNeeded, dist.configs["digestLight"].WorkersNeeded*8, 0.001)
 
 	checksMoved := testDispatcher.rebalanceUsingUtilization(true)
 	requireNotLocked(t, testDispatcher.store)
@@ -391,7 +391,7 @@ func TestRebalanceUsingUtilization_GroupsAndSpreadsMultiInstanceConfigs(t *testi
 // execution-time data remains eligible to move.
 func TestRebalanceUsingUtilization_PinsChecksWithoutExecutionTime(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 
 	mockClient := &rebalanceTestClcRunnerClient{
 		testStats: make(map[string]types.CLCRunnersStats),
@@ -435,12 +435,12 @@ func TestRebalanceUsingUtilization_PinsChecksWithoutExecutionTime(t *testing.T) 
 	// currentDistribution should mark the two zero-execution-time checks as
 	// pinned and leave the movable one unpinned.
 	dist := testDispatcher.currentDistribution()
-	require.Contains(t, dist.Configs, "digestPinned1")
-	require.Contains(t, dist.Configs, "digestPinned2")
-	require.Contains(t, dist.Configs, "digestMovable")
-	assert.True(t, dist.Configs["digestPinned1"].Pinned, "pinned1 should be pinned (AverageExecutionTime == 0)")
-	assert.True(t, dist.Configs["digestPinned2"].Pinned, "pinned2 should be pinned (AverageExecutionTime == 0)")
-	assert.False(t, dist.Configs["digestMovable"].Pinned, "movable should not be pinned")
+	require.Contains(t, dist.configs, "digestPinned1")
+	require.Contains(t, dist.configs, "digestPinned2")
+	require.Contains(t, dist.configs, "digestMovable")
+	assert.True(t, dist.configs["digestPinned1"].Pinned, "pinned1 should be pinned (AverageExecutionTime == 0)")
+	assert.True(t, dist.configs["digestPinned2"].Pinned, "pinned2 should be pinned (AverageExecutionTime == 0)")
+	assert.False(t, dist.configs["digestMovable"].Pinned, "movable should not be pinned")
 
 	// Force the rebalance and verify pinned checks are never relocated.
 	checksMoved := testDispatcher.rebalanceUsingUtilization(true)
@@ -469,7 +469,7 @@ func TestRebalanceUsingUtilization_PinsChecksWithoutExecutionTime(t *testing.T) 
 func TestRebalanceUsingUtilization_PinnedLoadAccountedBeforeGreedyPlacement(t *testing.T) {
 	configmock.New(t).SetInTest("cluster_checks.stickiness_enabled", false)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 
 	mockClient := &rebalanceTestClcRunnerClient{
 		testStats: make(map[string]types.CLCRunnersStats),
@@ -534,7 +534,7 @@ func TestRebalanceUsingUtilization_PinnedLoadAccountedBeforeGreedyPlacement(t *t
 // distribution entries and are moved independently.
 func TestCurrentDistribution_SeparatesConfigsByDigest(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 	testDispatcher.store.active = true
 	testDispatcher.store.nodes["node1"] = newNodeStore("node1", "10.0.0.1")
 	testDispatcher.store.nodes["node1"].workers = constants.DefaultNumWorkers
@@ -558,11 +558,11 @@ func TestCurrentDistribution_SeparatesConfigsByDigest(t *testing.T) {
 	}
 
 	dist := testDispatcher.currentDistribution()
-	require.Len(t, dist.Configs, 2)
-	require.Contains(t, dist.Configs, "digestPgA")
-	require.Contains(t, dist.Configs, "digestPgB")
-	assert.Equal(t, "postgres", dist.Configs["digestPgA"].CheckName)
-	assert.Equal(t, "postgres", dist.Configs["digestPgB"].CheckName)
+	require.Len(t, dist.configs, 2)
+	require.Contains(t, dist.configs, "digestPgA")
+	require.Contains(t, dist.configs, "digestPgB")
+	assert.Equal(t, "postgres", dist.configs["digestPgA"].CheckName)
+	assert.Equal(t, "postgres", dist.configs["digestPgB"].CheckName)
 }
 
 func TestRebalanceIsWorthIt(t *testing.T) {
@@ -574,23 +574,23 @@ func TestRebalanceIsWorthIt(t *testing.T) {
 
 	// The proposed solution is worth it if it leaves less unused runners
 
-	currentDistribution := newConfigsDistribution(workersPerRunner, false, 4.0, 1.0, 0.05)
+	currentDistribution := newConfigsDistribution(workersPerRunner, stickinessConfig{})
 	currentDistribution.addConfig("check1", "check1", 1, "runner1", false)
 	currentDistribution.addConfig("check2", "check2", 1, "runner1", false)
 
-	proposedDistribution := newConfigsDistribution(workersPerRunner, false, 4.0, 1.0, 0.05)
+	proposedDistribution := newConfigsDistribution(workersPerRunner, stickinessConfig{})
 	proposedDistribution.addConfig("check1", "check1", 1, "runner1", false)
 	proposedDistribution.addConfig("check2", "check2", 1, "runner2", false)
 
 	assert.True(t, rebalanceIsWorthIt(currentDistribution, proposedDistribution, 10))
 
 	// The proposed	solution is worth it if it has fewer runners with a high utilization
-	currentDistribution = newConfigsDistribution(workersPerRunner, false, 4.0, 1.0, 0.05)
+	currentDistribution = newConfigsDistribution(workersPerRunner, stickinessConfig{})
 	currentDistribution.addConfig("check1", "check1", 1, "runner1", false)
 	currentDistribution.addConfig("check2", "check2", 1, "runner1", false)
 	currentDistribution.addConfig("check3", "check3", 1, "runner1", false)
 
-	proposedDistribution = newConfigsDistribution(workersPerRunner, false, 4.0, 1.0, 0.05)
+	proposedDistribution = newConfigsDistribution(workersPerRunner, stickinessConfig{})
 	proposedDistribution.addConfig("check1", "check1", 1, "runner1", false)
 	proposedDistribution.addConfig("check2", "check2", 1, "runner2", false)
 	proposedDistribution.addConfig("check3", "check3", 1, "runner3", false)

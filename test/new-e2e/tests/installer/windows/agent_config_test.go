@@ -163,9 +163,9 @@ func (s *testAgentConfigSuite) TestApplicationMonitoringGlobalReadAfterRollback(
 		NoFileExists(appMonitoringPath)
 
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// Assert
@@ -211,9 +211,9 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 
 	// Start config experiment, block until services stop
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
+		err := s.Daemon().StartConfigExperiment(consts.AgentPackage, config.operations(), nil)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	// Wait for watchdog to restart the services with the stable config
 	s.WaitForServicesWithBackoff("Running", []string{consts.ServiceName, "datadogagent"},
@@ -229,9 +229,9 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// assert that the config dir permissions have not changed
@@ -336,8 +336,8 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenServiceDies() {
 		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false)
 
-	// Stop the agent service to trigger watchdog rollback
-	windowscommon.StopService(s.Env().RemoteHost, consts.ServiceName)
+	// Stop the Installer service to trigger watchdog rollback
+	s.Require().NoError(windowscommon.StopService(s.Env().RemoteHost, consts.ServiceName))
 
 	// Assert
 	s.AssertSuccessfulConfigStopExperiment()
@@ -349,9 +349,9 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenServiceDies() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -383,7 +383,7 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 		WithValueEqual("log_to_console", false)
 
 	// wait for the timeout
-	s.WaitForDaemonToStop(func() {}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	s.WaitForDaemonToStop(func() {}, 10, 30*time.Second)
 
 	// Assert
 	s.AssertSuccessfulConfigStopExperiment()
@@ -395,9 +395,9 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -535,7 +535,7 @@ func (s *testAgentConfigSuite) TestFailedConfigWriteRollsBack() {
 			},
 		},
 	}
-	_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, failedConfig)
+	err := s.Daemon().StartConfigExperiment(consts.AgentPackage, failedConfig.operations(), nil)
 	s.Require().Error(err, "config experiment with a failing operation should not start")
 
 	// Assert
@@ -561,57 +561,6 @@ func (s *testAgentConfigSuite) TestFailedConfigWriteRollsBack() {
 	}
 	s.mustStartConfigExperiment(config)
 	s.mustPromoteConfigExperiment(config)
-}
-
-// TestManagedConfigActiveAfterUpgrade tests that the Agent's config is preserved after a package update.
-//
-// Partial regression test for WINA-1556, making sure that installation does not
-// modify the managed config or its permissions, preventing the Agent from accessing it.
-func (s *testAgentConfigSuite) TestManagedConfigActiveAfterUpgrade() {
-	s.T().Skip("Skipping test during migration to new config experiment")
-	// Arrange - Start with previous version and custom config
-	s.setAgentConfig()
-	s.installPreviousAgentVersion()
-
-	s.AssertSuccessfulConfigPromoteExperiment("empty")
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig().
-		WithValueEqual("log_to_console", true)
-
-	// Set up a custom configuration
-	config := ConfigExperiment{
-		ID: "pre-upgrade-config",
-		Files: []ConfigExperimentFile{
-			{
-				Path:     "/datadog.yaml",
-				Contents: json.RawMessage(`{"log_to_console": false}`),
-			},
-		},
-	}
-
-	// Start and promote the config experiment to make it the stable config
-	s.mustStartConfigExperiment(config)
-	s.mustPromoteConfigExperiment(config)
-
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig().
-		WithValueEqual("log_to_console", false)
-
-	// Act - Perform a package upgrade to current version
-	s.MustStartExperimentCurrentVersion()
-	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
-	s.Require().NoError(err, "daemon should respond to request")
-	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
-
-	// Assert - Verify that the configuration is preserved after the upgrade
-	// The promoted config should still be active after upgrade
-	s.AssertSuccessfulConfigPromoteExperiment(config.ID)
-
-	// Verify the runtime config values are still preserved after upgrade
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("--all").
-		WithValueEqual("log_to_console", false)
 }
 
 // TestConfigAltDir tests that the Agent's config can be updated
@@ -712,7 +661,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUser() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).
@@ -763,7 +712,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUserAndAltDir() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).
@@ -774,27 +723,27 @@ func (s *testAgentConfigSuite) TestConfigCustomUserAndAltDir() {
 
 func (s *testAgentConfigSuite) mustStartConfigExperiment(config ConfigExperiment) {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
+		err := s.Daemon().StartConfigExperiment(consts.AgentPackage, config.operations(), nil)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigStartExperiment(config.ID)
 }
 
 func (s *testAgentConfigSuite) mustPromoteConfigExperiment(config ConfigExperiment) {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().PromoteConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().PromoteConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigPromoteExperiment(config.ID)
 }
 
 func (s *testAgentConfigSuite) mustStopConfigExperiment() {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigStopExperiment()
 }

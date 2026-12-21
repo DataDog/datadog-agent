@@ -21,16 +21,41 @@ import (
 
 type podParser struct {
 	annotationsFilter []*regexp.Regexp
+	options           PodParserOptions
+}
+
+// PodParserOptions are the optional data the pod parsers collect
+type PodParserOptions struct {
+	// GPUTopology collects what the gpu_topology check needs: the GPU requests
+	// of every container and init container (ContainerResources.GPURequests).
+	// Off, the pod entities are unchanged, at no cost for the other pod store
+	// users.
+	GPUTopology bool
+}
+
+// SetGPURequests sets the GPU requests of a container with the GPUTopology
+// option.
+func (o PodParserOptions) SetGPURequests(c *workloadmeta.OrchestratorContainer, resources corev1.ResourceRequirements) {
+	if o.GPUTopology {
+		c.Resources.GPURequests = ContainerGPURequests(resources)
+	}
 }
 
 // NewPodParser creates and returns a pod parser based on annotations exclusion list
 func NewPodParser(annotationsExclude []string) (ObjectParser, error) {
+	return NewPodParserWithOptions(annotationsExclude, PodParserOptions{})
+}
+
+// NewPodParserWithOptions creates and returns a pod parser based on
+// annotations exclusion list, that also collects the optional data enabled in
+// options.
+func NewPodParserWithOptions(annotationsExclude []string, options PodParserOptions) (ObjectParser, error) {
 	filters, err := ParseFilters(annotationsExclude)
 	if err != nil {
 		return nil, err
 	}
 
-	return podParser{annotationsFilter: filters}, nil
+	return podParser{annotationsFilter: filters, options: options}, nil
 }
 
 // ResizePolicyFromContainerResizePolicy converts a container's resize policy rules to the
@@ -132,27 +157,10 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := make([]workloadmeta.OrchestratorContainer, 0, len(pod.Spec.Containers))
-	for _, container := range pod.Spec.Containers {
-		image, _ := workloadmeta.NewContainerImage("", container.Image)
-		c := workloadmeta.OrchestratorContainer{
-			Name:  container.Name,
-			Image: image,
-		}
-		if cpuReq, found := container.Resources.Requests[corev1.ResourceCPU]; found {
-			c.Resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
-		}
-		if memoryReq, found := container.Resources.Requests[corev1.ResourceMemory]; found {
-			c.Resources.MemoryRequest = kubernetes.FormatMemoryRequests(memoryReq)
-		}
-		if cpuLimit, found := container.Resources.Limits[corev1.ResourceCPU]; found {
-			c.Resources.CPULimit = kubernetes.FormatCPURequests(cpuLimit)
-		}
-		if memoryLimit, found := container.Resources.Limits[corev1.ResourceMemory]; found {
-			c.Resources.MemoryLimit = kubernetes.FormatMemoryRequests(memoryLimit)
-		}
-		c.ResizePolicy = ResizePolicyFromContainerResizePolicy(container.ResizePolicy)
-		containersList = append(containersList, c)
+	containersList := p.parseCoreContainers(pod.Spec.Containers)
+	var initContainersList []workloadmeta.OrchestratorContainer
+	if len(pod.Spec.InitContainers) > 0 {
+		initContainersList = p.parseCoreContainers(pod.Spec.InitContainers)
 	}
 
 	conditions := ResizeConditionsFromPodConditions(pod.Status.Conditions)
@@ -177,6 +185,7 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		QOSClass:                   string(pod.Status.QOSClass),
 		RuntimeClass:               rtcName,
 		GPUVendorList:              gpuVendorList,
+		InitContainers:             initContainersList,
 		Containers:                 containersList,
 		Conditions:                 conditions,
 		CreationTimestamp:          pod.CreationTimestamp.Time,
@@ -184,4 +193,47 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		DeletionTimestamp:          deletionTimestamp,
 		NodeName:                   pod.Spec.NodeName,
 	}
+}
+
+func (p podParser) parseCoreContainers(containers []corev1.Container) []workloadmeta.OrchestratorContainer {
+	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
+	for i := range containers {
+		c := &containers[i]
+		container := OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy)
+		p.options.SetGPURequests(&container, c.Resources)
+		list = append(list, container)
+	}
+	return list
+}
+
+// OrchestratorContainerFromSpec builds the workloadmeta view of a pod spec container. It takes
+// the fields one by one so that both corev1.Container and lighter container types can use it.
+func OrchestratorContainerFromSpec(
+	name, image string,
+	resources corev1.ResourceRequirements,
+	resizePolicy []corev1.ContainerResizePolicy,
+	restartPolicy *corev1.ContainerRestartPolicy,
+) workloadmeta.OrchestratorContainer {
+	containerImage, _ := workloadmeta.NewContainerImage("", image)
+	c := workloadmeta.OrchestratorContainer{
+		Name:         name,
+		Image:        containerImage,
+		ResizePolicy: ResizePolicyFromContainerResizePolicy(resizePolicy),
+	}
+	if cpuReq, found := resources.Requests[corev1.ResourceCPU]; found {
+		c.Resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
+	}
+	if memoryReq, found := resources.Requests[corev1.ResourceMemory]; found {
+		c.Resources.MemoryRequest = kubernetes.FormatMemoryRequests(memoryReq)
+	}
+	if cpuLimit, found := resources.Limits[corev1.ResourceCPU]; found {
+		c.Resources.CPULimit = kubernetes.FormatCPURequests(cpuLimit)
+	}
+	if memoryLimit, found := resources.Limits[corev1.ResourceMemory]; found {
+		c.Resources.MemoryLimit = kubernetes.FormatMemoryRequests(memoryLimit)
+	}
+	if restartPolicy != nil {
+		c.RestartPolicy = string(*restartPolicy)
+	}
+	return c
 }

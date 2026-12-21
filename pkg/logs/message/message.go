@@ -7,6 +7,7 @@
 package message
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -79,6 +80,12 @@ type MessageMetadata struct {
 	Origin             *Origin
 	Status             string
 	IngestionTimestamp int64 // In nanoseconds
+	// routingToken identifies the original source record in an injected routed
+	// pipeline. It is copied with a batch but never serialized into an intake.
+	routingToken uint64
+	// routingBarrier is used only by injected provider flush markers. Markers
+	// never enter a batch or an intake payload.
+	routingBarrier *routingBarrier
 	// RawDataLen tracks the original size of the message content before any trimming/transformation.
 	// This is used when calculating the tailer offset - so this will NOT always be equal to `len(Content)`
 	// This is also used to track the original content size before the message is processed and encoded later
@@ -94,10 +101,50 @@ type MessageMetadata struct {
 	// from an explicit zero that holds the checkpoint at its prior value.
 	checkpointRawDataLen    int
 	hasCheckpointRawDataLen bool
+	checkpointOnly          bool
 	// Extra information from the parsers
 	ParsingExtra
 	// Extra information for Serverless Logs messages
 	ServerlessExtra
+}
+
+// routingBarrier is allocated only for flush markers. Setters replace this
+// state so metadata copies preserve their independent channel and context values.
+type routingBarrier struct {
+	done chan struct{}
+	ctx  context.Context
+}
+
+// RoutingToken returns the internal source record identity, if one was set.
+func (m *MessageMetadata) RoutingToken() uint64 { return m.routingToken }
+
+// SetRoutingToken sets the internal identity before a record enters processors.
+func (m *MessageMetadata) SetRoutingToken(token uint64) { m.routingToken = token }
+
+// RoutingBarrier returns the internal flush marker acknowledgement channel.
+func (m *MessageMetadata) RoutingBarrier() chan struct{} {
+	if m.routingBarrier == nil {
+		return nil
+	}
+	return m.routingBarrier.done
+}
+
+// SetRoutingBarrier marks an internal flush barrier before pipeline dispatch.
+func (m *MessageMetadata) SetRoutingBarrier(done chan struct{}) {
+	m.routingBarrier = &routingBarrier{done: done, ctx: m.RoutingBarrierContext()}
+}
+
+// SetRoutingBarrierContext lets dispatch abandon a cancelled flush's wait.
+func (m *MessageMetadata) SetRoutingBarrierContext(ctx context.Context) {
+	m.routingBarrier = &routingBarrier{done: m.RoutingBarrier(), ctx: ctx}
+}
+
+// RoutingBarrierContext returns the originating flush context, if any.
+func (m *MessageMetadata) RoutingBarrierContext() context.Context {
+	if m.routingBarrier == nil {
+		return nil
+	}
+	return m.routingBarrier.ctx
 }
 
 // MessageContent contains the message and possibly the tailer internal representation
@@ -317,6 +364,14 @@ func NewMessage(content []byte, origin *Origin, status string, ingestionTimestam
 	}
 }
 
+// NewCheckpointOnlyMessage carries a sampled log's file checkpoint delta without its content.
+func NewCheckpointOnlyMessage(checkpointRawDataLen int) *Message {
+	msg := &Message{MessageContent: MessageContent{State: StateUnstructured}}
+	msg.SetRawDataLenForCheckpoint(checkpointRawDataLen)
+	msg.checkpointOnly = true
+	return msg
+}
+
 // NewMessageWithParsingExtra adds parsingExtra data to a new message
 func NewMessageWithParsingExtra(content []byte, origin *Origin, status string, ingestionTimestamp int64, parsingExtra ParsingExtra) *Message {
 	msg := NewMessage(content, origin, status, ingestionTimestamp)
@@ -529,6 +584,11 @@ func (m *MessageMetadata) SetRawDataLenForCheckpoint(rawDataLen int) {
 	m.hasCheckpointRawDataLen = true
 }
 
+// IsCheckpointOnly reports whether the message carries only a file checkpoint delta.
+func (m *MessageMetadata) IsCheckpointOnly() bool {
+	return m.checkpointOnly
+}
+
 // RecordProcessingRule records the application of a processing rule to a message.
 func (m *MessageMetadata) RecordProcessingRule(ruleType string, ruleName string) {
 	if m.Origin != nil && m.Origin.LogSource != nil {
@@ -540,6 +600,24 @@ func (m *MessageMetadata) RecordProcessingRule(ruleType string, ruleName string)
 		}
 		log.Debugf("Unable to record processing rule: %s is nil", nilSource)
 	}
+}
+
+// RecordProcessingRuleFailure records that a processing rule could not run on a message.
+// The reason says why and the outcome what became of the message, such as "dropped"
+// or "skipped". Both show in the source's status, so they must be short fixed labels,
+// never message content or error text. It returns how many messages of the source this
+// rule failed on for that reason and outcome, including this one, or 0 when the message
+// has no source to record it on.
+func (m *MessageMetadata) RecordProcessingRuleFailure(ruleType, ruleName, reason, outcome string) int64 {
+	if m.Origin != nil && m.Origin.LogSource != nil {
+		return m.Origin.LogSource.ProcessingInfo.IncFailure(ruleType+":"+ruleName, reason, outcome)
+	}
+	nilSource := "LogSource"
+	if m.Origin == nil {
+		nilSource = "Origin"
+	}
+	log.Debugf("Unable to record processing rule failure: %s is nil", nilSource)
+	return 0
 }
 
 // TruncatedReasonTag returns a tag with the reason for truncation.

@@ -17,6 +17,7 @@ from invoke.exceptions import Exit, UnexpectedExit
 
 from tasks.flavor import AgentFlavor
 from tasks.go import deps
+from tasks.libs.build.bazel import bazel
 from tasks.libs.build.nosys_seccomp import build_nosys_so
 from tasks.libs.common.omnibus import (
     ENV_PASSHTROUGH,
@@ -159,7 +160,7 @@ def get_omnibus_env(
             env[key] = sha1
 
     if sys.platform == 'darwin':
-        env['MACOSX_DEPLOYMENT_TARGET'] = '12.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
+        env['MACOSX_DEPLOYMENT_TARGET'] = '13.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
 
         if not skip_sign:
             env['SIGN_MAC'] = 'true'
@@ -191,17 +192,8 @@ def get_omnibus_env(
 
 
 def _passthrough_env_for_os(starting_env: dict[str, str], platform: str) -> dict[str, str]:
-    expected_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
-
-    missing_env = expected_env - set(starting_env)
-    if missing_env:
-        warnings.warn(
-            f'Missing expected environment variables for Omnibus build: {missing_env}',
-            stacklevel=1,
-        )
-    passthrough_env = {k: v for k, v in starting_env.items() if k in expected_env}
-
-    return passthrough_env
+    allowed_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
+    return {k: v for k, v in starting_env.items() if k in allowed_env}
 
 
 # hardened-runtime needs to be set to False to build on MacOS < 10.13.6, as the -o runtime option is not supported.
@@ -758,6 +750,7 @@ def docker_build(
 
     # The Dockerfile copies nosys.so from the artifacts context, next to the tarball.
     build_nosys_so(arch, artifacts_dir)
+    bazel("run", f"//deps/s6_overlay:install_{arch}", "--", "--destdir=Dockerfiles/agent")
 
     # Build the Docker command
     build_args = [

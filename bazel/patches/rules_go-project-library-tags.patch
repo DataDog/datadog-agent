@@ -1,8 +1,8 @@
 diff --git a/go/private/actions/archive.bzl b/go/private/actions/archive.bzl
-index 9ca117a1..39672eed 100644
+index a0f9b6f..57f3171 100644
 --- a/go/private/actions/archive.bzl
 +++ b/go/private/actions/archive.bzl
-@@ -84,7 +84,7 @@ def emit_archive(go, source = None, _recompile_suffix = "", recompile_internal_d
+@@ -88,7 +88,7 @@ def emit_archive(go, source = None, _recompile_suffix = "", recompile_internal_d
      files = []
      for a in direct:
          files.append(a.runfiles)
@@ -11,9 +11,9 @@ index 9ca117a1..39672eed 100644
              fail("Archive mode does not match {} is {} expected {}".format(a.data.label, mode_string(a.source.mode), mode_string(go.mode)))
      runfiles = source.runfiles.merge_all(files)
  
-@@ -246,3 +246,16 @@ def emit_archive(go, source = None, _recompile_suffix = "", recompile_internal_d
-         _headers = headers,
+@@ -251,3 +251,16 @@ def emit_archive(go, source = None, _recompile_suffix = "", recompile_internal_d
          _buildinfo_link_inputs = buildinfo_link_inputs,
+         _instrumented = has_instrumented_package(source.cover, direct),
      )
 +
 +def _mode_matches(dep_mode, mode):
@@ -29,7 +29,7 @@ index 9ca117a1..39672eed 100644
 +            return False
 +    return all([t in mode.tags for t in dep_mode.tags])
 diff --git a/go/private/rules/library.bzl b/go/private/rules/library.bzl
-index 03c6087e..d8dff1da 100644
+index 03c6087..d8dff1d 100644
 --- a/go/private/rules/library.bzl
 +++ b/go/private/rules/library.bzl
 @@ -39,6 +39,7 @@ load(
@@ -49,9 +49,10 @@ index 03c6087e..d8dff1da 100644
          "data": attr.label_list(
              allow_files = True,
 diff --git a/go/private/rules/transition.bzl b/go/private/rules/transition.bzl
+index 617b447..088bba0 100644
 --- a/go/private/rules/transition.bzl
 +++ b/go/private/rules/transition.bzl
-@@ -510,3 +510,6 @@
+@@ -510,3 +510,6 @@ _TAG_AFFECTS_STDLIB = {
      "timetzdata": None,
      "tools": None,  # Added in Go 1.21
  }

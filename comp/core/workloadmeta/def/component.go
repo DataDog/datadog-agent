@@ -90,9 +90,26 @@ type Component interface {
 	// It fetches the entity with kind KindKubernetesKueueResourceFlavor and the given ID.
 	GetKubernetesKueueResourceFlavor(id string) (*KubernetesKueueResourceFlavor, error)
 
+	// ListKubernetesKueueResourceFlavors returns all known Kueue ResourceFlavors.
+	ListKubernetesKueueResourceFlavors() []*KubernetesKueueResourceFlavor
+
+	// ListKubernetesKueueTopologies returns all known Kueue Topologies. Only
+	// the Cluster Agent collects them.
+	ListKubernetesKueueTopologies() []*KubernetesKueueTopology
+
+	// ListKubernetesKAITopologies returns all known KAI Scheduler Topologies.
+	// Only the Cluster Agent collects them.
+	ListKubernetesKAITopologies() []*KubernetesKAITopology
+
 	// GetKubernetesKueueWorkload returns metadata about a Kubernetes Kueue Workload.
 	// It fetches the entity with kind KindKubernetesKueueWorkload and the given ID.
 	GetKubernetesKueueWorkload(id string) (*KubernetesKueueWorkload, error)
+
+	// GetKubernetesKueueWorkloadForPod resolves explicit Workload and pod group
+	// references, or the Workload's job-uid association with this pod. It returns
+	// an error if the Workload is absent or the UID association is ambiguous.
+	// A nil error guarantees a non-nil Workload.
+	GetKubernetesKueueWorkloadForPod(pod *KubernetesPod) (*KubernetesKueueWorkload, error)
 
 	// GetKubernetesKAIPodGroup returns metadata about a KAI Scheduler PodGroup.
 	// It fetches the entity with kind KindKubernetesKAIPodGroup and the given ID.

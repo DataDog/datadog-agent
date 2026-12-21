@@ -216,11 +216,9 @@ func TestStopWaits(t *testing.T) {
 	agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
 
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		agnt.Run()
-	}()
+	})
 
 	now := time.Now()
 	span := &pb.Span{
@@ -1400,6 +1398,96 @@ func TestConcentratorInput(t *testing.T) {
 				assert.NotEmpty(t, payloads, "no payloads were written")
 				assert.Equal(t, tc.expectedSampled, payloads[0].TracerPayload)
 			}
+		})
+	}
+}
+
+func TestConcentratorInputKubeNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		kubeClusterUID func() string
+		expected       string
+	}{
+		// The namespace is set as soon as KubeClusterUID is set, even before it returns the cluster UID.
+		{name: "in Kubernetes", kubeClusterUID: func() string { return "" }, expected: "shop"},
+		{name: "not in Kubernetes", kubeClusterUID: nil, expected: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.New()
+			cfg.Endpoints[0].APIKey = "test"
+			cfg.KubeClusterUID = tc.kubeClusterUID
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
+			containerTags := []string{"kube_namespace:shop", "pod_name:orders-0"}
+
+			agnt.Process(&api.Payload{
+				TracerPayload: testutil.TracerPayloadWithChunk(testutil.TraceChunkWithSpan(testutil.RandomSpan())),
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: containerTags,
+			})
+			strs := idx.NewStringTable()
+			agnt.ProcessV1(&api.PayloadV1{
+				TracerPayload: testutil.TracerPayloadV1WithChunk(spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a")}))),
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: containerTags,
+			})
+
+			mco := agnt.Concentrator.(*mockConcentrator)
+			require.Len(t, mco.stats, 1)
+			assert.Equal(t, tc.expected, mco.stats[0].KubeNamespace)
+			require.Len(t, mco.statsV1, 1)
+			assert.Equal(t, tc.expected, mco.statsV1[0].KubeNamespace)
+		})
+	}
+}
+
+func TestConcentratorInputKubeNamespaceFromPayloadTags(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		containerTags []string
+		payloadTags   string
+		expected      string
+	}{
+		{name: "payload tags only", payloadTags: "pod_name:orders-0,kube_namespace:shop", expected: "shop"},
+		{name: "container tags win", containerTags: []string{"kube_namespace:shop"}, payloadTags: "kube_namespace:other", expected: "shop"},
+		{name: "container tags without namespace", containerTags: []string{"pod_name:orders-0"}, payloadTags: "kube_namespace:shop", expected: "shop"},
+		{name: "no namespace", payloadTags: "pod_name:orders-0", expected: ""},
+		{name: "no tags", expected: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.New()
+			cfg.Endpoints[0].APIKey = "test"
+			cfg.KubeClusterUID = func() string { return "" }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
+
+			tp := testutil.TracerPayloadWithChunk(testutil.TraceChunkWithSpan(testutil.RandomSpan()))
+			if tc.payloadTags != "" {
+				tp.Tags = map[string]string{tagContainersTags: tc.payloadTags}
+			}
+			agnt.Process(&api.Payload{
+				TracerPayload: tp,
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: tc.containerTags,
+			})
+			strs := idx.NewStringTable()
+			tpV1 := testutil.TracerPayloadV1WithChunk(spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a")})))
+			if tc.payloadTags != "" {
+				tpV1.SetStringAttribute(tagContainersTags, tc.payloadTags)
+			}
+			agnt.ProcessV1(&api.PayloadV1{
+				TracerPayload: tpV1,
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: tc.containerTags,
+			})
+
+			mco := agnt.Concentrator.(*mockConcentrator)
+			require.Len(t, mco.stats, 1)
+			assert.Equal(t, tc.expected, mco.stats[0].KubeNamespace)
+			require.Len(t, mco.statsV1, 1)
+			assert.Equal(t, tc.expected, mco.statsV1[0].KubeNamespace)
 		})
 	}
 }
@@ -3214,7 +3302,7 @@ func TestPartialSamplingFree(t *testing.T) {
 		Metrics:  map[string]float64{"_sampling_priority_v1": 0.0},
 		Meta:     map[string]string{},
 	}
-	for i := 0; i < 5*1e3; i++ {
+	for i := range int(5 * 1e3) {
 		droppedSpan.Meta[strconv.Itoa(i)] = strings.Repeat("0123456789", 1e3)
 	}
 	bigChunk := testutil.TraceChunkWithSpan(droppedSpan)
@@ -3439,11 +3527,9 @@ func runTraceProcessingBenchmark(b *testing.B, c *config.AgentConfig) {
 	defer cancelFunc()
 
 	ta := NewTestAgent(ctx, c, telemetry.NewNoopCollector())
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ta.Run()
-	}()
+	})
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -5379,4 +5465,182 @@ func TestEnrichTracesWithCtagsV1(t *testing.T) {
 		_, ok := p.TracerPayload.GetAttributeAsString(tagContainersTags)
 		assert.False(t, ok)
 	})
+}
+
+func TestProcessV1ChunkEnvAppVersionOverride(t *testing.T) {
+	cfg := config.New()
+	cfg.Endpoints[0].APIKey = "test"
+	cfg.RareSamplerEnabled = false
+	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+
+	strs := idx.NewStringTable()
+	newChunk := func(id uint64, env, version string) *idx.InternalTraceChunk {
+		c := spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: id, ServiceRef: strs.Add("a"), NameRef: strs.Add("name"), ResourceRef: strs.Add("resource")}))
+		c.Priority = 2 // user keep, so every chunk is forwarded
+		if env != "" {
+			c.SetEnv(env)
+		}
+		if version != "" {
+			c.SetAppVersion(version)
+		}
+		return c
+	}
+	payload := &api.PayloadV1{Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}), TracerPayload: &idx.InternalTracerPayload{
+		Strings: strs,
+		Chunks:  []*idx.InternalTraceChunk{newChunk(1, "PROD", "v2"), newChunk(2, "staging", ""), newChunk(3, "", "")},
+	}}
+	payload.TracerPayload.SetEnv("payload-env")
+	payload.TracerPayload.SetAppVersion("v1")
+	payload.TracerPayload.SetChunkEnvVersionOverridesEnabled(true)
+
+	agent.ProcessV1(payload)
+	mco := agent.Concentrator.(*mockConcentrator)
+	require.Len(t, mco.statsV1, 1)
+	traces := mco.statsV1[0].Traces
+	require.Len(t, traces, 3)
+	got := [][2]string{}
+	for _, pt := range traces {
+		got = append(got, [2]string{pt.TracerEnv, pt.AppVersion})
+	}
+	assert.ElementsMatch(t, [][2]string{{"prod", "v2"}, {"staging", "v1"}, {"payload-env", "v1"}}, got)
+
+	// The forwarded payload keeps its payload-level env/version and the chunk attributes.
+	payloads := agent.TraceWriterV1.(*mockTraceWriter).payloadsV1
+	require.Len(t, payloads, 1)
+	out := payloads[0].TracerPayload
+	assert.Equal(t, "payload-env", out.Env())
+	assert.Equal(t, "v1", out.AppVersion())
+	envs := []string{}
+	for _, c := range out.Chunks {
+		envs = append(envs, c.Env())
+	}
+	assert.ElementsMatch(t, []string{"prod", "staging", ""}, envs)
+}
+
+// TestProcessV1ConvertedPayloadIgnoresChunkEnvVersionTags checks that legacy chunk tags
+// carried as attributes on a converted payload do not override the payload env/version.
+func TestProcessV1ConvertedPayloadIgnoresChunkEnvVersionTags(t *testing.T) {
+	cfg := config.New()
+	cfg.Endpoints[0].APIKey = "test"
+	cfg.RareSamplerEnabled = false
+	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+
+	legacy := &pb.TracerPayload{
+		Env:        "prod",
+		AppVersion: "v1",
+		Chunks: []*pb.TraceChunk{{
+			Priority: 2,
+			Tags:     map[string]string{"env": "staging", "version": "v2"},
+			Spans:    []*pb.Span{{TraceID: 1, SpanID: 1, Service: "svc", Name: "op", Resource: "res", Duration: 1}},
+		}},
+	}
+	tp := api.ConvertToIdx(legacy, "v07-pb")
+	require.False(t, tp.ChunkEnvVersionOverridesEnabled())
+	require.Equal(t, "staging", tp.Chunks[0].Env(), "legacy chunk tags are kept as attributes")
+
+	agent.ProcessV1(&api.PayloadV1{Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}), TracerPayload: tp})
+
+	mco := agent.Concentrator.(*mockConcentrator)
+	require.Len(t, mco.statsV1, 1)
+	require.Len(t, mco.statsV1[0].Traces, 1)
+	pt := mco.statsV1[0].Traces[0]
+	assert.Equal(t, "prod", pt.TracerEnv)
+	assert.Equal(t, "v1", pt.AppVersion)
+
+	payloads := agent.TraceWriterV1.(*mockTraceWriter).payloadsV1
+	require.NotEmpty(t, payloads)
+	assert.Equal(t, "prod", payloads[0].TracerPayload.Env())
+	assert.Equal(t, "v1", payloads[0].TracerPayload.AppVersion())
+	assert.Equal(t, "staging", payloads[0].TracerPayload.Chunks[0].Env(), "chunk env tag is not normalized or rewritten")
+}
+
+// TestProcessV1CanonicalizesChunkEnvVersion checks that a forwarded native v1 chunk drops an
+// empty env override and carries the version used in stats through serialization.
+func TestProcessV1CanonicalizesChunkEnvVersion(t *testing.T) {
+	cfg := config.New()
+	cfg.Endpoints[0].APIKey = "test"
+	cfg.RareSamplerEnabled = false
+	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+
+	strs := idx.NewStringTable()
+	chunk := spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a"), NameRef: strs.Add("name"), ResourceRef: strs.Add("resource")}))
+	chunk.Priority = 2
+	chunk.SetEnv("") // empty: no override, dropped before forwarding
+	chunk.SetAppVersion("v2")
+	payload := &api.PayloadV1{Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}), TracerPayload: &idx.InternalTracerPayload{
+		Strings: strs,
+		Chunks:  []*idx.InternalTraceChunk{chunk},
+	}}
+	payload.TracerPayload.SetEnv("payload-env")
+	payload.TracerPayload.SetAppVersion("v1")
+	payload.TracerPayload.SetChunkEnvVersionOverridesEnabled(true)
+
+	agent.ProcessV1(payload)
+
+	mco := agent.Concentrator.(*mockConcentrator)
+	require.Len(t, mco.statsV1, 1)
+	require.Len(t, mco.statsV1[0].Traces, 1)
+	pt := mco.statsV1[0].Traces[0]
+	assert.Equal(t, "payload-env", pt.TracerEnv, "an empty env attribute is no override")
+	assert.Equal(t, "v2", pt.AppVersion)
+
+	payloads := agent.TraceWriterV1.(*mockTraceWriter).payloadsV1
+	require.Len(t, payloads, 1)
+	out := payloads[0].TracerPayload
+
+	// The forwarded chunk, once serialized, carries exactly the values used in stats.
+	bts, err := pb.MarshalAgentPayload(&pb.AgentPayload{IdxTracerPayloads: []*idx.TracerPayload{out.ToProto()}})
+	require.NoError(t, err)
+	var decoded pb.AgentPayload
+	require.NoError(t, proto.Unmarshal(bts, &decoded))
+	require.Len(t, decoded.IdxTracerPayloads, 1)
+	dtp := decoded.IdxTracerPayloads[0]
+	require.Len(t, dtp.Chunks, 1)
+	decodedValues := map[string][]string{}
+	for k, v := range dtp.Chunks[0].Attributes {
+		if name := dtp.Strings[k]; name == "env" || name == "version" {
+			decodedValues[name] = append(decodedValues[name], dtp.Strings[v.GetStringValueRef()])
+		}
+	}
+	assert.Equal(t, map[string][]string{"version": {"v2"}}, decodedValues)
+}
+
+// TestProcessV1ChunkEnvNormalizedToEmpty checks that a chunk env that normalizes to empty is
+// no override: stats use the payload env and the forwarded chunk has no env attribute.
+func TestProcessV1ChunkEnvNormalizedToEmpty(t *testing.T) {
+	cfg := config.New()
+	cfg.Endpoints[0].APIKey = "test"
+	cfg.RareSamplerEnabled = false
+	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+
+	strs := idx.NewStringTable()
+	chunk := spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a"), NameRef: strs.Add("name"), ResourceRef: strs.Add("resource")}))
+	chunk.Priority = 2
+	chunk.SetEnv("!!!")
+	payload := &api.PayloadV1{Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}), TracerPayload: &idx.InternalTracerPayload{
+		Strings: strs,
+		Chunks:  []*idx.InternalTraceChunk{chunk},
+	}}
+	payload.TracerPayload.SetEnv("prod")
+	payload.TracerPayload.SetChunkEnvVersionOverridesEnabled(true)
+
+	agent.ProcessV1(payload)
+
+	mco := agent.Concentrator.(*mockConcentrator)
+	require.Len(t, mco.statsV1, 1)
+	require.Len(t, mco.statsV1[0].Traces, 1)
+	assert.Equal(t, "prod", mco.statsV1[0].Traces[0].TracerEnv)
+
+	payloads := agent.TraceWriterV1.(*mockTraceWriter).payloadsV1
+	require.Len(t, payloads, 1)
+	bts, err := pb.MarshalAgentPayload(&pb.AgentPayload{IdxTracerPayloads: []*idx.TracerPayload{payloads[0].TracerPayload.ToProto()}})
+	require.NoError(t, err)
+	var decoded pb.AgentPayload
+	require.NoError(t, proto.Unmarshal(bts, &decoded))
+	require.Len(t, decoded.IdxTracerPayloads, 1)
+	dtp := decoded.IdxTracerPayloads[0]
+	require.Len(t, dtp.Chunks, 1)
+	for k := range dtp.Chunks[0].Attributes {
+		assert.NotEqual(t, "env", dtp.Strings[k], "the forwarded chunk has no env attribute")
+	}
 }

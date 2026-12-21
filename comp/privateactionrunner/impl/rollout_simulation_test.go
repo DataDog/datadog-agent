@@ -30,7 +30,6 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/create"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
-	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	app "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
@@ -73,7 +72,7 @@ func (l *rolloutLeader) becomeLeader() {
 }
 
 type rolloutResult struct {
-	cfg *parconfig.Config
+	cfg *runnerIdentity
 	err error
 }
 
@@ -87,7 +86,7 @@ type rolloutReplica struct {
 func (r *rolloutReplica) start() <-chan rolloutResult {
 	ch := make(chan rolloutResult, 1)
 	go func() {
-		cfg, err := r.runner.getRunnerConfig(r.ctx)
+		cfg, err := r.runner.getRunnerIdentity(r.ctx)
 		ch <- rolloutResult{cfg, err}
 	}()
 	return ch
@@ -173,6 +172,7 @@ func (c *rolloutCluster) newReplica(apiKey string, selfEnroll, isLeader bool, ex
 		"cluster_name":                      "test-cluster",
 		"private_action_runner.enabled":     true,
 		"private_action_runner.self_enroll": selfEnroll,
+		"private_action_runner.task_timeout_seconds":    coreconfig.NewMock(c.t).GetInt32("private_action_runner.task_timeout_seconds"),
 		"private_action_runner.api_key_only_enrollment": true,
 		"private_action_runner.identity_secret_name":    rolloutSecretName,
 	}
@@ -232,8 +232,8 @@ func TestClusterAgentRolloutWithAPIKeyChange(t *testing.T) {
 
 				assert.Equal(t, 1, c.enrolled(rolloutKeyB))
 				assert.Equal(t, enrollment.HashAPIKey(rolloutKeyB), c.secretAPIKeyHash())
-				assert.EqualValues(t, rolloutOrgs[rolloutKeyB], rolloutOrgID(t, res.cfg.Urn))
-				assert.NotEqual(t, old.cfg.Urn, res.cfg.Urn)
+				assert.EqualValues(t, rolloutOrgs[rolloutKeyB], rolloutOrgID(t, res.cfg.urn))
+				assert.NotEqual(t, old.cfg.urn, res.cfg.urn)
 			},
 		},
 		{
@@ -253,8 +253,8 @@ func TestClusterAgentRolloutWithAPIKeyChange(t *testing.T) {
 
 				assert.Equal(t, 1, c.enrolled(rolloutKeyB))
 				assert.Equal(t, enrollment.HashAPIKey(rolloutKeyB), c.secretAPIKeyHash())
-				assert.Equal(t, firstRes.cfg.Urn, secondRes.cfg.Urn)
-				assert.EqualValues(t, rolloutOrgs[rolloutKeyB], rolloutOrgID(t, firstRes.cfg.Urn))
+				assert.Equal(t, firstRes.cfg.urn, secondRes.cfg.urn)
+				assert.EqualValues(t, rolloutOrgs[rolloutKeyB], rolloutOrgID(t, firstRes.cfg.urn))
 			},
 		},
 		{
@@ -274,7 +274,7 @@ func TestClusterAgentRolloutWithAPIKeyChange(t *testing.T) {
 					"private_action_runner.private_key": base64.RawURLEncoding.EncodeToString(encodedKey),
 				}).resolve()
 
-				assert.Equal(t, configuredURN, res.cfg.Urn)
+				assert.Equal(t, configuredURN, res.cfg.urn)
 				assert.Zero(t, c.enrolled(rolloutKeyB))
 			},
 		},

@@ -21,11 +21,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
 
-// Collector is an interface that represents the collection process for a
-// resource type.
+// Collector is the collection process of a resource type, which the ECS collectors implement. The Kubernetes
+// collectors implement k8s.Collector.
 type Collector interface {
-	// Init is where the collector initialization happens. It is used to create
-	// informers and listers.
+	// Init is where the collector initialization happens. It gets what the
+	// collector watches, like an informer.
 	Init(*CollectorRunConfig)
 
 	// Metadata is used to access information describing the collector.
@@ -54,7 +54,7 @@ type CollectorMetadata struct {
 	IsSkipped                            bool
 	SkippedReason                        string
 	SupportsTerminatedResourceCollection bool
-	IsGenericCollector                   bool
+	MaxMessageBytes                      *int
 }
 
 // CollectorTags returns static tags to be added to all resources collected by the collector.
@@ -94,6 +94,8 @@ func (cm CollectorMetadata) GroupVersion() string {
 type K8sCollectorRunConfig struct {
 	APIClient                   *apiserver.APIClient
 	OrchestratorInformerFactory *OrchestratorInformerFactory
+	// Namespace limits the collection of namespaced resources to one namespace. Empty means all namespaces.
+	Namespace string
 }
 
 // ECSCollectorRunConfig is the configuration used to initialize or run the ECS collector.
@@ -111,17 +113,12 @@ type ECSCollectorRunConfig struct {
 type CollectorRunConfig struct {
 	K8sCollectorRunConfig
 	ECSCollectorRunConfig
-	ClusterID                 string
-	Config                    *config.OrchestratorConfig
-	MsgGroupRef               *atomic.Int32
-	TerminatedResources       bool
-	AgentVersion              *model.AgentVersion
-	StopCh                    chan struct{}
-	TerminatedResourceHandler TerminatedResourceHandler
+	ClusterID           string
+	Config              *config.OrchestratorConfig
+	MsgGroupRef         *atomic.Int32
+	TerminatedResources bool
+	AgentVersion        *model.AgentVersion
 }
-
-// TerminatedResourceHandler is used to handle collected terminated resources.
-type TerminatedResourceHandler func(k8sCollector K8sCollector, obj any)
 
 // CollectorRunResult contains information about what the collector has done.
 // Metadata is a list of payload, each payload contains a list of k8s resources metadata and manifest
