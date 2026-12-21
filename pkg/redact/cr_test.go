@@ -704,6 +704,11 @@ func TestScrubCRManifestDDGRJSONSpec(t *testing.T) {
 			raw:  `{"id":9007199254740993,"password":"number-secret","threshold":1.2300}`,
 			want: `{"id":9007199254740993,"password":"********","threshold":1.2300}`,
 		},
+		{
+			name: "trailing newline from a YAML block",
+			raw:  `{"password":"newline-secret","public":"keep"}` + "\n",
+			want: `{"password":"********","public":"keep"}`,
+		},
 		{name: "null", raw: `null`, want: redactedSecret},
 		{name: "string document", raw: `"string-secret"`, want: redactedSecret},
 		{name: "double-encoded document", raw: `"{\"password\":\"encoded-secret\"}"`, want: redactedSecret},
