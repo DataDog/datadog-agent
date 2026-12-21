@@ -118,16 +118,22 @@ func TestSharedInformersHeap(t *testing.T) {
 		}
 		want := map[string]int{"kube_pod_info": *sharedHeapPods, "kube_replicaset_spec_replicas": *sharedHeapPods / 2, "kube_deployment_spec_replicas": *sharedHeapPods / 10}
 		require.Eventually(t, func() bool {
+			// The filter counts and rejects every family, so that polling
+			// allocates nothing per object. Push calls it twice per family.
 			got := map[string]int{}
+			count := func(f ksmstore.DDMetricsFam) bool {
+				if _, ok := want[f.Name]; ok {
+					got[f.Name]++
+				}
+				return false
+			}
 			for _, stores := range ksm.check.allStores {
 				for _, s := range stores {
-					for name, fams := range s.(*ksmstore.MetricsStore).Push(func(f ksmstore.DDMetricsFam) bool { _, ok := want[f.Name]; return ok }, ksmstore.GetAllMetrics) {
-						got[name] += len(fams)
-					}
+					s.(*ksmstore.MetricsStore).Push(count, ksmstore.GetAllMetrics)
 				}
 			}
 			for name, n := range want {
-				if got[name] != n {
+				if got[name] != 2*n {
 					return false
 				}
 			}
