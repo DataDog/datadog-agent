@@ -142,6 +142,11 @@ type HTTPAttemptHandler func(transaction *HTTPTransaction)
 // HTTPCompletionHandler is an  event handler that will get called after this transaction has completed
 type HTTPCompletionHandler func(transaction *HTTPTransaction, statusCode int, body []byte, err error)
 
+// HTTPResponseHandler is an event handler that gets called with the status code and the headers of
+// every HTTP response received for this transaction, on each attempt and whatever the status code,
+// before the response is processed. It must not keep header after it returns, nor modify it.
+type HTTPResponseHandler func(transaction *HTTPTransaction, statusCode int, header http.Header)
+
 var defaultAttemptHandler = func(_ *HTTPTransaction) {}
 var defaultCompletionHandler = func(_ *HTTPTransaction, _ int, _ []byte, _ error) {}
 
@@ -265,6 +270,9 @@ type HTTPTransaction struct {
 	// CompletionHandler will be called with a transaction after it has been successfully sent
 	// This field is not restored when a transaction is deserialized from the disk (the default value is used).
 	CompletionHandler HTTPCompletionHandler
+	// ResponseHandler, when set, is called with every HTTP response received for this transaction.
+	// This field is not restored when a transaction is deserialized from the disk (it is then nil).
+	ResponseHandler HTTPResponseHandler
 
 	Priority Priority
 
@@ -431,6 +439,10 @@ func (t *HTTPTransaction) internalProcess(ctx context.Context, config config.Com
 
 	// Capture intake server time for clock offset monitoring
 	updateIntakeTimeOffset(resp.Header.Get("Date"))
+
+	if t.ResponseHandler != nil {
+		t.ResponseHandler(t, resp.StatusCode, resp.Header)
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

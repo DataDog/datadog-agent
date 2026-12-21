@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -396,4 +397,41 @@ func TestProcessPointCountTelemetry(t *testing.T) {
 			assert.Equal(t, tc.wantDropped, rec.dropped, "points.dropped")
 		})
 	}
+}
+
+func TestProcessCallsResponseHandler(t *testing.T) {
+	statusCode := http.StatusAccepted
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Test-Header", strconv.Itoa(statusCode))
+		w.WriteHeader(statusCode)
+	}))
+	defer ts.Close()
+
+	type response struct {
+		status int
+		header string
+	}
+	var got []response
+	transaction := NewHTTPTransaction()
+	transaction.Domain = ts.URL
+	transaction.Endpoint.Route = "/endpoint/test"
+	transaction.Payload = NewBytesPayloadWithoutMetaData([]byte("test payload"))
+	transaction.ResponseHandler = func(txn *HTTPTransaction, status int, header http.Header) {
+		assert.Same(t, transaction, txn)
+		got = append(got, response{status, header.Get("X-Test-Header")})
+	}
+
+	client := &http.Client{}
+	mockConfig := configmock.New(t)
+	log := logmock.New(t)
+	secrets := secretsmock.New(t)
+	for _, code := range []int{http.StatusAccepted, http.StatusRequestEntityTooLarge, http.StatusServiceUnavailable} {
+		statusCode = code
+		_ = transaction.Process(context.Background(), mockConfig, log, secrets, client, nil)
+	}
+	assert.Equal(t, []response{
+		{http.StatusAccepted, "202"},
+		{http.StatusRequestEntityTooLarge, "413"},
+		{http.StatusServiceUnavailable, "503"},
+	}, got, "the handler sees every response, whatever its status")
 }
