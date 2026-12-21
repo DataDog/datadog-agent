@@ -85,18 +85,6 @@ jobs:
             const removedMetrics = [...baseNames].filter((n) => !headNames.has(n));
             const asName = (n) => `\`${n}\``;
 
-            let ticketLine;
-            if (addedMetrics.length > 0 && removedMetrics.length === 0) {
-              ticketLine = `- [ ] Filed a **new** tracking ticket on the [ASUP Jira board](https://datadoghq.atlassian.net/jira/software/c/projects/ASUP/boards/8889) using the [template](https://datadoghq.atlassian.net/jira/software/c/projects/ASUP/boards/8889?selectedIssue=ASUP-46) for the added metric(s): ${addedMetrics.map(asName).join(', ')}`;
-            } else if (removedMetrics.length > 0 && addedMetrics.length === 0) {
-              ticketLine = `- [ ] **Updated** the existing tracking ticket on the [ASUP Jira board](https://datadoghq.atlassian.net/jira/software/c/projects/ASUP/boards/8889) for the removed metric(s): ${removedMetrics.map(asName).join(', ')}`;
-            } else if (addedMetrics.length > 0 && removedMetrics.length > 0) {
-              ticketLine = `- [ ] Filed a **new** ticket for the added metric(s) (${addedMetrics.map(asName).join(', ')}) and **updated** the existing ticket for the removed metric(s) (${removedMetrics.map(asName).join(', ')}) on the [ASUP Jira board](https://datadoghq.atlassian.net/jira/software/c/projects/ASUP/boards/8889)`;
-            } else {
-              // Couldn't confidently detect an add/remove (e.g. only schedule/tag edits) — cover both cases.
-              ticketLine = `- [ ] Filed a **new** tracking ticket on the [ASUP Jira board](https://datadoghq.atlassian.net/jira/software/c/projects/ASUP/boards/8889) if you added a metric, or **updated** the existing one if you removed a metric`;
-            }
-
             const baltoLink = '[COAT metric allowlist in Balto](https://mosaic.us1.ddbuild.io/balto/domains/apm-coat-telemetry-key-filter?tab=versions) (key `coat.metric-allowlist`)';
             let baltoLine;
             if (addedMetrics.length > 0 && removedMetrics.length === 0) {
@@ -116,7 +104,6 @@ jobs:
 
             - [ ] Validated the metric via e2e tests or a dev VM, and checked it appears correctly in ddcoat (see [Observing telemetry](https://datadoghq.atlassian.net/wiki/spaces/agent/pages/6904120021/COAT+-+Cross-Org+Agent+Telemetry#Observing-telemetry) — a ready-to-run VM command will be posted in a separate comment once this pipeline's build finishes)
             - [ ] Verified the metric falls in a documented and authorized category of the [public telemetry disclosure](https://docs.datadoghq.com/data_security/agent/#telemetry-collection)
-            ${ticketLine}
             ${baltoLine}
             - [ ] After merge: noted the target Agent release and will confirm GA before considering the metric live
 
