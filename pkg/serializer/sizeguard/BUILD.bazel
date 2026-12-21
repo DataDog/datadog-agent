@@ -7,6 +7,7 @@ go_library(
         "limits.go",
         "markers.go",
         "pack.go",
+        "refresh.go",
         "sizeguard.go",
         "trim.go",
     ],

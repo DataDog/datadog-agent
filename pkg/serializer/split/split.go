@@ -15,6 +15,11 @@ import (
 var maxPayloadSizeCompressed = 2 * 1024 * 1024
 var maxPayloadSizeUnCompressed = 64 * 1024 * 1024
 
+// MaxPayloadSizeCompressed returns the largest compressed payload the serializer sends, in bytes.
+func MaxPayloadSizeCompressed() int {
+	return maxPayloadSizeCompressed
+}
+
 // SizeLimit is a bitmap of the payload size limits exceeded by a serialized payload.
 type SizeLimit uint8
 

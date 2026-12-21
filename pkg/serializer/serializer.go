@@ -132,6 +132,7 @@ type Serializer struct {
 	endpointMetricFilters map[string]*metricsserializer.EndpointMetricFilter
 
 	metadataDropMetrics *metadataDropMetrics
+	metadataGuard       *metadataGuard
 }
 
 // NewSerializer returns a new Serializer initialized
@@ -154,6 +155,7 @@ func NewSerializer(forwarder forwarder.Forwarder, orchestratorForwarder orchestr
 		protobufExtraHeadersWithCompression: make(http.Header),
 		logger:                              logger,
 		metadataDropMetrics:                 defaultMetadataDropMetrics,
+		metadataGuard:                       newMetadataGuard(config.GetBool("metadata_size_guard.enforce_disabled")),
 	}
 
 	initExtraHeaders(s)
@@ -377,7 +379,9 @@ func (s *Serializer) sendMetadata(m marshaler.JSONMarshaler, submit func(payload
 	// intake treats as unknown.
 	typedPayload, typed := m.(marshaler.TypedJSONMarshaler)
 
-	if exceeded != split.WithinLimits {
+	// A payload over the uncompressed cap points to a growth bug: it is dropped before the size guard. A payload
+	// over the compressed cap may still be split by the size guard.
+	if exceeded&split.UncompressedLimit != 0 || (!typed && exceeded != split.WithinLimits) {
 		dropType := "unknown"
 		if typed {
 			dropType = string(typedPayload.PayloadType())
@@ -390,6 +394,7 @@ func (s *Serializer) sendMetadata(m marshaler.JSONMarshaler, submit func(payload
 	headers := s.jsonExtraHeadersWithCompression.Clone()
 	if typed {
 		headers.Set(payloadTypeHTTPHeader, string(typedPayload.PayloadType()))
+		return s.sendGuardedMetadata(typedPayload, payload, compressedPayload, exceeded, headers, submit)
 	}
 
 	if err := submit(transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&compressedPayload}), headers); err != nil {
