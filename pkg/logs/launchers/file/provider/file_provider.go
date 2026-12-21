@@ -86,6 +86,10 @@ type FileProvider struct {
 	selectionMode       selectionStrategy
 	shouldLogErrors     bool
 	reachedNumFileLimit bool
+	// raisedLimitWarning records whether this provider set the open files limit warning, which is
+	// global to the process: another file launcher (anomaly detection runs its own) must not have
+	// its warning cleared by a provider that never reached the limit.
+	raisedLimitWarning bool
 }
 
 // NewFileProvider returns a new Provider
@@ -158,8 +162,16 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 			}
 		}
 	}
+	return filesToTail
+}
 
-	if len(scanKeys) >= p.filesLimit {
+// updateOpenFilesLimitWarning sets or clears the open files limit warning on the status page from the
+// number of distinct files a completed scan selected. It runs once per scan rather than per batch of
+// files: a scan in which every source errors or matches nothing adds no files at all, and has to clear
+// the warning left by an earlier scan that reached the limit. Only the provider that raised the warning
+// clears it.
+func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int) {
+	if selectedFiles >= p.filesLimit {
 		status.AddGlobalWarning(
 			openFilesLimitWarningType,
 			fmt.Sprintf(
@@ -168,10 +180,11 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 				p.filesLimit,
 			),
 		)
-	} else {
+		p.raisedLimitWarning = true
+	} else if p.raisedLimitWarning {
 		status.RemoveGlobalWarning(openFilesLimitWarningType)
+		p.raisedLimitWarning = false
 	}
-	return filesToTail
 }
 
 // FilesToTail returns all the Files matching paths in sources,
@@ -280,6 +293,8 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 	} else if len(scanKeys) < p.filesLimit {
 		p.reachedNumFileLimit = false
 	}
+
+	p.updateOpenFilesLimitWarning(len(scanKeys))
 
 	return filesToTail
 }
