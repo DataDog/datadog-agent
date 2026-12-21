@@ -11,6 +11,7 @@ import (
 	"io"
 
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/util/compression"
@@ -44,6 +45,14 @@ func (b *batch) reportLoss(metas []*message.MessageMetadata) {
 	if b.terminalLoss != nil && len(metas) != 0 {
 		b.terminalLoss(metas)
 	}
+}
+
+// dropMessages reports metas as lost and records them as dropped before any
+// destination got them. Every batch drop site goes through it, so none records
+// only half.
+func (b *batch) dropMessages(metas []*message.MessageMetadata, reason metrics.DropReason) {
+	b.reportLoss(metas)
+	droppedlogs.RecordMessages(metas, reason, droppedlogs.BeforeSending())
 }
 
 func makeBatch(
@@ -95,6 +104,13 @@ func (b *batch) resetBatch() {
 	b.encodedPayload = &encodedPayload
 }
 
+// dropBuffered discards a batch that failed to encode, after reporting the logs in
+// it as lost and recording them as dropped.
+func (b *batch) dropBuffered() {
+	b.dropMessages(b.buffer.GetMessages(), metrics.DropReasonEncodeFailed)
+	b.resetBatch()
+}
+
 func (b *batch) processMessage(m *message.Message, outputChan chan *message.Payload) {
 	if !b.skipSourceLatency && m.Origin != nil {
 		m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
@@ -102,8 +118,7 @@ func (b *batch) processMessage(m *message.Message, outputChan chan *message.Payl
 	added, err := b.addMessage(m)
 	if err != nil {
 		log.Warn("Encoding failed - dropping payload", err)
-		b.reportLoss(b.buffer.GetMessages())
-		b.resetBatch()
+		b.dropBuffered()
 		return
 	}
 	if !added || b.buffer.IsFull() {
@@ -119,14 +134,13 @@ func (b *batch) processMessage(m *message.Message, outputChan chan *message.Payl
 		added, err = b.addMessage(m)
 		if err != nil {
 			log.Warn("Encoding failed - dropping payload", err)
-			b.reportLoss(b.buffer.GetMessages())
-			b.resetBatch()
+			b.dropBuffered()
 			return
 		}
 		if !added {
 			log.Warnf("Dropped message in pipeline=%s reason=too-large ContentLength=%d ContentSizeLimit=%d", b.pipelineName, len(m.GetContent()), b.buffer.ContentSizeLimit())
 			tlmDroppedTooLarge.Inc(b.pipelineName)
-			b.reportLoss([]*message.MessageMetadata{&m.MessageMetadata})
+			b.dropMessages([]*message.MessageMetadata{&m.MessageMetadata}, metrics.DropReasonTooLarge)
 		}
 
 	}
@@ -156,8 +170,7 @@ func (b *batch) flushBuffer(outputChan chan *message.Payload, reason string) {
 	b.utilization.Start()
 	if err := b.serializer.Finish(b.writeCounter); err != nil {
 		log.Warn("Encoding failed - dropping payload", err)
-		b.reportLoss(b.buffer.GetMessages())
-		b.resetBatch()
+		b.dropBuffered()
 		b.utilization.Stop()
 		return
 	}
@@ -179,7 +192,7 @@ func (b *batch) sendMessages(messagesMetadata []*message.MessageMetadata, output
 	b.compressor = nil // prevent double-free from defer resetBatch
 	if err != nil {
 		log.Warn("Encoding failed - dropping payload", err)
-		b.reportLoss(messagesMetadata)
+		b.dropMessages(messagesMetadata, metrics.DropReasonEncodeFailed)
 		b.utilization.Stop()
 		return
 	}

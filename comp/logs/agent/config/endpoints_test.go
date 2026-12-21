@@ -1270,6 +1270,30 @@ func (suite *EndpointsTestSuite) TestMRFHTTPEndpointConnectionResetInterval() {
 	suite.True(mrfFound, "MRF endpoint not found")
 }
 
+// The dropped-logs issue names an endpoint by what it is in the configuration.
+func TestEndpointIdentityAccessors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		endpoint   Endpoint
+		index      int
+		additional bool
+		opw        bool
+		anyOPW     bool
+	}{
+		"main":                 {Endpoint{}, 0, false, false, false},
+		"main replaced by OPW": {Endpoint{isObsPipelineWorker: true}, 0, false, false, true},
+		"additional 2":         {Endpoint{isAdditionalEndpoint: true, additionalEndpointsIdx: 2}, 2, true, false, false},
+		"OPW dual-ship":        {Endpoint{isAdditionalEndpoint: true, isObsPipelineWorker: true}, 0, false, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			index, ok := tc.endpoint.AdditionalEndpointIndex()
+			assert.Equal(t, tc.additional, ok)
+			assert.Equal(t, tc.index, index)
+			assert.Equal(t, tc.opw, tc.endpoint.IsObsPipelineWorkerDualShip())
+			assert.Equal(t, tc.anyOPW, tc.endpoint.IsObsPipelineWorker())
+		})
+	}
+}
+
 func TestAwaitsDelegatedAuthKey(t *testing.T) {
 	const directive = "DELA[org-uuid, aws]"
 

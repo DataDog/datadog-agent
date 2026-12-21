@@ -63,6 +63,7 @@ type Processor struct {
 	utilization      metrics.UtilizationMonitor
 	instanceID       string
 	terminalLoss     func(*message.Message)
+	encodeLoss       func(*message.Message)
 	disableMRF       bool
 	selectForRouting func(*message.Message) bool
 }
@@ -106,6 +107,13 @@ func newProcessor(config pkgconfigmodel.Reader, inputChan, outputChan chan *mess
 	}
 
 	return p
+}
+
+// SetEncodeLoss sets fn to receive every message the processor drops because it
+// cannot render or encode it. Call it before Start. Unset, those drops are only
+// logged.
+func (p *Processor) SetEncodeLoss(fn func(*message.Message)) {
+	p.encodeLoss = fn
 }
 
 // NewForRouting keeps processing and encoding shared while leaving MRF
@@ -230,6 +238,12 @@ func (p *Processor) run() {
 	}
 }
 
+func (p *Processor) reportEncodeLoss(msg *message.Message) {
+	if p.encodeLoss != nil {
+		p.encodeLoss(msg)
+	}
+}
+
 func (p *Processor) processMessage(msg *message.Message) {
 	if msg.RoutingBarrier() != nil {
 		p.outputChan <- msg
@@ -280,6 +294,7 @@ func (p *Processor) processMessage(msg *message.Message) {
 			var err error
 			if rendered, err = msg.Render(); err != nil {
 				log.Error("can't render the msg", err)
+				p.reportEncodeLoss(msg)
 				return
 			}
 		}
@@ -297,6 +312,7 @@ func (p *Processor) processMessage(msg *message.Message) {
 		// encode the message to its final format, it is done in-place
 		if err := p.encoder.Encode(msg, p.GetHostname(msg)); err != nil {
 			log.Error("unable to encode msg ", err)
+			p.reportEncodeLoss(msg)
 			return
 		}
 
