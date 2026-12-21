@@ -18,7 +18,7 @@ import (
 	ddos "github.com/DataDog/datadog-agent/pkg/util/os"
 )
 
-// NewDirectSenderConsumer creates the direct sender consumer and returns it for event monitor registration
+// NewDirectSenderConsumer is not supported on darwin
 func NewDirectSenderConsumer(_ EventConsumerRegistry, _ log.Component, _ sysprobeconfig.Component) (eventmonitor.EventConsumer, error) {
 	return nil, errors.New("direct sender consumer is not supported on this platform")
 }
