@@ -1,9 +1,9 @@
 module github.com/DataDog/datadog-agent/test/new-e2e
 
-go 1.26.10
+go 1.27.0
 
 require (
-	github.com/DataDog/agent-payload/v5 v5.0.218
+	github.com/DataDog/agent-payload/v5 v5.0.219
 	github.com/DataDog/datadog-agent/cmd/agent/macos v0.0.0-00010101000000-000000000000
 	github.com/DataDog/datadog-agent/comp/core/tagger/tags v0.64.0-devel
 	github.com/DataDog/datadog-agent/comp/core/tagger/types v0.76.0-rc.4
@@ -174,7 +174,7 @@ require (
 	github.com/deckarep/golang-set/v2 v2.9.0 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
 	github.com/djherbis/times v1.6.0 // indirect
-	github.com/docker/cli v29.10.1+incompatible // indirect
+	github.com/docker/cli v29.10.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.9 // indirect
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect

@@ -21,12 +21,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
 	logsconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 )
 
 func TestMRFFailoverActive(t *testing.T) {
@@ -522,4 +524,30 @@ func TestHandleActivityDumpSkipsEndpointWaitingForDelegatedAuth(t *testing.T) {
 	require.NoError(t, backend.HandleActivityDump("image", "tag", []byte(`{}`), []byte("dump")))
 	assert.Equal(t, int64(1), primaryHits.Load(), "primary endpoint still receives the dump")
 	assert.Equal(t, int64(0), pendingHits.Load(), "a pending delegated-auth endpoint must be skipped, not sent an empty key")
+}
+
+type telemetryCountRecorder struct {
+	statsd.NoOpClient
+	values []int64
+}
+
+func (r *telemetryCountRecorder) Count(name string, value int64, _ []string, _ float64) error {
+	if name == metrics.MetricActivityDumpEntityTooLarge {
+		r.values = append(r.values, value)
+	}
+	return nil
+}
+
+func TestSendTelemetryTooLargeEntitiesDelta(t *testing.T) {
+	backend := &ActivityDumpRemoteBackend{
+		tooLargeEntities: atomic.NewUint64(3),
+	}
+	recorder := &telemetryCountRecorder{}
+
+	backend.SendTelemetry(recorder)
+	backend.SendTelemetry(recorder)
+	backend.tooLargeEntities.Add(2)
+	backend.SendTelemetry(recorder)
+
+	assert.Equal(t, []int64{3, 0, 2}, recorder.values)
 }

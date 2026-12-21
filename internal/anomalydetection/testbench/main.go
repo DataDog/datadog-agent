@@ -35,6 +35,7 @@ import (
 	taggerdef "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadfilterdef "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmetadef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 	"github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -69,6 +70,10 @@ type CLIParams struct {
 
 	// RetainParquet retains and sorts raw metric and log rows in headless mode.
 	RetainParquet bool
+
+	ScopedScorer          bool
+	ScopedHostAndWorkload bool
+	ScopedHostMaxSeverity string
 }
 
 func main() {
@@ -163,6 +168,9 @@ func parseCLIParams(args []string, stdin io.Reader) (CLIParams, error) {
 	baselineDuration := fs.String("baseline-duration", "", "Baseline analysis window duration (e.g. \"7m\", \"0\" to disable). Default: enabled with 2m window.")
 	muteNoisyMetrics := fs.Bool("mute-noisy-metrics", true, "Mute metrics that fire anomalies during the baseline window")
 	allowedTypes := fs.String("allowed_types", "", "Comma-separated allowed metric types (e.g. \"Gauge,Count,Unknown\"); empty allows all types")
+	fs.BoolVar(&params.ScopedScorer, "scoped-scorer", false, "Enable per-service scoped anomaly scorer and emit scoped_output in headless JSON")
+	fs.BoolVar(&params.ScopedHostAndWorkload, "scoped-host-and-workload", true, "Enable host and workload scopes in the replay scoped anomaly scorer")
+	fs.StringVar(&params.ScopedHostMaxSeverity, "scoped-host-max-severity", "high", "Maximum host severity cap recorded in scoped_output (low, medium, high)")
 
 	if err := fs.Parse(args); err != nil {
 		return CLIParams{}, err
@@ -256,6 +264,16 @@ func parseCLIParams(args []string, stdin io.Reader) (CLIParams, error) {
 		}
 	}
 
+	if params.ScopedScorer {
+		if _, valErr := scoring.ParseSeverityLevel(params.ScopedHostMaxSeverity); valErr != nil {
+			return CLIParams{}, fmt.Errorf("invalid --scoped-host-max-severity: %w", valErr)
+		}
+		componentSettings.ScopedScorer = &observerimpl.ScopedAnomalyScorerConfig{
+			HostScoringEnabled:     params.ScopedHostAndWorkload,
+			WorkloadScoringEnabled: params.ScopedHostAndWorkload,
+		}
+	}
+
 	params.ComponentSettings = observerimpl.ApplyTestbenchDefaults(componentSettings)
 	params.StorageOverride = loaded.Storage
 	return params, nil
@@ -290,6 +308,9 @@ func run(
 		StreamParquet:            params.Headless != "" && !params.RetainParquet,
 		IncludeDetectorAnomalies: params.IncludeDetectorAnomalies,
 		TrackScorerHistory:       params.Headless == "",
+		ScopedScorer:             params.ScopedScorer,
+		ScopedHostAndWorkload:    params.ScopedHostAndWorkload,
+		ScopedHostMaxSeverity:    params.ScopedHostMaxSeverity,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create test bench: %v\n", err)

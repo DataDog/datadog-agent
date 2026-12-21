@@ -25,6 +25,7 @@ import (
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	config "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
@@ -132,6 +133,11 @@ type Config struct {
 	// TrackScorerHistory retains the original-run scorer timeline for the
 	// interactive UI. Leave it off for headless and production runs.
 	TrackScorerHistory bool
+
+	// ScopedScorer enables the replay scoped anomaly scorer and scoped_output capture.
+	ScopedScorer          bool
+	ScopedHostAndWorkload bool
+	ScopedHostMaxSeverity string
 }
 
 // ScenarioInfo describes an available scenario.
@@ -251,6 +257,11 @@ type Bench struct {
 	streamScenarioStartSec  int64
 	streamScenarioEndSec    int64
 	hasStreamScenarioBounds bool
+	scenarioServices        map[string]struct{}
+
+	scopedMu     sync.Mutex
+	scopedSub    *severityeventsdef.ScopedSeverityEventsSubscription
+	scopedEvents []severityeventsdef.ScopedSeverityEvent
 
 	// baselineMu protects baseline fields. Separate from tb.mu because the
 	// callback fires from the engine run goroutine while tb.mu may already be
@@ -267,6 +278,13 @@ func New(obs observerdef.Component, debug observerimpl.DebugView, sseAccess test
 	if _, err := os.Stat(cfg.ScenariosDir); os.IsNotExist(err) {
 		if err := os.MkdirAll(cfg.ScenariosDir, 0755); err != nil {
 			return nil, fmt.Errorf("failed to create scenarios directory: %w", err)
+		}
+	}
+
+	if cfg.ScopedScorer && cfg.ComponentSettings.ScopedScorer == nil {
+		cfg.ComponentSettings.ScopedScorer = &observerimpl.ScopedAnomalyScorerConfig{
+			HostScoringEnabled:     cfg.ScopedHostAndWorkload,
+			WorkloadScoringEnabled: cfg.ScopedHostAndWorkload,
 		}
 	}
 
@@ -327,6 +345,7 @@ func (tb *Bench) Start() error {
 
 // Stop stops the test bench HTTP server and background goroutines.
 func (tb *Bench) Stop() error {
+	tb.unsubscribeScopedEvents()
 	close(tb.sseStop)
 	return tb.api.Stop()
 }
@@ -421,6 +440,7 @@ func (tb *Bench) LoadScenario(name string) error {
 	tb.streamScenarioStartSec = 0
 	tb.streamScenarioEndSec = 0
 	tb.hasStreamScenarioBounds = false
+	tb.scenarioServices = make(map[string]struct{})
 	tb.ready = false
 	tb.loadedScenario = name
 	tb.debug.SetReplayPhase("loading")
@@ -549,6 +569,7 @@ func (tb *Bench) loadParquetDir(dir string) error {
 				continue
 			}
 			view := newParquetMetricView(m.Name, m.Value, m.Tags, m.Timestamp, m.MetricType, m.SampleRate)
+			tb.recordServiceTagsLocked(view.tags)
 			tb.rawMetrics = append(tb.rawMetrics, &view)
 		}
 		if droppedCount > 0 {
@@ -572,6 +593,7 @@ func (tb *Bench) loadParquetDir(dir string) error {
 
 	for _, logEntry := range parquetLogs {
 		logCopy := logEntry
+		tb.recordLogServicesLocked(&logCopy)
 		tb.rawLogs = append(tb.rawLogs, &logDataView{data: &logCopy})
 	}
 
@@ -597,6 +619,7 @@ func (tb *Bench) streamParquetObservations(dir string, format ParquetFormat) err
 			sort.Strings(view.tags)
 			tb.streamInputMetricSeries[metricSeriesHash(view.name, view.host, view.tags)] = struct{}{}
 			tb.streamInputMetricsCount++
+			tb.recordServiceTagsLocked(view.tags)
 			tb.extendStreamBounds(metric.Timestamp, metric.Timestamp)
 
 			tb.debug.IngestMetricSync("parquet", &view, tb.parquetMetricContextKey(&view))
@@ -604,6 +627,7 @@ func (tb *Bench) streamParquetObservations(dir string, format ParquetFormat) err
 		}
 
 		tb.streamInputLogsCount++
+		tb.recordLogServicesLocked(observation.log)
 		tb.extendStreamBounds(observation.log.TimestampMs/1000, observation.log.TimestampMs/1000)
 		view := logDataView{data: observation.log}
 		tb.debug.IngestLogAndAdvance("parquet", &view)
@@ -846,10 +870,104 @@ func (tb *Bench) resetAllState() error {
 	if err != nil {
 		return err
 	}
+	return tb.resetEngine(storageCfg)
+}
+
+func (tb *Bench) unsubscribeScopedEvents() {
+	tb.scopedMu.Lock()
+	sub := tb.scopedSub
+	tb.scopedSub = nil
+	tb.scopedEvents = nil
+	tb.scopedMu.Unlock()
+	if sub != nil {
+		sub.Unsubscribe()
+	}
+}
+
+func (tb *Bench) resetEngine(storageCfg observerimpl.StorageConfig) error {
+	tb.unsubscribeScopedEvents()
 	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
 		return err
 	}
-	return tb.captureEffectiveConfigLocked()
+	if err := tb.captureEffectiveConfigLocked(); err != nil {
+		return err
+	}
+	if tb.settings.ScopedScorer != nil && tb.obs != nil {
+		sub, err := tb.obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
+			CooldownSecs: observerimpl.AnomalyScorerCooldownSecs(tb.settings),
+		}, &scopedEventRecorder{tb: tb})
+		if err != nil {
+			return fmt.Errorf("subscribe scoped severity events: %w", err)
+		}
+		tb.scopedMu.Lock()
+		tb.scopedSub = &sub
+		tb.scopedMu.Unlock()
+	}
+	return nil
+}
+
+type scopedEventRecorder struct {
+	tb *Bench
+}
+
+func (r *scopedEventRecorder) OnScopedSeverityTransition(evt severityeventsdef.ScopedSeverityEvent) {
+	r.tb.scopedMu.Lock()
+	r.tb.scopedEvents = append(r.tb.scopedEvents, evt)
+	r.tb.scopedMu.Unlock()
+}
+
+func (tb *Bench) recordServiceTagsLocked(tags []string) {
+	if tb.scenarioServices == nil {
+		tb.scenarioServices = make(map[string]struct{})
+	}
+	for _, tag := range tags {
+		if strings.HasPrefix(tag, "service:") {
+			svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:"))
+			if svc != "" {
+				tb.scenarioServices[svc] = struct{}{}
+			}
+		}
+	}
+}
+
+func (tb *Bench) recordLogServicesLocked(log *recorderdef.LogData) {
+	if log == nil {
+		return
+	}
+	if tb.scenarioServices == nil {
+		tb.scenarioServices = make(map[string]struct{})
+	}
+	if svc := strings.TrimSpace(log.Service); svc != "" {
+		tb.scenarioServices[svc] = struct{}{}
+	}
+	tb.recordServiceTagsLocked(log.Tags)
+}
+
+func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []string {
+	set := make(map[string]struct{}, len(tb.scenarioServices))
+	for svc := range tb.scenarioServices {
+		set[svc] = struct{}{}
+	}
+	if len(set) == 0 && sv != nil {
+		for _, ref := range sv.ListSeries(observerdef.SeriesFilter{}) {
+			if ref.Namespace == observerdef.TelemetryNamespace || strings.HasPrefix(ref.Name, "datadog.") {
+				continue
+			}
+			ref.Tags.ForEach(func(tag string) {
+				if strings.HasPrefix(tag, "service:") {
+					if svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:")); svc != "" {
+						set[svc] = struct{}{}
+					}
+				}
+			})
+		}
+	}
+	services := make([]string, 0, len(set))
+	for svc := range set {
+		services = append(services, svc)
+	}
+	sort.Strings(services)
+	return services
 }
 
 // catalogEntries includes testbench-only adapters in addition to production
@@ -1041,10 +1159,7 @@ func (tb *Bench) rerunDetectorsLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
-		return err
-	}
-	if err := tb.captureEffectiveConfigLocked(); err != nil {
+	if err := tb.resetEngine(storageCfg); err != nil {
 		return err
 	}
 
@@ -1547,6 +1662,7 @@ func (tb *Bench) loadDemoScenario() error {
 	tb.rawMetrics = nil
 	tb.logAnomalies = []observerdef.Anomaly{}
 	tb.logAnomaliesByDetector = make(map[string][]observerdef.Anomaly)
+	tb.scenarioServices = make(map[string]struct{})
 	tb.ready = false
 	tb.loadedScenario = "demo"
 

@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -28,6 +31,15 @@ type ObserverOutput struct {
 	DetectorAnomalies *[]DetectorOutputAnomaly `json:"detector_anomalies,omitempty"`
 	// AcceptedAnomalies preserves scorer inputs, including their evidence meaning.
 	AcceptedAnomalies *[]ObserverAnomaly `json:"accepted_anomalies,omitempty"`
+	ScopedEvaluation  *ScopedOutputData  `json:"scoped_output,omitempty"`
+}
+
+// ScopedOutputData holds the scenario service list and scoped severity transitions.
+type ScopedOutputData struct {
+	HostMaxSeverity        string                     `json:"host_max_severity"`
+	HostAndWorkloadEnabled bool                       `json:"host_and_workload_enabled"`
+	Services               []string                   `json:"services"`
+	Transitions            []scoring.ScopedTransition `json:"transitions"`
 }
 
 // ObserverMetadata describes the scenario and pipeline configuration.
@@ -161,6 +173,58 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			return left.Title < right.Title
 		})
 	}
+	var scopedData *ScopedOutputData
+	if tb.settings.ScopedScorer != nil {
+		scenarioServices := tb.collectScenarioServicesLocked(sv)
+		keyToService := make(map[severityeventsdef.ScopeKey]string, len(scenarioServices))
+		for _, svc := range scenarioServices {
+			keyToService[severityeventsdef.ScopeKeyForService(svc)] = svc
+		}
+		for _, a := range sv.Anomalies() {
+			kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled)
+			if !ignored && kind == severityeventsdef.ScopeKindService && svc != "" {
+				k := severityeventsdef.ScopeKeyForService(svc)
+				if _, exists := keyToService[k]; !exists {
+					keyToService[k] = svc
+					scenarioServices = append(scenarioServices, svc)
+				}
+			}
+		}
+		sort.Strings(scenarioServices)
+
+		tb.scopedMu.Lock()
+		rawEvents := append([]severityeventsdef.ScopedSeverityEvent(nil), tb.scopedEvents...)
+		tb.scopedMu.Unlock()
+
+		transitions := make([]scoring.ScopedTransition, 0, len(rawEvents))
+		for _, evt := range rawEvents {
+			tr := scoring.ScopedTransition{
+				ScopeKind:           evt.ScopeKind.String(),
+				Timestamp:           evt.Event.Timestamp,
+				HistoricalTimestamp: evt.Event.HistoricalTimestamp,
+				FromLevel:           int(evt.Event.FromLevel),
+				ToLevel:             int(evt.Event.ToLevel),
+			}
+			if evt.ScopeKind == severityeventsdef.ScopeKindService {
+				if svc, ok := keyToService[evt.ScopeKey]; ok {
+					tr.Service = svc
+				} else {
+					tr.Service = fmt.Sprintf("unknown:%d", evt.ScopeKey)
+				}
+			}
+			transitions = append(transitions, tr)
+		}
+		hostMax := strings.TrimSpace(tb.config.ScopedHostMaxSeverity)
+		if hostMax == "" {
+			hostMax = "high"
+		}
+		scopedData = &ScopedOutputData{
+			HostMaxSeverity:        hostMax,
+			HostAndWorkloadEnabled: tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled,
+			Services:               scenarioServices,
+			Transitions:            transitions,
+		}
+	}
 	tb.mu.RUnlock()
 
 	sort.Strings(detectorNames)
@@ -218,8 +282,9 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		Stats:               replayStats,
 	}
 	output := ObserverOutput{
-		Metadata:       metadata,
-		AnomalyPeriods: outCorrelations,
+		Metadata:         metadata,
+		AnomalyPeriods:   outCorrelations,
+		ScopedEvaluation: scopedData,
 	}
 	if tb.config.IncludeDetectorAnomalies {
 		accepted := make([]ObserverAnomaly, 0)

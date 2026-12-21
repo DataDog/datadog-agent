@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shlex
 import tempfile
 import unittest
@@ -58,6 +59,44 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
 
         self.assertEqual(command, [executable])
         self.assertIsNone(command_dir)
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_installed_ddeval_is_used_by_default(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value="/opt/dogbrew/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["/opt/dogbrew/bin/ddeval"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_relative_ddeval_path_is_made_absolute(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=".venv/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, _ = _local_ddeval_command("", "")
+
+        self.assertEqual(command, [os.path.abspath(".venv/bin/ddeval")])
+        self.assertTrue(os.path.isabs(command[0]))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_ddsource_is_used_when_ddeval_is_missing(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=None),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_missing_ddsource_reports_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "dd-source checkout does not contain"):
+            _local_ddeval_command("", "/tmp/does-not-exist")
 
     def test_sha256_file_streams_file(self):
         with tempfile.NamedTemporaryFile() as testbench:
@@ -350,6 +389,35 @@ class TestDDEvalAlignment(unittest.TestCase):
             build_cmd[build_cmd.index("-ldflags") + 1],
             f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha}",
         )
+
+    def test_scoped_flag_sets_executor_config(self):
+        submitted = self.submit(
+            env="staging",
+            workflow_test_drive="aad-scoped-test",
+            limit=1,
+            scoped=True,
+            scoped_host_and_workload=False,
+            scoped_host_max_severity="medium",
+        )
+        executor_config = submitted["config"]["executor_config"]
+        self.assertTrue(executor_config["scoped"])
+        self.assertFalse(executor_config["scoped_host_and_workload"])
+        self.assertEqual(executor_config["scoped_host_max_severity"], "medium")
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "scoped-high-severity-onset-recovery-v1",
+        )
+
+    def test_default_run_sets_global_scoring_notification_label(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad-global-test", limit=1)
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "high-severity-onset-recovery-v3",
+        )
+
+    def test_invalid_scoped_host_max_severity_fails_before_build(self):
+        with self.assertRaisesRegex(Exit, "--scoped-host-max-severity"):
+            eval_ddeval.body(None, scoped=True, scoped_host_max_severity="critical")
 
 
 if __name__ == "__main__":
