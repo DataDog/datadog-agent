@@ -29,6 +29,15 @@ func createTestIOSDevice() *ncmconfig.DeviceInstance {
 	return device
 }
 
+// createTestIOSComponent is createTestComponent with a device that passes the
+// IOS profile's Verify command.
+func createTestIOSComponent(t *testing.T) (*networkDeviceConfigImpl, *services) {
+	t.Helper()
+	comp, reqs := createTestComponent(t)
+	reqs.connFactory.conn.OutputMap["show ios"] = ok("Cisco IOS Software")
+	return comp, reqs
+}
+
 func doRunIOSCommandsRequest(t *testing.T, comp *networkDeviceConfigImpl, req RunIOSCommandsRequest) (*httptest.ResponseRecorder, types.RunIOSCommandsResponse) {
 	t.Helper()
 
@@ -50,7 +59,7 @@ func doRunIOSCommandsRequestBody(t *testing.T, comp *networkDeviceConfigImpl, bo
 }
 
 func TestRunIOSCommandsEndpointHandler_Success(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestIOSDevice()
 	require.NoError(t, comp.RegisterDevice(device))
 	reqs.connFactory.conn.OutputMap["show version"] = ok(versionOutput)
@@ -69,9 +78,10 @@ func TestRunIOSCommandsEndpointHandler_Success(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_NonIOSDevice(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestDevice()
 	require.NoError(t, comp.RegisterDevice(device))
+	reqs.connFactory.conn.OutputMap["show system"] = ok("System P2")
 	reqs.connFactory.conn.OutputMap["show version"] = ok(versionOutput)
 
 	w, resp := doRunIOSCommandsRequest(t, comp, RunIOSCommandsRequest{
@@ -86,7 +96,7 @@ func TestRunIOSCommandsEndpointHandler_NonIOSDevice(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_UnknownDevice(t *testing.T) {
-	comp, _ := createTestComponent(t)
+	comp, _ := createTestIOSComponent(t)
 
 	w, resp := doRunIOSCommandsRequest(t, comp, RunIOSCommandsRequest{
 		DeviceID: "default:10.0.0.99",
@@ -100,7 +110,7 @@ func TestRunIOSCommandsEndpointHandler_UnknownDevice(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_BadRequestBody(t *testing.T) {
-	comp, _ := createTestComponent(t)
+	comp, _ := createTestIOSComponent(t)
 
 	r := httptest.NewRequest(http.MethodPost, "/agent/ncm/run-ios-commands", bytes.NewReader([]byte("not json")))
 	w := httptest.NewRecorder()
@@ -110,7 +120,7 @@ func TestRunIOSCommandsEndpointHandler_BadRequestBody(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_MultiLineBlock(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestIOSDevice()
 	require.NoError(t, comp.RegisterDevice(device))
 	reqs.connFactory.conn.OutputMap["show version"] = ok(versionOutput)
@@ -132,7 +142,7 @@ func TestRunIOSCommandsEndpointHandler_MultiLineBlock(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_StopsAtFailedLine(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestIOSDevice()
 	require.NoError(t, comp.RegisterDevice(device))
 	conn := reqs.connFactory.conn
@@ -164,7 +174,7 @@ func TestRunIOSCommandsEndpointHandler_InvalidCommand(t *testing.T) {
 		"zone_injection": `[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"ipv6 address","prefix":"fe80::1%x\nreload","modifier":"link-local"}]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			comp, reqs := createTestComponent(t)
+			comp, reqs := createTestIOSComponent(t)
 			device := createTestIOSDevice()
 			require.NoError(t, comp.RegisterDevice(device))
 
@@ -188,7 +198,7 @@ func TestRunIOSCommandsEndpointHandler_MissingCommand(t *testing.T) {
 		"null":   `{"device_id":"default:10.0.0.1","command":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			comp, reqs := createTestComponent(t)
+			comp, reqs := createTestIOSComponent(t)
 			device := createTestIOSDevice()
 			require.NoError(t, comp.RegisterDevice(device))
 
@@ -203,7 +213,7 @@ func TestRunIOSCommandsEndpointHandler_MissingCommand(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_RedactsOutput(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestIOSDevice()
 	require.NoError(t, comp.RegisterDevice(device))
 	reqs.connFactory.conn.OutputMap["show running-config"] = ok("hostname r1\nenable secret 5 $1$abc$xyz\n")
@@ -222,7 +232,7 @@ func TestRunIOSCommandsEndpointHandler_RedactsOutput(t *testing.T) {
 }
 
 func TestRunIOSCommandsEndpointHandler_RedactsFailedOutput(t *testing.T) {
-	comp, reqs := createTestComponent(t)
+	comp, reqs := createTestIOSComponent(t)
 	device := createTestIOSDevice()
 	require.NoError(t, comp.RegisterDevice(device))
 	reqs.connFactory.conn.OutputMap["show running-config"] = &result{
@@ -243,4 +253,21 @@ func TestRunIOSCommandsEndpointHandler_RedactsFailedOutput(t *testing.T) {
 		assert.Contains(t, resp.CommandResults[0].Output, "enable secret 5 <secret hidden>")
 		assert.NotContains(t, resp.CommandResults[0].Output, "$1$abc$xyz")
 	}
+}
+
+func TestRunIOSCommandsEndpointHandler_VerifyFails(t *testing.T) {
+	comp, reqs := createTestIOSComponent(t)
+	device := createTestIOSDevice()
+	require.NoError(t, comp.RegisterDevice(device))
+	reqs.connFactory.conn.OutputMap["show ios"] = ok("Some Other OS")
+
+	w, resp := doRunIOSCommandsRequest(t, comp, RunIOSCommandsRequest{
+		DeviceID: device.DeviceID(),
+		Command:  json.RawMessage(showVersion),
+	})
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, resp.CommandResults)
+	assert.Equal(t, string(types.ErrProfileNotMatched), resp.ErrorCode)
+	assert.True(t, reqs.connFactory.conn.Closed)
 }

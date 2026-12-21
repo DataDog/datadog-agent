@@ -37,7 +37,7 @@ func (n *networkDeviceConfigImpl) RunIOSCommands(ctx context.Context, deviceID s
 	}
 	defer dc.UnlockOrLog(log)
 
-	conn, cerr := n.connectAndEnsureProfile(ctx, dc)
+	conn, cerr := n.connectVerifiedProfile(ctx, dc)
 	if cerr != nil {
 		return nil, cerr
 	}
