@@ -11,8 +11,8 @@
 //! configured key evaluates to true. A default install leaves those legacy SCM gates
 //! open (their schema defaults keep at least one term true). Gates that copy an
 //! Agent Data Plane check are open by default too, since `data_plane.enabled` defaults
-//! to true; such entries also carry `condition_path_exists` on the ADP binary, which
-//! keeps them closed on installs that do not ship ADP.
+//! to true outside containers; such entries also carry `condition_path_exists` on the
+//! ADP binary, which keeps them closed on installs that do not ship ADP.
 //!
 //! `condition_config_none` is the veto, for keys that have to be false rather than true.
 //! It cannot be expressed as an any-of term, and it is per entry because the same key can
@@ -146,6 +146,8 @@ const SYSTEM_PROBE_EXTERNAL_KEY: &str = "system_probe_config.external";
 const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
 const DATA_PLANE_ENABLED_KEY: &str = "data_plane.enabled";
+/// Set in the Agent container images; `pkgconfigenv.IsContainerized` reads it in Go.
+const CONTAINERIZED_ENV: &str = "DOCKER_DD_AGENT";
 const COMPLIANCE_CONFIG_KEY: &str = "compliance_config.enabled";
 const OTELCOLLECTOR_ENABLED_KEY: &str = "otelcollector.enabled";
 const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
@@ -427,6 +429,14 @@ impl GatedKeySpec {
         ) && yaml.end_user_device_at_load(base_path)
         {
             return true;
+        }
+        // `defaultDataPlaneWhenNotRunnable` in pkg/config/setup keeps the default off in
+        // containers, so the core Agent keeps DogStatsD there. Starting ADP anyway would
+        // only watch it exit.
+        if self.kind == GatedKey::DataPlaneEnabled
+            && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
+        {
+            return false;
         }
         self.default
     }
@@ -2226,6 +2236,22 @@ process_config:
     fn data_plane_enabled_defaults_on() {
         let fx = Gate::new();
         let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    #[test]
+    fn data_plane_enabled_defaults_off_in_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+    }
+
+    #[test]
+    fn data_plane_enabled_explicit_true_wins_in_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        let agent = fx.agent("data_plane:\n  enabled: true\n");
         fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
     }
 

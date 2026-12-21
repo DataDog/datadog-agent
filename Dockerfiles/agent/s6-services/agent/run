@@ -1,11 +1,4 @@
 #!/usr/bin/execlineb -P
 
 foreground { /initlog.sh "starting agent" }
-
-# Tell the core Agent that the data-plane service runs next to it, so data_plane.enabled can keep
-# its default of true and DogStatsD is handed to ADP (see sanitizeDataPlaneConfig in
-# pkg/config/setup). Without this, a containerized core Agent keeps DogStatsD to itself.
-ifelse -n { s6-test -d /etc/services.d/data-plane } { agent run }
-ifelse { s6-test -e /etc/services.d/data-plane/down } { agent run }
-export DOCKER_DD_DATA_PLANE_SUPERVISED true
 agent run

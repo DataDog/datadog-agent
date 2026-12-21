@@ -897,26 +897,19 @@ func dataPlaneInstalled() bool {
 // dataPlaneBinaryOnDisk is a variable so tests can simulate an installed binary.
 var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
-// dataPlaneSupervisedEnvVar is set by the container launchers that start ADP
-// next to the core Agent: the s6 agent service (the image's default /init), and
-// the simple-all-in-one and procmgr-all-in-one entrypoints. It has no DD_
-// prefix, like DOCKER_DD_AGENT, because DD_ variables are reserved for config
-// settings and unknown ones are reported as warnings.
-const dataPlaneSupervisedEnvVar = "DOCKER_DD_DATA_PLANE_SUPERVISED"
-
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
 // nothing will run ADP next to this core Agent.
 //
 // data_plane.enabled defaults to true, and when it is true the core Agent hands
 // DogStatsD to ADP and stops listening itself. If no ADP runs, DogStatsD traffic
-// is silently dropped. That happens in two cases:
+// is silently dropped. The default therefore stays on only for host installs
+// that ship ADP:
 //   - The install does not ship ADP. The standalone DogStatsD and IoT Agent
 //     binaries say so through their flavor (SetBinaryShipsDataPlane); the
 //     Heroku buildpack sets no flavor and is caught by the missing ADP binary.
-//   - The Agent image ships ADP, but the container runs only the core Agent:
-//     ENTRYPOINT=agent, or a custom `agent run` command. Containers therefore
-//     keep the default only when their launcher says it also starts ADP, through
-//     dataPlaneSupervisedEnvVar.
+//   - The Agent runs in a container. Whether ADP runs next to it depends on the
+//     container's launcher, which the Agent cannot see yet, so containers keep
+//     the previous default of false for now.
 //
 // Only the default is changed, and it is changed at SourceDefault, so that:
 //   - an explicit true from file, env, fleet policy or remote config still wins.
@@ -929,8 +922,7 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup fun
 	}
 	// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
 	containerized := envLookup("DOCKER_DD_AGENT") != ""
-	supervised := envLookup(dataPlaneSupervisedEnvVar) == "true"
-	if dataPlaneInstalled() && (!containerized || supervised) {
+	if dataPlaneInstalled() && !containerized {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)

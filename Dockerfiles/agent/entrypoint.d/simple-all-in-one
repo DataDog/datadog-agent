@@ -30,10 +30,6 @@ for init in /etc/cont-init.d/*.sh; do
     fi
 done
 
-# agent-data-plane starts below, so tell the core Agent that ADP runs next to it: data_plane.enabled
-# then keeps its default of true (see sanitizeDataPlaneConfig in pkg/config/setup).
-export DOCKER_DD_DATA_PLANE_SUPERVISED=true
-
 # Start all agents in the background
 for agent in agent process-agent security-agent system-probe trace-agent otel-agent privateactionrunner agent-data-plane; do
     (

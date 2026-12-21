@@ -2139,15 +2139,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			wantSource: pkgconfigmodel.SourceDefault,
 		},
 		{
-			name:       "container launched with ADP keeps the default on",
-			goos:       "linux",
-			installed:  true,
-			env:        map[string]string{"DOCKER_DD_AGENT": "true", dataPlaneSupervisedEnvVar: "true"},
-			wantValue:  true,
-			wantSource: pkgconfigmodel.SourceDefault,
-		},
-		{
-			name:       "container running only the core Agent turns the default off",
+			name:       "linux container turns the default off",
 			goos:       "linux",
 			installed:  true,
 			env:        map[string]string{"DOCKER_DD_AGENT": "true"},
@@ -2163,16 +2155,8 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			wantSource: pkgconfigmodel.SourceDefault,
 		},
 		{
-			name:       "supervised marker without the binary still turns the default off",
-			goos:       "linux",
-			installed:  false,
-			env:        map[string]string{"DOCKER_DD_AGENT": "true", dataPlaneSupervisedEnvVar: "true"},
-			wantValue:  false,
-			wantSource: pkgconfigmodel.SourceDefault,
-		},
-		{
 			// Helm and the Operator run ADP in its own container and set this explicitly.
-			name:       "container running only the core Agent keeps an explicit true",
+			name:       "container keeps an explicit true",
 			goos:       "linux",
 			installed:  true,
 			env:        map[string]string{"DOCKER_DD_AGENT": "true"},
