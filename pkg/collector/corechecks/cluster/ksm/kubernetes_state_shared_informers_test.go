@@ -8,6 +8,7 @@
 package ksm
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -114,6 +115,7 @@ func startOrchestrator(t *testing.T, c *sharedTestClient, resources ...string) *
 		f.Shared = collectors.NewSharedInformers(sharedinformers.Global(), c.Clientset, "")
 	}
 	o := &orchestratorTestRun{factory: f, informers: map[string]cache.SharedIndexInformer{}, stop: make(chan struct{})}
+	t.Cleanup(o.cancel)
 	for _, name := range resources {
 		gvr := sharedTestGVRs[name]
 		r, ok := registry.Lookup(gvr.Group, name)
@@ -123,10 +125,11 @@ func startOrchestrator(t *testing.T, c *sharedTestClient, resources ...string) *
 		o.informers[name] = informer
 		go informer.Run(o.stop)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	for name, informer := range o.informers {
-		require.True(t, cache.WaitForCacheSync(t.Context().Done(), informer.HasSynced), name)
+		require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced), name)
 	}
-	t.Cleanup(o.cancel)
 	return o
 }
 

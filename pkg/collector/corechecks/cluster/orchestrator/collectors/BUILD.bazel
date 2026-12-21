@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "collectors",
@@ -17,6 +18,7 @@ go_library(
         "//pkg/orchestrator/model",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/sharedinformers",
+        "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//process",
         "@io_k8s_apiextensions_apiserver//pkg/client/informers/externalversions",
         "@io_k8s_autoscaler_vertical_pod_autoscaler//pkg/client/informers/externalversions",
@@ -26,5 +28,29 @@ go_library(
         "@io_k8s_client_go//metadata/metadatainformer",
         "@io_k8s_client_go//tools/cache",
         "@org_uber_go_atomic//:atomic",
+    ],
+)
+
+dd_agent_go_test(
+    name = "collectors_test",
+    srcs = ["shared_informers_test.go"],
+    embed = [":collectors"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
+    include_default = False,
+    deps = [
+        "//pkg/util/kubernetes/sharedinformers",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_k8s_api//apps/v1:apps",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_client_go//features",
+        "@io_k8s_client_go//features/testing",
+        "@io_k8s_client_go//kubernetes/fake",
+        "@io_k8s_client_go//tools/cache",
     ],
 )

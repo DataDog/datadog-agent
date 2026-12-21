@@ -8,6 +8,7 @@
 package sharedinformers
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -63,6 +64,12 @@ func deployment(name string) *appsv1.Deployment {
 
 var deploymentsKey = Key{GVR: deployments}
 
+func waitSynced(t *testing.T, informer cache.SharedIndexInformer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced))
+}
+
 func TestAcquireSharesOneListAndWatch(t *testing.T) {
 	client := newCountingClient(t, deployment("a"))
 	r := NewRegistry()
@@ -74,7 +81,7 @@ func TestAcquireSharesOneListAndWatch(t *testing.T) {
 	assert.Same(t, first, second)
 	assert.Equal(t, 2, r.Refs(deploymentsKey))
 
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), first.HasSynced))
+	waitSynced(t, first)
 	require.Eventually(t, func() bool { return client.count("watch", "deployments") == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, 1, client.count("list", "deployments"))
 
@@ -94,14 +101,14 @@ func TestAcquireAfterLastReleaseStartsANewInformer(t *testing.T) {
 
 	first, release, err := r.Acquire(client, deploymentsKey)
 	require.NoError(t, err)
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), first.HasSynced))
+	waitSynced(t, first)
 	release()
 
 	second, release, err := r.Acquire(client, deploymentsKey)
 	require.NoError(t, err)
 	defer release()
 	assert.NotSame(t, first, second)
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), second.HasSynced))
+	waitSynced(t, second)
 	assert.Len(t, second.GetStore().List(), 1)
 	assert.Equal(t, 2, client.count("list", "deployments"))
 }
@@ -140,7 +147,7 @@ func TestLateHandlerGetsStoredObjects(t *testing.T) {
 	informer, release, err := r.Acquire(client, deploymentsKey)
 	require.NoError(t, err)
 	defer release()
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), informer.HasSynced))
+	waitSynced(t, informer)
 
 	var mu sync.Mutex
 	var added []string

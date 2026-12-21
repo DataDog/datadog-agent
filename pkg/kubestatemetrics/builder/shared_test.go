@@ -49,6 +49,11 @@ func TestStoreHandler(t *testing.T) {
 	h.OnUpdate(deploy("1", 1), deploy("2", 3))
 	assert.Equal(t, []float64{3}, replicas())
 
-	h.OnDelete(cache.DeletedFinalStateUnknown{Key: "web", Obj: deploy("2", 3)})
+	recreated := deploy("5", 4)
+	recreated.UID = "new-uid"
+	h.OnUpdate(deploy("2", 3), recreated)
+	assert.Equal(t, []float64{4}, replicas(), "the metrics of the old UID must go")
+
+	h.OnDelete(cache.DeletedFinalStateUnknown{Key: "web", Obj: recreated})
 	assert.Empty(t, replicas())
 }

@@ -92,10 +92,19 @@ func (h storeHandler) OnAdd(obj interface{}, _ bool) {
 }
 
 // OnUpdate skips the resyncs and relist replays of unchanged objects, which the
-// dedicated reflector does not turn into updates either.
+// dedicated reflector does not turn into updates either. A relist reports an
+// object recreated with the same name as an update, so the metrics of the old
+// UID are removed first.
 func (h storeHandler) OnUpdate(oldObj, newObj interface{}) {
-	if sameResourceVersion(oldObj, newObj) {
-		return
+	o, oldErr := meta.Accessor(oldObj)
+	n, newErr := meta.Accessor(newObj)
+	if oldErr == nil && newErr == nil {
+		if o.GetResourceVersion() == n.GetResourceVersion() {
+			return
+		}
+		if o.GetUID() != n.GetUID() {
+			h.OnDelete(oldObj)
+		}
 	}
 	if err := h.store.Update(newObj); err != nil {
 		log.Debugf("Failed to update an object in the metrics store: %v", err)
@@ -109,16 +118,4 @@ func (h storeHandler) OnDelete(obj interface{}) {
 	if err := h.store.Delete(obj); err != nil {
 		log.Debugf("Failed to delete an object from the metrics store: %v", err)
 	}
-}
-
-func sameResourceVersion(oldObj, newObj interface{}) bool {
-	o, err := meta.Accessor(oldObj)
-	if err != nil {
-		return false
-	}
-	n, err := meta.Accessor(newObj)
-	if err != nil {
-		return false
-	}
-	return o.GetResourceVersion() == n.GetResourceVersion()
 }
