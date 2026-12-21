@@ -297,23 +297,22 @@ func TestCreateHTTPTransactionsWithMultipleDomains(t *testing.T) {
 func TestCreateHTTPTransactionsWithDifferentResolvers(t *testing.T) {
 	resolvers, err := resolver.NewSingleDomainResolvers(keysWithMultipleDomains)
 	require.NoError(t, err)
-	additionalResolver, err := resolver.NewMultiDomainResolver("datadog.vector", []configUtils.APIKeys{configUtils.NewAPIKeys("path", "api-key-4")})
+	additionalResolver, err := resolver.NewSingleDomainResolver("datadog.vector", []configUtils.APIKeys{configUtils.NewAPIKeys("path", "api-key-4")})
 	require.NoError(t, err)
-	additionalResolver.RegisterAlternateDestination("diversion.domain", "diverted_name", resolver.Vector)
 	resolvers["datadog.vector"] = additionalResolver
+	resolvers["diversion.domain"] = additionalResolver.DivertMetricsTo("diversion.domain")
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
 	options := NewOptionsWithResolvers(mockConfig, log, resolvers)
 	options.Secrets = secrets
 	forwarder := NewDefaultForwarder(mockConfig, log, options)
-	endpoint := transaction.Endpoint{Route: "/api/foo", Name: "diverted_name"}
 	p1 := []byte("A payload")
 	payloads := transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&p1})
 	headers := make(http.Header)
 	headers.Set("HTTP-MAGIC", "foo")
 
-	transactions := forwarder.createHTTPTransactions(endpoint, payloads, transaction.Series, headers)
+	transactions := forwarder.createHTTPTransactions(endpoints.SeriesEndpoint, payloads, transaction.Series, headers)
 	require.Len(t, transactions, 4, "should contain 4 transactions, contains %d", len(transactions))
 
 	var txNormal, txBar, txVector []*transaction.HTTPTransaction
@@ -331,6 +330,7 @@ func TestCreateHTTPTransactionsWithDifferentResolvers(t *testing.T) {
 
 	assert.Equal(t, len(txNormal), 2, "Two transactions should target the normal domain")
 	assert.Equal(t, len(txBar), 1, "One transactions should target the normal domain")
+	require.Len(t, txVector, 1, "One transaction should target the diverted domain")
 
 	key0 := resolveKey(txNormal[0], log)
 	key1 := resolveKey(txNormal[1], log)
@@ -345,37 +345,104 @@ func TestCreateHTTPTransactionsWithDifferentResolvers(t *testing.T) {
 	assert.Equal(t, "api-key-4", resolveKey(txVector[0], log))
 }
 
-func TestCreateHTTPTransactionsWithOverrides(t *testing.T) {
-	resolvers := make(map[string]resolver.DomainResolver)
-	r, err := resolver.NewMultiDomainResolver(testDomain, []configUtils.APIKeys{configUtils.NewAPIKeys("path", "api-key-1")})
+// newMetricsToVectorOptions builds forwarder options from config with metrics sent to vectorURL.
+func newMetricsToVectorOptions(t *testing.T, mockConfig pkgconfigmodel.BuildableConfig, vectorURL string) *Options {
+	mockConfig.SetInTest("dd_url", testDomain)
+	mockConfig.SetInTest("observability_pipelines_worker.metrics.enabled", true)
+	mockConfig.SetInTest("observability_pipelines_worker.metrics.url", vectorURL)
+	options, err := NewOptions(mockConfig, logmock.New(t), map[string][]configUtils.APIKeys{
+		testDomain: {configUtils.NewAPIKeys("api_key", "api-key-1")},
+	})
 	require.NoError(t, err)
-	r.RegisterAlternateDestination("observability_pipelines_worker.tld", "diverted", resolver.Vector)
-	resolvers[testDomain] = r
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	options := NewOptionsWithResolvers(mockConfig, log, resolvers)
-	options.Secrets = secrets
-	forwarder := NewDefaultForwarder(mockConfig, log, options)
+	options.Secrets = secretsmock.New(t)
+	return options
+}
 
-	endpoint := transaction.Endpoint{Route: "/api/foo", Name: "no_diverted"}
+func TestCreateHTTPTransactionsWithMetricsToVector(t *testing.T) {
+	const vectorURL = "http://opw.test.invalid"
+	mockConfig := mock.New(t)
+	forwarder := NewDefaultForwarder(mockConfig, logmock.New(t), newMetricsToVectorOptions(t, mockConfig, vectorURL))
+
 	p1 := []byte("A payload")
 	payloads := transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&p1})
-	headers := make(http.Header)
-	headers.Set("HTTP-MAGIC", "foo")
 
-	transactions := forwarder.createHTTPTransactions(endpoint, payloads, transaction.Series, headers)
-	require.Len(t, transactions, 1, "should contain 1 transaction, contains %d", len(transactions))
+	transactions := forwarder.createHTTPTransactions(endpoints.V1MetadataEndpoint, payloads, transaction.Metadata, http.Header{})
+	require.Len(t, transactions, 1)
+	assert.Equal(t, testVersionDomain, transactions[0].Domain)
 
-	assert.Equal(t, transactions[0].Endpoint.Route, "/api/foo")
-	assert.Equal(t, transactions[0].Domain, testVersionDomain)
+	for _, endpoint := range []transaction.Endpoint{endpoints.V1SeriesEndpoint, endpoints.SeriesEndpoint, endpoints.SketchSeriesEndpoint} {
+		transactions = forwarder.createHTTPTransactions(endpoint, payloads, transaction.Series, http.Header{})
+		require.Len(t, transactions, 1, endpoint.Name)
+		assert.Equal(t, vectorURL, transactions[0].Domain, endpoint.Name)
+	}
 
-	endpoint.Name = "diverted"
-	transactions = forwarder.createHTTPTransactions(endpoint, payloads, transaction.Series, headers)
-	require.Len(t, transactions, 1, "should contain 1 transaction, contains %d", len(transactions))
+	for _, endpoint := range []transaction.Endpoint{endpoints.V3SketchSeriesEndpoint, endpoints.V3BetaSeriesEndpoint} {
+		assert.Empty(t, forwarder.createHTTPTransactions(endpoint, payloads, transaction.Series, http.Header{}), endpoint.Name)
+	}
+}
 
-	assert.Equal(t, transactions[0].Endpoint.Route, "/api/foo")
-	assert.Equal(t, transactions[0].Domain, "observability_pipelines_worker.tld")
+func TestMetricsToVectorHaveOwnDomainForwarder(t *testing.T) {
+	const vectorURL = "http://opw.test.invalid"
+	mockConfig := mock.New(t)
+	f := NewDefaultForwarder(mockConfig, logmock.New(t), newMetricsToVectorOptions(t, mockConfig, vectorURL))
+
+	require.Len(t, f.domainForwarders, 2)
+	main, vector := f.domainForwarders[testVersionDomain], f.domainForwarders[vectorURL]
+	require.NotNil(t, main)
+	require.NotNil(t, vector)
+	assert.Equal(t, testVersionDomain, main.domain)
+	assert.Equal(t, vectorURL, vector.domain)
+	assert.Len(t, f.GetDomainResolvers(), 2)
+
+	// API keys are validated against Datadog only.
+	require.Len(t, f.healthChecker.domainResolvers, 1)
+	assert.Contains(t, f.healthChecker.domainResolvers, testDomain)
+}
+
+func TestUnresponsiveVectorDoesNotBlockDatadog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const vectorURL = "http://opw.test.invalid"
+		release := make(chan struct{})
+		vectorReached := make(chan struct{}, 1)
+		datadogReceived := make(chan string, 1)
+
+		transport := handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Host == "opw.test.invalid" {
+				vectorReached <- struct{}{}
+				<-release
+			} else {
+				datadogReceived <- r.URL.Path
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+
+		mockConfig := mock.New(t)
+		mockConfig.SetInTest("forwarder_max_concurrent_requests", 1)
+		options := newMetricsToVectorOptions(t, mockConfig, vectorURL)
+		options.DisableAPIKeyChecking = true
+		options.transport = transport
+		f := NewDefaultForwarder(mockConfig, logmock.New(t), options)
+		require.Equal(t, 1, f.NumberOfWorkers)
+
+		require.NoError(t, f.Start())
+		defer f.Stop()
+		defer close(release)
+
+		series := []byte("series")
+		require.NoError(t, f.SubmitSeries(transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&series}), http.Header{}))
+		<-vectorReached
+
+		metadata := []byte("metadata")
+		require.NoError(t, f.SubmitMetadata(transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&metadata}), http.Header{}))
+		synctest.Wait()
+
+		select {
+		case path := <-datadogReceived:
+			assert.Equal(t, endpoints.V1MetadataEndpoint.Route, path)
+		default:
+			require.Fail(t, "metadata was not delivered to Datadog while the vector request was in flight")
+		}
+	})
 }
 
 func TestArbitraryTagsHTTPHeader(t *testing.T) {

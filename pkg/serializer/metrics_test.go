@@ -514,6 +514,7 @@ func TestBuildPipelinesSketchShadowSkippedWhenVectorConfigured(t *testing.T) {
 		dest := ctx.Destinations[0]
 		assert.False(t, conf.V3)
 		assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
+		assert.Equal(t, "https://vector.example.test:8080", dest.Resolver.Resolve(dest.Endpoint))
 		assert.Empty(t, dest.ValidationBatchID)
 	}
 }
@@ -663,6 +664,7 @@ func TestSeriesV3VectorDivertedDefaultsToV2(t *testing.T) {
 		require.Len(t, ctx.Destinations, 1)
 		assert.False(t, conf.V3)
 		assert.Equal(t, endpoints.SeriesEndpoint, ctx.Destinations[0].Endpoint)
+		assert.Equal(t, "http://vector.example.test:8080", ctx.Destinations[0].Resolver.Resolve(ctx.Destinations[0].Endpoint))
 	}
 }
 
@@ -850,6 +852,7 @@ func TestSketchesV3VectorDivertedStaysV2(t *testing.T) {
 		require.Len(t, ctx.Destinations, 1)
 		assert.False(t, conf.V3)
 		assert.Equal(t, endpoints.SketchSeriesEndpoint, ctx.Destinations[0].Endpoint)
+		assert.Equal(t, "http://vector.example.test:8080", ctx.Destinations[0].Resolver.Resolve(ctx.Destinations[0].Endpoint))
 	}
 }
 

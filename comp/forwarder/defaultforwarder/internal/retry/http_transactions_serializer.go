@@ -183,6 +183,10 @@ func (s *HTTPTransactionsSerializer) Deserialize(bytes []byte) ([]transaction.Tr
 			err = fmt.Errorf("Fewer API keys are configured than when the transaction was serialized, dropping transaction (index %d, have %d keys)", apiKeyIndex, len(s.resolver.GetAuthorizers()))
 		}
 
+		if err == nil && !s.resolver.Handles(transaction.Endpoint{Name: e.Name}) {
+			err = fmt.Errorf("endpoint %s is no longer sent to %s, dropping transaction", e.Name, s.resolver.GetBaseDomain())
+		}
+
 		if err != nil {
 			s.log.Errorf("Error when deserializing a transaction: %v", err)
 			errorCount++

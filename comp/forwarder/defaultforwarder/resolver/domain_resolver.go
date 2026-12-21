@@ -63,11 +63,12 @@ type domainResolver struct {
 	destinationType         DestinationType
 	authToken               string
 
-	overrides           map[string]destination
-	alternateDomainList []string
+	// onlyEndpoints, when set, limits the resolver to these endpoint names.
+	onlyEndpoints map[string]struct{}
+	// exceptEndpoints are endpoint names sent through another resolver instead of this one.
+	exceptEndpoints map[string]struct{}
 
-	isMRF            bool
-	isMetricToVector bool
+	isMRF bool
 }
 
 // OnUpdateConfig adds a hook into the config which will listen for updates to the API keys
@@ -374,78 +375,65 @@ func (r *domainResolver) SetForwarderHealth(healthChecker ForwarderHealth) {
 	r.healthChecker = healthChecker
 }
 
-type destination struct {
-	domain string
-	dType  DestinationType
-}
-
-// NewMultiDomainResolver initializes a MultiDomainResolver with its API keys and base destination
-func NewMultiDomainResolver(domain string, apiKeys []utils.APIKeys) (DomainResolver, error) {
-	// Ensure all API keys have a config setting path so we can keep track to ensure they are updated
-	// when the config changes.
-	for key := range apiKeys {
-		if apiKeys[key].ConfigSettingPath == "" {
-			return nil, fmt.Errorf("API key for %v does not specify a config setting path", domain)
-		}
-	}
-
-	deduped := utils.DedupAPIKeys(apiKeys)
-
-	return &domainResolver{
-		configName:              domain,
-		domain:                  domain,
-		apiKeys:                 apiKeys,
-		keyVersion:              0,
-		dedupedAPIKeys:          deduped,
-		hasPendingDelegatedAuth: hasPendingDelegatedAuthKeys(apiKeys),
-		overrides:               make(map[string]destination),
-		alternateDomainList:     []string{},
-		mu:                      sync.Mutex{},
-	}, nil
-}
-
-// Resolve returns the destiation for a given request endpoint
-func (r *domainResolver) Resolve(endpoint transaction.Endpoint) string {
-	if r.overrides != nil {
-		if d, ok := r.overrides[endpoint.Name]; ok {
-			return d.domain
-		}
-	}
+// Resolve returns the destination for a given request endpoint
+func (r *domainResolver) Resolve(transaction.Endpoint) string {
 	return r.domain
 }
 
-// GetAlternateDomains returns a slice with all alternate domain
-func (r *domainResolver) GetAlternateDomains() []string {
-	return r.alternateDomainList
+// Handles reports whether transactions for endpoint are sent through this resolver.
+func (r *domainResolver) Handles(endpoint transaction.Endpoint) bool {
+	if r.onlyEndpoints != nil {
+		_, ok := r.onlyEndpoints[endpoint.Name]
+		return ok
+	}
+	_, excluded := r.exceptEndpoints[endpoint.Name]
+	return !excluded
 }
 
-// RegisterAlternateDestination adds an alternate destination to a MultiDomainResolver.
-// The resolver will match transaction.Endpoint.Name against forwarderName to check if the request shall
-// be diverted.
-func (r *domainResolver) RegisterAlternateDestination(domain string, forwarderName string, dType DestinationType) {
-	d := destination{
-		domain: domain,
-		dType:  dType,
+func endpointNames(eps ...transaction.Endpoint) map[string]struct{} {
+	names := make(map[string]struct{}, len(eps))
+	for _, ep := range eps {
+		names[ep.Name] = struct{}{}
 	}
-	r.overrides[forwarderName] = d
-	if slices.Contains(r.alternateDomainList, domain) {
-		return
-	}
-	r.alternateDomainList = append(r.alternateDomainList, domain)
+	return names
 }
 
-// NewDomainResolverWithMetricToVector initialize a resolver with metrics diverted to a vector endpoint
-func NewDomainResolverWithMetricToVector(mainEndpoint string, apiKeys []utils.APIKeys, vectorEndpoint string) (DomainResolver, error) {
-	r, err := NewMultiDomainResolver(mainEndpoint, apiKeys)
-	if err != nil {
-		return nil, err
+// metricsEndpointNames lists every series and sketch endpoint, whatever the intake version.
+var metricsEndpointNames = endpointNames(
+	endpoints.V1SeriesEndpoint,
+	endpoints.SeriesEndpoint,
+	endpoints.V3SeriesEndpoint,
+	endpoints.V3BetaSeriesEndpoint,
+	endpoints.V1SketchSeriesEndpoint,
+	endpoints.SketchSeriesEndpoint,
+	endpoints.V3SketchSeriesEndpoint,
+	endpoints.V3BetaSketchSeriesEndpoint,
+)
+
+// vectorEndpointNames lists the metrics endpoints sent to an Observability Pipelines Worker.
+var vectorEndpointNames = endpointNames(
+	endpoints.V1SeriesEndpoint,
+	endpoints.SeriesEndpoint,
+	endpoints.V3SeriesEndpoint,
+	endpoints.SketchSeriesEndpoint,
+)
+
+// DivertMetricsTo stops r from sending metrics and returns a resolver that sends them to the
+// Observability Pipelines Worker at vectorURL. The returned resolver keeps r's config name, so it
+// follows the API keys and metric settings configured for r.
+func (r *domainResolver) DivertMetricsTo(vectorURL string) DomainResolver {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exceptEndpoints = metricsEndpointNames
+	return &domainResolver{
+		configName:              r.configName,
+		domain:                  vectorURL,
+		apiKeys:                 slices.Clone(r.apiKeys),
+		dedupedAPIKeys:          slices.Clone(r.dedupedAPIKeys),
+		hasPendingDelegatedAuth: r.hasPendingDelegatedAuth,
+		destinationType:         Vector,
+		onlyEndpoints:           vectorEndpointNames,
 	}
-	r.RegisterAlternateDestination(vectorEndpoint, endpoints.V1SeriesEndpoint.Name, Vector)
-	r.RegisterAlternateDestination(vectorEndpoint, endpoints.SeriesEndpoint.Name, Vector)
-	r.RegisterAlternateDestination(vectorEndpoint, endpoints.V3SeriesEndpoint.Name, Vector)
-	r.RegisterAlternateDestination(vectorEndpoint, endpoints.SketchSeriesEndpoint.Name, Vector)
-	r.isMetricToVector = true
-	return r, nil
 }
 
 // NewLocalDomainResolver creates a LocalDomainResolver with domain in local cluster and authToken for internal communication
@@ -477,10 +465,10 @@ func (r *domainResolver) IsMRF() bool {
 	return r.isMRF
 }
 
-// IsMetricToVector returns true when the resolver was constructed to divert metrics to a
-// Vector/Observability Pipelines Worker endpoint via NewDomainResolverWithMetricToVector.
+// IsMetricToVector returns true when the resolver sends metrics to an Observability Pipelines
+// Worker (see DivertMetricsTo).
 func (r *domainResolver) IsMetricToVector() bool {
-	return r.isMetricToVector
+	return r.destinationType == Vector
 }
 
 type authHeader struct {
@@ -520,7 +508,8 @@ func (r *domainResolver) Authorize(apiKeyIdx uint, headers http.Header, log log.
 	}
 }
 
-// GetConfigName returns the base url as it was originally written in the config.
+// GetConfigName returns the base url as it was originally written in the config. A resolver
+// returned by DivertMetricsTo has the config name of the resolver it was forked from.
 func (r *domainResolver) GetConfigName() string {
 	return r.configName
 }

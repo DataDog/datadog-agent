@@ -164,16 +164,7 @@ func NewOptionsWithOPW(config config.Component, log log.Component, eds utils.End
 	}
 	if r, ok := resolvers[utils.GetInfraEndpoint(config)]; ok && vectorMetricsURL != "" {
 		log.Debugf("Configuring forwarder to send metrics to observability_pipelines_worker: %s", vectorMetricsURL)
-		apiKeys, _ := r.GetAPIKeysInfo()
-		resolver, err := pkgresolver.NewDomainResolverWithMetricToVector(
-			r.GetBaseDomain(),
-			apiKeys,
-			vectorMetricsURL,
-		)
-		if err != nil {
-			return nil, err
-		}
-		resolvers[utils.GetInfraEndpoint(config)] = resolver
+		resolvers[vectorMetricsURL] = r.DivertMetricsTo(vectorMetricsURL)
 	}
 
 	return NewOptionsWithResolvers(config, log, resolvers), nil
@@ -182,7 +173,6 @@ func NewOptionsWithOPW(config config.Component, log log.Component, eds utils.End
 // NewOptionsWithResolvers creates new Options with default values
 func NewOptionsWithResolvers(config config.Component, log log.Component, domainResolvers map[string]pkgresolver.DomainResolver) *Options {
 	// Add a hook into the config for each resolver to track API key changes.
-	// Do this after the OP resolver may have replaced the original resolver so we don't leak a callback in the config.
 	for domain := range domainResolvers {
 		resolver := domainResolvers[domain]
 		pkgresolver.OnUpdateConfig(resolver, log, config)
@@ -298,7 +288,7 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 			log:                   log,
 			config:                config,
 			secrets:               options.Secrets,
-			domainResolvers:       options.DomainResolvers,
+			domainResolvers:       datadogResolvers(options.DomainResolvers),
 			disableAPIKeyChecking: options.DisableAPIKeyChecking,
 			validationInterval:    options.APIKeyValidationInterval,
 		},
@@ -381,10 +371,6 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 				pointCountTelemetry,
 				options.transport)
 			f.domainForwarders[domain] = fwd
-			// Register all alternate domains for each forwarder
-			for _, v := range resolver.GetAlternateDomains() {
-				f.domainForwarders[v] = fwd
-			}
 		}
 	}
 
@@ -406,6 +392,20 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 	}
 
 	return f
+}
+
+// datadogResolvers returns the resolvers whose API keys are validated against their domain,
+// leaving out those that send to an Observability Pipelines Worker: it doesn't serve
+// /api/v1/validate, and its errors would mask the result of validating the same keys
+// against Datadog.
+func datadogResolvers(resolvers map[string]pkgresolver.DomainResolver) map[string]pkgresolver.DomainResolver {
+	res := make(map[string]pkgresolver.DomainResolver, len(resolvers))
+	for domain, r := range resolvers {
+		if !r.IsMetricToVector() {
+			res[domain] = r
+		}
+	}
+	return res
 }
 
 func getAgentName(options *Options) string {
@@ -515,6 +515,9 @@ func (f *DefaultForwarder) createAdvancedHTTPTransactions(endpoint transaction.E
 
 	for _, payload := range payloads {
 		for domain, dr := range f.domainResolvers {
+			if !dr.Handles(endpoint) {
+				continue
+			}
 			drDomain := dr.Resolve(endpoint) // drDomain is the domain with agent version if not local
 
 			// Autoscaling failover payloads, and only them, should go to the local resolver.

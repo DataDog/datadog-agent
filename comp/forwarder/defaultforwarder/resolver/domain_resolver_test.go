@@ -361,79 +361,75 @@ func TestUpdateAdditionalEndpointsUsesConfigName(t *testing.T) {
 	assertKeys(t, []string{"rotated-key"}, resolver)
 }
 
-func TestMultiDomainResolverUpdateAdditionalEndpointsNewKey(t *testing.T) {
-	apiKeys := []utils.APIKeys{
-		utils.NewAPIKeys("api_key", "key1"),
-		utils.NewAPIKeys("additional_endpoints", "key1", "key2", "key3"),
-	}
-	resolver, err := NewMultiDomainResolver("example.com", apiKeys)
-	require.NoError(t, err)
-
-	// The duplicate key between the main endpoint and additional_endpoints is removed
-	assertKeys(t, []string{"key1", "key2", "key3"}, resolver)
-
-	log := logmock.New(t)
-	mockConfig := configmock.New(t)
-	endpoints := map[string][]string{
-		"example.com": {"key4", "key2", "key3"},
-	}
-	mockConfig.SetInTest("additional_endpoints", endpoints)
-	updateAdditionalEndpoints(resolver, "additional_endpoints", mockConfig, log)
-
-	// The new key4 key is in the list and the main endpoint key1 is still there
-	assertKeys(t, []string{"key1", "key4", "key2", "key3"}, resolver)
-
-	// The config is updated so the duplicate key is there again
-	endpoints = map[string][]string{
-		"example.com": {"key4", "key1", "key3"},
-	}
-	mockConfig.SetInTest("additional_endpoints", endpoints)
-	updateAdditionalEndpoints(resolver, "additional_endpoints", mockConfig, log)
-
-	assertKeys(t, []string{"key1", "key4", "key3"}, resolver)
-}
-
-func TestIsMetricToVector(t *testing.T) {
-	apiKeys := []utils.APIKeys{utils.NewAPIKeys("api_key", "key1")}
-
-	plain, err := NewSingleDomainResolver("https://app.datadoghq.com", apiKeys)
-	require.NoError(t, err)
-	assert.False(t, plain.IsMetricToVector(), "plain resolver must report no vector override")
-
-	multi, err := NewMultiDomainResolver("https://app.datadoghq.com", apiKeys)
-	require.NoError(t, err)
-	assert.False(t, multi.IsMetricToVector(), "multi-domain resolver without vector divert must report false")
-
-	vec, err := NewDomainResolverWithMetricToVector(
-		"https://app.datadoghq.com",
-		apiKeys,
-		"http://vector.example.test:8080",
-	)
-	require.NoError(t, err)
-	assert.True(t, vec.IsMetricToVector(), "vector-diverted resolver must report true")
-	assert.Equal(t, "https://app.datadoghq.com", vec.GetConfigName())
-}
-
-func TestMetricToVectorResolvesSeriesEndpoints(t *testing.T) {
+func TestDivertMetricsTo(t *testing.T) {
 	const mainEndpoint = "https://app.datadoghq.com"
 	const vectorEndpoint = "http://vector.example.test:8080"
-	apiKeys := []utils.APIKeys{utils.NewAPIKeys("api_key", "key1")}
-
-	vec, err := NewDomainResolverWithMetricToVector(mainEndpoint, apiKeys, vectorEndpoint)
+	infra, err := NewSingleDomainResolver(mainEndpoint, []utils.APIKeys{utils.NewAPIKeys("api_key", "key1")})
 	require.NoError(t, err)
+	assert.False(t, infra.IsMetricToVector())
 
-	// All series and sketch endpoints, including v3, must be diverted to vector.
+	vector := infra.DivertMetricsTo(vectorEndpoint)
+
+	assert.False(t, infra.IsMetricToVector())
+	assert.True(t, vector.IsMetricToVector())
+	assert.Equal(t, mainEndpoint, infra.GetBaseDomain())
+	assert.Equal(t, vectorEndpoint, vector.GetBaseDomain())
+	assert.Equal(t, vectorEndpoint, vector.Resolve(endpoints.SeriesEndpoint))
+	assert.Equal(t, mainEndpoint, vector.GetConfigName())
+	assertKeys(t, []string{"key1"}, vector)
+
 	for _, endpoint := range []transaction.Endpoint{
 		endpoints.V1SeriesEndpoint,
 		endpoints.SeriesEndpoint,
 		endpoints.V3SeriesEndpoint,
 		endpoints.SketchSeriesEndpoint,
 	} {
-		assert.Equal(t, vectorEndpoint, vec.Resolve(endpoint), "%s must be diverted to vector", endpoint.Name)
+		assert.True(t, vector.Handles(endpoint), "%s must go to vector", endpoint.Name)
+		assert.False(t, infra.Handles(endpoint), "%s must not go to Datadog", endpoint.Name)
 	}
+	for _, endpoint := range []transaction.Endpoint{
+		endpoints.V3BetaSeriesEndpoint,
+		endpoints.V1SketchSeriesEndpoint,
+		endpoints.V3SketchSeriesEndpoint,
+		endpoints.V3BetaSketchSeriesEndpoint,
+	} {
+		assert.False(t, vector.Handles(endpoint), "%s is not sent to vector", endpoint.Name)
+		assert.False(t, infra.Handles(endpoint), "%s must not go to Datadog", endpoint.Name)
+	}
+	assert.True(t, infra.Handles(endpoints.EventsEndpoint))
+	assert.False(t, vector.Handles(endpoints.EventsEndpoint))
+}
 
-	// Unrelated endpoints stay on the main Datadog domain.
-	assert.Equal(t, mainEndpoint, vec.Resolve(endpoints.EventsEndpoint))
+func TestDivertMetricsToRotatesKeysIndependently(t *testing.T) {
+	const mainEndpoint = "https://app.datadoghq.com"
+	infra, err := NewSingleDomainResolver(mainEndpoint, []utils.APIKeys{
+		utils.NewAPIKeys("api_key", "key1"),
+		utils.NewAPIKeys("additional_endpoints", "key2"),
+	})
+	require.NoError(t, err)
+	vector := infra.DivertMetricsTo("http://vector.example.test:8080")
+
+	infra.UpdateAPIKey("api_key", "key1", "rotated")
+	assertKeys(t, []string{"rotated", "key2"}, infra)
+	assertKeys(t, []string{"key1", "key2"}, vector)
+
+	vector.UpdateAPIKey("api_key", "key1", "rotated")
+	assertKeys(t, []string{"rotated", "key2"}, vector)
+
+	// The vector resolver follows additional_endpoints entries for the endpoint it was forked from.
+	config := configmock.New(t)
+	config.SetInTest("additional_endpoints", map[string][]string{mainEndpoint: {"key3"}})
+	updateAdditionalEndpoints(vector, "additional_endpoints", config, logmock.New(t))
+	assertKeys(t, []string{"rotated", "key3"}, vector)
+	assertKeys(t, []string{"rotated", "key2"}, infra)
+}
+
+func TestSingleDomainResolverHandlesEverything(t *testing.T) {
+	r, err := NewSingleDomainResolver("https://app.datadoghq.com", []utils.APIKeys{utils.NewAPIKeys("api_key", "key1")})
+	require.NoError(t, err)
+	assert.True(t, r.Handles(endpoints.SeriesEndpoint))
+	assert.True(t, r.Handles(endpoints.V3BetaSketchSeriesEndpoint))
+	assert.True(t, r.Handles(endpoints.EventsEndpoint))
 }
 
 func TestScrubKeys(t *testing.T) {
