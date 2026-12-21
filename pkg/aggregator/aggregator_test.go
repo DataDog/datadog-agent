@@ -922,3 +922,28 @@ func TestCommitDecomposableCheckMetrics(t *testing.T) {
 		})
 	}
 }
+
+func TestOrchestratorManifestsAreSentWithoutFlush(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	sent := make(chan string, 1)
+	s.On("SendOrchestratorManifests", mock.Anything, "hostname", "cluster-id").
+		Run(func(args mock.Arguments) { sent <- args.String(2) }).
+		Return(nil).
+		Once()
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, nil, taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+	go agg.run()
+	defer agg.Stop()
+
+	agg.orchestratorManifestIn <- senderOrchestratorManifest{clusterID: "cluster-id"}
+
+	// No flush is triggered: the manifest must reach the serializer on its own.
+	select {
+	case clusterID := <-sent:
+		assert.Equal(t, "cluster-id", clusterID)
+	case <-time.After(time.Second):
+		require.Fail(t, "orchestrator manifest was not sent before a flush")
+	}
+	s.AssertExpectations(t)
+}

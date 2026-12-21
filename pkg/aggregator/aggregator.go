@@ -292,7 +292,6 @@ type BufferedAggregator struct {
 	tagFilterEnabled       bool
 	serviceChecks          servicecheck.ServiceChecks
 	events                 event.Events
-	manifests              []*senderOrchestratorManifest
 	flushInterval          time.Duration
 	mu                     sync.Mutex // to protect the checkSamplers field
 	flushMutex             sync.Mutex // to start multiple flushes in parallel
@@ -408,48 +407,18 @@ func NewBufferedAggregator(s serializer.MetricSerializer, eventPlatformForwarder
 	return aggregator
 }
 
-func (agg *BufferedAggregator) addOrchestratorManifest(manifests *senderOrchestratorManifest) {
-	agg.manifests = append(agg.manifests, manifests)
-}
-
-// getOrchestratorManifests grabs the manifests from the queue and clears it
-func (agg *BufferedAggregator) getOrchestratorManifests() []*senderOrchestratorManifest {
-	agg.mu.Lock()
-	defer agg.mu.Unlock()
-	manifests := agg.manifests
-	agg.manifests = nil
-	return manifests
-}
-
-func (agg *BufferedAggregator) sendOrchestratorManifests(start time.Time, senderManifests []*senderOrchestratorManifest) {
-	for _, senderManifest := range senderManifests {
-		err := agg.serializer.SendOrchestratorManifests(
-			senderManifest.msgs,
-			agg.hostname,
-			senderManifest.clusterID,
-		)
-		if err != nil {
-			log.Warnf("Error flushing events: %v", err)
-			aggregatorOrchestratorMetadataErrors.Add(1)
-		}
-		aggregatorOrchestratorManifests.Add(1)
-		addFlushTime("ManifestsTime", int64(time.Since(start)))
-
-	}
-}
-
-// flushOrchestratorManifests serializes and forwards events in a separate goroutine
-func (agg *BufferedAggregator) flushOrchestratorManifests(start time.Time, waitForSerializer bool) {
-	manifests := agg.getOrchestratorManifests()
-	if len(manifests) == 0 {
-		return
-	}
-	addFlushCount("Manifests", int64(len(manifests)))
-
-	if waitForSerializer {
-		agg.sendOrchestratorManifests(start, manifests)
-	} else {
-		go agg.sendOrchestratorManifests(start, manifests)
+// sendOrchestratorManifest serializes and forwards one check run's manifests.
+// The serializer builds one payload per message, so holding manifests until the
+// next flush would not reduce the number of payloads; it would only delay them.
+func (agg *BufferedAggregator) sendOrchestratorManifest(manifest senderOrchestratorManifest) {
+	err := agg.serializer.SendOrchestratorManifests(
+		manifest.msgs,
+		agg.hostname,
+		manifest.clusterID,
+	)
+	if err != nil {
+		aggregatorOrchestratorManifestsErrors.Add(1)
+		log.Errorf("Error submitting orchestrator manifests: %s", err)
 	}
 }
 
@@ -848,7 +817,6 @@ func (agg *BufferedAggregator) Flush(trigger flushTrigger) {
 	}
 	agg.flushServiceChecks(trigger.time, trigger.waitForSerializer)
 	agg.flushEvents(trigger.time, trigger.waitForSerializer)
-	agg.flushOrchestratorManifests(trigger.time, trigger.waitForSerializer)
 	agg.updateChecksTelemetry()
 }
 
@@ -952,9 +920,10 @@ func (agg *BufferedAggregator) run() {
 				}
 			}(orchestratorMetadata)
 		case orchestratorManifest := <-agg.orchestratorManifestIn:
-			// each resource send manifests but as it's the same message
-			// we can use the aggregator to buffer them
-			agg.addOrchestratorManifest(&orchestratorManifest)
+			aggregatorOrchestratorManifests.Add(1)
+			// send at once, like orchestrator metadata, so that manifests are as
+			// fresh as metadata; use a routine to avoid blocking the aggregator
+			go agg.sendOrchestratorManifest(orchestratorManifest)
 		case event := <-agg.eventPlatformIn:
 			state := stateOk
 			tlmProcessed.Inc("", event.eventType)
