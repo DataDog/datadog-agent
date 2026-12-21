@@ -195,7 +195,7 @@ func HasEndpointOTTLSelectors(cfg pkgconfigmodel.Reader) bool {
 	}
 	endpoints, _ := defaultLogsConfigKeysWithVectorOverride(cfg).getAdditionalEndpoints()
 	for _, endpoint := range endpoints {
-		if endpoint.Experimental != nil && endpoint.Experimental.IncludeIf != nil {
+		if endpoint.selectorConfig() != nil {
 			return true
 		}
 	}

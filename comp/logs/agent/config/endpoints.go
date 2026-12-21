@@ -132,10 +132,10 @@ func newEndpointCredential(apiKey string, pending bool) *atomic.Pointer[endpoint
 // unmarshalEndpoint is used to load additional endpoints from the configuration which stored as JSON/mapstructure.
 // A different type is used than Endpoint since we want some fields to be private in Endpoint (APIKey, IsReliable, ...).
 type unmarshalEndpoint struct {
-	Experimental *endpointExperimental `mapstructure:"experimental" json:"experimental,omitempty"`
-	APIKey       string                `mapstructure:"api_key" json:"api_key"`
-	IsReliable   *bool                 `mapstructure:"is_reliable" json:"is_reliable"`
-	UseSSL       *bool                 `mapstructure:"use_ssl" json:"use_ssl"`
+	Experimental any    `mapstructure:"experimental" json:"experimental,omitempty"`
+	APIKey       string `mapstructure:"api_key" json:"api_key"`
+	IsReliable   *bool  `mapstructure:"is_reliable" json:"is_reliable"`
+	UseSSL       *bool  `mapstructure:"use_ssl" json:"use_ssl"`
 
 	// ConnectionResetIntervalSeconds is the per-endpoint connection reset interval in seconds.
 	// A nil value means "not set" and will inherit the main endpoint's value.
@@ -145,23 +145,41 @@ type unmarshalEndpoint struct {
 	Endpoint `mapstructure:",squash"`
 }
 
-type endpointExperimental struct {
-	IncludeIf *endpointSelector `mapstructure:"include_if" json:"include_if"`
+type endpointSelector struct {
+	value any
 }
 
-type endpointSelector struct {
-	OTTL string `mapstructure:"ottl" json:"ottl"`
+func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
+	if e.Experimental == nil {
+		return nil
+	}
+	block, ok := e.Experimental.(map[string]any)
+	if !ok {
+		return &endpointSelector{}
+	}
+	if selector, configured := block["include_if"]; configured {
+		return &endpointSelector{value: selector}
+	}
+	return nil
 }
 
 // PrimaryOTTLSelector is the config key for the existing primary destination.
 const PrimaryOTTLSelector = "logs_config.primary_endpoint.experimental.include_if.ottl"
 
 // OTTLSelector returns the configured selector, including an explicitly empty selector.
-func (e Endpoint) OTTLSelector() (string, bool) {
+func (e Endpoint) OTTLSelector() (string, bool, error) {
 	if e.selector == nil {
-		return "", false
+		return "", false, nil
 	}
-	return e.selector.OTTL, true
+	block, ok := e.selector.value.(map[string]any)
+	if !ok {
+		return "", true, fmt.Errorf("include_if must be an object with an ottl string")
+	}
+	expression, ok := block["ottl"].(string)
+	if !ok || len(block) != 1 {
+		return "", true, fmt.Errorf("include_if must contain only an ottl string")
+	}
+	return expression, true, nil
 }
 
 func endpointRoutingIdentity(endpoint unmarshalEndpoint) ([sha256.Size]byte, bool) {
@@ -321,9 +339,7 @@ func loadHTTPAdditionalEndpoints(main Endpoint, l *LogsConfigKeys, intakeTrackTy
 		newE.additionalEndpointsIdx = idx
 		newE.additionalEndpointsCount = len(additionals)
 		newE.additionalEndpointIdentity, newE.additionalEndpointIdentityValid = endpointRoutingIdentity(e)
-		if e.Experimental != nil {
-			newE.selector = e.Experimental.IncludeIf
-		}
+		newE.selector = e.selectorConfig()
 		newE.UseCompression = main.UseCompression
 		newE.CompressionKind = main.CompressionKind
 		newE.CompressionLevel = main.CompressionLevel

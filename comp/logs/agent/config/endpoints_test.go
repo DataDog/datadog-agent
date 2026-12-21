@@ -435,6 +435,37 @@ func (suite *EndpointsTestSuite) TestAdditionalEndpointsMappedCorrectly() {
 	suite.Equal("2", endpoint.GetAPIKey())
 }
 
+func (suite *EndpointsTestSuite) TestAdditionalEndpointSelectors() {
+	for _, tc := range []struct {
+		name    string
+		value   any
+		invalid bool
+	}{
+		{"decoded YAML", []map[string]any{{"host": "a", "api_key": "1", "experimental": map[string]any{"include_if": map[string]any{"ottl": `body == "notice"`}}}}, false},
+		{"JSON", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":"body == \"notice\""}}}]`, false},
+		{"null selector", `[{"host":"a","api_key":"1","experimental":{"include_if":null}}]`, true},
+		{"non-string expression", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":true}}}]`, true},
+	} {
+		suite.Run(tc.name, func() {
+			suite.config.SetInTest("logs_config.additional_endpoints", tc.value)
+			suite.True(HasEndpointOTTLSelectors(suite.config))
+			suite.config.SetInTest("logs_config.force_use_http", true)
+			endpoints, err := BuildEndpoints(suite.config, HTTPConnectivitySuccess, "test-track", "test-proto", "test-source")
+			suite.Require().NoError(err)
+			suite.Require().True(endpoints.UseHTTP)
+			suite.Require().Len(endpoints.Endpoints, 2)
+			expression, configured, err := endpoints.Endpoints[1].OTTLSelector()
+			suite.True(configured)
+			if tc.invalid {
+				suite.Error(err)
+			} else {
+				suite.NoError(err)
+				suite.Equal(`body == "notice"`, expression)
+			}
+		})
+	}
+}
+
 func (suite *EndpointsTestSuite) TestIsReliableDefaultTrue() {
 	var (
 		endpoints *Endpoints
