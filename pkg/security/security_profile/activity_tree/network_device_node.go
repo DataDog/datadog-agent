@@ -80,7 +80,11 @@ func (netdevice *NetworkDeviceNode) insertNetworkFlowMonitorEvent(event *model.N
 		existingNode, ok := netdevice.FlowNodes[flow.GetFiveTuple()]
 		if ok {
 			if !dryRun {
-				stats.SizeBytes += existingNode.addFlow(flow, evt, imageTagID)
+				delta, added := existingNode.addFlow(flow, evt, imageTagID)
+				stats.SizeBytes += delta
+				if added {
+					stats.markTagAdded()
+				}
 			}
 		} else {
 			newFlow = true

@@ -198,6 +198,8 @@ files_inventory_check                          @DataDog/agent-build
 oracle*                                        @DataDog/database-monitoring
 
 # Benchmarks
+benchmark                                      @DataDog/agent-apm
+benchmark_commenter                            @DataDog/agent-apm
 logs_tokenizer_benchmark                       @DataDog/agent-log-pipelines
 logs_tokenizer_benchmark_check                 @DataDog/agent-log-pipelines
 

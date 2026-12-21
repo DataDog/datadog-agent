@@ -425,6 +425,10 @@ reproducibility.
   wired into `EffectiveObserverConfig` and `buildEffectiveObserverConfig`.
 - Changes to `StablePipelineConfig` or `LinearPipelineConfig` must update their
   `effectiveConfig()` methods and round-trip tests in `impl/effective_config_test.go`.
+- Keep `EffectiveConfig`, `TestbenchParamsFile`, and `ReplayParams` in
+  `internal/anomalydetection/testbench/bench/params.go` in sync with
+  `EffectiveObserverConfig` (enforced by `TestEffectiveConfig_ObserverSchemaParity`)
+  so headless `effective_config` output round-trips through `--config`.
 
 ## Common Pitfalls
 

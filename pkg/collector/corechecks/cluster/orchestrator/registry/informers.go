@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
 
@@ -39,10 +40,16 @@ func typedInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVe
 // dynamicInformer returns the informer of a resource from the dynamic informer factory, which stores unstructured
 // objects.
 func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource, clusterScoped bool) (cache.SharedIndexInformer, error) {
+	return dynamicFactory(f, clusterScoped).ForResource(gvr).Informer(), nil
+}
+
+// dynamicFactory returns the dynamic informer factory of a resource: a cluster-scoped resource ignores the namespace
+// of the check.
+func dynamicFactory(f *collectors.OrchestratorInformerFactory, clusterScoped bool) dynamicinformer.DynamicSharedInformerFactory {
 	if clusterScoped && f.ClusterDynamicInformerFactory != nil {
-		return f.ClusterDynamicInformerFactory.ForResource(gvr).Informer(), nil
+		return f.ClusterDynamicInformerFactory
 	}
-	return f.DynamicInformerFactory.ForResource(gvr).Informer(), nil
+	return f.DynamicInformerFactory
 }
 
 // crdInformer uses ForResource because the CRD factory only has the informers of one group.
