@@ -376,11 +376,12 @@ __maybe_unused static __always_inline void set_tls_version_from_record(conn_tupl
     }
 }
 
-// end_tls_hello_continuation_truncated ends a continued hello as truncated. A ServerHello group read in an earlier
-// continuation segment is published, as it is when the parse of a hello in one segment ends before supported_versions,
-// unless another handshake's ServerHello, told by its cipher suite, has reached the tags entry since.
-__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, __u16 cipher_suite, bool server_hello) {
-    if (server_hello && key_exchange_group != 0) {
+// end_tls_hello_continuation_truncated ends a continued hello as truncated. With publish_group, set for the first
+// ServerHello of a handshake, a group read in an earlier continuation segment is published, as the first segment
+// publishes one it read, unless another handshake's ServerHello, told by its cipher suite, has reached the tags entry
+// since.
+__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, __u16 cipher_suite, bool publish_group) {
+    if (publish_group && key_exchange_group != 0) {
         tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
         if (tags && tags->cipher_suite == cipher_suite) {
             tags->key_exchange_group = key_exchange_group;
@@ -438,7 +439,11 @@ __maybe_unused static __always_inline bool save_tls_hello_segment(struct __sk_bu
     tls_hello_continuation_t pending = {
         .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
         .sport = sport,
+        .start_seq = skb_info.tcp_seq,
     };
+    // Where this segment ends, which the copy checks below compare with the pending hello
+    __u32 segment_end = pending.expected_seq;
+    pending.first_end_seq = segment_end;
     parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, groups, &pending.resume);
     if (is_client_hello && tls_info->client_random != previous_random) {
         // A new handshake, whose tags parse_tls_hello cleared: clear the sides that the entry program stops sending to
@@ -446,6 +451,55 @@ __maybe_unused static __always_inline bool save_tls_hello_segment(struct __sk_bu
         protocol_stack_wrapper_t *stack_wrapper = __get_protocol_stack_wrapper_if_exists(&normalized_tup);
         if (stack_wrapper) {
             stack_wrapper->tls_encrypted_sides = 0;
+        }
+    }
+
+    // ClientHellos and ServerHellos share the entry of the normalized tuple. A server answers once it has the whole
+    // ClientHello, so a ClientHello still pending when the ServerHello continues lost its next segments (they didn't
+    // reach the continuation program): it ends as truncated, and the ServerHello takes the entry. A ClientHello never
+    // replaces the peer's pending ServerHello, and ends as truncated instead.
+    // A segment from the same sender that starts within the pending hello's bytes, before where its parse has reached,
+    // is a copy of them: a retransmit, or the second view of a loopback packet. The first copy marked the ServerHello as
+    // seen, so a copy is parsed as a later one, and a copy that replaces the pending hello keeps whether it publishes.
+    // - A copy of the first segment, or a shorter one the sender re-segmented, replaces the pending hello only while
+    //   its parse hasn't moved past the first segment; otherwise the next segments continue where the parse is.
+    // - Any other copy that ends where the parse has reached, or before, leaves the pending hello alone.
+    // - A copy that ends past it, such as a retransmit merged with the next segment, replaces it.
+    // Any other segment from the same sender starts a new hello, which replaces the pending one. A replacement that ends
+    // in this segment drops the pending hello instead.
+    tls_hello_continuation_t *existing = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
+    if (existing) {
+        // Copied before any helper call, which older verifiers mishandle with a map value pointer held across it
+        __u16 existing_sport = existing->sport;
+        __u32 existing_start = existing->start_seq;
+        __u32 existing_first_end = existing->first_end_seq;
+        __u32 existing_seq = existing->expected_seq;
+        __u8 existing_publish = existing->resume.publish;
+        if (existing_sport == sport) {
+            bool copy = (__s32)(skb_info.tcp_seq - existing_start) >= 0 && (__s32)(skb_info.tcp_seq - existing_seq) < 0;
+            if (copy) {
+                bool ignore;
+                if (skb_info.tcp_seq == existing_start && (__s32)(segment_end - existing_first_end) <= 0) {
+                    ignore = existing_seq != existing_first_end;
+                } else {
+                    ignore = (__s32)(segment_end - existing_seq) <= 0;
+                }
+                if (ignore) {
+                    return false;
+                }
+            }
+            if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
+                clear_tls_hello_continuation(&normalized_tup);
+                return false;
+            }
+            if (copy) {
+                pending.resume.publish = existing_publish;
+            }
+        } else if (pending.resume.mode != TLS_HELLO_RESUME_NONE) {
+            increment_telemetry_count(tls_hello_truncated);
+            if (is_client_hello) {
+                return false;
+            }
         }
     }
     if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
@@ -459,23 +513,6 @@ __maybe_unused static __always_inline bool save_tls_hello_segment(struct __sk_bu
         pending.expected_seq = skb_info.tcp_seq;
         // The run that walks the rest of this segment doesn't count as a continuation segment.
         pending.segments--;
-    }
-
-    // ClientHellos and ServerHellos share the entry of the normalized tuple. A server answers once it has the whole
-    // ClientHello, so a ClientHello still pending when the ServerHello continues lost its next segments (they didn't
-    // reach the continuation program): it ends as truncated, and the ServerHello takes the entry. A ClientHello never
-    // replaces the peer's pending ServerHello, and ends as truncated instead. A pending hello from the same sender is
-    // replaced, as by a retransmit of its first segment.
-    tls_hello_continuation_t *existing = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
-    if (existing) {
-        // Copied before any helper call, which older verifiers mishandle with a map value pointer held across it
-        __u16 existing_sport = existing->sport;
-        if (existing_sport != sport) {
-            increment_telemetry_count(tls_hello_truncated);
-            if (is_client_hello) {
-                return false;
-            }
-        }
     }
     if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_hello_truncated);
@@ -557,7 +594,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
     pending.segments++;
     if (seq_delta > 0 || pending.segments > TLS_HELLO_MAX_CONTINUATION_SEGMENTS) {
-        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, pending.resume.cipher_suite, server_hello);
+        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, pending.resume.cipher_suite, server_hello && pending.resume.publish);
         return;
     }
 
@@ -597,7 +634,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 break;
             }
             if (bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
-                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, resume.cipher_suite, server_hello);
+                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, resume.cipher_suite, server_hello && resume.publish);
                 return;
             }
             header_read = i + 1;
@@ -752,17 +789,21 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     bool publish_versions = next.mode == TLS_HELLO_RESUME_NONE || (next.groups_only && !resume.groups_only);
 
     // As in parse_client_hello and parse_server_hello_version: the walk only reaches the extensions of a hello whose
-    // legacy version is TLS 1.2.
+    // legacy version is TLS 1.2, and a ServerHello can only select TLS 1.3.
+    if (server_hello && status == TLS_HELLO_PARSED && supported_versions_found && found.chosen_version != TLS_VERSION13) {
+        status = TLS_HELLO_MALFORMED;
+    }
     bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
     tls_info_t *tags = NULL;
-    if (publish_versions && status != TLS_HELLO_MALFORMED) {
+    if (publish_versions && status != TLS_HELLO_MALFORMED && (!server_hello || resume.publish)) {
         tags = __get_tls_enhanced_tags(&normalized_tup);
     }
     if (tags && server_hello) {
         // The first segment published the cipher suite, and the group if key_share was in it. A group read in a
-        // later segment was carried until now. Another handshake's ServerHello, told by its cipher suite, can have
-        // reached the tags entry since the first segment: as in parse_server_hello, this one's tags then replace its
-        // together, rather than add a version to its cipher suite.
+        // later segment was carried until now. A later ServerHello of the handshake publishes nothing here (see
+        // tls_hello_resume_t.publish). Another handshake's ServerHello, told by its cipher suite, can have reached the
+        // tags entry since the first segment: as in parse_server_hello, this one's tags then replace its together,
+        // rather than add a version to its cipher suite.
         if (tags->cipher_suite != resume.cipher_suite) {
             tags->cipher_suite = resume.cipher_suite;
             tags->chosen_version = 0;
@@ -790,6 +831,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             pending.expected_seq += payload_length;
         }
         next.server_hello = server_hello;
+        next.publish = resume.publish;
         next.key_exchange_group = found.key_exchange_group;
         next.cipher_suite = resume.cipher_suite;
         pending.resume = next;

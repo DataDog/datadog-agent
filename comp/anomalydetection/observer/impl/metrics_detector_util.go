@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -105,7 +106,7 @@ func (w *stableDetectorWorkspace) medianPointInterval(points []observer.Point) i
 	for i := 1; i < len(points); i++ {
 		w.intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(w.intervals, func(i, j int) bool { return w.intervals[i] < w.intervals[j] })
+	slices.Sort(w.intervals)
 	return w.intervals[len(w.intervals)/2]
 }
 
@@ -148,7 +149,7 @@ func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter
 		for metricType := range filter.MetricAggregations {
 			selection.MetricTypes = append(selection.MetricTypes, metricType)
 		}
-		sort.Slice(selection.MetricTypes, func(i, j int) bool { return selection.MetricTypes[i] < selection.MetricTypes[j] })
+		slices.Sort(selection.MetricTypes)
 	}
 	if len(filter.ExcludeNamespaces) > 0 {
 		selection.ExcludeNamespaces = append(selection.ExcludeNamespaces, filter.ExcludeNamespaces...)
@@ -432,7 +433,7 @@ func medianPointInterval(points []observer.Point) int64 {
 	for i := 1; i < len(points); i++ {
 		intervals[i-1] = points[i].Timestamp - points[i-1].Timestamp
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 
@@ -447,7 +448,7 @@ func medianTimestampInterval(timestamps []int64) int64 {
 	for i := 1; i < len(timestamps); i++ {
 		intervals[i-1] = timestamps[i] - timestamps[i-1]
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i] < intervals[j] })
+	slices.Sort(intervals)
 	return intervals[len(intervals)/2]
 }
 

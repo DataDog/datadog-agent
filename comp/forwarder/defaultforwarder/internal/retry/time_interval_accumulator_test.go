@@ -87,7 +87,7 @@ func TestAccumulatorCompareToNaive(t *testing.T) {
 	r.NoError(err)
 
 	accumulator := make([]int64, 0)
-	for i := int64(0); i < 100; i++ {
+	for i := range int64(100) {
 		sum, duration := addToAccumulator(a, i, i)
 
 		accumulator = append(accumulator, i)

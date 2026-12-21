@@ -142,10 +142,7 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 				if ctx.Err() != nil {
 					return
 				}
-				n := chunkSize
-				if n > len(data) {
-					n = len(data)
-				}
+				n := min(chunkSize, len(data))
 				if _, err := pw.Write(data[:n]); err != nil {
 					return
 				}
@@ -217,10 +214,7 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 			if ctx.Err() != nil {
 				return
 			}
-			n := chunkSize
-			if n > len(data) {
-				n = len(data)
-			}
+			n := min(chunkSize, len(data))
 			if _, err := pw.Write(data[:n]); err != nil {
 				return
 			}

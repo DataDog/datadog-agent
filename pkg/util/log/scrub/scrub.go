@@ -13,8 +13,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
 
-// NewHandler returns a slog handler that scrubs the message of every record
-// before forwarding it to innerHandler. If scrubbing fails, the message is redacted.
+// NewHandler returns a slog handler that scrubs the message of every record and escapes its
+// control characters before forwarding it to innerHandler. If scrubbing fails, the message is redacted.
 func NewHandler(innerHandler slog.Handler) slog.Handler {
 	return &scrubHandler{
 		innerHandler: innerHandler,
@@ -33,7 +33,7 @@ func (h *scrubHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (h *scrubHandler) Handle(ctx context.Context, r slog.Record) error {
 	if scrubbed, err := h.scrubString(r.Message); err == nil {
-		r.Message = string(scrubbed)
+		r.Message = EscapeControlChars(scrubbed)
 	} else {
 		r.Message = "[REDACTED] - failure to clean the message"
 	}

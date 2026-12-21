@@ -746,6 +746,7 @@ type StandaloneAnomalyScorer interface {
 	LastScore() float64
 	ScoreState() observerdef.AnomalyScoreState
 	Reset()
+	SetDeduplicateByMetricName(enabled bool)
 }
 
 // newAnomalyScorerBase allocates and validates an anomalyScorer without wiring
@@ -803,6 +804,13 @@ func NewAnomalyScorer(cfg AnomalyScorerConfig) StandaloneAnomalyScorer {
 		return newAnomalyScorerWithTelemetry(cfg, scorerGauges{})
 	}
 	return newAnomalyScorerBase(cfg)
+}
+
+// SetDeduplicateByMetricName toggles metric-name deduplication for testbench replay.
+func (s *anomalyScorer) SetDeduplicateByMetricName(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deduplicateByMetricName = enabled
 }
 
 // newAnomalyScorerWithTelemetry creates a scorer with the watcher enabled.
@@ -1327,7 +1335,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	windowStart := sec - cfg.WindowSecs + 1
 	for sid, entry := range window {
 		alive := false
-		for level := 0; level < 5; level++ {
+		for level := range 5 {
 			if entry[level] > 0 && entry[level] < windowStart {
 				entry[level] = 0
 			}

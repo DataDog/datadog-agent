@@ -773,7 +773,6 @@ func NewComponent(deps Requires) (Provides, error) {
 	// Wire each injected reporter into its own reporterEventSink subscription.
 	// StorageConsumer reporters receive engine storage for windowed log-rate annotations.
 	for _, r := range deps.Reporters {
-		r := r
 		if sc, ok := r.(reporterdef.StorageConsumer); ok {
 			sc.SetStorage(eng.Storage())
 		}
@@ -1543,10 +1542,16 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 			scorer.enableHistory()
 		}
 	}
+	var scopedScorer *scopedAnomalyScorer
+	if settings.ScopedScorer != nil && scorer != nil {
+		scopedCfg := *settings.ScopedScorer
+		scopedCfg.Scorer = scorer.config
+		scopedScorer = newScopedAnomalyScorer(scopedCfg)
+	}
 	o.replayMu.Lock()
 	defer o.replayMu.Unlock()
 	o.metricFilter.muted.Store(nil)
-	if err := o.engine.ResetForReplay(detectors, correlators, scorer, extractors, storageCfg, settings.Baseline); err != nil {
+	if err := o.engine.resetForReplayWithScoped(detectors, correlators, scorer, scopedScorer, extractors, storageCfg, settings.Baseline); err != nil {
 		return err
 	}
 	if settings.LogCountBuckets != nil {

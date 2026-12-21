@@ -67,11 +67,9 @@ func TestNewHistogramConcurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			NewHistogram(10, cfg)
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -181,7 +179,7 @@ func TestHistogramPercentiles(t *testing.T) {
 	}
 	shuffle(percentiles) // in place
 	for _, p := range percentiles {
-		for j := 0; j < 20; j++ {
+		for range 20 {
 			mHistogram.addSample(&MetricSample{Value: p}, 50)
 		}
 	}
@@ -364,7 +362,7 @@ func TestHistogramNonReciprocalSampleRate(t *testing.T) {
 	hist := NewHistogram(10, cfg)
 	hist.configure([]string{"sum", "avg", "count"}, nil)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		hist.addSample(&MetricSample{Value: 10, SampleRate: 0.21}, 0)
 	}
 
@@ -401,7 +399,7 @@ func benchHistogram(b *testing.B, number int, sampleRate float64) {
 		h.configure([]string{"max", "min", "median", "avg", "sum", "count"}, []int{20, 95, 80})
 		m := MetricSample{Value: 21, SampleRate: sampleRate}
 
-		for i := 0; i < number; i++ {
+		for range number {
 			h.addSample(&m, 10)
 		}
 		h.flush(10)
@@ -522,7 +520,7 @@ func benchHistogramMixedSign(b *testing.B, number int, sampleRate float64) {
 		h.configure([]string{"max", "min", "median", "avg", "sum", "count"}, []int{20, 95, 80})
 		pos := MetricSample{Value: 21, SampleRate: sampleRate}
 		neg := MetricSample{Value: -21, SampleRate: sampleRate}
-		for i := 0; i < number; i++ {
+		for i := range number {
 			if i%2 == 0 {
 				h.addSample(&pos, 10)
 			} else {

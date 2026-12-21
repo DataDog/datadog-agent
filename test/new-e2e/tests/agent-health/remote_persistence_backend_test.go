@@ -61,7 +61,7 @@ func getRemotePersistenceCerts() (caCert, serverCert, serverKey []byte, err erro
 }
 
 func remotePersistenceBackendImage(e config.Env) string {
-	registry := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
+	registry, _, _ := strings.Cut(e.ImagePullRegistry(), ",")
 	if registry == "" {
 		return remotePersistencePythonImage
 	}

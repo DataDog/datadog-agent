@@ -22,7 +22,7 @@ func TestThrottled(t *testing.T) {
 		logFunc := func(format string, params ...interface{}) {
 			out.WriteString(fmt.Sprintf(format, params...))
 		}
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			l.log(logFunc, "%d\n", i)
 		}
 		time.Sleep(20 * time.Millisecond) // reset

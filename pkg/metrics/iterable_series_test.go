@@ -85,7 +85,7 @@ func TestIterableSeriesSeveralValues(t *testing.T) {
 		NewIterableSeries(func(*Serie) {}, 10, 2),
 		NewIterableSketches(func(*SketchSeries) {}, 10, 2),
 		func(serieSink SerieSink, _ SketchesSink) {
-			for i := 0; i < 101; i++ {
+			for i := range 101 {
 				name := "serie" + strconv.Itoa(i)
 				expected = append(expected, name)
 				serieSink.Append(&Serie{Name: name})

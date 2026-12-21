@@ -1,0 +1,10 @@
+---
+features:
+  - |
+    Added the ``forward`` connector and the ``delta_to_cumulative`` processor
+    to the Datadog OpenTelemetry Collector (DDOT). Together they let a single
+    Collector send the same metrics to Datadog, which uses delta temporality,
+    and to a backend that requires cumulative temporality, such as Prometheus
+    or Grafana Mimir. ``delta_to_cumulative`` keeps state per series, so every
+    point of a series must reach the same Collector instance; bound its memory
+    with ``max_stale`` and ``max_streams``.
