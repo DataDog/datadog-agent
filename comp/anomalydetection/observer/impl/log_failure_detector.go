@@ -18,10 +18,10 @@ import (
 // LogFailureDetectorName identifies the error-rate changepoint detector.
 const LogFailureDetectorName = "log_failure"
 
-// LogFailureConfig configures the ScanMW error-rate detector and its optional
-// anomaly-scorer floor weight.
+// LogFailureConfig configures the ScanMW error-rate detector and its anomaly
+// scorer weight multiplier.
 type LogFailureConfig struct {
-	FailureWeight     float64 `json:"failure_weight"`
+	WeightMultiplier  float64 `json:"weight_multiplier"`
 	MinPoints         int     `json:"min_points"`
 	MaxPoints         int     `json:"max_points"`
 	MinSegment        int     `json:"min_segment"`
@@ -30,10 +30,12 @@ type LogFailureConfig struct {
 }
 
 const (
-	// defaultLogFailureWeight leaves error-rate changepoints as ordinary
-	// statistical contributors (mode 1) so a single noisy service cannot solo-fire.
-	defaultLogFailureWeight            = 0.0
-	maxLogFailureWeight                = 6.0
+	// defaultLogFailureWeightMultiplier weights error-rate changepoints as 4x
+	// an ordinary ScanMW series so they meaningfully amplify corroborating
+	// anomalies while still staying below HighThreshold on a single one-shot
+	// changepoint.
+	defaultLogFailureWeightMultiplier  = 4.0
+	maxLogFailureWeightMultiplier      = 6.0
 	defaultLogFailureMinPoints         = 30
 	defaultLogFailureMaxPoints         = scanMaxPoints
 	defaultLogFailureMinSegment        = 12
@@ -44,7 +46,7 @@ const (
 // DefaultLogFailureConfig returns the default error-rate ScanMW configuration.
 func DefaultLogFailureConfig() LogFailureConfig {
 	return LogFailureConfig{
-		FailureWeight:     defaultLogFailureWeight,
+		WeightMultiplier:  defaultLogFailureWeightMultiplier,
 		MinPoints:         defaultLogFailureMinPoints,
 		MaxPoints:         defaultLogFailureMaxPoints,
 		MinSegment:        defaultLogFailureMinSegment,
@@ -53,8 +55,8 @@ func DefaultLogFailureConfig() LogFailureConfig {
 	}
 }
 
-func validLogFailureWeight(weight float64) bool {
-	return !math.IsNaN(weight) && !math.IsInf(weight, 0) && weight >= 0 && weight <= maxLogFailureWeight
+func validLogFailureWeightMultiplier(multiplier float64) bool {
+	return !math.IsNaN(multiplier) && !math.IsInf(multiplier, 0) && multiplier > 0 && multiplier <= maxLogFailureWeightMultiplier
 }
 
 func validNonNegativeFinite(value float64) bool {
@@ -65,11 +67,11 @@ func validNonNegativeFinite(value float64) bool {
 // fall back to safe defaults with a warning rather than blocking Observer startup.
 func readLogFailureConfig(reader ConfigReader, prefix string) any {
 	cfg := DefaultLogFailureConfig()
-	if key := prefix + "failure_weight"; reader.IsConfigured(key) {
-		if weight := reader.GetFloat64(key); validLogFailureWeight(weight) {
-			cfg.FailureWeight = weight
+	if key := prefix + "weight_multiplier"; reader.IsConfigured(key) {
+		if multiplier := reader.GetFloat64(key); validLogFailureWeightMultiplier(multiplier) {
+			cfg.WeightMultiplier = multiplier
 		} else {
-			logging.Warnf("log_failure: %s must be in [0, %g], got %g — using default %g", key, maxLogFailureWeight, weight, defaultLogFailureWeight)
+			logging.Warnf("log_failure: %s must be in (0, %g], got %g — using default %g", key, maxLogFailureWeightMultiplier, multiplier, defaultLogFailureWeightMultiplier)
 		}
 	}
 	if key := prefix + "min_points"; reader.IsConfigured(key) {
@@ -120,8 +122,8 @@ func readLogFailureConfig(reader ConfigReader, prefix string) any {
 }
 
 func (cfg LogFailureConfig) validate() error {
-	if !validLogFailureWeight(cfg.FailureWeight) {
-		return errors.New("log_failure failure_weight must be between 0 and 6")
+	if !validLogFailureWeightMultiplier(cfg.WeightMultiplier) {
+		return errors.New("log_failure weight_multiplier must be in (0, 6]")
 	}
 	if cfg.MinPoints < 1 {
 		return errors.New("log_failure min_points must be >= 1")
@@ -230,13 +232,8 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		}
 		anomaly.Type = observer.AnomalyTypeLog
 		anomaly.DetectorName = LogFailureDetectorName + ":" + d.detector.Name()
-		if d.config.FailureWeight > 0 {
-			anomaly.Evidence = observer.EvidenceFailure
-			anomaly.FailureWeight = d.config.FailureWeight
-		} else {
-			anomaly.Evidence = ""
-			anomaly.FailureWeight = 0
-		}
+		anomaly.Evidence = observer.EvidenceFailure
+		anomaly.WeightMultiplier = d.config.WeightMultiplier
 		out.Anomalies = append(out.Anomalies, anomaly)
 	}
 	return out

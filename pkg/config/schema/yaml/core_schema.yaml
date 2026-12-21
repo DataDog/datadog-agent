@@ -5844,14 +5844,13 @@ properties:
                   scoped per host, service and environment. While enabled, logs that declare ERROR or higher
                   are admitted below an input's min_severity, and active services maintain zero-filled error
                   history from incoming metrics and logs. Does not activate Observer by itself.
-              failure_weight:
+              weight_multiplier:
                 node_type: setting
                 type: number
-                default: 0
+                default: 4
                 description: |
-                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default (0)
-                  treats error-rate changepoints as ordinary ScanMW contributors so a single noisy service
-                  does not solo-escalate the scorer; maximum 6.
+                  Multiplier applied to this detector's contribution in the anomaly scorer's evidence sum
+                  and contributor ranking (1 = same weight as an ordinary ScanMW series; default 4; range (0, 6]).
               min_points:
                 node_type: setting
                 type: integer

@@ -114,8 +114,8 @@ func TestLogFailureHealthyZeroBaselineToBurstFiresOnce(t *testing.T) {
 	require.Equal(t, observer.AnomalyTypeLog, a.Type)
 	require.Equal(t, "log_failure:scanmw", a.DetectorName)
 	require.Equal(t, "scanmw", a.DetectorAlgorithm())
-	require.Equal(t, observer.EvidenceKind(""), a.Evidence, "default failure_weight=0 uses ordinary statistical evidence")
-	require.Zero(t, a.FailureWeight)
+	require.Equal(t, observer.EvidenceFailure, a.Evidence)
+	require.Equal(t, defaultLogFailureWeightMultiplier, a.WeightMultiplier)
 	require.NotNil(t, a.SourceRef)
 	require.NotNil(t, a.LevelChange)
 	require.Equal(t, 0.0, a.LevelChange.BeforeMedian)
@@ -249,7 +249,7 @@ func TestLogFailureIgnoresStrayErrorsAndSubThresholdIncreases(t *testing.T) {
 	})
 }
 
-func TestLogFailureMode1ScorerDoesNotSoloEscalateAndSupportsFailureWeight(t *testing.T) {
+func TestLogFailureScorerDoesNotSoloEscalateToHighAndSupportsWeightMultiplier(t *testing.T) {
 	d := NewLogFailureDetector()
 	e := newErrorCountTestEngine(d)
 	for i := range 35 {
@@ -261,7 +261,8 @@ func TestLogFailureMode1ScorerDoesNotSoloEscalateAndSupportsFailureWeight(t *tes
 	}
 	require.Len(t, emitted, 1)
 
-	// Mode 1 default (failure_weight=0): a single changepoint stays below LowThreshold on its own.
+	// Default weight_multiplier=4.0: a single changepoint reaches Medium without
+	// solo-escalating to HighThreshold.
 	scorerCfg := DefaultAnomalyScorerConfig()
 	scorer := NewAnomalyScorer(scorerCfg)
 	ts := emitted[0].Timestamp
@@ -273,10 +274,10 @@ func TestLogFailureMode1ScorerDoesNotSoloEscalateAndSupportsFailureWeight(t *tes
 			maxEWMA = score
 		}
 	}
-	require.Equal(t, severityeventsdef.SeverityLow, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold),
-		"one log_failure:scanmw changepoint must not solo-escalate (maxEWMA=%f)", maxEWMA)
+	require.Equal(t, severityeventsdef.SeverityMedium, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold),
+		"one log_failure:scanmw changepoint at default 4x must reach Medium without solo-escalating to High (maxEWMA=%f)", maxEWMA)
 
-	// With corroborating metric anomalies in the same window, it contributes to escalation.
+	// With corroborating metric anomalies in the same window, it escalates to High.
 	corroborated := NewAnomalyScorer(scorerCfg)
 	corroborated.ProcessAnomaly(emitted[0])
 	for idx := range 3 {
@@ -299,34 +300,37 @@ func TestLogFailureMode1ScorerDoesNotSoloEscalateAndSupportsFailureWeight(t *tes
 			maxEWMA = score
 		}
 	}
-	require.GreaterOrEqual(t, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold), severityeventsdef.SeverityMedium)
+	require.Equal(t, severityeventsdef.SeverityHigh, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold),
+		"default 4x log_failure plus corroborating metric anomalies must escalate to High (maxEWMA=%f)", maxEWMA)
 
-	// Explicit failure_weight > 0 attaches EvidenceFailure and activates the scorer floor.
-	weightedCfg := DefaultLogFailureConfig()
-	weightedCfg.FailureWeight = 5.0
-	weighted := newErrorCountTestEngine(newLogFailureDetector(weightedCfg))
+	// Explicit weight_multiplier=1.0 scores like a single ordinary ScanMW series
+	// and stays below LowThreshold on its own.
+	unitCfg := DefaultLogFailureConfig()
+	unitCfg.WeightMultiplier = 1.0
+	unit := newErrorCountTestEngine(newLogFailureDetector(unitCfg))
 	for i := range 35 {
-		ingestErrorCountBucket(weighted, int64(100+i*5), "api", 0)
+		ingestErrorCountBucket(unit, int64(100+i*5), "api", 0)
 	}
-	var weightedAnomalies []observer.Anomaly
+	var unitAnomalies []observer.Anomaly
 	for i := range 20 {
-		weightedAnomalies = append(weightedAnomalies, ingestErrorCountBucket(weighted, int64(275+i*5), "api", 10)...)
+		unitAnomalies = append(unitAnomalies, ingestErrorCountBucket(unit, int64(275+i*5), "api", 10)...)
 	}
-	require.Len(t, weightedAnomalies, 1)
-	require.Equal(t, observer.EvidenceFailure, weightedAnomalies[0].Evidence)
-	require.Equal(t, 5.0, weightedAnomalies[0].FailureWeight)
+	require.Len(t, unitAnomalies, 1)
+	require.Equal(t, observer.EvidenceFailure, unitAnomalies[0].Evidence)
+	require.Equal(t, 1.0, unitAnomalies[0].WeightMultiplier)
 
-	weightedScorer := NewAnomalyScorer(scorerCfg)
-	weightedTS := weightedAnomalies[0].Timestamp
-	weightedScorer.ProcessAnomaly(weightedAnomalies[0])
+	unitScorer := NewAnomalyScorer(scorerCfg)
+	unitTS := unitAnomalies[0].Timestamp
+	unitScorer.ProcessAnomaly(unitAnomalies[0])
 	maxEWMA = 0.0
-	for sec := weightedTS; sec <= weightedTS+20; sec++ {
-		weightedScorer.Advance(sec)
-		if score := weightedScorer.LastScore(); score > maxEWMA {
+	for sec := unitTS; sec <= unitTS+20; sec++ {
+		unitScorer.Advance(sec)
+		if score := unitScorer.LastScore(); score > maxEWMA {
 			maxEWMA = score
 		}
 	}
-	require.GreaterOrEqual(t, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold), severityeventsdef.SeverityMedium)
+	require.Equal(t, severityeventsdef.SeverityLow, rawSeverityLevel(maxEWMA, scorerCfg.LowThreshold, scorerCfg.HighThreshold),
+		"1x single changepoint must stay below LowThreshold on its own (maxEWMA=%f)", maxEWMA)
 }
 
 func TestLogFailureBaselineMutesFlappingServiceAtStartup(t *testing.T) {
@@ -403,7 +407,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			custom := DefaultLogFailureConfig()
-			custom.FailureWeight = 4.5
+			custom.WeightMultiplier = 4.5
 			custom.MinPoints = 24
 			custom.MaxPoints = 90
 			custom.MinSegment = 10
@@ -411,15 +415,15 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 			custom.MinDelta = 2.5
 
 			weighted := DefaultLogFailureConfig()
-			weighted.FailureWeight = 6
+			weighted.WeightMultiplier = 6
 
 			for _, tc := range []struct {
 				raw  string
 				want LogFailureConfig
 			}{
 				{`{"enabled":true}`, DefaultLogFailureConfig()},
-				{`{"enabled":true,"failure_weight":6}`, weighted},
-				{`{"enabled":true,"failure_weight":4.5,"min_points":24,"max_points":90,"min_segment":10,"min_relative_change":0.15,"min_delta":2.5}`, custom},
+				{`{"enabled":true,"weight_multiplier":6}`, weighted},
+				{`{"enabled":true,"weight_multiplier":4.5,"min_points":24,"max_points":90,"min_segment":10,"min_relative_change":0.15,"min_delta":2.5}`, custom},
 			} {
 				settings, err := parse(map[string]json.RawMessage{LogFailureDetectorName: json.RawMessage(tc.raw)})
 				require.NoError(t, err)
@@ -434,7 +438,8 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		})
 	}
 	for _, raw := range []string{
-		`{"failure_weight":-1}`, `{"failure_weight":6.5}`, `{"failure_weight":"3"}`, `{"failure_weight":null}`, `null`,
+		`{"weight_multiplier":0}`, `{"weight_multiplier":-1}`, `{"weight_multiplier":6.5}`, `{"weight_multiplier":"3"}`, `{"weight_multiplier":null}`, `null`,
+		`{"failure_weight":3}`,
 		`{"min_points":0}`, `{"max_points":20,"min_points":30}`, `{"min_segment":0}`, `{"min_segment":70}`,
 		`{"min_relative_change":-0.1}`, `{"min_delta":-1}`, `{"min_errors":3}`, `{"window_seconds":30}`,
 	} {
@@ -449,14 +454,15 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		want LogFailureConfig
 	}{
 		{"enabled: true", DefaultLogFailureConfig()},
-		{"failure_weight: 6", func() LogFailureConfig { c := DefaultLogFailureConfig(); c.FailureWeight = 6; return c }()},
-		{"failure_weight: -1", DefaultLogFailureConfig()},
-		{"failure_weight: 6.5", DefaultLogFailureConfig()},
+		{"weight_multiplier: 6", func() LogFailureConfig { c := DefaultLogFailureConfig(); c.WeightMultiplier = 6; return c }()},
+		{"weight_multiplier: 0", DefaultLogFailureConfig()},
+		{"weight_multiplier: -1", DefaultLogFailureConfig()},
+		{"weight_multiplier: 6.5", DefaultLogFailureConfig()},
 		{"min_points: 20\n      max_points: 60\n      min_segment: 10\n      min_relative_change: 0.2\n      min_delta: 3", LogFailureConfig{
-			FailureWeight: 0, MinPoints: 20, MaxPoints: 60, MinSegment: 10, MinRelativeChange: 0.2, MinDelta: 3,
+			WeightMultiplier: defaultLogFailureWeightMultiplier, MinPoints: 20, MaxPoints: 60, MinSegment: 10, MinRelativeChange: 0.2, MinDelta: 3,
 		}},
 		{"min_points: 10\n      max_points: 16", LogFailureConfig{
-			FailureWeight: 0, MinPoints: 10, MaxPoints: 16, MinSegment: 8, MinRelativeChange: defaultLogFailureMinRelativeChange, MinDelta: defaultLogFailureMinDelta,
+			WeightMultiplier: defaultLogFailureWeightMultiplier, MinPoints: 10, MaxPoints: 16, MinSegment: 8, MinRelativeChange: defaultLogFailureMinRelativeChange, MinDelta: defaultLogFailureMinDelta,
 		}},
 		{"min_points: -5\n      min_delta: -2\n      min_relative_change: -1", DefaultLogFailureConfig()},
 	} {
@@ -467,7 +473,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		require.NoError(t, err, "an invalid Agent setting falls back instead of blocking startup")
 		require.Equal(t, tc.want, components[LogFailureDetectorName].instance.(*LogFailureDetector).config, tc.yaml)
 	}
-	_, _, _, _, _, err := catalog.Instantiate(ComponentSettings{configs: map[string]any{LogFailureDetectorName: LogFailureConfig{FailureWeight: 7}}})
+	_, _, _, _, _, err := catalog.Instantiate(ComponentSettings{configs: map[string]any{LogFailureDetectorName: LogFailureConfig{WeightMultiplier: 7}}})
 	require.Error(t, err, "programmatic settings also validate before constructing the detector")
 }
 
