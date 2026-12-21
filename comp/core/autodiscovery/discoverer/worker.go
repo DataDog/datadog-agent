@@ -147,6 +147,14 @@ func (w *Worker) processNext() bool {
 	}
 	defer w.queue.Done(key)
 
+	// A key without a counter already reached a terminal outcome (success,
+	// give-up, permanent failure or service removal). This entry is a leftover
+	// delayed retry from a chain that overlapped with a re-Enqueue, so skip it.
+	// Without this, the stale entry would retry forever with a zero counter.
+	if !w.isTracked(key) {
+		return true
+	}
+
 	// If service is not found, drop the attempt permanently.
 	svc, ok := w.services.LookupService(key.svcID)
 	if !ok {
@@ -204,16 +212,29 @@ func (w *Worker) processNext() bool {
 	return true
 }
 
+func (w *Worker) isTracked(key jobKey) bool {
+	w.m.Lock()
+	defer w.m.Unlock()
+	_, tracked := w.attempts[key]
+	return tracked
+}
+
 func (w *Worker) requeueOrDrop(key jobKey) {
 	w.m.Lock()
-	if _, tracked := w.attempts[key]; tracked {
-		w.attempts[key]++
+	attempt, tracked := w.attempts[key]
+	if tracked {
+		attempt++
+		w.attempts[key] = attempt
 	}
-	attempt := w.attempts[key]
 	w.m.Unlock()
+	if !tracked {
+		// Another chain for this key reached a terminal outcome while this
+		// probe was running. Don't start a new untracked retry chain.
+		return
+	}
 	if attempt >= w.maxAttempts {
 		log.Debugf("Giving up on DiscoveryConfig for integration %s for service %s after %d attempts",
-			key.svcID, key.integrationName, attempt)
+			key.integrationName, key.svcID, attempt)
 		w.recordResult(key.integrationName, "max_attempts_exceeded", key.svcID)
 		w.dropAttempts(key)
 		return

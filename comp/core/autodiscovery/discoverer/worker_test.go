@@ -151,6 +151,48 @@ func TestWorker_RetriesUpToMax(t *testing.T) {
 	})
 }
 
+// TestWorker_ReEnqueueDuringPendingRetry_StopsAtMax: a re-Enqueue while a
+// delayed retry is pending (pod updates during container startup) must not
+// leave an untracked retry chain behind once the attempt budget runs out.
+// Regression test for probes that kept retrying every RetryDelay forever.
+func TestWorker_ReEnqueueDuringPendingRetry_StopsAtMax(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const svcID = "containerd://svc-1"
+		disco := &fakeDiscoverer{fn: func(_, _ string) (string, error) {
+			return `[]`, nil
+		}}
+		lookup := &fixedLookup{services: map[string]ServiceInfo{svcID: newSvc(svcID)}}
+		cb := &recordingCallback{}
+		telStore := newTestTelemetryStore(t)
+
+		const max = 3
+		w := NewWorker(disco, lookup, cb.callback, Config{MaxAttempts: max, RetryDelay: 10 * time.Second}, telStore)
+		w.Start()
+		defer w.Stop()
+
+		// Attempt 1 runs now and schedules a delayed retry in 10s.
+		w.Enqueue(svcID, testTplDigest, "myinteg")
+		synctest.Wait()
+		require.Equal(t, 1, disco.callCount())
+
+		// Service updates re-enqueue the key while the delayed retry is
+		// pending, using up the remaining budget before it fires.
+		for i := 2; i <= max; i++ {
+			w.Enqueue(svcID, testTplDigest, "myinteg")
+			synctest.Wait()
+			require.Equal(t, i, disco.callCount())
+		}
+
+		// The leftover delayed retry must not restart probing.
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, max, disco.callCount(), "worker kept probing after giving up")
+		assert.Empty(t, cb.snapshot())
+		assert.Equal(t, float64(0), telStore.DiscoveryQueueDepth.WithValues("myinteg", "containerd").Get())
+		assert.Equal(t, float64(1), telStore.DiscoveryResults.WithValues("myinteg", "max_attempts_exceeded", "containerd").Get())
+	})
+}
+
 // TestWorker_PermFail_DropsImmediately: a PermFail error drops the job after
 // the first attempt without consuming any retry budget.
 func TestWorker_PermFail_DropsImmediately(t *testing.T) {
