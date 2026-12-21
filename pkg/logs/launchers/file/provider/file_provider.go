@@ -259,7 +259,9 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 		}
 
 		// Second pass, resolve all wildcards and add them to one big list
-		wildcardFiles := make([]*tailer.File, 0, p.filesLimit)
+		// The limit is only a capacity hint here: a negative one, which the configuration does not
+		// reject unless its schema is enforced, would make this panic.
+		wildcardFiles := make([]*tailer.File, 0, max(p.filesLimit, 0))
 		for _, source := range wildcardSources {
 			select {
 			case <-ctx.Done():
