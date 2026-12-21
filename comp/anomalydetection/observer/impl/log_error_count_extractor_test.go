@@ -210,6 +210,45 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 	require.NotNil(t, e.errorCounts)
 }
 
+func TestLogErrorCountLateErrorDoesNotEvictHeartbeatScope(t *testing.T) {
+	e := newErrorCountTestEngine()
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	e.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
+
+	for i := range errorCountMaxPendingSeries {
+		e.IngestLog("logs", &logObs{
+			source:      "datadog-agent",
+			status:      "info",
+			timestampMs: 100_000,
+			tags:        []string{fmt.Sprintf("service:quiet%d", i)},
+		})
+	}
+	e.Advance(104)
+	require.Len(t, e.errorCounts.series, errorCountMaxPendingSeries)
+
+	beforeKeys := make(map[uint64]struct{}, len(e.errorCounts.series))
+	for k := range e.errorCounts.series {
+		beforeKeys[k] = struct{}{}
+	}
+
+	// Late error for an unseen scope at timestamp <= flushedThrough must be
+	// rejected as late without evicting any active zero-only heartbeat scope.
+	e.IngestLog("logs", &logObs{
+		source:      "datadog-agent",
+		status:      "error",
+		timestampMs: 100_000,
+		tags:        []string{"service:late-unseen"},
+	})
+	require.Len(t, e.errorCounts.series, errorCountMaxPendingSeries)
+	for k := range beforeKeys {
+		require.Contains(t, e.errorCounts.series, k, "late rejected error must not evict an active heartbeat scope")
+	}
+	require.Equal(t, int64(1), e.latePoints.Load())
+	tel.flushEngine()
+	requireNoObserverMetricFamilies(t, telComp)
+}
+
 func TestLogErrorCountFollowsLogFailure(t *testing.T) {
 	_, _, _, extractors, _, err := defaultCatalog().Instantiate(ComponentSettings{})
 	require.NoError(t, err)

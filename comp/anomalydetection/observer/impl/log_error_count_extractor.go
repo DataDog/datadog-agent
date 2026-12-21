@@ -229,6 +229,12 @@ func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64,
 		if !nonzero {
 			return false
 		}
+		// A late observation for an unseen series will be rejected by observe()
+		// without inserting state, so let observe() record the late point
+		// instead of evicting an active heartbeat scope.
+		if timestamp <= b.flushedThrough {
+			return true
+		}
 		// Never let quiet zero-only heartbeat series crowd out an actual error.
 		var evictKey uint64
 		var evictTime int64
