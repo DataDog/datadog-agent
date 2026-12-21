@@ -351,10 +351,7 @@ type partialThenFailWriter struct {
 }
 
 func (w *partialThenFailWriter) Write(p []byte) (int, error) {
-	n := w.writeN
-	if n > len(p) {
-		n = len(p)
-	}
+	n := min(w.writeN, len(p))
 	return n, w.err
 }
 
@@ -662,7 +659,7 @@ func TestWaitForWriteOutcomePrefersBufferedResultOverExpiredTimer(t *testing.T) 
 	err := &writeOutcomeUnknownError{ctxErr: context.Canceled, done: done}
 
 	const iterations = 200
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		// Re-populate done for every iteration except the first, whose
 		// value was already consumed by the previous iteration's call.
 		if i > 0 {

@@ -62,7 +62,7 @@ func getNTPServersFromFiles(files []string) ([]string, error) {
 				if key, value, ok := strings.Cut(line, "="); ok {
 					key = strings.TrimSpace(key)
 					if key == "NTP" || key == "FallbackNTP" {
-						for _, host := range strings.Fields(value) {
+						for host := range strings.FieldsSeq(value) {
 							serversMap[host] = true
 						}
 					}

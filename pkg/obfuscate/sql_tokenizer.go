@@ -578,7 +578,7 @@ func (tkn *SQLTokenizer) SkipBlank() {
 func toUpper(src, dst []byte) []byte {
 	dst = dst[:0]
 	isASCII, hasLower := true, false
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		c := src[i]
 		if c >= utf8.RuneSelf {
 			isASCII = false
@@ -595,7 +595,7 @@ func toUpper(src, dst []byte) []byte {
 			return src
 		}
 		dst = dst[:len(src)]
-		for i := 0; i < len(src); i++ {
+		for i := range src {
 			c := src[i]
 			if 'a' <= c && c <= 'z' {
 				c -= 'a' - 'A'

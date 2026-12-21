@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fix false ``Autodiscovery Pod Annotation Misconfiguration`` warnings for
+    annotations targeting init containers, such as native sidecars, that the
+    runtime has not created yet. Init containers without a runtime status are
+    now kept in the pod entity, like regular containers.

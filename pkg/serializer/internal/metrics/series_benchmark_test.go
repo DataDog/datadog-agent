@@ -15,7 +15,7 @@ import (
 
 func benchmarkPopulateDeviceField(numberOfTags int, b *testing.B) {
 	tags := make([]string, 0, numberOfTags+1)
-	for i := 0; i < numberOfTags; i++ {
+	for range numberOfTags {
 		tags = append(tags, "some:tag")
 	}
 	t := tagset.CompositeTagsFromSlice(append(tags, "device:test"))

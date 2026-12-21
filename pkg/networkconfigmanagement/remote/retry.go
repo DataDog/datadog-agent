@@ -6,6 +6,7 @@
 package remote
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -34,14 +35,14 @@ func isTransientSSH(err error) bool {
 // retrying probably won't help.
 type RetryingSSHClient struct {
 	*ssh.Client
-	Reconnect func() (*ssh.Client, error)
+	Reconnect func(ctx context.Context) (*ssh.Client, error)
 }
 
 // NewRetryingSSHClient creates a RetryingSSHClient from a connection function.
 // The function will be called immediately, and will be called again if
 // NewSession ever returns EOF.
-func NewRetryingSSHClient(reconnect func() (*ssh.Client, error)) (*RetryingSSHClient, error) {
-	client, err := reconnect()
+func NewRetryingSSHClient(ctx context.Context, reconnect func(ctx context.Context) (*ssh.Client, error)) (*RetryingSSHClient, error) {
+	client, err := reconnect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -56,13 +57,20 @@ func NewRetryingSSHClient(reconnect func() (*ssh.Client, error)) (*RetryingSSHCl
 // the other end has closed the connection, this will attempt to reconnect and
 // then will retry.
 func (r *RetryingSSHClient) NewSession() (*ssh.Session, error) {
+	return r.NewSessionContext(context.Background())
+}
+
+// NewSessionContext is NewSession, with ctx bounding the reconnection. Opening
+// the session on an established connection can't be canceled; callers that
+// need that wrap the call with newSessionCtx.
+func (r *RetryingSSHClient) NewSessionContext(ctx context.Context) (*ssh.Session, error) {
 	sess, sessErr := r.Client.NewSession()
 	if sessErr != nil {
 		if !isTransientSSH(sessErr) {
 			return nil, sessErr
 		}
 		// Try to reconnect
-		newClient, clientErr := r.Reconnect()
+		newClient, clientErr := r.Reconnect(ctx)
 		if clientErr != nil {
 			return nil, fmt.Errorf("new session failed with [%w] and reconnection failed with [%w]", sessErr, clientErr)
 		}

@@ -43,7 +43,6 @@ image_index(
 image_push(
     name = "push",
     image = ":image",
-    registry = "registry.ddbuild.io",
     repository = "ci/datadog-agent/fakeintake",
 )
 

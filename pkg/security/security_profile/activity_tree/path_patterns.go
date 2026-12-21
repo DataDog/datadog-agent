@@ -238,7 +238,7 @@ func isUUID(s string) bool {
 	if len(s) != uuidLen {
 		return false
 	}
-	for k := 0; k < uuidLen; k++ {
+	for k := range uuidLen {
 		c := s[k]
 		switch k {
 		case 8, 13, 18, 23:
