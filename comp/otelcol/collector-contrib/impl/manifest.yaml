@@ -1,4 +1,5 @@
 connectors:
+- gomod: go.opentelemetry.io/collector/connector/forwardconnector v0.166.0
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/connector/countconnector
     v0.166.0
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/connector/routingconnector
@@ -46,6 +47,8 @@ processors:
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor
     v0.166.0
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/cumulativetodeltaprocessor
+    v0.166.0
+- gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatocumulativeprocessor
     v0.166.0
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatorateprocessor
     v0.166.0

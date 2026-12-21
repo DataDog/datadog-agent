@@ -689,7 +689,7 @@ func TestLogPatternExtractor_TotalPatternLimit(t *testing.T) {
 	d := process("d", "WARN another shape", 999)
 	require.Equal(t, []string{a.Metrics[0].Name}, d.EvictedMetricNames)
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		process("d", "WARN another shape", 1004)
 	}
 	require.Len(t, e.taggedClusterer.patternTouches, 2)

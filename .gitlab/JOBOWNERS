@@ -46,14 +46,11 @@ golang_deps_commenter                @DataDog/agent-runtimes
 agenttelemetry_metric_vm_reminder*   @DataDog/fleet-remediation
 
 # Binary build
-build_system-probe*                  @DataDog/ebpf-platform
 cluster_agent_cloudfoundry-build*    @Datadog/agent-integrations
 nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-integrations
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
-secret_generic_connector-build*      @DataDog/fleet-automation
-secret_generic_connector_fips-build* @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
@@ -82,10 +79,7 @@ dogstatsd_deb*                       @DataDog/agent-build
 agent_heroku_deb*                    @DataDog/agent-build
 updater_deb*                         @DataDog/agent-build
 agent_rpm*                           @DataDog/agent-build
-iot_agent_rpm*                       @DataDog/agent-build
 dogstatsd_rpm*                       @DataDog/agent-build
-iot_agent_deb*                       @DataDog/agent-build
-iot_agent_suse*                      @DataDog/agent-build
 dogstatsd_suse*                      @DataDog/agent-build
 agent_oci*                           @DataDog/agent-build
 agent_win_oci*                       @DataDog/windows-products

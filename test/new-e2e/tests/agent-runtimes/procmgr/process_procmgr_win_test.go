@@ -208,7 +208,7 @@ func (s *processProcmgrWindowsSuite) TestProcessAgentInheritsFilteredLegacyScmEn
 			return nil, err
 		}
 		var lines []string
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if strings.Contains(line, contains) {
 				lines = append(lines, strings.TrimSpace(line))
 			}

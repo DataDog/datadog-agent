@@ -14,8 +14,8 @@ go_library(
         "//comp/core/log/def",
         "//comp/snmptraps/snmplog",
         "//pkg/config/structure",
+        "//pkg/networkdevice/namespace",
         "//pkg/snmp/gosnmplib",
-        "//pkg/snmp/utils",
         "@com_github_gosnmp_gosnmp//:gosnmp",
     ],
 )

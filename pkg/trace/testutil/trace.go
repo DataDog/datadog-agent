@@ -79,7 +79,7 @@ func RandomTrace(maxLevels, maxSpans int) pb.Trace {
 	prevLevel := t
 	maxDepth := 1 + rand.Intn(maxLevels)
 
-	for i := 0; i < maxDepth; i++ {
+	for range maxDepth {
 		if len(prevLevel) > 0 {
 			prevLevel = genNextLevel(prevLevel, maxSpans)
 			t = append(t, prevLevel...)
@@ -106,14 +106,14 @@ func GetTestTraces(traceN, size int, realisticIDs bool) pb.Traces {
 
 	r := rand.New(rand.NewSource(42))
 
-	for i := 0; i < traceN; i++ {
+	for range traceN {
 		// Calculate a trace ID which is predictable (this is why we seed)
 		// but still spreads on a wide spectrum so that, among other things,
 		// sampling algorithms work in a realistic way.
 		traceID := r.Uint64()
 
 		trace := pb.Trace{}
-		for j := 0; j < size; j++ {
+		for j := range size {
 			span := GetTestSpan()
 			if realisticIDs {
 				// Need to have different span IDs else traces are rejected
@@ -137,7 +137,7 @@ func GetTestTracesV1(traceN, size int, realisticIDs bool) *idx.InternalTracerPay
 
 	r := rand.New(rand.NewSource(42))
 
-	for i := 0; i < traceN; i++ {
+	for range traceN {
 		traceID := make([]byte, 16)
 		r.Read(traceID)
 		chunk := idx.InternalTraceChunk{
@@ -149,7 +149,7 @@ func GetTestTracesV1(traceN, size int, realisticIDs bool) *idx.InternalTracerPay
 		}
 
 		spans := []*idx.InternalSpan{}
-		for j := 0; j < size; j++ {
+		for j := range size {
 			span := GetTestSpanV1(strings)
 			if realisticIDs {
 				// Need to have different span IDs else traces are rejected

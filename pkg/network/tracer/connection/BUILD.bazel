@@ -216,6 +216,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
             "//pkg/ebpf/ebpftest",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",
@@ -227,6 +228,7 @@ dd_agent_go_test(
             "//pkg/network/tracer/connection/kprobe",
             "//pkg/network/tracer/connection/sk",
             "//pkg/process/util",
+            "//pkg/util/sync",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//btf",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
@@ -275,6 +277,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:linux": [
             "//pkg/ebpf",
             "//pkg/ebpf/ebpftest",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",
@@ -286,6 +289,7 @@ dd_agent_go_test(
             "//pkg/network/tracer/connection/kprobe",
             "//pkg/network/tracer/connection/sk",
             "//pkg/process/util",
+            "//pkg/util/sync",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//btf",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
