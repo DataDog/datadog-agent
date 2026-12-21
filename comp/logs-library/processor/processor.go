@@ -538,15 +538,18 @@ func (p *Processor) dropByQuota(msg *message.Message) (bool, []byte) {
 			return false, rendered
 		}
 	}
-	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg) }), rendered
+	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg, rendered) }), rendered
 }
 
 // sentSize returns the uncompressed size of msg's encoded record, excluding batch framing. Other encoders than
-// JSON render and encode msg in place, so it must only be called on a message that is dropped.
-func (p *Processor) sentSize(msg *message.Message) int64 {
-	rendered, err := msg.Render()
-	if err != nil {
-		return msg.Size()
+// JSON render and encode msg in place, so it must only be called on a message that is dropped. rendered is msg's
+// rendered content, or nil to render it here.
+func (p *Processor) sentSize(msg *message.Message, rendered []byte) int64 {
+	if rendered == nil {
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			return msg.Size()
+		}
 	}
 	if j, ok := p.encoder.(*jsonEncoder); ok {
 		return int64(j.encodedLen(msg, rendered, p.GetHostname(msg)))

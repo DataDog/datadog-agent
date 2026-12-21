@@ -67,8 +67,8 @@ func TestJSONSentSizeMatchesEncoder(t *testing.T) {
 
 		p := New(nil, nil, nil, nil, nil, NewJSONEncoder(false), &diagnostic.NoopMessageReceiver{}, nil,
 			metrics.NewNoopPipelineMonitor("0"), "0")
-		got := p.sentSize(msg)
-		require.Equal(t, got, p.sentSize(msg), "case %d: second call", i)
+		got := p.sentSize(msg, nil)
+		require.Equal(t, got, p.sentSize(msg, nil), "case %d: second call", i)
 		require.Equal(t, encodedSize(t, p, msg), got, "case %d: %q", i, msg.GetContent())
 	}
 }
@@ -84,6 +84,6 @@ func BenchmarkSentSize(b *testing.B) {
 		metrics.NewNoopPipelineMonitor("0"), "0")
 	b.ReportAllocs()
 	for b.Loop() {
-		p.sentSize(msg)
+		p.sentSize(msg, nil)
 	}
 }
