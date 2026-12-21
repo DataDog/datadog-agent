@@ -209,7 +209,7 @@ def get_embedded_path():
 
 
 def get_rc_x509_build_path():
-    """Where `dda inv` stages libdd-rc's header and static library for the cgo build.
+    """Where `dda inv` stages libdd-rc's static library for the cgo build.
 
     A build directory in the checkout, like rtloader's, so the build-only inputs
     never land in an install tree.

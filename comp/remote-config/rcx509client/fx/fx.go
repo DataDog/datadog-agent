@@ -9,9 +9,10 @@
 //
 // The module links libdd-rc's native client, so it is only built with cgo, for
 // the platforms libdd-rc supports, and outside FIPS builds (mirroring
-// pkg/fips). Like rtloader's headers, libdd_rc.h reaches cgo through
-// get_build_flags in tasks/libs/common/utils.py; editors type-checking this
-// package need it on CGO_CFLAGS, e.g. after `dda inv agent.build`.
+// pkg/fips). The libdd-rc Go module ships libdd_rc.h, so type-checking this
+// package needs no extra CGO_CFLAGS; linking needs the static library that
+// `dda inv agent.build` stages (see get_build_flags in
+// tasks/libs/common/utils.py).
 package fx
 
 import (
