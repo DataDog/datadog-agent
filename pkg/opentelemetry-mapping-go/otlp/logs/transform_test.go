@@ -67,7 +67,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
 					"status":           "debug",
@@ -94,7 +94,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("service:otlp_col,otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -124,7 +124,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("service:otlp_col,foo:bar,otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -150,7 +150,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -177,7 +177,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -208,7 +208,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -239,7 +239,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -270,7 +270,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -299,7 +299,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -328,7 +328,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -361,7 +361,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"message":          "This is log",
@@ -394,7 +394,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"message":      "This is log",
@@ -427,7 +427,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("service:otlp_col,otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				Service: new("otlp_col"),
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
@@ -457,7 +457,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("service:otlp_col,otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"app":              "test",
 					"status":           "debug",
@@ -494,7 +494,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"root.nest1.nest2":         "val",
 					"root.nest12.nest22.nest3": "val2",
@@ -516,7 +516,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"status": "",
 				},
@@ -564,7 +564,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"nest1.nest2.nest3.nest4.nest5.nest6.nest7.nest8.nest9.nest10": "{\"nest11\":{\"nest12\":\"ok\"}}",
 					"nest1.nest2.nest3.nest4.nest5.nest14.nest15":                  "ok2",
@@ -586,7 +586,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -611,7 +611,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -634,7 +634,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -662,7 +662,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("hello world"),
+				Message: "hello world",
 				AdditionalProperties: map[string]interface{}{
 					"status":                 "debug",
 					otelSeverityNumber:       "5",
@@ -689,7 +689,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("hello world"),
+				Message: "hello world",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -716,7 +716,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("hello world"),
+				Message: "hello world",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -741,7 +741,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("hello world"),
+				Message: "hello world",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -770,7 +770,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("hello world"),
+				Message: "hello world",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -796,7 +796,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("test array attribute"),
+				Message: "test array attribute",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -824,7 +824,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("test array with maps"),
+				Message: "test array with maps",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -877,7 +877,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("test multiple nesting"),
+				Message: "test multiple nesting",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -940,7 +940,7 @@ func generateTranslatorTestCases(traceID [16]byte, spanID [8]byte, ddTr uint64, 
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new("test slice of slices of maps"),
+				Message: "test slice of slices of maps",
 				AdditionalProperties: map[string]interface{}{
 					"status":           "debug",
 					otelSeverityNumber: "5",
@@ -1043,7 +1043,7 @@ func TestTranslatorWithRUMRouting(t *testing.T) {
 			},
 			want: datadogV2.HTTPLogItem{
 				Ddtags:  new("otel_source:test"),
-				Message: *new(""),
+				Message: "",
 			},
 		},
 	}

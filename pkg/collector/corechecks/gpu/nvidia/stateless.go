@@ -990,8 +990,6 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 
 	// Create APIs for corrected and uncorrected ECC errors.
 	for errorType, errorTypeName := range eccErrorTypeToName {
-		// Handlers close over these values and run after the loops finish, so rebind
-		// each range variable to preserve the values for this API.
 		for memoryLocation, memoryLocationName := range memoryLocationToName {
 			for counterType, counterTypeName := range eccCounterTypeToName {
 				apis = append(apis, apiCallInfo{
