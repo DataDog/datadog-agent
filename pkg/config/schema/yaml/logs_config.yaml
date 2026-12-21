@@ -73,7 +73,6 @@ properties:
           - exclude_at_match
           - include_at_match
           - mask_sequences
-          - multi_line
           - exclude_truncated
           - remap_source
         name:
