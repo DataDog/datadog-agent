@@ -516,13 +516,13 @@ func TestRemoteHealthProviderGroup(t *testing.T) {
 			cfg.SetInTest("health_platform.remote_poll_interval", time.Second)
 		})
 		var calls atomic.Int32
-		recovered := false
+		var recovered atomic.Bool
 		store := fxutil.Test[storedef.Component](t, opts,
 			fx.Provide(fx.Annotate(func() remotehealth.Provider {
 				return remotehealth.Provider{Collect: func(context.Context) []remotehealth.Snapshot {
 					calls.Add(1)
 					snapshot := remotehealth.Snapshot{Owner: "test-agent"}
-					if !recovered {
+					if !recovered.Load() {
 						snapshot.Reports = []*healthprovider.HealthIssueReport{{
 							IssueName: gpuenvironment.SystemProbeDataIssueName,
 							Context: gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{
@@ -542,7 +542,7 @@ func TestRemoteHealthProviderGroup(t *testing.T) {
 		versions := receivedIssues(t, fiClient, id)
 		require.NotEmpty(t, versions)
 		require.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_ACTIVE, issueState(versions[len(versions)-1]))
-		recovered = true
+		recovered.Store(true)
 		<-time.After(time.Second)
 		waitForReports()
 		versions = receivedIssues(t, fiClient, id)
