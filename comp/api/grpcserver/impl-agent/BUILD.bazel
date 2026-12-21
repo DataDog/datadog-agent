@@ -68,6 +68,7 @@ dd_agent_go_test(
         "//comp/core/log/def",
         "//comp/core/log/mock",
         "//comp/core/remoteagentregistry/def",
+        "//comp/core/remoteagentregistry/mock",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",
         "//comp/healthplatform/issueregistry/utils/selfident",

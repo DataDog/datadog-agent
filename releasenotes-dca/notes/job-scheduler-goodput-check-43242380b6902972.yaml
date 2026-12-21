@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Add the ``job_scheduler_goodput`` check to the Cluster Agent, which sends
+    the scheduling goodput of Kueue Workloads and KAI Scheduler PodGroups as
+    ``gpu.scheduling.waiting_time`` and ``gpu.scheduling.fully_admitted_time``.
+    Enable it with ``cluster_agent.kueue.goodput.enabled`` or
+    ``cluster_agent.kai_scheduler.goodput.enabled``.

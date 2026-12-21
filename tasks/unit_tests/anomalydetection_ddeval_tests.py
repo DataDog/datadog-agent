@@ -13,6 +13,7 @@ from invoke.exceptions import Exit
 
 from tasks.anomalydetection import (
     AWS_VAULT_PROFILE,
+    _build_testbench,
     _local_aws_command,
     _local_ddeval_command,
     eval_ddeval,
@@ -318,6 +319,76 @@ class TestDDEvalAlignment(unittest.TestCase):
     def test_conflicting_config_aliases_fail_before_build_or_upload(self):
         with self.assertRaisesRegex(Exit, "must not specify different files"):
             eval_ddeval.body(None, config="one.json", testbench_config="two.json")
+
+    def test_build_testbench_stamps_git_commit_ldflags(self):
+        sha = "a" * 40
+        base = "d" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=True, stdout=f"{sha}\n"),
+            SimpleNamespace(ok=True, stdout=""),
+            SimpleNamespace(ok=True, stdout=f"{base}\n"),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": ""}, clear=False),
+        ):
+            _build_testbench(ctx)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertIn("-ldflags", build_cmd)
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            (
+                f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha} "
+                f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={base}"
+            ),
+        )
+
+    def test_build_testbench_marks_dirty_working_tree_and_falls_back_to_local_main(self):
+        sha = "c" * 40
+        base = "e" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=True, stdout=f"{sha}\n"),
+            SimpleNamespace(ok=True, stdout=" M comp/anomalydetection/observer/impl/observer.go\n"),
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=True, stdout=f"{base}\n"),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": ""}, clear=False),
+        ):
+            _build_testbench(ctx)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            (
+                f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha}-dirty "
+                f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={base}"
+            ),
+        )
+
+    def test_build_testbench_prefers_ci_commit_sha_and_omits_unavailable_main_base(self):
+        sha = "b" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": sha}, clear=False),
+        ):
+            _build_testbench(ctx)
+        self.assertEqual(ctx.run.call_count, 3)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha}",
+        )
 
     def test_scoped_flag_sets_executor_config(self):
         submitted = self.submit(

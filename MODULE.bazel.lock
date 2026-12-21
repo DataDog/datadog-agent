@@ -2519,6 +2519,11 @@
           "importpath": "sigs.k8s.io/kubectl-validate",
           "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
           "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
+        },
+        {
+          "importpath": "github.com/envoyproxy/go-control-plane",
+          "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
+          "version": "v0.14.1-0.20260409050421-3f47accd6e14"
         }
       ],
       "required_mod_files_v1": [
@@ -2576,11 +2581,6 @@
           "importpath": "github.com/DATA-DOG/go-sqlmock",
           "sha256": "bbda15045dcb1013a5318dfe5a3021e467971da6daf3a2a09399885442fbe53a",
           "version": "v1.5.2"
-        },
-        {
-          "importpath": "github.com/DataDog/agent-payload/v5",
-          "sha256": "40021adfa6a1e2c90573dfa0dfbd3bb24f2acd5a9f6ba6348ee02300cec4c021",
-          "version": "v5.0.218"
         },
         {
           "importpath": "github.com/DataDog/datadog-api-client-go/v2",

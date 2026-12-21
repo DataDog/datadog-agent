@@ -95,13 +95,38 @@ def build_testbench(ctx):
     _build_testbench(ctx)
 
 
+def _resolve_main_base_commit(ctx) -> str:
+    for ref in ("origin/main", "main"):
+        result = ctx.run(f"git merge-base {ref} HEAD", hide=True, warn=True)
+        if result and result.ok and result.stdout.strip():
+            return result.stdout.strip()
+    return ""
+
+
 def _build_testbench(ctx, *, env: dict[str, str] | None = None):
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
-    ctx.run(
-        "go build -C internal/anomalydetection/testbench -tags python,anomalydetectiontestbench -o ../../../bin/anomalydetection-testbench .",
-        env=env or {},
-    )
+    commit = os.environ.get("CI_COMMIT_SHA", "").strip()
+    if not commit:
+        result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
+        if result and result.ok:
+            commit = result.stdout.strip()
+            status = ctx.run("git status --porcelain", hide=True, warn=True)
+            if commit and status and status.ok and status.stdout.strip():
+                commit = f"{commit}-dirty"
+    main_base = _resolve_main_base_commit(ctx)
+    cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
+    ldflags = []
+    if commit:
+        ldflags.append(f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}")
+    if main_base:
+        ldflags.append(
+            f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={main_base}"
+        )
+    if ldflags:
+        cmd.extend(["-ldflags", " ".join(ldflags)])
+    cmd.extend(["-o", "../../../bin/anomalydetection-testbench", "."])
+    ctx.run(join_command(cmd), env=env or {})
 
 
 # --- Run ---
