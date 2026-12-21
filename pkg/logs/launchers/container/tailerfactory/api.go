@@ -52,7 +52,7 @@ func (tf *factory) makeAPITailer(source *sources.LogSource) (Tailer, error) {
 
 	source.Config.Source, source.Config.Service = tf.defaultSourceAndService(source, containersorpods.LogPods)
 
-	return tf.bindContainerTailer(tailers.NewAPITailer(
+	tailer := tailers.NewAPITailer(
 		ku,
 		containerID,
 		container.Name,
@@ -63,5 +63,7 @@ func (tf *factory) makeAPITailer(source *sources.LogSource) (Tailer, error) {
 		readTimeout,
 		tf.registry,
 		tf.tagger,
-	))
+	)
+	tailer.SetOutputBinder(tf.bindContainerOutput)
+	return tailer, nil
 }

@@ -30,6 +30,7 @@ go_library(
         "//pkg/logs/internal/util/containersorpods",
         "//pkg/logs/internal/util/opener",
         "//pkg/logs/launchers/container/tailerfactory/tailers",
+        "//pkg/logs/message",
         "//pkg/logs/sources",
         "//pkg/logs/status/utils",
         "//pkg/logs/tailers/container",

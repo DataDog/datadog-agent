@@ -39,11 +39,12 @@ type Tailer interface {
 // the container launcher's `Tailer` interface, and to handle the
 // erroredContainerID channel.
 type base struct {
-	ContainerID string
-	source      *sources.LogSource
-	pipeline    chan *message.Message
-	readTimeout time.Duration
-	tagger      tagger.Component
+	ContainerID  string
+	source       *sources.LogSource
+	pipeline     chan *message.Message
+	outputBinder func(string) (chan *message.Message, func(), error)
+	readTimeout  time.Duration
+	tagger       tagger.Component
 
 	// registry is used to calculate `since`
 	registry auditor.Registry
@@ -63,6 +64,25 @@ func (t *base) Stop() {
 	t.cancel()
 	t.cancel = nil
 	<-t.stopped
+}
+
+// SetOutputBinder sets the output binder used for each inner tailer before Start.
+func (t *base) SetOutputBinder(bind func(string) (chan *message.Message, func(), error)) {
+	t.outputBinder = bind
+}
+
+func (t *base) bindOutput(inner *containerTailerPkg.Tailer) error {
+	if t.outputBinder == nil {
+		return nil
+	}
+	output, release, err := t.outputBinder(inner.Identifier())
+	if err != nil {
+		return err
+	}
+	if output != nil {
+		inner.BindOutput(output, release)
+	}
+	return nil
 }
 
 // stopTailer stops the inner tailer.

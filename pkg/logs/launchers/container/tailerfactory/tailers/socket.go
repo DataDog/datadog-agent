@@ -71,6 +71,9 @@ func (t *DockerSocketTailer) tryStartTailer() (*containerTailerPkg.Tailer, chan 
 		// (the `since` value is still valid)
 	}
 
+	if err := t.bindOutput(inner); err != nil {
+		return nil, nil, err
+	}
 	err = inner.Start(since)
 	if err != nil {
 		return nil, nil, err
