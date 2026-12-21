@@ -42,6 +42,7 @@ import (
 	"go.opentelemetry.io/ebpf-profiler/remotememory"
 	"go.opentelemetry.io/ebpf-profiler/reporter"
 
+	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/pclntab"
 	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/symbol"
 	elf "github.com/DataDog/datadog-agent/pkg/util/safeelf"
 	"github.com/DataDog/datadog-agent/pkg/zstd"
@@ -182,8 +183,31 @@ func checkGoPCLnTab(t *testing.T, f *elf.File, checkGoFunc bool) {
 	assert.Equal(t, expectedHeader, data[:8])
 
 	if checkGoFunc {
-		require.NotNil(t, findSymbol(f, "go:func.*"))
+		require.NotNil(t, findSymbol(f, "go:func.*"), "uploaded ELF has no go:func.* symbol (pclntab address=%#x size=%#x)", section.Addr, section.Size)
 	}
+}
+
+func logGoFuncLayout(t *testing.T, path string) {
+	t.Helper()
+	ef, err := pfelf.Open(path)
+	if err != nil {
+		t.Logf("open pclntab fixture: %v", err)
+		return
+	}
+	defer ef.Close()
+	for _, name := range []string{".gopclntab", ".data.rel.ro.gopclntab", ".go.module", ".noptrdata"} {
+		if section := ef.Section(name); section != nil {
+			t.Logf("fixture section %s: address=%#x size=%#x", name, section.Addr, section.Size)
+		}
+	}
+	info, err := pclntab.FindGoPCLnTab(ef)
+	if err != nil {
+		t.Logf("find fixture pclntab: %v", err)
+		return
+	}
+	_, addr, err := pclntab.FindGoFunc(ef, info, 0, 0)
+	t.Logf("fixture %s pclntab: address=%#x size=%#x; gofunc reported=%#x, recovered=%#x, error=%v",
+		runtime.Version(), info.Address, len(info.Data), info.GoFuncAddr, addr, err)
 }
 
 func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.Source, expectedGoPCLnTab bool) {
@@ -633,6 +657,11 @@ func TestSymbolUpload(t *testing.T) {
 	})
 
 	t.Run("Upload pclntab when enabled", func(t *testing.T) {
+		t.Cleanup(func() {
+			if t.Failed() {
+				logGoFuncLayout(t, goExeNoSymbols)
+			}
+		})
 		reports := captureUploadReports(t)
 		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
