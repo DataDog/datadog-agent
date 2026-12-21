@@ -20,7 +20,7 @@ rust-version = "1.94"
 
 [workspace.dependencies]
 anyhow = "1.0.98"
-aws-lc-rs = { version = ">=1, <1.20", default-features = false, features = ["non-fips"] }
+aws-lc-rs = { version = ">=1, <1.21", default-features = false, features = ["non-fips"] }
 base64 = "0.23"
 cap-std = "4.0"
 # Keep only the `dd-sds` feature and disable default features so we pull in just
@@ -51,7 +51,7 @@ phf = { version = "0.14", features = ["macros"] }
 rawzip = "0.5.0"
 reqwest = { version = "0.13.0", default-features = false, features = ["rustls-no-provider"] }
 # Same source as @rules_rust//rust/runfiles, published so cargo builds resolve it too.
-runfiles = "0.3.0"
+runfiles = "0.4.0"
 rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12"] }
 rustls-native-certs = { version = "0.8", default-features = false }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }

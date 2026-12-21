@@ -50,6 +50,7 @@ dd_agent_go_test(
     srcs = [
         "flare_provider_test.go",
         "host_test.go",
+        "host_wmi_test.go",
     ],
     embed = [":host"],
     gotags_sets = [["trivy"]],

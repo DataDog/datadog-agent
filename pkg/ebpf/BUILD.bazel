@@ -284,7 +284,6 @@ sh_test(
     }),
     # Fetches the BTFHub tree and kernel blobs from GitHub.
     tags = [
-        "manual",
         "no-remote-exec",
         "requires-network",
     ],
