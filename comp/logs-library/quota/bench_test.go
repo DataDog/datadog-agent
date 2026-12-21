@@ -37,7 +37,8 @@ func BenchmarkCheck(b *testing.B) {
 		{"no quotas", nil, ""},
 		{"plain hit", [][]string{{"key0:value", "stream:stdout"}}, ""},
 		{"plain miss", [][]string{{"key0:value", "team:x"}}, ""},
-		// Every quota names the message's tag: the index files them under team:qN instead.
+		{"expression", [][]string{{"key0:value AND (team:x OR key1:value) AND NOT env:dev"}}, ""},
+		// Every quota names the message's leaf: cover files them under team:qN instead.
 		{"shared message leaf x1000", many(1000, func(i string) string { return "stream:stdout AND team:q" + i }), ""},
 		{"host tag local", [][]string{{"env:prod", "key0:value"}}, ""},
 		{"host tag remote", [][]string{{"env:prod", "key0:value"}}, "other"},

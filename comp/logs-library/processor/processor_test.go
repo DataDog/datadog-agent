@@ -746,7 +746,7 @@ func TestQuotaMatchesRemappedSource(t *testing.T) {
 	for _, c := range []struct {
 		scope string
 		want  int
-	}{{"source:syslog_fallback", 1}, {"source:pan", 0}} {
+	}{{"NOT source:pan", 1}, {"source:pan", 0}} {
 		quotaTest(t, func(t *testing.T) {
 			p, out := quotaProcessor(t, nil, PassthroughEncoder, c.scope, nil, "")
 			src := sources.NewLogSource("", &config.LogsConfig{

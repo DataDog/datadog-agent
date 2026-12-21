@@ -93,6 +93,15 @@ func TestQuotaHostTagsFromCache(t *testing.T) {
 	})
 }
 
+func TestQuotaNegatedHostTag(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, tags := newTestQuotaManager(t)
+		tags.set("team:a")
+		m.onRCUpdate(quotaConfig("NOT team:a"), noopApply)
+		assert.False(t, m.enforcer.Check(newLocalMsg()))
+	})
+}
+
 func TestQuotaHostTagsUncachedWaitForPoll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, tags := newTestQuotaManager(t)
@@ -252,7 +261,7 @@ func TestQuotaStatusText(t *testing.T) {
 		exp := time.Now().Add(time.Hour).Unix()
 		quota.Default().Update(map[string][]byte{"datadog/2/AGENT_QUOTAS_LOGS/logs_quotas/0123abcd": fmt.Appendf(nil, `{"quotas":[`+
 			`{"id":"q0","tag_scope_query":"env:prod AND service:checkout","expires_at":%d},`+
-			`{"id":"q1","tag_scope_query":"team:a AND team:b","expires_at":%d},`+
+			`{"id":"q1","tag_scope_query":"team:a OR team:b","expires_at":%d},`+
 			`{"id":"q2","tag_scope_query":"team:c OR","expires_at":%d}]}`, exp, exp, exp)})
 
 		var b bytes.Buffer
@@ -261,8 +270,8 @@ func TestQuotaStatusText(t *testing.T) {
 		assert.NotContains(t, b.String(), "Host tags")
 		assert.NotContains(t, b.String(), "From host tags")
 		assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        State: enforcing")
-		assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a AND team:b\n        State: enforcing")
-		assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[2]: \"team:c OR\": unsupported_operator")
+		assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a OR team:b\n        State: enforcing")
+		assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[2]: \"team:c OR\": syntax")
 		t.Log(b.String())
 	})
 }
