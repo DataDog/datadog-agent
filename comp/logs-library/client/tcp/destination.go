@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
+	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -33,6 +34,9 @@ type Destination struct {
 	retryLock           sync.Mutex
 	lastRetryError      error
 	isMRF               bool
+	// drops records what this destination gives up on for the dropped-logs health
+	// issue.
+	drops *droppedlogs.Recorder
 }
 
 // NewDestination returns a new destination.
@@ -47,7 +51,13 @@ func NewDestination(endpoint config.Endpoint, useProto bool, destinationsContext
 		shouldRetry:         shouldRetry,
 		lastRetryError:      nil,
 		isMRF:               endpoint.IsMRF,
+		drops:               droppedlogs.NewRecorder(droppedlogs.TargetFor(&endpoint)),
 	}
+}
+
+// DropTarget names this destination in the dropped-logs health issue.
+func (d *Destination) DropTarget() metrics.DropTarget {
+	return d.drops.Target()
 }
 
 // IsMRF indicates that this destination is a Multi-Region Failover destination.
@@ -98,6 +108,8 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 		frame, err := d.delimiter.delimit(content)
 		if err != nil {
 			// the delimiter can fail when the payload can not be framed correctly.
+			// Neither delimiter returns an error today, so this is not recorded as
+			// dropped logs: it is no intake refusal, and no remediation fits it yet.
 			d.incrementErrors(true)
 			return
 		}
@@ -114,11 +126,14 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 				continue
 			}
 			d.incrementErrors(true)
+			d.drops.Drop(payload, metrics.DropReasonSendFailed)
 			d.updateRetryState(nil, isRetrying)
 			log.Debugf("Resetting TCP connection following write error: %s", err)
 			return
 		}
 
+		// No Delivered call: TCP records only send_failed, which is not a refusal, so
+		// there is never a refusal for a good write to end.
 		d.updateRetryState(nil, isRetrying)
 
 		metrics.LogsSent.Add(1)
