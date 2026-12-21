@@ -16,18 +16,20 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 )
 
-// TestFentryTracerLoads loads the real fentry tracer, with the kprobe fallback
-// disabled, on hosts where the fentry build mode is supported.
+// TestFentryTracerLoads loads and starts the real fentry tracer, with the kprobe
+// fallback disabled, on hosts where the fentry build mode is supported.
 //
 // ebpftest decides whether the fentry build mode runs from a probe that only
 // attaches one fentry program (tcp_recvmsg). That probe can say yes on a kernel
-// where the tracer itself cannot load, for example because a probed function has
-// a signature the fentry program selection does not handle. Every fentry-mode
-// tracer test would then fail, since that mode runs without the kprobe fallback.
-// This test turns that case into one failure that names the cause.
+// where the tracer itself cannot load or attach, for example because a probed
+// function has a signature the fentry program selection does not handle or a
+// trampoline target fails to attach. Every fentry-mode tracer test would then
+// fail, since that mode runs without the kprobe fallback. This test turns that
+// case into one failure that names the cause.
 func TestFentryTracerLoads(t *testing.T) {
 	if !slices.Contains(ebpftest.SupportedBuildModes(), ebpftest.Fentry) {
 		t.Skip("fentry build mode is not supported on this host")
@@ -54,5 +56,6 @@ func TestFentryTracerLoads(t *testing.T) {
 			"rejected program or attach target. Fix the tracer for this kernel, or make the ebpftest "+
 			"fentry probe exclude it")
 		assert.Equal(t, TracerTypeFentry, tr.Type())
+		require.NoError(t, tr.Start(func(*network.ConnectionStats) {}), "fentry tracer loaded but failed to attach")
 	})
 }
