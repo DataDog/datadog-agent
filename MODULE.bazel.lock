@@ -2524,6 +2524,11 @@
           "importpath": "sigs.k8s.io/kubectl-validate",
           "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
           "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
+        },
+        {
+          "importpath": "github.com/envoyproxy/go-control-plane",
+          "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
+          "version": "v0.14.1-0.20260409050421-3f47accd6e14"
         }
       ],
       "required_mod_files_v1": [
@@ -2581,11 +2586,6 @@
           "importpath": "github.com/DATA-DOG/go-sqlmock",
           "sha256": "bbda15045dcb1013a5318dfe5a3021e467971da6daf3a2a09399885442fbe53a",
           "version": "v1.5.2"
-        },
-        {
-          "importpath": "github.com/DataDog/agent-payload/v5",
-          "sha256": "40021adfa6a1e2c90573dfa0dfbd3bb24f2acd5a9f6ba6348ee02300cec4c021",
-          "version": "v5.0.218"
         },
         {
           "importpath": "github.com/DataDog/datadog-api-client-go/v2",
@@ -3220,7 +3220,7 @@
         {
           "importpath": "github.com/mattn/go-sqlite3",
           "sha256": "4c08597e14c92d9ed25f1bd14a2242198f0e3011964e798018abceb2ccbe82bf",
-          "version": "v1.14.53"
+          "version": "v1.14.55"
         },
         {
           "importpath": "github.com/mdlayher/netlink",
@@ -3610,7 +3610,7 @@
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
           "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
-          "version": "v3.63.0"
+          "version": "v3.65.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -12865,7 +12865,7 @@
       "rmp-serde_1.3.1": "{\"dependencies\":[{\"name\":\"rmp\",\"req\":\"^0.8.14\"},{\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"kind\":\"dev\",\"name\":\"serde_bytes\",\"req\":\"^0.11.19\"}],\"features\":{}}",
       "rmp_0.8.15": "{\"dependencies\":[{\"default_features\":false,\"name\":\"num-traits\",\"req\":\"^0.2.19\"},{\"kind\":\"dev\",\"name\":\"quickcheck\",\"req\":\"^1.0.3\"}],\"features\":{\"default\":[\"std\"],\"std\":[\"num-traits/std\"]}}",
       "rouille_3.6.2": "{\"dependencies\":[{\"name\":\"base64\",\"req\":\"^0.13\"},{\"name\":\"brotli\",\"optional\":true,\"req\":\"^3.3.2\"},{\"default_features\":false,\"features\":[\"clock\"],\"name\":\"chrono\",\"req\":\"^0.4.19\"},{\"features\":[\"gzip\"],\"name\":\"deflate\",\"optional\":true,\"req\":\"^1.0.0\"},{\"name\":\"filetime\",\"req\":\"^0.2.0\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4\"},{\"default_features\":false,\"features\":[\"server\"],\"name\":\"multipart\",\"req\":\"^0.18\"},{\"name\":\"percent-encoding\",\"req\":\"^2\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"postgres\",\"req\":\"^0.19\"},{\"name\":\"rand\",\"req\":\"^0.8\"},{\"name\":\"serde\",\"req\":\"^1\"},{\"name\":\"serde_derive\",\"req\":\"^1\"},{\"name\":\"serde_json\",\"req\":\"^1\"},{\"name\":\"sha1_smol\",\"req\":\"^1.0.0\"},{\"name\":\"threadpool\",\"req\":\"^1\"},{\"features\":[\"local-offset\"],\"name\":\"time\",\"req\":\"^0.3.15\"},{\"default_features\":false,\"name\":\"tiny_http\",\"req\":\"^0.12.0\"},{\"name\":\"url\",\"req\":\"^2\"}],\"features\":{\"default\":[\"gzip\",\"brotli\"],\"gzip\":[\"deflate\"],\"rustls\":[\"tiny_http/ssl-rustls\"],\"ssl\":[\"tiny_http/ssl\"]}}",
-      "runfiles_0.3.0": "{\"dependencies\":[],\"features\":{}}",
+      "runfiles_0.4.0": "{\"dependencies\":[],\"features\":{}}",
       "rustc-demangle_0.1.27": "{\"dependencies\":[{\"name\":\"core\",\"optional\":true,\"package\":\"rustc-std-workspace-core\",\"req\":\"^1.0.0\"}],\"features\":{\"compiler_builtins\":[],\"rustc-dep-of-std\":[\"core\"],\"std\":[]}}",
       "rustc-hex_2.1.0": "{\"dependencies\":[],\"features\":{\"default\":[\"std\"],\"std\":[]}}",
       "rustc_version_0.4.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"name\":\"semver\",\"req\":\"^1.0\"}],\"features\":{}}",

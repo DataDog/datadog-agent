@@ -1,6 +1,5 @@
 """Collect licenses for a product package in a way we can ship them."""
 
-load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//compliance:license_csv.bzl", "license_csv")
 
@@ -10,7 +9,6 @@ def package_licenses(name = None, src = None, licenses_dir = "LICENSES", visibil
     """Collects all the licenses for a source target and makes them available for packaging.
 
     This result of this rule is a pkg_filegroup suitable for use in pkg_* rules.
-    The pkg_install target '{name}_install' is provided as a convenience.
     The '{name}_manifest_info' target exposes a PackageLicenseManifestInfo provider
     (see //compliance:license_csv.bzl) pointing at the structured license data, for
     rules like version_manifest that need it without re-running license gathering.
@@ -88,11 +86,4 @@ def package_licenses(name = None, src = None, licenses_dir = "LICENSES", visibil
         tags = ["manual"],
         visibility = visibility or ["//visibility:public"],
         **kwargs
-    )
-
-    # Temporary target while we are still doing a hybrid omnibus build.
-    pkg_install(
-        name = "%s_install" % name,
-        srcs = [name],
-        tags = ["manual"],
     )

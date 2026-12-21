@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 )
 
 // TestResourceEntries fails when an entry breaks an assumption of the collectors or of the collector bundle, which
@@ -47,5 +49,46 @@ func TestResourceEntries(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string(nil), errs); diff != "" {
 		t.Errorf("invalid entries (-want +got):\n%s", diff)
+	}
+}
+
+// TestManifestComparisons maps each built-in kind to the test that compares its manifests in both pipelines, so a kind
+// added to the registry fails here until a row in that test and here compares it.
+func TestManifestComparisons(t *testing.T) {
+	const (
+		typed   = "processors/k8s TestModelHandlersWiring"
+		plain   = "processors/k8s TestPlainHandlersManifests"
+		pods    = "processors/k8s TestPodManifests"
+		cluster = "watcher TestClusterManifests"
+		generic = "manifest TestBuilderUnstructured"
+	)
+	want := map[string]string{
+		utilTypes.ClusterName: cluster,
+		"clusterrolebindings": typed, "clusterroles": typed, "cronjobs": typed, "daemonsets": typed,
+		"deployments": typed, "horizontalpodautoscalers": typed, "ingresses": typed, "jobs": typed,
+		"limitranges": typed, "namespaces": typed, "networkpolicies": typed, "nodes": typed,
+		"persistentvolumeclaims": typed, "persistentvolumes": typed, "poddisruptionbudgets": typed,
+		"replicasets": typed, "rolebindings": typed, "roles": typed, "serviceaccounts": typed, "services": typed,
+		"statefulsets": typed, "storageclasses": typed, "verticalpodautoscalers": typed,
+		utilTypes.CrdName: plain, "configmaps": plain, "secrets": plain, utilTypes.HelmReleaseConfigMapName: plain,
+		"pods": pods, utilTypes.TerminatedPodName: pods,
+		// Without a typed processor, the existing pipeline sends these kinds as generic unstructured resources.
+		"endpointslices": generic, utilTypes.MutatingWebhookConfigurationName: generic,
+		utilTypes.ValidatingWebhookConfigurationName: generic,
+	}
+
+	got := map[string]string{}
+	for _, r := range Resources() {
+		if r.IsCustomResource() {
+			continue
+		}
+		got[r.Resource] = want[r.Resource]
+		// A kind without a typed processor can only be compared by the generic test.
+		if r.NewProcessor == nil && got[r.Resource] != generic {
+			got[r.Resource] = "not compared as a generic resource"
+		}
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("manifest comparisons mismatch (-want +got):\n%s", diff)
 	}
 }

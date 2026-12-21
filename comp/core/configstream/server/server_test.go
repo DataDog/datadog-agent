@@ -19,7 +19,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
@@ -56,18 +56,15 @@ func (m *mockComp) Subscribe(req *pb.ConfigStreamRequest) (<-chan *pb.ConfigEven
 	return args.Get(0).(<-chan *pb.ConfigEvent), args.Get(1).(func())
 }
 
-// mockRemoteAgentRegistry is a mock of the remoteagentregistry.Component interface
+// mockRemoteAgentRegistry embeds the shared no-op registry mock and only overrides RefreshRemoteAgent, the method
+// the server relies on to validate sessions.
 type mockRemoteAgentRegistry struct {
-	mock.Mock
+	remoteagentregistrymock.Registry
 
 	mu sync.Mutex
 	// refreshResults are returned in order; the last one repeats. Empty means always registered.
 	refreshResults []bool
 	refreshCount   int
-}
-
-func (m *mockRemoteAgentRegistry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "test-session-id", 30, nil
 }
 
 func (m *mockRemoteAgentRegistry) RefreshRemoteAgent(_ string) bool {
@@ -89,22 +86,6 @@ func (m *mockRemoteAgentRegistry) refreshes() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.refreshCount
-}
-
-func (m *mockRemoteAgentRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
-	return nil
 }
 
 func setupTest(ctx context.Context, t *testing.T, sessionID string) (*Server, *mockComp, *mockStream, chan *pb.ConfigEvent) {

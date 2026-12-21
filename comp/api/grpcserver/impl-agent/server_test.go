@@ -19,13 +19,17 @@ import (
 	"google.golang.org/grpc/status"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
-// fakeRemoteAgentRegistry is a minimal remoteagentregistry.Component used to exercise the gRPC handlers in isolation.
 type commandContextKey struct{}
 
+// fakeRemoteAgentRegistry embeds the shared no-op registry mock and only overrides the methods needed to exercise the
+// gRPC handlers in isolation.
 type fakeRemoteAgentRegistry struct {
+	remoteagentregistrymock.Registry
+
 	reportErr     error
 	gotSessionID  string
 	gotEvents     []remoteagentregistry.RemoteAgentEvent
@@ -51,21 +55,12 @@ func (s *fakeCommandStream) Send(frame *pb.ExecuteCommandResponse) error {
 	return nil
 }
 
-func (f *fakeRemoteAgentRegistry) RegisterRemoteAgent(*remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "", 0, nil
-}
-func (f *fakeRemoteAgentRegistry) RefreshRemoteAgent(string) bool { return true }
 func (f *fakeRemoteAgentRegistry) ReportRemoteAgentEvent(sessionID string, events []remoteagentregistry.RemoteAgentEvent) error {
 	f.gotSessionID = sessionID
 	f.gotEvents = events
 	return f.reportErr
 }
-func (f *fakeRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
-	return nil
-}
-func (f *fakeRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
+
 func (f *fakeRemoteAgentRegistry) ExecuteCommand(ctx context.Context, req *pb.ExecuteCommandRequest, send func(*pb.ExecuteCommandResponse) error) error {
 	f.gotCommandCtx = ctx
 	f.gotCommandReq = req
