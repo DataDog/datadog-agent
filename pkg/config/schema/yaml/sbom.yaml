@@ -42,6 +42,7 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
           enum:
@@ -107,6 +108,7 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
           enum:
