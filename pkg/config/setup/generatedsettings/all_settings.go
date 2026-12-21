@@ -1091,6 +1091,7 @@ func InitCoreAgentFull(config pkgconfigmodel.Setup) {
 	config.BindEnvAndSetDefault("orchestrator_explorer.enabled", true)
 	config.BindEnvAndSetDefault("orchestrator_explorer.extra_tags", []string{})
 	config.BindEnvAndSetDefault("orchestrator_explorer.helm_releases.configmaps.enabled", false)
+	config.BindEnvAndSetDefault("orchestrator_explorer.helm_releases.configmaps.max_message_bytes", 4500000)
 	config.BindEnvAndSetDefault("orchestrator_explorer.kubelet_config_check.enabled", true, "DD_ORCHESTRATOR_EXPLORER_KUBELET_CONFIG_CHECK_ENABLED")
 	config.BindEnvAndSetDefault("orchestrator_explorer.manifest_collection.buffer_flush_interval", 20*time.Second)
 	config.BindEnvAndSetDefault("orchestrator_explorer.manifest_collection.buffer_manifest", true)
