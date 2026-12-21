@@ -78,6 +78,8 @@ if (!eval { require Pod::Usage; 1 }) {
 }
 chdir $dir or die "$dir: $!";
 $ENV{SOURCE_DATE_EPOCH} = 0;
+# Authoritative OpenSSL feature flags and exclusions (no-idea, no-mdc2, no-rc5, no-ssl3,
+# no-gost, no-zlib/zlib-dynamic, no-uplink) driving both _codegen headers and update.py -> sources.bzl.
 my @options = qw(no-docs no-tests no-idea no-mdc2 no-rc5 shared no-ssl3
                  no-gost no-filenames --libdir=lib --prefix=/invalid/runtime/path);
 push @options, $windows ? qw(no-zlib no-uplink) : 'zlib-dynamic';
