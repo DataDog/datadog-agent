@@ -54,7 +54,6 @@ dd_agent_go_test(
         "//pkg/aggregator/mocksender",
         "//pkg/collector/check",
         "//pkg/collector/corechecks/cluster",
-        "//pkg/collector/corechecks/cluster/gputopology/engine",
         "//pkg/collector/corechecks/gpu/spec",
         "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",
