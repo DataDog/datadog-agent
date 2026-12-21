@@ -261,16 +261,6 @@ build do
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
   end
 
-# Secret Generic Connector
-  if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
-    if windows_target?
-      copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
-    else
-      copy 'bin/secret-generic-connector/secret-generic-connector', "#{install_dir}/embedded/bin"
-    end
-  end
-
   if osx_target?
     command "bazel run #{omnibazel_flags} -- //packages/macos/app:install --destdir=#{install_dir}", :live_stream => Omnibus.logger.live_stream(:info)
 

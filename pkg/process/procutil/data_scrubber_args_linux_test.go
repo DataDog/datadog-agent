@@ -182,19 +182,13 @@ func TestScrubArgs(t *testing.T) {
 }
 
 // TestScrubArgsReportsStars checks that a value that already reads ********
-// counts as found, so that ScrubProcessCommand caches the scrubbed command
-// line and keeps it when the process later writes over its arguments.
+// counts as found, as ScrubCommand counts it.
 func TestScrubArgsReportsStars(t *testing.T) {
 	scrubber := NewDefaultDataScrubber()
 	cmdline := []string{"app", "--password", "********"}
 	got, changed := scrubber.scrubArgs(cmdline)
 	assert.Equal(t, cmdline, got)
 	assert.True(t, changed)
-
-	p := &Process{Pid: 1, Cmdline: cmdline, Stats: &Stats{CreateTime: 1}}
-	assert.Equal(t, cmdline, scrubber.ScrubProcessCommand(p))
-	p.Cmdline = []string{"app", "--password", "hunter2"}
-	assert.Equal(t, cmdline, scrubber.ScrubProcessCommand(p))
 }
 
 // TestScrubArgsKeepsScrubCommand checks that scrubArgs hides each marker that

@@ -7,6 +7,7 @@ package metrics
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -78,20 +79,22 @@ func TestMakeUtilizationMonitor_ReplacesDuplicateKey(t *testing.T) {
 
 // TestTelemetryPipelineMonitor_TickerSamplesRegisteredMonitor checks the running ticker samples its registered monitors.
 func TestTelemetryPipelineMonitor_TickerSamplesRegisteredMonitor(t *testing.T) {
-	clk := clock.NewMock()
-	pm := newTelemetryPipelineMonitorWithClock(clk, time.Second)
-	um := pm.MakeUtilizationMonitor("processor", "0").(*TelemetryUtilizationMonitor)
+	synctest.Test(t, func(t *testing.T) {
+		clk := clock.NewMock()
+		pm := newTelemetryPipelineMonitorWithClock(clk, time.Second)
+		um := pm.MakeUtilizationMonitor("processor", "0").(*TelemetryUtilizationMonitor)
 
-	pm.Start()
-	defer pm.Stop()
-	um.Start() // blocked in-use, never Stop
+		pm.Start()
+		defer pm.Stop()
+		um.Start() // blocked in-use, never Stop
 
-	require.Eventually(t, func() bool {
-		clk.Add(time.Second)
-		// avg is published atomically, so a subscriber can poll it without locking the hot path.
-		return um.avg.Load() > 0
-	}, 2*time.Second, 5*time.Millisecond,
-		"the pipeline monitor's ticker must sample its registered utilization monitor")
+		require.Eventually(t, func() bool {
+			clk.Add(time.Second)
+			// avg is published atomically, so a subscriber can poll it without locking the hot path.
+			return um.avg.Load() > 0
+		}, 2*time.Second, 5*time.Millisecond,
+			"the pipeline monitor's ticker must sample its registered utilization monitor")
+	})
 }
 
 // findSnapshot returns the snapshot for name:instance from a slice, or fails the test.
