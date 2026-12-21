@@ -110,6 +110,7 @@ go_library(
         "//comp/logs/agent/config",
         "//pkg/config/model",
         "//pkg/config/setup",
+        "//pkg/privateactionrunner/adapters/logging",
         "//pkg/privateactionrunner/bundle-support/kubernetes",
         "//pkg/privateactionrunner/libs/privateconnection",
         "//pkg/privateactionrunner/types",

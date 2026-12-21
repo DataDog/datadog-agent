@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "fx",
+    srcs = [
+        "fx.go",
+        "fx_unsupported.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/fx",
+    visibility = ["//visibility:public"],
+    # The x509 client is not built into FIPS-flavor Agents. The FIPS settings are
+    # more specific than the platform keys below, so Bazel selects them first.
+    deps = ["//pkg/util/fxutil"] + select({
+        "//packages/agent:linux_fips": [],
+        "//packages/agent:windows_x86_64_fips": [],
+        "@platforms//os:macos": [
+            "//comp/core/log/def",
+            "//comp/remote-config/rcx509client/def",
+            "//comp/remote-config/rcx509client/impl",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
+            "@org_uber_go_fx//:fx",
+        ],
+        "@platforms//os:linux": [
+            "//comp/core/log/def",
+            "//comp/remote-config/rcx509client/def",
+            "//comp/remote-config/rcx509client/impl",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
+            "@org_uber_go_fx//:fx",
+        ],
+        "@platforms//os:windows": [
+            "//comp/core/log/def",
+            "//comp/remote-config/rcx509client/def",
+            "//comp/remote-config/rcx509client/impl",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
+            "@org_uber_go_fx//:fx",
+        ],
+        "//conditions:default": [],
+    }),  # keep: per-OS deps, with FIPS builds excluding libdd-rc
+)

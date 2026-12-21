@@ -9,6 +9,7 @@ package kubemetadata
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -387,9 +388,7 @@ func TestStreamingProvider_handleWmetaPodEvents(t *testing.T) {
 				wmetaMock.Notify(test.preExistingEvents)
 			}
 			seenPods := make(map[string]string)
-			for namespacedName, podUID := range test.initialSeenPods {
-				seenPods[namespacedName] = podUID
-			}
+			maps.Copy(seenPods, test.initialSeenPods)
 
 			// Test function
 			provider.handleWmetaPodEvents(makePodBundle(test.bundleEvents...), seenPods)
@@ -835,9 +834,7 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 				wmetaMock.Notify(test.preExistingEvents)
 			}
 			seenPods := make(map[string]string)
-			for namespacedName, podUID := range test.initialSeenPods {
-				seenPods[namespacedName] = podUID
-			}
+			maps.Copy(seenPods, test.initialSeenPods)
 
 			// Test function
 			provider.handleDCAStreamUpdate(test.update, seenPods)

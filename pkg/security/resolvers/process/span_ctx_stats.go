@@ -257,8 +257,8 @@ func (s spanCtxKey) metric() string {
 // newSpanCtxStats builds the span context counters upfront.
 func newSpanCtxStats() map[spanCtxKey]*atomic.Int64 {
 	stats := make(map[spanCtxKey]*atomic.Int64)
-	for step := spanCtxStepProcessCtx; step < spanCtxStepLast; step++ {
-		for status := spanCtxOK; status < spanCtxLast; status++ {
+	for step := range spanCtxStepLast {
+		for status := range spanCtxLast {
 			stats[spanCtxKey{step: step, status: status}] = atomic.NewInt64(0)
 		}
 	}

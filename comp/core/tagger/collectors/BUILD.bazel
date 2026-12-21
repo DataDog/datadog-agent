@@ -40,7 +40,6 @@ go_library(
         "//pkg/util/log",
         "//pkg/util/tags",
         "//pkg/util/tmplvar",
-        "@com_github_gobwas_glob//:glob",
     ],
 )
 

@@ -142,7 +142,7 @@ func TestPrioritySamplerTPSFeedbackLoop(t *testing.T) {
 		var sampledCount, handledCount int
 		const warmUpDuration, testDuration = 5, 20
 		testTime := time.Now()
-		for timeElapsed := 0; timeElapsed < warmUpDuration+testDuration; timeElapsed++ {
+		for timeElapsed := range warmUpDuration + testDuration {
 			tracesPerPeriod := tc.generatedTPS * bucketDuration.Seconds()
 			testTime = testTime.Add(bucketDuration)
 			var clientDrops int

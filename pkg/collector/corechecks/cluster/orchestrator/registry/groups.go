@@ -7,6 +7,9 @@
 
 package registry
 
+// ClusterKind is the kind of the cluster, which no API serves.
+const ClusterKind = "Cluster"
+
 // API groups of the custom resources that the check collects by default.
 const (
 	DatadogAPIGroup        = "datadoghq.com"

@@ -51,14 +51,12 @@ func TestTCProbesLockOrder(t *testing.T) {
 
 	var wg sync.WaitGroup
 	loop := func(f func(nsID uint32)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// more namespaces than the LRU holds, so that queuing devices evicts some of them
 			for i := uint32(0); ctx.Err() == nil; i++ {
 				f(i%2048 + 1)
 			}
-		}()
+		})
 	}
 
 	loop(func(nsID uint32) { nr.QueueNetworkDevice(model.NetDevice{IfIndex: 1, NetNS: nsID}) })

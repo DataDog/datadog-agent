@@ -383,11 +383,9 @@ func (nr *Resolver) Start(ctx context.Context) error {
 	nr.ctx, nr.cancel = context.WithCancel(ctx)
 	nr.startTcClassifierLoopGoroutine()
 
-	nr.wg.Add(1)
-	go func() {
-		defer nr.wg.Done()
+	nr.wg.Go(func() {
 		nr.flushNamespaces(nr.ctx)
-	}()
+	})
 	return nil
 }
 
