@@ -79,7 +79,7 @@ func TestLogFailureColdStartRepetitionFreshnessAndRearm(t *testing.T) {
 	a := e.Advance(109).anomalies
 	require.Len(t, a, 1)
 	require.Equal(t, observer.EvidenceFailure, a[0].Evidence)
-	require.Equal(t, defaultLogFailureWeight, a[0].FailureWeight, "evidence carries the detector's scorer weight")
+	require.Equal(t, defaultLogFailureWeight, a[0].WeightMultiplier, "evidence carries the detector's scorer weight multiplier")
 	require.NotNil(t, a[0].SourceRef)
 	require.Empty(t, e.Advance(110).anomalies, "no renewal without fresh errors")
 	ingest(111, 1)
@@ -174,7 +174,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 				want LogFailureConfig
 			}{
 				{`{"enabled":true}`, DefaultLogFailureConfig()},
-				{`{"enabled":true,"failure_weight":0}`, LogFailureConfig{FailureWeight: 0}},
+				{`{"enabled":true,"failure_weight":1}`, LogFailureConfig{FailureWeight: 1}},
 				{`{"enabled":true,"failure_weight":6}`, LogFailureConfig{FailureWeight: 6}},
 			} {
 				settings, err := parse(map[string]json.RawMessage{LogFailureDetectorName: json.RawMessage(tc.raw)})
@@ -187,7 +187,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		})
 	}
 	for _, raw := range []string{
-		`{"failure_weight":-1}`, `{"failure_weight":6.5}`, `{"failure_weight":"3"}`, `{"failure_weight":null}`, `null`,
+		`{"failure_weight":0}`, `{"failure_weight":-1}`, `{"failure_weight":6.5}`, `{"failure_weight":"3"}`, `{"failure_weight":null}`, `null`,
 		`{"min_errors":3}`, `{"window_seconds":30}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
@@ -200,8 +200,8 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		yaml string
 		want float64
 	}{
-		{"enabled: true", defaultLogFailureWeight}, {"failure_weight: 6", 6}, {"failure_weight: 0", 0},
-		{"failure_weight: -1", defaultLogFailureWeight}, {"failure_weight: 6.5", defaultLogFailureWeight},
+		{"enabled: true", defaultLogFailureWeight}, {"failure_weight: 6", 6}, {"failure_weight: 1", 1},
+		{"failure_weight: 0", defaultLogFailureWeight}, {"failure_weight: -1", defaultLogFailureWeight}, {"failure_weight: 6.5", defaultLogFailureWeight},
 	} {
 		cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  detectors:\n    log_failure:\n      "+tc.yaml+"\n")
 		settings, err := settingsFromAgentConfig(catalog, cfg)

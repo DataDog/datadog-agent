@@ -34,9 +34,9 @@ type LogFailureConfig struct {
 }
 
 const (
-	// defaultLogFailureWeight floors fresh evidence above the scorer's High
-	// threshold: 3 × (1 − e^(−1/5)) ≈ 0.54 > 0.40.
-	defaultLogFailureWeight = 3.0
+	// defaultLogFailureWeight multiplies each log_failure detection's scorer
+	// contribution (1.0 = ordinary weight, 4.0 = 4x series contribution).
+	defaultLogFailureWeight = 4.0
 	maxLogFailureWeight     = 6.0
 )
 
@@ -46,7 +46,7 @@ func DefaultLogFailureConfig() LogFailureConfig {
 }
 
 func validLogFailureWeight(weight float64) bool {
-	return !math.IsNaN(weight) && weight >= 0 && weight <= maxLogFailureWeight
+	return !math.IsNaN(weight) && weight > 0 && weight <= maxLogFailureWeight
 }
 
 // readLogFailureConfig reads the Agent's failure_weight. An invalid value falls
@@ -60,14 +60,14 @@ func readLogFailureConfig(reader ConfigReader, prefix string) any {
 	if weight := reader.GetFloat64(key); validLogFailureWeight(weight) {
 		cfg.FailureWeight = weight
 	} else {
-		logging.Warnf("log_failure: %s must be in [0, %g], got %g — using default %g", key, maxLogFailureWeight, weight, defaultLogFailureWeight)
+		logging.Warnf("log_failure: %s must be in (0, %g], got %g — using default %g", key, maxLogFailureWeight, weight, defaultLogFailureWeight)
 	}
 	return cfg
 }
 
 func (cfg LogFailureConfig) validate() error {
 	if !validLogFailureWeight(cfg.FailureWeight) {
-		return errors.New("log_failure failure_weight must be between 0 and 6")
+		return errors.New("log_failure failure_weight must be in (0, 6]")
 	}
 	return nil
 }
@@ -163,7 +163,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 			Type:      observer.AnomalyTypeLog,
 			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateSum},
 			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
-			Evidence: observer.EvidenceFailure, FailureWeight: d.config.FailureWeight,
+			Evidence: observer.EvidenceFailure, WeightMultiplier: d.config.FailureWeight,
 			DebugInfo: &observer.AnomalyDebugInfo{
 				CurrentValue: total, Threshold: logFailureMinErrors,
 				FailureRule: "repeated_application_errors", FailureWindowSeconds: logFailureWindowSeconds,

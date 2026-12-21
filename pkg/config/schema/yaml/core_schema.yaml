@@ -5848,10 +5848,11 @@ properties:
               failure_weight:
                 node_type: setting
                 type: number
-                default: 3
+                default: 4
                 description: |
-                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default lets
-                  sustained repeated errors reach High on their own. 0 gives the ordinary contribution; maximum 6.
+                  Anomaly-scorer weight multiplier for log_failure detections. A value of 1 gives the
+                  ordinary contribution; 4 counts each detection as four concurrent series at the same
+                  severity level. Must be in (0, 6].
           log_pattern_extractor:
             node_type: section
             type: object
