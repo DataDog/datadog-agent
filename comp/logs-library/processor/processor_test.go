@@ -480,11 +480,12 @@ func BenchmarkMaskSequences(b *testing.B) {
 
 }
 
-// newQuotaEnforcer returns an enforcer for quotas expiring within the hour. Call it inside synctest.Test: the
-// cleanup sleeps past their expiry so the enforcer's clock goroutine exits.
-func newQuotaEnforcer(t *testing.T) *quota.Enforcer {
-	t.Cleanup(func() { time.Sleep(2 * time.Hour) })
-	return quota.NewEnforcer()
+// quotaTest runs f in a synctest bubble, then sleeps past its hour-long quotas so the enforcer's clock exits.
+func quotaTest(t *testing.T, f func(t *testing.T)) {
+	synctest.Test(t, func(t *testing.T) {
+		defer time.Sleep(2 * time.Hour)
+		f(t)
+	})
 }
 
 // quotaProcessor returns a processor with filters and encoder whose enforcer holds one quota on scope, with
@@ -493,7 +494,7 @@ func quotaProcessor(t *testing.T, filters *tagfilter.Filters, encoder Encoder, s
 	out := make(chan *message.Message, 10)
 	p := New(nil, make(chan *message.Message), out, nil, filters, encoder, &diagnostic.NoopMessageReceiver{},
 		nil, metrics.NewNoopPipelineMonitor("0"), "0")
-	e := newQuotaEnforcer(t)
+	e := quota.NewEnforcer()
 	p.SetQuotaEnforcer(e)
 	res := e.UpdateWithHostTags(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`,
 		scope, time.Now().Add(time.Hour).Unix())}, hostTags, hostname)
@@ -513,7 +514,7 @@ func TestQuotaDrops(t *testing.T) {
 		{"empty scope drops all", "", []string{"team:*", "source:*"}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
+			quotaTest(t, func(t *testing.T) {
 				filters, report := tagfilter.Compile(nil, c.exclude)
 				require.Empty(t, report.Rejected)
 				p, out := quotaProcessor(t, filters, PassthroughEncoder, c.scope, nil, "")
@@ -746,7 +747,7 @@ func TestQuotaMatchesRemappedSource(t *testing.T) {
 		scope string
 		want  int
 	}{{"source:syslog_fallback", 1}, {"source:pan", 0}} {
-		synctest.Test(t, func(t *testing.T) {
+		quotaTest(t, func(t *testing.T) {
 			p, out := quotaProcessor(t, nil, PassthroughEncoder, c.scope, nil, "")
 			src := sources.NewLogSource("", &config.LogsConfig{
 				Source: "syslog_fallback",
@@ -784,7 +785,7 @@ func TestQuotaSkipsRawRFC5424Passthrough(t *testing.T) {
 		{"json forwarded line does not match its header host", NewJSONEncoder(false), forwarded, "host:origin-host", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
+			quotaTest(t, func(t *testing.T) {
 				p, out := quotaProcessor(t, nil, c.encoder, c.scope, []string{"env:relay"}, "relay-host")
 				p.processMessage(newMessage(c.line, src(), ""))
 				require.Equal(t, c.dropped, len(out) == 0)
@@ -812,13 +813,13 @@ func TestQuotaDroppedBytesAreSentSize(t *testing.T) {
 	}
 	for name, encoder := range map[string]Encoder{"json": NewJSONEncoder(false), "raw": NewRawEncoder(false), "proto": ProtoEncoder} {
 		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
+			quotaTest(t, func(t *testing.T) {
 				sent := New(nil, nil, make(chan *message.Message, 1), nil, nil, encoder, &diagnostic.NoopMessageReceiver{},
 					nil, metrics.NewNoopPipelineMonitor("0"), "0")
 				sent.processMessage(newDockerMsg())
 				want := len((<-sent.outputChan).GetContent())
 
-				e := newQuotaEnforcer(t)
+				e := quota.NewEnforcer()
 				res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"sent-size-%s","tag_scope_query":"source:nginx","expires_at":%d}]}`,
 					name, time.Now().Add(time.Hour).Unix())})
 				require.NoError(t, res["q"])
