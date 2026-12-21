@@ -48,17 +48,22 @@ func captureStdout(t *testing.T, f func()) string {
 
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
-	defer r.Close()
 
-	orig := os.Stdout
-	os.Stdout = w
-	// Restore stdout even if f stops the test early.
-	defer func() { os.Stdout = orig }()
-
-	done := make(chan []byte)
+	// Buffered so the reader can always finish, even if nobody receives.
+	done := make(chan []byte, 1)
 	go func() {
 		b, _ := io.ReadAll(r)
 		done <- b
+	}()
+
+	orig := os.Stdout
+	os.Stdout = w
+	// Restore stdout and release the pipe even if f stops the test early:
+	// closing w ends the reader goroutine.
+	defer func() {
+		os.Stdout = orig
+		_ = w.Close()
+		_ = r.Close()
 	}()
 
 	f()
