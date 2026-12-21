@@ -56,7 +56,7 @@ func newKAIPodGroupStore(wlmetaStore workloadmeta.Component, client dynamic.Inte
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKAIPodGroupParser(cfg.GetBool("cluster_agent.kai_scheduler.events.enabled")),
+		parser:      kubernetesresourceparsers.NewKAIPodGroupParser(cfg.GetBool("cluster_agent.kai_scheduler.events.enabled"), cfg.GetBool("cluster_agent.kai_scheduler.goodput.enabled")),
 	}
 	reflector := cache.NewNamedReflector(
 		componentName,
