@@ -1154,7 +1154,7 @@ def read_includes(
         _include_stack = set()
 
     if isinstance(yaml_files, str):
-        include_files = [yaml_files]
+        include_files = extract_includes([yaml_files], origin=origin) if origin is not None else [yaml_files]
     else:
         include_files = extract_includes(yaml_files, origin=origin)
 
