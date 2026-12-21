@@ -54,6 +54,14 @@ const (
     service: dela-dual-shipping`
 )
 
+// The OIDC run also adds a third org whose token file never exists, so only its fallback key ships.
+const (
+	delegatedFallbackLogsHost  = "agent-http-intake.logs.us3.datadoghq.com"
+	delegatedFallbackOrgUUID   = "00000000-0000-0000-0000-000000000003"
+	delegatedFallbackTokenFile = "/etc/datadog-agent/dela-oidc-token-missing"
+	delegatedFallbackAPIKey    = "dela-e2e-fallback-api-key"
+)
+
 //go:embed fixtures/delegated_auth_server.py
 var delegatedAuthServer string
 
@@ -74,8 +82,8 @@ type delegatedAuthOIDCDualShippingSuite struct {
 	delegatedAuthDualShippingSuite
 }
 
-// Two orgs on two sites each read their own token file. The exchange must verify the fake API's
-// certificate even though skip_ssl_validation stays on for the pinned logs hosts.
+// Two orgs on two sites each read their own token file, and a third ships with its fallback key. The
+// exchange must verify the fake API's certificate even though skip_ssl_validation stays on for the logs hosts.
 func TestDelegatedAuthOIDCDualShipping(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &delegatedAuthOIDCDualShippingSuite{delegatedAuthDualShippingSuite{provider: "oidc"}}, e2e.WithProvisioner(delegatedAuthProvisioner("")))
@@ -154,11 +162,13 @@ func (s *delegatedAuthDualShippingSuite) TestResolvedCredentialShipsLogs() {
 		s.writeOIDCToken(delegatedOrgUUID, delegatedTokenFile)
 		s.writeOIDCToken(delegatedEUOrgUUID, delegatedEUTokenFile)
 		endpoints = endpoint("DELA["+delegatedOrgUUID+", oidc]", delegatedLogsHost) +
-			endpoint("DELA["+delegatedEUOrgUUID+", oidc]", delegatedEULogsHost)
+			endpoint("DELA["+delegatedEUOrgUUID+", oidc]", delegatedEULogsHost) +
+			endpoint("DELA["+delegatedFallbackOrgUUID+", oidc]", delegatedFallbackLogsHost)
 		// The US org falls back to token_file; the EU org has its own entry in token_files.
-		providerConfig = fmt.Sprintf("  provider: oidc\n  oidc:\n    token_file: %s\n    token_files:\n      %q: %s\n",
-			delegatedTokenFile, delegatedEUOrgUUID, delegatedEUTokenFile)
-		wantAPIKeys = []string{"dela-e2e-oidc-api-key", "dela-e2e-oidc-eu-api-key"}
+		providerConfig = fmt.Sprintf("  provider: oidc\n  oidc:\n    token_file: %s\n    token_files:\n      %q: %s\n      %q: %s\n  fallback_api_keys:\n    %q: %s\n",
+			delegatedTokenFile, delegatedEUOrgUUID, delegatedEUTokenFile, delegatedFallbackOrgUUID, delegatedFallbackTokenFile,
+			delegatedFallbackOrgUUID, delegatedFallbackAPIKey)
+		wantAPIKeys = []string{"dela-e2e-oidc-api-key", "dela-e2e-oidc-eu-api-key", delegatedFallbackAPIKey}
 	}
 	config := fmt.Sprintf(`skip_ssl_validation: true
 delegated_auth:
@@ -191,7 +201,7 @@ delegated_auth:
 			}
 		}
 		for _, apiKey := range wantAPIKeys {
-			assert.True(c, delivered[apiKey], "resolved delegated credential %q did not deliver logs", apiKey)
+			assert.True(c, delivered[apiKey], "API key %q did not deliver logs", apiKey)
 		}
 	}, 5*time.Minute, 10*time.Second)
 }
@@ -208,6 +218,7 @@ func (s *delegatedAuthDualShippingSuite) setupDelegatedAuthServer(fakeIntakeHost
 	pin(fakeIntakeIP, delegatedLogsHost)
 	pin("127.0.0.1", delegatedEUAPIHost)
 	pin(fakeIntakeIP, delegatedEULogsHost)
+	pin(fakeIntakeIP, delegatedFallbackLogsHost)
 	host.MustExecute(fmt.Sprintf("sudo openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/dela-auth.key -out /tmp/dela-auth.crt -days 1 -subj /CN=%s -addext subjectAltName=DNS:%s,DNS:%s", delegatedAuthAPIHost, delegatedAuthAPIHost, delegatedEUAPIHost))
 	if s.provider == "oidc" {
 		host.MustExecute(trustStoreCommand("sudo cp /tmp/dela-auth.crt %s"))

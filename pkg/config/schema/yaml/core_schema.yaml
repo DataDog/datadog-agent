@@ -7801,6 +7801,15 @@ properties:
             node_type: setting
             type: string
             default: ''
+      fallback_api_keys:
+        node_type: setting
+        sensitive: true
+        type: object
+        default: {}
+        env_parser: json
+        additionalProperties:
+          type: string
+        comment: Map of org UUID to a static API key that a DELA[...] additional endpoint for that org uses until delegated auth obtains its first key.
       oidc:
         node_type: section
         type: object

@@ -82,7 +82,7 @@ type InstanceParams struct {
 
 	// FallbackAPIKey, if set, is written when no delegated-auth key can be
 	// obtained so dual-shipping still works. A later successful fetch replaces it.
-	// Current DELA[...] discovery does not populate this field.
+	// DELA[...] discovery fills it from delegated_auth.fallback_api_keys.
 	FallbackAPIKey string
 
 	// ProviderConfig contains provider-specific configuration.

@@ -310,6 +310,67 @@ func TestFallbackParameterIsIgnored(t *testing.T) {
 	assert.Empty(t, rec.recorded[0].FallbackAPIKey)
 }
 
+func TestFallbackAPIKeysPopulateDirectiveInstances(t *testing.T) {
+	config := confFromYAML(t, `
+delegated_auth:
+  fallback_api_keys:
+    ORG-UUID-1: " static-key-1 "
+    org-uuid-2: static-key-2
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+    - "DELA[org-uuid-3, aws]"
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: org2.datadoghq.com
+      api_key: "DELA[org-uuid-2, aws]"
+`)
+	rec := newRecordingComponent()
+	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil, nil)
+	configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil, nil)
+
+	got := map[string]string{}
+	for _, params := range rec.recorded {
+		got[params.OrgUUID] = params.FallbackAPIKey
+	}
+	assert.Equal(t, map[string]string{"org-uuid-1": "static-key-1", "org-uuid-2": "static-key-2", "org-uuid-3": ""}, got)
+}
+
+func TestFallbackAPIKeysFromEnv(t *testing.T) {
+	t.Setenv("DD_DELEGATED_AUTH_FALLBACK_API_KEYS", `{"org-uuid-1": "static-key-1"}`)
+	config := confFromYAML(t, `
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+`)
+	rec := newRecordingComponent()
+	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil, nil)
+
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "static-key-1", rec.recorded[0].FallbackAPIKey)
+}
+
+func TestFallbackAPIKeysRejectUnresolvedValues(t *testing.T) {
+	for _, value := range []string{"DELA[org-uuid-9, aws]", "dela[org-uuid-9, aws]", "ENC[vault://agent/key]", "  "} {
+		t.Run(value, func(t *testing.T) {
+			config := confFromYAML(t, fmt.Sprintf(`
+delegated_auth:
+  fallback_api_keys:
+    org-uuid-1: %q
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+`, value))
+			rec := newRecordingComponent()
+			configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil, nil)
+
+			require.Len(t, rec.recorded, 1)
+			assert.Empty(t, rec.recorded[0].FallbackAPIKey)
+		})
+	}
+}
+
 func discoverListShape(t *testing.T, entries []map[string]any) *recordingComponent {
 	t.Helper()
 	var yaml strings.Builder

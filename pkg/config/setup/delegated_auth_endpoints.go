@@ -406,8 +406,9 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 	}
 	log.Infof("Configuring delegated authentication for %s", describe)
 	if directive.params["fallback"] != "" {
-		log.Warnf("The fallback parameter in the delegated auth directive for %s is not supported and will be ignored", describe)
+		log.Warnf("The fallback parameter in the delegated auth directive for %s is not supported and will be ignored; use delegated_auth.fallback_api_keys instead", describe)
 	}
+	params.FallbackAPIKey = fallbackAPIKeyFor(config, directive.orgUUID, describe)
 
 	params.Config = config
 	params.OrgUUID = directive.orgUUID
@@ -421,6 +422,30 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 	if err != nil {
 		log.Errorf("Failed to configure delegated auth for %s: %v", describe, err)
 	}
+}
+
+// fallbackAPIKeyFor returns the delegated_auth.fallback_api_keys entry for orgUUID, matching org UUIDs case-insensitively.
+func fallbackAPIKeyFor(config pkgconfigmodel.Reader, orgUUID, describe string) string {
+	keys := config.GetStringMapString("delegated_auth.fallback_api_keys")
+	key, ok := keys[orgUUID]
+	if !ok {
+		for org, k := range keys {
+			if strings.EqualFold(org, orgUUID) {
+				key, ok = k, true
+				break
+			}
+		}
+	}
+	key = strings.TrimSpace(key)
+	if !ok || key == "" {
+		return ""
+	}
+	if prefix := strings.ToUpper(key); strings.HasPrefix(prefix, "DELA[") || strings.HasPrefix(prefix, "ENC[") {
+		log.Warnf("Ignoring the delegated_auth.fallback_api_keys entry for %s: it must be a resolved API key, not a directive or unresolved secret", describe)
+		return ""
+	}
+	log.Infof("Using the delegated_auth.fallback_api_keys entry for %s until delegated auth obtains a key", describe)
+	return key
 }
 
 // defaultProviderConfigForConfig derives the process-wide delegated-auth provider configuration

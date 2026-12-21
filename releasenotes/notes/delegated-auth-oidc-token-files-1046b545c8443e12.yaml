@@ -9,3 +9,9 @@ features:
     projected volume can hold a service account token per organization, each with
     audience ``datadog/<org_uuid>``. When different organizations would share one
     token file, the Agent logs an error at startup naming the settings involved.
+  - |
+    Set ``delegated_auth.fallback_api_keys`` to a map of org UUID to a static API
+    key (env ``DD_DELEGATED_AUTH_FALLBACK_API_KEYS`` as JSON) so that a
+    ``DELA[...]`` additional endpoint for that org keeps shipping data with the
+    static key until delegated authentication obtains its first key. Values may
+    use secret handles such as ``ENC[...]``.
