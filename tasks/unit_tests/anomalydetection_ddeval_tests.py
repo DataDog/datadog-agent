@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shlex
 import tempfile
 import unittest
@@ -58,6 +59,7 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
         self.assertEqual(command, [executable])
         self.assertIsNone(command_dir)
 
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
     def test_installed_ddeval_is_used_by_default(self):
         with (
             patch("tasks.anomalydetection.shutil.which", return_value="/opt/dogbrew/bin/ddeval"),
@@ -68,6 +70,18 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
         self.assertEqual(command, ["/opt/dogbrew/bin/ddeval"])
         self.assertEqual(command_dir, Path("/tmp/dd-source"))
 
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_relative_ddeval_path_is_made_absolute(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=".venv/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, _ = _local_ddeval_command("", "")
+
+        self.assertEqual(command, [os.path.abspath(".venv/bin/ddeval")])
+        self.assertTrue(os.path.isabs(command[0]))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
     def test_ddsource_is_used_when_ddeval_is_missing(self):
         with (
             patch("tasks.anomalydetection.shutil.which", return_value=None),
@@ -78,6 +92,7 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
         self.assertEqual(command, ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"])
         self.assertEqual(command_dir, Path("/tmp/dd-source"))
 
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
     def test_missing_ddsource_reports_a_clear_error(self):
         with self.assertRaisesRegex(ValueError, "dd-source checkout does not contain"):
             _local_ddeval_command("", "/tmp/does-not-exist")

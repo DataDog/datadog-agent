@@ -616,7 +616,7 @@ def _local_ddeval_command(ddeval_executable: str, ddsource_dir: str) -> tuple[li
     dd_source_root = _find_dd_source_root(ddsource_dir)
     installed = shutil.which("ddeval")
     if installed:
-        return [installed], dd_source_root
+        return [os.path.abspath(installed)], dd_source_root
     return ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"], dd_source_root
 
 
