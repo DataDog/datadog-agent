@@ -1291,6 +1291,22 @@ def read_content(ctx, file_path, git_ref: str | None = None):
     return read_content_cached(file_path, git_ref)
 
 
+class _NoRedirectAdapter(HTTPAdapter):
+    """Refuses redirect responses when fetching project includes.
+
+    `requests` follows redirects by default, and the python-gitlab session sends its
+    JOB-TOKEN / PRIVATE-TOKEN on every hop, so a redirect of the raw file endpoint
+    could forward the token to another host. Project includes are only ever fetched
+    from BASE_URL, so any redirect is refused instead of followed.
+    """
+
+    def send(self, request, **kwargs):
+        response = super().send(request, **kwargs)
+        if response.is_redirect:
+            raise ValueError(f"Refusing to follow the redirect of {request.url} to {response.headers['Location']}.")
+        return response
+
+
 @lru_cache(maxsize=512)
 def _fetch_project_include_raw(project: str, ref: str, file_path: str) -> str:
     job_token = os.environ.get('CI_JOB_TOKEN')
@@ -1298,6 +1314,11 @@ def _fetch_project_include_raw(project: str, ref: str, file_path: str) -> str:
         gl = gitlab.Gitlab(BASE_URL, job_token=job_token, retry_transient_errors=True)
     else:
         gl = get_gitlab_api(repo=project)
+    # Never follow redirects: they could forward the client token to another host,
+    # see _NoRedirectAdapter.
+    no_redirects = _NoRedirectAdapter()
+    gl.session.mount('https://', no_redirects)
+    gl.session.mount('http://', no_redirects)
 
     content = gl.projects.get(project, lazy=True).files.raw(file_path=file_path, ref=ref)
     return content.decode('utf-8') if isinstance(content, bytes) else content

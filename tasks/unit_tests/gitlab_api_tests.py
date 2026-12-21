@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import gitlab
+import requests
 import yaml
 from invoke import MockContext, Result
 from invoke.exceptions import Exit
@@ -15,6 +16,7 @@ from tasks.libs.ciproviders.gitlab_api import (
     MultiGitlabCIDiff,
     ReferenceTag,
     _fetch_project_include_raw,
+    _NoRedirectAdapter,
     clean_gitlab_ci_configuration,
     expand_matrix_jobs,
     filter_gitlab_ci_configuration,
@@ -340,6 +342,45 @@ class TestProjectIncludes(unittest.TestCase):
         self.serve(gitlab_cls, {})  # Every lookup answers 404
         with self.assertRaises(gitlab.exceptions.GitlabGetError):
             read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': 'missing.yml'}])
+
+    @patch('requests.adapters.HTTPAdapter.send')
+    def test_project_include_fetch_rejects_redirects(self, parent_send):
+        # A redirect of the raw file endpoint must be refused, not followed: following
+        # it would send the client token to whatever host the redirect points at.
+        redirect = requests.Response()
+        redirect.status_code = 302
+        redirect.headers['Location'] = 'https://not-gitlab.example.com/steal'
+        parent_send.return_value = redirect
+
+        request = requests.Request(
+            'GET', f'{BASE_URL}/api/v4/projects/DataDog%2Fagent/repository/files/a.yml/raw'
+        ).prepare()
+        adapter = _NoRedirectAdapter()
+
+        with self.assertRaises(ValueError) as ctx:
+            adapter.send(request)
+        self.assertIn('not-gitlab.example.com', str(ctx.exception))
+
+        # Non-redirect responses are returned untouched.
+        plain = requests.Response()
+        plain.status_code = 200
+        parent_send.return_value = plain
+        self.assertIs(adapter.send(request), plain)
+
+    @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_project_include_client_mounts_no_redirect_adapter(self, gitlab_cls):
+        # The client used to fetch project includes must never follow redirects, see
+        # test_project_include_fetch_rejects_redirects.
+        client = MagicMock()
+        gitlab_cls.side_effect = lambda *args, **kwargs: client
+
+        _fetch_project_include_raw('DataDog/agent', self.ref, 'a.yml')
+
+        mounts = {call.args[0]: call.args[1] for call in client.session.mount.call_args_list}
+        self.assertEqual(set(mounts), {'https://', 'http://'})
+        for adapter in mounts.values():
+            self.assertIsInstance(adapter, _NoRedirectAdapter)
 
     @patch('tasks.libs.ciproviders.gitlab_api.get_gitlab_api')
     @patch.dict(os.environ, {}, clear=True)
