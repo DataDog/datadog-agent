@@ -56,14 +56,18 @@ func TestVDIInventoryReportsWTSFailure(t *testing.T) {
 }
 
 type countingDCVRunner struct {
-	calls         int
-	sessionOutput []byte
+	calls            int
+	sessionOutput    []byte
+	connectionOutput []byte
 }
 
 func (r *countingDCVRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 	r.calls++
 	if args[0] == "list-sessions" {
 		return r.sessionOutput, nil
+	}
+	if r.connectionOutput != nil {
+		return r.connectionOutput, nil
 	}
 	return []byte(`[]`), nil
 }
@@ -177,4 +181,44 @@ func TestVDIDCVSharedEmptyInventoryNeedsAnEmptyConsole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.StatusPartial, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
 	require.Equal(t, 1, runner.calls)
+}
+
+func TestVDIDCVSharedSignedOutConnectionNeedsAnEmptyConsole(t *testing.T) {
+	now := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
+	logon := now.Add(-time.Minute)
+	var windows []model.WindowsSession
+	m := newVDIModule(func() ([]model.WindowsSession, error) { return windows, nil })
+	runner := &countingDCVRunner{
+		sessionOutput:    []byte("Session: 'console' (owner:SYSTEM type:console)\n"),
+		connectionOutput: []byte(`[{"id":7,"username":"dcv-user"}]`),
+	}
+	m.dcv = runner
+	m.now = func() time.Time { return now }
+
+	// A client connected at the Windows sign-in screen.
+	ctx := context.Background()
+	inventory, err := m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	provider := inventory.Providers[model.ProviderAWSWorkSpaces]
+	require.Equal(t, model.StatusOK, provider.Status)
+	require.Len(t, provider.Sessions, 1)
+	require.Nil(t, provider.Sessions[0].WindowsSessionID)
+	require.Len(t, provider.Sessions[0].Connections, 1)
+	require.Equal(t, 2, runner.calls)
+
+	// The shared snapshot stays valid while nobody is signed in.
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	provider = inventory.Providers[model.ProviderAWSWorkSpaces]
+	require.Equal(t, model.StatusOK, provider.Status)
+	require.Len(t, provider.Sessions[0].Connections, 1)
+
+	// After a sign-in, the shared snapshot is partial until the next collection.
+	windows = []model.WindowsSession{{WindowsSessionID: 2, Name: "Console", Protocol: "console", User: "test-user", LogonAt: &logon}}
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	provider = inventory.Providers[model.ProviderAWSWorkSpaces]
+	require.Equal(t, model.StatusPartial, provider.Status)
+	require.Empty(t, provider.Sessions)
+	require.Equal(t, 2, runner.calls)
 }
