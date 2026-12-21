@@ -2,7 +2,7 @@
 
 module github.com/DataDog/datadog-agent/comp/otelcol/collector-contrib/impl
 
-go 1.26.9
+go 1.27.0
 
 require (
 	github.com/DataDog/datadog-agent/comp/otelcol/collector-contrib/def v0.0.0-00010101000000-000000000000
@@ -22,6 +22,7 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/cumulativetodeltaprocessor v0.166.0
+	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatocumulativeprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatorateprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/groupbyattrsprocessor v0.166.0
@@ -55,8 +56,14 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/receivercreator v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/sqlserverreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/zipkinreceiver v0.166.0
+	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/collector/component v1.72.0
+	go.opentelemetry.io/collector/component/componenttest v0.166.0
 	go.opentelemetry.io/collector/connector v0.166.0
+	go.opentelemetry.io/collector/connector/connectortest v0.166.0
+	go.opentelemetry.io/collector/connector/forwardconnector v0.166.0
+	go.opentelemetry.io/collector/consumer v1.72.0
+	go.opentelemetry.io/collector/consumer/consumertest v0.166.0
 	go.opentelemetry.io/collector/exporter v1.72.0
 	go.opentelemetry.io/collector/exporter/debugexporter v0.166.0
 	go.opentelemetry.io/collector/exporter/nopexporter v0.166.0
@@ -65,9 +72,11 @@ require (
 	go.opentelemetry.io/collector/extension v1.72.0
 	go.opentelemetry.io/collector/extension/zpagesextension v0.166.0
 	go.opentelemetry.io/collector/otelcol v0.166.0
+	go.opentelemetry.io/collector/pdata v1.72.0
 	go.opentelemetry.io/collector/processor v1.72.0
 	go.opentelemetry.io/collector/processor/batchprocessor v0.166.0
 	go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.166.0
+	go.opentelemetry.io/collector/processor/processortest v0.166.0
 	go.opentelemetry.io/collector/receiver v1.72.0
 	go.opentelemetry.io/collector/receiver/nopreceiver v0.166.0
 	go.opentelemetry.io/collector/receiver/otlpreceiver v0.166.0
@@ -409,7 +418,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/prometheus v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/zipkin v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/winperfcounters v0.166.0 // indirect
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatocumulativeprocessor v0.166.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/openshift/api v3.9.0+incompatible // indirect
@@ -459,7 +467,6 @@ require (
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/stackitcloud/stackit-sdk-go/core v0.27.1 // indirect
 	github.com/stretchr/objx v0.5.3 // indirect
-	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tidwall/gjson v1.21.3 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.3.1 // indirect
@@ -484,7 +491,6 @@ require (
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/collector/client v1.72.0 // indirect
 	go.opentelemetry.io/collector/component/componentstatus v0.166.0 // indirect
-	go.opentelemetry.io/collector/component/componenttest v0.166.0 // indirect
 	go.opentelemetry.io/collector/config/configauth v1.72.0 // indirect
 	go.opentelemetry.io/collector/config/configcompression v1.72.0 // indirect
 	go.opentelemetry.io/collector/config/configgrpc v1.72.0 // indirect
@@ -499,12 +505,9 @@ require (
 	go.opentelemetry.io/collector/config/configtls v1.72.0 // indirect
 	go.opentelemetry.io/collector/confmap v1.72.0 // indirect
 	go.opentelemetry.io/collector/confmap/xconfmap v0.166.0 // indirect
-	go.opentelemetry.io/collector/connector/connectortest v0.166.0 // indirect
 	go.opentelemetry.io/collector/connector/xconnector v0.166.0 // indirect
-	go.opentelemetry.io/collector/consumer v1.72.0 // indirect
 	go.opentelemetry.io/collector/consumer/consumererror v0.166.0 // indirect
 	go.opentelemetry.io/collector/consumer/consumererror/xconsumererror v0.166.0 // indirect
-	go.opentelemetry.io/collector/consumer/consumertest v0.166.0 // indirect
 	go.opentelemetry.io/collector/consumer/xconsumer v0.166.0 // indirect
 	go.opentelemetry.io/collector/exporter/exporterhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/exporter/exporterhelper/xexporterhelper v0.166.0 // indirect
@@ -523,7 +526,6 @@ require (
 	go.opentelemetry.io/collector/internal/sharedcomponent v0.166.0 // indirect
 	go.opentelemetry.io/collector/internal/statusutil v0.166.0 // indirect
 	go.opentelemetry.io/collector/internal/telemetry v0.166.0 // indirect
-	go.opentelemetry.io/collector/pdata v1.72.0 // indirect
 	go.opentelemetry.io/collector/pdata/pprofile v0.166.0 // indirect
 	go.opentelemetry.io/collector/pdata/testdata v0.166.0 // indirect
 	go.opentelemetry.io/collector/pdata/xpdata v0.166.0 // indirect
@@ -531,7 +533,6 @@ require (
 	go.opentelemetry.io/collector/pipeline/xpipeline v0.166.0 // indirect
 	go.opentelemetry.io/collector/processor/processorhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/processor/processorhelper/xprocessorhelper v0.166.0 // indirect
-	go.opentelemetry.io/collector/processor/processortest v0.166.0 // indirect
 	go.opentelemetry.io/collector/processor/xprocessor v0.166.0 // indirect
 	go.opentelemetry.io/collector/receiver/receiverhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/receiver/receiverhelper/xreceiverhelper v0.166.0 // indirect

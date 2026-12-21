@@ -26,8 +26,8 @@ func TestDarwinTracerBackendSelection(t *testing.T) {
 		wantError      bool
 	}{
 		{
-			name:          "default",
-			wantPcapCalls: 1,
+			name:           "default",
+			wantNStatCalls: 1,
 		},
 		{
 			name:          "ebpfless",
@@ -94,6 +94,11 @@ func TestDarwinCompositeConfigPacketEnabled(t *testing.T) {
 		packetEnabled bool
 		wantEnabled   bool
 	}{
+		{
+			name:          "default forces packet on",
+			packetEnabled: false,
+			wantEnabled:   true,
+		},
 		{
 			name:          "auto forces packet on",
 			backend:       config.DarwinConnectionTracerAuto,

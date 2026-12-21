@@ -145,6 +145,9 @@ func publishedResources(t *testing.T, mockSender *mocksender.MockSender) map[str
 
 		event := &genresources.GenericResourceEvent{}
 		require.NoError(t, proto.Unmarshal(payload, event))
+		if event.GetResource().GetType() != gpuresources.TypeGPUDevice {
+			continue
+		}
 		var device gpuresources.Device
 		require.NoError(t, json.Unmarshal(event.GetResource().GetFieldsJson(), &device))
 

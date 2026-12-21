@@ -7,6 +7,7 @@ go_library(
         "gates.go",
         "kernel.go",
         "recorder.go",
+        "recorder_test_helpers.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse",
     visibility = ["//visibility:public"],

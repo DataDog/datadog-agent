@@ -1,6 +1,6 @@
 module github.com/DataDog/datadog-agent/test/e2e-framework
 
-go 1.26.10
+go 1.27.0
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
@@ -24,7 +24,7 @@ require (
 	github.com/aws/session-manager-plugin v0.0.0-20241119210807-82dc72922492
 	github.com/bazelbuild/rules_go v0.66.0
 	github.com/cenkalti/backoff/v7 v7.0.3
-	github.com/docker/cli v29.10.1+incompatible
+	github.com/docker/cli v29.10.2+incompatible
 	github.com/google/gofuzz v1.2.0
 	github.com/google/uuid v1.6.0
 	github.com/moby/moby/api v1.57.1
