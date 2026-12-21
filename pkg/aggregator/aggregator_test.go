@@ -45,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
+	serializertypes "github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -945,5 +946,59 @@ func TestOrchestratorManifestsAreSentWithoutFlush(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "orchestrator manifest was not sent before a flush")
 	}
+	s.AssertExpectations(t)
+}
+
+func TestFinalFlushDrainsQueuedOrchestratorManifests(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendOrchestratorManifests", mock.Anything, "hostname", "cluster-id").Return(nil).Times(3)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, nil, taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// The manifest sender is not running: the manifests stay queued until the
+	// flush drains them.
+	for range 3 {
+		agg.orchestratorManifestIn <- senderOrchestratorManifest{clusterID: "cluster-id"}
+	}
+	agg.drainOrchestratorManifests()
+
+	assert.Empty(t, agg.orchestratorManifestIn)
+	s.AssertExpectations(t)
+}
+
+func TestOrchestratorManifestSendUpdatesFlushStats(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendOrchestratorManifests", mock.Anything, "hostname", "cluster-id").Return(nil).Once()
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, nil, taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	agg.sendOrchestratorManifest(senderOrchestratorManifest{
+		msgs:      make([]serializertypes.ProcessMessageBody, 2),
+		clusterID: "cluster-id",
+	})
+
+	assert.Equal(t, int64(2), flushCountStats["Manifests"].LastFlush)
+	s.AssertExpectations(t)
+}
+
+func TestDrainWaitsForRunningManifestSender(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendOrchestratorManifests", mock.Anything, "hostname", "cluster-id").Return(nil).Times(5)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, nil, taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+	go agg.run()
+	defer agg.Stop()
+	require.Eventually(t, agg.manifestSenderRunning.Load, time.Second, time.Millisecond)
+
+	for range 5 {
+		agg.orchestratorManifestIn <- senderOrchestratorManifest{clusterID: "cluster-id"}
+	}
+	// Every manifest queued before the drain is sent when it returns, whether
+	// the sender had already received it or not.
+	agg.drainOrchestratorManifests()
+
 	s.AssertExpectations(t)
 }
