@@ -15,7 +15,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 var (
@@ -178,7 +177,6 @@ func (s *worker) run() {
 				// loss on intermittent failures.
 				if !destSender.lastSendSucceeded {
 					if !destSender.NonBlockingSend(payload) {
-						log.Debugf("Dropping payload for destination %s: its buffer is full while it retries", destSender.destination.Target())
 						tlmPayloadsDropped.Inc("true", strconv.Itoa(i))
 						tlmMessagesDropped.Add(float64(payload.Count()), "true", strconv.Itoa(i))
 					}
