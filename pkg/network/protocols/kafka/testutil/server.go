@@ -5,7 +5,7 @@
 
 //go:build test
 
-package kafka
+package testutil
 
 import (
 	"os"
@@ -33,7 +33,9 @@ func RunServer(t testing.TB, serverAddr, serverPort string) error {
 	}
 
 	t.Helper()
-	dir, _ := testutil.CurDir()
+	curDir, _ := testutil.CurDir()
+	// The docker-compose file and keystores stay in the parent package's testdata.
+	dir := filepath.Join(curDir, "..")
 
 	// The JKS files need to be readable by others for the Kafka in the Docker
 	// container to be able to use them. git doesn't save others' permissions

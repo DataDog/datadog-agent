@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
+	kafkatestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka/testutil"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
@@ -229,7 +230,7 @@ func TestKafkaSerializationWithLocalhostTraffic(t *testing.T) {
 
 	const topicName = "TopicName"
 	const apiVersion2 = 1
-	kafkaKey := kafka.NewKey(
+	kafkaKey := kafkatestutil.NewKey(
 		localhost,
 		localhost,
 		clientPort,

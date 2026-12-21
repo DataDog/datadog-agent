@@ -5,6 +5,7 @@
 
 //go:build linux && bpf
 
+// Package kafka implements USM's Kafka monitoring.
 package kafka
 
 import (
