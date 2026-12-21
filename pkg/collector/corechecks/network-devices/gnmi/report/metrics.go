@@ -88,6 +88,23 @@ func ReportMetrics(s Sender, cfg *config.CheckConfig, metricSnapshot []client.Ca
 	return nil
 }
 
+// CountMetricValues returns how many snapshot values the profile metrics
+// select, with the same selector matching that metric reporting uses.
+func CountMetricValues(metrics []config.MetricConfig, snapshot []client.CachedValue) int {
+	if len(metrics) == 0 || len(snapshot) == 0 {
+		return 0
+	}
+	byPath := indexSnapshotByPath(snapshot)
+	total := 0
+	for _, metric := range metrics {
+		if metric.Path == "" {
+			continue
+		}
+		total += len(selectSnapshotValues(byPath, metric.Path))
+	}
+	return total
+}
+
 func indexSnapshotByPath(snapshot []client.CachedValue) map[string][]client.CachedValue {
 	byPath := make(map[string][]client.CachedValue, len(snapshot))
 	for _, cached := range snapshot {
