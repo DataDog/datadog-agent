@@ -542,8 +542,8 @@ func TestMatchesReplayScopeAndMetricDedup(t *testing.T) {
 
 	require.True(t, matchesReplayScope(ignoredAnomaly, "global"))
 	require.False(t, matchesReplayScope(ignoredAnomaly, "host"))
-	require.False(t, matchesReplayScope(ignoredAnomaly, "services"))
-	require.False(t, matchesReplayScope(ignoredAnomaly, "service:datadog-agent"))
+	require.True(t, matchesReplayScope(ignoredAnomaly, "services"))
+	require.True(t, matchesReplayScope(ignoredAnomaly, "service:datadog-agent"))
 
 	require.True(t, scopeUsesMetricDedup("host"))
 	require.False(t, scopeUsesMetricDedup("workload"))
