@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestCollectorCache(t *testing.T) {
@@ -20,21 +18,21 @@ func TestCollectorCache(t *testing.T) {
 		cStats: map[string]*ContainerStats{
 			"cID1": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(100.0),
+					Total: new(100.0),
 				},
 			},
 			"cID2": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(200.0),
+					Total: new(200.0),
 				},
 			},
 		},
 		cNetStats: map[string]*ContainerNetworkStats{
 			"cID1": {
-				BytesSent: pointer.Ptr(110.0),
+				BytesSent: new(110.0),
 			},
 			"cID2": {
-				BytesSent: pointer.Ptr(210.0),
+				BytesSent: new(210.0),
 			},
 		},
 		cIDForPID: map[int]string{
@@ -98,16 +96,16 @@ func TestCollectorCache(t *testing.T) {
 	// Changing underlying source
 	actualCollector.cStats["cID1"] = &ContainerStats{
 		CPU: &ContainerCPUStats{
-			Total: pointer.Ptr(150.0),
+			Total: new(150.0),
 		},
 	}
 	actualCollector.cStats["cID2"] = &ContainerStats{
 		CPU: &ContainerCPUStats{
-			Total: pointer.Ptr(250.0),
+			Total: new(250.0),
 		},
 	}
 	actualCollector.cNetStats["cID2"] = &ContainerNetworkStats{
-		BytesSent: pointer.Ptr(260.0),
+		BytesSent: new(260.0),
 	}
 	actualCollector.cIDForPID[2] = "cID22"
 

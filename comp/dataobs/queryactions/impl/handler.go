@@ -1079,9 +1079,7 @@ func renderDatabaseIdentifierWithLookup(
 	}
 
 	values := templateTagValues(instance)
-	for name, value := range integrationValues {
-		values[name] = value
-	}
+	maps.Copy(values, integrationValues)
 	host := instanceHost(instance)
 	values["host"] = host
 	if port, ok := instancePort(instance); ok {

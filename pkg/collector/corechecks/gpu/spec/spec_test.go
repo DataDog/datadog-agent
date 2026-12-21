@@ -22,10 +22,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 )
 
-func ptrTo[T any](v T) *T {
-	return &v
-}
-
 func TestLoadSpecNotEmpty(t *testing.T) {
 	specs, err := LoadSpecs()
 	require.NoError(t, err)
@@ -164,7 +160,7 @@ func TestMetricValidatorValidateDefinition(t *testing.T) {
 		},
 		{
 			name:      "tolerance without external source",
-			validator: &MetricValidator{ValueTolerance: &MetricValueTolerance{Absolute: ptrTo(1.0)}},
+			validator: &MetricValidator{ValueTolerance: &MetricValueTolerance{Absolute: new(1.0)}},
 		},
 		{
 			name:      "empty tolerance",
@@ -172,11 +168,11 @@ func TestMetricValidatorValidateDefinition(t *testing.T) {
 		},
 		{
 			name:      "negative absolute tolerance",
-			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Absolute: ptrTo(-1.0)}},
+			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Absolute: new(-1.0)}},
 		},
 		{
 			name:      "relative tolerance greater than 100",
-			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Relative: ptrTo(101.0)}},
+			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Relative: new(101.0)}},
 		},
 	}
 
@@ -192,8 +188,8 @@ func TestMetricValidatorValidateKnownGood(t *testing.T) {
 	validator := &MetricValidator{
 		NvidiaSMI: true,
 		ValueTolerance: &MetricValueTolerance{
-			Absolute: ptrTo(10.0),
-			Relative: ptrTo(5.0),
+			Absolute: new(10.0),
+			Relative: new(5.0),
 		},
 	}
 	require.NoError(t, validator.validateDefinition())
@@ -205,7 +201,7 @@ func TestMetricValidatorValidateKnownGood(t *testing.T) {
 		zero := 0.0
 		relativeOnly := &MetricValidator{
 			NvidiaSMI:      true,
-			ValueTolerance: &MetricValueTolerance{Relative: ptrTo(5.0)},
+			ValueTolerance: &MetricValueTolerance{Relative: new(5.0)},
 		}
 		require.NoError(t, relativeOnly.validateDefinition())
 		require.NoError(t, relativeOnly.Validate(0, &zero))
@@ -395,8 +391,8 @@ func TestUnsupportedFieldsForModeIncludesHigherNVLinkGenerations(t *testing.T) {
 			{
 				DeviceModes: []DeviceMode{DeviceModePhysical},
 				Capabilities: ArchitectureCapabilitiesOverride{
-					NVLink: ptrTo(1),
-					C2C:    ptrTo(false),
+					NVLink: new(1),
+					C2C:    new(false),
 				},
 				UnsupportedFields: []string{"FI_DEV_MEMORY_TEMP"},
 			},
@@ -414,8 +410,8 @@ func TestUnsupportedFieldsForModeIncludesHigherNVLinkGenerations(t *testing.T) {
 
 func TestSupportsCapabilitiesNVLinkRange(t *testing.T) {
 	metricSpec := MetricSpec{Support: MetricSupportSpec{CapabilitiesRequired: MetricCapabilitiesRequired{
-		NVLink:    ptrTo(1),
-		MaxNVLink: ptrTo(6),
+		NVLink:    new(1),
+		MaxNVLink: new(6),
 	}}}
 
 	assert.False(t, metricSpec.SupportsCapabilities(ArchitectureCapabilities{NVLink: 0}))
@@ -426,9 +422,9 @@ func TestSupportsCapabilitiesNVLinkRange(t *testing.T) {
 
 func TestValidateCapabilitiesRequired(t *testing.T) {
 	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{}))
-	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: ptrTo(1), MaxNVLink: ptrTo(1)}))
-	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{MaxNVLink: ptrTo(6)}), "without capabilities_required.nvlink")
-	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: ptrTo(7), MaxNVLink: ptrTo(6)}), "lower than")
+	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: new(1), MaxNVLink: new(1)}))
+	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{MaxNVLink: new(6)}), "without capabilities_required.nvlink")
+	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: new(7), MaxNVLink: new(6)}), "lower than")
 }
 
 // TestMockCapabilitiesMatchArchitectureSpec ensures that for each architecture and supported device mode,
@@ -535,7 +531,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 			require.NoError(t, err, "should be able to get device count")
 			assert.Equal(t, 1, count, "should be 1 device for physical and vgpu modes")
 
-			for i := 0; i < count; i++ {
+			for i := range count {
 				dev, err := lib.DeviceGetHandleByIndex(i)
 				require.NoError(t, err, "should be able to get device %d", i)
 
@@ -562,7 +558,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 					require.NoError(t, err, "should be able to get MIG children count")
 					assert.Equal(t, 1, migChildrenCount, "should have 1 MIG child for mig mode")
 
-					for j := 0; j < migChildrenCount; j++ {
+					for j := range migChildrenCount {
 						migChild, err := dev.GetMigDeviceHandleByIndex(j)
 						require.NoError(t, err, "should be able to get MIG child %d", j)
 

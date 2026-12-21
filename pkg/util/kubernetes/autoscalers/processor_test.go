@@ -22,7 +22,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,7 +151,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -186,7 +185,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -221,7 +220,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(1431492453000, 14), // Force the point to be considered outdated at all time(> externalMaxAge)
 						makePoints(0, 1000),           // Force the point to be considered fresh at all time(< externalMaxAge)
 					},
-					Scope: pointer.Ptr("2foo:bar"),
+					Scope: new("2foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -241,7 +240,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 			datadogClientComp.SetQueryMetricsFunc(func(_ int64, _ int64, query string) ([]datadog.Series, error) {
 				series := append([]datadog.Series(nil), tt.series...)
 				for i := range series {
-					series[i].Expression = pointer.Ptr(query)
+					series[i].Expression = new(query)
 				}
 				return series, nil
 			})
@@ -324,7 +323,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 1,
@@ -345,7 +344,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 5,
@@ -366,7 +365,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 21,
@@ -387,7 +386,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 0,

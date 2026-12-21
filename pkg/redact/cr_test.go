@@ -8,6 +8,7 @@
 package redact
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,7 +43,7 @@ func benchmarkScrubCRManifest(nbCustomResources int, b *testing.B) {
 	for _, testCase := range getCRScrubCases() {
 		customResourcesToBenchmark = append(customResourcesToBenchmark, testCase.input)
 	}
-	for i := 0; i < nbCustomResources; i++ {
+	for range nbCustomResources {
 		customResourcesBenchmarks = append(customResourcesBenchmarks, customResourcesToBenchmark...)
 	}
 	b.ResetTimer()
@@ -648,8 +649,8 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 					}},
 				}},
 			}}
-			for i := len(tc.path) - 1; i >= 0; i-- {
-				object = map[string]interface{}{tc.path[i]: object}
+			for _, v := range slices.Backward(tc.path) {
+				object = map[string]interface{}{v: object}
 			}
 			r := &unstructured.Unstructured{Object: object}
 			r.SetAPIVersion(tc.apiVersion)

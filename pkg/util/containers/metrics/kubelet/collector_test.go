@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	kutil "github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,14 +84,14 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(194414788585.0),
+			Total: new(194414788585.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(12713984.0),
-			RSS:        pointer.Ptr(12238848.0),
-			WorkingSet: pointer.Ptr(12713984.0),
-			Pgfault:    pointer.Ptr(13101.0),
-			Pgmajfault: pointer.Ptr(12.0),
+			UsageTotal: new(12713984.0),
+			RSS:        new(12238848.0),
+			WorkingSet: new(12713984.0),
+			Pgfault:    new(13101.0),
+			Pgmajfault: new(12.0),
 		},
 	}, cID1Stats)
 
@@ -103,14 +102,14 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(12460233103.0),
+			Total: new(12460233103.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(6705152.0),
-			RSS:        pointer.Ptr(6119424.0),
-			WorkingSet: pointer.Ptr(6705152.0),
-			Pgfault:    pointer.Ptr(9603.0),
-			Pgmajfault: pointer.Ptr(42.0),
+			UsageTotal: new(6705152.0),
+			RSS:        new(6119424.0),
+			WorkingSet: new(6705152.0),
+			Pgfault:    new(9603.0),
+			Pgmajfault: new(42.0),
 		},
 	}, cID2Stats)
 
@@ -121,29 +120,29 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(139979939975.0),
+			Total: new(139979939975.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(11325440.0),
-			RSS:        pointer.Ptr(10797056.0),
-			WorkingSet: pointer.Ptr(11325440.0),
-			Pgfault:    pointer.Ptr(7722.0),
-			Pgmajfault: pointer.Ptr(7.0),
+			UsageTotal: new(11325440.0),
+			RSS:        new(10797056.0),
+			WorkingSet: new(11325440.0),
+			Pgfault:    new(7722.0),
+			Pgmajfault: new(7.0),
 		},
 	}, cID3Stats)
 
 	// Test network stats
 	expectedPodNetworkStats := &provider.ContainerNetworkStats{
 		Timestamp: expectedTime,
-		BytesRcvd: pointer.Ptr(254942755.0),
-		BytesSent: pointer.Ptr(137422821.0),
+		BytesRcvd: new(254942755.0),
+		BytesSent: new(137422821.0),
 		Interfaces: map[string]provider.InterfaceNetStats{
 			"eth0": {
-				BytesRcvd: pointer.Ptr(254942755.0),
-				BytesSent: pointer.Ptr(137422821.0),
+				BytesRcvd: new(254942755.0),
+				BytesSent: new(137422821.0),
 			},
 		},
-		NetworkIsolationGroupID: pointer.Ptr(uint64(17659160645723176180)),
+		NetworkIsolationGroupID: new(uint64(17659160645723176180)),
 	}
 
 	cID3NetworkStats, err := kubeletCollector.GetContainerNetworkStats("", "cID3", time.Minute)
@@ -206,11 +205,11 @@ func TestKubeletCollectorWindows(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(9359375000.0),
+			Total: new(9359375000.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal:        pointer.Ptr(65474560.0),
-			PrivateWorkingSet: pointer.Ptr(65474560.0),
+			UsageTotal:        new(65474560.0),
+			PrivateWorkingSet: new(65474560.0),
 		},
 	}, cID1Stats)
 }

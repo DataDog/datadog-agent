@@ -8,6 +8,7 @@
 package configcheck
 
 import (
+	"maps"
 	"os"
 	"testing"
 
@@ -693,9 +694,7 @@ otlp_config:
 	env := func(sets ...map[string]string) map[string]string {
 		merged := map[string]string{}
 		for _, set := range sets {
-			for key, value := range set {
-				merged[key] = value
-			}
+			maps.Copy(merged, set)
 		}
 		return merged
 	}

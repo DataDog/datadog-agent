@@ -16,8 +16,6 @@ import (
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestValidateAutoscalerSpec(t *testing.T) {
@@ -148,8 +146,8 @@ func TestValidateAutoscalerSpec(t *testing.T) {
 		"maxReplicas less than minReplicas": {
 			spec: datadoghq.DatadogPodAutoscalerSpec{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MinReplicas: pointer.Ptr[int32](5),
-					MaxReplicas: pointer.Ptr[int32](2),
+					MinReplicas: new(int32(5)),
+					MaxReplicas: new(int32(2)),
 				},
 			},
 			wantErr: "constraints.maxReplicas (2) must be greater than or equal to constraints.minReplicas (5)",
@@ -157,22 +155,22 @@ func TestValidateAutoscalerSpec(t *testing.T) {
 		"maxReplicas equals minReplicas": {
 			spec: datadoghq.DatadogPodAutoscalerSpec{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MinReplicas: pointer.Ptr[int32](3),
-					MaxReplicas: pointer.Ptr[int32](3),
+					MinReplicas: new(int32(3)),
+					MaxReplicas: new(int32(3)),
 				},
 			},
 		},
 		"only minReplicas set": {
 			spec: datadoghq.DatadogPodAutoscalerSpec{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MinReplicas: pointer.Ptr[int32](5),
+					MinReplicas: new(int32(5)),
 				},
 			},
 		},
 		"only maxReplicas set": {
 			spec: datadoghq.DatadogPodAutoscalerSpec{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MaxReplicas: pointer.Ptr[int32](10),
+					MaxReplicas: new(int32(10)),
 				},
 			},
 		},

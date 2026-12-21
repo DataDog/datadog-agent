@@ -14,10 +14,6 @@ import (
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
 )
 
-func boolPtr(b bool) *bool {
-	return &b
-}
-
 func TestCEdgeInterface(t *testing.T) {
 	tests := []struct {
 		name                     string
@@ -68,7 +64,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusDown,
 				Type:        6,
-				IsPhysical:  boolPtr(true),
+				IsPhysical:  new(true),
 			},
 			expectedIPV4Address: &devicemetadata.IPAddressMetadata{
 				InterfaceID: "test-ns:10.0.0.1:10",
@@ -107,7 +103,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusUp,
 				Type:        24,
-				IsPhysical:  boolPtr(false),
+				IsPhysical:  new(false),
 			},
 		},
 		{
@@ -137,7 +133,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusUp,
 				Type:        131,
-				IsPhysical:  boolPtr(false),
+				IsPhysical:  new(false),
 			},
 		},
 		{
@@ -167,7 +163,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusUp,
 				Type:        0,
-				IsPhysical:  boolPtr(false),
+				IsPhysical:  new(false),
 			},
 		},
 		{
@@ -197,7 +193,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusUp,
 				Type:        1,
-				IsPhysical:  boolPtr(false),
+				IsPhysical:  new(false),
 			},
 		},
 		{
@@ -262,7 +258,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusDown,
 				Type:        6,
-				IsPhysical:  boolPtr(true),
+				IsPhysical:  new(true),
 			},
 			expectedIPV4Address:      nil,
 			expectedIPV4AddressError: `invalid ip address: "hello"`,
@@ -300,7 +296,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusDown,
 				Type:        6,
-				IsPhysical:  boolPtr(true),
+				IsPhysical:  new(true),
 			},
 			expectedIPV4Address:      nil,
 			expectedIPV4AddressError: "invalid mask: \"hellohello\"",
@@ -336,7 +332,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusDown,
 				Type:        6,
-				IsPhysical:  boolPtr(true),
+				IsPhysical:  new(true),
 			},
 			expectedIPV4Address:      nil,
 			expectedIPV4AddressError: `invalid ip address: "0.0.0.0"`,
@@ -372,7 +368,7 @@ func TestCEdgeInterface(t *testing.T) {
 				OperStatus:  devicemetadata.OperStatusUp,
 				AdminStatus: devicemetadata.AdminStatusUp,
 				Type:        6,
-				IsPhysical:  boolPtr(true),
+				IsPhysical:  new(true),
 			},
 			expectedIPV4Address: &devicemetadata.IPAddressMetadata{
 				InterfaceID: "test-ns:10.0.0.1:10",

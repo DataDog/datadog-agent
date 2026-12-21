@@ -26,7 +26,6 @@ import (
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcess(t *testing.T) {
@@ -79,7 +78,7 @@ func TestProcess(t *testing.T) {
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(80)),
+							Utilization: new(int32(80)),
 						},
 					},
 				},
@@ -109,7 +108,7 @@ func TestProcess(t *testing.T) {
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(70)),
+							Utilization: new(int32(70)),
 						},
 					},
 				},

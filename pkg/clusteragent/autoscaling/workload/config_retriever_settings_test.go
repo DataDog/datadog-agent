@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConfigRetriverAutoscalingSettingsFollower(t *testing.T) {
@@ -177,9 +176,9 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 	podAutoscalers := store.List(nil)
 
 	// Set expected versions
-	object1Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
-	object2Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
-	object3Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 10)
+	object1Spec.RemoteVersion = new(uint64(versionOffset + 1))
+	object2Spec.RemoteVersion = new(uint64(versionOffset + 1))
+	object3Spec.RemoteVersion = new(uint64(versionOffset + 10))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -211,7 +210,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 				Name: corev1.ResourceCPU,
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr[int32](80),
+					Utilization: new(int32(80)),
 				},
 			},
 		},
@@ -238,7 +237,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 	podAutoscalers = store.List(nil)
 
 	// Set expected versions: only one change for for foo2
-	object3Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 11)
+	object3Spec.RemoteVersion = new(uint64(versionOffset + 11))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -322,7 +321,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 					Name: corev1.ResourceCPU,
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr[int32](80),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -330,7 +329,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 		Policy: &datadoghqv1alpha1.DatadogPodAutoscalerPolicy{
 			ApplyMode: datadoghqv1alpha1.DatadogPodAutoscalerManualApplyMode,
 			Upscale: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-				Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+				Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 			},
 		},
 	}
@@ -387,7 +386,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 					Name: corev1.ResourceCPU,
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr[int32](80),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -395,14 +394,14 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 		ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 			Mode: datadoghq.DatadogPodAutoscalerApplyModePreview,
 			ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-				Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+				Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 			},
 		},
 	}
 
 	// Copy with RemoteVersion set
 	expected := objectv1alpha2Spec.DeepCopy()
-	expected.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
+	expected.RemoteVersion = new(uint64(versionOffset + 1))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -463,7 +462,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 
 	// Copy with RemoteVersion set
 	expected = objectv1alpha2Spec.DeepCopy()
-	expected.RemoteVersion = pointer.Ptr[uint64](versionOffset + 2)
+	expected.RemoteVersion = new(uint64(versionOffset + 2))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -569,7 +568,7 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 	}, 1*time.Minute, 200*time.Millisecond)
 
 	// Copy with RemoteVersion set
-	object1Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
+	object1Spec.RemoteVersion = new(uint64(versionOffset + 1))
 	podAutoscalers = store.List(nil)
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -618,12 +619,7 @@ func isActive(pod *corev1.Pod) bool {
 }
 
 func hasActivePod(pods []*corev1.Pod) bool {
-	for _, pod := range pods {
-		if isActive(pod) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(pods, isActive)
 }
 
 // isRunning tells whether a pod runs. A pod being deleted, such as an evicted

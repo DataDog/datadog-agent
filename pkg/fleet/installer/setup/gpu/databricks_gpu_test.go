@@ -47,7 +47,7 @@ func TestSetupGPUCheck(t *testing.T) {
 
 	setupGPUCheck(s)
 
-	assert.Equal(t, config.BoolToPtr(true), s.Config.DatadogYAML.GPUCheck.Enabled)
+	assert.Equal(t, new(true), s.Config.DatadogYAML.GPUCheck.Enabled)
 	assert.True(t, s.DelayedAgentRestartConfig.Scheduled)
 	assert.Equal(t, gpuRestartDelay, s.DelayedAgentRestartConfig.Delay)
 	assert.Equal(t, gpuRestartLogFile, s.DelayedAgentRestartConfig.LogFile)
@@ -222,7 +222,7 @@ func TestSetupTracerConfig(t *testing.T) {
 		require.NotNil(t, s.Config.ApplicationMonitoringYAML)
 		assert.Equal(t, config.APMConfigurationDefault{
 			InjectNative: "always",
-			GPUEnabled:   config.BoolToPtr(true),
+			GPUEnabled:   new(true),
 		}, s.Config.ApplicationMonitoringYAML.Default)
 	})
 
@@ -368,7 +368,7 @@ func TestSetupDatabricksLogs(t *testing.T) {
 				assert.NotContains(t, s.Config.IntegrationConfigs, "spark.d/databricks.yaml")
 				return
 			}
-			assert.Equal(t, config.BoolToPtr(true), s.Config.DatadogYAML.LogsEnabled)
+			assert.Equal(t, new(true), s.Config.DatadogYAML.LogsEnabled)
 			assert.Equal(t, tt.wantLogs, s.Config.IntegrationConfigs["spark.d/databricks.yaml"].Logs)
 			assert.Nil(t, s.Config.SystemProbeYAML)
 		})

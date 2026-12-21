@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/cgroups"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -234,8 +233,8 @@ func TestProcStatCollectorEmitsUsageAfterTwoSamples(t *testing.T) {
 		metricAgent:  metricAgent,
 		metricSource: metrics.MetricSourceAWSMicroVMEnhanced,
 		cpuStatsProvider: &sequenceCPUStatsProvider{stats: []*ServerlessContainerStats{
-			{CollectionTime: t0, CPU: &ServerlessCPUStats{Total: pointer.Ptr(uint64(1e9)), Limit: pointer.Ptr(2e9)}},
-			{CollectionTime: t0.Add(time.Second), CPU: &ServerlessCPUStats{Total: pointer.Ptr(uint64(1.1e9)), Limit: pointer.Ptr(2e9)}},
+			{CollectionTime: t0, CPU: &ServerlessCPUStats{Total: new(uint64(1e9)), Limit: new(2e9)}},
+			{CollectionTime: t0.Add(time.Second), CPU: &ServerlessCPUStats{Total: new(uint64(1.1e9)), Limit: new(2e9)}},
 		}},
 		metricPrefix: "aws.lambda.microvm.enhanced.",
 	}
@@ -278,17 +277,17 @@ func TestProcStatSnapshotResumeSuppressesInvalidRate(t *testing.T) {
 	t0 := time.Unix(100, 0)
 	collector := &Collector{}
 	collector.previousRateStats = ServerlessRateStats{
-		TotalCPU:       pointer.Ptr(uint64(2e9)),
+		TotalCPU:       new(uint64(2e9)),
 		CollectionTime: t0,
 	}
 
 	first := collector.computeEnhancedMetrics(&ServerlessContainerStats{
 		CollectionTime: t0.Add(10 * time.Second),
-		CPU:            &ServerlessCPUStats{Total: pointer.Ptr(uint64(1e9))},
+		CPU:            &ServerlessCPUStats{Total: new(uint64(1e9))},
 	})
 	second := collector.computeEnhancedMetrics(&ServerlessContainerStats{
 		CollectionTime: t0.Add(11 * time.Second),
-		CPU:            &ServerlessCPUStats{Total: pointer.Ptr(uint64(2e9))},
+		CPU:            &ServerlessCPUStats{Total: new(uint64(2e9))},
 	})
 
 	assert.True(t, isNaN(first.CPUUsage))

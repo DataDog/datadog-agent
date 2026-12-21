@@ -30,7 +30,6 @@ import (
 	commontesting "github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/common/testing"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/provider/prometheus"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	prom "github.com/DataDog/datadog-agent/pkg/util/prometheus"
 )
 
@@ -159,10 +158,10 @@ func (suite *ProviderTestSuite) SetupTest() {
 	config := &common.KubeletConfig{
 		OpenmetricsInstance: types.OpenmetricsInstance{
 			Tags:                 commontesting.InstanceTags,
-			SendHistogramBuckets: pointer.Ptr(true),
+			SendHistogramBuckets: new(true),
 			Namespace:            common.KubeletMetricsPrefix,
 		},
-		UseStatsSummaryAsSource: pointer.Ptr(false),
+		UseStatsSummaryAsSource: new(false),
 	}
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(suite.T())
 
@@ -242,7 +241,7 @@ func (suite *ProviderTestSuite) TestExpectedMetricsWithStatsSummaryAsSource() {
 
 	// Rebuild the provider with use_stats_summary_as_source enabled.
 	cfg := suite.provider.Config
-	cfg.UseStatsSummaryAsSource = pointer.Ptr(true)
+	cfg.UseStatsSummaryAsSource = new(true)
 
 	p, err := NewProvider(
 		workloadfilterfxmock.SetupMockFilter(suite.T()),

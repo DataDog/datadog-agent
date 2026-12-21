@@ -19,7 +19,6 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestPull(t *testing.T) {
@@ -104,8 +103,8 @@ func TestPull(t *testing.T) {
 							RepoDigest: "sha256:123abc",
 						},
 						Resources: workloadmeta.ContainerResources{
-							CPULimit:    pointer.Ptr(0.5),
-							MemoryLimit: pointer.Ptr(uint64(104857600)),
+							CPULimit:    new(0.5),
+							MemoryLimit: new(uint64(104857600)),
 						},
 						Runtime:   workloadmeta.ContainerRuntimeCRIO,
 						SandboxID: "pod1",
@@ -115,7 +114,7 @@ func TestPull(t *testing.T) {
 							CreatedAt:  time.Unix(0, createTime).UTC(),
 							StartedAt:  time.Unix(0, startTime).UTC(),
 							FinishedAt: time.Unix(0, finishTime).UTC(),
-							ExitCode:   pointer.Ptr(int64(0)),
+							ExitCode:   new(int64(0)),
 						},
 					},
 				},
@@ -174,11 +173,11 @@ func TestPull(t *testing.T) {
 							CreatedAt:  time.Unix(0, createTime).UTC(),
 							StartedAt:  time.Unix(0, startTime).UTC(),
 							FinishedAt: time.Unix(0, finishTime).UTC(),
-							ExitCode:   pointer.Ptr(int64(0)),
+							ExitCode:   new(int64(0)),
 						},
 						Resources: workloadmeta.ContainerResources{
-							CPULimit:    pointer.Ptr(0.5),
-							MemoryLimit: pointer.Ptr(uint64(104857600)),
+							CPULimit:    new(0.5),
+							MemoryLimit: new(uint64(104857600)),
 						},
 						PID:        12345,
 						Hostname:   "container-host",
@@ -216,7 +215,7 @@ func TestPull(t *testing.T) {
 							CreatedAt:  time.Unix(0, 0).UTC(),
 							StartedAt:  time.Unix(0, 0).UTC(),
 							FinishedAt: time.Unix(0, 0).UTC(),
-							ExitCode:   pointer.Ptr(int64(0)),
+							ExitCode:   new(int64(0)),
 						},
 					},
 				},
@@ -332,7 +331,7 @@ func TestPull(t *testing.T) {
 							CreatedAt:  time.Unix(0, createTime).UTC(),
 							StartedAt:  time.Unix(0, startTime).UTC(),
 							FinishedAt: time.Unix(0, finishTime).UTC(),
-							ExitCode:   pointer.Ptr(int64(0)),
+							ExitCode:   new(int64(0)),
 						},
 					},
 				},

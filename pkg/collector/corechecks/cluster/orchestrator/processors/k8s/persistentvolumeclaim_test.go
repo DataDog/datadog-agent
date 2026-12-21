@@ -29,7 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestPersistentVolumeClaimHandlers_BeforeCacheCheck(t *testing.T) {
@@ -174,7 +173,7 @@ func createTestPersistentVolumeClaim() *corev1.PersistentVolumeClaim {
 				},
 			},
 			VolumeName:       "elasticsearch-volume",
-			StorageClassName: pointer.Ptr("gold"),
+			StorageClassName: new("gold"),
 			VolumeMode:       &filesystem,
 			DataSource: &corev1.TypedLocalObjectReference{
 				Name: "srcpvc",

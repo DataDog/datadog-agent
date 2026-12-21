@@ -244,11 +244,7 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 			if scope.untagged {
 				return max(hostLevel, workloadLevel)
 			}
-			hostEff := hostLevel
-			if hostEff > hostMax {
-				hostEff = hostMax
-			}
-			return max(svcLevel, hostEff)
+			return max(svcLevel, min(hostLevel, hostMax))
 		}
 
 		for i := 0; i < len(sorted); {
@@ -307,14 +303,8 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 			i = j
 		}
 
-		if isOpen {
-			endTS := maxTS
-			if endTS < openStart {
-				endTS = openStart
-			}
-			if endTS > openStart {
-				intervals = append(intervals, EffectiveInterval{Start: openStart, End: endTS})
-			}
+		if isOpen && maxTS > openStart {
+			intervals = append(intervals, EffectiveInterval{Start: openStart, End: maxTS})
 		}
 
 		timelines = append(timelines, EffectiveServiceTimeline{

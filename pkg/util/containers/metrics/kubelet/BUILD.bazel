@@ -50,7 +50,6 @@ dd_agent_go_test(
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes/kubelet",
         "//pkg/util/kubernetes/kubelet/mock",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_fx//:fx",

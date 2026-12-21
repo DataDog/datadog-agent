@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1109,10 +1110,7 @@ func ownerListChunks(names []string) []schemaSQL {
 	}
 	chunks := make([]schemaSQL, 0, (len(names)+maxSchemaOwners-1)/maxSchemaOwners)
 	for i := 0; i < len(names); i += maxSchemaOwners {
-		end := i + maxSchemaOwners
-		if end > len(names) {
-			end = len(names)
-		}
+		end := min(i+maxSchemaOwners, len(names))
 		var query schemaSQL
 		query.text = query.stringList("owner", names[i:end], maxSchemaOwners)
 		chunks = append(chunks, query)
@@ -1148,10 +1146,7 @@ func objectFilterChunks(allowed map[tableKey]struct{}, columns schemaObjectColum
 
 	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
 	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
-		end := start + maxSchemaItemsPerQuery
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+maxSchemaItemsPerQuery, len(keys))
 		aliases := append([]schemaObjectColumns{columns}, joined...)
 		groups := make([][]string, len(aliases))
 		var filter schemaSQL
@@ -1225,10 +1220,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns schemaObjectColu
 
 	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
 	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
-		end := start + maxSchemaItemsPerQuery
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+maxSchemaItemsPerQuery, len(keys))
 		var groups []string
 		var filter schemaSQL
 		tableGroups := 1
@@ -1242,7 +1234,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns schemaObjectColu
 		sharedColumns := tableGroups > 1 && (end-start)%tableGroups == 0 &&
 			keys[start].conID == keys[end-1].conID && keys[start].owner == keys[end-1].owner
 		for tableStart := start; sharedColumns && tableStart < end; tableStart += columnCount {
-			for offset := 0; offset < columnCount; offset++ {
+			for offset := range columnCount {
 				key := keys[tableStart+offset]
 				if key.tableKey != keys[tableStart].tableKey || key.column != keys[start+offset].column {
 					sharedColumns = false
@@ -1637,7 +1629,7 @@ func (c *Check) sendSchemaServicesMetadata(ctx context.Context, containers map[i
 	for id := range containers {
 		containerIDs = append(containerIDs, id)
 	}
-	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
+	slices.Sort(containerIDs)
 	metadata := make([]schemaServiceContainer, 0, len(containers))
 	for _, id := range containerIDs {
 		// Every user-created PDB has a default service, but CONTAINER_DATA can hide it from the root.
@@ -2088,7 +2080,7 @@ func (c *Check) objectIdentities(ctx context.Context, template string, ownerList
 	for conID := range containerSet {
 		containerIDs = append(containerIDs, conID)
 	}
-	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
+	slices.Sort(containerIDs)
 	for _, conID := range containerIDs {
 		for _, ownerList := range ownerLists {
 			remaining := limit + 1 - len(byContainer[conID])
@@ -2283,10 +2275,7 @@ func ownerListForKeys(keys []tableKey) schemaSQL {
 
 func forEachTablePage(keys []tableKey, pageSize int, process func([]tableKey) error) error {
 	for start := 0; start < len(keys); {
-		end := start + pageSize
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+pageSize, len(keys))
 		for i := start + 1; i < end; i++ {
 			if keys[i].conID != keys[start].conID {
 				end = i
@@ -2462,7 +2451,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 	for conID := range containerIDSet {
 		containerIDs = append(containerIDs, conID)
 	}
-	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
+	slices.Sort(containerIDs)
 
 	tablesTotal, viewsTotal := 0, 0
 	var collectionErr error

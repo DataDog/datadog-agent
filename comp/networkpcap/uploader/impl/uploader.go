@@ -221,9 +221,7 @@ func (u *pcapUploader) Upload(ctx context.Context, req uploader.UploadRequest) e
 		if endpoint.IsMRF && !mrfActive {
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			endpointURL := buildURL(endpoint)
 			sent, err := u.sendWithRetries(ctx, endpoint, endpointURL, req)
 			u.metrics.recordResult(endpoint, sent, err)
@@ -236,7 +234,7 @@ func (u *pcapUploader) Upload(ctx context.Context, req uploader.UploadRequest) e
 				errs = append(errs, fmt.Errorf("%s: %w", endpointURL, err))
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return errors.Join(errs...)

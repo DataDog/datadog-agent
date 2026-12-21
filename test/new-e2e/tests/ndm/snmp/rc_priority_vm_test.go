@@ -8,6 +8,7 @@ package snmp
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,10 +176,5 @@ func probeSeries(c require.TestingT, fakeIntake *components.FakeIntake, ip strin
 }
 
 func hasTag(series *aggregator.MetricSeries, tag string) bool {
-	for _, t := range series.Tags {
-		if t == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(series.Tags, tag)
 }

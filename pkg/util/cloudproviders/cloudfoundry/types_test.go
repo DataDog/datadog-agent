@@ -14,8 +14,6 @@ import (
 	"code.cloudfoundry.org/bbs/models"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 	"github.com/stretchr/testify/assert"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var v3App1 = resource.App{
@@ -24,8 +22,8 @@ var v3App1 = resource.App{
 	Resource:      resource.Resource{GUID: "random_app_guid"},
 	Relationships: resource.AppRelationships{Space: resource.ToOneRelationship{Data: &resource.Relationship{GUID: "space_guid_1"}}},
 	Metadata: &resource.Metadata{
-		Labels:      map[string]*string{"tags.datadoghq.com/env": pointer.Ptr("test-env"), "toto": pointer.Ptr("tata")},
-		Annotations: map[string]*string{"tags.datadoghq.com/service": pointer.Ptr("test-service"), "foo": pointer.Ptr("bar")},
+		Labels:      map[string]*string{"tags.datadoghq.com/env": new("test-env"), "toto": new("tata")},
+		Annotations: map[string]*string{"tags.datadoghq.com/service": new("test-service"), "foo": new("bar")},
 	},
 }
 
@@ -64,7 +62,7 @@ var v3Org2 = resource.Organization{
 
 var cfOrgQuota1 = resource.OrganizationQuota{
 	Name:     "org_quota_name_1",
-	Apps:     resource.AppsQuota{TotalMemoryInMB: pointer.Ptr(10240)},
+	Apps:     resource.AppsQuota{TotalMemoryInMB: new(10240)},
 	Resource: resource.Resource{GUID: "org_quota_guid_1"},
 }
 
@@ -455,9 +453,9 @@ func TestIsAllowedTag(t *testing.T) {
 
 func TestExtractTagsFromAppMeta(t *testing.T) {
 	tags := extractTagsFromAppMeta(map[string]*string{
-		"tags.datadoghq.com/env":     pointer.Ptr("prod"),
+		"tags.datadoghq.com/env":     new("prod"),
 		"tags.datadoghq.com/service": nil,
-		"team":                       pointer.Ptr("ignored"),
+		"team":                       new("ignored"),
 	})
 	assert.Equal(t, []string{"env:prod"}, tags)
 }

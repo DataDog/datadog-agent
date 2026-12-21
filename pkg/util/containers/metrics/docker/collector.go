@@ -23,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -233,17 +232,17 @@ func computeMemoryLimit(containerStats *provider.ContainerStats, spec *container
 	}
 
 	if spec.HostConfig.Memory > 0 {
-		containerStats.Memory.Limit = pointer.Ptr(float64(spec.HostConfig.Memory))
+		containerStats.Memory.Limit = new(float64(spec.HostConfig.Memory))
 	}
 }
 
 func convertNetworkStats(stats *container.StatsResponse) *provider.ContainerNetworkStats {
 	containerNetworkStats := &provider.ContainerNetworkStats{
 		Timestamp:   stats.Read,
-		BytesSent:   pointer.Ptr(0.0),
-		BytesRcvd:   pointer.Ptr(0.0),
-		PacketsSent: pointer.Ptr(0.0),
-		PacketsRcvd: pointer.Ptr(0.0),
+		BytesSent:   new(0.0),
+		BytesRcvd:   new(0.0),
+		PacketsSent: new(0.0),
+		PacketsRcvd: new(0.0),
 		Interfaces:  make(map[string]provider.InterfaceNetStats),
 	}
 
@@ -254,10 +253,10 @@ func convertNetworkStats(stats *container.StatsResponse) *provider.ContainerNetw
 		*containerNetworkStats.PacketsRcvd += float64(netStats.RxPackets)
 
 		ifNetStats := provider.InterfaceNetStats{
-			BytesSent:   pointer.Ptr(float64(netStats.TxBytes)),
-			BytesRcvd:   pointer.Ptr(float64(netStats.RxBytes)),
-			PacketsSent: pointer.Ptr(float64(netStats.TxPackets)),
-			PacketsRcvd: pointer.Ptr(float64(netStats.RxPackets)),
+			BytesSent:   new(float64(netStats.TxBytes)),
+			BytesRcvd:   new(float64(netStats.RxBytes)),
+			PacketsSent: new(float64(netStats.TxPackets)),
+			PacketsRcvd: new(float64(netStats.RxPackets)),
 		}
 		containerNetworkStats.Interfaces[ifname] = ifNetStats
 	}

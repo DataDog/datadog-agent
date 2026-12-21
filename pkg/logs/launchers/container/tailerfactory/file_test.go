@@ -36,7 +36,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var platformDockerLogsBasePath string
@@ -82,13 +81,13 @@ func ecsManagedInstancesDaemonModeSetup(t *testing.T) *factory {
 
 func testAdaptiveSamplingOptions(enabled bool) *config.SourceAdaptiveSamplingOptions {
 	return &config.SourceAdaptiveSamplingOptions{
-		Enabled:                pointer.Ptr(enabled),
-		MaxPatterns:            pointer.Ptr(321),
-		RateLimit:              pointer.Ptr(2.5),
-		BurstSize:              pointer.Ptr(17.5),
-		MatchThreshold:         pointer.Ptr(0.75),
-		TokenizerMaxInputBytes: pointer.Ptr(512),
-		ProtectImportantLogs:   pointer.Ptr(false),
+		Enabled:                new(enabled),
+		MaxPatterns:            new(321),
+		RateLimit:              new(2.5),
+		BurstSize:              new(17.5),
+		MatchThreshold:         new(0.75),
+		TokenizerMaxInputBytes: new(512),
+		ProtectImportantLogs:   new(false),
 		Include: []*config.AdaptiveSamplingRule{
 			{Regex: "foo.*bar"},
 			{Sample: "my 123 fun log sample"},
@@ -182,7 +181,7 @@ func TestMakeFileSource_docker_success(t *testing.T) {
 		Source:                       "src",
 		Service:                      "svc",
 		Tags:                         []string{"tag!"},
-		AutoMultiLine:                pointer.Ptr(true),
+		AutoMultiLine:                new(true),
 		AutoMultiLineSampleSize:      123,
 		AutoMultiLineMatchThreshold:  0.123,
 		ExperimentalAdaptiveSampling: adaptiveSampling,
@@ -265,7 +264,7 @@ func TestMakeFileSource_podman_success(t *testing.T) {
 		Source:                      "src",
 		Service:                     "svc",
 		Tags:                        []string{"tag!"},
-		AutoMultiLine:               pointer.Ptr(true),
+		AutoMultiLine:               new(true),
 		AutoMultiLineSampleSize:     321,
 		AutoMultiLineMatchThreshold: 0.321,
 	})
@@ -728,7 +727,7 @@ func TestMakeK8sSource(t *testing.T) {
 				Source:                       "src",
 				Service:                      "svc",
 				Tags:                         []string{"tag!"},
-				AutoMultiLine:                pointer.Ptr(true),
+				AutoMultiLine:                new(true),
 				AutoMultiLineSampleSize:      123,
 				AutoMultiLineMatchThreshold:  0.123,
 				ExperimentalAdaptiveSampling: adaptiveSampling,

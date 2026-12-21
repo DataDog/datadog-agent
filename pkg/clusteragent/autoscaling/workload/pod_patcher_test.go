@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -261,7 +260,7 @@ func patcherTestStoreWithData() *store {
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
 				Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
-					{Name: "*", Enabled: pointer.Ptr(true)},
+					{Name: "*", Enabled: new(true)},
 				},
 			},
 		},
@@ -505,7 +504,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("100m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("64Mi")},
@@ -539,7 +538,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 					InitContainers: []corev1.Container{
 						{
 							Name:          "init-sidecar-container",
-							RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+							RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 							Resources: corev1.ResourceRequirements{
 								Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 								Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -571,7 +570,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 					}},
 					Containers: []corev1.Container{{
 						Name: "main-container",
@@ -600,7 +599,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -635,7 +634,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -668,7 +667,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -765,7 +764,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("200m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -798,7 +797,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("400m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("256Mi")},
@@ -1439,7 +1438,7 @@ func TestPatchPod(t *testing.T) {
 					InitContainers: []corev1.Container{
 						{
 							Name:          "init-sidecar",
-							RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+							RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 							Resources: corev1.ResourceRequirements{
 								Limits:   corev1.ResourceList{"cpu": resource.MustParse("100m")},
 								Requests: corev1.ResourceList{"memory": resource.MustParse("64Mi")},

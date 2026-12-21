@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/metricsstore"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestBaseAutoscalerTags(t *testing.T) {
@@ -942,10 +941,10 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 						},
 						ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 							ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 						},
 					},
@@ -973,10 +972,10 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 						},
 						ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 							ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							Update: &datadoghqcommon.DatadogPodAutoscalerUpdatePolicy{
 								Strategy: datadoghqcommon.DatadogPodAutoscalerDisabledUpdateStrategy,
@@ -1002,8 +1001,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 						Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-							MinReplicas: pointer.Ptr(int32(2)),
-							MaxReplicas: pointer.Ptr(int32(10)),
+							MinReplicas: new(int32(2)),
+							MaxReplicas: new(int32(10)),
 						},
 					},
 				}.Build()
@@ -1042,7 +1041,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 						Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-							MaxReplicas: pointer.Ptr(int32(20)),
+							MaxReplicas: new(int32(20)),
 						},
 					},
 				}.Build()
@@ -1144,7 +1143,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 								},
 								{
 									Name:                "disabled",
-									Enabled:             pointer.Ptr(false),
+									Enabled:             new(false),
 									ControlledResources: []corev1.ResourceName{corev1.ResourceMemory},
 								},
 							},
@@ -1521,8 +1520,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 					},
-					ScaledReplicas:  pointer.Ptr(int32(6)),
-					EvictedReplicas: pointer.Ptr(int32(2)),
+					ScaledReplicas:  new(int32(6)),
+					EvictedReplicas: new(int32(2)),
 				}.Build()
 				return &internal
 			},
@@ -1566,7 +1565,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Name: corev1.ResourceCPU,
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(70)),
+										Utilization: new(int32(70)),
 									},
 								},
 							},
@@ -1614,7 +1613,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Container: "webserver",
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(63)),
+										Utilization: new(int32(63)),
 									},
 								},
 							},
@@ -1794,7 +1793,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Name: corev1.ResourceCPU,
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(80)),
+										Utilization: new(int32(80)),
 									},
 								},
 							},
@@ -1805,7 +1804,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Container: "sidecar",
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(55)),
+										Utilization: new(int32(55)),
 									},
 								},
 							},

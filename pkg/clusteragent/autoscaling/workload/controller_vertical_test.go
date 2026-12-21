@@ -37,7 +37,6 @@ import (
 	workloadpatcher "github.com/DataDog/datadog-agent/pkg/clusteragent/patcher"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
@@ -147,7 +146,7 @@ func (f *verticalControllerFixture) runSync(args verticalTestArgs) {
 		Namespace:          ns,
 		Name:               args.targetName + "-autoscaler",
 		TargetGVK:          gvk,
-		CurrentReplicas:    pointer.Ptr[int32](3),
+		CurrentReplicas:    new(int32(3)),
 		VerticalLastAction: args.lastAction,
 		Spec: &datadoghq.DatadogPodAutoscalerSpec{
 			TargetRef: v2.CrossVersionObjectReference{
@@ -214,7 +213,7 @@ func (f *verticalControllerFixture) createTarget(ns, name, kind string) {
 			TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 			Spec: appsv1.DeploymentSpec{
-				Replicas: pointer.Ptr(int32(3)),
+				Replicas: new(int32(3)),
 				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}}},
 			},
 		})
@@ -238,7 +237,7 @@ func (f *verticalControllerFixture) createTarget(ns, name, kind string) {
 			TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 			Spec: appsv1.StatefulSetSpec{
-				Replicas: pointer.Ptr(int32(3)),
+				Replicas: new(int32(3)),
 				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}}},
 			},
 		})

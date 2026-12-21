@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -129,10 +130,8 @@ func shouldReconnect(err error) bool {
 	// A cleanup failure must still trigger recovery when the query also failed.
 	switch wrapped := err.(type) {
 	case interface{ Unwrap() []error }:
-		for _, cause := range wrapped.Unwrap() {
-			if shouldReconnect(cause) {
-				return true
-			}
+		if slices.ContainsFunc(wrapped.Unwrap(), shouldReconnect) {
+			return true
 		}
 	case interface{ Unwrap() error }:
 		if shouldReconnect(wrapped.Unwrap()) {

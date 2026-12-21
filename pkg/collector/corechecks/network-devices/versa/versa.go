@@ -11,6 +11,7 @@ package versa
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -525,22 +526,22 @@ func (v *VersaCheck) Configure(senderManager sender.SenderManager, integrationCo
 	var instanceConfig checkCfg
 
 	// Set defaults before unmarshalling
-	instanceConfig.CollectHardwareMetrics = boolPointer(true)
-	instanceConfig.SendDeviceMetadata = boolPointer(true)
-	instanceConfig.SendInterfaceMetadata = boolPointer(false)
-	instanceConfig.CollectDirectorInterfaceMetrics = boolPointer(false)
+	instanceConfig.CollectHardwareMetrics = new(true)
+	instanceConfig.SendDeviceMetadata = new(true)
+	instanceConfig.SendInterfaceMetadata = new(false)
+	instanceConfig.CollectDirectorInterfaceMetrics = new(false)
 
-	instanceConfig.CollectSLAMetrics = boolPointer(false)
-	instanceConfig.CollectTunnelMetrics = boolPointer(false)
-	instanceConfig.CollectLinkMetrics = boolPointer(false)
-	instanceConfig.CollectApplicationsByApplianceMetrics = boolPointer(false)
-	instanceConfig.CollectTopUserMetrics = boolPointer(false)
-	instanceConfig.CollectQoSMetrics = boolPointer(false)
-	instanceConfig.CollectCircuitQoSMetrics = boolPointer(false)
-	instanceConfig.CollectDIAMetrics = boolPointer(false)
-	instanceConfig.CollectSiteMetrics = boolPointer(false)
-	instanceConfig.CollectInterfaceMetrics = boolPointer(false)
-	instanceConfig.SendInterfaceMetadataFromAnalytics = boolPointer(false)
+	instanceConfig.CollectSLAMetrics = new(false)
+	instanceConfig.CollectTunnelMetrics = new(false)
+	instanceConfig.CollectLinkMetrics = new(false)
+	instanceConfig.CollectApplicationsByApplianceMetrics = new(false)
+	instanceConfig.CollectTopUserMetrics = new(false)
+	instanceConfig.CollectQoSMetrics = new(false)
+	instanceConfig.CollectCircuitQoSMetrics = new(false)
+	instanceConfig.CollectDIAMetrics = new(false)
+	instanceConfig.CollectSiteMetrics = new(false)
+	instanceConfig.CollectInterfaceMetrics = new(false)
+	instanceConfig.SendInterfaceMetadataFromAnalytics = new(false)
 
 	err = yaml.Unmarshal(rawInstance, &instanceConfig)
 	if err != nil {
@@ -626,10 +627,8 @@ func (v *VersaCheck) collectsLookbackTimeseries() bool {
 		if q.enabled == nil || !*q.enabled {
 			continue
 		}
-		for _, endpoint := range q.endpoints {
-			if client.HasTimeseriesLayout(endpoint) {
-				return true
-			}
+		if slices.ContainsFunc(q.endpoints, client.HasTimeseriesLayout) {
+			return true
 		}
 	}
 	return false
@@ -922,10 +921,6 @@ func generateDeviceNameToIPMap(deviceMetadata []devicemetadata.DeviceMetadata) m
 		}
 	}
 	return deviceNameToIPMap
-}
-
-func boolPointer(b bool) *bool {
-	return &b
 }
 
 // Factory creates a new check factory

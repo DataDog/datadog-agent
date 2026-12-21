@@ -7,6 +7,7 @@ package ndmdiscoveryimpl
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -138,10 +139,8 @@ func TestSchedulerTriggerRescansTheChunksAResumeWouldSkip(t *testing.T) {
 // scannedFirstAddress reports whether any scan covered the range's first address.
 func scannedFirstAddress(scanner *recordingScanner) bool {
 	for _, call := range scanner.recorded() {
-		for _, target := range call.Targets {
-			if target == "10.0.0.0" {
-				return true
-			}
+		if slices.Contains(call.Targets, "10.0.0.0") {
+			return true
 		}
 	}
 	return false

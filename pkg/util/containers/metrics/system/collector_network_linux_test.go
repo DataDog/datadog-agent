@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 	"github.com/DataDog/datadog-agent/pkg/util/testutil"
 )
@@ -44,16 +43,16 @@ func TestCollectNetworkStats(t *testing.T) {
 			stat: provider.ContainerNetworkStats{
 				Interfaces: map[string]provider.InterfaceNetStats{
 					"eth0": {
-						BytesRcvd:   pointer.Ptr(1345.0),
-						PacketsRcvd: pointer.Ptr(10.0),
-						BytesSent:   pointer.Ptr(0.0),
-						PacketsSent: pointer.Ptr(0.0),
+						BytesRcvd:   new(1345.0),
+						PacketsRcvd: new(10.0),
+						BytesSent:   new(0.0),
+						PacketsSent: new(0.0),
 					},
 				},
-				BytesRcvd:   pointer.Ptr(1345.0),
-				PacketsRcvd: pointer.Ptr(10.0),
-				BytesSent:   pointer.Ptr(0.0),
-				PacketsSent: pointer.Ptr(0.0),
+				BytesRcvd:   new(1345.0),
+				PacketsRcvd: new(10.0),
+				BytesSent:   new(0.0),
+				PacketsSent: new(0.0),
 			},
 		},
 		// Multiple docker networks
@@ -69,22 +68,22 @@ func TestCollectNetworkStats(t *testing.T) {
 			stat: provider.ContainerNetworkStats{
 				Interfaces: map[string]provider.InterfaceNetStats{
 					"eth0": {
-						BytesRcvd:   pointer.Ptr(648.0),
-						PacketsRcvd: pointer.Ptr(8.0),
-						BytesSent:   pointer.Ptr(0.0),
-						PacketsSent: pointer.Ptr(0.0),
+						BytesRcvd:   new(648.0),
+						PacketsRcvd: new(8.0),
+						BytesSent:   new(0.0),
+						PacketsSent: new(0.0),
 					},
 					"eth1": {
-						BytesRcvd:   pointer.Ptr(1478.0),
-						PacketsRcvd: pointer.Ptr(19.0),
-						BytesSent:   pointer.Ptr(182.0),
-						PacketsSent: pointer.Ptr(3.0),
+						BytesRcvd:   new(1478.0),
+						PacketsRcvd: new(19.0),
+						BytesSent:   new(182.0),
+						PacketsSent: new(3.0),
 					},
 				},
-				BytesRcvd:   pointer.Ptr(2126.0),
-				PacketsRcvd: pointer.Ptr(27.0),
-				BytesSent:   pointer.Ptr(182.0),
-				PacketsSent: pointer.Ptr(3.0),
+				BytesRcvd:   new(2126.0),
+				PacketsRcvd: new(27.0),
+				BytesSent:   new(182.0),
+				PacketsSent: new(3.0),
 			},
 		},
 	} {

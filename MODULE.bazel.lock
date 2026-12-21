@@ -2524,11 +2524,6 @@
           "importpath": "sigs.k8s.io/kubectl-validate",
           "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
           "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
-        },
-        {
-          "importpath": "github.com/envoyproxy/go-control-plane",
-          "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
-          "version": "v0.14.1-0.20260409050421-3f47accd6e14"
         }
       ],
       "required_mod_files_v1": [

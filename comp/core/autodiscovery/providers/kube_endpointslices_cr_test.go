@@ -9,6 +9,7 @@ package providers
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"testing"
 
@@ -54,13 +55,9 @@ func (m *mockTemplateStore) AllTemplatesByService() map[string][]integration.Con
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make(map[string][]integration.Config, len(m.templates))
-	for k, v := range m.templates {
-		out[k] = v
-	}
+	maps.Copy(out, m.templates)
 	return out
 }
-
-func strPtr(s string) *string { return &s }
 
 func newTestLister(slices ...*discv1.EndpointSlice) discv1listers.EndpointSliceLister {
 	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -125,8 +122,8 @@ func TestCRProvider_Collect(t *testing.T) {
 			},
 			slices: []*discv1.EndpointSlice{
 				makeTestSlice("default", "my-svc", "uid-1", []discv1.Endpoint{
-					{Addresses: []string{"10.0.0.1"}, NodeName: strPtr("node-1")},
-					{Addresses: []string{"10.0.0.2"}, NodeName: strPtr("node-2")},
+					{Addresses: []string{"10.0.0.1"}, NodeName: new("node-1")},
+					{Addresses: []string{"10.0.0.2"}, NodeName: new("node-2")},
 				}),
 			},
 			wantNames:            []string{"redisdb", "redisdb"},
@@ -142,7 +139,7 @@ func TestCRProvider_Collect(t *testing.T) {
 			},
 			slices: []*discv1.EndpointSlice{
 				makeTestSlice("default", "my-svc", "uid-1", []discv1.Endpoint{
-					{Addresses: []string{"10.0.0.1"}, NodeName: strPtr("node-1")},
+					{Addresses: []string{"10.0.0.1"}, NodeName: new("node-1")},
 				}),
 			},
 			wantNames:            []string{"redisdb", "http_check"},

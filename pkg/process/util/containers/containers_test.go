@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -105,8 +104,8 @@ func TestGetContainers(t *testing.T) {
 			StartedAt: testTime,
 		},
 		Resources: workloadmeta.ContainerResources{
-			CPURequest:    pointer.Ptr(500.0),
-			MemoryRequest: pointer.Ptr[uint64](300),
+			CPURequest:    new(500.0),
+			MemoryRequest: new(uint64(300)),
 		},
 	})
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, "cID1"), "fake", []string{"low:common"}, []string{"orch:orch1"}, []string{"id:container1"}, nil)
@@ -195,7 +194,7 @@ func TestGetContainers(t *testing.T) {
 	cID5Metrics.NetworkStats.Timestamp = testTime
 	cID5Metrics.PIDs = []int{6, 7}
 	cID5Metrics.ContainerStats.Memory.WorkingSet = nil
-	cID5Metrics.ContainerStats.Memory.CommitBytes = pointer.Ptr(355.0)
+	cID5Metrics.ContainerStats.Memory.CommitBytes = new(355.0)
 	metricsCollector.SetContainerEntry("cID5", cID5Metrics)
 	metadataProvider.Set(&workloadmeta.Container{
 		EntityID: workloadmeta.EntityID{
@@ -503,17 +502,17 @@ func TestGetContainers(t *testing.T) {
 	// Step 2: Test proper rate computation
 	//
 	cID1Metrics.ContainerStats.Timestamp = testTime.Add(10 * time.Second)
-	cID1Metrics.ContainerStats.CPU.User = pointer.Ptr(6000000000.0)
-	cID1Metrics.ContainerStats.CPU.System = pointer.Ptr(4000000000.0)
-	cID1Metrics.ContainerStats.CPU.Total = pointer.Ptr(2000000000.0)
-	cID1Metrics.ContainerStats.IO.ReadBytes = pointer.Ptr(400.0)
-	cID1Metrics.ContainerStats.IO.WriteBytes = pointer.Ptr(800.0)
-	cID1Metrics.ContainerStats.Memory.UsageTotal = pointer.Ptr(43000.0)
+	cID1Metrics.ContainerStats.CPU.User = new(6000000000.0)
+	cID1Metrics.ContainerStats.CPU.System = new(4000000000.0)
+	cID1Metrics.ContainerStats.CPU.Total = new(2000000000.0)
+	cID1Metrics.ContainerStats.IO.ReadBytes = new(400.0)
+	cID1Metrics.ContainerStats.IO.WriteBytes = new(800.0)
+	cID1Metrics.ContainerStats.Memory.UsageTotal = new(43000.0)
 	cID1Metrics.NetworkStats.Timestamp = testTime.Add(10 * time.Second)
-	cID1Metrics.NetworkStats.BytesRcvd = pointer.Ptr(83.0)
-	cID1Metrics.NetworkStats.BytesSent = pointer.Ptr(82.0)
-	cID1Metrics.NetworkStats.PacketsRcvd = pointer.Ptr(821.0)
-	cID1Metrics.NetworkStats.PacketsSent = pointer.Ptr(820.0)
+	cID1Metrics.NetworkStats.BytesRcvd = new(83.0)
+	cID1Metrics.NetworkStats.BytesSent = new(82.0)
+	cID1Metrics.NetworkStats.PacketsRcvd = new(821.0)
+	cID1Metrics.NetworkStats.PacketsSent = new(820.0)
 	metricsCollector.SetContainerEntry("cID1", cID1Metrics)
 
 	// Remove one container from previous rates

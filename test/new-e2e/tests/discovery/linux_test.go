@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -673,7 +674,7 @@ func (s *linuxTestSuite) validateCapabilities() {
 	t.Logf("system-probe-lite /proc/%s/status cap fields:\n%s", pidStr,
 		func() string {
 			var lines []string
-			for _, l := range strings.Split(status, "\n") {
+			for l := range strings.SplitSeq(status, "\n") {
 				if strings.HasPrefix(l, "Cap") {
 					lines = append(lines, l)
 				}
@@ -697,9 +698,9 @@ func (s *linuxTestSuite) validateCapabilities() {
 
 func parseCapField(t *testing.T, status, field string) uint64 {
 	t.Helper()
-	for _, line := range strings.Split(status, "\n") {
-		if strings.HasPrefix(line, field+":") {
-			hexStr := strings.TrimSpace(strings.TrimPrefix(line, field+":"))
+	for line := range strings.SplitSeq(status, "\n") {
+		if after, ok := strings.CutPrefix(line, field+":"); ok {
+			hexStr := strings.TrimSpace(after)
 			val, err := strconv.ParseUint(hexStr, 16, 64)
 			require.NoErrorf(t, err, "failed to parse %s value %q", field, hexStr)
 			return val
@@ -742,8 +743,8 @@ func (s *linuxTestSuite) startServicesFromList(servicesList []string) {
 }
 
 func (s *linuxTestSuite) stopServicesFromList(servicesList []string) {
-	for i := len(servicesList) - 1; i >= 0; i-- {
-		service := servicesList[i]
+	for _, service := range slices.Backward(servicesList) {
+
 		s.Env().RemoteHost.MustExecute("sudo systemctl stop " + service)
 	}
 }

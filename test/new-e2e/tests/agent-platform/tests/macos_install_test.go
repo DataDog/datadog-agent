@@ -312,10 +312,10 @@ func macosLaunchdPID(t require.TestingT, client *common.MacOSTestClient, label s
 	out, err := client.Execute("sudo launchctl print " + label)
 	require.NoError(t, err)
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "pid = ") {
-			pid, err := strconv.Atoi(strings.TrimPrefix(line, "pid = "))
+		if after, ok := strings.CutPrefix(line, "pid = "); ok {
+			pid, err := strconv.Atoi(after)
 			require.NoError(t, err)
 			return pid
 		}
@@ -807,7 +807,7 @@ func (m *macosInstallSuite) TestIntegrationsCommand() {
 	assert.NoError(m.T(), err)
 	freezeEntry := regexp.MustCompile(`^([a-zA-Z0-9._-]+)==`)
 	var sawFreezeEntry, sawBasePackage bool
-	for _, line := range strings.Split(freezeOutput, "\n") {
+	for line := range strings.SplitSeq(freezeOutput, "\n") {
 		matches := freezeEntry.FindStringSubmatch(strings.TrimSpace(line))
 		if matches == nil {
 			continue

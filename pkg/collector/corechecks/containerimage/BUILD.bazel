@@ -42,7 +42,6 @@ dd_agent_go_test(
         "//pkg/aggregator/mocksender",
         "//pkg/config/mock",
         "//pkg/util/hostname",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//contimage",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",

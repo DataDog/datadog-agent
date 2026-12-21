@@ -75,7 +75,7 @@ func (ra *remoteAgentRegistry) collectHealth(ctx context.Context) []remotehealth
 		return agent.GetHealthIssues(ctx, &healthprovider.GetHealthIssuesRequest{}, opts...)
 	}
 	processor := func(agent remoteagentregistry.RegisteredAgent, response *healthprovider.GetHealthIssuesResponse, err error) healthResult {
-		out := healthResult{sessionID: agent.SessionID, Snapshot: remotehealth.Snapshot{Owner: agent.Flavor, Failed: err != nil}}
+		out := healthResult{sessionID: agent.SessionID, Owner: agent.Flavor, Failed: err != nil}
 		if err != nil {
 			log.Debugf("Failed to query %s for health: %v", agent.Flavor, err)
 			return out

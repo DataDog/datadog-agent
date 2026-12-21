@@ -86,7 +86,6 @@ dd_agent_go_test(
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/autoscalers",
         "//pkg/util/log",
-        "//pkg/util/pointer",
         "//pkg/util/testutil",
         "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_watermarkpodautoscaler_apis//datadoghq/v1alpha1",

@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
@@ -771,7 +770,7 @@ func TestApplyVerticalConstraints_AllFeatures(t *testing.T) {
 					corev1.ResourceCPU:    resource.MustParse("50m"),
 					corev1.ResourceMemory: resource.MustParse("64Mi"),
 				},
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesRequestsOnly),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesRequestsOnly),
 			},
 			{
 				// Specific for "app": new top-level MinAllowed/MaxAllowed (apply to both requests and limits)
@@ -781,7 +780,7 @@ func TestApplyVerticalConstraints_AllFeatures(t *testing.T) {
 			},
 			{
 				Name:    "disabled",
-				Enabled: pointer.Ptr(false),
+				Enabled: new(false),
 			},
 			{
 				Name:                "filtered",
@@ -870,7 +869,7 @@ func TestApplyVerticalConstraints_CPURequestsRemoveLimits(t *testing.T) {
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 			{
 				Name:             "app",
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
 			},
 		},
 	}
@@ -925,7 +924,7 @@ func TestApplyVerticalConstraints_CPURequestsRemoveLimits_PerContainer(t *testin
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 			{
 				Name:             "app",
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
 			},
 			{
 				// Plain constraint, no CPU-limit removal requested.
@@ -1490,7 +1489,7 @@ func TestApplyVerticalConstraints_RuntimeValuesFiltered(t *testing.T) {
 
 	constraints := &datadoghqcommon.DatadogPodAutoscalerConstraints{
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
-			{Name: "disabled", Enabled: pointer.Ptr(false)},
+			{Name: "disabled", Enabled: new(false)},
 		},
 	}
 

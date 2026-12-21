@@ -17,7 +17,6 @@ import (
 
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestExtractECSTask(t *testing.T) {
@@ -81,7 +80,7 @@ func TestExtractECSTask(t *testing.T) {
 					Health: &workloadmeta.ContainerHealthStatus{
 						Status:   "HEALTHY",
 						Since:    &now,
-						ExitCode: pointer.Ptr(int64(2)),
+						ExitCode: new(int64(2)),
 					},
 					Type: "NORMAL",
 				},

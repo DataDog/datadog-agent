@@ -8,6 +8,7 @@
 package redact
 
 import (
+	"maps"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,9 +28,7 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 		}
 	}
 	scrubMap(fields, scrubber, false)
-	for key, value := range fields {
-		r.Object[key] = value
-	}
+	maps.Copy(r.Object, fields)
 }
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.

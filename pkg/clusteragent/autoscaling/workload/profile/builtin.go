@@ -21,7 +21,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -63,7 +62,7 @@ var (
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](1),
+						MinReplicas: new(int32(1)),
 					},
 					Objectives: []datadoghqcommon.DatadogPodAutoscalerObjective{
 						{
@@ -72,7 +71,7 @@ var (
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 									Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-									Utilization: pointer.Ptr[int32](85),
+									Utilization: new(int32(85)),
 								},
 							},
 						},
@@ -116,7 +115,7 @@ var (
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](2),
+						MinReplicas: new(int32(2)),
 					},
 					Objectives: []datadoghqcommon.DatadogPodAutoscalerObjective{
 						{
@@ -125,7 +124,7 @@ var (
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 									Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-									Utilization: pointer.Ptr[int32](70),
+									Utilization: new(int32(70)),
 								},
 							},
 						},
@@ -169,7 +168,7 @@ var (
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](3),
+						MinReplicas: new(int32(3)),
 					},
 					Objectives: []datadoghqcommon.DatadogPodAutoscalerObjective{
 						{
@@ -178,7 +177,7 @@ var (
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 									Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-									Utilization: pointer.Ptr[int32](60),
+									Utilization: new(int32(60)),
 								},
 							},
 						},
@@ -220,7 +219,7 @@ var (
 						Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 							{
 								Name:    "*",
-								Enabled: pointer.Ptr(true),
+								Enabled: new(true),
 							},
 						},
 					},

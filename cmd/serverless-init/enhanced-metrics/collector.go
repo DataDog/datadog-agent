@@ -18,7 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/cgroups"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	systemutils "github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -193,7 +192,7 @@ func convertCgroupStats(stats *cgroups.Stats, collectionTime time.Time) *Serverl
 	// only set when cgroup reports CPU.Total.
 	var total *uint64
 	if stats.CPU.Total != nil {
-		total = pointer.Ptr(*stats.CPU.Total)
+		total = new(*stats.CPU.Total)
 	}
 
 	serverlessStats.CPU.Total = total
@@ -245,7 +244,7 @@ func computeCPULimit(stats *cgroups.CPUStats, hostCPUCount int) *float64 {
 	}
 
 	if stats.CPUCount != nil && *stats.CPUCount != uint64(hostCPUCount) {
-		limit = pointer.Ptr(float64(*stats.CPUCount))
+		limit = new(float64(*stats.CPUCount))
 	}
 
 	if stats.SchedulerQuota != nil && stats.SchedulerPeriod != nil {
@@ -257,7 +256,7 @@ func computeCPULimit(stats *cgroups.CPUStats, hostCPUCount int) *float64 {
 	}
 
 	if limit == nil {
-		limit = pointer.Ptr(float64(hostCPUCount))
+		limit = new(float64(hostCPUCount))
 	}
 
 	log.Debugf("CPU limit: %.3f cores", *limit)

@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/util/ecs/metadata/testutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestGetTasks(t *testing.T) {
@@ -285,7 +284,7 @@ var expected = &Task{
 			Health: &HealthStatus{
 				Status:   "HEALTHY",
 				Since:    "2023-11-20T12:11:16.383262018Z",
-				ExitCode: pointer.Ptr(int64(-1)),
+				ExitCode: new(int64(-1)),
 			},
 			Volumes: []Volume{
 				{

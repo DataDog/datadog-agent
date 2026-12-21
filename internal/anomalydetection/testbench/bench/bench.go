@@ -921,8 +921,8 @@ func (tb *Bench) recordServiceTagsLocked(tags []string) {
 		tb.scenarioServices = make(map[string]struct{})
 	}
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "service:") {
-			svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:"))
+		if value, ok := strings.CutPrefix(tag, "service:"); ok {
+			svc := strings.TrimSpace(value)
 			if svc != "" {
 				tb.scenarioServices[svc] = struct{}{}
 			}
@@ -954,8 +954,8 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 				continue
 			}
 			ref.Tags.ForEach(func(tag string) {
-				if strings.HasPrefix(tag, "service:") {
-					if svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:")); svc != "" {
+				if value, ok := strings.CutPrefix(tag, "service:"); ok {
+					if svc := strings.TrimSpace(value); svc != "" {
 						set[svc] = struct{}{}
 					}
 				}

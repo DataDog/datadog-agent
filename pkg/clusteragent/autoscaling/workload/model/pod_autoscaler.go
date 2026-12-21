@@ -19,7 +19,6 @@ import (
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
@@ -399,7 +398,7 @@ func (p *PodAutoscalerInternal) SetActiveScalingValues(currentTime time.Time, ho
 	// Store the recommendation in history if newer
 	if p.scalingValues.Horizontal != nil &&
 		(len(p.horizontalLastRecommendations) == 0 ||
-			p.horizontalLastRecommendations[len(p.horizontalLastRecommendations)-1].GeneratedAt.Before(pointer.Ptr(metav1.NewTime(p.scalingValues.Horizontal.Timestamp)))) {
+			p.horizontalLastRecommendations[len(p.horizontalLastRecommendations)-1].GeneratedAt.Before(new(metav1.NewTime(p.scalingValues.Horizontal.Timestamp)))) {
 		p.horizontalLastRecommendations = addRecommendationToHistory(currentTime, p.horizontalRecommendationsRetention, p.horizontalLastRecommendations, datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{
 			GeneratedAt: metav1.NewTime(p.scalingValues.Horizontal.Timestamp),
 			Replicas:    p.scalingValues.Horizontal.Replicas,
@@ -1229,11 +1228,11 @@ func (p *PodAutoscalerInternal) BuildStatus(currentTime metav1.Time, currentStat
 	spec := p.Spec()
 	if spec != nil && spec.Options != nil && spec.Options.Burstable != nil {
 		status.Options = &datadoghqcommon.DatadogPodAutoscalerOptionsStatus{
-			Burstable: pointer.Ptr(*spec.Options.Burstable),
+			Burstable: new(*spec.Options.Burstable),
 		}
 	} else if p.previewOptions.Burstable {
 		status.Options = &datadoghqcommon.DatadogPodAutoscalerOptionsStatus{
-			Burstable: pointer.Ptr(true),
+			Burstable: new(true),
 		}
 	}
 
@@ -1516,7 +1515,7 @@ func parseForceReplicasAnnotation(value string) *int32 {
 		return nil
 	}
 
-	return pointer.Ptr(int32(replicas))
+	return new(int32(replicas))
 }
 
 // parseForceResourcesAnnotation parses the force-resources annotation value, a JSON list of container

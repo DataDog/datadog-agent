@@ -26,7 +26,6 @@ import (
 
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func newTestSyncer() (*AutoscalerSyncer, *autoscalingstore.Store[model.PodAutoscalerProfileInternal], *autoscalingstore.Store[model.PodAutoscalerInternal]) {
@@ -82,7 +81,7 @@ func testProfileWithWorkloads(name string, workloads []model.NamespacedObjectRef
 	return pi
 }
 
-func int32Ptr(v int32) *int32 { return &v }
+func int32Ptr(v int32) *int32 { return new(v) }
 
 func TestAutoscalerSyncerCreatesDPA(t *testing.T) {
 	s, profileStore, dpaStore := newTestSyncer()
@@ -391,8 +390,8 @@ func TestAutoscalerSyncerInvalidProfileMarksExistingDPAsDeleted(t *testing.T) {
 		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{
 			Template: datadoghq.DatadogPodAutoscalerTemplate{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MinReplicas: pointer.Ptr[int32](10),
-					MaxReplicas: pointer.Ptr[int32](2),
+					MinReplicas: new(int32(10)),
+					MaxReplicas: new(int32(2)),
 				},
 			},
 		},

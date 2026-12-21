@@ -18,7 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/externalmetrics/model"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,18 +224,18 @@ func TestRetrieveMetricsExcludesInvalidMultiExpressionQueriesRegardlessOfOrder(t
 				timestamp := float64(time.Now().Add(-time.Second).UnixMilli())
 				return []datadog.Series{
 					{
-						Expression: pointer.Ptr(validQueries[0]),
-						QueryIndex: pointer.Ptr(0),
-						Metric:     pointer.Ptr("valid-a"),
-						Scope:      pointer.Ptr("*"),
-						Points:     []datadog.DataPoint{{&timestamp, pointer.Ptr(10.0)}},
+						Expression: new(validQueries[0]),
+						QueryIndex: new(0),
+						Metric:     new("valid-a"),
+						Scope:      new("*"),
+						Points:     []datadog.DataPoint{{&timestamp, new(10.0)}},
 					},
 					{
-						Expression: pointer.Ptr(validQueries[1]),
-						QueryIndex: pointer.Ptr(1),
-						Metric:     pointer.Ptr("valid-b"),
-						Scope:      pointer.Ptr("*"),
-						Points:     []datadog.DataPoint{{&timestamp, pointer.Ptr(20.0)}},
+						Expression: new(validQueries[1]),
+						QueryIndex: new(1),
+						Metric:     new("valid-b"),
+						Scope:      new("*"),
+						Points:     []datadog.DataPoint{{&timestamp, new(20.0)}},
 					},
 				}, nil
 			})

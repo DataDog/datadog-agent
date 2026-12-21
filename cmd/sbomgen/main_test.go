@@ -47,8 +47,7 @@ func sbomgenCmd(t *testing.T, args ...string) *exec.Cmd {
 // exitCode returns the exit status of a command whose Run returned err.
 func exitCode(t *testing.T, err error) int {
 	t.Helper()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exit.ExitCode()
 	}
 	require.NoError(t, err)

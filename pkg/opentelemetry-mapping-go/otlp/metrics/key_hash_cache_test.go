@@ -44,7 +44,7 @@ func TestKeyHashCache(t *testing.T) {
 func TestKeyHashCache_ComputeKey(t *testing.T) {
 	keyHashCache := newKeyHashCache(cache.New(5*time.Minute, 10*time.Minute))
 	keys := make(map[keyHashCacheKey]struct{})
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		key := keyHashCache.computeKey([2]byte{}, fmt.Sprintf("test-key-%d", i))
 		keys[key] = struct{}{}
 	}

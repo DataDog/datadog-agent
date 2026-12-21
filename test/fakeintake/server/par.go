@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -187,9 +188,7 @@ func (fi *Server) handlePARDequeue(w http.ResponseWriter, r *http.Request) {
 
 func parRemoteActionFromInputs(inputs map[string]interface{}) (*privateactionspb.RemoteAction, map[string]interface{}) {
 	actionInputs := make(map[string]interface{}, len(inputs))
-	for key, value := range inputs {
-		actionInputs[key] = value
-	}
+	maps.Copy(actionInputs, inputs)
 
 	// rshell policy fields are delivered in the signed task fields in production
 	// (resolved from execution policies by the backend). The runner reads them

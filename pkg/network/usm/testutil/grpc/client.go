@@ -44,7 +44,7 @@ func (c *Client) HandleStream(ctx context.Context, numberOfMessages int32) error
 
 	input := make([]int32, numberOfMessages)
 	pending := make(map[int32]struct{}, numberOfMessages)
-	for i := int32(0); i < numberOfMessages; i++ {
+	for i := range numberOfMessages {
 		// The array is zero based, but we want the values to be 1 based.
 		elem := i + 1
 		input[i] = elem

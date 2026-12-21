@@ -18,7 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // This function tests both the function that converts a workloadmeta.Event into
@@ -92,10 +91,10 @@ func TestConversions(t *testing.T) {
 						{Name: "gpu.nvidia.com", ID: "gpu-0-mig-1g35gb-15-0", PoolName: "node-a-gpu-pool", CdiDevices: []string{"k8s.gpu.nvidia.com/claim=uid1-gpu-0-mig-1g35gb-15-0"}},
 					},
 					Resources: workloadmeta.ContainerResources{
-						CPURequest:    pointer.Ptr(0.5),
-						CPULimit:      pointer.Ptr(1.0),
-						MemoryRequest: pointer.Ptr[uint64](1024),
-						MemoryLimit:   pointer.Ptr[uint64](2048),
+						CPURequest:    new(0.5),
+						CPULimit:      new(1.0),
+						MemoryRequest: new(uint64(1024)),
+						MemoryLimit:   new(uint64(2048)),
 					},
 				},
 			},
@@ -156,10 +155,10 @@ func TestConversions(t *testing.T) {
 						{Name: "gpu.nvidia.com", ID: "gpu-0-mig-1g35gb-15-0", PoolName: "node-a-gpu-pool", CdiDevices: []string{"k8s.gpu.nvidia.com/claim=uid1-gpu-0-mig-1g35gb-15-0"}},
 					},
 					Resources: &pb.ContainerResources{
-						CpuRequest:    pointer.Ptr(0.5),
-						CpuLimit:      pointer.Ptr(1.0),
-						MemoryRequest: pointer.Ptr[uint64](1024),
-						MemoryLimit:   pointer.Ptr[uint64](2048),
+						CpuRequest:    new(0.5),
+						CpuLimit:      new(1.0),
+						MemoryRequest: new(uint64(1024)),
+						MemoryLimit:   new(uint64(2048)),
 					},
 				},
 			},

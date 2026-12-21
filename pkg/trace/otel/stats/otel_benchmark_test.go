@@ -31,11 +31,11 @@ func BenchmarkOTelStatsWithObfuscation(b *testing.B) {
 
 func BenchmarkOTelStatsClientComputed(b *testing.B) {
 	traces := ptrace.NewTraces()
-	for resourceIndex := 0; resourceIndex < 10; resourceIndex++ {
+	for resourceIndex := range 10 {
 		resourceSpans := traces.ResourceSpans().AppendEmpty()
 		resourceSpans.Resource().Attributes().PutBool(keyStatsComputed, true)
 		spans := resourceSpans.ScopeSpans().AppendEmpty().Spans()
-		for spanIndex := 0; spanIndex < 10; spanIndex++ {
+		for spanIndex := range 10 {
 			span := spans.AppendEmpty()
 			span.SetTraceID(testTraceID)
 			span.SetSpanID(pcommon.SpanID{byte(resourceIndex), byte(spanIndex + 1)})

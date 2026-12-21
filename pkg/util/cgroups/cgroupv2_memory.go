@@ -9,8 +9,6 @@ package cgroups
 
 import (
 	"strconv"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func (c *cgroupV2) GetMemoryStats(stats *MemoryStats) error {
@@ -82,7 +80,7 @@ func (c *cgroupV2) GetMemoryStats(stats *MemoryStats) error {
 	}
 
 	if stats.KernelMemory == nil && kernelStack != nil && slab != nil {
-		stats.KernelMemory = pointer.Ptr(*kernelStack + *slab)
+		stats.KernelMemory = new(*kernelStack + *slab)
 	}
 
 	if err := parseSingleUnsignedStat(c.fr, c.pathFor("memory.current"), &stats.UsageTotal); err != nil {

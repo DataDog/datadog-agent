@@ -23,7 +23,6 @@ import (
 	kubeAutoscaling "github.com/DataDog/agent-payload/v5/autoscaling/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 )
@@ -53,20 +52,20 @@ func TestBuildWorkloadRecommendationRequest_Table(t *testing.T) {
 							Type: datadoghqcommon.DatadogPodAutoscalerPodResourceObjectiveType,
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name:  corev1.ResourceCPU,
-								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: pointer.Ptr[int32](80)},
+								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: new(int32(80))},
 							},
 						},
 						{
 							Type: datadoghqcommon.DatadogPodAutoscalerContainerResourceObjectiveType,
 							ContainerResource: &datadoghqcommon.DatadogPodAutoscalerContainerResourceObjective{
 								Name:  corev1.ResourceMemory,
-								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: pointer.Ptr[int32](75)},
+								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: new(int32(75))},
 							},
 						},
 					},
-					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{MinReplicas: pointer.Ptr[int32](2), MaxReplicas: pointer.Ptr[int32](4)},
+					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{MinReplicas: new(int32(2)), MaxReplicas: new(int32(4))},
 				},
-				CurrentReplicas: pointer.Ptr[int32](3),
+				CurrentReplicas: new(int32(3)),
 				ScalingValues:   model.ScalingValues{Horizontal: &model.HorizontalScalingValues{Replicas: 3}},
 				CustomRecommenderConfiguration: &model.RecommenderConfiguration{
 					Endpoint: "http://example.invalid",
@@ -102,7 +101,7 @@ func TestBuildWorkloadRecommendationRequest_Table(t *testing.T) {
 							Type: datadoghqcommon.DatadogPodAutoscalerPodResourceObjectiveType,
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name:  corev1.ResourceCPU,
-								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: pointer.Ptr[int32](1)},
+								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: new(int32(1))},
 							},
 						},
 					},
@@ -133,7 +132,7 @@ func TestBuildWorkloadRecommendationRequest_Table(t *testing.T) {
 							Type: datadoghqcommon.DatadogPodAutoscalerContainerResourceObjectiveType,
 							ContainerResource: &datadoghqcommon.DatadogPodAutoscalerContainerResourceObjective{
 								Name:  corev1.ResourceCPU,
-								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: pointer.Ptr[int32](50)},
+								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{Utilization: new(int32(50))},
 							},
 						},
 					},

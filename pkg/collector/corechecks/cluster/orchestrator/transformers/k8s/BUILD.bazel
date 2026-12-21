@@ -102,7 +102,6 @@ dd_agent_go_test(
     deps = [
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/util/kubernetes",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_stretchr_testify//assert",
         "@io_k8s_api//apps/v1:apps",

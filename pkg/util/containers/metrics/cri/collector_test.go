@@ -15,7 +15,6 @@ import (
 	pb "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/cri/crimock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestGetContainerStats(t *testing.T) {
@@ -54,8 +53,8 @@ func TestGetContainerStats(t *testing.T) {
 	stats, err := collector.GetContainerStats("", containerID, 10*time.Second)
 	assert.NoError(t, err)
 
-	assert.Equal(t, pointer.Ptr(1000.0), stats.CPU.Total)
-	assert.Equal(t, pointer.Ptr(1024.0), stats.Memory.WorkingSet)
-	assert.Equal(t, pointer.Ptr(2048.0), stats.Memory.UsageTotal)
-	assert.Equal(t, pointer.Ptr(512.0), stats.Memory.RSS)
+	assert.Equal(t, new(1000.0), stats.CPU.Total)
+	assert.Equal(t, new(1024.0), stats.Memory.WorkingSet)
+	assert.Equal(t, new(2048.0), stats.Memory.UsageTotal)
+	assert.Equal(t, new(512.0), stats.Memory.RSS)
 }

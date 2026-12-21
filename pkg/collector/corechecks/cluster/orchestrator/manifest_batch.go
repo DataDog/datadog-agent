@@ -42,13 +42,11 @@ func (b *batch) flush() {
 		return
 	}
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:          b.runCfg.Config,
-			MsgGroupID:   b.runCfg.MsgGroupRef.Inc(),
-			ClusterID:    b.runCfg.ClusterID,
-			AgentVersion: b.runCfg.AgentVersion,
-		},
-		APIClient: b.runCfg.APIClient,
+		Cfg:          b.runCfg.Config,
+		MsgGroupID:   b.runCfg.MsgGroupRef.Inc(),
+		ClusterID:    b.runCfg.ClusterID,
+		AgentVersion: b.runCfg.AgentVersion,
+		APIClient:    b.runCfg.APIClient,
 	}
 	b.sender.OrchestratorManifest(processors.ChunkManifest(ctx, common.BaseHandlers{}.BuildManifestMessageBody, b.manifests), b.runCfg.ClusterID)
 	setManifestStats(b.manifests)

@@ -22,14 +22,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestDump(t *testing.T) {
@@ -226,7 +224,7 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 					Strategy: datadoghqcommon.DatadogPodAutoscalerAutoUpdateStrategy,
 				},
 				ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-					Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect),
+					Strategy: new(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect),
 					Rules: []datadoghqcommon.DatadogPodAutoscalerScalingRule{
 						{
 							Type:          datadoghqcommon.DatadogPodAutoscalerPodsScalingRuleType,
@@ -237,7 +235,7 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 					StabilizationWindowSeconds: 10,
 				},
 				ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-					Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+					Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 					Rules: []datadoghqcommon.DatadogPodAutoscalerScalingRule{
 						{
 							Type:          datadoghqcommon.DatadogPodAutoscalerPodsScalingRuleType,
@@ -249,12 +247,12 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 				},
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-				MinReplicas: pointer.Ptr(int32(1)),
-				MaxReplicas: pointer.Ptr(int32(10)),
+				MinReplicas: new(int32(1)),
+				MaxReplicas: new(int32(10)),
 				Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 					{
 						Name:    "app",
-						Enabled: pointer.Ptr(true),
+						Enabled: new(true),
 						Requests: &datadoghqcommon.DatadogPodAutoscalerContainerResourceConstraints{
 							MinAllowed: corev1.ResourceList{
 								corev1.ResourceCPU:    resource.MustParse("100m"),
@@ -284,7 +282,7 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(80)),
+							Utilization: new(int32(80)),
 						},
 					},
 				},
@@ -294,7 +292,7 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(85)),
+							Utilization: new(int32(85)),
 						},
 						Container: "app",
 					},
@@ -392,13 +390,13 @@ func createFakePodAutoscaler(testTime time.Time) model.FakePodAutoscalerInternal
 				Time:                metav1.Time{Time: testTime.Add(-1 * time.Second)},
 				FromReplicas:        2,
 				ToReplicas:          3,
-				RecommendedReplicas: ptr.To(int32(3)),
+				RecommendedReplicas: new(int32(3)),
 			},
 			{
 				Time:                metav1.Time{Time: testTime},
 				FromReplicas:        3,
 				ToReplicas:          4,
-				RecommendedReplicas: ptr.To(int32(4)),
+				RecommendedReplicas: new(int32(4)),
 			},
 		},
 		HorizontalLastRecommendations: []datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{

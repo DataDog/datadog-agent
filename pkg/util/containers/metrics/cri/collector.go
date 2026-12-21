@@ -17,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/cri"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -108,5 +107,5 @@ func convertRuntimeUInt64Value(v *v1.UInt64Value) *float64 {
 		return nil
 	}
 
-	return pointer.Ptr(float64(v.GetValue()))
+	return new(float64(v.GetValue()))
 }

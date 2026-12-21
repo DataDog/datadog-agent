@@ -148,7 +148,7 @@ func TestCalculateRolloutBucket_EvenlyDistributed(t *testing.T) {
 	bucketCounts := make(map[string]int)
 
 	numSamples := 10000
-	for i := 0; i < numSamples; i++ {
+	for i := range numSamples {
 		apiKey := fmt.Sprintf("api-key-%d", i)
 		bucket := calculateRolloutBucket(apiKey)
 		bucketCounts[bucket]++

@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConfiguredContainerExclusions(t *testing.T) {
@@ -74,7 +73,7 @@ var valueFromTracerConfigs = []TracerConfig{
 			ConfigMapKeyRef: &corev1.ConfigMapKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: "datadog-config"},
 				Key:                  "env",
-				Optional:             pointer.Ptr(true),
+				Optional:             new(true),
 			},
 		},
 	},

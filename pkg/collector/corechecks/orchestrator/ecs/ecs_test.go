@@ -26,7 +26,6 @@ import (
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 type fakeWorkloadmetaStore struct {
@@ -283,7 +282,7 @@ func container1(v4 bool) *workloadmeta.Container {
 			DisplayName: "log_router_container",
 			Health: &workloadmeta.ContainerHealthStatus{
 				Status:   "HEALTHY",
-				ExitCode: pointer.Ptr(int64(-2)),
+				ExitCode: new(int64(-2)),
 			},
 			Type: "NORMAL",
 		}

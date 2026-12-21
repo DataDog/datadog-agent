@@ -10,6 +10,7 @@ package amd
 import (
 	"embed"
 	"encoding/binary"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -138,9 +139,7 @@ func mi300xVFHost(t *testing.T) *FakeSysfs {
 	t.Helper()
 	fs := NewFakeSysfs(t)
 	attrs := MI300XAttributes("")
-	for name, content := range readFixtureDir(t, filepath.Join("testdata", "mi300x_vf", "device")) {
-		attrs[name] = content
-	}
+	maps.Copy(attrs, readFixtureDir(t, filepath.Join("testdata", "mi300x_vf", "device")))
 	devDir := fs.AddPCIDevice("0000:83:00.0", "amdgpu", attrs)
 	fs.AddHwmon(devDir, "hwmon0", readFixtureDir(t, filepath.Join("testdata", "mi300x_vf", "hwmon")))
 	fs.AddCard("card1", devDir)

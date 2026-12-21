@@ -17,8 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/snmp/snmpintegration"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 func TestKeyConfigParsesTheBackendPayloadVerbatim(t *testing.T) {
 	raw := []byte(`{
 		"init_config": {
@@ -67,9 +65,9 @@ func TestKeyConfigParsesTheBackendPayloadVerbatim(t *testing.T) {
 		OIDBatchSize:          20,
 		BulkMaxRepetitions:    30,
 		MinCollectionInterval: 60,
-		UseRCProfiles:         ptr(true),
-		CollectTopology:       ptr(false),
-		CollectVPN:            ptr(true),
+		UseRCProfiles:         new(true),
+		CollectTopology:       new(false),
+		CollectVPN:            new(true),
 		GlobalMetrics: []profiledefinition.MetricsConfig{{
 			MIB:    "IF-MIB",
 			Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"},
@@ -87,10 +85,10 @@ func TestKeyConfigParsesTheBackendPayloadVerbatim(t *testing.T) {
 		BulkMaxRepetitions:    15,
 		MinCollectionInterval: 30,
 		Profile:               "cisco-nexus",
-		UseRCProfiles:         ptr(false),
-		UseGlobalMetrics:      ptr(false),
-		CollectTopology:       ptr(true),
-		CollectVPN:            ptr(false),
+		UseRCProfiles:         new(false),
+		UseGlobalMetrics:      new(false),
+		CollectTopology:       new(true),
+		CollectVPN:            new(false),
 		Namespace:             "edge",
 		Tags:                  []string{"site:paris"},
 		DeviceTagsSource:      "agent",
@@ -125,9 +123,9 @@ func TestRenderInitConfigCarriesEverySetting(t *testing.T) {
 		OIDBatchSize:          20,
 		BulkMaxRepetitions:    30,
 		MinCollectionInterval: 60,
-		UseRCProfiles:         ptr(true),
-		CollectTopology:       ptr(false),
-		CollectVPN:            ptr(true),
+		UseRCProfiles:         new(true),
+		CollectTopology:       new(false),
+		CollectVPN:            new(true),
 		GlobalMetrics: []profiledefinition.MetricsConfig{{
 			MIB:    "IF-MIB",
 			Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"},
@@ -136,7 +134,7 @@ func TestRenderInitConfigCarriesEverySetting(t *testing.T) {
 		Count:      3,
 		IntervalMS: 25,
 		TimeoutMS:  4000,
-		Linux:      pingLinuxOptions{UseRawSocket: ptr(true)},
+		Linux:      pingLinuxOptions{UseRawSocket: new(true)},
 	})
 	require.NoError(t, err)
 
@@ -238,10 +236,10 @@ func TestRenderInstanceCarriesEveryPerDeviceSetting(t *testing.T) {
 		BulkMaxRepetitions:    15,
 		MinCollectionInterval: 30,
 		Profile:               "cisco-nexus",
-		UseRCProfiles:         ptr(false),
-		UseGlobalMetrics:      ptr(false),
-		CollectTopology:       ptr(true),
-		CollectVPN:            ptr(false),
+		UseRCProfiles:         new(false),
+		UseGlobalMetrics:      new(false),
+		CollectTopology:       new(true),
+		CollectVPN:            new(false),
 		Namespace:             "edge",
 		Tags:                  []string{"site:paris"},
 		DeviceTagsSource:      "agent",
@@ -262,7 +260,7 @@ func TestRenderInstanceCarriesEveryPerDeviceSetting(t *testing.T) {
 			Disabled:   true,
 		}},
 	}, credentials.Credential{ID: "cred-1", Name: "core-switches", SNMPVersion: "2c", CommunityString: "public"},
-		&pingOptions{Count: 1, IntervalMS: 10, TimeoutMS: 1000, Linux: pingLinuxOptions{UseRawSocket: ptr(false)}})
+		&pingOptions{Count: 1, IntervalMS: 10, TimeoutMS: 1000, Linux: pingLinuxOptions{UseRawSocket: new(false)}})
 	require.NoError(t, err)
 
 	assert.YAMLEq(t, `
@@ -333,7 +331,7 @@ func TestRenderSharedPingCarriesNoEnabledFlag(t *testing.T) {
 func TestRenderDevicePingEnablesPingEvenWithNoOverrides(t *testing.T) {
 	got := renderDevicePing(&pingOptions{})
 	require.NotNil(t, got)
-	assert.Equal(t, &checkPingBlock{Enabled: ptr(true)}, got)
+	assert.Equal(t, &checkPingBlock{Enabled: new(true)}, got)
 }
 
 func TestRenderDevicePingOfADeviceThePingSectionOmitsIsNil(t *testing.T) {

@@ -21,7 +21,6 @@ dd_agent_go_test(
     ],
     tags = ["manual"],
     deps = [
-        "//pkg/util/pointer",
         "//test/e2e-framework/components/command",
         "//test/e2e-framework/components/datadog/agentparams",
         "//test/e2e-framework/components/datadog/apps",

@@ -309,11 +309,11 @@ var deletionTime = regexp.MustCompile(`"deletionTimestamp":"[^"]*"`)
 // sends alone, and that manifests_only sends the same manifests and cache statistics without structured payloads.
 func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 	client := k8sfake.NewClientset(
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
+		&corev1.Namespace{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"},
 		// Two nodes, so that the cache statistics count the cluster once and not its nodes.
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "other-node", UID: "other-node-uid", ResourceVersion: "1"}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deployment", Namespace: "default", UID: "deployment-uid", ResourceVersion: "1"}},
+		&corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"},
+		&corev1.Node{Name: "other-node", UID: "other-node-uid", ResourceVersion: "1"},
+		&appsv1.Deployment{Name: "deployment", Namespace: "default", UID: "deployment-uid", ResourceVersion: "1"},
 	)
 	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
 		apiResources("v1", metav1.APIResource{Name: "namespaces", Kind: "Namespace"}, metav1.APIResource{Name: "nodes", Kind: "Node"}),
@@ -378,7 +378,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 		orchestrator.KubernetesResourceCache.Flush()
 		orchestrator.KubernetesManifestCache().Flush()
 		// The objects are being deleted, so that both pipelines send the same deletion time.
-		client := k8sfake.NewClientset(&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp}})
+		client := k8sfake.NewClientset(&appsv1.Deployment{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp})
 		customResource := datadogMetric("deleted-metric")
 		customResource.SetDeletionTimestamp(&deletionTimestamp)
 		dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{metrics: "DatadogMetricList"}, customResource)
@@ -440,7 +440,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 	client := k8sfake.NewClientset()
 	crdClient := crdfake.NewSimpleClientset(&apiextensionsv1.CustomResourceDefinition{ //nolint:staticcheck // SA1019 NewClientset has no type schema for CRDs
-		ObjectMeta: metav1.ObjectMeta{Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1"},
+		Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1",
 	})
 	customResource := datadogMetric("metric")
 	gvr := schema.GroupVersionResource{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadogmetrics"}
@@ -517,7 +517,7 @@ func TestManifestCollectionReportsSkippedCollectors(t *testing.T) {
 // TestManifestCollectionReportsClusterFailures checks that a cluster that cannot be built is reported in the check
 // status, as the existing pipeline does, here because the API server has no kube-system namespace.
 func TestManifestCollectionReportsClusterFailures(t *testing.T) {
-	client := k8sfake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}})
+	client := k8sfake.NewClientset(&corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"})
 	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
 		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName}}
@@ -550,8 +550,8 @@ func TestManifestCollectionReportsClusterFailures(t *testing.T) {
 // without running the collectors again: the cluster does not ask the API server for its version.
 func TestManifestCollectionFlushesOnlyDeletions(t *testing.T) {
 	client := k8sfake.NewClientset(
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
+		&corev1.Namespace{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"},
+		&corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"},
 	)
 	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
 		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))

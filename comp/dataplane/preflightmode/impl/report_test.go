@@ -229,7 +229,7 @@ func TestReportedLocations(t *testing.T) {
 		}
 		var records []logRecord
 		const keys = maxReportedLocations + 2
-		for i := 0; i < keys; i++ {
+		for i := range keys {
 			records = append(records, compatAt("key_"+strconv.Itoa(i)))
 		}
 		records = append(records, errAt("201", "Incompatible configuration detected."))
@@ -253,7 +253,7 @@ func TestReportedLocations(t *testing.T) {
 	t.Run("the surplus past the cap collapses onto one location", func(t *testing.T) {
 		var records []logRecord
 		const sites = maxReportedLocations + 3
-		for i := 0; i < sites; i++ {
+		for i := range sites {
 			records = append(records, errAt(sourceLine(strconv.Itoa(i)), "boom"))
 		}
 

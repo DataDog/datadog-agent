@@ -143,27 +143,27 @@ func setConfigSecurityProducts(s *common.Setup) {
 	}
 
 	if complianceConfigEnabledOk && strings.ToLower(complianceConfigEnabled) != "false" {
-		s.Config.SecurityAgentYAML.ComplianceConfig.Enabled = config.BoolToPtr(true)
+		s.Config.SecurityAgentYAML.ComplianceConfig.Enabled = new(true)
 	}
 	if runtimeSecurityConfigEnabledOk && strings.ToLower(runtimeSecurityConfigEnabled) != "false" {
-		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.Enabled = config.BoolToPtr(true)
-		s.Config.SystemProbeYAML.RuntimeSecurityConfig.Enabled = config.BoolToPtr(true)
+		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.Enabled = new(true)
+		s.Config.SystemProbeYAML.RuntimeSecurityConfig.Enabled = new(true)
 	}
 	if sbomContainerImageEnabledOk && strings.ToLower(sbomContainerImageEnabled) != "false" {
-		s.Config.DatadogYAML.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.DatadogYAML.SBOM.ContainerImage.Enabled = config.BoolToPtr(true)
-		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.ContainerImage.Enabled = config.BoolToPtr(true)
-		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.ContainerImage.Enabled = config.BoolToPtr(true)
+		s.Config.DatadogYAML.SBOM.Enabled = new(true)
+		s.Config.DatadogYAML.SBOM.ContainerImage.Enabled = new(true)
+		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Enabled = new(true)
+		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.ContainerImage.Enabled = new(true)
+		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Enabled = new(true)
+		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.ContainerImage.Enabled = new(true)
 	}
 	if sbomHostEnabledOk && strings.ToLower(sbomHostEnabled) != "false" {
-		s.Config.DatadogYAML.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.DatadogYAML.SBOM.Host.Enabled = config.BoolToPtr(true)
-		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Host.Enabled = config.BoolToPtr(true)
-		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Enabled = config.BoolToPtr(true)
-		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Host.Enabled = config.BoolToPtr(true)
+		s.Config.DatadogYAML.SBOM.Enabled = new(true)
+		s.Config.DatadogYAML.SBOM.Host.Enabled = new(true)
+		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Enabled = new(true)
+		s.Config.SecurityAgentYAML.RuntimeSecurityConfig.SBOM.Host.Enabled = new(true)
+		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Enabled = new(true)
+		s.Config.SystemProbeYAML.RuntimeSecurityConfig.SBOM.Host.Enabled = new(true)
 	}
 }
 
@@ -182,7 +182,7 @@ func setConfigNetworkMonitoring(s *common.Setup) error {
 	if s.Config.SystemProbeYAML == nil {
 		s.Config.SystemProbeYAML = &config.SystemProbeConfig{}
 	}
-	s.Config.SystemProbeYAML.NetworkConfig.Enabled = config.BoolToPtr(enabled)
+	s.Config.SystemProbeYAML.NetworkConfig.Enabled = new(enabled)
 	return nil
 }
 
@@ -218,7 +218,7 @@ func processToggle(names ...string) (*bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid boolean value %q for %s: %w", val, names[0], err)
 	}
-	return config.BoolToPtr(enabled), nil
+	return new(enabled), nil
 }
 
 // lookupEnvAny returns the value of the first environment variable in names that is set.
@@ -235,7 +235,7 @@ func lookupEnvAny(names ...string) (string, bool) {
 // setConfigInstallerDaemon sets the daemon in the configuration
 func setConfigInstallerDaemon(s *common.Setup) {
 	if val, ok := os.LookupEnv("DD_REMOTE_UPDATES"); ok {
-		s.Config.DatadogYAML.RemoteUpdates = config.BoolToPtr(strings.ToLower(val) == "true")
+		s.Config.DatadogYAML.RemoteUpdates = new(strings.ToLower(val) == "true")
 	}
 }
 

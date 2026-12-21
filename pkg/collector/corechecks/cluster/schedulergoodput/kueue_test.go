@@ -113,9 +113,9 @@ func kueueWorkload(name, state string, gpusPerPod, pods int32, options ...kueueO
 		},
 	}
 	w := &workloadmeta.KubernetesKueueWorkload{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/" + name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "team-a", UID: name},
-		QueueName:  "gpu",
+		Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/" + name,
+		Name: name, Namespace: "team-a", UID: name,
+		QueueName: "gpu",
 	}
 	if admittedStates[state] {
 		w.ClusterQueueName = "a100-cq"
@@ -326,7 +326,7 @@ func TestKueuePerWorkloadSeriesSumForAnyGrouping(t *testing.T) {
 		created, admitted, finished int
 	}
 	timelines := map[string]timeline{}
-	for i := 0; i < 18; i++ {
+	for i := range 18 {
 		created := i % 5
 		timelines[fmt.Sprintf("w%d", i)] = timeline{
 			queue: queues[i%3], gpus: int32(1 + i%4), waiting: waitingStates[i%2],
@@ -336,7 +336,7 @@ func TestKueuePerWorkloadSeriesSumForAnyGrouping(t *testing.T) {
 
 	k := newKueueGoodput(newFakeWmeta(), nil)
 	var all []point
-	for poll := 0; poll < 12; poll++ {
+	for poll := range 12 {
 		var snapshot []*workloadmeta.KubernetesKueueWorkload
 		for name, tl := range timelines {
 			switch {

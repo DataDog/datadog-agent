@@ -17,7 +17,6 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProviderIsSupported(t *testing.T) {
@@ -102,7 +101,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ShareProcessNamespace: pointer.Ptr(true),
+					ShareProcessNamespace: new(true),
 					Containers: []corev1.Container{
 						{
 							Name: "app-container",
@@ -196,7 +195,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 							Name: "datadog",
 							VolumeSource: corev1.VolumeSource{
 								HostPath: &corev1.HostPathVolumeSource{
-									Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
+									Type: new(corev1.HostPathDirectoryOrCreate),
 									Path: "/var/run/datadog",
 								},
 							},
@@ -211,7 +210,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ShareProcessNamespace: pointer.Ptr(true),
+					ShareProcessNamespace: new(true),
 					Containers: []corev1.Container{
 						{
 							Name: "app-container",
@@ -316,7 +315,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 							VolumeSource: corev1.VolumeSource{
 								HostPath: &corev1.HostPathVolumeSource{
 									Path: "/var/run/datadog/dsd.socket",
-									Type: pointer.Ptr(corev1.HostPathSocket),
+									Type: new(corev1.HostPathSocket),
 								},
 							},
 						},
@@ -325,7 +324,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 							VolumeSource: corev1.VolumeSource{
 								HostPath: &corev1.HostPathVolumeSource{
 									Path: "/var/run/datadog/apm.socket",
-									Type: pointer.Ptr(corev1.HostPathSocket),
+									Type: new(corev1.HostPathSocket),
 								},
 							},
 						},
@@ -339,7 +338,7 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ShareProcessNamespace: pointer.Ptr(true),
+					ShareProcessNamespace: new(true),
 					Containers: []corev1.Container{
 						{
 							Name: "app-container",

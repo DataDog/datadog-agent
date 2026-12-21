@@ -480,7 +480,7 @@ func TestGetRequestRateLimited(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client, transport, handler := rateLimitedTestClient(t, WithRateLimit(10, tt.burst, time.Second))
 
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					_, err := client.get(context.Background(), "/test", nil)
 					require.NoError(t, err)
 				}
@@ -883,7 +883,7 @@ func TestRetryBackOffCapped(t *testing.T) {
 
 	// Enough attempts to saturate the interval: 1s doubling reaches the cap after a few
 	var saturated []time.Duration
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		wait := policy.NextBackOff()
 		require.Positive(t, wait)
 		require.LessOrEqual(t, wait, maxRetryBackoff)

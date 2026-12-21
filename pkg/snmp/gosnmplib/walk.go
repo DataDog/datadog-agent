@@ -155,7 +155,7 @@ func SkipOIDRowsNaive(oid string) string {
 	}
 	tableOid := oid[0:idx]
 	rowFullIndex := oid[idx+3:] // +3 to skip `.1.`
-	rowFirstIndex := strings.Split(rowFullIndex, ".")[0]
+	rowFirstIndex, _, _ := strings.Cut(rowFullIndex, ".")
 	rowFirstIndexNum, err := strconv.Atoi(rowFirstIndex)
 	if err != nil { // This shouldn't be possible unless the OID is malformed
 		return oid

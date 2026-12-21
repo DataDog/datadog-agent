@@ -1094,8 +1094,7 @@ func TestClockThrottleReasonMetrics(t *testing.T) {
 			metricsOut := requireMetrics(t, clockThrottleReasonMetrics(test.reasons))
 
 			for _, metric := range metricsOut {
-				if strings.HasPrefix(metric.Name, "clock.throttle_reasons.") {
-					metricReason := strings.TrimPrefix(metric.Name, "clock.throttle_reasons.")
+				if metricReason, ok := strings.CutPrefix(metric.Name, "clock.throttle_reasons."); ok {
 
 					if metricReason == test.expectedReason {
 						require.Equal(t, 1.0, metric.Value, "expected metric %s to be 1.0", metric.Name)

@@ -17,7 +17,6 @@ package logs
 import (
 	"testing"
 
-	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,8 +64,8 @@ func TestTranslate_HostFromResource(t *testing.T) {
 	require.Len(t, payloads, 1)
 
 	got := payloads[0]
-	assert.Equal(t, datadog.PtrString("my-host"), got.Hostname)
-	assert.Equal(t, datadog.PtrString("my-service"), got.Service)
+	assert.Equal(t, new("my-host"), got.Hostname)
+	assert.Equal(t, new("my-service"), got.Service)
 }
 
 func TestTranslate_NoHostOrServiceWhenAbsentFromResource(t *testing.T) {
@@ -199,14 +198,14 @@ func TestTranslate_MultipleResourcesAndRecords(t *testing.T) {
 	require.Len(t, payloads, 3)
 
 	assert.Equal(t, "msg-1a", payloads[0].GetMessage())
-	assert.Equal(t, datadog.PtrString("host-1"), payloads[0].Hostname)
-	assert.Equal(t, datadog.PtrString("svc-1"), payloads[0].Service)
+	assert.Equal(t, new("host-1"), payloads[0].Hostname)
+	assert.Equal(t, new("svc-1"), payloads[0].Service)
 
 	assert.Equal(t, "msg-1b", payloads[1].GetMessage())
-	assert.Equal(t, datadog.PtrString("host-1"), payloads[1].Hostname)
+	assert.Equal(t, new("host-1"), payloads[1].Hostname)
 
 	assert.Equal(t, "msg-2", payloads[2].GetMessage())
-	assert.Equal(t, datadog.PtrString("host-2"), payloads[2].Hostname)
+	assert.Equal(t, new("host-2"), payloads[2].Hostname)
 	assert.Nil(t, payloads[2].Service)
 }
 

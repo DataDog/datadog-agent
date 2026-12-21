@@ -102,7 +102,7 @@ func TestValidateEmittedMetricsAgainstSpecExternalValues(t *testing.T) {
 				"temperature": {
 					Validator: &MetricValidator{
 						NvidiaSMI:      true,
-						ValueTolerance: &MetricValueTolerance{Absolute: ptrTo(1.0)},
+						ValueTolerance: &MetricValueTolerance{Absolute: new(1.0)},
 					},
 					Support: MetricSupportSpec{
 						DeviceModes: map[DeviceMode]bool{DeviceModePhysical: true},
@@ -204,7 +204,7 @@ func TestValidationAvailabilityOptions(t *testing.T) {
 				"optional": {
 					Optional: true,
 					Validator: &MetricValidator{
-						Range: &MetricValidatorRange{Min: ptrTo(0.0), Max: ptrTo(1.0)},
+						Range: &MetricValidatorRange{Min: new(0.0), Max: new(1.0)},
 					},
 					Support: MetricSupportSpec{DeviceModes: map[DeviceMode]bool{DeviceModePhysical: true}},
 				},
@@ -291,10 +291,10 @@ func TestExternalValidationDoesNotRepeatStaticFailure(t *testing.T) {
 			Metrics: map[string]MetricSpec{
 				"sm_active": {
 					Validator: &MetricValidator{
-						Range:              &MetricValidatorRange{Min: ptrTo(0.0), Max: ptrTo(100.0)},
+						Range:              &MetricValidatorRange{Min: new(0.0), Max: new(100.0)},
 						NvidiaSMI:          true,
 						CalibratedWorkload: true,
-						ValueTolerance:     &MetricValueTolerance{Absolute: ptrTo(15.0)},
+						ValueTolerance:     &MetricValueTolerance{Absolute: new(15.0)},
 					},
 					Support: MetricSupportSpec{DeviceModes: map[DeviceMode]bool{DeviceModePhysical: true}},
 				},

@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/dynamic/fake"
-	"k8s.io/utils/ptr"
 
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -2006,7 +2005,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				libraryVersions: defaultLibraries,
 				containerNames:  defaultContainerNames,
 				initSecurityContext: &corev1.SecurityContext{
-					Privileged: ptr.To(true),
+					Privileged: new(true),
 				},
 			},
 		},
@@ -2059,8 +2058,8 @@ func TestAutoinstrumentation(t *testing.T) {
 				libraryVersions: defaultLibraries,
 				containerNames:  defaultContainerNames,
 				initSecurityContext: &corev1.SecurityContext{
-					AllowPrivilegeEscalation: ptr.To(false),
-					RunAsNonRoot:             ptr.To(true),
+					AllowPrivilegeEscalation: new(false),
+					RunAsNonRoot:             new(true),
 					SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					Capabilities: &corev1.Capabilities{
 						Drop: []corev1.Capability{
@@ -3166,7 +3165,7 @@ func TestAPMContainerExclusionsPreserveConnections(t *testing.T) {
 						Name: "app", NS: defaultNamespace,
 						Labels: map[string]string{admissioncommon.EnabledLabelKey: "true", "tags.datadoghq.com/env": "production"}, Annotations: annotations,
 						Containers:     []corev1.Container{{Name: "envoy"}, {Name: "istio-proxy"}, {Name: "envoy-helper"}},
-						InitContainers: []corev1.Container{{Name: "log-router", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways)}, {Name: "setup"}},
+						InitContainers: []corev1.Container{{Name: "log-router", RestartPolicy: new(corev1.ContainerRestartPolicyAlways)}, {Name: "setup"}},
 					}.Create()
 					_, err = webhook.MutatePod(pod, pod.Namespace, fake.NewSimpleDynamicClient(runtime.NewScheme()))
 					require.NoError(t, err)

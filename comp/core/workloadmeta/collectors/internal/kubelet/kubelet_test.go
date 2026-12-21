@@ -33,7 +33,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestDisabledCLCRunner verifies that the collector refuses to start (with a
@@ -122,7 +121,7 @@ func TestPodParser(t *testing.T) {
 						Key:               "node.kubernetes.io/not-ready",
 						Operator:          "Exists",
 						Effect:            "NoExecute",
-						TolerationSeconds: pointer.Ptr(int64(300)),
+						TolerationSeconds: new(int64(300)),
 					},
 				},
 				InitContainers: []kubelet.ContainerSpec{
@@ -248,8 +247,8 @@ func TestPodParser(t *testing.T) {
 		Runtime: "docker",
 		Resources: workloadmeta.ContainerResources{
 			GPUVendorList: []string{"nvidia"},
-			CPURequest:    pointer.Ptr(10.0),
-			CPULimit:      pointer.Ptr(20.0),
+			CPURequest:    new(10.0),
+			CPULimit:      new(20.0),
 			RawRequests: map[string]string{
 				"nvidia.com/gpu":              "1",
 				"cpu":                         "100m",
@@ -457,7 +456,7 @@ func TestPodParser(t *testing.T) {
 				Key:               "node.kubernetes.io/not-ready",
 				Operator:          "Exists",
 				Effect:            "NoExecute",
-				TolerationSeconds: pointer.Ptr(int64(300)),
+				TolerationSeconds: new(int64(300)),
 			},
 		},
 		Reason: "SomeReason",

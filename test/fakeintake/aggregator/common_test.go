@@ -151,14 +151,14 @@ func TestCommonAggregator(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				err := agg.UnmarshallPayloads(data)
 				assert.NoError(t, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				names := agg.GetNames()
 				assert.NotEmpty(t, names)
 			}

@@ -104,10 +104,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 		return Provides{}, errors.New("ndmdiscovery: the event platform forwarder is not available")
 	}
 
-	workers := reqs.Config.GetInt64(workersConfigKey)
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(reqs.Config.GetInt64(workersConfigKey), 1)
 	defaults := rangeDefaults{
 		Namespace:   reqs.Config.GetString(namespaceConfigKey),
 		IntervalSec: reqs.Config.GetInt(defaultIntervalConfigKey),

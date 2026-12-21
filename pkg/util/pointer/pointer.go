@@ -6,11 +6,6 @@
 // Package pointer provides helper function to interact with pointers
 package pointer
 
-// Ptr returns a pointer from a value. It will allocate a new heap object for it.
-func Ptr[T any](v T) *T {
-	return new(v)
-}
-
 // UIntPtrToFloatPtr converts a uint64 value to float64 and returns a pointer.
 func UIntPtrToFloatPtr(u *uint64) *float64 {
 	if u == nil {

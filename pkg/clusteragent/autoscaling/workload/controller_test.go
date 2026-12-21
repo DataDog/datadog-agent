@@ -42,7 +42,6 @@ import (
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 type fixture struct {
@@ -290,7 +289,7 @@ func TestLeaderCreateDeleteRemoteDefaultedSpec(t *testing.T) {
 		},
 		// Remote owner means .Spec source of truth is Datadog App
 		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
-		RemoteVersion: pointer.Ptr[uint64](1000),
+		RemoteVersion: new(uint64(1000)),
 	}
 
 	dpaInternal := model.FakePodAutoscalerInternal{
@@ -387,7 +386,7 @@ func TestLeaderCreateDeleteRemoteDefaultedSpec(t *testing.T) {
 	expectedDPA.Generation = 1
 	expectedDPA.CreationTimestamp = metav1.NewTime(testTime)
 	expectedDPA.Spec = datadoghq.DatadogPodAutoscalerSpec{}
-	expectedDPA.Status.CurrentReplicas = pointer.Ptr[int32](1)
+	expectedDPA.Status.CurrentReplicas = new(int32(1))
 	f.ExpectUpdateStatusAction(mustUnstructured(t, expectedDPA))
 
 	// The controller should do nothing (no update calls)
@@ -408,7 +407,7 @@ func TestRemoteVersionDifferentThanKubernetes(t *testing.T) {
 			APIVersion: "apps/v1",
 		},
 		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
-		RemoteVersion: pointer.Ptr[uint64](1000),
+		RemoteVersion: new(uint64(1000)),
 	}
 	dpa, dpaTyped := newFakePodAutoscaler("default", "dpa-0", 1, testTime, k8sSpec, datadoghqcommon.DatadogPodAutoscalerStatus{})
 	f.InformerObjects = []*unstructured.Unstructured{dpa}
@@ -422,7 +421,7 @@ func TestRemoteVersionDifferentThanKubernetes(t *testing.T) {
 			APIVersion: "apps/v1",
 		},
 		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
-		RemoteVersion: pointer.Ptr[uint64](1),
+		RemoteVersion: new(uint64(1)),
 	}
 	dpaInternal := model.FakePodAutoscalerInternal{
 		Namespace:         "default",
@@ -577,7 +576,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 				Name: corev1.ResourceCPU,
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr[int32](80),
+					Utilization: new(int32(80)),
 				},
 			},
 		}},
@@ -637,7 +636,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 			Time:                metav1.NewTime(testTime.Add(-1 * time.Minute)),
 			FromReplicas:        3,
 			ToReplicas:          4,
-			RecommendedReplicas: pointer.Ptr[int32](4),
+			RecommendedReplicas: new(int32(4)),
 		}},
 		HorizontalLastRecommendations: []datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{{
 			Source:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
@@ -670,7 +669,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 		},
 		Spec: datadoghq.DatadogPodAutoscalerSpec{},
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
-			CurrentReplicas: pointer.Ptr[int32](1),
+			CurrentReplicas: new(int32(1)),
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 				condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
 				condition(datadoghqcommon.DatadogPodAutoscalerActiveCondition, corev1.ConditionTrue, "", "", testTime),
@@ -698,7 +697,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 					DesiredResources: dpaInternal.MainScalingValues.Vertical.ContainerResources,
 					PodCPURequest:    cpuReqSum,
 					PodMemoryRequest: memReqSum,
-					Scaled:           pointer.Ptr[int32](1),
+					Scaled:           new(int32(1)),
 				},
 				LastAction: dpaInternal.VerticalLastAction,
 			},
@@ -1098,8 +1097,8 @@ func TestGetActiveScalingSources(t *testing.T) {
 					},
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling is disabled, vertical scaling values are available",
@@ -1109,10 +1108,10 @@ func TestGetActiveScalingSources(t *testing.T) {
 				Spec: &datadoghq.DatadogPodAutoscalerSpec{
 					ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 						ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-							Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+							Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 						},
 						ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-							Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+							Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 						},
 					},
 				},
@@ -1126,8 +1125,8 @@ func TestGetActiveScalingSources(t *testing.T) {
 					},
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling values are in error, vertical scaling values are available",
@@ -1144,7 +1143,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 				},
 			},
 			wantHorizontalSource: nil,
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling values are stale, fallback values are available",
@@ -1168,7 +1167,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1197,7 +1196,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1223,7 +1222,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1307,7 +1306,7 @@ func TestOpsAnnotationsReadOnExistingObject(t *testing.T) {
 				Owner: tt.owner,
 			}
 			if tt.owner == datadoghqcommon.DatadogPodAutoscalerRemoteOwner {
-				dpaSpec.RemoteVersion = pointer.Ptr[uint64](1)
+				dpaSpec.RemoteVersion = new(uint64(1))
 			}
 
 			// The autoscaler already exists in Kubernetes and in the store, and the operator
@@ -1356,7 +1355,7 @@ func TestOpsAnnotationsReadOnExistingObject(t *testing.T) {
 			}
 
 			expectedStatus := datadoghqcommon.DatadogPodAutoscalerStatus{
-				CurrentReplicas: pointer.Ptr[int32](4),
+				CurrentReplicas: new(int32(4)),
 				Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 					condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
 					condition(datadoghqcommon.DatadogPodAutoscalerActiveCondition, corev1.ConditionFalse, model.LocallyPausedReason, "Autoscaling locally paused by the "+model.PauseAnnotationKey+" annotation", testTime),
@@ -1635,7 +1634,7 @@ func TestVerticalConstraintsIdempotent(t *testing.T) {
 		},
 		Spec: datadoghq.DatadogPodAutoscalerSpec{},
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
-			CurrentReplicas: pointer.Ptr[int32](1),
+			CurrentReplicas: new(int32(1)),
 			Vertical: &datadoghqcommon.DatadogPodAutoscalerVerticalStatus{
 				Target: &datadoghqcommon.DatadogPodAutoscalerVerticalTargetStatus{
 					Source:           datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
@@ -1644,7 +1643,7 @@ func TestVerticalConstraintsIdempotent(t *testing.T) {
 					DesiredResources: constrainedResources,
 					PodCPURequest:    cpuReqSum,
 					PodMemoryRequest: memReqSum,
-					Scaled:           pointer.Ptr[int32](1),
+					Scaled:           new(int32(1)),
 				},
 			},
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
@@ -1929,7 +1928,7 @@ func TestProfileManagedDPA(t *testing.T) {
 					condition(datadoghqcommon.DatadogPodAutoscalerVerticalAbleToApply, corev1.ConditionUnknown, "", "", testTime),
 				},
 				Options: &datadoghqcommon.DatadogPodAutoscalerOptionsStatus{
-					Burstable: pointer.Ptr(true),
+					Burstable: new(true),
 				},
 			},
 		}

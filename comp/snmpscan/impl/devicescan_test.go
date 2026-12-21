@@ -237,7 +237,7 @@ func TestOIDFlusherCountBased(t *testing.T) {
 
 	// flushInterval 0 so only the count threshold fires.
 	flusher := newOIDFlusher("default", 100, 0, send)
-	for i := 0; i < 250; i++ {
+	for range 250 {
 		assert.NoError(t, flusher.add(&metadata.DeviceOID{OID: "1.2.3"}))
 	}
 	// Two flushes happened mid-walk (at 100 and 200), so results stream out
@@ -259,7 +259,7 @@ func TestOIDFlusherEndOnly(t *testing.T) {
 	// A count threshold larger than the OID count and no time threshold means
 	// no mid-walk flush.
 	flusher := newOIDFlusher("default", 1000, 0, send)
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		assert.NoError(t, flusher.add(&metadata.DeviceOID{OID: "1.2.3"}))
 	}
 	assert.Empty(t, sent)

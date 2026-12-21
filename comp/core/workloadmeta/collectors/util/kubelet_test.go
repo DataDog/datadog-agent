@@ -24,7 +24,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestParseKubeletPods_OwnerAPIGroup(t *testing.T) {
@@ -56,7 +55,7 @@ func TestParseKubeletPods_OwnerAPIGroup(t *testing.T) {
 			entity, ok := events[0].Entity.(*workloadmeta.KubernetesPod)
 			require.True(t, ok)
 			assert.Equal(t, []workloadmeta.KubernetesPodOwner{{
-				Kind: "Model", Name: "my-model", ID: "model-uid", Group: tt.wantGroup, Controller: pointer.Ptr(true),
+				Kind: "Model", Name: "my-model", ID: "model-uid", Group: tt.wantGroup, Controller: new(true),
 			}}, entity.Owners)
 		})
 	}
@@ -301,10 +300,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 					},
 				},
 			},
-			wantCPUReq:   pointer.Ptr(20.0),
-			wantCPULimit: pointer.Ptr(20.0),
-			wantMemReq:   pointer.Ptr(uint64(512 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(512 * 1024 * 1024)),
+			wantCPUReq:   new(20.0),
+			wantCPULimit: new(20.0),
+			wantMemReq:   new(uint64(512 * 1024 * 1024)),
+			wantMemLimit: new(uint64(512 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":            "200m",
 				"memory":         "512Mi",
@@ -331,10 +330,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 				},
 			},
 			status:       &kubelet.ContainerStatus{Name: "c"},
-			wantCPUReq:   pointer.Ptr(10.0),
-			wantCPULimit: pointer.Ptr(20.0),
-			wantMemReq:   pointer.Ptr(uint64(256 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(512 * 1024 * 1024)),
+			wantCPUReq:   new(10.0),
+			wantCPULimit: new(20.0),
+			wantMemReq:   new(uint64(256 * 1024 * 1024)),
+			wantMemLimit: new(uint64(512 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":    "100m",
 				"memory": "256Mi",
@@ -368,10 +367,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 					},
 				},
 			},
-			wantCPUReq:   pointer.Ptr(30.0),
-			wantCPULimit: pointer.Ptr(50.0),
-			wantMemReq:   pointer.Ptr(uint64(1024 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(1024 * 1024 * 1024)),
+			wantCPUReq:   new(30.0),
+			wantCPULimit: new(50.0),
+			wantMemReq:   new(uint64(1024 * 1024 * 1024)),
+			wantMemLimit: new(uint64(1024 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":               "300m",
 				"memory":            "1Gi",

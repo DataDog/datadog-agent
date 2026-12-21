@@ -20,8 +20,6 @@ import (
 	awsec2 "github.com/aws/aws-sdk-go-v2/service/ec2"
 	awsec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -88,12 +86,12 @@ func ListPoolInstances(ctx context.Context, client *awsec2.Client, tags map[stri
 	filters := make([]awsec2types.Filter, 0, len(tags)+1)
 	for tagKey, tagValue := range tags {
 		filters = append(filters, awsec2types.Filter{
-			Name:   pointer.Ptr("tag:" + tagKey),
+			Name:   new("tag:" + tagKey),
 			Values: []string{tagValue},
 		})
 	}
 	filters = append(filters, awsec2types.Filter{
-		Name:   pointer.Ptr("instance-state-name"),
+		Name:   new("instance-state-name"),
 		Values: []string{"running", "stopped"},
 	})
 

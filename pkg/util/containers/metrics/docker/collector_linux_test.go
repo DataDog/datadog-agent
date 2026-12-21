@@ -13,7 +13,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 
 	"github.com/moby/moby/api/types/container"
@@ -40,11 +39,11 @@ func Test_convertCPUStats(t *testing.T) {
 				},
 			},
 			expectedOutput: provider.ContainerCPUStats{
-				Total:            pointer.Ptr(42.0),
-				System:           pointer.Ptr(43.0),
-				User:             pointer.Ptr(44.0),
-				ThrottledPeriods: pointer.Ptr(45.0),
-				ThrottledTime:    pointer.Ptr(46.0),
+				Total:            new(42.0),
+				System:           new(43.0),
+				User:             new(44.0),
+				ThrottledPeriods: new(45.0),
+				ThrottledTime:    new(46.0),
 			},
 		},
 	}
@@ -76,12 +75,12 @@ func Test_convertMemoryStats(t *testing.T) {
 				},
 			},
 			expectedOutput: provider.ContainerMemStats{
-				UsageTotal:   pointer.Ptr(42.0),
-				KernelMemory: pointer.Ptr(95.0),
-				Limit:        pointer.Ptr(43.0),
-				OOMEvents:    pointer.Ptr(44.0),
-				RSS:          pointer.Ptr(45.0),
-				Cache:        pointer.Ptr(46.0),
+				UsageTotal:   new(42.0),
+				KernelMemory: new(95.0),
+				Limit:        new(43.0),
+				OOMEvents:    new(44.0),
+				RSS:          new(45.0),
+				Cache:        new(46.0),
 			},
 		},
 	}
@@ -156,22 +155,22 @@ func Test_convertIOStats(t *testing.T) {
 				},
 			},
 			expectedOutput: provider.ContainerIOStats{
-				ReadBytes:       pointer.Ptr(86.0),
-				WriteBytes:      pointer.Ptr(88.0),
-				ReadOperations:  pointer.Ptr(94.0),
-				WriteOperations: pointer.Ptr(96.0),
+				ReadBytes:       new(86.0),
+				WriteBytes:      new(88.0),
+				ReadOperations:  new(94.0),
+				WriteOperations: new(96.0),
 				Devices: map[string]provider.DeviceIOStats{
 					"foo1": {
-						ReadBytes:       pointer.Ptr(42.0),
-						WriteBytes:      pointer.Ptr(43.0),
-						ReadOperations:  pointer.Ptr(46.0),
-						WriteOperations: pointer.Ptr(47.0),
+						ReadBytes:       new(42.0),
+						WriteBytes:      new(43.0),
+						ReadOperations:  new(46.0),
+						WriteOperations: new(47.0),
 					},
 					"bar2": {
-						ReadBytes:       pointer.Ptr(44.0),
-						WriteBytes:      pointer.Ptr(45.0),
-						ReadOperations:  pointer.Ptr(48.0),
-						WriteOperations: pointer.Ptr(49.0),
+						ReadBytes:       new(44.0),
+						WriteBytes:      new(45.0),
+						ReadOperations:  new(48.0),
+						WriteOperations: new(49.0),
 					},
 				},
 			},
@@ -212,8 +211,8 @@ func Test_convetrPIDStats(t *testing.T) {
 				Limit:   43,
 			},
 			expectedOutput: provider.ContainerPIDStats{
-				ThreadCount: pointer.Ptr(42.0),
-				ThreadLimit: pointer.Ptr(43.0),
+				ThreadCount: new(42.0),
+				ThreadLimit: new(43.0),
 			},
 		},
 	}

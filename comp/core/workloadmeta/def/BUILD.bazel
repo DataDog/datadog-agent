@@ -50,7 +50,6 @@ dd_agent_go_test(
     deps = [
         "//pkg/discovery/tracermetadata/model",
         "//pkg/languagedetection/languagemodels",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_apimachinery//pkg/runtime/schema",

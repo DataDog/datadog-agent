@@ -37,7 +37,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const webhookName = "agent_sidecar"
@@ -270,8 +269,7 @@ func (w *Webhook) injectAgentSidecar(requestContext context.Context, pod *corev1
 		for _, vol := range volumes {
 			err := attachVolume(pod, vol)
 			if err != nil {
-				var attached VolumeAlreadyAttached
-				if errors.As(err, &attached) {
+				if _, ok := errors.AsType[VolumeAlreadyAttached](err); ok {
 					log.Error(err)
 				} else {
 					// This should never happen
@@ -283,8 +281,7 @@ func (w *Webhook) injectAgentSidecar(requestContext context.Context, pod *corev1
 		for _, m := range mounts {
 			err := mountVolume(agentSidecarContainer, m)
 			if err != nil {
-				var mounted PathAlreadyMounted
-				if errors.As(err, &mounted) {
+				if _, ok := errors.AsType[PathAlreadyMounted](err); ok {
 					log.Error(err)
 				} else {
 					// This should never happen
@@ -490,7 +487,7 @@ func (w *Webhook) addSecurityConfigToAgent(agentContainer *corev1.Container) {
 	if agentContainer.SecurityContext == nil {
 		agentContainer.SecurityContext = &corev1.SecurityContext{}
 	}
-	agentContainer.SecurityContext.ReadOnlyRootFilesystem = pointer.Ptr(true)
+	agentContainer.SecurityContext.ReadOnlyRootFilesystem = new(true)
 }
 
 func (w *Webhook) getDefaultSidecarTemplate() *corev1.Container {

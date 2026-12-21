@@ -40,7 +40,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -689,7 +688,7 @@ func getActiveScalingSources(currentTime time.Time, podAutoscalerInternal *model
 	// Set default vertical scaling source
 	var activeVerticalSource *datadoghqcommon.DatadogPodAutoscalerValueSource
 	if podAutoscalerInternal.MainScalingValues().Vertical != nil {
-		activeVerticalSource = pointer.Ptr(podAutoscalerInternal.MainScalingValues().Vertical.Source)
+		activeVerticalSource = new(podAutoscalerInternal.MainScalingValues().Vertical.Source)
 	}
 
 	// Check if horizontal scaling is disabled; if disabled, always use main values as source
@@ -698,7 +697,7 @@ func getActiveScalingSources(currentTime time.Time, podAutoscalerInternal *model
 		scaleDownPolicy := podAutoscalerInternal.Spec().ApplyPolicy.ScaleDown
 
 		if (scaleUpPolicy != nil && scaleUpPolicy.Strategy != nil && *scaleUpPolicy.Strategy == datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect) && (scaleDownPolicy != nil && scaleDownPolicy.Strategy != nil && *scaleDownPolicy.Strategy == datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect) {
-			return pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), activeVerticalSource
+			return new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), activeVerticalSource
 		}
 	}
 
@@ -716,7 +715,7 @@ func getActiveScalingSources(currentTime time.Time, podAutoscalerInternal *model
 
 	// If main scaling values are not stale, use those
 	if !fallbackForced && mainHorizontalScalingValues != nil && !isTimestampStale(currentTime, mainHorizontalScalingValues.Timestamp, staleTimestampThreshold) {
-		return pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), activeVerticalSource
+		return new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), activeVerticalSource
 	}
 
 	// Check if one of the following conditions are met:
@@ -731,7 +730,7 @@ func getActiveScalingSources(currentTime time.Time, podAutoscalerInternal *model
 
 		// If local fallback values are usable, activate local fallback
 		if fallbackHorizontalScalingValues != nil && !isTimestampStale(currentTime, fallbackHorizontalScalingValues.Timestamp, staleTimestampThreshold) {
-			return pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource), activeVerticalSource
+			return new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource), activeVerticalSource
 		}
 	}
 

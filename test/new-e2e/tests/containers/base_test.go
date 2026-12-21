@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/agent-payload/v5/gogen"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	ddclient "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/clients/datadog"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
@@ -75,7 +74,7 @@ func (suite *baseSuite[Env]) drainEvents() {
 
 func (suite *baseSuite[Env]) postEvent(ev *datadog.Event) {
 	if ev.Time == nil {
-		ev.Time = pointer.Ptr(int(time.Now().Unix()))
+		ev.Time = new(int(time.Now().Unix()))
 	}
 	suite.eventMu.Lock()
 	defer suite.eventMu.Unlock()
@@ -169,8 +168,8 @@ func (suite *baseSuite[Env]) testMetric(args *testMetricArgs) {
 			})
 
 			suite.postEvent(&datadog.Event{
-				Title: pointer.Ptr("testMetric " + prettyMetricQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+				Title: new("testMetric " + prettyMetricQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -302,8 +301,8 @@ func (suite *baseSuite[Env]) testLog(args *testLogArgs) {
 			})
 
 			suite.postEvent(&datadog.Event{
-				Title: pointer.Ptr("testLog " + prettyLogQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+				Title: new("testLog " + prettyLogQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -434,8 +433,8 @@ func (suite *baseSuite[Env]) testCheckRun(args *testCheckRunArgs) {
 			})
 
 			suite.postEvent(&datadog.Event{
-				Title: pointer.Ptr("testCheckRun " + prettyCheckRunQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+				Title: new("testCheckRun " + prettyCheckRunQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -537,8 +536,8 @@ func (suite *baseSuite[Env]) testEvent(args *testEventArgs) {
 			})
 
 			suite.postEvent(&datadog.Event{
-				Title: pointer.Ptr("testEvent " + prettyEventQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+				Title: new("testEvent " + prettyEventQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -637,14 +636,14 @@ func sendEvent[Env any](suite *baseSuite[Env], alertType, text string, args *tes
 	suite.Require().NoError(err)
 
 	suite.postEvent(&datadog.Event{
-		Title:     pointer.Ptr("test Host-Tags " + suite.T().Name()),
+		Title:     new("test Host-Tags " + suite.T().Name()),
 		AlertType: &alertType,
 		Tags: append([]string{
 			"app:agent-new-e2e-tests-containers",
 			"cluster_name:" + suite.clusterName,
 			"test:" + suite.T().Name(),
 		}, args.ExpectedTags...),
-		Text: pointer.Ptr(fmt.Sprintf(
+		Text: new(fmt.Sprintf(
 			`%%%%%%
 ### Result
 

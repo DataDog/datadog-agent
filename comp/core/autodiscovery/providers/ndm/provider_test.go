@@ -370,9 +370,7 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 	var wg, drainer sync.WaitGroup
 
 	// A reader has to keep the channel moving or Update blocks on it.
-	drainer.Add(1)
-	go func() {
-		defer drainer.Done()
+	drainer.Go(func() {
 		for {
 			select {
 			case <-ch:
@@ -380,11 +378,9 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		rec := newRecorder()
 		for i := range iterations {
 			if i%2 == 0 {
@@ -394,15 +390,13 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 			}
 			p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
 		}
-	}()
+	})
 
 	var (
 		observations int
 		unexpected   []map[string]types.ErrorMsgSet
 	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range iterations {
 			got := p.GetConfigErrors()
 			observations++
@@ -413,7 +407,7 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 				unexpected = append(unexpected, got)
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 	close(stop)
