@@ -260,6 +260,7 @@ func isAgentImage(img workloadmeta.ContainerImage) bool {
 		"cluster-agent",
 		"otel-agent",
 		"agent-ddot",
+		"ddot-collector",
 		"agent-data-plane",
 		"host-profiler",
 		"ddot-ebpf",

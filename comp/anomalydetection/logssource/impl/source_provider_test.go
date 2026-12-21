@@ -92,6 +92,8 @@ func TestIsAgentContainer(t *testing.T) {
 		{shortName: "cluster-agent", want: true},
 		{shortName: "otel-agent", want: true},
 		{shortName: "agent-ddot", want: true},
+		{shortName: "ddot-collector", want: true},
+		{shortName: "registry.datadoghq.com/ddot-collector", want: true},
 		{shortName: "agent-data-plane", want: true},
 		{shortName: "host-profiler", want: true},
 		{shortName: "dd-otel-host-profiler", want: true},
