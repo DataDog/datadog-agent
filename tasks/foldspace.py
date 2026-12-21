@@ -10,10 +10,10 @@ from invoke import task
 
 from tasks.libs.common.utils import join_command
 
-# DataDog/foldspace ryan.hall/expose-open-buffers, the top of stack #126.
+# DataDog/foldspace ryan.hall/retired-bytes, the top of stack #126.
 # Keep in sync with comp/logs-library/sender/foldspace/nativelib/README.md.
 FOLDSPACE_GIT_REMOTE = "https://github.com/DataDog/foldspace.git"
-FOLDSPACE_GIT_COMMIT = "70d88503d56165003da4b94d76430a3e14895066"
+FOLDSPACE_GIT_COMMIT = "50b41471f7a96d314e975549f5c678e802df7999"
 FOLDSPACE_PACKAGE = "foldspace-go-ffi"
 
 
