@@ -482,6 +482,7 @@ type SystemInputs struct {
 	// Types that are valid to be assigned to Input:
 	//
 	//	*SystemInputs_RemoteAction
+	//	*SystemInputs_Connection
 	Input         isSystemInputs_Input `protobuf_oneof:"input"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -533,6 +534,15 @@ func (x *SystemInputs) GetRemoteAction() *RemoteAction {
 	return nil
 }
 
+func (x *SystemInputs) GetConnection() *ConnectionInfo {
+	if x != nil {
+		if x, ok := x.Input.(*SystemInputs_Connection); ok {
+			return x.Connection
+		}
+	}
+	return nil
+}
+
 type isSystemInputs_Input interface {
 	isSystemInputs_Input()
 }
@@ -541,7 +551,15 @@ type SystemInputs_RemoteAction struct {
 	RemoteAction *RemoteAction `protobuf:"bytes,1,opt,name=remote_action,json=remoteAction,proto3,oneof"`
 }
 
+type SystemInputs_Connection struct {
+	// The connection the runner sends the task with, in place of connection_info. Set by the backend for
+	// tasks whose connection it builds itself, such as an HTTP_PAR_OAUTH2 sign-in.
+	Connection *ConnectionInfo `protobuf:"bytes,2,opt,name=connection,proto3,oneof"`
+}
+
 func (*SystemInputs_RemoteAction) isSystemInputs_Input() {}
+
+func (*SystemInputs_Connection) isSystemInputs_Input() {}
 
 type RemoteAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1215,9 +1233,12 @@ const file_datadog_privateactionrunner_private_actions_proto_rawDesc = "" +
 	"\x06client\x18\f \x01(\x0e21.datadog.privateactionrunner.actionsclient.ClientR\x06client\x12]\n" +
 	"\rsystem_inputs\x18\r \x01(\v28.datadog.privateactionrunner.privateactions.SystemInputsR\fsystemInputs\x12#\n" +
 	"\rexecution_fqn\x18\x0e \x01(\tR\fexecutionFqnJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"\"x\n" +
+	"\"\xd6\x01\n" +
 	"\fSystemInputs\x12_\n" +
-	"\rremote_action\x18\x01 \x01(\v28.datadog.privateactionrunner.privateactions.RemoteActionH\x00R\fremoteActionB\a\n" +
+	"\rremote_action\x18\x01 \x01(\v28.datadog.privateactionrunner.privateactions.RemoteActionH\x00R\fremoteAction\x12\\\n" +
+	"\n" +
+	"connection\x18\x02 \x01(\v2:.datadog.privateactionrunner.privateactions.ConnectionInfoH\x00R\n" +
+	"connectionB\a\n" +
 	"\x05input\"\xb5\x02\n" +
 	"\fRemoteAction\x12)\n" +
 	"\x10allowed_commands\x18\x01 \x03(\tR\x0fallowedCommands\x12#\n" +
@@ -1335,23 +1356,24 @@ var file_datadog_privateactionrunner_private_actions_proto_depIdxs = []int32{
 	21, // 7: datadog.privateactionrunner.privateactions.PrivateActionTask.client:type_name -> datadog.privateactionrunner.actionsclient.Client
 	7,  // 8: datadog.privateactionrunner.privateactions.PrivateActionTask.system_inputs:type_name -> datadog.privateactionrunner.privateactions.SystemInputs
 	8,  // 9: datadog.privateactionrunner.privateactions.SystemInputs.remote_action:type_name -> datadog.privateactionrunner.privateactions.RemoteAction
-	12, // 10: datadog.privateactionrunner.privateactions.RemoteAction.system_services:type_name -> datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
-	11, // 11: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken
-	2,  // 12: datadog.privateactionrunner.privateactions.ConnectionInfo.credentials_type:type_name -> datadog.privateactionrunner.privateactions.CredentialsType
-	10, // 13: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens_v2:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2
-	13, // 14: datadog.privateactionrunner.privateactions.ConnectionTokenV2.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
-	14, // 15: datadog.privateactionrunner.privateactions.ConnectionTokenV2.runner_credential:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
-	15, // 16: datadog.privateactionrunner.privateactions.ConnectionTokenV2.sealed:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed
-	16, // 17: datadog.privateactionrunner.privateactions.ConnectionToken.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
-	17, // 18: datadog.privateactionrunner.privateactions.ConnectionToken.file_secret:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
-	18, // 19: datadog.privateactionrunner.privateactions.ConnectionToken.yaml_file:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
-	22, // 20: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry.value:type_name -> google.protobuf.ListValue
-	3,  // 21: datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed.key_type:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed.KeyType
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	9,  // 10: datadog.privateactionrunner.privateactions.SystemInputs.connection:type_name -> datadog.privateactionrunner.privateactions.ConnectionInfo
+	12, // 11: datadog.privateactionrunner.privateactions.RemoteAction.system_services:type_name -> datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
+	11, // 12: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken
+	2,  // 13: datadog.privateactionrunner.privateactions.ConnectionInfo.credentials_type:type_name -> datadog.privateactionrunner.privateactions.CredentialsType
+	10, // 14: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens_v2:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2
+	13, // 15: datadog.privateactionrunner.privateactions.ConnectionTokenV2.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
+	14, // 16: datadog.privateactionrunner.privateactions.ConnectionTokenV2.runner_credential:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
+	15, // 17: datadog.privateactionrunner.privateactions.ConnectionTokenV2.sealed:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed
+	16, // 18: datadog.privateactionrunner.privateactions.ConnectionToken.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
+	17, // 19: datadog.privateactionrunner.privateactions.ConnectionToken.file_secret:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
+	18, // 20: datadog.privateactionrunner.privateactions.ConnectionToken.yaml_file:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
+	22, // 21: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry.value:type_name -> google.protobuf.ListValue
+	3,  // 22: datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed.key_type:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed.KeyType
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_datadog_privateactionrunner_private_actions_proto_init() }
@@ -1361,6 +1383,7 @@ func file_datadog_privateactionrunner_private_actions_proto_init() {
 	}
 	file_datadog_privateactionrunner_private_actions_proto_msgTypes[3].OneofWrappers = []any{
 		(*SystemInputs_RemoteAction)(nil),
+		(*SystemInputs_Connection)(nil),
 	}
 	file_datadog_privateactionrunner_private_actions_proto_msgTypes[6].OneofWrappers = []any{
 		(*ConnectionTokenV2_PlainText_)(nil),
