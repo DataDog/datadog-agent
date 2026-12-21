@@ -376,3 +376,16 @@ func TestSharedGlobalWarning(t *testing.T) {
 	RemoveSharedGlobalWarning("key", ownerB)
 	assert.Empty(t, Get(false).Warnings, "owners recorded before Init are forgotten with the warnings")
 }
+
+func TestSharedGlobalWarningShowsARemainingOwnerMessage(t *testing.T) {
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	t.Cleanup(Clear)
+	ownerA, ownerB := new(int), new(int)
+
+	AddSharedGlobalWarning("key", ownerA, "limit 2 reached")
+	AddSharedGlobalWarning("key", ownerB, "limit 5 reached")
+	assert.Equal(t, []string{"limit 5 reached"}, Get(false).Warnings)
+
+	RemoveSharedGlobalWarning("key", ownerB)
+	assert.Equal(t, []string{"limit 2 reached"}, Get(false).Warnings, "the message of the owner that withdrew is not kept")
+}
