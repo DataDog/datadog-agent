@@ -3220,7 +3220,7 @@
         {
           "importpath": "github.com/mattn/go-sqlite3",
           "sha256": "4c08597e14c92d9ed25f1bd14a2242198f0e3011964e798018abceb2ccbe82bf",
-          "version": "v1.14.53"
+          "version": "v1.14.55"
         },
         {
           "importpath": "github.com/mdlayher/netlink",
