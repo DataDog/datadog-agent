@@ -18,8 +18,9 @@ type PacketInfo interface {
 	// PacketType returns the packet direction type
 	// (e.g. PacketHost, PacketOutgoing)
 	PacketType() uint8
-	// LinkLayerType returns the gopacket layer type for this
-	// packet's link-layer encapsulation
+	// LinkLayerType returns the gopacket layer type the packet data
+	// starts with: its link-layer encapsulation, or its network layer
+	// (IPv4 or IPv6) when the source delivers packets without one
 	LinkLayerType() gopacket.LayerType
 	// OriginalLength returns the packet length before capture truncation.
 	OriginalLength() int

@@ -19,3 +19,7 @@ const (
 	// Unknown is used when we cannot retrieve the orchestrator
 	Unknown OrchestratorName = "Unknown"
 )
+
+// ECSTaskHostnamePrefix prefixes the task ARN in the synthetic hostname ECS Fargate
+// reports in place of a real one.
+const ECSTaskHostnamePrefix = "fargate_task:"

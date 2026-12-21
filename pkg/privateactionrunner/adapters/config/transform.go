@@ -7,6 +7,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -31,6 +32,9 @@ func Validate(config model.Reader) error {
 	if _, err := par.APIBaseURL(config, par.Site(config)); err != nil {
 		return err
 	}
+	if _, err := managedScriptsMaxCacheBytes(config); err != nil {
+		return err
+	}
 	if par.ShouldWarnAboutRCOverride(config) {
 		log.Warn("PAR is enabled with remote_configuration.rc_dd_url set but private_action_runner.par_dd_url unset; the RC override does not change PAR routing. Set private_action_runner.par_dd_url explicitly if PAR requires custom routing.")
 	}
@@ -39,6 +43,20 @@ func Validate(config model.Reader) error {
 	rshellAllowedCommands(config)
 	rshellElevatableCommands(config)
 	return nil
+}
+
+// managedScriptsMaxCacheBytes converts the configured MiB budget to bytes.
+// Zero or negative values return 0, which disables eviction.
+func managedScriptsMaxCacheBytes(config model.Reader) (int64, error) {
+	const bytesPerMiB = int64(1 << 20)
+	maxMiB := config.GetInt64(par.ManagedScriptsMaxCacheSizeMiB)
+	if maxMiB <= 0 {
+		return 0, nil
+	}
+	if maxMiB > math.MaxInt64/bytesPerMiB {
+		return 0, fmt.Errorf("%s (%d MiB) overflows int64 bytes", par.ManagedScriptsMaxCacheSizeMiB, maxMiB)
+	}
+	return maxMiB * bytesPerMiB, nil
 }
 
 // domainAllowlist returns nil when domain_allowlist is unset: HTTP actions then use
@@ -118,6 +136,15 @@ func NewActionsAllowlist(actionFqns []string) ActionsAllowlist {
 
 	for bundleID, actionsSet := range GetBundleInheritedAllowedActions(allowlist) {
 		allowlist[bundleID] = allowlist[bundleID].Union(actionsSet)
+	}
+
+	for _, inheritedAction := range ActionInheritedAllowedActions {
+		requiredBundleID, requiredActionName := actions.SplitFQN(inheritedAction.RequiredFQN)
+		if !allowlist.IsActionAllowed(requiredBundleID, requiredActionName) {
+			continue
+		}
+		bundleID, actionName := actions.SplitFQN(inheritedAction.ActionFQN)
+		allowlist[bundleID] = allowlist[bundleID].Union(sets.New(actionName))
 	}
 
 	return allowlist

@@ -8,7 +8,6 @@ package observerimpl
 import (
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -522,11 +521,9 @@ func TestObserverAppliesMetricFilterBySource(t *testing.T) {
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("dogstatsd"), &metricObs{
@@ -729,11 +726,9 @@ func TestDefaultFilterAsyncPathIngestsAgentMetricsAndFiltersObserverTelemetry(t 
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("dogstatsd"), &metricObs{
@@ -889,11 +884,9 @@ func TestMixedAgentRulesAsyncPathKeepsIncludedMetricAndCountsDroppedMetric(t *te
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	h := obs.GetHandle("dogstatsd")
@@ -946,11 +939,9 @@ func TestAsyncAndSyncFilteringForCheckSourceRemainConsistent(t *testing.T) {
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("check"), &metricObs{
@@ -1060,6 +1051,7 @@ func TestNameOnlyFilteredMetricDoesNotConsumeFullChannel(t *testing.T) {
 		timestamp: 1000,
 	}))
 
+	h.telemetry.flush()
 	requireNoCounterMetricForNameBySource(t, telemetryObservationsDropped, "dogstatsd", telComp)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 }
@@ -1147,11 +1139,11 @@ func TestFilteredMetricTelemetryFlushDrainsIdleTail(t *testing.T) {
 	h, ok := obs.GetHandle("dogstatsd").(*handle)
 	require.True(t, ok)
 	h.recordFilteredMetric("dogstatsd", 0)
-	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
+	requireNoCounterMetricForNameBySource(t, telemetryFilteredMetrics, "dogstatsd", telComp)
 
 	// A second rejection inside the interval stays pending until flush.
 	h.recordFilteredMetric("dogstatsd", 0)
-	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
+	requireNoCounterMetricForNameBySource(t, telemetryFilteredMetrics, "dogstatsd", telComp)
 
 	obs.Flush()
 	requireCounterMetricValueBySource(t, "dogstatsd", 2.0, telComp)
@@ -1163,7 +1155,7 @@ func TestParseAllowedMetricTypes(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, ValidateAllowedMetricTypes(nil))
 		assert.True(t, filter.isTypeAllowed(observerdef.UnknownType))
-		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		for mt := range metrics.NumMetricTypes {
 			assert.True(t, filter.isTypeAllowed(mt), "expected %s to be allowed", mt)
 		}
 	})
@@ -1332,54 +1324,38 @@ anomaly_detection:
 func newFilteredMetricHandle(t *testing.T, source string, telemetryComp telemetry.Component) *handle {
 	t.Helper()
 
-	return &handle{
+	h := &handle{
 		source:    source,
 		telemetry: newObserverTelemetry(telemetryComp),
 	}
+	h.initTelemetryHandles()
+	return h
 }
 
 func publishFilteredMetricsForTest(h observerdef.Handle) {
 	if producer, ok := h.(*handle); ok {
-		producer.publishFilteredMetricsIfDue(
-			time.Since(filteredMetricEpoch).Nanoseconds() +
-				int64(filteredMetricPublishInterval) + 1,
-		)
+		producer.telemetry.flush()
 	}
 }
 
-func TestHandleFilteredMetricPublishesFirstRejectionImmediately(t *testing.T) {
+func TestHandleFilteredMetricPublishesOnFlush(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
 	h.recordFilteredMetric("kubelet", 0)
+	publishFilteredMetricsForTest(h)
 
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
-}
-
-func TestHandleFilteredMetricPublicationAtIntervalBoundary(t *testing.T) {
-	telComp := telemetryimpl.NewMock(t)
-	h := newFilteredMetricHandle(t, "kubelet", telComp)
-
-	h.pendingFilteredShards[0].source.Store(1)
-	h.pendingFilteredShards[0].agent.Store(1)
-	h.publishFilteredMetricsIfDue(1)
-	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
-	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
-
-	// The interval is half-open: one second after the first claim is due.
-	h.pendingFilteredShards[0].source.Store(2)
-	h.publishFilteredMetricsIfDue(1 + int64(filteredMetricPublishInterval))
-	requireCounterMetricValueBySource(t, "kubelet", 3.0, telComp)
-	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
 }
 
 func TestHandleFilteredMetricRepeatedPublicationDoesNotDoubleCount(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.pendingFilteredShards[0].source.Store(1)
-	h.pendingFilteredShards[0].agent.Store(2)
-	h.publishFilteredMetricsIfDue(1)
+	h.recordFilteredMetric("kubelet", 0)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 1)
+	publishFilteredMetricsForTest(h)
 	publishFilteredMetricsForTest(h)
 
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
@@ -1390,10 +1366,10 @@ func TestHandleFilteredMetricArbitrarySourceAndAgentSourceRemainSeparate(t *test
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		h.recordFilteredMetric("kubelet", 0)
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	}
 	publishFilteredMetricsForTest(h)
@@ -1407,10 +1383,12 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 	h := newFilteredMetricHandle(t, "check", telComp)
 
 	h.recordFilteredMetric("check", 0)
+	publishFilteredMetricsForTest(h)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 
-	// Simulate an idle producer tail that remains pending until the next call.
-	h.pendingFilteredShards[0].source.Store(2)
+	// Additional rejections remain pending until the next flush.
+	h.recordFilteredMetric("check", 1)
+	h.recordFilteredMetric("check", 2)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 	publishFilteredMetricsForTest(h)
 	requireCounterMetricValueBySource(t, "check", 3.0, telComp)
@@ -1420,9 +1398,10 @@ func TestHandleFilteredMetricFirstAgentRejectionLeavesSourceAtZero(t *testing.T)
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "check", telComp)
 	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
+	publishFilteredMetricsForTest(h)
 
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
-	requireCounterMetricValueBySource(t, "check", 0.0, telComp)
+	requireNoCounterMetricForNameBySource(t, telemetryFilteredMetrics, "check", telComp)
 }
 
 func TestHandleFilteredMetricWithoutRejectionCreatesNoCounters(t *testing.T) {
@@ -1468,25 +1447,19 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 
 	const goroutines = 8
 	const perGoroutine = 100
-	publishAt := time.Since(filteredMetricEpoch).Nanoseconds() + 1
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < perGoroutine; j++ {
+			for j := range perGoroutine {
 				key := uint64(i*perGoroutine + j)
 				h.recordFilteredMetric("check", key)
 				h.recordFilteredMetric(observerdef.AgentNamespace, key)
-				// Concurrent publication may claim counts; forced publication retains the rest.
-				h.publishFilteredMetricsIfDue(
-					publishAt + int64(i)*int64(filteredMetricPublishInterval),
-				)
 			}
 		}()
 	}
 	wg.Wait()
-	h.lastFilteredPublish.Store(0)
 	publishFilteredMetricsForTest(h)
 
 	requireCounterMetricValueBySource(t, "check", goroutines*perGoroutine, telComp)
@@ -1509,6 +1482,7 @@ func TestServiceFilterRunsBeforeRulesAndChannel(t *testing.T) {
 		telemetry: obsTel,
 		filter:    filter,
 	}
+	h.initTelemetryHandles()
 
 	// Non-allowed service is rejected before rules and metricsCh, and is counted in filteredMetrics telemetry.
 	for idx := uint64(1); idx <= 10; idx++ {
@@ -1520,7 +1494,7 @@ func TestServiceFilterRunsBeforeRulesAndChannel(t *testing.T) {
 		assert.False(t, dropped)
 	}
 	assert.Empty(t, metricsCh)
-	h.forcePublishFilteredMetrics()
+	obsTel.flush()
 	assert.Zero(t, h.dropCount.Load())
 	requireCounterMetricValueBySource(t, "dogstatsd", 10.0, telComp)
 
@@ -1630,10 +1604,11 @@ anomaly_detection:
 	obsTel := newObserverTelemetry(telComp)
 	metricsCh := make(chan observation, 1)
 	h := &handle{metricsCh: metricsCh, source: "dogstatsd", telemetry: obsTel, filter: blockAllFilter}
+	h.initTelemetryHandles()
 	h.ObserveMetric(&metricObs{name: "m1", metricType: metrics.GaugeType, tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 10)
 	h.ObserveMetric(&metricObs{name: "m2", metricType: metrics.GaugeType, tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 11)
 	assert.Empty(t, metricsCh)
-	h.forcePublishFilteredMetrics()
+	obsTel.flush()
 	requireCounterMetricValueBySource(t, "dogstatsd", 2.0, telComp)
 
 	invalidCfg := configmock.NewFromYAML(t, `
@@ -1662,6 +1637,7 @@ func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
 
 		for _, mt := range []metrics.MetricType{
 			metrics.GaugeType,
+			metrics.RateType,
 			metrics.CountType,
 			metrics.CounterType,
 			metrics.MonotonicCountType,
@@ -1670,7 +1646,6 @@ func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
 		}
 		for _, mt := range []metrics.MetricType{
 			observerdef.UnknownType,
-			metrics.RateType,
 			metrics.HistogramType,
 			metrics.HistorateType,
 			metrics.SetType,
@@ -1712,7 +1687,7 @@ anomaly_detection:
 		filter.setPipelineTypeFilter(pipelineMask)
 
 		assert.False(t, filter.isMetricTypeAllowed(observerdef.UnknownType))
-		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		for mt := range metrics.NumMetricTypes {
 			assert.False(t, filter.isMetricTypeAllowed(mt), "expected %s to be dropped", mt)
 		}
 	})
@@ -1737,6 +1712,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	obsTel := newObserverTelemetry(telComp)
 	metricsCh := make(chan observation, 2)
 	h := &handle{metricsCh: metricsCh, source: "dogstatsd", telemetry: obsTel, filter: filter}
+	h.initTelemetryHandles()
 
 	sample := &typedTagsTrackingMetric{
 		tagsTrackingMetric: tagsTrackingMetric{
@@ -1750,7 +1726,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	assert.False(t, h.ObserveMetricAndReportDrop(sample, 42))
 	assert.Empty(t, metricsCh)
 	assert.Zero(t, sample.tagsRead, "rejected metric type must drop before reading tags for service filtering")
-	h.forcePublishFilteredMetrics()
+	obsTel.flush()
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	decision := prepareMetricIngest("dogstatsd", 42, sample, filter)

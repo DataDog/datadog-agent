@@ -12,7 +12,7 @@ load("@rules_go//go/private:sdk.bzl", "detect_host_platform", "go_download_sdk_r
 def _toolchains_impl(rctx):
     goos, goarch = detect_host_platform(rctx)
     major, minor, patch = rctx.attr.version.split(".")
-    rctx.file("BUILD.bazel", """load("@rules_go//go/private:go_toolchain.bzl", "declare_bazel_toolchains")
+    rctx.file("BUILD.bazel", """load("@rules_go//go/private:bazel_toolchains.bzl", "declare_bazel_toolchains")
 
 declare_bazel_toolchains(
     go_toolchain_repo = "@msgo",
@@ -75,7 +75,6 @@ def _impl(module_ctx):
         sdks = sdks,
         version = version,
         urls = ["{}"],  # `sdks` holds the manifest's full archive URLs
-        experiments = ["ms_nocgo_opensslcrypto"],  # because Linux's OpenSSL backend otherwise needs cgo (Go < 1.27)
         patch_strip = 1,
         patches = [Label("telemetry-off-by-default.patch")],  # microsoft/go#2566, microsoft/azurelinux#19611
     )

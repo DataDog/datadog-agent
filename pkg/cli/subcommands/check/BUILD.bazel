@@ -60,6 +60,7 @@ go_library(
         "//comp/logs/integrations/def",
         "//comp/metadata/inventorychecks/def",
         "//comp/metadata/inventorychecks/fx",
+        "//comp/ndm/rcconfig/def",
         "//comp/networkconfigmanagement/def",
         "//comp/networkconfigmanagement/fx",
         "//comp/networkpath/traceroute/def",

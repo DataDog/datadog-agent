@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
@@ -221,7 +222,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foobarquux": {
 					service: &WorkloadService{
-						entity: basicContainer,
+						entity:    basicContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foobarquux",
 							"gcr.io/foobar",
@@ -272,7 +274,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foobarquux": {
 					service: &WorkloadService{
-						entity: runningContainerWithFinishedAtTime,
+						entity:    runningContainerWithFinishedAtTime,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foobarquux",
 							"gcr.io/foobar",
@@ -293,7 +296,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foobarquux": {
 					service: &WorkloadService{
-						entity: multiplePortsContainer,
+						entity:    multiplePortsContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foobarquux",
 							"foobar",
@@ -321,7 +325,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foo": {
 					service: &WorkloadService{
-						entity: kubernetesContainer,
+						entity:    kubernetesContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foo",
 							"gcr.io/foobar",
@@ -341,7 +346,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foo": {
 					service: &WorkloadService{
-						entity: kubernetesContainer,
+						entity:    kubernetesContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foo",
 							"gcr.io/foobar",
@@ -374,7 +380,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foo": {
 					service: &WorkloadService{
-						entity: containerExcludedByCELWorkloadExclude,
+						entity:    containerExcludedByCELWorkloadExclude,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foo",
 							"gcr.io/foobar",
@@ -396,7 +403,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foo": {
 					service: &WorkloadService{
-						entity: kubernetesContainer,
+						entity:    kubernetesContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foo",
 							"gcr.io/foobar",
@@ -439,7 +447,8 @@ container_exclude: image:gcr.io/excluded:.*
 			expectedServices: map[string]wlmListenerSvc{
 				"container://foo": {
 					service: &WorkloadService{
-						entity: kubernetesContainer,
+						entity:    kubernetesContainer,
+						imageName: "foobar",
 						adIdentifiers: []string{
 							"docker://foo",
 							"gcr.io/foobar",
@@ -470,6 +479,47 @@ container_exclude: image:gcr.io/excluded:.*
 			listener.createContainerService(tt.container)
 
 			wlm.assertServices(tt.expectedServices)
+		})
+	}
+}
+
+func TestCreateContainerServiceImageName(t *testing.T) {
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+
+	tests := []struct {
+		name     string
+		image    workloadmeta.ContainerImage
+		expected string
+	}{
+		{
+			name:     "image short name is reported",
+			image:    workloadmeta.ContainerImage{RawName: "registry.example/team/webapp:1.2", ShortName: "webapp"},
+			expected: "webapp",
+		},
+		{
+			name:     "missing image name is reported as unknown",
+			image:    workloadmeta.ContainerImage{},
+			expected: unknownContainerImageName,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listener, wlm := newContainerListener(t, taggerComponent)
+			container := &workloadmeta.Container{
+				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+				EntityMeta: workloadmeta.EntityMeta{Name: containerName},
+				Image:      tt.image,
+				State:      workloadmeta.ContainerState{Running: true},
+				Runtime:    workloadmeta.ContainerRuntimePodman,
+			}
+			listener.Store().(workloadmetamock.Mock).Set(container)
+
+			listener.createContainerService(container)
+
+			svc, ok := wlm.services["container://"+containerID]
+			require.True(t, ok)
+			assert.Equal(t, tt.expected, svc.service.GetImageName())
 		})
 	}
 }

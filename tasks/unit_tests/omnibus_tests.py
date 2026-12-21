@@ -10,7 +10,7 @@ from invoke.exceptions import Exit, UnexpectedExit
 from invoke.runners import Result
 
 from tasks import omnibus
-from tasks.libs.common.omnibus import install_dir_for_project
+from tasks.libs.common.omnibus import _get_environment_for_cache, install_dir_for_project
 
 
 class MockContextRaising(MockContext):
@@ -261,10 +261,24 @@ class TestOmnibusRunTask(unittest.TestCase):
 
 class TestOmnibusEnvPassthrough(unittest.TestCase):
     def test_omnibus_base_dir_is_not_forwarded_to_regular_builds(self):
-        with mock.patch('tasks.omnibus.warnings.warn'):
+        with mock.patch('tasks.omnibus.warnings.warn') as mock_warn:
             env = omnibus._passthrough_env_for_os({'OMNIBUS_BASE_DIR': '/var/cache/dd/omnibus'}, 'linux')
 
         self.assertNotIn('OMNIBUS_BASE_DIR', env)
+        mock_warn.assert_not_called()
+
+    def test_ci_commit_sha_is_forwarded_for_all_platforms(self):
+        sha = '0123456789abcdef0123456789abcdef01234567'
+        for platform in ('linux', 'darwin', 'win32'):
+            with self.subTest(platform=platform):
+                env = omnibus._passthrough_env_for_os({'CI_COMMIT_SHA': sha}, platform)
+                self.assertEqual(env.get('CI_COMMIT_SHA'), sha)
+
+    def test_ci_commit_sha_is_excluded_from_cache_environment(self):
+        env_a = {'CI_COMMIT_SHA': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'PACKAGE_ARCH': 'amd64'}
+        env_b = {'CI_COMMIT_SHA': 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'PACKAGE_ARCH': 'amd64'}
+        self.assertNotIn('CI_COMMIT_SHA', _get_environment_for_cache(env_a))
+        self.assertEqual(_get_environment_for_cache(env_a), _get_environment_for_cache(env_b))
 
 
 class TestInstallDirForProject(unittest.TestCase):

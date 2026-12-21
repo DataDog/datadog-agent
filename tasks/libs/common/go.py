@@ -219,8 +219,6 @@ def go_build(
 
     if fips_backend == FipsBackend.boringcrypto:
         env = env | {"GOEXPERIMENT": "boringcrypto"}
-    elif fips_backend == FipsBackend.msgo and target_os == "linux":
-        env = env | {"GOEXPERIMENT": "ms_nocgo_opensslcrypto"}  # TODO(agent-build): remove with Go 1.27
 
     if with_bazel:
         stderr = bazel(
@@ -232,7 +230,7 @@ def go_build(
             *args,
             capture_stderr=check_deadcode,
             env=env,
-            fips_backend=fips_backend.strip_boringcrypto(),
+            fips_backend=fips_backend,
         )
     else:  # AIX and the Docker images building the OTel agent
         ctx.run(join_command(["go", *args]), env=env)
@@ -249,7 +247,7 @@ def go_build(
             "--ignore-unrecognized-input",
             input=stderr,
             capture_output=True,
-            fips_backend=fips_backend.strip_boringcrypto(),
+            fips_backend=fips_backend,
         )
     ):
         print(

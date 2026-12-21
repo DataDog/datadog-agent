@@ -21,7 +21,7 @@ func TestAllStats_StaleFineSamplesExcluded(t *testing.T) {
 	h := newRollingHistory()
 	stale := base.Add(-31 * time.Minute)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		h.add(stale.Add(time.Duration(i)*time.Second), 1.0)
 	}
 
@@ -93,7 +93,7 @@ func TestAllStats_CurrentlySaturatedStickyWindow(t *testing.T) {
 func TestAllStats_CurrentlySaturatedNoFlapNearThreshold(t *testing.T) {
 	h := newRollingHistory()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		v := 0.88
 		if i%2 == 0 {
 			v = 0.92
@@ -109,7 +109,7 @@ func TestAllStats_CurrentlySaturatedNoFlapNearThreshold(t *testing.T) {
 func TestAllStats_IdleFineSamplesIn30mAverages(t *testing.T) {
 	h := newRollingHistory()
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		h.add(base.Add(time.Duration(i)*time.Second), 1.0)
 	}
 

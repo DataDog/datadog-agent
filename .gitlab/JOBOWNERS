@@ -8,11 +8,11 @@ test_gitlab_compare_to               @DataDog/agent-devx
 invoke_unit_tests                    @DataDog/agent-devx
 post-validation                      @DataDog/agent-devx
 skip-ci-check                        @DataDog/agent-devx
+revert_pr_noop                       @DataDog/agent-devx
 slack_teams_channels_check           @DataDog/agent-devx
 lint*                                @DataDog/agent-devx
 notify*                              @DataDog/agent-devx
 check_modules_replace                @DataDog/agent-devx
-fakeintake_check_version_bump        @DataDog/agent-devx
 publish_fakeintake_pinned            @DataDog/agent-devx
 
 # Deps build
@@ -46,18 +46,12 @@ golang_deps_commenter                @DataDog/agent-runtimes
 agenttelemetry_metric_vm_reminder*   @DataDog/fleet-remediation
 
 # Binary build
-build_system-probe*                  @DataDog/ebpf-platform
 cluster_agent_cloudfoundry-build*    @Datadog/agent-integrations
 nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-integrations
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
-secret_generic_connector-build*      @DataDog/fleet-automation
-secret_generic_connector_fips-build* @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
-# Cross-compiled binary builds for validation purpose
-cross_build_agent-binary_aix_ppc64        @DataDog/agent-build
-cross_build_trace_agent-binary_aix_ppc64  @DataDog/agent-build
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
 package_aix-ppc64                     @DataDog/agent-build
@@ -112,7 +106,6 @@ deploy_fips_proxy_testing*           @DataDog/agent-devx
 docker_build*                        @DataDog/agent-build
 docker_sign_agent7_windows           @DataDog/agent-build
 docker_sign_fips_agent7_windows      @DataDog/agent-build
-docker_sign_fakeintake               @DataDog/agent-devx
 
 # Image scan
 scan_*                               @Datadog/agent-delivery
@@ -160,6 +153,7 @@ qa_installer_script*                   @DataDog/agent-delivery
 generate_config_templates              @DataDog/fleet-automation
 generate_config_json_schema            @DataDog/fleet-automation
 lint_config_schema                     @DataDog/fleet-automation
+config_schema_review*                  @DataDog/fleet-automation
 lint_config_examples_not_edited        @DataDog/fleet-automation
 lint_generatedsettings_not_edited      @DataDog/fleet-automation
 
