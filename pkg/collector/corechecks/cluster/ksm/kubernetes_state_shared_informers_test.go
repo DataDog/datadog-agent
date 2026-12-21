@@ -207,7 +207,15 @@ func TestSharedInformersStreams(t *testing.T) {
 	}
 }
 
-func mutate(t *testing.T, c *sharedTestClient) {
+// mutate changes the objects once the given number of watches per resource
+// runs, because the fake tracker does not replay deletions.
+func mutate(t *testing.T, c *sharedTestClient, watchers int) {
+	for _, res := range []string{"deployments", "replicasets"} {
+		require.Eventually(t, func() bool {
+			_, watches := c.streams(res)
+			return watches >= watchers
+		}, 10*time.Second, 10*time.Millisecond, res)
+	}
 	ctx := t.Context()
 	d, err := c.AppsV1().Deployments("default").Get(ctx, "web", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -242,7 +250,11 @@ func runBoth(t *testing.T, enabled bool) (ksmBefore, ksmAfter []string, orch map
 	o := startOrchestrator(t, c, "deployments", "replicasets", "pods")
 	ksmBefore = waitForSentinels(t, ksm, ksmSharedSentinels)
 
-	mutate(t, c)
+	watchers := 2
+	if enabled {
+		watchers = 1
+	}
+	mutate(t, c, watchers)
 	require.Eventually(t, func() bool { return mutated(ksm.snapshot()) }, 10*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return len(o.informers["deployments"].GetStore().List()) == 2 }, 10*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return len(o.informers["replicasets"].GetStore().List()) == 0 }, 10*time.Second, 10*time.Millisecond)
@@ -276,14 +288,14 @@ func TestSharedInformersLifecycle(t *testing.T) {
 	t.Run("KSM stops first", func(t *testing.T) {
 		setupSharedTest(t, true)
 		c := newSharedTestClient()
-		ksm := startKSM(t, c, &KSMConfig{}, []string{"deployments"})
-		o := startOrchestrator(t, c, "deployments")
+		ksm := startKSM(t, c, &KSMConfig{}, []string{"deployments", "replicasets"})
+		o := startOrchestrator(t, c, "deployments", "replicasets")
 		waitForSentinels(t, ksm, []string{"kube_deployment_spec_replicas"})
 		assert.Equal(t, 2, sharedinformers.Global().Refs(deploymentsKey))
 
 		ksm.check.Cancel()
 		require.Eventually(t, func() bool { return sharedinformers.Global().Refs(deploymentsKey) == 1 }, 10*time.Second, 10*time.Millisecond)
-		mutate(t, c)
+		mutate(t, c, 1)
 		require.Eventually(t, func() bool { return len(o.informers["deployments"].GetStore().List()) == 2 }, 10*time.Second, 10*time.Millisecond)
 
 		o.cancel()
@@ -299,7 +311,7 @@ func TestSharedInformersLifecycle(t *testing.T) {
 
 		o.cancel()
 		assert.Equal(t, 1, sharedinformers.Global().Refs(deploymentsKey))
-		mutate(t, c)
+		mutate(t, c, 1)
 		require.Eventually(t, func() bool { return mutated(ksm.snapshot()) }, 10*time.Second, 10*time.Millisecond)
 	})
 

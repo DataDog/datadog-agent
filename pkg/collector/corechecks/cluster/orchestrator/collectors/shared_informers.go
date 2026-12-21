@@ -29,14 +29,13 @@ type SharedInformers struct {
 	namespace string
 
 	mu        sync.Mutex
-	informers map[sharedinformers.Key]cache.SharedIndexInformer
-	releases  []func()
+	informers map[sharedinformers.Key]*sharedInformer
 	released  bool
 }
 
 // NewSharedInformers returns the shared informers of a check instance.
 func NewSharedInformers(registry *sharedinformers.Registry, client kubernetes.Interface, namespace string) *SharedInformers {
-	return &SharedInformers{registry: registry, client: client, namespace: namespace, informers: map[sharedinformers.Key]cache.SharedIndexInformer{}}
+	return &SharedInformers{registry: registry, client: client, namespace: namespace, informers: map[sharedinformers.Key]*sharedInformer{}}
 }
 
 // Informer returns the shared informer of a key in the namespace of the
@@ -54,29 +53,24 @@ func (s *SharedInformers) Informer(key sharedinformers.Key) (cache.SharedIndexIn
 	if informer, ok := s.informers[key]; ok {
 		return informer, true, nil
 	}
-	informer, release, err := s.registry.Acquire(s.client, key)
+	handle, err := s.registry.Acquire(s.client, key)
 	if err != nil {
 		return nil, false, err
 	}
-	wrapped := &sharedInformer{SharedIndexInformer: informer, registrations: map[cache.ResourceEventHandlerRegistration]struct{}{}}
-	s.informers[key] = wrapped
-	s.releases = append(s.releases, release)
-	return wrapped, true, nil
+	informer := &sharedInformer{SharedIndexInformer: handle.Informer, handle: handle, registrations: map[cache.ResourceEventHandlerRegistration]struct{}{}}
+	s.informers[key] = informer
+	return informer, true, nil
 }
 
-// Release releases the informers of the instance.
+// Release removes the handlers of the instance and releases its informers.
 func (s *SharedInformers) Release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.released = true
 	for _, informer := range s.informers {
-		informer.(*sharedInformer).removeHandlers()
+		informer.release()
 	}
-	for _, release := range s.releases {
-		release()
-	}
-	s.releases = nil
-	s.informers = map[sharedinformers.Key]cache.SharedIndexInformer{}
+	s.informers = map[sharedinformers.Key]*sharedInformer{}
 }
 
 // sharedInformer is an informer that the registry runs: the check runs it as
@@ -84,29 +78,42 @@ func (s *SharedInformers) Release() {
 // the handlers of the check on release, because the informer outlives it.
 type sharedInformer struct {
 	cache.SharedIndexInformer
+	handle *sharedinformers.Handle
 
 	mu            sync.Mutex
+	released      bool
 	registrations map[cache.ResourceEventHandlerRegistration]struct{}
 }
 
-func (s *sharedInformer) Run(stopCh <-chan struct{}) { <-stopCh }
+func (s *sharedInformer) Run(stopCh <-chan struct{}) {
+	s.handle.Start()
+	<-stopCh
+}
 
-func (s *sharedInformer) RunWithContext(ctx context.Context) { <-ctx.Done() }
+func (s *sharedInformer) RunWithContext(ctx context.Context) {
+	s.Run(ctx.Done())
+}
 
 func (s *sharedInformer) SetTransform(cache.TransformFunc) error {
 	return errors.New("the informer is shared")
 }
 
 func (s *sharedInformer) AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
-	return s.track(s.SharedIndexInformer.AddEventHandler(handler))
+	return s.track(func() (cache.ResourceEventHandlerRegistration, error) {
+		return s.SharedIndexInformer.AddEventHandler(handler)
+	})
 }
 
 func (s *sharedInformer) AddEventHandlerWithResyncPeriod(handler cache.ResourceEventHandler, resyncPeriod time.Duration) (cache.ResourceEventHandlerRegistration, error) {
-	return s.track(s.SharedIndexInformer.AddEventHandlerWithResyncPeriod(handler, resyncPeriod))
+	return s.track(func() (cache.ResourceEventHandlerRegistration, error) {
+		return s.SharedIndexInformer.AddEventHandlerWithResyncPeriod(handler, resyncPeriod)
+	})
 }
 
 func (s *sharedInformer) AddEventHandlerWithOptions(handler cache.ResourceEventHandler, options cache.HandlerOptions) (cache.ResourceEventHandlerRegistration, error) {
-	return s.track(s.SharedIndexInformer.AddEventHandlerWithOptions(handler, options))
+	return s.track(func() (cache.ResourceEventHandlerRegistration, error) {
+		return s.SharedIndexInformer.AddEventHandlerWithOptions(handler, options)
+	})
 }
 
 func (s *sharedInformer) RemoveEventHandler(registration cache.ResourceEventHandlerRegistration) error {
@@ -116,23 +123,29 @@ func (s *sharedInformer) RemoveEventHandler(registration cache.ResourceEventHand
 	return s.SharedIndexInformer.RemoveEventHandler(registration)
 }
 
-func (s *sharedInformer) track(registration cache.ResourceEventHandlerRegistration, err error) (cache.ResourceEventHandlerRegistration, error) {
+// track adds a handler and records it, unless the informer is released.
+func (s *sharedInformer) track(add func() (cache.ResourceEventHandlerRegistration, error)) (cache.ResourceEventHandlerRegistration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.released {
+		return nil, errors.New("the shared informer is released")
+	}
+	registration, err := add()
 	if err == nil {
-		s.mu.Lock()
 		s.registrations[registration] = struct{}{}
-		s.mu.Unlock()
 	}
 	return registration, err
 }
 
-func (s *sharedInformer) removeHandlers() {
+func (s *sharedInformer) release() {
 	s.mu.Lock()
-	registrations := s.registrations
-	s.registrations = map[cache.ResourceEventHandlerRegistration]struct{}{}
-	s.mu.Unlock()
-	for registration := range registrations {
+	defer s.mu.Unlock()
+	s.released = true
+	for registration := range s.registrations {
 		if err := s.SharedIndexInformer.RemoveEventHandler(registration); err != nil {
 			log.Debugf("Failed to remove an event handler: %v", err)
 		}
 	}
+	s.registrations = nil
+	s.handle.Release()
 }

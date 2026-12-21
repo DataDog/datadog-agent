@@ -68,6 +68,7 @@ type entry struct {
 	client   kubernetes.Interface
 	informer cache.SharedIndexInformer
 	refs     int
+	started  bool
 	stop     chan struct{}
 }
 
@@ -81,41 +82,62 @@ var global = NewRegistry()
 // Global returns the registry of the process.
 func Global() *Registry { return global }
 
-// Acquire returns the running informer of a key, starting it on the first
-// acquire. It fails when another client holds the key. The release function
-// stops the informer after the last release; it is safe to call more than once.
-func (r *Registry) Acquire(client kubernetes.Interface, key Key) (cache.SharedIndexInformer, func(), error) {
+// Handle is the hold of a consumer on a shared informer.
+type Handle struct {
+	Informer cache.SharedIndexInformer
+
+	registry *Registry
+	key      Key
+	entry    *entry
+	once     sync.Once
+}
+
+// Acquire returns the informer of a key, creating it on the first acquire. It
+// fails when another client holds the key. A consumer adds its handlers, then
+// starts the informer, so that they see every event from the first list.
+func (r *Registry) Acquire(client kubernetes.Interface, key Key) (*Handle, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	e, ok := r.entries[key]
 	if ok && e.client != client {
-		return nil, nil, fmt.Errorf("the informer of %s is held with another client", key)
+		return nil, fmt.Errorf("the informer of %s is held with another client", key)
 	}
 	if !ok {
 		informer, err := newInformer(client, key)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		e = &entry{client: client, informer: informer, stop: make(chan struct{})}
 		r.entries[key] = e
-		go informer.Run(e.stop)
 	}
 	e.refs++
+	return &Handle{Informer: e.informer, registry: r, key: key, entry: e}, nil
+}
 
-	var once sync.Once
-	release := func() {
-		once.Do(func() {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			e.refs--
-			if e.refs == 0 {
-				close(e.stop)
-				delete(r.entries, key)
-			}
-		})
+// Start runs the informer, unless it already runs.
+func (h *Handle) Start() {
+	h.registry.mu.Lock()
+	defer h.registry.mu.Unlock()
+	if h.entry.started || h.entry.refs == 0 {
+		return
 	}
-	return e.informer, release, nil
+	h.entry.started = true
+	go h.entry.informer.Run(h.entry.stop)
+}
+
+// Release drops the hold, and stops the informer after the last release. It is
+// safe to call more than once.
+func (h *Handle) Release() {
+	h.once.Do(func() {
+		h.registry.mu.Lock()
+		defer h.registry.mu.Unlock()
+		h.entry.refs--
+		if h.entry.refs == 0 {
+			close(h.entry.stop)
+			delete(h.registry.entries, h.key)
+		}
+	})
 }
 
 // Refs returns the number of holders of a key.

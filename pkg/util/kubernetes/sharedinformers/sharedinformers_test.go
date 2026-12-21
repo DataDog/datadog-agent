@@ -64,6 +64,16 @@ func deployment(name string) *appsv1.Deployment {
 
 var deploymentsKey = Key{GVR: deployments}
 
+// acquire acquires and starts the informer of a key.
+func acquire(r *Registry, client *countingClient, key Key) (cache.SharedIndexInformer, func(), error) {
+	h, err := r.Acquire(client, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	h.Start()
+	return h.Informer, h.Release, nil
+}
+
 func waitSynced(t *testing.T, informer cache.SharedIndexInformer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -74,9 +84,14 @@ func TestAcquireSharesOneListAndWatch(t *testing.T) {
 	client := newCountingClient(t, deployment("a"))
 	r := NewRegistry()
 
-	first, release1, err := r.Acquire(client, deploymentsKey)
+	h, err := r.Acquire(client, deploymentsKey)
 	require.NoError(t, err)
-	second, release2, err := r.Acquire(client, deploymentsKey)
+	assert.Never(t, func() bool { return client.count("list", "deployments") > 0 }, 50*time.Millisecond, 10*time.Millisecond, "the informer starts on Start")
+	h.Release()
+
+	first, release1, err := acquire(r, client, deploymentsKey)
+	require.NoError(t, err)
+	second, release2, err := acquire(r, client, deploymentsKey)
 	require.NoError(t, err)
 	assert.Same(t, first, second)
 	assert.Equal(t, 2, r.Refs(deploymentsKey))
@@ -99,12 +114,12 @@ func TestAcquireAfterLastReleaseStartsANewInformer(t *testing.T) {
 	client := newCountingClient(t, deployment("a"))
 	r := NewRegistry()
 
-	first, release, err := r.Acquire(client, deploymentsKey)
+	first, release, err := acquire(r, client, deploymentsKey)
 	require.NoError(t, err)
 	waitSynced(t, first)
 	release()
 
-	second, release, err := r.Acquire(client, deploymentsKey)
+	second, release, err := acquire(r, client, deploymentsKey)
 	require.NoError(t, err)
 	defer release()
 	assert.NotSame(t, first, second)
@@ -117,25 +132,25 @@ func TestDifferentKeysDoNotShare(t *testing.T) {
 	client := newCountingClient(t)
 	r := NewRegistry()
 
-	a, releaseA, err := r.Acquire(client, deploymentsKey)
+	a, releaseA, err := acquire(r, client, deploymentsKey)
 	require.NoError(t, err)
 	defer releaseA()
-	b, releaseB, err := r.Acquire(client, Key{GVR: deployments, Namespace: "default"})
+	b, releaseB, err := acquire(r, client, Key{GVR: deployments, Namespace: "default"})
 	require.NoError(t, err)
 	defer releaseB()
 	assert.NotSame(t, a, b)
 
-	_, _, err = r.Acquire(client, Key{GVR: deployments.GroupVersion().WithResource("statefulsets")})
+	_, _, err = acquire(r, client, Key{GVR: deployments.GroupVersion().WithResource("statefulsets")})
 	assert.Error(t, err)
 }
 
 func TestAcquireWithAnotherClientFails(t *testing.T) {
 	r := NewRegistry()
-	_, release, err := r.Acquire(newCountingClient(t), deploymentsKey)
+	_, release, err := acquire(r, newCountingClient(t), deploymentsKey)
 	require.NoError(t, err)
 	defer release()
 
-	_, _, err = r.Acquire(newCountingClient(t), deploymentsKey)
+	_, err = r.Acquire(newCountingClient(t), deploymentsKey)
 	assert.Error(t, err)
 }
 
@@ -144,7 +159,7 @@ func TestAcquireWithAnotherClientFails(t *testing.T) {
 func TestLateHandlerGetsStoredObjects(t *testing.T) {
 	client := newCountingClient(t, deployment("a"), deployment("b"))
 	r := NewRegistry()
-	informer, release, err := r.Acquire(client, deploymentsKey)
+	informer, release, err := acquire(r, client, deploymentsKey)
 	require.NoError(t, err)
 	defer release()
 	waitSynced(t, informer)
@@ -172,7 +187,7 @@ func TestConcurrentAcquireAndRelease(t *testing.T) {
 	for range 20 {
 		wg.Go(func() {
 			for range 20 {
-				informer, release, err := r.Acquire(client, deploymentsKey)
+				informer, release, err := acquire(r, client, deploymentsKey)
 				if !assert.NoError(t, err) {
 					return
 				}

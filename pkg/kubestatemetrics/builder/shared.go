@@ -56,25 +56,26 @@ func (b *Builder) startSharedInformer(expectedType interface{}, store cache.Stor
 	}
 
 	key := sharedinformers.Key{GVR: gvr, Namespace: namespace, FieldSelector: fieldSelector}
-	informer, release, err := b.sharedInformers.Acquire(kubeClient, key)
+	handle, err := b.sharedInformers.Acquire(kubeClient, key)
 	if err != nil {
 		log.Warnf("Falling back to a dedicated reflector for %s: %v", key, err)
 		return false
 	}
-	registration, err := informer.AddEventHandlerWithResyncPeriod(storeHandler{store: store}, 0)
+	registration, err := handle.Informer.AddEventHandlerWithResyncPeriod(storeHandler{store: store}, 0)
 	if err != nil {
-		release()
+		handle.Release()
 		log.Warnf("Falling back to a dedicated reflector for %s: %v", key, err)
 		return false
 	}
+	handle.Start()
 	log.Debugf("Using the shared informer of %s", key)
 
 	go func() {
 		<-b.ctx.Done()
-		if err := informer.RemoveEventHandler(registration); err != nil {
+		if err := handle.Informer.RemoveEventHandler(registration); err != nil {
 			log.Debugf("Failed to remove the handler of %s: %v", key, err)
 		}
-		release()
+		handle.Release()
 	}()
 	return true
 }

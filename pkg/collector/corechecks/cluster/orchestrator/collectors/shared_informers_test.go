@@ -32,9 +32,10 @@ func TestSharedInformersReleaseRemovesHandlers(t *testing.T) {
 	client := fake.NewClientset()
 	registry := sharedinformers.NewRegistry()
 	key := sharedinformers.Key{GVR: appsv1.SchemeGroupVersion.WithResource("deployments")}
-	other, releaseOther, err := registry.Acquire(client, key)
+	otherHandle, err := registry.Acquire(client, key)
 	require.NoError(t, err)
-	defer releaseOther()
+	defer otherHandle.Release()
+	other := otherHandle.Informer
 
 	s := NewSharedInformers(registry, client, "")
 	informer, ok, err := s.Informer(key)
@@ -45,6 +46,10 @@ func TestSharedInformersReleaseRemovesHandlers(t *testing.T) {
 	var events atomic.Int32
 	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: func(interface{}) { events.Add(1) }})
 	require.NoError(t, err)
+	assert.False(t, other.HasSynced(), "the informer starts when the check runs it")
+	stop := make(chan struct{})
+	defer close(stop)
+	go informer.Run(stop)
 
 	create := func(name string) {
 		_, err := client.AppsV1().Deployments("default").Create(t.Context(), &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}, metav1.CreateOptions{})
@@ -59,9 +64,11 @@ func TestSharedInformersReleaseRemovesHandlers(t *testing.T) {
 	require.Eventually(t, func() bool { return len(other.GetStore().List()) == 2 }, 10*time.Second, 10*time.Millisecond)
 	assert.Never(t, func() bool { return events.Load() != 1 }, 100*time.Millisecond, 10*time.Millisecond)
 
+	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{})
+	assert.Error(t, err, "a released informer takes no handlers")
 	_, ok, _ = s.Informer(key)
 	assert.False(t, ok, "a released check does not share again")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	informer.Run(ctx.Done())
 	assert.False(t, other.IsStopped(), "the check cannot stop the shared informer")
