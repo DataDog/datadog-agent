@@ -175,7 +175,6 @@ const SYSTEM_PROBE_EXTERNAL_KEY: &str = "system_probe_config.external";
 const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
 const DATA_PLANE_ENABLED_KEY: &str = "data_plane.enabled";
-/// Set in the Agent container images; `pkgconfigenv.IsContainerized` reads it in Go.
 const CONTAINERIZED_ENV: &str = "DOCKER_DD_AGENT";
 const COMPLIANCE_CONFIG_KEY: &str = "compliance_config.enabled";
 const OTELCOLLECTOR_ENABLED_KEY: &str = "otelcollector.enabled";
@@ -518,8 +517,7 @@ impl GatedKeySpec {
             return true;
         }
         // `defaultDataPlaneWhenNotRunnable` in pkg/config/setup keeps the default off in
-        // containers, so the core Agent keeps DogStatsD there. Starting ADP anyway would
-        // only watch it exit.
+        // containers
         if self.kind == GatedKey::DataPlaneEnabled
             && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
         {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -862,19 +863,9 @@ func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
 var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
-// nothing will run ADP next to this core Agent.
+// no supervisor will run ADP next to this core Agent (e.g. when ADP isn't packaged like IoT agent).
 //
-// data_plane.enabled defaults to true, and when it is true the core Agent hands
-// DogStatsD to ADP and stops listening itself. If no ADP runs, DogStatsD traffic
-// is silently dropped. The default therefore stays on only for host installs
-// that ship ADP:
-//   - The install does not ship the ADP binary: the IoT Agent, the Heroku
-//     buildpack and the standalone DogStatsD package.
-//   - The Agent runs in a container. Whether ADP runs next to it depends on the
-//     container's launcher, which the Agent cannot see yet, so containers keep
-//     the previous default of false for now.
-//
-// Only the default is changed, and it is changed at SourceDefault, so that it can be overridden.
+// Changed at SourceDefault so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
 		return
@@ -889,12 +880,6 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup fun
 
 // dataPlaneBinaryInstalled reports whether the ADP binary exists where the
 // packaging puts it, relative to the running executable, and can be run.
-//
-// On Linux the install root is found by walking up from the executable to an
-// .install_root marker, falling back to /opt/datadog-agent when there is none.
-// The standalone DogStatsD package ships no marker, so it would see the full
-// Agent's ADP binary on a host that has both; the root must contain the
-// executable for its ADP binary to count.
 func dataPlaneBinaryInstalled() bool {
 	if runtime.GOOS == "linux" {
 		exeDir, err := executable.Folder()
@@ -912,16 +897,18 @@ func pathContains(root, path string) bool {
 }
 
 // isRunnableFile reports whether path is a regular file that can be executed.
-// It matches the `s6-test -x` check of the container's data-plane service, which
-// disables itself when the binary is not executable. Windows has no exec bit, so
+// Windows has no exec bit, so
 // a regular file is enough there.
 func isRunnableFile(path string, goos string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return goos == "windows" || info.Mode().Perm()&0o111 != 0
+	return goos == "windows" || info.Mode().Perm()&anyExecBit != 0
 }
+
+// anyExecBit is the execute permission for the owner, group or others.
+const anyExecBit fs.FileMode = 0o111
 
 // sanitizeExternalMetricsProviderChunkSize ensures the value of `external_metrics_provider.chunk_size` is within an acceptable range
 func sanitizeExternalMetricsProviderChunkSize(config pkgconfigmodel.Config) {
