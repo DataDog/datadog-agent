@@ -15,21 +15,21 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: read # listLabelsForRepo
+      issues: read # gh label list
       id-token: write # octo-sts OIDC token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set baseBranchPatterns from active 7.x backport labels
+      - name: Set baseBranchPatterns from active 7.Y.x backport labels
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           # Same filter as assess-backport.yml, limited to 7.Y.x; --limit must cover all labels
           branches=$(gh label list -R "$REPO" --limit 1000 --json name,description -q '
-            [.[] | select(.name | test("^backport/7\\.[0-9]+\\.x$"; "i"))
+            [.[] | select(.name | test("^backport/7\\.[0-9]+\\.x$"))
                  | select((.description // "") | test("(?i)automatically create.*backport pr"))
                  | .name | sub("backport/"; "")]
             | sort_by(split(".")[:2] | map(tonumber))')
@@ -44,6 +44,7 @@ jobs:
             echo "baseBranchPatterns line not found in renovate.json" >&2
             exit 1
           }
+          jq empty renovate.json
 
       - uses: DataDog/dd-octo-sts-action@c85802a58e202b7e764b5441e4378c76043c8108 # v1.0.5
         id: octo-sts
