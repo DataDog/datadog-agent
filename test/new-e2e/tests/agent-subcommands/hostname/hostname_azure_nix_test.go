@@ -49,11 +49,18 @@ type azureComputeMetadata struct {
 }
 
 func (v *linuxAzureHostnameSuite) getAzureMetadata() azureComputeMetadata {
-	metadataStr := v.Env().RemoteHost.MustExecute("curl -fsS -H \"Metadata: true\" http://169.254.169.254/metadata/instance/compute?" + azureMetadataAPIVersion)
-
 	var metadata azureComputeMetadata
-	err := json.Unmarshal([]byte(metadataStr), &metadata)
-	require.NoError(v.T(), err)
+	ok := v.EventuallyWithExponentialBackoff(func() error {
+		metadataStr, err := v.Env().RemoteHost.Execute("curl -fsS -H \"Metadata: true\" http://169.254.169.254/metadata/instance/compute?" + azureMetadataAPIVersion)
+		if err != nil {
+			return fmt.Errorf("failed to query Azure IMDS: %w", err)
+		}
+		if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+			return fmt.Errorf("failed to unmarshal Azure IMDS response: %w", err)
+		}
+		return nil
+	}, 30*time.Second, 5*time.Second)
+	require.True(v.T(), ok)
 	return metadata
 }
 
@@ -115,6 +122,8 @@ func (v *linuxAzureHostnameSuite) TestAgentHostnameStyle() {
 			metadata := v.getAzureMetadata()
 			expected := tc.expected(osHostname, metadata)
 
+			// Retries hostname value mismatches (e.g. transient IMDS fallback after restart);
+			// Agent.Client.Hostname has no error-returning variant and fails the subtest directly on command errors.
 			v.EventuallyWithExponentialBackoff(func() error {
 				actual := v.Env().Agent.Client.Hostname()
 				if actual != expected {
