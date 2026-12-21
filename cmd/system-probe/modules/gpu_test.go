@@ -102,6 +102,8 @@ func TestGPUModulePRMReleaseWindowIsHealthy(t *testing.T) {
 	require.Empty(t, m.HealthReports(time.Now()), "a short release window is below the failure threshold")
 
 	ddnvml.ReacquireNVML()
+	// The release shut the mocked library down; reinstall it so reacquiring doesn't load a real NVML.
+	ddnvml.WithMockNVML(t, lib)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/gpu/prm-metrics", nil))
 	require.NotEqual(t, http.StatusServiceUnavailable, w.Code)
