@@ -352,7 +352,7 @@ func start(log log.Component,
 	}
 
 	// Setup Internal Profiling
-	common.SetupInternalProfiling(settings, config, "")
+	common.SetupInternalProfiling(settings, config, "", "datadog-cluster-agent")
 
 	if !config.IsConfigured("api_key") {
 		return errors.New("no API key configured, exiting")

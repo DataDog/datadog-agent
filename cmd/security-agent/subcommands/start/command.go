@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -75,6 +76,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/coredump"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
 	"github.com/DataDog/datadog-agent/pkg/util/startstop"
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -420,13 +422,33 @@ func buildProfilingSettings(config config.Component) profiling.Settings {
 	}
 }
 
+// setupInternalProfiling starts profiling if enabled, and follows the setting whoever changes it: the CLI, remote
+// config or config streaming.
 func setupInternalProfiling(config config.Component) error {
-	if config.GetBool(secAgentKey("internal_profiling.enabled")) {
-		return profiling.Start(buildProfilingSettings(config))
+	enabledKey := secAgentKey("internal_profiling.enabled")
+	config.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
+		if setting != enabledKey {
+			return
+		}
+		profilingMu.Lock()
+		defer profilingMu.Unlock()
+		if err := applyProfiling(config, config.GetBool(setting)); err != nil {
+			pkglog.Warnf("Unable to start internal profiling: %v", err)
+		}
+	})
+
+	if config.GetBool(enabledKey) {
+		profilingMu.Lock()
+		defer profilingMu.Unlock()
+		return applyProfiling(config, true)
 	}
 
 	return nil
 }
+
+// profilingMu serializes starting and stopping the process-wide profiler, so the last config value written is the one
+// applied whichever source wrote it.
+var profilingMu sync.Mutex
 
 // profilingRuntimeSetting toggles the security-agent internal profiler at runtime. It reuses
 // buildProfilingSettings so the runtime configuration matches the boot-time path exactly, rather
@@ -458,17 +480,27 @@ func (s profilingRuntimeSetting) Set(config config.Component, v interface{}, sou
 		return fmt.Errorf("unsupported type for internal_profiling runtime setting: %w", err)
 	}
 
-	if enable {
-		if err := profiling.Start(buildProfilingSettings(config)); err != nil {
-			return err
-		}
-		config.Set(secAgentKey("internal_profiling.enabled"), true, source)
-	} else {
-		profiling.Stop()
-		config.Set(secAgentKey("internal_profiling.enabled"), false, source)
+	profilingMu.Lock()
+	err = applyProfiling(config, enable)
+	profilingMu.Unlock()
+	if err != nil {
+		return err
 	}
+	config.Set(secAgentKey("internal_profiling.enabled"), enable, source)
 
 	return nil
+}
+
+// applyProfiling starts or stops profiling, unless it is already in that state.
+func applyProfiling(config config.Component, enable bool) error {
+	if enable == profiling.IsRunning() {
+		return nil
+	}
+	if !enable {
+		profiling.Stop()
+		return nil
+	}
+	return profiling.Start(buildProfilingSettings(config))
 }
 
 // RuntimeSettings returns all runtime settings exposed by the security-agent, keyed by setting

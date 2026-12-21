@@ -9,6 +9,7 @@ go_library(
         "//comp/core/config",
         "//comp/def",
         "//comp/process/profiler/def",
+        "//pkg/config/settings",
         "//pkg/config/setup/constants",
         "//pkg/util/log",
         "//pkg/util/profiling",

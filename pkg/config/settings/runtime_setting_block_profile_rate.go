@@ -53,8 +53,14 @@ func (r *RuntimeBlockProfileRate) Set(config config.Component, value interface{}
 
 	err = checkProfilingNeedsRestart(profiling.GetBlockProfileRate(), rate)
 
-	profiling.SetBlockProfileRate(rate)
-	config.Set(r.ConfigPrefix+"internal_profiling.block_profile_rate", rate, source)
+	config.Set(r.configKey(), rate, source)
+	profilingMu.Lock()
+	applyBlockProfileRate(config, r.configKey())
+	profilingMu.Unlock()
 
 	return err
+}
+
+func (r *RuntimeBlockProfileRate) configKey() string {
+	return r.ConfigPrefix + "internal_profiling.block_profile_rate"
 }
