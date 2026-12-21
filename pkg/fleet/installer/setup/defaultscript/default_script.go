@@ -17,6 +17,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/common"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -380,7 +381,18 @@ func exitOnUnsupportedEnvVars(envVars ...string) error {
 
 func telemetrySupportedEnvVars(s *common.Setup, envVars ...string) {
 	for _, envVar := range envVars {
-		s.Span.SetTag("env_var."+envVar, os.Getenv(envVar))
+		s.Span.SetTag("env_var."+envVar, envVarTelemetryValue(envVar, os.Getenv(envVar)))
+	}
+}
+
+// envVarTelemetryValue returns the value recorded for envVar in telemetry. Proxy URLs
+// can embed credentials, so their passwords are redacted.
+func envVarTelemetryValue(envVar, value string) string {
+	switch envVar {
+	case "DD_PROXY_HTTP", "DD_PROXY_HTTPS":
+		return telemetry.RedactURL(value)
+	default:
+		return value
 	}
 }
 

@@ -39,7 +39,7 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (res *http.Response, err er
 	span.span.Type = "http"
 	span.SetResourceName(req.Method + " " + urlFromRequest(req))
 	span.span.Meta["http.method"] = req.Method
-	span.span.Meta["http.url"] = req.URL.String()
+	span.span.Meta["http.url"] = url.String()
 	span.span.Meta["span.kind"] = "client"
 	span.span.Meta["network.destination.name"] = url.Hostname()
 	res, err = rt.base.RoundTrip(req)
