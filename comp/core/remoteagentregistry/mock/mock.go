@@ -18,29 +18,49 @@ import (
 
 // Mock returns a mock for remoteagentregistry component.
 func Mock(_ *testing.T) remoteagentregistry.Component {
-	return &mockRegistry{}
+	return &Registry{}
 }
 
-type mockRegistry struct{}
+// Registry is a no-op implementation of remoteagentregistry.Component; its zero value is ready to use.
+//
+// Tests that need custom behavior should embed Registry in their own fake and override only the methods
+// they exercise, so that their fake keeps compiling when methods are added to the Component interface:
+//
+//	type fakeRegistry struct {
+//		mock.Registry
+//		validSessions map[string]bool
+//	}
+//
+//	func (f *fakeRegistry) RefreshRemoteAgent(sessionID string) bool { return f.validSessions[sessionID] }
+type Registry struct{}
 
-func (m *mockRegistry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
+var _ remoteagentregistry.Component = (*Registry)(nil)
+
+// RegisterRemoteAgent does nothing and returns zero values.
+func (m *Registry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
 	return "", 0, nil
 }
 
-func (m *mockRegistry) RefreshRemoteAgent(_ string) bool { return false }
+// RefreshRemoteAgent always returns false.
+func (m *Registry) RefreshRemoteAgent(_ string) bool { return false }
 
-func (m *mockRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
+// ReportRemoteAgentEvent does nothing and returns nil.
+func (m *Registry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
 	return nil
 }
 
-func (m *mockRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
+// GetRegisteredAgents returns nil.
+func (m *Registry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
 
-func (m *mockRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
+// GetRegisteredAgentStatuses returns nil.
+func (m *Registry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
 
-func (m *mockRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
+// ListCommands returns nil.
+func (m *Registry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }
 
-func (m *mockRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
+// ExecuteCommand does nothing and returns nil.
+func (m *Registry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
 	return nil
 }
