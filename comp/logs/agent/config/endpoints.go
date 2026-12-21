@@ -153,7 +153,7 @@ func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
 	if e.Experimental == nil {
 		return nil
 	}
-	block, ok := e.Experimental.(map[string]any)
+	block, ok := endpointSelectorObject(e.Experimental)
 	if !ok {
 		return &endpointSelector{}
 	}
@@ -163,14 +163,23 @@ func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
 	return nil
 }
 
-const primaryEndpointSelectorKey = "logs_config.primary_endpoint.experimental.include_if"
+const primaryEndpointSelectorKey = "logs_config.primary_endpoint"
+
+func hasPrimaryEndpointSelector(cfg model.Reader) bool {
+	return cfg.IsConfigured(primaryEndpointSelectorKey)
+}
 
 // PrimaryEndpointSelector returns the selector for the existing primary destination.
 func PrimaryEndpointSelector(cfg model.Reader) (string, bool, error) {
-	if !cfg.IsConfigured(primaryEndpointSelectorKey) {
+	if !hasPrimaryEndpointSelector(cfg) {
 		return "", false, nil
 	}
-	return (Endpoint{selector: &endpointSelector{value: cfg.Get(primaryEndpointSelectorKey)}}).OTTLSelector()
+	block, _ := endpointSelectorObject(cfg.Get(primaryEndpointSelectorKey))
+	selector := (unmarshalEndpoint{Experimental: block["experimental"]}).selectorConfig()
+	if selector == nil {
+		return "", true, fmt.Errorf("primary_endpoint must contain experimental.include_if")
+	}
+	return (Endpoint{selector: selector}).OTTLSelector()
 }
 
 // OTTLSelector returns the configured selector, including an explicitly empty selector.
@@ -178,7 +187,7 @@ func (e Endpoint) OTTLSelector() (string, bool, error) {
 	if e.selector == nil {
 		return "", false, nil
 	}
-	block, ok := e.selector.value.(map[string]any)
+	block, ok := endpointSelectorObject(e.selector.value)
 	if !ok {
 		return "", true, fmt.Errorf("include_if must be an object with an ottl string")
 	}
@@ -189,8 +198,37 @@ func (e Endpoint) OTTLSelector() (string, bool, error) {
 	return expression, true, nil
 }
 
+// YAML may preserve nested maps with interface keys. Do not convert values to strings.
+func endpointSelectorObject(value any) (map[string]any, bool) {
+	switch object := value.(type) {
+	case map[string]any:
+		return object, true
+	case map[any]any:
+		result := make(map[string]any, len(object))
+		for key, value := range object {
+			name, ok := key.(string)
+			if !ok {
+				return nil, false
+			}
+			result[name] = value
+		}
+		return result, true
+	default:
+		return nil, false
+	}
+}
+
 func endpointRoutingIdentity(endpoint unmarshalEndpoint) ([sha256.Size]byte, bool) {
 	endpoint.APIKey = ""
+	// Use the validated selector, not the YAML decoder's nested map types.
+	expression, configured, err := (Endpoint{selector: endpoint.selectorConfig()}).OTTLSelector()
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	endpoint.Experimental = nil
+	if configured {
+		endpoint.Experimental = expression
+	}
 	encoded, err := json.Marshal(endpoint)
 	if err != nil {
 		return [sha256.Size]byte{}, false

@@ -190,7 +190,7 @@ func (l *LogsConfigKeys) connectionResetInterval() time.Duration {
 
 // HasEndpointOTTLSelectors reports whether the normal Logs config opts into endpoint filtering.
 func HasEndpointOTTLSelectors(cfg pkgconfigmodel.Reader) bool {
-	if cfg.IsConfigured(primaryEndpointSelectorKey) {
+	if hasPrimaryEndpointSelector(cfg) {
 		return true
 	}
 	endpoints, _ := defaultLogsConfigKeysWithVectorOverride(cfg).getAdditionalEndpoints()
