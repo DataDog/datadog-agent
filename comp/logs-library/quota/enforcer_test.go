@@ -255,8 +255,9 @@ func TestSetHostTagsTrimsWhitespace(t *testing.T) {
 	assert.Equal(t, []string{"env:prod", "team:a"}, tags)
 }
 
-func TestConcurrentCheckAndUpdate(_ *testing.T) {
-	e := NewEnforcer()
+func TestConcurrentCheckAndUpdate(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
 	src := newTailer(nil, []string{"app:x"}, "")
 	msgs := []*message.Message{src.msg(nil, nil), withHostname(src.msg(nil, nil), "other"), newMsg("app:x"), newMsg("team:a")}
 	var wg sync.WaitGroup
@@ -277,9 +278,12 @@ func TestConcurrentCheckAndUpdate(_ *testing.T) {
 	}
 	for i := range 200 {
 		e.SetHostTags([]string{"env:" + strconv.Itoa(i%3)}, "h")
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Duration(i+1)*time.Second),
+		e.Update(map[string][]byte{"c": snap(now.Add(time.Second),
 			[]string{"env:1", "app:x"}, []string{"env:2"}, []string{"team:a"})})
 		e.Status()
+		now = now.Add(time.Second)
+		e.tick()
+		require.False(t, e.Active())
 	}
 	close(stop)
 	wg.Wait()
