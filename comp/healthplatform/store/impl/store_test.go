@@ -1805,7 +1805,7 @@ func TestInvalidUTF8NamesAreRejected(t *testing.T) {
 func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	h.apply(func() {
-		h.storeIssue("t", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "t", IssueType: "\xff"})
+		h.storeIssue("t", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "t", IssueType: "\xff"}, "")
 	})
 
 	read := make(chan struct{})
@@ -2018,7 +2018,7 @@ func TestTakeIsBatched(t *testing.T) {
 	assert.Len(t, changes, maxTakenChanges)
 	assert.Len(t, pendingStates(h), 2*maxTakenChanges)
 	for _, change := range changes {
-		h.applyReport(change.issue)
+		h.applyReport(change.issue, change.owner)
 		h.release(change)
 	}
 
@@ -2448,6 +2448,103 @@ func TestStalledDropLogDoesNotHoldUpStop(t *testing.T) {
 	require.NoError(t, stopErr)
 }
 
+func TestReconcileIssuesPersistenceRoundTrip(t *testing.T) {
+	for _, owner := range []string{"owner", ""} {
+		t.Run(fmt.Sprintf("owner=%q", owner), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "issues.json")
+			h := newUnstartedTestStore(t)
+			h.persistence = newDiskPersistence(path, logmock.New(t))
+			t.Run("persist", func(t *testing.T) {
+				startTestStore(t, h)
+				issue := &healthplatformpayload.Issue{Id: "saved", IssueName: "t"}
+				if owner == "" {
+					require.NoError(t, h.ReportIssue(issue))
+				} else {
+					require.NoError(t, h.ReconcileIssues(owner, []*healthplatformpayload.Issue{issue}, true))
+				}
+				flush(t, h)
+			})
+
+			restarted := newUnstartedTestStore(t)
+			restarted.persistence = newDiskPersistence(path, logmock.New(t))
+			startTestStore(t, restarted)
+			obs := newTestObserver(1)
+			restarted.RegisterIssuesObserver(obs)
+			require.Equal(t, []string{"saved"}, restarted.GetActiveIssueIDsByIssueName("t"))
+			require.Equal(t, owner, restarted.persistedIssues["saved"].Owner)
+
+			require.NoError(t, restarted.ReconcileIssues("other", nil, true))
+			flush(t, restarted)
+			require.Equal(t, []string{"saved"}, restarted.GetActiveIssueIDsByIssueName("t"))
+			require.Empty(t, obs.ResolvedCh)
+
+			require.NoError(t, restarted.ReconcileIssues("owner", nil, true))
+			flush(t, restarted)
+			if owner == "" {
+				require.Equal(t, []string{"saved"}, restarted.GetActiveIssueIDsByIssueName("t"))
+				require.Equal(t, IssueStateActive, restarted.persistedIssues["saved"].State)
+				require.Empty(t, obs.ResolvedCh)
+			} else {
+				require.Empty(t, restarted.GetActiveIssueIDsByIssueName("t"))
+				require.Equal(t, IssueStateResolved, restarted.persistedIssues["saved"].State)
+				require.Equal(t, owner, restarted.persistedIssues["saved"].Owner)
+				require.Equal(t, "saved", receiveResolved(t, obs.ResolvedCh).Id)
+			}
+		})
+	}
+}
+
+func TestRestorePreservesOwnerOfReportAdmittedWhileLoading(t *testing.T) {
+	for _, owner := range []string{"current", ""} {
+		t.Run(fmt.Sprintf("owner=%q", owner), func(t *testing.T) {
+			h := newUnstartedTestStore(t)
+			h.persistence = &memPersistence{state: &PersistedState{
+				Version: persistedStateVersion,
+				Issues:  map[string]*PersistedIssue{"saved": {IssueType: "t", Owner: "restored", State: IssueStateActive}},
+			}}
+			issue := &healthplatformpayload.Issue{Id: "saved", IssueName: "t"}
+			wantOwner := owner
+			if owner == "" {
+				require.NoError(t, h.ReportIssue(issue))
+				wantOwner = "restored"
+			} else {
+				require.NoError(t, h.ReconcileIssues(owner, []*healthplatformpayload.Issue{issue}, true))
+			}
+			startTestStore(t, h)
+			flush(t, h)
+			require.Equal(t, wantOwner, h.persistedIssues["saved"].Owner)
+			if owner != "" {
+				require.NoError(t, h.ReconcileIssues("restored", nil, true))
+				flush(t, h)
+				require.NotNil(t, h.GetIssue("saved"))
+			}
+			require.NoError(t, h.ReconcileIssues(wantOwner, nil, true))
+			flush(t, h)
+			require.Empty(t, h.GetActiveIssueIDsByIssueName("t"))
+			require.Equal(t, IssueStateResolved, h.persistedIssues["saved"].State)
+		})
+	}
+}
+
+func TestPersistedStateWithoutOwner(t *testing.T) {
+	var state PersistedState
+	require.NoError(t, json.Unmarshal([]byte(`{"version":2,"issues":{"saved":{"issue_type":"t","state":"active"}}}`), &state))
+	require.Equal(t, persistedStateVersion, state.Version)
+	require.Contains(t, state.Issues, "saved")
+	require.Empty(t, state.Issues["saved"].Owner)
+	require.Equal(t, IssueStateActive, state.Issues["saved"].State)
+	data, err := json.Marshal(&state)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), `"owner"`)
+
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &state}
+	startTestStore(t, h)
+	require.NoError(t, h.ReconcileIssues("owner", nil, true))
+	flush(t, h)
+	require.Equal(t, []string{"saved"}, h.GetActiveIssueIDsByIssueName("t"))
+}
+
 func TestReconcileIssuesResolvesOnlyOmittedOwnedIssues(t *testing.T) {
 	h := newTestStore(t)
 	obs := newTestObserver(4)
@@ -2572,6 +2669,7 @@ func TestReconcileIssuesReportIssuePreservesOwner(t *testing.T) {
 			require.NoError(t, h.ReportIssue(issue))
 			flush(t, h)
 			require.NotNil(t, h.GetIssue(issue.Id))
+			require.Equal(t, "owner", h.persistedIssues[issue.Id].Owner)
 			require.NoError(t, h.ReconcileIssues("owner", nil, true))
 			flush(t, h)
 			require.Nil(t, h.GetIssue(issue.Id))

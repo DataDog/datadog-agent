@@ -199,6 +199,7 @@ func issueStateFromString(s string) IssueState {
 // restorePersistedState) can forward it same as they already do for IssueName.
 type PersistedIssue struct {
 	IssueID        string     `json:"issue_id"`
+	Owner          string     `json:"owner,omitempty"` // Internal reconciliation owner.
 	IssueType      string     `json:"issue_type"`
 	ProtoIssueType string     `json:"proto_issue_type,omitempty"`
 	Category       string     `json:"category,omitempty"`
@@ -424,7 +425,7 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 		h.log.Warn("Failed to restore persisted issues: " + err.Error())
 	}
 	// Whatever the outcome, admission now knows every issue the store holds.
-	h.markRestored(nil, nil)
+	h.markRestored(nil, nil, nil)
 	// Start resolving this agent's identity now so the first issues get stamped.
 	h.selfIdent.DeploymentIDNonBlocking()
 	h.selfIdent.ClusterIDNonBlocking()
@@ -681,7 +682,7 @@ func (h *healthPlatformImpl) ReconcileIssues(owner string, issues []*healthplatf
 }
 
 // applyReport enriches and stores a queued issue. Runs on the worker.
-func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
+func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue, owner string) {
 	h.enrichWithClusterIdentity(issue)
 
 	h.issuesMux.RLock()
@@ -692,7 +693,7 @@ func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
 	h.issuesMux.RUnlock()
 
 	h.handleIssueStateChange(issue.Source, previousIssue, issue)
-	h.storeIssue(issue.IssueName, issue)
+	h.storeIssue(issue.IssueName, issue, owner)
 }
 
 // ============================================================================
@@ -979,7 +980,7 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 // issueType is the template identifier (issue.IssueName), used for persistence; telemetry is
 // tagged with issue.IssueType.
 // It takes ownership of issue. Runs on the worker.
-func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue, owner string) {
 	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
 	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
@@ -1024,6 +1025,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 		existing.LastSeen = now
 	}
 	persisted := h.persistedIssues[issueID]
+	persisted.Owner = owner
 	persisted.ProtoIssueType = issue.IssueType
 	persisted.Category = issue.Category
 	persisted.Severity = severity
@@ -1090,6 +1092,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	activeCount := 0
 	var resolvedIssues []*healthplatform.Issue
 	activeIDs := make(map[string]string)
+	owners := make(map[string]string)
 	resolvedIDs := make(map[string]time.Time)
 
 	for issueID, persisted := range state.Issues {
@@ -1104,6 +1107,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		if persisted.State != IssueStateResolved {
 			// resolveIssue resolves it, whether it has an IssueType or not.
 			activeIDs[issueID] = persisted.IssueType
+			owners[issueID] = persisted.Owner
 		} else {
 			// A retry resends its resolution, whether it has an IssueType or not.
 			resolvedIDs[issueID] = parseResolvedAt(persisted)
@@ -1128,7 +1132,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	}
 
 	h.issuesMux.Unlock()
-	h.markRestored(activeIDs, resolvedIDs)
+	h.markRestored(activeIDs, resolvedIDs, owners)
 
 	h.log.Info(fmt.Sprintf("Loaded %d persisted issues (%d active, %d resolved pending send)",
 		len(state.Issues), activeCount, len(resolvedIssues)))
