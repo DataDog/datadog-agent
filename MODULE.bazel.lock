@@ -1936,11 +1936,6 @@
           "version": "v1.7.0"
         },
         {
-          "importpath": "github.com/PuerkitoBio/goquery",
-          "sum": "h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO8RIBo=",
-          "version": "v1.12.0"
-        },
-        {
           "importpath": "github.com/StackExchange/wmi",
           "sum": "h1:VIkavFPXSjcnS+O8yTq7NI32k0R5Aj+v39y29VYDOSA=",
           "version": "v1.2.1"
@@ -1956,19 +1951,9 @@
           "version": "v1.1.1"
         },
         {
-          "importpath": "github.com/aws/amazon-vpc-resource-controller-k8s",
-          "sum": "h1:4DKzvy1yIDlgaN1R693Mzxtpz82tOZXKw8R3A6k86xs=",
-          "version": "v1.7.23"
-        },
-        {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/ini",
           "sum": "h1:bIqFDwgGXXN1Kpp99pDOdKMTTb5d2KyU5X/BZxjOkRo=",
           "version": "v1.8.3"
-        },
-        {
-          "importpath": "github.com/aws/aws-sdk-go-v2/service/fis",
-          "sum": "h1:+tO7uWGrC8vcupVed+wAY/C2ZKmnGGOiz5TE7Pl4YQs=",
-          "version": "v1.38.8"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sns",
@@ -2346,11 +2331,6 @@
           "version": "v1.0.3"
         },
         {
-          "importpath": "github.com/andybalholm/cascadia",
-          "sum": "h1:AG2YHrzJIm4BZ19iwJ/DAua6Btl3IwJX+VI4kktS1LM=",
-          "version": "v1.3.3"
-        },
-        {
           "importpath": "github.com/bytedance/sonic",
           "sum": "h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=",
           "version": "v1.15.0"
@@ -2723,6 +2703,11 @@
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
         },
         {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261216143248-9d6661fd0f4d"
+        },
+        {
           "importpath": "github.com/0intro/trivy-db",
           "sha256": "af0fa396aa85a5d7ef29a58b2f8c40a6000deb94e7c8bc4fa43287f6bd76261a",
           "version": "v0.0.0-20261104154053-a7b31d4c0932"
@@ -2769,8 +2754,8 @@
         },
         {
           "importpath": "github.com/aws/karpenter-provider-aws",
-          "sha256": "22163dd7dba45430d2cb58c1cd59c52b5eebd99db0155cbb9246022f8f34d824",
-          "version": "v1.14.0"
+          "sha256": "84e27d29244b65ee19e7a9f10623aabd042e8852f50ca93b53bcb98441061833",
+          "version": "v1.15.4"
         },
         {
           "importpath": "github.com/aymerick/raymond",
@@ -3225,7 +3210,7 @@
         {
           "importpath": "github.com/mattn/go-sqlite3",
           "sha256": "4c08597e14c92d9ed25f1bd14a2242198f0e3011964e798018abceb2ccbe82bf",
-          "version": "v1.14.53"
+          "version": "v1.14.55"
         },
         {
           "importpath": "github.com/mdlayher/netlink",
@@ -3555,7 +3540,7 @@
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
           "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
-          "version": "v3.63.0"
+          "version": "v3.65.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -3854,13 +3839,13 @@
         },
         {
           "importpath": "sigs.k8s.io/gateway-api",
-          "sha256": "4da8f322c37b759da73380dc7737697e6fcd1b3b7d35262ddaf5640a3cbc6839",
-          "version": "v1.6.3"
+          "sha256": "ded5fcbe54acbd28808e3fedb55acd0d1735f1de3b74d2047772733171edfaac",
+          "version": "v1.7.0"
         },
         {
           "importpath": "sigs.k8s.io/karpenter",
-          "sha256": "b97601cbe9164dc82fc23ed662db821068a49a2a569d9b06358852a01b657f69",
-          "version": "v1.14.0"
+          "sha256": "0d07e39b7501a0f5df50f27e18544a2f2e14794056d4232a9c213819705751dc",
+          "version": "v1.15.2"
         },
         {
           "importpath": "sigs.k8s.io/yaml",
@@ -4165,7 +4150,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg",
           "sha256": "f036e2466beb0dc8d7e7fe9535228502e0f0042179cab516042a1170e573e24f",
-          "version": "v0.0.0-20260708223819-4da4c353c5fa"
+          "version": "v0.0.0-20261002163259-5e8ed3699dea"
         },
         {
           "importpath": "github.com/bahlo/generic-list-go",
@@ -4340,7 +4325,7 @@
         {
           "importpath": "github.com/docker/cli",
           "sha256": "c43f3501c5704f110a12749dbcfb94f7c7a5b0d5fd5facb978626d31ce0cb821",
-          "version": "v29.10.1+incompatible"
+          "version": "v29.10.2+incompatible"
         },
         {
           "importpath": "github.com/docker/docker",
@@ -4788,6 +4773,11 @@
           "version": "v1.7.6"
         },
         {
+          "importpath": "github.com/jcmturner/goidentity/v6",
+          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
+          "version": "v6.0.1"
+        },
+        {
           "importpath": "github.com/jcmturner/gokrb5/v8",
           "sha256": "76a96500ab7a3a503f3945b5194761f1bb1bb7b5c756183aac04a9ee18cc04cd",
           "version": "v8.4.4"
@@ -5111,6 +5101,11 @@
           "importpath": "github.com/open-telemetry/opamp-go",
           "sha256": "83e25e6627c1e8246fb0ce1866e204b9bdb4aa64b20e77ac8ad06d5d8246fe94",
           "version": "v0.25.0"
+        },
+        {
+          "importpath": "github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl",
+          "sha256": "71f4716e6331627a39e507bd4d0bdd74aa70bcbccefc802291c768cbf58c10da",
+          "version": "v0.0.0-20261208213147-27f45fdc02d1"
         },
         {
           "importpath": "github.com/openshift/client-go",
@@ -5518,6 +5513,11 @@
           "version": "v3.7.1"
         },
         {
+          "importpath": "go.opentelemetry.io/collector/connector/forwardconnector",
+          "sha256": "369f9a54763a7a8e22fda7990c4813ddcd55bf8fefcd025fd051f7c55db6cd11",
+          "version": "v0.166.0"
+        },
+        {
           "importpath": "go.opentelemetry.io/contrib/bridges/otelzap",
           "sha256": "c6afa425eba7d3183fe994d9c3a209b17a6c99f581b65cdb9f190c363ca03189",
           "version": "v0.21.0"
@@ -5793,6 +5793,11 @@
           "version": "v6.4.2"
         },
         {
+          "importpath": "github.com/DataDog/fastjq",
+          "sha256": "54a4284f7906d30e7e63903bc4f7acb777c9850460087e33f4fc23e74db0adbc",
+          "version": "v0.0.0-20260506145947-c3336f252fa2"
+        },
+        {
           "importpath": "github.com/alecthomas/repr",
           "sha256": "2bf2cbe500e28f4ba81107985bf0f311221c5889aefb926d52306068894432b4",
           "version": "v0.5.2"
@@ -5819,8 +5824,8 @@
         },
         {
           "importpath": "github.com/bazelbuild/bazelisk",
-          "sha256": "da45fec61c64bac18db18b1762b0422ed8769ffaf8ff075d769d72c600fa83fd",
-          "version": "v1.29.0"
+          "sha256": "94f12bc8b4c580a527858f0fa923fa891cd0ce1c4790644b8fcb759db8c02db3",
+          "version": "v1.31.0"
         },
         {
           "importpath": "github.com/favadi/protoc-go-inject-tag",
@@ -7708,39 +7713,34 @@
           "version": "v0.0.0-20160902184237-e75332964ef5"
         },
         {
-          "importpath": "github.com/avast/retry-go",
-          "sha256": "ef86f9f88b100febbbe877bd272cfd88073639f00ed0ca595afde6a34cb63139",
-          "version": "v3.0.0+incompatible"
-        },
-        {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/arczonalshift",
-          "sha256": "396d3860cd94a2c29ea78761d93721e96812dca4e3477462b26682f532701096",
-          "version": "v1.23.7"
+          "sha256": "f54a72722b0a50971086171a1d252339d7868a26bda4e122c9295ab228587f60",
+          "version": "v1.32.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/iam",
-          "sha256": "ff3c6ac72d04e1b2a08c0d99962426bf47462de62707347bc39ebf6f4af54985",
-          "version": "v1.54.7"
+          "sha256": "4be8e4e3cb2193fec84541c70f0b8c99fcfc06faa5a62ccd18390693d89f1198",
+          "version": "v1.64.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery",
-          "sha256": "33a3a7f781a77eab086c35ecd33fc704c43ab12ba7a457bb27f7c61d4d04cbc8",
-          "version": "v1.12.7"
+          "sha256": "fed07d86d9106747f6a685cd358b81508361ac0210a2bed845fba16e2aa28d52",
+          "version": "v1.13.4"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/pricing",
-          "sha256": "33efc2c71100cb0de6cc0502b08cc4a216d683fee2c080e65b70d414de14757f",
-          "version": "v1.42.9"
+          "sha256": "c19ef10ac3f20d4d52a0eb54bbe45c35ada928b62eee7ea5cc56129331d73fec",
+          "version": "v1.49.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sqs",
-          "sha256": "02111304cc604efb5d9df2aa20aa62f79cdec1a510af2685d647d7b78d0a6bce",
-          "version": "v1.44.2"
+          "sha256": "ec949dfc96c511da16dadf9c243cac919bbf473567467d63985aaba8c115a350",
+          "version": "v1.52.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/timestreamwrite",
-          "sha256": "69c5eb0c2e3de9a6a8bbc464b513ce064590c6d50a440676be7925f445b53ee6",
-          "version": "v1.36.2"
+          "sha256": "923abadf0caa685f580cf8ed3d4d9178ff3fa07a419e12d3b7e3dc1d71b0e859",
+          "version": "v1.43.1"
         },
         {
           "importpath": "github.com/awslabs/amazon-eks-ami/nodeadm",
@@ -7750,7 +7750,7 @@
         {
           "importpath": "github.com/awslabs/operatorpkg/aws",
           "sha256": "8385d2387f3803e488dba0cc55e45286f7243665ee24d6573e8c54886054f436",
-          "version": "v0.0.0-20250414225955-b47cd315ffe9"
+          "version": "v0.0.0-20260903001236-7040d0c02b82"
         },
         {
           "importpath": "github.com/basgys/goxml2json",
@@ -8046,11 +8046,6 @@
           "importpath": "github.com/in-toto/in-toto-golang",
           "sha256": "edd4381968c99e594857146ef464c723159170023024740c09642189d3cde076",
           "version": "v0.11.0"
-        },
-        {
-          "importpath": "github.com/jcmturner/goidentity/v6",
-          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
-          "version": "v6.0.1"
         },
         {
           "importpath": "github.com/jmespath/go-jmespath/internal/testify",
@@ -11125,7 +11120,7 @@
       "rmp-serde_1.3.1": "{\"dependencies\":[{\"name\":\"rmp\",\"req\":\"^0.8.14\"},{\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"features\":[\"derive\"],\"kind\":\"dev\",\"name\":\"serde\",\"req\":\"^1.0.228\"},{\"kind\":\"dev\",\"name\":\"serde_bytes\",\"req\":\"^0.11.19\"}],\"features\":{}}",
       "rmp_0.8.15": "{\"dependencies\":[{\"default_features\":false,\"name\":\"num-traits\",\"req\":\"^0.2.19\"},{\"kind\":\"dev\",\"name\":\"quickcheck\",\"req\":\"^1.0.3\"}],\"features\":{\"default\":[\"std\"],\"std\":[\"num-traits/std\"]}}",
       "rouille_3.6.2": "{\"dependencies\":[{\"name\":\"base64\",\"req\":\"^0.13\"},{\"name\":\"brotli\",\"optional\":true,\"req\":\"^3.3.2\"},{\"default_features\":false,\"features\":[\"clock\"],\"name\":\"chrono\",\"req\":\"^0.4.19\"},{\"features\":[\"gzip\"],\"name\":\"deflate\",\"optional\":true,\"req\":\"^1.0.0\"},{\"name\":\"filetime\",\"req\":\"^0.2.0\"},{\"kind\":\"dev\",\"name\":\"log\",\"req\":\"^0.4\"},{\"default_features\":false,\"features\":[\"server\"],\"name\":\"multipart\",\"req\":\"^0.18\"},{\"name\":\"percent-encoding\",\"req\":\"^2\"},{\"default_features\":false,\"kind\":\"dev\",\"name\":\"postgres\",\"req\":\"^0.19\"},{\"name\":\"rand\",\"req\":\"^0.8\"},{\"name\":\"serde\",\"req\":\"^1\"},{\"name\":\"serde_derive\",\"req\":\"^1\"},{\"name\":\"serde_json\",\"req\":\"^1\"},{\"name\":\"sha1_smol\",\"req\":\"^1.0.0\"},{\"name\":\"threadpool\",\"req\":\"^1\"},{\"features\":[\"local-offset\"],\"name\":\"time\",\"req\":\"^0.3.15\"},{\"default_features\":false,\"name\":\"tiny_http\",\"req\":\"^0.12.0\"},{\"name\":\"url\",\"req\":\"^2\"}],\"features\":{\"default\":[\"gzip\",\"brotli\"],\"gzip\":[\"deflate\"],\"rustls\":[\"tiny_http/ssl-rustls\"],\"ssl\":[\"tiny_http/ssl\"]}}",
-      "runfiles_0.3.0": "{\"dependencies\":[],\"features\":{}}",
+      "runfiles_0.4.0": "{\"dependencies\":[],\"features\":{}}",
       "rustc-demangle_0.1.27": "{\"dependencies\":[{\"name\":\"core\",\"optional\":true,\"package\":\"rustc-std-workspace-core\",\"req\":\"^1.0.0\"}],\"features\":{\"compiler_builtins\":[],\"rustc-dep-of-std\":[\"core\"],\"std\":[]}}",
       "rustc-hex_2.1.0": "{\"dependencies\":[],\"features\":{\"default\":[\"std\"],\"std\":[]}}",
       "rustc_version_0.4.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"name\":\"semver\",\"req\":\"^1.0\"}],\"features\":{}}",

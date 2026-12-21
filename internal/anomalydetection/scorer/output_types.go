@@ -11,12 +11,23 @@ package main
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 )
 
 // ObserverOutput is the top-level JSON structure produced by headless mode.
 type ObserverOutput struct {
 	Metadata       ObserverMetadata      `json:"metadata"`
 	AnomalyPeriods []ObserverCorrelation `json:"anomaly_periods"`
+	ScopedOutput   *ScopedOutputData     `json:"scoped_output,omitempty"`
+}
+
+// ScopedOutputData holds the scenario service list and scoped severity transitions.
+type ScopedOutputData struct {
+	HostMaxSeverity        string                     `json:"host_max_severity"`
+	HostAndWorkloadEnabled bool                       `json:"host_and_workload_enabled"`
+	Services               []string                   `json:"services"`
+	Transitions            []scoring.ScopedTransition `json:"transitions"`
 }
 
 // ObserverMetadata describes the scenario and pipeline configuration.
