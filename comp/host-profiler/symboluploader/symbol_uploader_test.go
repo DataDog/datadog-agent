@@ -467,8 +467,12 @@ func registerResponders(t *testing.T, buildID string) []chan *http.Request {
 					return nil, err
 				}
 				req.Body = io.NopCloser(bytes.NewReader(b))
-				c <- req
-				return httpmock.NewStringResponse(200, ""), nil
+				select {
+				case c <- req:
+					return httpmock.NewStringResponse(200, ""), nil
+				default:
+					return nil, errors.New("unexpected duplicate symbol upload")
+				}
 			})
 	}
 	return channels
@@ -520,16 +524,25 @@ func TestSymbolUpload(t *testing.T) {
 
 	slog.SetLogLoggerLevel(slog.LevelDebug)
 	buildID := "some_go_build_id"
-	channels := registerResponders(t, buildID)
+	var channels []chan *http.Request
+	resetResponders := func(t *testing.T) {
+		// A failed subtest may leave captured requests unread.
+		httpmock.Reset()
+		channels = registerResponders(t, buildID)
+	}
 
 	checkUploads := func(t *testing.T, expectedSymbolSource symbol.Source, expectedGoPCLnTab bool, expectedUploads []bool) {
 		callCountInfo := httpmock.GetCallCountInfo()
 		for i, e := range testEndpoints {
 			assert.Equal(t, 1, callCountInfo["POST "+buildSymbolQueryURL(e)])
 			if expectedUploads[i] {
-				assert.Equal(t, 1, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
-				req := <-channels[i]
-				checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab)
+				require.Equal(t, 1, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
+				select {
+				case req := <-channels[i]:
+					checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab)
+				default:
+					t.Fatalf("no captured upload for endpoint %s", buildSourcemapIntakeURL(e))
+				}
 			} else {
 				assert.Equal(t, 0, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
 			}
@@ -545,7 +558,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No symbol upload if no symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -559,7 +572,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if symtab", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -579,7 +592,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if debug info", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -593,7 +606,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No upload if dynamic symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -607,7 +620,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if dynamic symbols when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -621,7 +634,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload pclntab when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -635,7 +648,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload debug infos if pclntab is corrupted", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -649,7 +662,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload dynamic symbols if pclntab is corrupted and only dyn sym when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -663,7 +676,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No symbol upload if pclntab is corrupted and only dynsym", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
