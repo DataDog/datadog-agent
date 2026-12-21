@@ -4773,11 +4773,6 @@
           "version": "v1.7.6"
         },
         {
-          "importpath": "github.com/jcmturner/goidentity/v6",
-          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
-          "version": "v6.0.1"
-        },
-        {
           "importpath": "github.com/jcmturner/gokrb5/v8",
           "sha256": "76a96500ab7a3a503f3945b5194761f1bb1bb7b5c756183aac04a9ee18cc04cd",
           "version": "v8.4.4"
@@ -5101,11 +5096,6 @@
           "importpath": "github.com/open-telemetry/opamp-go",
           "sha256": "83e25e6627c1e8246fb0ce1866e204b9bdb4aa64b20e77ac8ad06d5d8246fe94",
           "version": "v0.25.0"
-        },
-        {
-          "importpath": "github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl",
-          "sha256": "71f4716e6331627a39e507bd4d0bdd74aa70bcbccefc802291c768cbf58c10da",
-          "version": "v0.0.0-20261208213147-27f45fdc02d1"
         },
         {
           "importpath": "github.com/openshift/client-go",
@@ -5511,11 +5501,6 @@
           "importpath": "go.etcd.io/etcd/client/v3",
           "sha256": "3947aa98abf56e58ed169b95db80c568ae651b5a429768f82850104878d1ee81",
           "version": "v3.7.1"
-        },
-        {
-          "importpath": "go.opentelemetry.io/collector/connector/forwardconnector",
-          "sha256": "369f9a54763a7a8e22fda7990c4813ddcd55bf8fefcd025fd051f7c55db6cd11",
-          "version": "v0.166.0"
         },
         {
           "importpath": "go.opentelemetry.io/contrib/bridges/otelzap",
@@ -8046,6 +8031,11 @@
           "importpath": "github.com/in-toto/in-toto-golang",
           "sha256": "edd4381968c99e594857146ef464c723159170023024740c09642189d3cde076",
           "version": "v0.11.0"
+        },
+        {
+          "importpath": "github.com/jcmturner/goidentity/v6",
+          "sha256": "8d1eaf4e8431a92c2a1b6b721bf315c0cd418de568fe4c08a3b5eda19784d8a0",
+          "version": "v6.0.1"
         },
         {
           "importpath": "github.com/jmespath/go-jmespath/internal/testify",
