@@ -10,8 +10,8 @@ package bomconvert
 
 import (
 	"strconv"
+	"strings"
 	"time"
-	"unsafe"
 
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
@@ -38,13 +38,16 @@ func ConvertBOMWithRefs(in *cyclonedx.BOM, simplifyBomRefs bool) (*cyclonedx_v1_
 
 	b := newBomConvertor(simplifyBomRefs)
 	bom := b.convertBOM(in)
+	// Trivy reads strings from package databases and file paths, which can
+	// hold any bytes.
+	toValidUTF8(bom.ProtoReflect())
 	return bom, b.convertedRef
 }
 
 // convertedRef returns the bom-ref the converted BOM gives ref.
 func (b *bomConvertor) convertedRef(ref string) string {
 	if !b.simplifyMapping {
-		return ref
+		return strings.ToValidUTF8(ref, "\uFFFD")
 	}
 	return b.bomRefMapper[ref]
 }
@@ -59,7 +62,7 @@ func (b *bomConvertor) convertBOM(in *cyclonedx.BOM) *cyclonedx_v1_4.Bom {
 		Services:           convertArray(in.Services, b.convertService),
 		ExternalReferences: convertArray(in.ExternalReferences, convertExternalReference),
 		Dependencies:       convertArray(in.Dependencies, b.convertDependency),
-		Compositions:       convertArray(in.Compositions, convertComposition),
+		Compositions:       convertArray(in.Compositions, b.convertComposition),
 		Vulnerabilities:    convertArray(in.Vulnerabilities, b.convertVulnerability),
 	}
 }
@@ -278,23 +281,28 @@ func convertComponentType(in cyclonedx.ComponentType) cyclonedx_v1_4.Classificat
 	}
 }
 
-func convertComposition(in *cyclonedx.Composition) (out *cyclonedx_v1_4.Composition) {
+func (b *bomConvertor) convertComposition(in *cyclonedx.Composition) *cyclonedx_v1_4.Composition {
 	if in == nil {
 		return nil
 	}
 
-	out = &cyclonedx_v1_4.Composition{
-		Aggregate: convertCompositionAggregate(in.Aggregate),
+	return &cyclonedx_v1_4.Composition{
+		Aggregate:    convertCompositionAggregate(in.Aggregate),
+		Assemblies:   b.convertBOMRefs(in.Assemblies),
+		Dependencies: b.convertBOMRefs(in.Dependencies),
+	}
+}
+
+// convertBOMRefs returns the bom-refs that the converted BOM gives refs.
+func (b *bomConvertor) convertBOMRefs(refs *[]cyclonedx.BOMReference) []string {
+	if refs == nil {
+		return nil
 	}
 
-	if in.Assemblies != nil {
-		out.Assemblies = *(*[]string)(unsafe.Pointer(in.Assemblies))
+	out := make([]string, len(*refs))
+	for i, ref := range *refs {
+		out[i] = b.getOrCreateBOMRef(string(ref))
 	}
-
-	if in.Dependencies != nil {
-		out.Dependencies = *(*[]string)(unsafe.Pointer(in.Dependencies))
-	}
-
 	return out
 }
 
@@ -972,7 +980,7 @@ func (b *bomConvertor) convertVulnerability(in *cyclonedx.Vulnerability) *cyclon
 		Credits:        convertVulnerabilityCredits(in.Credits),
 		Tools:          tools,
 		Analysis:       convertVulnerabilityAnalysis(in.Analysis),
-		Affects:        convertArray(in.Affects, convertVulnerabilityAffects),
+		Affects:        convertArray(in.Affects, b.convertVulnerabilityAffects),
 		Properties:     convertArray(in.Properties, convertProperty),
 	}
 }
@@ -1018,13 +1026,13 @@ func convertVulnerabilityAffectedVersions(in *cyclonedx.AffectedVersions) (out *
 	return out
 }
 
-func convertVulnerabilityAffects(in *cyclonedx.Affects) *cyclonedx_v1_4.VulnerabilityAffects {
+func (b *bomConvertor) convertVulnerabilityAffects(in *cyclonedx.Affects) *cyclonedx_v1_4.VulnerabilityAffects {
 	if in == nil {
 		return nil
 	}
 
 	return &cyclonedx_v1_4.VulnerabilityAffects{
-		Ref:      in.Ref,
+		Ref:      b.getOrCreateBOMRef(in.Ref),
 		Versions: convertArray(in.Range, convertVulnerabilityAffectedVersions),
 	}
 }

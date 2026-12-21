@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Workload Protection: fix case-insensitive SECL patterns (``~"..."``) matching
+    a value that is only the beginning of the pattern. For example, a rule on the
+    Windows registry key ``HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon``
+    also triggered on writes to its parent key ``HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft``.
+    This regression was introduced in Agent 7.83.0.

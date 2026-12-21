@@ -451,23 +451,23 @@ func TestInfoReceiverStats(t *testing.T) {
 
 	// run this with -race flag
 	done := make(chan struct{}, 4)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
-			for j := 0; j < 1000; j++ {
+			for range 1000 {
 				UpdateReceiverStats(stats)
 			}
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
-			for j := 0; j < 1000; j++ {
+			for range 1000 {
 				_ = publishReceiverStats()
 			}
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		<-done
 	}
 	s := publishReceiverStats()

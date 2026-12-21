@@ -17,6 +17,7 @@ startup --windows_enable_symlinks
 common --config=adms
 common --@rules_cc//cc/toolchains/args/archiver_flags:use_libtool_on_macos=false # CPython and OpenSSL builds need ar
 common --@rules_img//img/settings:compression_level=-1 # same gzip level (6) as BuildKit
+common --@rules_img//img/settings:destination_registry=registry.ddbuild.io
 common --@rules_jvm_external//settings:stamp_manifest=False # keep jars as published for security scanners
 common --@rules_python//python/config_settings:bootstrap_impl=script # don't use any system Python interpreter
 common --@rules_python//python/config_settings:current_config=fail # must match `pip.parse` defined wheels
@@ -39,6 +40,9 @@ common --experimental_action_cache_gc_max_age=7d
 common --experimental_disk_cache_gc_max_age=7d
 common --experimental_disk_cache_gc_max_size=30G # Cap applied whenever --disk_cache is also set, no-op otherwise. Override in user.bazelrc (50G good, 100G ideal)
 common --experimental_install_base_gc_max_age=7d
+# TODO(DEBUG-6733): Drop this once the Live Debugger supports the newer tracer and
+# the oldest fixture compiler can build the Agent's shared dependency graph.
+common --experimental_isolated_extension_usages
 common --experimental_platform_in_output_dir # Bazel 10 default: --platforms builds get their own bazel-out
 common --experimental_proto_descriptor_sets_include_source_info # Preserve comments in generated pb.go
 common --experimental_strict_repo_env # Do not leak uncontrolled environment variables into repository rules
@@ -87,12 +91,16 @@ common --verbose_failures
 test --remote_download_minimal # Inherited by coverage, not build/run; CI regexes still pull test.xml and test2json.json
 
 # Invocation diagnostics -----------------------------------------------------------------------------------------------
-# `build` is inherited by test, coverage, run, cquery and aquery. Keep these off `common`: query and info would
-# overwrite the files too. Each invocation replaces all three; copy them first (bazel/AGENTS.md). Run from the repo
-# root: only --profile resolves against the workspace root, the other two against the working directory.
+# `build` is inherited by test, coverage, run, cquery, aquery and info. Keep these off `common` so `query` does not
+# overwrite the files, and disable the profile and remote gRPC log on `info` (which already ignores execution logs) so
+# `bazel info` preserves the preceding run's logs. Each invocation that writes diagnostics replaces the corresponding
+# files; copy them first (bazel/AGENTS.md). Run from the repo root: only --profile resolves against the workspace root,
+# the other two against the working directory.
 build --execution_log_compact_file=bazel-invocation.exec.zst
 build --profile=bazel-invocation.profile.gz
 build --remote_grpc_log=bazel-invocation.grpc.log
+info --nogenerate_json_trace_profile # --profile= resolves empty path to the workspace dir and errors "Is a directory"
+info --remote_grpc_log=
 
 # Lint config (static code analyzers) ----------------------------------------------------------------------------------
 # Go -TODO(agent-build)
@@ -124,7 +132,7 @@ common --@llvm//runtimes/glibc:glibc_additional_library_search_directory=//bazel
 
 # macOS config ---------------------------------------------------------------------------------------------------------
 common:macos --experimental_use_llvm_covmap # gcov's runtime is missing in foreign_cc links (CPython's _ctypes)
-common:macos --macos_minimum_os=12.0 # Keep in sync with https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
+common:macos --macos_minimum_os=13.0 # Keep in sync with https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
 common:macos --strategy=sandboxed
 # Same as the Linux third-party warning flags above, restricted to options clang understands.
 common:macos --per_file_copt=external/.*@-Wno-all,-Wno-deprecated-declarations,-Wno-deprecated-non-prototype
@@ -224,6 +232,10 @@ common:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-
 common:release --//:release
 common:release --stamp
 common:release --workspace_status_command=bazel/tools/workspace-status.bat
+
+# BoringCrypto FIPS config ---------------------------------------------------------------------------------------------
+# Build Go targets with the BoringCrypto Go SDK (GOEXPERIMENT=boringcrypto + CGO_ENABLED=1 on Linux).
+common:boringcrypto --@rules_go//go/toolchain:sdk_name=boringcrypto
 
 # Local development options --------------------------------------------------------------------------------------------
 try-import %workspace%/user.bazelrc

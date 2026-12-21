@@ -969,6 +969,29 @@ func TestMandatoryEmitterPreserveTagsRemainUserFilters(t *testing.T) {
 	require.Equal(t, map[string]string{"emitter": "source-a", "region": "east"}, metricLabels(result.metrics[0]))
 }
 
+// A preserved tag with an empty value is unset in Prometheus terms: it is not emitted, and the
+// timeseries aggregates with those that do not define the tag.
+func TestPreservedTagsWithEmptyValueAreDropped(t *testing.T) {
+	profile, _ := compileTestMetric(t, []string{"path", "source"}, false)
+
+	result := (&atel{}).transformMetricFamily(profile, testMetricFamily(dto.MetricType_GAUGE,
+		testGaugeMetric(1, testLabel("path", "/gui/intent"), testLabel("source", "tray-icon")),
+		testGaugeMetric(2, testLabel("path", "/gui/intent"), testLabel("source", "")),
+		testGaugeMetric(4, testLabel("path", "/gui/intent")),
+		testGaugeMetric(8, testLabel("path", "/status"), testLabel("source", "")),
+		testGaugeMetric(16, testLabel("path", ""), testLabel("source", "")),
+	))
+
+	require.NotNil(t, result)
+	byLabels := makeStableMetricMap(result.metrics)
+	require.Len(t, byLabels, 4)
+	// All preserved tags empty: still sent, tagged with the (default, omitted here) emitter alone.
+	require.Equal(t, float64(16), byLabels[""].Gauge.GetValue())
+	require.Equal(t, float64(1), byLabels["path:/gui/intent:source:tray-icon:"].Gauge.GetValue())
+	require.Equal(t, float64(6), byLabels["path:/gui/intent:"].Gauge.GetValue())
+	require.Equal(t, float64(8), byLabels["path:/status:"].Gauge.GetValue())
+}
+
 func TestMandatoryEmitterTotalsArePerEmitter(t *testing.T) {
 	_, metricConfig := compileTestMetric(t, []string{"emitter", "region"}, true)
 	metrics := (&atel{}).aggregateMetricTags(metricConfig, dto.MetricType_GAUGE, []*dto.Metric{
@@ -3288,6 +3311,7 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 // default profile and the exporter, rather than only reading the allowlist. Two config keys
 // logged from the same site, and a supervisor finding, must reach the payload as separate
 // timeseries with their tags intact, alongside a spawn_failed finding carrying its spawn labels.
+// The tags a finding leaves empty are not sent.
 func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	tel := makeTelMock(t)
 	finding := tel.NewCounter("data_plane", "preflight_mode_finding",
@@ -3317,10 +3341,18 @@ func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	metrics := makeStableMetricMap(sent)
 	require.Len(t, metrics, 4, "each config key, worker and spawn failure must be its own timeseries")
 
+	// Tags with an empty value are unset, and are not sent.
 	key := func(f, file, line, configKey, workerName, stage, class string) string {
-		return "config_key:" + configKey + ":finding:" + f + ":source_file:" + file +
-			":source_line:" + line + ":spawn_error:" + class + ":spawn_stage:" + stage +
-			":worker_name:" + workerName + ":"
+		var k strings.Builder
+		for _, tag := range [][2]string{
+			{"config_key", configKey}, {"finding", f}, {"source_file", file}, {"source_line", line},
+			{"spawn_error", class}, {"spawn_stage", stage}, {"worker_name", workerName},
+		} {
+			if tag[1] != "" {
+				k.WriteString(tag[0] + ":" + tag[1] + ":")
+			}
+		}
+		return k.String()
 	}
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "heroku_dyno", "", "", ""))
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))
@@ -3644,7 +3676,7 @@ func TestRemoteFlagHealthFollowsFlushFailures(t *testing.T) {
 	// Fewer than maxConsecutiveFlushFailures failures: still healthy, so a
 	// single transient intake error does not revert a debugging session.
 	sndr.fail = true
-	for i := 0; i < maxConsecutiveFlushFailures-1; i++ {
+	for i := range maxConsecutiveFlushFailures - 1 {
 		a.run(a.atelCfg.Profiles)
 		assert.True(t, h.IsHealthy(), "still healthy after %d failures", i+1)
 	}
@@ -3752,6 +3784,84 @@ func TestShippedTroubleshootingProfileIsGated(t *testing.T) {
 	names = collectMetricNames(t, a, sndr)
 	assert.NotContains(t, names, "transactions.errors")
 	assert.Contains(t, names, "transactions.retries")
+}
+
+type checksExecutionTimeSeries struct {
+	labels map[string]string
+	value  float64
+}
+
+// collectChecksExecutionTime loads the shipped profiles and returns the series agent telemetry
+// sends for checks.execution_time and checks.first_execution_time, keyed by metric name, with
+// the emitter label removed.
+func collectChecksExecutionTime(t *testing.T, tel telemetry.Component) map[string][]checksExecutionTimeSeries {
+	t.Helper()
+
+	sndr := &senderMock{}
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
+	require.True(t, a.enabled, "default profiles must parse and compile")
+
+	_, err := a.loadPayloads(a.atelCfg.Profiles)
+	require.NoError(t, err)
+
+	collected := make(map[string][]checksExecutionTimeSeries)
+	for _, m := range sndr.sentMetrics {
+		if m.name != "checks.execution_time" && m.name != "checks.first_execution_time" {
+			continue
+		}
+		for _, dm := range m.metrics {
+			labels := metricLabels(dm)
+			delete(labels, emitterTagName)
+			collected[m.name] = append(collected[m.name], checksExecutionTimeSeries{labels, dm.GetGauge().GetValue()})
+		}
+	}
+	return collected
+}
+
+// With telemetry.checks_instance_id enabled, the checks execution time gauges carry check_id, the
+// opaque digest of the check instance's configuration (pkg/collector/check/stats). The shipped checks profile must preserve it so instances of the
+// same check are reported separately instead of having their gauges summed.
+func TestShippedChecksProfilePreservesCheckID(t *testing.T) {
+	tel := makeTelMock(t)
+	labels := []string{"check_name", "check_loader", "check_id"}
+	execTime := tel.NewGauge("checks", "execution_time", labels, "")
+	firstExecTime := tel.NewGauge("checks", "first_execution_time", labels, "")
+	execTime.Set(100, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	execTime.Set(200, "kubernetes_state_core", "core", "20c3d42f7b231654")
+	firstExecTime.Set(300, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	firstExecTime.Set(400, "kubernetes_state_core", "core", "20c3d42f7b231654")
+
+	collected := collectChecksExecutionTime(t, tel)
+
+	instance := func(id string, value float64) checksExecutionTimeSeries {
+		return checksExecutionTimeSeries{
+			labels: map[string]string{"check_name": "kubernetes_state_core", "check_loader": "core", "check_id": id},
+			value:  value,
+		}
+	}
+	assert.ElementsMatch(t, []checksExecutionTimeSeries{
+		instance("9103e3e11e2837aa", 100),
+		instance("20c3d42f7b231654", 200),
+	}, collected["checks.execution_time"])
+	assert.ElementsMatch(t, []checksExecutionTimeSeries{
+		instance("9103e3e11e2837aa", 300),
+		instance("20c3d42f7b231654", 400),
+	}, collected["checks.first_execution_time"])
+}
+
+// With telemetry.checks_instance_id disabled (the default) the gauges have no check_id label, and
+// the shipped checks profile must report them exactly as before: one series per check.
+func TestShippedChecksProfileWithoutCheckID(t *testing.T) {
+	tel := makeTelMock(t)
+	labels := []string{"check_name", "check_loader"}
+	tel.NewGauge("checks", "execution_time", labels, "").Set(100, "kubernetes_state_core", "core")
+	tel.NewGauge("checks", "first_execution_time", labels, "").Set(300, "kubernetes_state_core", "core")
+
+	collected := collectChecksExecutionTime(t, tel)
+
+	checkLabels := map[string]string{"check_name": "kubernetes_state_core", "check_loader": "core"}
+	assert.Equal(t, []checksExecutionTimeSeries{{checkLabels, 100}}, collected["checks.execution_time"])
+	assert.Equal(t, []checksExecutionTimeSeries{{checkLabels, 300}}, collected["checks.first_execution_time"])
 }
 
 // TestShippedIntakeRoutingProfile checks that the shipped intake-routing profile collects every

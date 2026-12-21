@@ -837,9 +837,7 @@ func TestJSONServerlessInitEncoder_ConcurrentSafety(t *testing.T) {
 
 	// Readers: encode messages concurrently with the writers.
 	for range readers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range encodesPerReader {
 				msg := newMessage([]byte("body"), source, message.StatusInfo)
 				msg.State = message.StateRendered
@@ -849,7 +847,7 @@ func TestJSONServerlessInitEncoder_ConcurrentSafety(t *testing.T) {
 				assert.NoError(t, JSONServerlessInitEncoder.Encode(msg, "host"))
 				assert.True(t, json.Valid(msg.GetContent()), "encoded payload must be valid JSON")
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

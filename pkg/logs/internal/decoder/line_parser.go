@@ -250,10 +250,7 @@ func (p *MultiLineParser) resetFlushTimer() {
 		}
 	}
 
-	delay := time.Until(earliest)
-	if delay < 0 {
-		delay = 0
-	}
+	delay := max(time.Until(earliest), 0)
 	if p.flushTimer == nil {
 		p.flushTimer = time.NewTimer(delay)
 	} else {

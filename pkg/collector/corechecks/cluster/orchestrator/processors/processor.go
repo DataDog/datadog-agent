@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -147,8 +146,6 @@ type K8sProcessorContext struct {
 	HostName   string
 	SystemInfo *model.SystemInfo
 	NodeName   string
-	// Tagger also serves dynamically discovered resources, whose handlers are not constructed with a tagger.
-	Tagger tagger.Component
 }
 
 // ECSProcessorContext holds ECS resource processing attributes
@@ -254,6 +251,27 @@ func NewProcessor(h Handlers) *Processor {
 	}
 }
 
+// ListProcessor processes the listed resources of a collector: with handlers, one resource at a time, or with a custom
+// processor, like the cluster processor that aggregates the nodes into one cluster. It returns the numbers of listed and
+// processed resources, with processed at -1 after a panic.
+type ListProcessor interface {
+	Process(ctx ProcessorContext, list interface{}) (result ProcessResult, listed, processed int, err error)
+}
+
+// NewHandlerListProcessor returns the list processor of handlers, which cannot fail.
+func NewHandlerListProcessor(h Handlers) ListProcessor {
+	return handlerListProcessor{processor: NewProcessor(h)}
+}
+
+type handlerListProcessor struct {
+	processor *Processor
+}
+
+func (p handlerListProcessor) Process(ctx ProcessorContext, list interface{}) (ProcessResult, int, int, error) {
+	result, listed, processed := p.processor.Process(ctx, list)
+	return result, listed, processed, nil
+}
+
 // Handlers returns handlers used by the processor.
 func (p *Processor) Handlers() Handlers {
 	return p.h
@@ -347,6 +365,9 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 
 		resourceMetadataModels = append(resourceMetadataModels, resourceMetadataModel)
 
+		// Resources from a metadata-only informer have no spec or data, so consumers must not read them as full objects.
+		_, isMetadata := resource.(*metav1.PartialObjectMetadata)
+
 		// Add resource manifest
 		resourceManifestModels = append(resourceManifestModels, &model.Manifest{
 			Type:            int32(ctx.GetNodeType()),
@@ -361,6 +382,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 			Kind:         ctx.GetKind(),
 			ApiVersion:   ctx.GetAPIVersion(),
 			NodeName:     p.h.GetNodeName(ctx, resource),
+			IsMetadata:   isMetadata,
 		})
 	}
 

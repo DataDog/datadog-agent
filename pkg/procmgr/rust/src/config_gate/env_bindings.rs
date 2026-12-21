@@ -24,7 +24,8 @@
 //! `pkg/config/nodetreemodel/config.go`, which reads an empty value as unset and falls
 //! through to the config file and then the schema default.
 
-use crate::agent_yaml::parse_bool_string;
+use super::Tri;
+use crate::agent_yaml::{is_secret_handle, parse_bool_string};
 
 struct EnvBinding {
     key: &'static str,
@@ -123,8 +124,20 @@ pub(super) fn env_string_for_key(key: &str) -> Option<String> {
     }
 }
 
+/// The env value for `key` as a [`Tri`]; an unresolved `ENC[...]` handle is `Unknown`.
+pub(super) fn env_tri_for_key(key: &str) -> Option<Tri> {
+    env_string_for_key(key).map(|value| {
+        if is_secret_handle(&value) {
+            Tri::Unknown
+        } else {
+            Tri::from_bool(parse_bool_string(&value).unwrap_or(false))
+        }
+    })
+}
+
+#[cfg(test)]
 pub(super) fn env_bool_for_key(key: &str) -> Option<bool> {
-    env_string_for_key(key).map(|value| parse_bool_string(&value).unwrap_or(false))
+    env_tri_for_key(key).map(Tri::possibly)
 }
 
 /// Whether any variable bound to `key` is set (mirrors the env source of Go `IsConfigured`).
@@ -180,6 +193,8 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
     "DD_DATA_PLANE_ENABLED",
     "DD_COMPLIANCE_CONFIG_ENABLED",
+    "DD_RUNTIME_SECURITY_CONFIG_ENABLED",
+    "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED",
     "DD_OTELCOLLECTOR_ENABLED",
     "DD_PRIVATE_ACTION_RUNNER_ENABLED",
     "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED",
@@ -187,6 +202,7 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_OOM_KILL_ENABLED",
     "DD_PACKET_CAPTURE_ENABLED",
     "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
+    "DD_VDI_ENABLED",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
     // Read by `crate::logging`, not by a gate, but a test that resolves them must not
@@ -194,6 +210,10 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_LOG_LEVEL",
     "DD_LOG_FILE_MAX_SIZE",
     "DD_LOG_FILE_MAX_ROLLS",
+    "DD_LOG_TO_CONSOLE",
+    "DD_DISABLE_FILE_LOGGING",
+    "DD_PM_LOG_FILE",
+    "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
     // Marks a containerized Agent, which keeps the `data_plane.enabled` default off.
@@ -278,6 +298,8 @@ mod tests {
             "DD_DISCOVERY_ENABLED",
             "DD_DATA_PLANE_ENABLED",
             "DD_COMPLIANCE_CONFIG_ENABLED",
+            "DD_RUNTIME_SECURITY_CONFIG_ENABLED",
+            "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED",
             "DD_OTELCOLLECTOR_ENABLED",
             "DD_PRIVATE_ACTION_RUNNER_ENABLED",
             "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED",
@@ -285,11 +307,16 @@ mod tests {
             "DD_OOM_KILL_ENABLED",
             "DD_PACKET_CAPTURE_ENABLED",
             "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
+            "DD_VDI_ENABLED",
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
             "DD_LOG_LEVEL",
             "DD_LOG_FILE_MAX_SIZE",
             "DD_LOG_FILE_MAX_ROLLS",
+            "DD_LOG_TO_CONSOLE",
+            "DD_DISABLE_FILE_LOGGING",
+            "DD_PM_LOG_FILE",
+            "DD_INSTALL_DIR",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
         ] {

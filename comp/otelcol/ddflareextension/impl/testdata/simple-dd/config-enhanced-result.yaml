@@ -2,6 +2,7 @@ connectors: {}
 exporters:
   datadog:
     api:
+      app_key: '[REDACTED]'
       fail_on_invalid_key: false
       key: '[REDACTED]'
       site: datadoghq.com
@@ -94,6 +95,7 @@ extensions:
     keepalive:
       idle_timeout: 1m0s
     read_header_timeout: 1m0s
+    support_bundle: null
     transport: tcp
     write_timeout: 30s
 processors:

@@ -249,6 +249,14 @@ func TestIsOSFallbackAfterTimeout(t *testing.T) {
 	}
 }
 
+// TestConvertScanResultToSBOMErrorUTF8 checks that the error of a failed scan,
+// which can quote a path holding any bytes, reaches workloadmeta as valid
+// UTF-8, as proto3 requires.
+func TestConvertScanResultToSBOMErrorUTF8(t *testing.T) {
+	result := &ScanResult{Error: errors.New("unknown error with usr/lib/caf\xe9: permission denied")}
+	assert.Equal(t, "unknown error with usr/lib/caf\uFFFD: permission denied", result.ConvertScanResultToSBOM().Error)
+}
+
 func TestConvertScanResultToSBOMOSFallback(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -8,6 +8,7 @@ package file
 import (
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
@@ -180,12 +181,7 @@ func skipSourceStillActive(activeSources []*sources.LogSource, skip *fingerprint
 	if source == nil {
 		return false
 	}
-	for _, active := range activeSources {
-		if active == source {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(activeSources, source)
 }
 
 // fileStillExists reports whether path is still on disk. Anything other than a missing file counts
