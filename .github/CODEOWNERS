@@ -756,6 +756,7 @@
 /pkg/collector/corechecks/cluster/orchestrator/transformers/ecs/      @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/schedulerevents/                    @DataDog/accelerator-telemetry
 /Dockerfiles/cluster-agent/conf.d/job_scheduler_events.d/             @DataDog/accelerator-telemetry
+/Dockerfiles/cluster-agent/conf.d/gpu_topology.d/                     @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/cluster/schedulergoodput/                   @DataDog/accelerator-telemetry
 /Dockerfiles/cluster-agent/conf.d/job_scheduler_goodput.d/            @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/containers/                                 @DataDog/container-integrations
