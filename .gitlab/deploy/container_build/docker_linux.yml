@@ -456,12 +456,6 @@ docker_build_host_profiler_standalone_arm64:
       --strip-components 2 \
       --transform 's|\.example||' \
       etc/datadog-agent/otel-config.yaml.example
-    # Only the non-FIPS jobs need the secret-generic-connector build; the FIPS base
-    # image already ships it. The Dockerfile fails if neither provides it.
-    - |
-      if [[ -f $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.$ARCH ]]; then
-        cp -v $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.$ARCH $BUILD_CONTEXT/secret-generic-connector
-      fi
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success
@@ -472,21 +466,28 @@ docker_build_host_profiler_standalone_arm64:
     BUILD_ARG: --target release
     TAG_SUFFIX: -7
 
+# Only the non-FIPS jobs need the secret-generic-connector build; the FIPS base
+# image already ships it. The Dockerfile fails if neither provides it.
+.docker_build_ot_agent_standalone_non_fips:
+  extends: .docker_build_ot_agent_standalone
+  before_script:
+    - !reference [.docker_build_ot_agent_standalone, before_script]
+    - !reference [.bazel:setup_release_flags]
+    - bazel run --//:install_stripped_binaries $BAZEL_FLAGS //cmd/secret-generic-connector:install -- --destdir="$CI_PROJECT_DIR/$BUILD_CONTEXT"
+
 docker_build_ot_agent_standalone_amd64:
   extends:
-    [.docker_build_ot_agent_standalone, .docker_build_amd64]
+    [.docker_build_ot_agent_standalone_non_fips, .docker_build_amd64]
   needs:
     - job: docker_build_base_image_amd64
     - job: datadog-otel-agent-x64
-    - job: secret_generic_connector-build_amd64
 
 docker_build_ot_agent_standalone_arm64:
   extends:
-    [.docker_build_ot_agent_standalone, .docker_build_arm64]
+    [.docker_build_ot_agent_standalone_non_fips, .docker_build_arm64]
   needs:
     - job: docker_build_base_image_arm64
     - job: datadog-otel-agent-arm64
-    - job: secret_generic_connector-build_arm64
 
 docker_build_ot_agent_standalone_fips_amd64:
   extends:
@@ -710,12 +711,12 @@ docker_build_cws_instrumentation_arm64:
     - when: on_success
   needs: ["setup_agent_version"]
   variables:
-    PUSH_TARGET: //Dockerfiles/secret-generic-connector:push
+    EXTRA_BAZEL_FLAGS: ""
     TAG_SUFFIX: ""
   script:
     - !reference [.bazel:setup_release_flags]
     - if [[ "$BUCKET_BRANCH" == "nightly" ]]; then BAZEL_FLAGS="$BAZEL_FLAGS --//:release_channel=nightly"; elif [[ -n "${CI_COMMIT_TAG:-}" ]]; then BAZEL_FLAGS="$BAZEL_FLAGS --//:release_channel=release"; fi
-    - DIGEST_REF="$(bazel run $BAZEL_FLAGS "$PUSH_TARGET" -- --tag "v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}${TAG_SUFFIX}-${ARCH}" --print manifest)" || exit $?
+    - DIGEST_REF="$(bazel run $BAZEL_FLAGS $EXTRA_BAZEL_FLAGS //Dockerfiles/secret-generic-connector:push -- --tag "v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}${TAG_SUFFIX}-${ARCH}" --print manifest)" || exit $?
     - ddsign sign "$DIGEST_REF"
   id_tokens:
     DDSIGN_ID_TOKEN:
@@ -730,12 +731,12 @@ docker_build_secret_generic_connector_arm64:
   extends: [.docker_build_secret_generic_connector, .docker_build_arm64]
 
 # FIPS variant: the FIPS binary is CGO/boringcrypto, so it is dynamically linked and needs glibc at
-# runtime - it cannot run on scratch. Build it against the public Ubuntu glibc base via
-# //Dockerfiles/secret-generic-connector:push_fips.
+# runtime - it cannot run on scratch. Build it with --config=boringcrypto against the public Ubuntu
+# glibc base via //Dockerfiles/secret-generic-connector:push.
 .docker_build_secret_generic_connector_fips:
   extends: .docker_build_secret_generic_connector
   variables:
-    PUSH_TARGET: //Dockerfiles/secret-generic-connector:push_fips
+    EXTRA_BAZEL_FLAGS: --config=boringcrypto
     TAG_SUFFIX: -fips
 
 docker_build_secret_generic_connector_fips_amd64:

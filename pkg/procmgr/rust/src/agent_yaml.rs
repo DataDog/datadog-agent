@@ -155,6 +155,13 @@ fn number_as_bool(number: &serde_yaml::Number) -> bool {
     }
 }
 
+/// Returns true when `text` matches the Agent's `ENC[...]` secret-handle format,
+/// mirroring `IsEnc` in `comp/core/secrets/utils/utils.go`.
+pub fn is_secret_handle(text: &str) -> bool {
+    let trimmed = text.trim_matches([' ', '\t']);
+    trimmed.starts_with("ENC[") && trimmed.ends_with(']')
+}
+
 /// Mirrors Go `strconv.ParseBool`, used for env vars and quoted YAML scalars.
 ///
 /// The spellings are an exact list rather than a case-insensitive comparison: Go rejects
@@ -1794,6 +1801,27 @@ process_config:
             ("fALSE", None),
         ] {
             assert_eq!(parse_bool_string(input), expected, "input={input:?}");
+        }
+    }
+
+    #[test]
+    fn is_secret_handle_matches_go_is_enc() {
+        for (input, expected) in [
+            ("ENC[]", true),
+            ("ENC[test]", true),
+            ("ENC[]]]]", true),
+            ("  ENC[test]\t", true),
+            ("ENC[backend;key]", true),
+            ("ENC[", false),
+            ("ENC[test", false),
+            ("enc[test]", false),
+            ("prefix ENC[test]", false),
+            ("ENC[test] suffix", false),
+            ("ENC[test]\n", false),
+            ("true", false),
+            ("", false),
+        ] {
+            assert_eq!(is_secret_handle(input), expected, "input={input:?}");
         }
     }
 

@@ -136,33 +136,43 @@ per-launch staged copy of the catalog. While staged, `dd-procmgr reload` re-read
 copy, so later edits to `processes.d/aio` or `/etc/services.d/` take effect only after a
 container restart.
 
-The staging directory is created in the first suitable parent of `${TMPDIR:-/tmp}`,
-`/var/run/s6`, or `/opt/datadog-agent/run`: writable for shipped `down` files alone, and
-writable and executable when custom services are present (so `noexec` mounts fall through).
-`dd-procmgrd` removes it on a graceful stop when its parent is owned by the daemon user or
-`root` and is private or sticky (for example, a sticky `/tmp`). On a non-sticky `emptyDir`
-`/tmp`, a non-sticky group-writable fallback parent (such as the image's `/var/run/s6`), or
-after a `SIGKILL`, it stays until the filesystem or volume is removed. When the directory is
-eligible for removal on a graceful stop, shutdown waits up to 5 seconds, shared with the removal,
-for the process group of each child to empty. It keeps the directory if a process in one of those
-groups is still running when that time runs out, or if too little of that time is left for the
-removal to start. If the removal itself runs past that time, the daemon stops waiting and exits,
-so part of the directory may already be removed. A process that leaves its group (for example
-with `setsid`) is not waited for. When running as `root` (including with `--read-only`), keep
-`/tmp` or `TMPDIR` on a root-owned sticky writable mount (executable for custom services) so
-staging does not fall back to the `dd-agent`-owned `/var/run/s6` or `/opt/datadog-agent/run`
-volumes, where a process running as `dd-agent` could rename the staged directory.
+The staging directory is created in the first suitable parent of `${TMPDIR:-/tmp}` or
+`/var/run/datadog-procmgr-staging`: writable for shipped `down` files alone, and writable and
+executable when custom services are present (so `noexec` mounts fall through). A parent is
+suitable only when every directory on its resolved path is owned by `root` or the entrypoint's
+user, and no other user can write to any of them unless it is sticky. The copies go under the
+resolved path, so a symlink cannot redirect them after the check. Other parents are skipped, so
+the `dd-agent`-owned `/var/run/s6` and `/opt/datadog-agent/run` are never used for staging.
+`dd-procmgrd` removes the directory on a graceful stop when its parent is owned by the daemon user
+or `root` and is private or sticky (for example, a sticky `/tmp`). After a `SIGKILL`, it stays
+until the filesystem or volume is removed. When the directory is eligible for removal on a graceful
+stop, shutdown waits up to 5 seconds, shared with the removal, for the process group of each child
+to empty. It keeps the directory if a process in one of those groups is still running when that
+time runs out, or if too little of that time is left for the removal to start. If the removal
+itself runs past that time, the daemon stops waiting and exits, so part of the directory may already
+be removed. A process that leaves its group (for example with `setsid`) is not waited for.
+
+With `--read-only` and no writable executable `/tmp`, staging uses the `root`-owned sticky volume
+at `/var/run/datadog-procmgr-staging` (mode `1777`), which non-root users can also use. A
+non-sticky `/tmp` (such as a Kubernetes `emptyDir`) is skipped, and so is a `TMPDIR` inside a
+directory that other users can write to without the sticky bit. On Kubernetes with a read-only
+root filesystem, mount an `emptyDir` at `/var/run/datadog-procmgr-staging`. As `root`, the
+entrypoint sets the sticky bit on that mount at startup, because an `emptyDir` is `0777` without
+it. For a bind mount, this also sets the sticky bit on the host directory. Non-root pods have no
+such step, so they need a sticky mount provided another way (for example, an init container that
+runs `chmod 1777`). Otherwise staging fails and the container exits at startup.
 
 ### Cont-init scripts
 
 Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
 (C-locale order) to a staging directory, makes the copies executable, and runs them. The
-staging directory is created for each launch, in the first of `${TMPDIR:-/tmp}`, `/var/run/s6`,
-or `/opt/datadog-agent/run` where a probe script can execute, so containers that share a
-`/var/run/s6` volume do not remove each other's copies. It is removed after cont-init, when a
-script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during cont-init. After a
-`SIGKILL`, it stays until the filesystem it is on is removed: the volume for `/var/run/s6` and
-`/opt/datadog-agent/run`, and the container for `/tmp`, unless `/tmp` or `TMPDIR` is a mount.
+staging directory is created for each launch, in the first suitable parent of `${TMPDIR:-/tmp}` or
+`/var/run/datadog-procmgr-staging` where a probe script can execute, so containers that share the
+`/var/run/datadog-procmgr-staging` volume do not remove each other's copies. It is removed after
+cont-init, when a script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during
+cont-init. After a `SIGKILL`, it stays until the filesystem it is on is removed: the volume for
+`/var/run/datadog-procmgr-staging`, and the container for `/tmp`, unless `/tmp` or `TMPDIR` is a
+mount.
 
 - Start each script with a shebang, because it runs directly. A failing script stops the
   container before `dd-procmgrd` starts, with the script's exit code.

@@ -130,6 +130,8 @@ def publish(ctx, internal=False, devtest=False, git_ref=""):
         variables["PUBLISH_HOST_PROFILER_INTERNAL"] = "true"
     if devtest:
         variables["DEPLOY_HOST_PROFILER_DEVTEST"] = "true"
+    # Windows jobs are irrelevant to this Linux-only image, even when the branch touches Windows or Bazel paths.
+    variables["SKIP_WINDOWS"] = "true"
 
     ref = git_ref or get_current_branch(ctx)
     pipeline = trigger_agent_pipeline(get_gitlab_repo(), ref, "dev", variables=variables)

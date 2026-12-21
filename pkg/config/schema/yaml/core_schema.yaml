@@ -1911,12 +1911,14 @@ properties:
       type: array
     visibility: public
     description: |-
-      When using `k8s_secret@` notation to pull secrets from Kubernetes, you can fully control which Kubernetes secret can
-      be access by which image. Any secrets using the `k8s_secret@` prefix not listed for the image being monitored will
-      not be resolved.
-      The limitation will only apply integration's config and secret using `k8s_secret@` secrets.
+      Map container image short names (for example `webserver` for `registry.example/team/webserver:1.2`) to the secret
+      handles that integration configurations discovered on those containers can resolve, on Kubernetes or not.
+      While this setting is non-empty, a handle not listed for the container's image is not resolved, whatever the
+      secret backend, and configurations of containers without an image name resolve no handle.
+      Configurations that are not attached to a container, such as datadog.yaml or integration configuration files,
+      are not restricted.
 
-      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_image_to_handle'
+      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_allowed_k8s_namespace'
 
       See https://docs.datadoghq.com/agent/configuration/secrets-management for more information on using Kubernetes
       secrets in your configuration.
@@ -1925,7 +1927,7 @@ properties:
         webserver:
           - "k8s_secret@prod/weserver/db_password"
           - "k8s_secret@prod/weserver/db_password"
-        <Kubernetes image name>:
+        <container image short name>:
           - "<full secret handle>"
           - ...
     tags:
@@ -7169,6 +7171,21 @@ properties:
                       Proxy OTLP traces from the data plane to the Agent. Temporary; will be removed in the future.
 
                       WARNING: In development and NOT SAFE. Do not use.
+      forwarder:
+        node_type: section
+        type: object
+        properties:
+          max_idle_connections_per_host:
+            node_type: setting
+            type: integer
+            default: 1
+            comment: |-
+              Maximum number of idle HTTP connections that the ADP intake forwarders keep open to each
+              intake host. 0 disables idle connection retention. This setting doesn't change request
+              concurrency.
+              ADP treats a value whose source is the default as unset and falls back to
+              forwarder_num_workers, so this default doesn't apply to ADP. The schema requires a
+              default; 1 matches the forwarder_num_workers default.
       log_file:
         node_type: setting
         type: string
