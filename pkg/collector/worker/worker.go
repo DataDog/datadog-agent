@@ -46,6 +46,17 @@ var workerUtilization = telemetryimpl.GetCompatComponent().NewGauge(
 	"Worker utilization. It's a value between 0 and 1 that represents the share of time that the check runner worker is running checks",
 )
 
+// checksSkippedAlreadyRunning counts the scheduled executions that were dropped
+// because the previous execution of the same check had not finished yet. It is
+// a counter, not a gauge, so that skips are not lost between two telemetry
+// reports, and a check that is stuck (and so never completes a run) is counted.
+var checksSkippedAlreadyRunning = telemetryimpl.GetCompatComponent().NewCounter(
+	"checks",
+	"skipped_already_running",
+	[]string{"check_name"},
+	"Number of check executions skipped because the previous execution of the check was still running",
+)
+
 // Worker is an object that encapsulates the logic to manage a loop of processing
 // checks over the provided `PendingCheckChan`
 type Worker struct {
@@ -205,6 +216,7 @@ func (w *Worker) Run(ctx context.Context) {
 		// Add check to tracker if it's not already running
 		if !w.checksTracker.AddCheck(check) {
 			checkLogger.Debug("Check is already running, skipping execution...")
+			checksSkippedAlreadyRunning.Inc(check.String())
 			continue
 		}
 
@@ -212,15 +224,13 @@ func (w *Worker) Run(ctx context.Context) {
 		var watchdogWG sync.WaitGroup
 		if w.watchdogWarningTimeout > 0 {
 			watchdogCancel = make(chan struct{})
-			watchdogWG.Add(1)
-			go func() {
-				defer watchdogWG.Done()
+			watchdogWG.Go(func() {
 				select {
 				case <-time.After(w.watchdogWarningTimeout):
 					log.Warnf("Check %s is running for longer than the watchdog warning timeout of %s", check.ID(), w.watchdogWarningTimeout)
 				case <-watchdogCancel:
 				}
-			}()
+			})
 		}
 
 		checkStartTime := time.Now()
@@ -295,7 +305,8 @@ func (w *Worker) Run(ctx context.Context) {
 			// otherwise only do so if the check is in the scheduler
 			if w.shouldAddCheckStatsFunc(check.ID()) {
 				sStats, _ := check.GetSenderStats()
-				expvars.AddCheckStats(check, time.Since(checkStartTime), checkErr, checkWarnings, sStats, w.haAgent)
+				// Checked again under the stats lock, in case the check was unscheduled since
+				expvars.AddCheckStatsIfScheduled(w.shouldAddCheckStatsFunc, check, time.Since(checkStartTime), checkErr, checkWarnings, sStats, w.haAgent)
 			}
 		}
 

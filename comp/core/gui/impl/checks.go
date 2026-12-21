@@ -18,6 +18,7 @@ import (
 	securejoin "github.com/cyphar/filepath-securejoin"
 	yaml "go.yaml.in/yaml/v3"
 
+	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
@@ -53,15 +54,15 @@ func getFleetPoliciesPath() string {
 
 // Adds the specific handlers for /checks/ endpoints
 func checkHandler(r *http.ServeMux) {
-	r.HandleFunc("POST /running", sendRunningChecks)
-	r.HandleFunc("POST /getConfig/{fileName}", getCheckConfigFile)
-	r.HandleFunc("POST /getConfig/{checkFolder}/{fileName}", getCheckConfigFile)
-	r.HandleFunc("POST /setConfig/{fileName}", setCheckConfigFile)
-	r.HandleFunc("POST /setConfig/{checkFolder}/{fileName}", setCheckConfigFile)
-	r.HandleFunc("DELETE /setConfig/{fileName}", setCheckConfigFile)
-	r.HandleFunc("DELETE /setConfig/{checkFolder}/{fileName}", setCheckConfigFile)
-	r.HandleFunc("POST /listChecks", listChecks)
-	r.HandleFunc("POST /listConfigs", listConfigs)
+	observability.WrapWithRouteTemplate(r, "POST", "/running", http.HandlerFunc(sendRunningChecks))
+	observability.WrapWithRouteTemplate(r, "POST", "/getConfig/{fileName}", http.HandlerFunc(getCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "POST", "/getConfig/{checkFolder}/{fileName}", http.HandlerFunc(getCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "POST", "/setConfig/{fileName}", http.HandlerFunc(setCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "POST", "/setConfig/{checkFolder}/{fileName}", http.HandlerFunc(setCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "DELETE", "/setConfig/{fileName}", http.HandlerFunc(setCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "DELETE", "/setConfig/{checkFolder}/{fileName}", http.HandlerFunc(setCheckConfigFile))
+	observability.WrapWithRouteTemplate(r, "POST", "/listChecks", http.HandlerFunc(listChecks))
+	observability.WrapWithRouteTemplate(r, "POST", "/listConfigs", http.HandlerFunc(listConfigs))
 }
 
 // Sends a list of all the current running checks

@@ -48,7 +48,7 @@ func (c *Client) queryJournalEntries(ctx context.Context, query builtins.Journal
 		return nil, nil
 	}
 
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := range 2 {
 		entries, err := c.queryJournalEntriesOnce(ctx, query)
 		if err == nil {
 			return entries, nil
@@ -229,10 +229,7 @@ func (f *journalFileView) globalEntryOffsets() (*journalEntryOffsetIterator, err
 		if err != nil {
 			return nil, err
 		}
-		count := array.capacity
-		if count > remaining {
-			count = remaining
-		}
+		count := min(array.capacity, remaining)
 		iterator.segments = append(iterator.segments, journalEntryArraySegment{array: array, count: count})
 		remaining -= count
 		if remaining == 0 {

@@ -8,7 +8,9 @@ package software
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -166,37 +168,39 @@ func TestCollectorOrchestration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inventory, warnings, err := GetSoftwareInventoryWithCollectors(tt.collectors)
+			synctest.Test(t, func(t *testing.T) {
+				inventory, warnings, err := GetSoftwareInventoryWithCollectors(tt.collectors)
 
-			// Verify error expectation
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-
-			// Verify entry count
-			assert.Len(t, inventory, tt.expectedEntryCount,
-				"Expected %d entries but got %d", tt.expectedEntryCount, len(inventory))
-
-			// Verify expected warnings
-			if len(tt.expectedWarningMsgs) > 0 {
-				assert.Len(t, warnings, len(tt.expectedWarningMsgs),
-					"Expected %d warnings but got %d", len(tt.expectedWarningMsgs), len(warnings))
-
-				for i, expectedMsg := range tt.expectedWarningMsgs {
-					assert.Contains(t, warnings[i].Message, expectedMsg,
-						"Warning %d should contain '%s'", i, expectedMsg)
+				// Verify error expectation
+				if tt.expectError {
+					assert.Error(t, err)
+				} else {
+					assert.NoError(t, err)
 				}
-			} else {
-				assert.Empty(t, warnings, "Expected no warnings but got %v", warnings)
-			}
 
-			// Verify all entries are non-nil
-			for i, entry := range inventory {
-				assert.NotNil(t, entry, "Entry %d should not be nil", i)
-				assert.NotEmpty(t, entry.DisplayName, "Entry %d should have a display name", i)
-			}
+				// Verify entry count
+				assert.Len(t, inventory, tt.expectedEntryCount,
+					"Expected %d entries but got %d", tt.expectedEntryCount, len(inventory))
+
+				// Verify expected warnings
+				if len(tt.expectedWarningMsgs) > 0 {
+					assert.Len(t, warnings, len(tt.expectedWarningMsgs),
+						"Expected %d warnings but got %d", len(tt.expectedWarningMsgs), len(warnings))
+
+					for i, expectedMsg := range tt.expectedWarningMsgs {
+						assert.Contains(t, warnings[i].Message, expectedMsg,
+							"Warning %d should contain '%s'", i, expectedMsg)
+					}
+				} else {
+					assert.Empty(t, warnings, "Expected no warnings but got %v", warnings)
+				}
+
+				// Verify all entries are non-nil
+				for i, entry := range inventory {
+					assert.NotNil(t, entry, "Entry %d should not be nil", i)
+					assert.NotEmpty(t, entry.DisplayName, "Entry %d should have a display name", i)
+				}
+			})
 		})
 	}
 }
@@ -291,6 +295,8 @@ func TestWarnings(t *testing.T) {
 
 	warn := Warning{Message: "test warning"}
 	assert.Equal(t, "test warning", warn.Message)
+
+	assert.Equal(t, "warning: test warning 123", fmt.Sprintf("warning: %s", w), "a logged warning must not print as a struct")
 }
 
 func TestPrivateFieldsExcludedFromJSON(t *testing.T) {
@@ -361,4 +367,55 @@ func TestInstallPathsMirrorsInstallPath(t *testing.T) {
 	assert.Equal(t, []string{"/Applications/Single.app"}, byName["Single"].InstallPaths)
 	assert.Equal(t, []string{"/usr/local/bin", "/usr/local/lib"}, byName["Multi"].InstallPaths)
 	assert.Empty(t, byName["None"].InstallPaths)
+}
+
+// ConsumerCollector records the entries it is handed and reports one of its own.
+type ConsumerCollector struct {
+	got []Entry
+}
+
+func (c *ConsumerCollector) setExistingEntries(entries []Entry) {
+	c.got = entries
+}
+
+func (c *ConsumerCollector) Collect() ([]*Entry, []*Warning, error) {
+	return []*Entry{{DisplayName: "Consumer", Source: "executable"}}, nil, nil
+}
+
+func TestExistingEntriesConsumerRunsLast(t *testing.T) {
+	consumer := &ConsumerCollector{}
+	collectors := []Collector{
+		consumer,
+		&MockCollector{entries: map[string]*Entry{
+			"app": {DisplayName: "App", Source: "app", InstallPath: "/Applications/App.app"},
+		}},
+		&MockCollector{entries: map[string]*Entry{
+			"brew": {DisplayName: "jq", Source: "homebrew", InstallPath: "/opt/homebrew/Cellar/jq/1.7"},
+		}},
+	}
+
+	inventory, _, err := GetSoftwareInventoryWithCollectors(collectors)
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(consumer.got))
+	for _, e := range consumer.got {
+		names = append(names, e.DisplayName)
+	}
+	assert.ElementsMatch(t, []string{"App", "jq"}, names)
+	require.Len(t, inventory, 3)
+	assert.Equal(t, "Consumer", inventory[2].DisplayName)
+}
+
+func TestExistingEntriesConsumerSkipsFailedCollectors(t *testing.T) {
+	consumer := &ConsumerCollector{}
+	collectors := []Collector{
+		&MockCollector{err: errors.New("registry unavailable")},
+		consumer,
+	}
+
+	inventory, _, err := GetSoftwareInventoryWithCollectors(collectors)
+	require.Error(t, err)
+	assert.Empty(t, consumer.got)
+	require.Len(t, inventory, 1)
+	assert.Equal(t, "Consumer", inventory[0].DisplayName)
 }

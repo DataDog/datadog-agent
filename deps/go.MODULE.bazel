@@ -36,6 +36,7 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 # Expose repos for legacy rules, inspired by https://github.com/bazel-contrib/bazel-gazelle/pull/2361
 inject_repo(
     go_deps,
+    com_google_protobuf = "protobuf",
     protobuf = "protobuf",
 )
 
@@ -139,11 +140,13 @@ use_repo(
     "com_github_datadog_dd_trace_go_v2",
     "com_github_datadog_ddtrivy",
     "com_github_datadog_ebpf_manager",
+    "com_github_datadog_fastjq",
     "com_github_datadog_go_acl",
     "com_github_datadog_go_sqllexer",
     "com_github_datadog_go_tuf",
     "com_github_datadog_gohai",
     "com_github_datadog_jsonapi",
+    "com_github_datadog_libdd_rc_ffi_hosts_go",
     "com_github_datadog_sketches_go",
     "com_github_datadog_watermarkpodautoscaler_apis",
     "com_github_datadog_zstd",
@@ -173,6 +176,7 @@ use_repo(
     "com_github_go_viper_mapstructure_v2",
     "com_github_go_zookeeper_zk",
     "com_github_gobwas_glob",
+    "com_github_goccy_go_json",
     "com_github_godbus_dbus_v5",
     "com_github_godror_godror",
     "com_github_gofrs_flock",
@@ -260,11 +264,13 @@ use_repo(
     "com_github_open_telemetry_opentelemetry_collector_contrib_extension_pprofextension",
     "com_github_open_telemetry_opentelemetry_collector_contrib_extension_storage_filestorage",
     "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_datadog",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_ottl",
     "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_pdatatest",
     "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_resourcetotelemetry",
     "com_github_open_telemetry_opentelemetry_collector_contrib_pkg_sampling",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_attributesprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_cumulativetodeltaprocessor",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatocumulativeprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_deltatorateprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_filterprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_groupbyattrsprocessor",
@@ -339,6 +345,7 @@ use_repo(
     "com_github_richardartoul_molecule",
     "com_github_rickar_props",
     "com_github_robfig_cron_v3",
+    "com_github_rogpeppe_go_internal",
     "com_github_safchain_baloum",
     "com_github_safchain_ethtool",
     "com_github_samber_lo",
@@ -369,6 +376,7 @@ use_repo(
     "com_github_uptrace_bun_dialect_pgdialect",
     "com_github_uptrace_bun_driver_pgdriver",
     "com_github_urfave_negroni_v3",
+    "com_github_valyala_fastjson",
     "com_github_vektra_mockery_v3",
     "com_github_vibrantbyte_go_antpath",
     "com_github_vishvananda_netlink",
@@ -435,6 +443,7 @@ use_repo(
     "io_opentelemetry_go_collector_confmap_xconfmap",
     "io_opentelemetry_go_collector_connector",
     "io_opentelemetry_go_collector_connector_connectortest",
+    "io_opentelemetry_go_collector_connector_forwardconnector",
     "io_opentelemetry_go_collector_consumer",
     "io_opentelemetry_go_collector_consumer_consumererror",
     "io_opentelemetry_go_collector_consumer_consumertest",
@@ -571,6 +580,14 @@ go_deps.module_override(
     path = "github.com/coreos/go-systemd/v22",
 )
 
+# libdd-rc's Go module links its native client library (header and Rust static
+# archive), which Bazel builds from the rc-x509-ffi crate (deps/libdd_rc).
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//deps/libdd_rc:libddrcffi-cdeps.patch"],
+    path = "github.com/DataDog/libdd-rc/ffi-hosts/go",
+)
+
 # godror vendors the ODPI-C library (odpi/include, odpi/src, odpi/embed) as
 # plain Go source-tree files with no buildable .go files under the default
 # build tags, so Gazelle never generates a BUILD.bazel for those directories
@@ -619,8 +636,6 @@ go_deps.module_override(
 inject_repo(go_deps, "systemd", "libpcap")
 
 use_repo_rule("//bazel/rules/go_e2e:repo.bzl", "go_e2e")(name = "go_e2e")
-
-use_repo_rule("//bazel/rules/go_fast:repo.bzl", "go_fast")(name = "go_fast")
 
 use_repo_rule("//bazel/rules/go_sdk_overrides:repo.bzl", "go_sdk_overrides")(name = "go_sdk_overrides")
 

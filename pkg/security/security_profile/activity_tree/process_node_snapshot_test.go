@@ -130,7 +130,7 @@ func TestAddFilesTimes(t *testing.T) {
 
 	var leaf *FileNode
 	children := pn.Files
-	for _, name := range strings.Split(file[1:], "/") {
+	for name := range strings.SplitSeq(file[1:], "/") {
 		leaf = children[name]
 		require.NotNil(t, leaf, "%s is missing from the tree", name)
 		children = leaf.Children

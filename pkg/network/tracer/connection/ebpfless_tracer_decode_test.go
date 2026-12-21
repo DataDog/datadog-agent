@@ -188,6 +188,13 @@ func skippedCounts() map[string]float64 {
 	return counts
 }
 
+func TestEbpfLessTracerTLSInspectionFollowsCapture(t *testing.T) {
+	require.False(t, newTCPProcessor(config.New(), false).TLSInspectionEnabled())
+	require.True(t, newTCPProcessor(config.New(), true).TLSInspectionEnabled())
+	tr := newEbpfLessTracerWithPacketSource(config.New(), newFakePacketSource(1))
+	require.Equal(t, captureHoldsTLSHello, tr.tcp.TLSInspectionEnabled())
+}
+
 func startFakeTracer(t *testing.T, src *fakePacketSource, configure func(*ebpfLessTracer)) (*ebpfLessTracer, <-chan struct{}) {
 	t.Helper()
 	tr := newEbpfLessTracerWithPacketSource(config.New(), src)

@@ -12,7 +12,6 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 
 	appsv1 "k8s.io/api/apps/v1"
 )
@@ -26,7 +25,6 @@ func NewDeploymentHandlers(tagger tagger.Component) *DeploymentHandlers {
 		Extract: k8sTransformers.ExtractDeployment,
 		Tags:    func(m *model.Deployment) *[]string { return &m.Tags },
 		YAML:    func(m *model.Deployment) *[]byte { return &m.Yaml },
-		Scrub:   func(r *appsv1.Deployment, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.Deployment) model.MessageBody {
 			return &model.CollectorDeployment{
 				ClusterName:  h.ClusterName,

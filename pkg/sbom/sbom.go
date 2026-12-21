@@ -9,6 +9,7 @@ package sbom
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -28,9 +29,9 @@ const (
 
 // Names of the CycloneDX component properties added by the runtime enrichment
 // of a SBOM, describing how the package was seen being used at runtime. They
-// are declared here so that the producer (the runtime security SBOM resolver),
-// the mergers (the remote SBOM collector for images, the sbom check for the
-// host) and the consumers agree on them.
+// are declared here so that the sbom check, which stamps them from the usage
+// reports of system-probe, the remote SBOM collector, which merges the package
+// reports of an older system-probe, and the consumers agree on them.
 const (
 	LastAccessProperty    = "LastSeenRunning" // LastAccessProperty holds the last time the package was seen running, as a unix timestamp
 	HasSetSuidBitProperty = "HasSetSuidBit"   // HasSetSuidBitProperty reports whether one of the package files has the setuid bit set
@@ -126,8 +127,8 @@ type Report interface {
 // OSFallbackTimeout is the time a scan with application analyzers holds in
 // reserve past its Timeout. When the application scan runs out of time, the
 // reserve goes to a scan of the OS packages alone, so the target still gets
-// its OS packages. A scan with this much time left or less, as in a flare,
-// gives half of it to each.
+// its OS packages. A scan with this much time left or less gives half of it
+// to each.
 const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
@@ -214,7 +215,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 			log.Errorf("SBOM generation failed for image: %v", result.Error)
 		}
 		status = workloadmeta.Failed
-		reportedError = result.Error.Error()
+		reportedError = strings.ToValidUTF8(result.Error.Error(), "\uFFFD")
 	} else {
 		report = result.Report.ToCycloneDX()
 		index = UsageIndexOf(result.Report)

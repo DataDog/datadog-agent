@@ -13,5 +13,6 @@ go_binary(
     name = "grpc_external_server",
     embed = [":grpc_external_server_lib"],
     gotags = ["test"],
+    pure = "on",  # static binary for minimal/Alpine KMT containers
     visibility = ["//visibility:public"],
 )
