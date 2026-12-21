@@ -50,9 +50,21 @@ func addPrometheusReceiver(conf confmaputils.ConfMap, promServerAddr string) {
 		if cfg == nil {
 			continue
 		}
-		scrapeConfigs, ok := confmaputils.Get[[]any](cfg, "config::scrape_configs")
-		if !ok {
+		rawConfig, configExists := cfg["config"]
+		if !configExists {
 			continue
+		}
+		configMap, ok := rawConfig.(confmaputils.ConfMap)
+		if !ok {
+			return
+		}
+		rawScrapeConfigs, scrapeConfigsExists := configMap["scrape_configs"]
+		if !scrapeConfigsExists {
+			continue
+		}
+		scrapeConfigs, ok := rawScrapeConfigs.([]any)
+		if !ok {
+			return
 		}
 		for _, scrapeConfig := range scrapeConfigs {
 			scrapeConfigMap, ok := scrapeConfig.(map[string]any)
@@ -68,9 +80,13 @@ func addPrometheusReceiver(conf confmaputils.ConfMap, promServerAddr string) {
 				if !ok {
 					return
 				}
-				targetsSlice, ok := confmaputils.Get[[]any](staticConfigMap, "targets")
-				if !ok {
+				rawTargets, targetsExist := staticConfigMap["targets"]
+				if !targetsExist {
 					continue
+				}
+				targetsSlice, ok := rawTargets.([]any)
+				if !ok {
+					return
 				}
 				for _, target := range targetsSlice {
 					targetString, ok := target.(string)
