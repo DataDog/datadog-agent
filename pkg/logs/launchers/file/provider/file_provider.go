@@ -86,10 +86,6 @@ type FileProvider struct {
 	selectionMode       selectionStrategy
 	shouldLogErrors     bool
 	reachedNumFileLimit bool
-	// raisedLimitWarning records whether this provider set the open files limit warning, which is
-	// global to the process: another file launcher (anomaly detection runs its own) must not have
-	// its warning cleared by a provider that never reached the limit.
-	raisedLimitWarning bool
 }
 
 // NewFileProvider returns a new Provider
@@ -165,26 +161,35 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 	return filesToTail
 }
 
-// updateOpenFilesLimitWarning sets or clears the open files limit warning on the status page from the
+// updateOpenFilesLimitWarning reports or withdraws this provider's open files limit warning from the
 // number of distinct files a completed scan selected. It runs once per scan rather than per batch of
-// files: a scan in which every source errors or matches nothing adds no files at all, and has to clear
-// the warning left by an earlier scan that reached the limit. Only the provider that raised the warning
-// clears it.
+// files: a scan in which every source errors or matches nothing adds no files at all, and has to
+// withdraw the warning left by an earlier scan that reached the limit. The warning is shared by every
+// file launcher of the process (anomaly detection runs its own), so it stays displayed while any of
+// them is at its limit.
 func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int) {
 	if selectedFiles >= p.filesLimit {
-		status.AddGlobalWarning(
+		status.AddSharedGlobalWarning(
 			openFilesLimitWarningType,
+			p,
 			fmt.Sprintf(
 				"The limit on the maximum number of files in use (%d) has been reached. If you aren't tailing the files you want to be tailing, increase this limit ("+
 					"logs_config.open_files_limit in datadog.yaml), decrease the number of files you are tailing, or alter the logs_config.file_wildcard_selection_mode setting to by_modification_time.",
 				p.filesLimit,
 			),
 		)
-		p.raisedLimitWarning = true
-	} else if p.raisedLimitWarning {
-		status.RemoveGlobalWarning(openFilesLimitWarningType)
-		p.raisedLimitWarning = false
+	} else {
+		status.RemoveSharedGlobalWarning(openFilesLimitWarningType, p)
 	}
+}
+
+// Stop withdraws this provider's open files limit warning, for a launcher that stops while the rest of
+// the process keeps running.
+func (p *FileProvider) Stop() {
+	if p == nil {
+		return
+	}
+	status.RemoveSharedGlobalWarning(openFilesLimitWarningType, p)
 }
 
 // FilesToTail returns all the Files matching paths in sources,

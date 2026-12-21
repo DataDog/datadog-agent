@@ -703,11 +703,12 @@ func TestFilesToTailClearsOpenFilesLimitWarningWhenNoFileMatches(t *testing.T) {
 	}
 }
 
-// TestFilesToTailKeepsOpenFilesLimitWarningOfAnotherProvider checks that a provider which never reached
-// the limit leaves the warning alone: the warning is global to the process, and anomaly detection runs a
-// file launcher of its own next to the logs agent one.
-func TestFilesToTailKeepsOpenFilesLimitWarningOfAnotherProvider(t *testing.T) {
+// TestFilesToTailSharesOpenFilesLimitWarningBetweenProviders checks the warning when several providers
+// run in one process (anomaly detection runs a file launcher next to the logs agent one): the warning
+// is global, so it stays while any provider is at its limit and clears once none is.
+func TestFilesToTailSharesOpenFilesLimitWarningBetweenProviders(t *testing.T) {
 	const filesLimit = 2
+	limitWarning := []string{fmt.Sprintf(fileLimitWarning, filesLimit)}
 	modes := []struct {
 		name              string
 		wildcardSelection WildcardSelectionStrategy
@@ -719,20 +720,40 @@ func TestFilesToTailKeepsOpenFilesLimitWarningOfAnotherProvider(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			fs := newTempFs(t)
 			fs.mkDir("a")
-			fs.createFile("a/1.log")
-			fs.createFile("a/2.log")
-			full := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
-			empty := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("missing/*.log")})}
-			status.InitStatus(configmock.New(t), testutils.CreateSources(append(full, empty...)))
+			fs.mkDir("b")
+			files := []string{fs.path("a/1.log"), fs.path("a/2.log"), fs.path("b/1.log"), fs.path("b/2.log")}
+			for _, file := range files {
+				require.NoError(t, os.WriteFile(file, nil, 0o644))
+			}
+			sourcesA := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+			sourcesB := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("b/*.log")})}
+			status.InitStatus(configmock.New(t), testutils.CreateSources(append(sourcesA, sourcesB...)))
 			t.Cleanup(status.Clear)
-
-			atLimit := NewFileProvider(filesLimit, mode.wildcardSelection)
+			providerA := NewFileProvider(filesLimit, mode.wildcardSelection)
+			providerB := NewFileProvider(filesLimit, mode.wildcardSelection)
 			idle := NewFileProvider(filesLimit, mode.wildcardSelection)
-			atLimit.FilesToTail(t.Context(), true, full, auditor.NewMockAuditor())
-			idle.FilesToTail(t.Context(), true, empty, auditor.NewMockAuditor())
-			idle.FilesToTail(t.Context(), true, nil, auditor.NewMockAuditor())
+			scan := func(p *FileProvider, s []*sources.LogSource) {
+				p.FilesToTail(t.Context(), true, s, auditor.NewMockAuditor())
+			}
 
-			assert.Equal(t, []string{fmt.Sprintf(fileLimitWarning, filesLimit)}, status.Get(false).Warnings)
+			scan(providerA, sourcesA)
+			scan(providerB, sourcesB)
+			scan(idle, nil)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "a provider that never reached the limit leaves the warning alone")
+
+			require.NoError(t, os.Remove(files[0]))
+			require.NoError(t, os.Remove(files[1]))
+			scan(providerA, sourcesA)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider B is still at its limit")
+
+			providerB.Stop()
+			assert.Empty(t, status.Get(false).Warnings, "no provider is at its limit any more")
+
+			scan(providerB, sourcesB)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider B reaches its limit again")
+			require.NoError(t, os.Remove(files[2]))
+			scan(providerB, sourcesB)
+			assert.Empty(t, status.Get(false).Warnings)
 		})
 	}
 }
