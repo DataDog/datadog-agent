@@ -72,6 +72,7 @@ var interpAllowedSymbols = []string{
 	"runtime.AddCleanup",          // 🟢 drops a ParseScript AST's depth-checked marker once the AST is collected; no I/O.
 	"runtime.Callers",             // 🟢 returns the calling goroutine's return PCs; read-only, no I/O; bounds parser recursion in ParseScript.
 	"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
+	"slices.ContainsFunc",         // 🟢 reports whether a slice element satisfies a predicate; pure function, no I/O.
 	"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 	"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
 	"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
@@ -88,6 +89,7 @@ var interpAllowedSymbols = []string{
 	"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 	"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 	"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
+	"strings.ToLower",             // 🟢 converts string to lowercase; pure function, no I/O.
 	"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
 	"sync.Map",                    // 🟢 concurrent map holding the ASTs ParseScript has depth-checked; concurrency primitive, no I/O.
 	"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
@@ -101,6 +103,7 @@ var interpAllowedSymbols = []string{
 	"time.Time",                   // 🟢 time value type; pure data, no side effects.
 	"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 	"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
+	"unicode/utf8.RuneSelf",       // 🟢 bytes below it are ASCII; constant, no I/O.
 	"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
 	"weak.Make",                   // 🟢 makes a weak pointer used as a depth-checked AST key; no I/O.
 	"weak.Pointer",                // 🟢 weak pointer type keying depth-checked ASTs; no I/O.
@@ -246,6 +249,7 @@ var interpPerModeSymbols = map[string][]string{
 		"runtime.AddCleanup",          // 🟢 drops a ParseScript AST's depth-checked marker once the AST is collected; no I/O.
 		"runtime.Callers",             // 🟢 returns the calling goroutine's return PCs; read-only, no I/O; bounds parser recursion in ParseScript.
 		"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
+		"slices.ContainsFunc",         // 🟢 reports whether a slice element satisfies a predicate; pure function, no I/O.
 		"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 		"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
 		"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
@@ -262,6 +266,7 @@ var interpPerModeSymbols = map[string][]string{
 		"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 		"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 		"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
+		"strings.ToLower",             // 🟢 converts string to lowercase; pure function, no I/O.
 		"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
 		"sync.Map",                    // 🟢 concurrent map holding the ASTs ParseScript has depth-checked; concurrency primitive, no I/O.
 		"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
@@ -275,6 +280,7 @@ var interpPerModeSymbols = map[string][]string{
 		"time.Time",                   // 🟢 time value type; pure data, no side effects.
 		"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 		"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
+		"unicode/utf8.RuneSelf",       // 🟢 bytes below it are ASCII; constant, no I/O.
 		"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
 		"weak.Make",                   // 🟢 makes a weak pointer used as a depth-checked AST key; no I/O.
 		"weak.Pointer",                // 🟢 weak pointer type keying depth-checked ASTs; no I/O.

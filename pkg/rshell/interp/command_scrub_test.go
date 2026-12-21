@@ -6,9 +6,13 @@
 package interp
 
 import (
+	"regexp/syntax"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestScrubCommandText covers the common shapes of secrets we expect to see
@@ -135,6 +139,11 @@ func TestScrubCommandText(t *testing.T) {
 			in:   `echo "curl -H \"X-Api-Key: sk_live_FAKE1234567890abcdef\" https://api.example.com"`,
 			want: `echo "curl -H \"X-Api-Key: ********\" https://api.example.com"`,
 		},
+		{
+			name: "keyword with a non-ASCII rune folding onto s",
+			in:   "PA\u017f\u017fWORD=hunter2 ./run.sh",
+			want: "PA\u017f\u017fWORD=******** ./run.sh",
+		},
 	}
 
 	for _, tt := range tests {
@@ -174,5 +183,65 @@ func TestScrubCommandTextDoesNotLeakInputValues(t *testing.T) {
 		for _, secret := range secrets {
 			assert.NotContains(t, out, secret, "scrubbed output must not contain raw secret %q; input=%q output=%q", secret, in, out)
 		}
+	}
+}
+
+// TestSensitiveKeyLiteralsCoverKeyWords checks that every word sensitiveKeyWords matches contains
+// one of sensitiveKeyLiterals, without which scrubCommandText would skip a matching key pass.
+func TestSensitiveKeyLiteralsCoverKeyWords(t *testing.T) {
+	re, err := syntax.Parse(sensitiveKeyWords, syntax.Perl)
+	require.NoError(t, err)
+	words := sensitiveWords(t, re)
+	require.NotEmpty(t, words)
+	slices.Sort(words)
+	for _, word := range slices.Compact(words) {
+		t.Run(word, func(t *testing.T) {
+			assert.True(t, slices.ContainsFunc(sensitiveKeyLiterals, func(literal string) bool {
+				return strings.Contains(word, literal)
+			}))
+		})
+	}
+}
+
+// sensitiveWords returns every word a regex without repetition matches.
+func sensitiveWords(t *testing.T, re *syntax.Regexp) []string {
+	switch re.Op {
+	case syntax.OpEmptyMatch:
+		return []string{""}
+	case syntax.OpLiteral:
+		return []string{string(re.Rune)}
+	case syntax.OpCharClass:
+		var words []string
+		for i := 0; i < len(re.Rune); i += 2 {
+			for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
+				words = append(words, string(r))
+			}
+		}
+		return words
+	case syntax.OpCapture:
+		return sensitiveWords(t, re.Sub[0])
+	case syntax.OpQuest:
+		return append([]string{""}, sensitiveWords(t, re.Sub[0])...)
+	case syntax.OpConcat:
+		words := []string{""}
+		for _, sub := range re.Sub {
+			var next []string
+			for _, prefix := range words {
+				for _, suffix := range sensitiveWords(t, sub) {
+					next = append(next, prefix+suffix)
+				}
+			}
+			words = next
+		}
+		return words
+	case syntax.OpAlternate:
+		var words []string
+		for _, sub := range re.Sub {
+			words = append(words, sensitiveWords(t, sub)...)
+		}
+		return words
+	default:
+		require.FailNow(t, "unsupported regex operator", "%v in %s", re.Op, re)
+		return nil
 	}
 }
