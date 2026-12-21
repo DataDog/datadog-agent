@@ -143,8 +143,8 @@ func (w *wildcardFileCounter) setTotal(src *sources.LogSource, total int) {
 // addFilesToTailList adds inputFiles to filesToTail until the limit is reached. The limit applies to
 // the distinct files, recorded by scan key in scanKeys: a file matched by several sources only gets
 // one tailer, so every source matching it is listed and the launcher picks the one to apply.
-// With a limit of zero, limitBlocked is set once the limit leaves out a matching file. It is not
-// tracked for a positive limit, where it cannot change the warning.
+// With a limit of zero or less, which selects no file, limitBlocked is set once the limit leaves out a
+// matching file. It is not tracked for a positive limit, where it cannot change the warning.
 func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkResolver *ContainerLogSymlinkResolver, inputFiles, filesToTail []*tailer.File, scanKeys map[string]struct{}, w *wildcardFileCounter, limitBlocked *bool, registry auditor.Registry) []*tailer.File {
 	// Add each file one by one up to the limit
 	for _, file := range inputFiles {
@@ -164,9 +164,9 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 			if config.ContainsWildcard(src.Config.Path) {
 				w.incrementTracked(src)
 			}
-		} else if p.filesLimit == 0 {
+		} else if p.filesLimit <= 0 {
 			// Files past the limit are not checked with ShouldIgnore, which can cost a scan of
-			// ContainersLogsDir: like before, a matching file is enough to report a zero limit.
+			// ContainersLogsDir: like before, a matching file is enough to report such a limit.
 			*limitBlocked = true
 		}
 	}
@@ -177,7 +177,8 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 // result of a completed scan. It runs once per scan rather than per batch of files: a scan in which
 // every source errors or matches nothing adds no files at all, and has to withdraw the warning left by
 // an earlier scan that reached the limit. The limit is reached once the scan selected filesLimit
-// distinct files; with a limit of zero, which selects none, only once it left out a matching file.
+// distinct files; with a limit of zero or less (negative values are not rejected when the
+// configuration schema is not enforced), which selects none, only once it left out a matching file.
 // The warning is shared by every file launcher of the process (anomaly detection
 // runs its own), so it stays displayed while any of them is at its limit.
 func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int, limitBlocked bool) {

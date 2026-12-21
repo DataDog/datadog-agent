@@ -802,8 +802,9 @@ func TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning(t *testing.T)
 }
 
 // TestFilesToTailOpenFilesLimitWarningWithZeroLimit checks that a limit of zero, which the configuration
-// allows, only reports the warning when it leaves out a matching file: every scan selects no file, so
-// "selected files >= limit" alone would report it on empty scans too.
+// allows, or a negative one, which it does not reject unless the schema is enforced, only reports the
+// warning when it leaves out a matching file: every scan selects no file, so "selected files >= limit"
+// alone would report it on empty scans too.
 func TestFilesToTailOpenFilesLimitWarningWithZeroLimit(t *testing.T) {
 	modes := []struct {
 		name              string
@@ -812,31 +813,33 @@ func TestFilesToTailOpenFilesLimitWarningWithZeroLimit(t *testing.T) {
 		{"by_name", WildcardUseFileName},
 		{"by_modification_time", WildcardUseFileModTime},
 	}
-	for _, mode := range modes {
-		t.Run(mode.name, func(t *testing.T) {
-			fs := newTempFs(t)
-			fs.mkDir("a")
-			logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
-			status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
-			t.Cleanup(status.Clear)
-			fileProvider := NewFileProvider(0, mode.wildcardSelection)
-			scan := func(s []*sources.LogSource) []*tailer.File {
-				return fileProvider.FilesToTail(t.Context(), true, s, auditor.NewMockAuditor())
-			}
+	for _, filesLimit := range []int{0, -1} {
+		for _, mode := range modes {
+			t.Run(fmt.Sprintf("limit %d/%s", filesLimit, mode.name), func(t *testing.T) {
+				fs := newTempFs(t)
+				fs.mkDir("a")
+				logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+				status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+				t.Cleanup(status.Clear)
+				fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+				scan := func(s []*sources.LogSource) []*tailer.File {
+					return fileProvider.FilesToTail(t.Context(), true, s, auditor.NewMockAuditor())
+				}
 
-			assert.Empty(t, scan(nil))
-			assert.Empty(t, status.Get(false).Warnings, "no source")
-			assert.Empty(t, scan(logSources))
-			assert.Empty(t, status.Get(false).Warnings, "no matching file")
+				assert.Empty(t, scan(nil))
+				assert.Empty(t, status.Get(false).Warnings, "no source")
+				assert.Empty(t, scan(logSources))
+				assert.Empty(t, status.Get(false).Warnings, "no matching file")
 
-			fs.createFile("a/1.log")
-			assert.Empty(t, scan(logSources))
-			assert.Equal(t, []string{fmt.Sprintf(fileLimitWarning, 0)}, status.Get(false).Warnings, "the limit leaves out a matching file")
+				fs.createFile("a/1.log")
+				assert.Empty(t, scan(logSources))
+				assert.Equal(t, []string{fmt.Sprintf(fileLimitWarning, filesLimit)}, status.Get(false).Warnings, "the limit leaves out a matching file")
 
-			require.NoError(t, os.Remove(fs.path("a/1.log")))
-			assert.Empty(t, scan(logSources))
-			assert.Empty(t, status.Get(false).Warnings, "no matching file any more")
-		})
+				require.NoError(t, os.Remove(fs.path("a/1.log")))
+				assert.Empty(t, scan(logSources))
+				assert.Empty(t, status.Get(false).Warnings, "no matching file any more")
+			})
+		}
 	}
 }
 
