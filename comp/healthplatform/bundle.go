@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/untailedfiles"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
@@ -84,6 +85,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		missedbytes.Module(),
 		missingclcrunners.Module(),
 		rofspermissions.Module(),
+		untailedfiles.Module(),
 		fx.Provide(newSelfIdent),
 		registryfx.Module(),
 		runnerfx.Module(),
