@@ -163,8 +163,15 @@ func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
 	return nil
 }
 
-// PrimaryOTTLSelector is the config key for the existing primary destination.
-const PrimaryOTTLSelector = "logs_config.primary_endpoint.experimental.include_if.ottl"
+const primaryEndpointSelectorKey = "logs_config.primary_endpoint.experimental.include_if"
+
+// PrimaryEndpointSelector returns the selector for the existing primary destination.
+func PrimaryEndpointSelector(cfg model.Reader) (string, bool, error) {
+	if !cfg.IsConfigured(primaryEndpointSelectorKey) {
+		return "", false, nil
+	}
+	return (Endpoint{selector: &endpointSelector{value: cfg.Get(primaryEndpointSelectorKey)}}).OTTLSelector()
+}
 
 // OTTLSelector returns the configured selector, including an explicitly empty selector.
 func (e Endpoint) OTTLSelector() (string, bool, error) {

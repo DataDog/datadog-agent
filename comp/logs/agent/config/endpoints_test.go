@@ -435,6 +435,23 @@ func (suite *EndpointsTestSuite) TestAdditionalEndpointsMappedCorrectly() {
 	suite.Equal("2", endpoint.GetAPIKey())
 }
 
+func (suite *EndpointsTestSuite) TestPrimaryEndpointSelector() {
+	_, configured, err := PrimaryEndpointSelector(suite.config)
+	suite.NoError(err)
+	suite.False(configured)
+
+	suite.config.SetInTest(primaryEndpointSelectorKey, map[string]any{})
+	_, configured, err = PrimaryEndpointSelector(suite.config)
+	suite.True(configured)
+	suite.Error(err)
+
+	suite.config.SetInTest(primaryEndpointSelectorKey, map[string]any{"ottl": `body == "notice"`})
+	expression, configured, err := PrimaryEndpointSelector(suite.config)
+	suite.NoError(err)
+	suite.True(configured)
+	suite.Equal(`body == "notice"`, expression)
+}
+
 func (suite *EndpointsTestSuite) TestAdditionalEndpointSelectors() {
 	for _, tc := range []struct {
 		name    string

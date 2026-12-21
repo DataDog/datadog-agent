@@ -57,16 +57,12 @@ properties:
         type: object
         properties:
           include_if:
-            node_type: section
+            node_type: setting
             type: object
-            properties:
-              ottl:
-                node_type: setting
-                type: string
-                default: ''
-                description: |-
-                  Experimental OTTL selector for the existing primary Logs endpoint.
-                  If set, send only records that match after common processing.
+            default: {}
+            description: |-
+              Experimental OTTL selector for the existing primary Logs endpoint.
+              Set the ottl string to send only records that match after common processing.
   processing_rules:
     node_type: setting
     type: array

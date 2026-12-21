@@ -143,19 +143,12 @@ func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]ro
 	for i, endpoint := range endpoints.Endpoints {
 		id := fmt.Sprintf("additional-%d", i)
 		expression, configured, err := endpoint.OTTLSelector()
-		if err != nil {
-			return nil, fmt.Errorf("invalid Logs endpoint selector for %s: %w", id, err)
-		}
 		if i == 0 {
 			id = "primary"
-			configured = cfg.IsConfigured(config.PrimaryOTTLSelector)
-			if configured {
-				var ok bool
-				expression, ok = cfg.Get(config.PrimaryOTTLSelector).(string)
-				if !ok {
-					return nil, fmt.Errorf("invalid Logs endpoint selector for primary: ottl must be a string")
-				}
-			}
+			expression, configured, err = config.PrimaryEndpointSelector(cfg)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid Logs endpoint selector for %s: %w", id, err)
 		}
 		var evaluator routing.Evaluator
 		if configured {

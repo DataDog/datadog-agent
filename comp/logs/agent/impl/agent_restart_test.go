@@ -196,7 +196,7 @@ func (suite *RestartTestSuite) TestEndpointSelectorFileCheckpointAcrossRestart()
 		w.WriteHeader(stdhttp.StatusOK)
 	}))
 	suite.T().Cleanup(intake.Close)
-	suite.configOverrides[config.PrimaryOTTLSelector] = `IsMatch(body, "^test log1")`
+	suite.configOverrides["logs_config.primary_endpoint.experimental.include_if"] = map[string]any{"ottl": `IsMatch(body, "^test log1")`}
 	suite.configOverrides["logs_config.logs_dd_url"] = intake.URL
 	suite.configOverrides["logs_config.api_key"] = "primary-key"
 	cfg := configmock.New(suite.T())
