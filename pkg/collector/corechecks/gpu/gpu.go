@@ -708,11 +708,12 @@ func (c *Check) agentHostname() string {
 	return name
 }
 
-// resolveIssuesByName resolves all active issues named issueName except keepID.
-// Resolving by name also clears issues reported with a different scope, such
-// as before the Agent deployment was identified or before a restart.
+// resolveIssuesByName resolves active local issues named issueName except keepID, including older scopes.
 func (c *Check) resolveIssuesByName(issueName, keepID string) {
 	for _, id := range c.issueReporter.GetActiveIssueIDsByIssueName(issueName) {
+		if _, remote := issues.ParseRemoteIssueID(id); remote {
+			continue
+		}
 		if id != keepID {
 			_ = c.issueReporter.ResolveIssue(id)
 		}

@@ -27,6 +27,7 @@ import (
 
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -38,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	sysprobetestutil "github.com/DataDog/datadog-agent/pkg/system-probe/api/server/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 )
 
@@ -112,6 +114,33 @@ func TestSyncSysprobeDataHealthIssue(t *testing.T) {
 	check.sysprobeData.Record(gpuenvironment.SystemProbeSourceDriverEvents, nil, start.Add(gpuenvironment.SourceFailureThreshold+time.Minute))
 	check.syncSysprobeDataHealthIssue(start.Add(gpuenvironment.SourceFailureThreshold + time.Minute))
 	assert.Nil(t, healthStore.GetIssue(issueID))
+}
+
+func TestSyncSysprobeDataHealthIssuePreservesRemoteIssues(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failing=%t", failing), func(t *testing.T) {
+			store := healthplatformmock.New(t)
+			check := &Check{sysprobeData: gpuenvironment.NewSourceFailureTracker(), hostname: testHostname}
+			check.SetIssueReporter(store)
+			remoteID := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, testHostname)
+			reportStaleIssue(t, store, gpuenvironment.SystemProbeDataIssueName, remoteID)
+			localID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, testHostname)
+			now := time.Now()
+			if failing {
+				check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, context.DeadlineExceeded, now)
+			}
+			check.syncSysprobeDataHealthIssue(now.Add(gpuenvironment.SourceFailureThreshold))
+			require.NotNil(t, store.GetIssue(remoteID))
+			require.Empty(t, store.ResolvedIDs())
+			require.Equal(t, failing, store.GetIssue(localID) != nil)
+
+			check.sysprobeData.Record(gpuenvironment.SystemProbeSourcePRM, nil, now)
+			check.syncSysprobeDataHealthIssue(now.Add(gpuenvironment.SourceFailureThreshold + time.Minute))
+			require.NotNil(t, store.GetIssue(remoteID))
+			require.Nil(t, store.GetIssue(localID))
+			require.NotContains(t, store.ResolvedIDs(), remoteID)
+		})
+	}
 }
 
 func TestSyncDRACDIHealthIssue(t *testing.T) {

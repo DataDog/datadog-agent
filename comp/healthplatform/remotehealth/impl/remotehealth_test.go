@@ -121,7 +121,7 @@ func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
 	component, store, registry := newHealthTestComponent(t)
 	report := healthTestReport()
 	client := addHealthTestAgent(registry, flavor.SystemProbe, report)
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	for _, otherID := range []string{gpuenvironment.SystemProbeDataIssueID, "another-host"} {
 		require.NoError(t, store.ReportIssue(&healthplatform.Issue{Id: otherID, IssueName: report.IssueName}))
 	}
@@ -177,7 +177,7 @@ func TestHealthPollSkipsInvalidReports(t *testing.T) {
 func TestHealthPollKeepsOwnershipAcrossRegistrationGaps(t *testing.T) {
 	component, store, registry := newHealthTestComponent(t)
 	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	component.pollHealth(context.Background())
 	delete(registry.agents, client.SessionID)
 	component.pollHealth(context.Background())
@@ -191,16 +191,16 @@ func TestHealthPollKeepsOwnershipAcrossRegistrationGaps(t *testing.T) {
 }
 
 func TestHealthPollDoesNotOwnRejectedReport(t *testing.T) {
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	component, store, registry := newHealthTestComponent(t,
-		storemock.WithIssue(&healthplatform.Issue{Id: id, IssueName: gpuenvironment.SystemProbeDataIssueName}),
 		storemock.WithReportIssueError(id, errors.New("report rejected")),
 	)
 	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
 	component.pollHealth(context.Background())
 	client.Reports = nil
 	component.pollHealth(context.Background())
-	require.NotNil(t, store.GetIssue(id))
+	require.Nil(t, store.GetIssue(id))
+	require.NotContains(t, component.healthReported[flavor.SystemProbe], id)
 	require.Empty(t, store.ResolvedIDs())
 }
 
@@ -209,7 +209,7 @@ func TestHealthPollAggregatesSessionsOfAFlavor(t *testing.T) {
 	report := healthTestReport()
 	reporting := addHealthTestAgent(registry, flavor.SystemProbe, report)
 	addHealthTestAgent(registry, flavor.SystemProbe)
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 
 	for range 3 {
 		component.pollHealth(context.Background())
@@ -231,7 +231,7 @@ func TestHealthPollAggregatesSessionsOfAFlavor(t *testing.T) {
 func TestHealthPollKeepsOwnedIssueWhenReportCannotBeBuilt(t *testing.T) {
 	component, store, registry := newHealthTestComponent(t)
 	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	component.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id))
 
@@ -298,7 +298,7 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 				<-time.After(time.Nanosecond)
 				synctest.Wait()
 				require.Equal(t, 1, registry.callCount())
-				id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+				id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 				require.NotNil(t, store.GetIssue(id))
 
 				release := make(chan struct{})
@@ -331,7 +331,7 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 func TestHealthPollKeepsOwnedIssueWhenReportCannotBeStored(t *testing.T) {
 	component, store, registry := newHealthTestComponent(t)
 	addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	component.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id))
 	storemock.WithReportIssueError(id, errors.New("report rejected"))(store)
@@ -344,7 +344,7 @@ func TestHealthPollKeepsOwnedIssueWhenReportCannotBeStored(t *testing.T) {
 func TestHealthPollDiscardsUnregisteredSession(t *testing.T) {
 	component, store, registry := newHealthTestComponent(t)
 	agent := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
-	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
 	component.pollHealth(context.Background())
 	registry.call = func(context.Context) []remoteagentregistry.HealthData {
 		delete(registry.agents, agent.SessionID)
@@ -354,4 +354,73 @@ func TestHealthPollDiscardsUnregisteredSession(t *testing.T) {
 	require.NotNil(t, store.GetIssue(id))
 	require.Empty(t, store.ResolvedIDs())
 	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
+}
+
+func TestHealthPollResolvesStaleUnregisteredFlavor(t *testing.T) {
+	for _, interval := range []time.Duration{30 * time.Second, 5 * time.Second} {
+		t.Run(fmt.Sprintf("interval=%s", interval), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+				reqs, store, registry, _ := healthTestRequires(t)
+				reqs.Config.SetInTest("health_platform.remote_poll_interval", interval)
+				addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+				component := NewComponent(reqs).Comp.(*remoteHealth)
+				<-time.After(time.Hour)
+				component.pollHealth(context.Background())
+				require.NotNil(t, store.GetIssue(id))
+				clear(registry.agents)
+				<-time.After(9 * interval)
+				component.pollHealth(context.Background())
+				require.NotNil(t, store.GetIssue(id), "short registration gaps preserve issues")
+				require.Empty(t, store.ResolvedIDs())
+				<-time.After(interval)
+				component.pollHealth(context.Background())
+				require.NotNil(t, store.GetIssue(id), "issues expire only after the threshold")
+				<-time.After(time.Nanosecond)
+				component.pollHealth(context.Background())
+				require.Equal(t, []string{id}, store.ResolvedIDs())
+				require.Nil(t, store.GetIssue(id))
+				require.NotContains(t, component.healthReported, flavor.SystemProbe)
+				require.NotContains(t, component.lastRegistered, flavor.SystemProbe)
+				component.pollHealth(context.Background())
+				require.Equal(t, []string{id}, store.ResolvedIDs())
+			})
+		})
+	}
+}
+
+func TestHealthPollRefreshesRegistrationDuringPullFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		component, store, registry := newHealthTestComponent(t)
+		client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+		id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+		component.pollHealth(context.Background())
+		client.FailureReason = "RPC unavailable"
+		<-time.After(11 * component.interval)
+		component.pollHealth(context.Background())
+		delete(registry.agents, client.SessionID)
+		<-time.After(component.interval)
+		component.pollHealth(context.Background())
+		require.NotNil(t, store.GetIssue(id))
+		require.Empty(t, store.ResolvedIDs())
+	})
+}
+
+func TestHealthPollNeverOwnsLocalIssue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+		component, store, registry := newHealthTestComponent(t,
+			storemock.WithIssue(&healthplatform.Issue{Id: id, IssueName: gpuenvironment.SystemProbeDataIssueName}),
+		)
+		client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+		component.pollHealth(context.Background())
+		require.NotContains(t, component.healthReported[flavor.SystemProbe], id)
+		client.Reports = nil
+		component.pollHealth(context.Background())
+		delete(registry.agents, client.SessionID)
+		<-time.After(11 * component.interval)
+		component.pollHealth(context.Background())
+		require.NotNil(t, store.GetIssue(id))
+		require.NotContains(t, store.ResolvedIDs(), id)
+	})
 }

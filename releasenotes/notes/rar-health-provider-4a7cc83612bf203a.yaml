@@ -4,5 +4,7 @@ enhancements:
     The Core GPU check no longer infers system-probe's internal GPU states.
     System-probe exposes them through the Remote Agent Registry; the health
     platform polls and reconciles them every ``health_platform.remote_poll_interval``
-    (30 seconds by default). With the registry disabled, those sub-states
+    (30 seconds by default). Remote issues use separate IDs from the GPU check,
+    and owned issues resolve after their flavor stays unregistered for ten poll
+    intervals (5 minutes by default). With the registry disabled, those sub-states
     are not reported. The GPU issue's content is unchanged.

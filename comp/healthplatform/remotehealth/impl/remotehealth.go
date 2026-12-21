@@ -48,6 +48,8 @@ type remoteHealth struct {
 	issueRegistry  issueregistry.Component
 	hostname       hostname.Component
 	healthReported map[string]map[string]struct{}
+	lastRegistered map[string]time.Time
+	interval       time.Duration
 }
 
 // NewComponent registers polling lifecycle hooks when all remote health dependencies are available.
@@ -56,13 +58,14 @@ func NewComponent(reqs Requires) Provides {
 		conf: reqs.Config, log: reqs.Log, registry: reqs.Registry,
 		healthStore: reqs.HealthStore, issueRegistry: reqs.IssueRegistry, hostname: reqs.Hostname,
 		healthReported: make(map[string]map[string]struct{}),
+		lastRegistered: make(map[string]time.Time),
+		interval:       reqs.Config.GetDuration("health_platform.remote_poll_interval"),
+	}
+	if r.interval <= 0 {
+		r.interval = defaultPollInterval
 	}
 	if !r.enabled() {
 		return Provides{Comp: r}
-	}
-	interval := reqs.Config.GetDuration("health_platform.remote_poll_interval")
-	if interval <= 0 {
-		interval = defaultPollInterval
 	}
 	var cancel context.CancelFunc
 	done := make(chan struct{})
@@ -70,7 +73,7 @@ func NewComponent(reqs Requires) Provides {
 		OnStart: func(context.Context) error {
 			var ctx context.Context
 			ctx, cancel = context.WithCancel(context.Background())
-			ticker := time.NewTicker(interval)
+			ticker := time.NewTicker(r.interval)
 			go func() {
 				defer close(done)
 				defer ticker.Stop()
@@ -108,11 +111,14 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 		r.log.Warnf("Failed to get hostname for remote health issues: %v", err)
 		return
 	}
+	now := time.Now()
 	results := r.registry.GetRegisteredAgentHealth(ctx)
-	// Ownership survives registration gaps: only a successful poll confirms that a reported issue recovered.
+	registeredFlavors := make(map[string]bool)
 	registered := make(map[string]string)
 	for _, agent := range r.registry.GetRegisteredAgents() {
 		registered[agent.SessionID] = agent.Flavor
+		registeredFlavors[agent.Flavor] = true
+		r.lastRegistered[agent.Flavor] = now
 	}
 	reportedByFlavor := make(map[string]map[string]struct{})
 	failedFlavors := make(map[string]bool)
@@ -146,6 +152,16 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 		}
 		r.healthReported[agentFlavor] = reported
 	}
+	staleAfter := 10 * r.interval
+	for agentFlavor, owned := range r.healthReported {
+		if !registeredFlavors[agentFlavor] && now.Sub(r.lastRegistered[agentFlavor]) > staleAfter {
+			for id := range owned {
+				_ = r.healthStore.ResolveIssue(id)
+			}
+			delete(r.healthReported, agentFlavor)
+			delete(r.lastRegistered, agentFlavor)
+		}
+	}
 }
 
 func (r *remoteHealth) reportRemoteHealth(result remoteagentregistry.HealthData, host string, reported map[string]struct{}) {
@@ -161,7 +177,7 @@ func (r *remoteHealth) reportRemoteHealth(result remoteagentregistry.HealthData,
 			r.log.Warnf("Remote health issue %q from %s has no ID prefix", name, result.Flavor)
 			continue
 		}
-		id := issues.HostScopedIssueID(prefixer.IDPrefix(), host)
+		id := issues.RemoteIssueID(prefixer.IDPrefix(), result.Flavor, host)
 		if _, owned := r.healthReported[result.Flavor][id]; owned {
 			// A report that cannot be built or stored is still a report, not a recovery.
 			reported[id] = struct{}{}
