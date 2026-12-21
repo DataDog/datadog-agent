@@ -32,7 +32,7 @@ func RedactURL(u string) string {
 	// parses as scheme "user", and "token@host/path" parses as a path. The installer
 	// accepts scheme-less values (for example registry overrides), so redact
 	// anything before an "@" in the leading host part.
-	if !strings.Contains(u, "://") {
+	if parsed.Host == "" {
 		authority, rest, hasPath := strings.Cut(u, "/")
 		if at := strings.LastIndex(authority, "@"); at >= 0 {
 			redacted := redactedUserInfo + "@" + authority[at+1:]
