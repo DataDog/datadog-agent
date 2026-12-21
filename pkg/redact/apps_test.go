@@ -117,6 +117,7 @@ func TestScrubControllerRevisionPodTemplate(t *testing.T) {
 						"livenessProbe":{"exec":{"command":["check","--password","sensitive-value"]},"futureField":1.234567890123456789},
 						"readinessProbe":{"httpGet":{"port":8080,"httpHeaders":[{"name":"password","value":"sensitive-value","futureField":true}]}},
 						"startupProbe":{"httpGet":{"port":"health","httpHeaders":[{"name":"api_key","value":"sensitive-value"}]}},
+						"lifecycle":{"postStart":{"exec":{"command":["hook","--password","sensitive-value"]}},"preStop":{"httpGet":{"port":8080,"httpHeaders":[{"name":"Accept","value":"text/plain"},{"name":"password","value":"sensitive-value"}]}}},
 						"resources":{"limits":{"cpu":"1000m"}},
 						"futureField":1e1000
 					}]
