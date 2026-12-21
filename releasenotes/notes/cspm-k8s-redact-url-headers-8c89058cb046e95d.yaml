@@ -6,4 +6,4 @@ security:
     ``--manifest-url`` or ``staticPodURL``, and of the HTTP headers the
     kubelet sends there, given with ``--manifest-url-header`` or
     ``staticPodURLHeader``. Both can hold credentials, and the node
-    configuration carried them as given.
+    configuration carried them unredacted.

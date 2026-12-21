@@ -120,6 +120,8 @@ type HoltResidualDetector struct {
 	scratch []float64
 }
 
+func (d *HoltResidualDetector) effectiveConfig() any { return d.config }
+
 // HoltResidualConfig contains construction-time statistical parameters.
 type HoltResidualConfig struct {
 	// Alpha is the level smoothing factor (0..1). Higher = more reactive.

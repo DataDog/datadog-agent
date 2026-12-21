@@ -7,9 +7,11 @@ package sender
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client/http"
@@ -18,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/status/statusinterface"
@@ -410,4 +413,146 @@ func TestMRFPayloads(t *testing.T) {
 	worker.start()
 
 	input <- &message.Payload{}
+}
+
+// mrfWorkerHarness runs a worker with a main and an MRF reliable destination whose
+// input buffers hold a single payload. It must be created inside a synctest bubble.
+type mrfWorkerHarness struct {
+	input    chan *message.Payload
+	mainDest *mockDestination
+	mrfDest  *mockDestination
+}
+
+func newMRFWorkerHarness(t *testing.T, cfg pkgconfigmodel.Reader) *mrfWorkerHarness {
+	h := &mrfWorkerHarness{
+		input:    make(chan *message.Payload, 10),
+		mainDest: &mockDestination{},
+		mrfDest:  &mockDestination{isMRF: true},
+	}
+	destinationFactory := func(_ string) *client.Destinations {
+		return client.NewDestinations([]client.Destination{h.mainDest, h.mrfDest}, nil)
+	}
+	auditor := &testAuditor{output: make(chan *message.Payload, 10)}
+	worker := newWorker(cfg, h.input, auditor, destinationFactory, 1, NewMockServerlessMeta(false), metrics.NewNoopPipelineMonitor(""), "test")
+	worker.start()
+	synctest.Wait()
+
+	t.Cleanup(func() {
+		// Let main recover and drain both destinations so the worker can leave its
+		// send loop, then stop it. The mock never closes stopChan itself.
+		h.mainDest.isRetrying <- false
+		for _, d := range []*mockDestination{h.mainDest, h.mrfDest} {
+			go func(in chan *message.Payload) {
+				// Drain until DestinationSender.Stop closes the channel.
+				for range in {
+				}
+			}(d.input)
+			close(d.stopChan)
+		}
+		worker.stop()
+	})
+	return h
+}
+
+// fillMainAndFailIt sends one main-only payload, which fills main's input buffer,
+// then makes main report that it is retrying (e.g. 5xx responses or timeouts).
+func (h *mrfWorkerHarness) fillMainAndFailIt(t *testing.T) {
+	h.input <- &message.Payload{}
+	synctest.Wait()
+	require.Len(t, h.mainDest.input, 1, "first payload never filled the main destination buffer")
+	h.mainDest.isRetrying <- true
+	synctest.Wait()
+}
+
+func mrfPayload() *message.Payload {
+	return &message.Payload{MessageMetas: []*message.MessageMetadata{{ParsingExtra: message.ParsingExtra{IsMRFAllow: true}}}}
+}
+
+// TestSenderBlocksWhenMainRetriesWithInactiveMRFFailover guards against a regression
+// where, with multi_region_failover.enabled but no active failover, the worker
+// counted the skipped MRF destination as having sent non-MRF payloads. Instead of
+// blocking the pipeline while main was retrying, as it does with no MRF destination
+// configured, it pushed payloads into main's full buffer and dropped them.
+func TestSenderBlocksWhenMainRetriesWithInactiveMRFFailover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
+		cfg.SetInTest("multi_region_failover.enabled", true)
+		cfg.SetInTest("multi_region_failover.failover_logs", false)
+		h := newMRFWorkerHarness(t, cfg)
+		h.fillMainAndFailIt(t)
+
+		// More non-MRF payloads arrive while main is unhealthy.
+		for i := 0; i < 4; i++ {
+			h.input <- &message.Payload{}
+		}
+
+		// The worker must keep waiting for main and stop consuming its input.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Len(t, h.input, 3, "worker did not block on the main destination while it was retrying")
+
+		// Main recovers: every payload must be delivered, none dropped.
+		h.mainDest.isRetrying <- false
+		for delivered := 0; delivered < 5; delivered++ {
+			select {
+			case <-h.mainDest.input:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("payloads were dropped: only %d of 5 reached the main destination", delivered)
+			}
+		}
+
+		// Non-MRF payloads must never be forwarded to the MRF destination.
+		require.Empty(t, h.mrfDest.input)
+	})
+}
+
+// TestSenderFailsOverWhileMainIsDownWithMainOnlyPayloadAhead covers an active
+// failover with logs_service_allowlist: main-only and MRF payloads share the worker,
+// and a main-only payload must not hold the MRF payloads behind it while main is down.
+func TestSenderFailsOverWhileMainIsDownWithMainOnlyPayloadAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
+		cfg.SetInTest("multi_region_failover.enabled", true)
+		cfg.SetInTest("multi_region_failover.failover_logs", true)
+		h := newMRFWorkerHarness(t, cfg)
+		h.fillMainAndFailIt(t)
+
+		h.input <- &message.Payload{}
+		h.input <- mrfPayload()
+
+		select {
+		case p := <-h.mrfDest.input:
+			require.True(t, p.IsMRF())
+		case <-time.After(5 * time.Second):
+			t.Fatal("MRF payload never reached the failover destination while main was down")
+		}
+	})
+}
+
+// TestSenderFailsOverWhenFailoverIsEnabledDuringMainOutage covers Remote Config
+// turning failover on while the worker is already waiting for main with a
+// main-only payload: the worker must release it and start failing over.
+func TestSenderFailsOverWhenFailoverIsEnabledDuringMainOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
+		cfg.SetInTest("multi_region_failover.enabled", true)
+		cfg.SetInTest("multi_region_failover.failover_logs", false)
+		h := newMRFWorkerHarness(t, cfg)
+		h.fillMainAndFailIt(t)
+
+		h.input <- &message.Payload{}
+		h.input <- mrfPayload()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Len(t, h.input, 1, "worker should wait for main while failover is off")
+
+		cfg.SetInTest("multi_region_failover.failover_logs", true)
+
+		select {
+		case p := <-h.mrfDest.input:
+			require.True(t, p.IsMRF())
+		case <-time.After(5 * time.Second):
+			t.Fatal("MRF payload never reached the failover destination after failover was enabled")
+		}
+	})
 }

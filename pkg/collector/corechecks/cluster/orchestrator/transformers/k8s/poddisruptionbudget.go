@@ -28,8 +28,7 @@ func ExtractPodDisruptionBudget(ctx processors.ProcessorContext, pdb *policyv1.P
 		Spec:     extractPodDisruptionBudgetSpec(&pdb.Spec),
 		Status:   extractPodDisruptionBudgetStatus(&pdb.Status),
 	}
-	result.Tags = append(result.Tags, transformers.RetrieveUnifiedServiceTags(pdb.ObjectMeta.Labels)...)
-	result.Tags = append(result.Tags, transformers.RetrieveTeamTag(pdb.ObjectMeta.Labels, pdb.ObjectMeta.Annotations)...)
+	result.Tags = append(result.Tags, transformers.RetrieveResourceTags(pdb.ObjectMeta.Labels, pdb.ObjectMeta.Annotations)...)
 	return &result
 }
 

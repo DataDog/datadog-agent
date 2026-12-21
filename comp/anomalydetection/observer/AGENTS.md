@@ -44,6 +44,7 @@ and the testbench use the same engine.
 | `impl/scheduler.go` | Scheduling policy: when to advance analysis |
 | `impl/observer.go` | Fx component: lifecycle, channel loop, handle creation, log tap |
 | `impl/component_catalog.go` | Registry of all detectors, correlators, extractors |
+| `impl/effective_config.go` | Resolved post-normalization `EffectiveObserverConfig` snapshot for testbench introspection |
 | `impl/agent_logs.go` | Agent internal log tap (source: `agent_logs`) |
 | `impl/log_pattern_extractor.go` | Log → virtual metrics via pattern clustering |
 | `impl/log_metrics_extractor.go` | Log → virtual metrics: bounded fuzzy pattern counts (`log.pattern.<id>.count`) at 0.6, plus JSON numeric fields |
@@ -276,9 +277,12 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
 (`enabled: false` by default; testbench params use `linear`). When enabled,
-`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
-(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
-overrides (`warmup_points`, `residual_window`).
+`LINEAR` series route by default to a `LinearPipeline` wrapping slope
+`ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
+with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
+overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
+(`warmup_points`, `residual_window`) selects `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
 `CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
@@ -409,6 +413,22 @@ in `AnomalyDebugInfo`; output consumers call `observer/def.FormatAnomaly` only
 after deciding to render text. The dedup key uses the source ref, aggregate,
 detector name, and timestamp. Do not format text in detection,
 scoring, or deduplication.
+
+### Effective configuration
+
+`DebugView.GetEffectiveConfig()` (`impl/effective_config.go`) snapshots the
+resolved, post-normalization observer configuration for testbench
+reproducibility.
+
+- Catalog components with tunable parameters must implement `effectiveConfig() any`.
+- New top-level engine/pipeline/subsystem configs (outside the catalog) must be
+  wired into `EffectiveObserverConfig` and `buildEffectiveObserverConfig`.
+- Changes to `StablePipelineConfig` or `LinearPipelineConfig` must update their
+  `effectiveConfig()` methods and round-trip tests in `impl/effective_config_test.go`.
+- Keep `EffectiveConfig`, `TestbenchParamsFile`, and `ReplayParams` in
+  `internal/anomalydetection/testbench/bench/params.go` in sync with
+  `EffectiveObserverConfig` (enforced by `TestEffectiveConfig_ObserverSchemaParity`)
+  so headless `effective_config` output round-trips through `--config`.
 
 ## Common Pitfalls
 
