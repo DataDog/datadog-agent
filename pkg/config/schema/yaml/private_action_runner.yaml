@@ -212,13 +212,8 @@ properties:
     type: boolean
     default: false
     visibility: public
-    description: |-
-      Allow HTTP actions to reach cloud instance metadata service (IMDS) and
-      credential endpoints. By default, HTTP actions block IPv4 link-local
-      addresses (169.254.0.0/16, including AWS EC2, ECS, and EKS endpoints), IPv6
-      link-local addresses (fe80::/10), Alibaba Cloud metadata (100.100.100.200),
-      AWS EC2 IPv6 metadata (fd00:ec2::254), AWS EKS Pod Identity IPv6 credentials
-      (fd00:ec2::23), and GCP IPv6 metadata (fd20:ce::254).
+    description: Allow HTTP actions to reach cloud instance metadata service (IMDS)
+      endpoints.
   domain_allowlist:
     node_type: setting
     type: array
