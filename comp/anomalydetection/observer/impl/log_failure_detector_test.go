@@ -440,7 +440,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 	for _, raw := range []string{
 		`{"weight_multiplier":0}`, `{"weight_multiplier":-1}`, `{"weight_multiplier":6.5}`, `{"weight_multiplier":"3"}`, `{"weight_multiplier":null}`, `null`,
 		`{"failure_weight":3}`,
-		`{"min_points":0}`, `{"max_points":20,"min_points":30}`, `{"min_segment":0}`, `{"min_segment":70}`,
+		`{"min_points":0}`, `{"min_points":122}`, `{"max_points":122}`, `{"max_points":20,"min_points":30}`, `{"min_segment":0}`, `{"min_segment":70}`,
 		`{"min_relative_change":-0.1}`, `{"min_delta":-1}`, `{"min_errors":3}`, `{"window_seconds":30}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
@@ -465,6 +465,7 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 			WeightMultiplier: defaultLogFailureWeightMultiplier, MinPoints: 10, MaxPoints: 16, MinSegment: 8, MinRelativeChange: defaultLogFailureMinRelativeChange, MinDelta: defaultLogFailureMinDelta,
 		}},
 		{"min_points: -5\n      min_delta: -2\n      min_relative_change: -1", DefaultLogFailureConfig()},
+		{"min_points: 150\n      max_points: 150", DefaultLogFailureConfig()},
 	} {
 		cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  detectors:\n    log_failure:\n      "+tc.yaml+"\n")
 		settings, err := settingsFromAgentConfig(catalog, cfg)

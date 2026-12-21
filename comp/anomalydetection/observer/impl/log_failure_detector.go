@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 
@@ -38,6 +39,7 @@ const (
 	maxLogFailureWeightMultiplier      = 6.0
 	defaultLogFailureMinPoints         = 30
 	defaultLogFailureMaxPoints         = scanMaxPoints
+	maxLogFailureRetainedPoints        = int(defaultLogCountRetentionSeconds/defaultLogCountBucketSeconds) + 1
 	defaultLogFailureMinSegment        = 12
 	defaultLogFailureMinRelativeChange = defaultStableMinRelativeChange
 	defaultLogFailureMinDelta          = 1.0
@@ -75,17 +77,17 @@ func readLogFailureConfig(reader ConfigReader, prefix string) any {
 		}
 	}
 	if key := prefix + "min_points"; reader.IsConfigured(key) {
-		if value := reader.GetInt(key); value >= 1 {
+		if value := reader.GetInt(key); value >= 1 && value <= maxLogFailureRetainedPoints {
 			cfg.MinPoints = value
 		} else {
-			logging.Warnf("log_failure: %s must be >= 1, got %d — using default %d", key, value, defaultLogFailureMinPoints)
+			logging.Warnf("log_failure: %s must be in [1, %d], got %d — using default %d", key, maxLogFailureRetainedPoints, value, defaultLogFailureMinPoints)
 		}
 	}
 	if key := prefix + "max_points"; reader.IsConfigured(key) {
-		if value := reader.GetInt(key); value >= 1 {
+		if value := reader.GetInt(key); value >= 1 && value <= maxLogFailureRetainedPoints {
 			cfg.MaxPoints = value
 		} else {
-			logging.Warnf("log_failure: %s must be >= 1, got %d — using default %d", key, value, defaultLogFailureMaxPoints)
+			logging.Warnf("log_failure: %s must be in [1, %d], got %d — using default %d", key, maxLogFailureRetainedPoints, value, defaultLogFailureMaxPoints)
 		}
 	}
 	if cfg.MaxPoints < cfg.MinPoints {
@@ -125,11 +127,11 @@ func (cfg LogFailureConfig) validate() error {
 	if !validLogFailureWeightMultiplier(cfg.WeightMultiplier) {
 		return errors.New("log_failure weight_multiplier must be in (0, 6]")
 	}
-	if cfg.MinPoints < 1 {
-		return errors.New("log_failure min_points must be >= 1")
+	if cfg.MinPoints < 1 || cfg.MinPoints > maxLogFailureRetainedPoints {
+		return fmt.Errorf("log_failure min_points must be in [1, %d]", maxLogFailureRetainedPoints)
 	}
-	if cfg.MaxPoints < cfg.MinPoints {
-		return errors.New("log_failure max_points must be >= min_points")
+	if cfg.MaxPoints < cfg.MinPoints || cfg.MaxPoints > maxLogFailureRetainedPoints {
+		return fmt.Errorf("log_failure max_points must be in [min_points, %d]", maxLogFailureRetainedPoints)
 	}
 	if cfg.MinSegment < 1 || cfg.MinSegment > cfg.MaxPoints/2 {
 		return errors.New("log_failure min_segment must be between 1 and max_points/2")
