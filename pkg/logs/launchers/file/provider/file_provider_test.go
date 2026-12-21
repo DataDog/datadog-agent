@@ -12,13 +12,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -262,6 +265,99 @@ func (suite *ProviderTestSuite) TestNumberOfFilesToTailDoesNotExceedLimit() {
 		},
 		status.Get(false).Warnings,
 	)
+}
+
+// The Agent Health issue for the open files limit reads what the scan left out.
+func (suite *ProviderTestSuite) TestLimitRecordsUntailedFiles() {
+	metrics.ResetUntailedFilesForTest()
+	suite.T().Cleanup(metrics.ResetUntailedFilesForTest)
+	mockConfig := configmock.New(suite.T())
+
+	path := suite.testDir + "/*/*.log"
+	logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType, Path: path, Source: "nginx", Service: "web",
+	})}
+	status.InitStatus(mockConfig, testutils.CreateSources(logSources))
+	files := NewFileProvider(suite.filesLimit, WildcardUseFileName).
+		FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+	suite.Len(files, suite.filesLimit)
+
+	state, ok := metrics.CurrentUntailedFiles()
+	suite.Require().True(ok)
+	suite.Equal(suite.filesLimit, state.Limit)
+	suite.Equal(suite.filesLimit, state.Tailed)
+	suite.Equal(2, state.Untailed)
+	suite.Require().Len(state.Sources, 1)
+	suite.Equal(metrics.UntailedFilesSource{Source: "nginx", Service: "web", Path: path, Matched: 5, Untailed: 2}, state.Sources[0])
+}
+
+func (suite *ProviderTestSuite) TestUnderLimitRecordsNothing() {
+	metrics.ResetUntailedFilesForTest()
+	suite.T().Cleanup(metrics.ResetUntailedFilesForTest)
+	mockConfig := configmock.New(suite.T())
+
+	logSources := suite.newLogSources(suite.testDir + "/1/*.log")
+	status.InitStatus(mockConfig, testutils.CreateSources(logSources))
+	files := NewFileProvider(10, WildcardUseFileName).
+		FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+	suite.Len(files, 3)
+
+	_, ok := metrics.CurrentUntailedFiles()
+	suite.False(ok)
+}
+
+// Scans run every second; the breakdown of files left out is built at most once a
+// minute, and the first scan over the limit after that builds it again.
+func (suite *ProviderTestSuite) TestLimitRecordsUntailedFilesOnceAMinute() {
+	metrics.ResetUntailedFilesForTest()
+	suite.T().Cleanup(metrics.ResetUntailedFilesForTest)
+	status.InitStatus(configmock.New(suite.T()), testutils.CreateSources(nil))
+
+	logSources := suite.newLogSources(suite.testDir + "/*/*.log")
+	provider := NewFileProvider(suite.filesLimit, WildcardUseFileName)
+	// The provider reads time.Now; the bubble's clock moves only on time.Sleep.
+	synctest.Test(suite.T(), func(t *testing.T) {
+		scan := func() bool {
+			metrics.ResetUntailedFilesForTest()
+			provider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+			_, ok := metrics.CurrentUntailedFiles()
+			return ok
+		}
+
+		assert.True(t, scan(), "the first scan over the limit records")
+		time.Sleep(untailedRecordInterval - time.Second)
+		assert.False(t, scan(), "a scan within the minute skips the breakdown")
+		time.Sleep(time.Second)
+		assert.True(t, scan(), "a minute later it records again")
+	})
+}
+
+// Global selection ranks every wildcard match together; the count must still land on
+// the right sources.
+func (suite *ProviderTestSuite) TestLimitRecordsUntailedFilesByModificationTime() {
+	metrics.ResetUntailedFilesForTest()
+	suite.T().Cleanup(metrics.ResetUntailedFilesForTest)
+	mockConfig := configmock.New(suite.T())
+
+	logSources := []*sources.LogSource{
+		sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: suite.testDir + "/1/*.log", Source: "one"}),
+		sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: suite.testDir + "/2/*.log", Source: "two"}),
+	}
+	status.InitStatus(mockConfig, testutils.CreateSources(logSources))
+	files := NewFileProvider(suite.filesLimit, WildcardUseFileModTime).
+		FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+	suite.Len(files, suite.filesLimit)
+
+	state, ok := metrics.CurrentUntailedFiles()
+	suite.Require().True(ok)
+	suite.Equal(2, state.Untailed, "5 matches, 3 tailed")
+	want := map[string]int{"one": 3, "two": 2}
+	untailed := 0
+	for _, s := range state.Sources {
+		suite.Equal(want[s.Source], s.Matched, "source %s matched", s.Source)
+		untailed += s.Untailed
+	}
+	suite.Equal(2, untailed)
 }
 
 func (suite *ProviderTestSuite) TestAllWildcardPathsAreUpdated() {
@@ -1020,4 +1116,117 @@ func TestCollectFiles_RecursiveGlobWithExcludePaths(t *testing.T) {
 	assert.True(t, paths[fs.path("gamma/g.log")], "gamma should be included")
 	// Excluded by pattern
 	assert.False(t, paths[fs.path("alpha/beta/ab.log")], "alpha subtree should be excluded by ExcludePaths")
+}
+
+// A file past the limit that belongs to another container would never be tailed,
+// so it must not count as left out by the limit.
+func TestUntailedCountSkipsIgnoredFiles(t *testing.T) {
+	origDir := ContainersLogsDir
+	ContainersLogsDir = t.TempDir()
+	t.Cleanup(func() { ContainersLogsDir = origDir })
+	status.InitStatus(configmock.New(t), testutils.CreateSources(nil))
+	t.Cleanup(status.Clear)
+
+	logDir := t.TempDir()
+	podLog := filepath.Join(logDir, "pod.log")
+	require.NoError(t, os.WriteFile(podLog, nil, 0o644))
+	// The /var/log/containers entry for that file names a different container.
+	require.NoError(t, os.Symlink(podLog, filepath.Join(ContainersLogsDir, "app_ns_app-"+strings.Repeat("b", 64)+".log")))
+
+	podSource := sources.NewLogSource("pod", &config.LogsConfig{Type: config.FileType, Path: podLog, Identifier: strings.Repeat("a", 64)})
+	podSource.SetSourceType(sources.DockerSourceType)
+	fileSource := sources.NewLogSource("app", &config.LogsConfig{Type: config.FileType, Path: filepath.Join(logDir, "app.log")})
+
+	files := []*tailer.File{
+		{Path: podLog, Source: sources.NewReplaceableSource(podSource)},
+		{Path: filepath.Join(logDir, "app.log"), Source: sources.NewReplaceableSource(fileSource)},
+	}
+	wildcards := newWildcardFileCounter()
+	var untailed untailedFileCounter
+	NewFileProvider(0, WildcardUseFileName).addFilesToTailList(true, NewContainerLogSymlinkResolver(), files, nil, map[string]struct{}{}, &wildcards, &untailed, auditor.NewMockAuditor())
+
+	assert.NotContains(t, untailed.untailed, podSource, "another container's file is ignored, not left out")
+	assert.Equal(t, 1, untailed.untailed[fileSource])
+	assert.True(t, untailed.pastLimit)
+}
+
+// A scan whose only files past the limit are ignored records nothing, but still
+// starts the next minute without a breakdown, so the ignore filter does not run on
+// every scan.
+func TestRecordUntailedThrottlesWhenEveryFileIsIgnored(t *testing.T) {
+	metrics.ResetUntailedFilesForTest()
+	t.Cleanup(metrics.ResetUntailedFilesForTest)
+	p := NewFileProvider(1, WildcardUseFileName)
+
+	p.recordUntailed(&untailedFileCounter{pastLimit: true}, 1, nil)
+
+	_, ok := metrics.CurrentUntailedFiles()
+	assert.False(t, ok, "nothing was left out")
+	assert.False(t, p.untailedRecordedAt.IsZero(), "the next minute skips the breakdown")
+
+	p = NewFileProvider(1, WildcardUseFileName)
+	p.recordUntailed(&untailedFileCounter{}, 0, nil)
+	assert.True(t, p.untailedRecordedAt.IsZero(), "a scan under the limit does not start the minute")
+}
+
+// A file several sources match is one file left without a tailer: it counts once,
+// under the first source, so the issue's total matches the distinct files.
+func TestUntailedFileCounterCountsSharedFileOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	first := sources.NewLogSource("first", &config.LogsConfig{Type: config.FileType, Path: path})
+	second := sources.NewLogSource("second", &config.LogsConfig{Type: config.FileType, Path: path})
+	files := []*tailer.File{
+		{Path: path, Source: sources.NewReplaceableSource(first)},
+		{Path: path, Source: sources.NewReplaceableSource(second)},
+	}
+	wildcards := newWildcardFileCounter()
+	var untailed untailedFileCounter
+	NewFileProvider(0, WildcardUseFileName).addFilesToTailList(false, NewContainerLogSymlinkResolver(), files, nil, map[string]struct{}{}, &wildcards, &untailed, auditor.NewMockAuditor())
+
+	assert.Equal(t, 1, untailed.untailed[first])
+	assert.NotContains(t, untailed.untailed, second)
+}
+
+// A scan of one wildcard matching 10,000 files, against the default limit of 500
+// and one high enough to tail them all. Over the limit, "every scan" builds the
+// untailed-files breakdown each time (the worst case, once a minute in production)
+// and "throttled" is the other 59 scans of that minute.
+func BenchmarkFilesToTail(b *testing.B) {
+	fs := newTempFs(b)
+	for i := 0; i < 10_000; i++ {
+		fs.createFile(fmt.Sprintf("%05d.log", i))
+	}
+	status.InitStatus(configmock.New(b), testutils.CreateSources(nil))
+	b.Cleanup(status.Clear)
+	metrics.ResetUntailedFilesForTest()
+	b.Cleanup(metrics.ResetUntailedFilesForTest)
+	logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType, Path: fs.path("*.log"), Source: "nginx", Service: "web",
+	})}
+	registry := auditor.NewMockAuditor()
+
+	for _, bc := range []struct {
+		name     string
+		limit    int
+		throttle bool
+	}{
+		{"under-limit", 20_000, false},
+		{"over-limit/every-scan", 500, false},
+		{"over-limit/throttled", 500, true},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			provider := NewFileProvider(bc.limit, WildcardUseFileName)
+			if bc.throttle {
+				provider.FilesToTail(context.Background(), false, logSources, registry)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if !bc.throttle {
+					provider.untailedRecordedAt = time.Time{}
+				}
+				provider.FilesToTail(context.Background(), false, logSources, registry)
+			}
+		})
+	}
 }
