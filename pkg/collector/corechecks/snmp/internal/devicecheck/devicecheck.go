@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"reflect"
 	"runtime"
 	"strings"
@@ -150,12 +151,39 @@ type DeviceCheck struct {
 	savedDynamicTags        []string
 	diagnoses               *diagnoses.Diagnoses
 	interfaceBandwidthState report.InterfaceBandwidthState
-	cacheKey                string
+	tagsCacheKey            string
+	legacyTagsCacheKey      string
+	metadataCacheKey        string
 	agentConfig             config.Component
 	profileCache            profileCache
+	// lastKnownMetadata is the device identity from the last poll that returned device values,
+	// resent while the device is unreachable. Nil when keep_device_metadata_when_unreachable is
+	// off or the device was never polled successfully.
+	lastKnownMetadata *report.LastKnownDeviceMetadata
+	// lastKnownMetadataPersistedAt is when lastKnownMetadata was last written to the persistent cache.
+	lastKnownMetadataPersistedAt time.Time
 }
 
-const cacheKeyPrefix = "snmp-tags"
+const (
+	tagsCacheKeyPrefix     = "snmp-tags"
+	metadataCacheKeyPrefix = "snmp-device-metadata"
+
+	// lastKnownMetadataPersistInterval bounds how often unchanged last known metadata is
+	// rewritten to disk just to refresh its collection time. A change is written immediately.
+	// After a restart, the collection time read from disk can be this much older than the
+	// last successful poll.
+	lastKnownMetadataPersistInterval = 10 * time.Minute
+)
+
+// deviceCacheKey builds a persistent cache key for a device. The device digest doesn't cover
+// the namespace, so the namespace is hashed in too: the same IP and credentials monitored in
+// two namespaces are two devices. It is hashed because the persistent cache strips any
+// character but [a-zA-Z0-9_-] from the key.
+func deviceCacheKey(prefix string, namespace string, digest checkconfig.DeviceDigest) string {
+	h := fnv.New64()
+	h.Write([]byte(namespace)) //nolint:errcheck
+	return fmt.Sprintf("%s:%s-%x", prefix, digest, h.Sum64())
+}
 
 // NewDeviceCheck returns a new DeviceCheck
 func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, agentConfig config.Component) (*DeviceCheck, error) {
@@ -169,7 +197,6 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 	}
 
 	configHash := config.DeviceDigest(config.IPAddress)
-	cacheKey := fmt.Sprintf("%s:%s", cacheKeyPrefix, configHash)
 
 	d := DeviceCheck{
 		config:                  config,
@@ -179,11 +206,16 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 		sessionCloseErrorCount:  atomic.NewUint64(0),
 		diagnoses:               diagnoses.NewDeviceDiagnoses(config.DeviceID),
 		interfaceBandwidthState: report.MakeInterfaceBandwidthState(),
-		cacheKey:                cacheKey,
+		tagsCacheKey:            deviceCacheKey(tagsCacheKeyPrefix, config.Namespace, configHash),
+		legacyTagsCacheKey:      fmt.Sprintf("%s:%s", tagsCacheKeyPrefix, configHash),
+		metadataCacheKey:        deviceCacheKey(metadataCacheKeyPrefix, config.Namespace, configHash),
 		agentConfig:             agentConfig,
 	}
 
 	d.readTagsFromCache()
+	if config.KeepDeviceMetadataWhenUnreachable {
+		d.readLastKnownMetadataFromCache()
+	}
 	if _, err := d.profileCache.Update("", time.Now(), d.config); err != nil {
 		// This could happen e.g. if the config references a profile that hasn't been loaded yet.
 		_ = log.Warnf("failed to refresh profile cache: %s", err)
@@ -363,8 +395,15 @@ func (d *DeviceCheck) Run(collectionTime time.Time) error {
 
 		deviceDiagnosis := d.diagnoses.Report()
 
-		d.sender.ReportNetworkDeviceMetadata(d.config, profile, values, deviceMetadataTags, metricTags, collectionTime,
-			deviceStatus, pingStatus, deviceDiagnosis)
+		var lastKnown *report.LastKnownDeviceMetadata
+		if d.config.KeepDeviceMetadataWhenUnreachable {
+			lastKnown = d.lastKnownMetadata
+		}
+		collected := d.sender.ReportNetworkDeviceMetadata(d.config, profile, values, deviceMetadataTags, metricTags, collectionTime,
+			deviceStatus, pingStatus, deviceDiagnosis, lastKnown)
+		if d.config.KeepDeviceMetadataWhenUnreachable && collected != nil {
+			d.updateLastKnownMetadata(collected, collectionTime)
+		}
 	}
 
 	d.submitTelemetryMetrics(sess, startTime, metricTags)
@@ -512,20 +551,42 @@ func (d *DeviceCheck) submitPingMetrics(pingResult *pinger.Result, tags []string
 }
 
 func (d *DeviceCheck) readTagsFromCache() {
-	cacheValue, err := persistentcache.Read(d.cacheKey)
-	if err != nil {
-		log.Errorf("couldn't read cache for %s: %s", d.cacheKey, err)
-	}
-	if cacheValue == "" {
+	tags, found := readTagsFromCacheKey(d.tagsCacheKey)
+	if !found {
+		// Tags cached by an Agent version whose key didn't cover the namespace. Read them so a
+		// device that is unreachable right after the upgrade keeps its tags, and copy them to
+		// the new key so the fallback can later be removed. The old entry is left in place,
+		// since a device with the same IP and credentials in another namespace may read it too.
+		tags, found = readTagsFromCacheKey(d.legacyTagsCacheKey)
+		if found {
+			d.savedDynamicTags = tags
+			if tags != nil {
+				d.writeTagsInCache()
+			}
+			return
+		}
 		d.savedDynamicTags = []string{}
 		return
 	}
-	var tags []string
-	if err = json.Unmarshal([]byte(cacheValue), &tags); err != nil {
-		log.Errorf("couldn't unmarshal cache for %s: %s", d.cacheKey, err)
-		return
-	}
 	d.savedDynamicTags = tags
+}
+
+// readTagsFromCacheKey returns the tags cached under key. found is false when there is no
+// entry; an entry that can't be read or decoded counts as found, with nil tags.
+func readTagsFromCacheKey(key string) (tags []string, found bool) {
+	cacheValue, err := persistentcache.Read(key)
+	if err != nil {
+		log.Errorf("couldn't read cache for %s: %s", key, err)
+		return nil, true
+	}
+	if cacheValue == "" {
+		return nil, false
+	}
+	if err = json.Unmarshal([]byte(cacheValue), &tags); err != nil {
+		log.Errorf("couldn't unmarshal cache for %s: %s", key, err)
+		return nil, true
+	}
+	return tags, true
 }
 
 func (d *DeviceCheck) writeTagsInCache() {
@@ -535,7 +596,46 @@ func (d *DeviceCheck) writeTagsInCache() {
 		return
 	}
 
-	if err = persistentcache.Write(d.cacheKey, string(cacheValue)); err != nil {
+	if err = persistentcache.Write(d.tagsCacheKey, string(cacheValue)); err != nil {
 		log.Errorf("SNMP tags %s: Couldn't write cache: %s", d.config.Network, err)
 	}
+}
+
+func (d *DeviceCheck) readLastKnownMetadataFromCache() {
+	cacheValue, err := persistentcache.Read(d.metadataCacheKey)
+	if err != nil {
+		log.Errorf("couldn't read cache for %s: %s", d.metadataCacheKey, err)
+		return
+	}
+	if cacheValue == "" {
+		return
+	}
+	var lastKnown report.LastKnownDeviceMetadata
+	if err = json.Unmarshal([]byte(cacheValue), &lastKnown); err != nil {
+		log.Errorf("couldn't unmarshal cache for %s: %s", d.metadataCacheKey, err)
+		return
+	}
+	d.lastKnownMetadata = &lastKnown
+}
+
+// updateLastKnownMetadata keeps freshly collected device metadata, and writes it to the
+// persistent cache when it changed or when the cached copy is getting old. Rewriting it on
+// every run would only refresh its collection time, at the cost of one disk write per device
+// per run.
+func (d *DeviceCheck) updateLastKnownMetadata(collected *report.LastKnownDeviceMetadata, now time.Time) {
+	changed := !collected.SameFields(d.lastKnownMetadata)
+	d.lastKnownMetadata = collected
+	if !changed && now.Sub(d.lastKnownMetadataPersistedAt) < lastKnownMetadataPersistInterval {
+		return
+	}
+	cacheValue, err := json.Marshal(collected)
+	if err != nil {
+		log.Errorf("%s: couldn't marshal device metadata cache: %s", d.config.IPAddress, err)
+		return
+	}
+	if err = persistentcache.WriteAtomic(d.metadataCacheKey, string(cacheValue)); err != nil {
+		log.Errorf("%s: couldn't write device metadata cache: %s", d.config.IPAddress, err)
+		return
+	}
+	d.lastKnownMetadataPersistedAt = now
 }

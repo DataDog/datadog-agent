@@ -38,6 +38,7 @@ dd_agent_go_test(
     name = "devicecheck_test",
     srcs = [
         "connection_manager_test.go",
+        "devicecheck_cache_test.go",
         "devicecheck_test.go",
     ],
     data = ["//pkg/collector/corechecks/snmp/internal/test:testdata"],
@@ -53,6 +54,7 @@ dd_agent_go_test(
         "//pkg/networkdevice/metadata",
         "//pkg/networkdevice/pinger",
         "//pkg/networkdevice/utils",
+        "//pkg/persistentcache",
         "//pkg/snmp",
         "//pkg/snmp/gosnmplib",
         "//pkg/version",
