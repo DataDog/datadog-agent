@@ -284,7 +284,7 @@ func (c *Check) computeKAI(in *inputs) []engine.Result {
 				Levels:             t.Levels,
 				AssumedTolerations: c.assumedTolerations,
 			}, pools[pool], alloc)
-			c.logTaintedKAIPair(result, pools[pool])
+			c.logTaintedKAIPair(result)
 			results = append(results, result)
 		}
 	}
@@ -295,7 +295,7 @@ func (c *Check) computeKAI(in *inputs) []engine.Result {
 // Topology, node pool) pair that have its labels are all tainted: KAI has no
 // flavor tolerations, so a pool taint every KAI job tolerates must be in
 // gpu_topology.assumed_tolerations.
-func (c *Check) logTaintedKAIPair(result engine.Result, nodes []engine.Node) {
+func (c *Check) logTaintedKAIPair(result engine.Result) {
 	tainted, usable := 0, 0
 	for _, n := range result.Nodes {
 		switch n.State {
@@ -312,7 +312,7 @@ func (c *Check) logTaintedKAIPair(result engine.Result, nodes []engine.Node) {
 	}
 	if !c.taintedKAIPairs[key] {
 		c.taintedKAIPairs[key] = true
-		log.Infof("%s: every usable GPU node of KAI node pool %s has a taint that isn't tolerated, so the KAI Topology %s has no capacity there; if the KAI jobs of the pool tolerate it, add it to gpu_topology.assumed_tolerations (taint keys: %v)", CheckName, result.Topology.NodeGroup, result.Topology.Name, untoleratedTaintKeys(nodes, result.Topology.Levels[0], c.assumedTolerations))
+		log.Infof("%s: every usable GPU node of KAI node pool %s has a taint that isn't tolerated, so the KAI Topology %s has no capacity there; if the KAI jobs of the pool tolerate it, add it to gpu_topology.assumed_tolerations (taint keys: %v)", CheckName, result.Topology.NodeGroup, result.Topology.Name, result.UntoleratedTaintKeys)
 	}
 }
 

@@ -401,23 +401,6 @@ func (t Toleration) tolerates(taint Taint) bool {
 	return false
 }
 
-// UntoleratedTaints returns the NoSchedule and NoExecute taints of a node that
-// a pod requesting one of its GPU resources doesn't tolerate, with the same
-// rule Compute uses for the tainted state.
-func UntoleratedTaints(n Node, tols []Toleration) []Taint {
-	resources := attributedResources(n)
-	var out []Taint
-	for _, taint := range n.Taints {
-		for _, r := range resources {
-			if !tolerated([]Taint{taint}, tols, r) {
-				out = append(out, taint)
-				break
-			}
-		}
-	}
-	return out
-}
-
 // tolerated reports whether every NoSchedule/NoExecute taint is tolerated by
 // a pod requesting resource. A NoSchedule taint keyed on resource itself is
 // tolerated: the ExtendedResourceToleration admission plugin adds an Exists

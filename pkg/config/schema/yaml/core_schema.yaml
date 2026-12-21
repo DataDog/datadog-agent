@@ -1119,8 +1119,9 @@ properties:
           GPU resource (e.g. nvidia.com/gpu:NoSchedule) is always tolerated for that resource, as
           Kubernetes' ExtendedResourceToleration does; a NoExecute one must be listed here.
           Uses the Kubernetes toleration format, for example:
-            - key: nvidia.com/gpu
-              operator: Exists
+            - key: dedicated
+              operator: Equal
+              value: gpu
               effect: NoSchedule
           DD_GPU_TOPOLOGY_ASSUMED_TOLERATIONS is a JSON-encoded list of objects.
         comment: Read by the Cluster Agent gpu_topology check.

@@ -29,7 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology/engine"
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -320,19 +319,6 @@ func (e *env) setKAITopology(name string, levels ...string) {
 	})
 }
 
-// nodesOf returns the engine nodes of the given names.
-func (c *Check) nodesOf(t *testing.T, names ...string) []engine.Node {
-	t.Helper()
-	var out []engine.Node
-	for _, n := range engineNodes(c.wmeta.ListKubernetesNodes()) {
-		if slices.Contains(names, n.Name) {
-			out = append(out, n)
-		}
-	}
-	require.Len(t, out, len(names))
-	return out
-}
-
 func withLabels(labels map[string]string) nodeOption {
 	return func(n *workloadmeta.KubernetesNode) { maps.Copy(n.Labels, labels) }
 }
@@ -411,31 +397,19 @@ func TestKAINodePools(t *testing.T) {
 	assert.Equal(t, 1.0, got.get(t, metricUnusable, rack, "topology_name:racks", "kai_node_pool:t"))
 	assert.Equal(t, 0, got.count(metricTotal, "kai_node_pool:"))
 	assert.Equal(t, map[string]bool{"hosts/t": true, "racks/t": true}, e.check.taintedKAIPairs, "only the all-tainted pool")
-	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, nil))
-	assert.Empty(t, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Operator: "Exists"}}))
-	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Operator: "Equal", Value: "cpu"}}), "wrong value")
-	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Operator: "Exists", Effect: "NoExecute"}}), "wrong effect")
-	assert.Empty(t, untoleratedTaintKeys(e.check.nodesOf(t, "t1"), rackLabel, []engine.Toleration{{Key: "dedicated", Value: "gpu"}}), "Equal is the default")
-	// NoSchedule GPU resource taints are tolerated even when the device plugin
-	// is down, and CPU nodes and nodes without the coarsest label are skipped
-	e.setNode("plugin-down", rackNode("rack-3", "plugin-down"), 0, func(n *workloadmeta.KubernetesNode) {
-		n.Labels["nvidia.com/gpu.present"] = "true"
-		n.GPUCapacity, n.GPUAllocatable = nil, nil
-		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: nvidiaGPU, Value: "present", Effect: "NoSchedule"}}
+	// Add a cordoned node in pool t carrying Kubernetes' unschedulable taint:
+	// only the NodeTainted node's taint key is reported in the diagnostic.
+	e.setNode("t2-cordoned", rackNode("rack-3", "t2-cordoned"), 4, withLabels(map[string]string{"example.com/pool": "t"}), func(n *workloadmeta.KubernetesNode) {
+		n.Unschedulable = true
+		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "node.kubernetes.io/unschedulable", Effect: "NoSchedule"}}
 	})
-	e.setNode("cpu-tainted", rackNode("rack-3", "cpu-tainted"), 0, func(n *workloadmeta.KubernetesNode) {
-		n.GPUCapacity, n.GPUAllocatable = nil, nil
-		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "cpu-only", Effect: "NoSchedule"}}
-	})
-	e.setNode("no-rack", map[string]string{hostLabel: "no-rack"}, 4, func(n *workloadmeta.KubernetesNode) {
-		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "no-rack", Effect: "NoSchedule"}}
-	})
-	assert.Equal(t, []string{"dedicated"}, untoleratedTaintKeys(e.check.nodesOf(t, "t1", "plugin-down", "cpu-tainted", "no-rack"), rackLabel, nil))
-	// A GPU resource taint is only tolerated with NoSchedule
-	e.setNode("gpu-noexecute", rackNode("rack-3", "gpu-noexecute"), 4, func(n *workloadmeta.KubernetesNode) {
-		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: nvidiaGPU, Value: "present", Effect: "NoExecute"}}
-	})
-	assert.Equal(t, []string{nvidiaGPU}, untoleratedTaintKeys(e.check.nodesOf(t, "gpu-noexecute"), rackLabel, nil))
+	var taintedKeys []string
+	for _, res := range e.check.compute() {
+		if res.Topology.Scheduler == schedulerKAI && res.Topology.Name == "racks" && res.Topology.NodeGroup == "t" {
+			taintedKeys = res.UntoleratedTaintKeys
+		}
+	}
+	assert.Equal(t, []string{"dedicated"}, taintedKeys)
 	assert.Equal(t, 0, got.count(metricTotal, "kai_node_pool:all"))
 	assert.Equal(t, 0, got.count(metricTotal, "kueue_resource_flavor:a"))
 }

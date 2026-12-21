@@ -178,6 +178,9 @@ type Result struct {
 	Nodes       []NodeCount
 	Resources   []ResourceResult // sorted by resource, then GPU type
 	Overcommits []Overcommit     // sorted by node, then resource
+	// UntoleratedTaintKeys holds the sorted unique keys of the NoSchedule and
+	// NoExecute taints that caused nodes to be classified as NodeTainted.
+	UntoleratedTaintKeys []string
 }
 
 // NodeCount is the number of nodes in a state for a GPU resource and type. A
@@ -284,6 +287,7 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 
 	var all []classified
 	var seen []unit
+	var taintKeys []string
 	counts := map[NodeCount]int{}
 	for _, n := range nodes {
 		c, ok := classify(n, levels, implicit, tols)
@@ -297,11 +301,22 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 				// On a mixed node, only the unsupported resource has a mode
 				k.SlicingMode, k.SharingMode = c.slicing, c.sharing
 			}
+			if state == NodeTainted {
+				for _, taint := range n.Taints {
+					if !tolerated([]Taint{taint}, tols, r) {
+						taintKeys = append(taintKeys, taint.Key)
+					}
+				}
+			}
 			counts[k]++
 			if u := (unit{r, c.gpuTypes[r]}); !slices.Contains(seen, u) {
 				seen = append(seen, u)
 			}
 		}
+	}
+	if len(taintKeys) > 0 {
+		slices.Sort(taintKeys)
+		res.UntoleratedTaintKeys = slices.Compact(taintKeys)
 	}
 	for _, state := range NodeStates() {
 		for _, u := range seen {

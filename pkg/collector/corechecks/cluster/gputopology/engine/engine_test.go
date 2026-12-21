@@ -1041,15 +1041,97 @@ func TestHasGPU(t *testing.T) {
 	}
 }
 
-func TestUntoleratedTaints(t *testing.T) {
-	n := Node{Name: "n", Capacity: map[string]int{"nvidia.com/gpu": 4}, Taints: []Taint{
-		{Key: "nvidia.com/gpu", Effect: EffectNoSchedule},
-		{Key: "nvidia.com/gpu", Effect: EffectNoExecute},
-		{Key: "amd.com/gpu", Effect: EffectNoSchedule},
-		{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
-		{Key: "soft", Effect: EffectPreferNoSchedule},
-	}}
-	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2], n.Taints[3]}, UntoleratedTaints(n, nil))
-	assert.Equal(t, []Taint{n.Taints[1], n.Taints[2]}, UntoleratedTaints(n, []Toleration{{Key: "dedicated", Value: "gpu"}}))
-	assert.Empty(t, UntoleratedTaints(Node{Name: "cpu", Taints: n.Taints}, nil), "no GPU resource")
+func TestUntoleratedTaintKeys(t *testing.T) {
+	topo := Topology{Levels: []string{"block", "rack"}}
+	labels := map[string]string{"block": "b1", "rack": "r1"}
+	n := Node{
+		Name:        "tainted",
+		Ready:       true,
+		Labels:      labels,
+		Capacity:    map[string]int{"nvidia.com/gpu": 4},
+		Allocatable: map[string]int{"nvidia.com/gpu": 4},
+		Taints: []Taint{
+			{Key: "nvidia.com/gpu", Effect: EffectNoSchedule},
+			{Key: "nvidia.com/gpu", Effect: EffectNoExecute},
+			{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+			{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+			{Key: "soft", Effect: EffectPreferNoSchedule},
+		},
+	}
+
+	// Only untolerated NoSchedule/NoExecute taints from NodeTainted nodes are reported.
+	assert.Equal(t, []string{"amd.com/gpu", "dedicated", "nvidia.com/gpu"}, Compute(topo, []Node{n}, nil).UntoleratedTaintKeys)
+
+	topoWithTol := topo
+	topoWithTol.AssumedTolerations = []Toleration{{Key: "dedicated", Value: "gpu"}}
+	assert.Equal(t, []string{"amd.com/gpu", "nvidia.com/gpu"}, Compute(topoWithTol, []Node{n}, nil).UntoleratedTaintKeys)
+
+	// Non-NodeTainted nodes (unavailable, missing_labels, no_gpu_allocatable,
+	// unsupported, CPU-only) must not contribute their taints.
+	nonTainted := []Node{
+		{
+			Name:          "cordoned",
+			Ready:         true,
+			Unschedulable: true,
+			Labels:        labels,
+			Capacity:      map[string]int{"nvidia.com/gpu": 4},
+			Allocatable:   map[string]int{"nvidia.com/gpu": 4},
+			Taints:        []Taint{{Key: "node.kubernetes.io/unschedulable", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "not-ready",
+			Ready:       false,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 4},
+			Taints:      []Taint{{Key: "node.kubernetes.io/not-ready", Effect: EffectNoExecute}},
+		},
+		{
+			Name:        "missing-rack",
+			Ready:       true,
+			Labels:      map[string]string{"block": "b1"},
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 4},
+			Taints:      []Taint{{Key: "missing-label-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "plugin-down",
+			Ready:       true,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 0},
+			Taints:      []Taint{{Key: "plugin-down-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "mig-unsupported",
+			Ready:       true,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/mig-1g.10gb": 4},
+			Allocatable: map[string]int{"nvidia.com/mig-1g.10gb": 4},
+			Taints:      []Taint{{Key: "mig-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:   "cpu",
+			Ready:  true,
+			Labels: labels,
+			Taints: []Taint{{Key: "cpu-taint", Effect: EffectNoSchedule}},
+		},
+	}
+	assert.Empty(t, Compute(topo, nonTainted, nil).UntoleratedTaintKeys)
+
+	// Multi-vendor node: NVIDIA is unsupported (MIG), AMD is NodeTainted.
+	// amd.com/gpu:NoSchedule is implicitly tolerated for AMD and must not be
+	// reported as untolerated because of the unsupported NVIDIA resource.
+	mixed := Node{
+		Name:        "mixed",
+		Ready:       true,
+		Labels:      labels,
+		Capacity:    map[string]int{"nvidia.com/mig-1g.10gb": 4, "amd.com/gpu": 4},
+		Allocatable: map[string]int{"amd.com/gpu": 4},
+		Taints: []Taint{
+			{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+			{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+		},
+	}
+	assert.Equal(t, []string{"dedicated"}, Compute(topo, []Node{mixed}, nil).UntoleratedTaintKeys)
 }

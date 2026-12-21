@@ -115,23 +115,6 @@ func nodePools(nodes []engine.Node, label string) map[string][]engine.Node {
 	return pools
 }
 
-// untoleratedTaintKeys returns the sorted keys of the taints that make the GPU
-// nodes with the label key tainted, to tell users what to add to
-// gpu_topology.assumed_tolerations.
-func untoleratedTaintKeys(nodes []engine.Node, label string, tols []engine.Toleration) []string {
-	var keys []string
-	for _, n := range nodes {
-		if !isGPUNodeWithLabel(n, label) {
-			continue
-		}
-		for _, t := range engine.UntoleratedTaints(n, tols) {
-			keys = append(keys, t.Key)
-		}
-	}
-	slices.Sort(keys)
-	return slices.Compact(keys)
-}
-
 // hasGPUNodeWithLabel tells whether one of the nodes has a GPU and the label
 // key.
 func hasGPUNodeWithLabel(nodes []engine.Node, label string) bool {
