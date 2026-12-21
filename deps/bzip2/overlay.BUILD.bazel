@@ -83,12 +83,9 @@ cc_library(
         "-D_FILE_OFFSET_BITS=64",
     ] + select(
         {
-            #"@platforms//os:aix": [
-            #    "-qpic=small",
-            #    "-O2",
-            #    "-D_ALL_SOURCE",
-            #    "-D_LARGE_FILES",
-            #],
+            "@platforms//os:aix": [
+                "-O3",
+            ],
             "@platforms//os:linux": [
                 "-fPIC",
                 "-O3",

@@ -11,12 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pbcore "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 )
@@ -66,4 +69,22 @@ func TestGetHealthIssuesReports(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetTelemetryForwardsInjectorCrashMetrics(t *testing.T) {
+	tel := telemetrymock.New(t)
+	tel.NewGauge("injector", "crashes_during_injection", []string{"ddinjector_version"}, "").
+		WithValues("1.0.0.0").Set(5)
+	tel.NewGauge("injector", "crashes_during_injection_by_exit_class", []string{"ddinjector_version", "exit_class"}, "").
+		WithValues("1.0.0.0", "other").Set(3)
+	tel.NewGauge("injector", "not_forwarded", nil, "").WithValues().Set(1)
+	r := &remoteagentImpl{telemetry: tel}
+
+	resp, err := r.GetTelemetry(t.Context(), &pbcore.GetTelemetryRequest{})
+	require.NoError(t, err)
+
+	text := resp.GetPromText()
+	assert.Contains(t, text, `injector__crashes_during_injection{ddinjector_version="1.0.0.0"} 5`)
+	assert.Contains(t, text, `injector__crashes_during_injection_by_exit_class{ddinjector_version="1.0.0.0",exit_class="other"} 3`)
+	assert.NotContains(t, text, "injector__not_forwarded")
 }

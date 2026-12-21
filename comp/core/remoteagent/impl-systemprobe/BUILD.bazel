@@ -47,10 +47,13 @@ dd_agent_go_test(
     deps = [
         "//comp/core/ipc/mock",
         "//comp/core/log/mock",
+        "//comp/core/telemetry/mock",
         "//comp/def",
         "//pkg/config/mock",
+        "//pkg/proto/pbgo/core",
         "//pkg/proto/pbgo/healthprovider",
         "//pkg/system-probe/api/module",
+        "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
 )

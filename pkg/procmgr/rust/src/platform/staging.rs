@@ -5,7 +5,8 @@
 
 //! Removal of the per-launch staging directory that `procmgr-all-in-one` creates.
 //!
-//! The directory sits in a parent that other containers can share (`/var/run/s6`), so a path
+//! The directory sits in a parent that other containers can share (for example the
+//! `/var/run/datadog-procmgr-staging` volume), so a path
 //! checked once can name a different object when it is used again. The checks and the removal
 //! therefore act on one directory descriptor opened without following links. Every entry is
 //! then opened and unlinked relative to its parent descriptor, and the directory itself is
@@ -42,14 +43,17 @@ const STAGING_MAX_ENTRIES: usize = 1024;
 /// tree as well as a wide one.
 const STAGING_MAX_HELD_ENTRIES: usize = 16_384;
 
-/// How long shutdown waits for the staging directory to go. A filesystem that stops answering
-/// must not hold PID 1 past the container's stop grace period. The removal keeps running on
-/// its helper thread, which the process exit ends.
-const STAGING_CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+/// Whether the entrypoint asked for staging cleanup by setting both `DD_PM_CLEANUP_DIR` and
+/// `DD_PM_CLEANUP_TOKEN` to non-empty UTF-8 values. The token's format and match against the
+/// directory are checked later, by the removal itself.
+pub(crate) fn staging_cleanup_requested() -> bool {
+    std::env::var("DD_PM_CLEANUP_DIR").is_ok_and(|raw| !raw.is_empty())
+        && std::env::var("DD_PM_CLEANUP_TOKEN").is_ok_and(|token| !token.is_empty())
+}
 
-/// Remove `DD_PM_CLEANUP_DIR` after the children have stopped. The entrypoint sets it,
-/// with `DD_PM_CLEANUP_TOKEN`, only for a staging directory this start created.
-pub fn remove_startup_staging_dir() {
+/// Remove `DD_PM_CLEANUP_DIR` after the children have stopped, giving up after `deadline`. The
+/// entrypoint sets it, with `DD_PM_CLEANUP_TOKEN`, only for a staging directory this start created.
+pub fn remove_startup_staging_dir(deadline: std::time::Duration) {
     let Ok(raw) = std::env::var("DD_PM_CLEANUP_DIR") else {
         return;
     };
@@ -57,14 +61,17 @@ pub fn remove_startup_staging_dir() {
         return;
     }
     let path = Path::new(&raw);
-    let Ok(token) = std::env::var("DD_PM_CLEANUP_TOKEN") else {
-        log::warn!(
-            "not removing DD_PM_CLEANUP_DIR {}: no cleanup token",
-            path.display()
-        );
-        return;
+    let token = match std::env::var("DD_PM_CLEANUP_TOKEN") {
+        Ok(token) if !token.is_empty() => token,
+        _ => {
+            log::warn!(
+                "not removing DD_PM_CLEANUP_DIR {}: no cleanup token",
+                path.display()
+            );
+            return;
+        }
     };
-    if let Err(err) = remove_checked_staging_dir(path, &token) {
+    if let Err(err) = remove_checked_staging_dir(path, &token, deadline) {
         log::warn!(
             "DD_PM_CLEANUP_DIR {} was not removed: {err}",
             path.display()
@@ -72,18 +79,72 @@ pub fn remove_startup_staging_dir() {
     }
 }
 
-fn remove_checked_staging_dir(path: &Path, token: &str) -> Result<(), String> {
-    remove_staging_dir_within(
-        path,
-        token,
-        STAGING_CLEANUP_DEADLINE,
-        remove_staging_dir_contents,
-    )
+fn remove_checked_staging_dir(
+    path: &Path,
+    token: &str,
+    deadline: std::time::Duration,
+) -> Result<(), String> {
+    remove_staging_dir_within(path, token, deadline, remove_staging_dir_contents)
 }
 
-/// The checks and the removal both touch the filesystem, so they run together on a helper
-/// thread. A stalled filesystem then holds only that thread, and the caller gives up after
-/// `deadline`. `remove` empties the opened directory, and the directory is unlinked after it.
+/// Runs `work` on a helper thread and waits at most `deadline` for its result. A stalled
+/// filesystem then holds only that thread, and the caller gives up. The work is not cancelled, so
+/// it may still finish after the caller has given up. `what` names the step in the error, and
+/// `late_note` is appended to the timeout error.
+fn within_deadline<T: Send + 'static>(
+    deadline: std::time::Duration,
+    what: &str,
+    late_note: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("staging-cleanup".into())
+        .spawn(move || {
+            let _ = tx.send(work());
+        })
+        .map_err(|err| format!("cleanup thread could not start: {err}"))?;
+    match rx.recv_timeout(deadline) {
+        Ok(value) => Ok(value),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "{what} did not finish within {}s{late_note}",
+            deadline.as_secs_f64()
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(format!("{what} thread ended unexpectedly"))
+        }
+    }
+}
+
+/// Runs every check that must pass before anything inside the directory is touched, and returns
+/// the directory opened without following links. Nothing is removed here. The eligibility check
+/// and the removal both call this, so they cannot drift apart.
+fn open_checked_staging_dir(path: &Path, token: &str) -> Result<OpenedStaging, String> {
+    check_startup_staging_dir(path).map_err(str::to_string)?;
+    let staging = open_staging_dir(path)?;
+    check_parent_is_private(&staging.parent)?;
+    check_staging_dir_on_parent_mount(&staging)?;
+    check_staging_dir_owner(&staging.dir).map_err(str::to_string)?;
+    check_staging_launch_token(&staging.dir, token).map_err(str::to_string)?;
+    Ok(staging)
+}
+
+/// Why the staging directory named by `DD_PM_CLEANUP_DIR` would be refused, or `None` when the
+/// removal may proceed. The checks run within `deadline` and remove nothing. Shutdown calls this
+/// before it waits on process groups, so it does not wait for a directory that would be refused.
+/// The removal still makes every check when it runs.
+pub(crate) fn staging_cleanup_refusal(deadline: std::time::Duration) -> Option<String> {
+    let raw = std::env::var("DD_PM_CLEANUP_DIR").unwrap_or_default();
+    let token = std::env::var("DD_PM_CLEANUP_TOKEN").unwrap_or_default();
+    within_deadline(deadline, "eligibility check", "", move || {
+        open_checked_staging_dir(Path::new(&raw), &token).map(|_| ())
+    })
+    .and_then(|checked| checked)
+    .err()
+}
+
+/// Removes the staging directory on a helper thread within `deadline`. `remove` empties the
+/// opened directory, and the directory is unlinked after it.
 ///
 /// Giving up is best effort: the helper thread is not cancelled, and a removal that was cut
 /// off can leave the tree partly removed.
@@ -93,40 +154,27 @@ fn remove_staging_dir_within(
     deadline: std::time::Duration,
     remove: impl FnOnce(&OwnedFd) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
+    // A removal with no time left must not start: the helper thread would keep unlinking files
+    // after the caller had already given up.
+    if deadline.is_zero() {
+        return Err("no time left for the removal".into());
+    }
     let owned = path.to_path_buf();
     let token = token.to_string();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("staging-cleanup".into())
-        .spawn(move || {
-            let result = check_startup_staging_dir(&owned)
-                .map_err(str::to_string)
-                .and_then(|()| open_staging_dir(&owned))
-                .and_then(|staging| {
-                    check_parent_is_private(&staging.parent)?;
-                    check_staging_dir_on_parent_mount(&staging)?;
-                    check_staging_dir_owner(&staging.dir).map_err(str::to_string)?;
-                    check_staging_launch_token(&staging.dir, &token).map_err(str::to_string)?;
-                    remove(&staging.dir)?;
-                    unlink_staging_dir(&staging)
-                });
-            let _ = tx.send(result);
-        })
-        .map_err(|err| format!("cleanup thread could not start: {err}"))?;
-    match rx.recv_timeout(deadline) {
-        Ok(result) => {
-            result?;
-            log::info!("removed staging directory {}", path.display());
-            Ok(())
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
-            "removal did not finish within {}s, continuing in background",
-            deadline.as_secs_f64()
-        )),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err("cleanup thread ended unexpectedly".into())
-        }
-    }
+    let result = within_deadline(
+        deadline,
+        "removal",
+        ", continuing in background",
+        move || {
+            open_checked_staging_dir(&owned, &token).and_then(|staging| {
+                remove(&staging.dir)?;
+                unlink_staging_dir(&staging)
+            })
+        },
+    )?;
+    result?;
+    log::info!("removed staging directory {}", path.display());
+    Ok(())
 }
 
 fn cstring(bytes: &[u8]) -> io::Result<CString> {
@@ -776,10 +824,32 @@ mod startup_staging_tests {
         remove_dir_contents_with, remove_staging_dir_contents, remove_staging_dir_within,
         require_known_mount_id, unlink_staging_dir_with,
     };
+    use crate::platform::STAGING_CLEANUP_BUDGET;
     use std::fs;
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    #[test]
+    fn a_removal_with_no_time_left_never_starts() {
+        let root = tempfile::tempdir().unwrap();
+        make_private_root(root.path());
+        let ours = root.path().join(staging_name());
+        fs::create_dir_all(&ours).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+
+        // Any removal that started would return "ran", not the zero-budget error.
+        let err = remove_staging_dir_within(&ours, token, std::time::Duration::ZERO, |_| {
+            Err("ran".into())
+        })
+        .unwrap_err();
+        assert!(err.contains("no time left"), "{err}");
+        assert!(
+            ours.is_dir(),
+            "a zero-budget removal must leave the directory alone"
+        );
+    }
 
     /// Create a test root that only its owner can write, whatever the caller's umask is. The
     /// parent check refuses a group-writable parent, so a 0775 root from a permissive umask
@@ -852,7 +922,7 @@ mod startup_staging_tests {
 
         let token = "01234567-89ab-cdef-0123-456789abcdef";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
         assert!(!ours.exists());
         assert!(other.exists());
         assert!(check_startup_staging_dir(&other).is_err());
@@ -890,7 +960,7 @@ mod startup_staging_tests {
 
         let token = "01234567-89ab-cdef-0123-456789abcdef";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
 
         assert!(!ours.exists(), "a read-only file must not block removal");
         assert_eq!(
@@ -926,13 +996,15 @@ mod startup_staging_tests {
             open_staging_dir(&link).is_err(),
             "the staging directory must be opened without following a link"
         );
-        assert!(remove_checked_staging_dir(&link, token).is_err());
+        assert!(remove_checked_staging_dir(&link, token, STAGING_CLEANUP_BUDGET).is_err());
         for raw in [
             format!("{}/", link.display()),
             format!("{}/.", link.display()),
         ] {
             assert!(check_startup_staging_dir(Path::new(&raw)).is_err(), "{raw}");
-            assert!(remove_checked_staging_dir(Path::new(&raw), token).is_err());
+            assert!(
+                remove_checked_staging_dir(Path::new(&raw), token, STAGING_CLEANUP_BUDGET).is_err()
+            );
         }
         assert!(target.join("keep").exists());
         assert!(target.join(STAGING_TOKEN_FILE).exists());
@@ -1301,7 +1373,7 @@ mod startup_staging_tests {
             }
         };
 
-        let result = remove_checked_staging_dir(&ours, token);
+        let result = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET);
         bind.release();
 
         let err = result.unwrap_err();
@@ -1326,17 +1398,17 @@ mod startup_staging_tests {
 
         // Group-writable is refused too, not only world-writable.
         fs::set_permissions(root, fs::Permissions::from_mode(0o775)).unwrap();
-        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        let err = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err();
         assert!(err.contains("writable by other users"), "{err}");
         assert!(ours.exists());
 
         fs::set_permissions(root, fs::Permissions::from_mode(0o777)).unwrap();
-        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        let err = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err();
         assert!(err.contains("writable by other users"), "{err}");
         assert!(ours.exists());
 
         fs::set_permissions(root, fs::Permissions::from_mode(0o1777)).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
         assert!(!ours.exists());
     }
 
@@ -1390,7 +1462,7 @@ mod startup_staging_tests {
         .unwrap();
 
         assert_eq!(
-            remove_checked_staging_dir(&ours, token).unwrap_err(),
+            remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err(),
             "cleanup token file is too large"
         );
         assert!(ours.exists());
@@ -1407,31 +1479,31 @@ mod startup_staging_tests {
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
         let wrong = "fedcba9876543210fedcba9876543210";
 
-        assert!(remove_checked_staging_dir(&ours, wrong).is_err());
+        assert!(remove_checked_staging_dir(&ours, wrong, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
-        assert!(remove_checked_staging_dir(&ours, "").is_err());
+        assert!(remove_checked_staging_dir(&ours, "", STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
-        assert!(remove_checked_staging_dir(&ours, token).is_err());
+        assert!(remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
 
         let short = "short";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{short}\n")).unwrap();
-        assert!(remove_checked_staging_dir(&ours, short).is_err());
+        assert!(remove_checked_staging_dir(&ours, short, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
 
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
         let token_target = root.join("token-target");
         fs::write(&token_target, format!("{token}\n")).unwrap();
         std::os::unix::fs::symlink(&token_target, ours.join(STAGING_TOKEN_FILE)).unwrap();
-        assert!(remove_checked_staging_dir(&ours, token).is_err());
+        assert!(remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
         assert!(token_target.exists());
 
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
         fs::create_dir(ours.join(STAGING_TOKEN_FILE)).unwrap();
         assert_eq!(
-            remove_checked_staging_dir(&ours, token).unwrap_err(),
+            remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err(),
             "cleanup token file is not a regular file"
         );
         assert!(ours.exists());

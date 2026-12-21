@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    A process supervised by ``dd-procmgr`` now fails to start when its ``environment_file``
+    is a FIFO, a device, or another file that is not a regular file. The Agent configuration
+    read used to resolve the IPC certificate path is held to the same rule. Previously such a
+    read could block the start until a timeout, or read an unbounded device.

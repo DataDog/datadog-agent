@@ -249,9 +249,12 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentFn = child
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
-			delta := currentFn.AppendImageTagID(imageTagID, event.ResolveEventTime())
-			if stats != nil {
-				stats.SizeBytes += delta
+			if !dryRun {
+				if lastComponent {
+					currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+				} else {
+					currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+				}
 			}
 			continue
 		}
@@ -268,10 +271,13 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			leafNode := NewFileNode(fileEvent, event, parent, isPattern, imageTagID, generationType, reducedPath, resolvers)
 			stats.FileNodes++
 			currentFn = insertChildAndMerge(currentFn.Children, &currentFn.childrenIndex, parent, leafNode, stats)
+			currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			break
 		}
+		// a directory is part of the chain of the file: it gets the tag of the event
 		newChild := NewFileNode(nil, nil, parent, isPattern, imageTagID, generationType, "", resolvers)
 		currentFn = insertChildAndMerge(currentFn.Children, &currentFn.childrenIndex, parent, newChild, stats)
+		currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 		reducedPath = withPatternComponent(reducedPath, currentPath, parent, currentFn.Name)
 		currentPath = currentPath[nextParentIndex:]
 		currentRawPath = currentRawPath[nextRawParentIndex:]
@@ -279,11 +285,58 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 	return newEntry, &currentFn.NodeBase
 }
 
+// clearSubtreeSeen clears the seen elements of the node and of every node below it.
+func (fn *FileNode) clearSubtreeSeen() {
+	fn.clearSeen()
+	for _, child := range fn.Children {
+		child.clearSubtreeSeen()
+	}
+}
+
+// syncLastSeen makes every directory of the subtree carry the image tags of its children, with a last seen at least
+// as recent as theirs, from the leaves up, and returns the change in size.
+func (fn *FileNode) syncLastSeen() int64 {
+	var delta int64
+	for _, child := range fn.Children {
+		delta += child.syncLastSeen()
+		delta += fn.syncSeenFrom(&child.NodeBase)
+	}
+	return delta
+}
+
 func (fn *FileNode) tagAllNodes(imageTagID uint64, timestamp time.Time) {
 	fn.AppendImageTagID(imageTagID, timestamp)
 	for _, child := range fn.Children {
 		child.tagAllNodes(imageTagID, timestamp)
 	}
+}
+
+// evictBefore runs the eviction tick on the file node and its subtree: an image tag whose last seen is before the
+// given timestamp is removed from the node and from its whole subtree, then the children run the tick for the
+// image tags they still hold. Returns whether the node has to be removed, and the bytes freed, including the
+// node itself when it has to be removed.
+func (fn *FileNode) evictBefore(before time.Time) (bool, int64) {
+	var removed int64
+	for _, imageTagID := range fn.expiredImageTags(before) {
+		remove, bytes := fn.evictImageTag(imageTagID)
+		removed += bytes
+		if remove {
+			return true, removed
+		}
+	}
+	for name, child := range fn.Children {
+		remove, bytes := child.evictBefore(before)
+		removed += bytes
+		if remove {
+			removed += stringMapEntryBytes(fn.Children, name)
+			delete(fn.Children, name)
+			fn.childrenIndex.reset()
+		}
+	}
+	if fn.SeenIsEmpty() && len(fn.Children) == 0 {
+		return true, removed + fn.size()
+	}
+	return false, removed
 }
 
 func (fn *FileNode) evictImageTag(imageTagID uint64) (bool, int64) {

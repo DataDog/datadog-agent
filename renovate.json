@@ -143,6 +143,12 @@
         "enabled": false
       },
       {
+        "description": "aptly-dev/aptly is replaced at every version by the DataDog fork, so a bump of the upstream require builds the same code. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aptly-dev/aptly"],
+        "enabled": false
+      },
+      {
         "description": "Disable when pinned on a commit (->forks)",
         "matchManagers": ["gomod"],
         "matchUpdateTypes": ["digest"],
@@ -162,7 +168,7 @@
         "enabled": false
       },
       {
-        "description": "Test programs built with the oldest supported Go toolchain (tasks/system_probe.py) pin compatible dd-trace-go versions",
+        "description": "Test programs built with the oldest Go toolchain in pkg/dyninst/testprogs/toolchains.json pin compatible dd-trace-go versions",
         "matchManagers": ["gomod"],
         "matchFileNames": ["pkg/dyninst/testprogs/**"],
         "enabled": false

@@ -97,6 +97,17 @@ func (s *readerConfig) KubernetesAllowedCustomResources() []string {
 	return resources
 }
 
+// ManagedScriptsMaxCacheBytes returns the managed-script artifact cache budget in
+// bytes. Zero or negative configured values return 0, which disables eviction.
+// Validate rejects values that overflow, so they also return 0 here.
+func (s *readerConfig) ManagedScriptsMaxCacheBytes() int64 {
+	maxCacheBytes, err := managedScriptsMaxCacheBytes(s.reader)
+	if err != nil {
+		return 0
+	}
+	return maxCacheBytes
+}
+
 // RShellAllowedPaths returns operator restrictions on paths available to shell actions.
 func (s *readerConfig) RShellAllowedPaths() []string {
 	return s.reader.GetStringSlice(par.RestrictedShellAllowedPaths)

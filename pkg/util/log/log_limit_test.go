@@ -16,7 +16,7 @@ func TestLogLimit(t *testing.T) {
 	interval := 10 * time.Millisecond
 	l := NewLogLimit(10, interval)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		assert.True(t, l.ShouldLog())
 	}
 

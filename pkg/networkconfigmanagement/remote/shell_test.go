@@ -39,7 +39,7 @@ func startTestShell(t *testing.T, factory SessionFactory) Shell {
 func connectTestConn(t *testing.T, srv *FakeSSHServer) *SSHConnection {
 	t.Helper()
 	knownHosts := MakeKnownHostsFile(t, srv)
-	client, err := NewRetryingSSHClient(func() (*ssh.Client, error) {
+	client, err := NewRetryingSSHClient(t.Context(), func(_ context.Context) (*ssh.Client, error) {
 		return srv.Dial(knownHosts)
 	})
 	require.NoError(t, err)

@@ -1,12 +1,34 @@
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
+# These tests run without sanitizers, since the hermetic toolchain ships no ASan or UBSan
+# runtime. test.sh runs the same sources under ASan and UBSan, and libFuzzer with FUZZ_SECONDS.
+
 # Runs the X.509 DER parser used by the TLS cert uprobes as plain C, against the fixtures here.
 cc_test(
     name = "parser_test",
     size = "small",
     srcs = ["parser-test.c"],
     args = [package_name()],
-    data = glob(["*.der"]),
+    data = glob([
+        "*.der",
+        "*.bad",
+    ]),
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
+)
+
+# Replays the fuzz target over the fixtures, their truncations and single-byte corruptions.
+cc_test(
+    name = "parser_fuzz_test",
+    size = "small",
+    srcs = ["parser-fuzz.c"],
+    args = ["$(rootpaths :fixtures)"],
+    data = [":fixtures"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
+)
+
+filegroup(
+    name = "fixtures",
+    srcs = glob(["*.der"]),
 )

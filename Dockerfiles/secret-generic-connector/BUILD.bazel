@@ -1,0 +1,68 @@
+load("@agent_volatile//:env_vars.bzl", "env_vars")
+load("@rules_img//img:image.bzl", "image_manifest")
+load("@rules_img//img:layer.bzl", "file_metadata", "image_layer")
+load("@rules_img//img:load.bzl", "image_load")
+load("@rules_img//img:push.bzl", "image_push")
+load("@rules_img_images.bzl", "image")
+load("//bazel/rules/variables:variables.bzl", "compute_version_variables")
+
+filegroup(
+    name = "secret-generic-connector",
+    srcs = ["//cmd/secret-generic-connector:secret-generic-connector_stripped"],
+    output_group = "stripped",
+)
+
+image_layer(
+    name = "layer",
+    srcs = {"/secret-generic-connector": ":secret-generic-connector"},
+    default_metadata = file_metadata(mode = "0755"),
+    include_runfiles = False,
+)
+
+_COMMON_LABELS = {
+    "org.opencontainers.image.authors": "Datadog <package@datadoghq.com>",
+    "org.opencontainers.image.created": "{{.BUILD_TIMESTAMP_RFC3339}}",
+    "org.opencontainers.image.revision": env_vars.CI_COMMIT_SHA or "",
+    "org.opencontainers.image.source": "https://github.com/DataDog/datadog-agent",
+    "org.opencontainers.image.vendor": "Datadog, Inc.",
+    "org.opencontainers.image.version": compute_version_variables()["agent_version"],
+    "target": "none",  # prevent registry.ddbuild.io from replicating this image
+}
+
+image_manifest(
+    name = "image",
+    base = select({
+        "//bazel/rules/go:boringcrypto": image("ubuntu"),
+        "//conditions:default": None,
+    }),
+    labels = select({
+        "//bazel/rules/go:boringcrypto": _COMMON_LABELS | {
+            "baseimage.os": "ubuntu noble",
+            "baseimage.name": "ubuntu:24.04",
+            "org.opencontainers.image.base.name": "ubuntu:24.04",
+        },
+        "//conditions:default": _COMMON_LABELS,
+    }),
+    layers = [":layer"],
+    stamp = "force",  # expands BUILD_TIMESTAMP_RFC3339 even without --stamp
+    stamp_created = "enabled",
+    tags = ["no-remote"],
+    target_compatible_with = ["@platforms//os:linux"],
+    user = "1000",
+)
+
+image_push(
+    name = "push",
+    image = ":image",
+    repository = select({
+        "//:is_release_channel_nightly": "ci/datadog-agent/secret-generic-connector-nightly",
+        "//:is_release_channel_release": "ci/datadog-agent/secret-generic-connector-release",
+        "//conditions:default": "ci/datadog-agent/secret-generic-connector",
+    }),
+)
+
+image_load(
+    name = "load",
+    image = ":image",
+    tag = "localhost/secret-generic-connector:local",
+)

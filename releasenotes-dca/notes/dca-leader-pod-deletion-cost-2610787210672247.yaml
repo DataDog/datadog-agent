@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Cluster Agent leader sets the ``controller.kubernetes.io/pod-deletion-cost``
+    annotation on its own pod to prefer deleting followers during ReplicaSet scale-down.
+    This requires ``patch`` permission on pods in the Cluster Agent namespace. If the
+    permission is missing, leader election continues without this optimization.

@@ -57,23 +57,21 @@ func TestOOMKill(t *testing.T) {
 	}()
 
 	var traces pb.Traces
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		traces = append(traces, testutil.RandomTrace(10, 20))
 	}
 	data := msgpTraces(t, traces)
 
 	var wg sync.WaitGroup
-	for tries := 0; tries < 50; tries++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 50 {
+		wg.Go(func() {
 			resp, err := http.Post(fmt.Sprintf("http://%s/v0.4/traces", r.Addr()), "application/msgpack", bytes.NewReader(data))
 			if err != nil {
 				t.Log("Error posting payload", err)
 				return
 			}
 			resp.Body.Close()
-		}()
+		})
 	}
 
 	wg.Wait()

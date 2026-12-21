@@ -86,12 +86,15 @@ type EbpfTracerTelemetryData struct {
 	tlsHelloExtensionLimit      *prometheus.Desc
 	tlsHelloMalformed           *prometheus.Desc
 	tlsAlertBeforeServerHello   *prometheus.Desc
+	tlsAlertAfterServerHello    *prometheus.Desc
 	tlsHelloContinued           *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
 	iterationAborts             telemetryComponent.Counter
 	sslCertMissed               telemetryComponent.Counter
+	tlsCertInfoUpdateFailed     *prometheus.Desc
+	tlsCertHandshakeUpdateFail  *prometheus.Desc
 }
 
 // EbpfTracerTelemetry holds telemetry from the EBPF tracer
@@ -115,14 +118,17 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_record_longer_than_skb", "Counter measuring the number of TLS hellos whose handshake record continues past the end of the packet", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_truncated", "Counter measuring the number of TLS hellos that continue in a later packet before the socket filter could read their versions", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
-	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields, or ServerHellos with a version no real ServerHello carries", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS Client/Server Hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_aborts", []string{}, "Counter measuring how many times ebpf iteration of connection map was aborted"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "__ssl_cert_missed", []string{}, "Counter measuring the number of times the agent tried to fetch a cert that was missing from the cert info map (probably because it was full)"),
+	prometheus.NewDesc(connTracerModuleName+"__tls_cert_info_update_failed", "Counter measuring the number of TLS certificate chains that could not be stored in the cert info map when their handshake call returned (probably because it was full), so their connections lack them or show only the leaf", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_cert_handshake_update_failed", "Counter measuring the number of TLS certificate flights that could not be tracked in the handshake state map (probably because it was full)", nil, nil),
 }
 
 type ebpfTracer struct {
@@ -136,7 +142,8 @@ type ebpfTracer struct {
 	tcpEventStats           *maps.GenericMap[netebpf.ConnTuple, netebpf.TCPEventStats]
 	ebpfTelemetryMap        *maps.GenericMap[uint32, netebpf.Telemetry]
 	tcpFailuresTelemetryMap *maps.GenericMap[int32, uint64]
-	sslCertInfoMap          *maps.GenericMap[uint32, netebpf.CertItem]
+	sslCertInfoMap          *maps.GenericMap[uint64, netebpf.CertItem]
+	sslCertLastSeenMap      *maps.GenericMap[uint64, uint64]
 	config                  *config.Config
 
 	// tcp_close events
@@ -470,21 +477,26 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 			log.Warnf("error retrieving tcp failure telemetry map: %s", err)
 		}
 
-		tr.sslCertInfoMap, err = maps.GetMap[uint32, netebpf.CertItem](m.Manager, probes.SSLCertInfoMap)
+		tr.sslCertInfoMap, err = maps.GetMap[uint64, netebpf.CertItem](m.Manager, probes.SSLCertInfoMap)
 		if err != nil {
 			log.Warnf("error retrieving ssl cert info map: %s", err)
+		}
+		tr.sslCertLastSeenMap, err = maps.GetMap[uint64, uint64](m.Manager, probes.SSLCertLastSeenMap)
+		if err != nil {
+			log.Warnf("error retrieving ssl cert last seen map: %s", err)
 		}
 	}
 
 	return tr, nil
 }
 
-type lookupCertCb = func(certID uint32, refreshTimestamp bool) unique.Handle[network.CertInfo]
+type lookupCertCb = func(certID uint64, refreshTimestamp bool) unique.Handle[network.CertInfo]
 
-func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) (*perf.EventHandler, error) {
+// closedConnHandler decodes a closed connection event and looks up its certs
+func closedConnHandler(lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) func([]byte) {
 	connHasher := newCookieHasher()
 
-	handler := func(buf []byte) {
+	return func(buf []byte) {
 		if len(buf) == 0 {
 			closedCallback(nil)
 			return
@@ -501,9 +513,14 @@ func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, 
 		c.FromConn(ct)
 
 		c.CertInfo = lookupCert(ct.Conn_stats.Cert_id, false)
+		c.PeerCertInfo = lookupCert(ct.Conn_stats.Peer_cert_id, false)
 		connHasher.Hash(c)
 		closedCallback(c)
 	}
+}
+
+func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) (*perf.EventHandler, error) {
+	handler := closedConnHandler(lookupCert, closedCallback, pool)
 
 	perfMode := perf.WakeupEvents(config.ClosedBufferWakeupCount)
 	chanSize := config.ClosedChannelSize * config.ClosedBufferWakeupCount
@@ -729,7 +746,7 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 
 	var tcp4, tcp6, udp4, udp6 float64
 	entries := t.conns.IterateWithBatchSize(1000)
-	refreshedCertIDs := make(map[uint32]struct{})
+	certsSeen := make(map[uint64]unique.Handle[network.CertInfo])
 
 	for entries.Next(key, stats) {
 		if cookie, exists := connsByTuple[*key]; exists && cookie == stats.Cookie {
@@ -773,12 +790,8 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 			conn.FromTCPEventStats(&tcpEvents)
 		}
 
-		// use a map to only refresh cert timestamps once per connections check
-		_, refreshTimestamp := refreshedCertIDs[stats.Cert_id]
-		if refreshTimestamp {
-			refreshedCertIDs[stats.Cert_id] = struct{}{}
-		}
-		conn.CertInfo = t.getSSLCertInfo(stats.Cert_id, refreshTimestamp)
+		conn.CertInfo = t.getSSLCertInfoOnce(stats.Cert_id, certsSeen)
+		conn.PeerCertInfo = t.getSSLCertInfoOnce(stats.Peer_cert_id, certsSeen)
 
 		*buffer.Next() = *conn
 	}
@@ -917,7 +930,10 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tlsHelloExtensionLimit
 	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tlsAlertBeforeServerHello
+	ch <- EbpfTracerTelemetry.tlsAlertAfterServerHello
 	ch <- EbpfTracerTelemetry.tlsHelloContinued
+	ch <- EbpfTracerTelemetry.tlsCertInfoUpdateFailed
+	ch <- EbpfTracerTelemetry.tlsCertHandshakeUpdateFail
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -959,7 +975,10 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tlsHelloExtensionLimit, ebpfTelemetry.Tls_hello_extension_limit},
 		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 		{EbpfTracerTelemetry.tlsAlertBeforeServerHello, ebpfTelemetry.Tls_alert_before_server_hello},
+		{EbpfTracerTelemetry.tlsAlertAfterServerHello, ebpfTelemetry.Tls_alert_after_server_hello},
 		{EbpfTracerTelemetry.tlsHelloContinued, ebpfTelemetry.Tls_hello_continued},
+		{EbpfTracerTelemetry.tlsCertInfoUpdateFailed, ebpfTelemetry.Tls_cert_info_update_failed},
+		{EbpfTracerTelemetry.tlsCertHandshakeUpdateFail, ebpfTelemetry.Tls_cert_handshake_update_failed},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
@@ -1121,17 +1140,47 @@ func (t *ebpfTracer) getTCPRetransmits(tuple *netebpf.ConnTuple, seen map[netebp
 	return retransmits, true
 }
 
-func (t *ebpfTracer) lookupSSLCertItem(certID uint32) (*netebpf.CertItem, error) {
+// certRefreshLogLimiter limits the warnings for refresh failures, which repeat every check while
+// the last-seen map is full
+var certRefreshLogLimiter = log.NewLogLimit(10, 10*time.Minute)
+
+// getSSLCertInfoOnce looks up and refreshes a cert the first time it is seen in a connections
+// check, and reuses that result for the rest of the check
+func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, seen map[uint64]unique.Handle[network.CertInfo]) unique.Handle[network.CertInfo] {
+	return lookupCertOnce(certID, seen, t.getSSLCertInfo)
+}
+
+// hasCert reports whether a connection's cert slot points at a certificate
+func hasCert(certID uint64) bool {
+	return certID != 0 && certID != netebpf.CertIDNone
+}
+
+// lookupCertOnce calls lookup, asking it to refresh the cert, the first time a cert ID is seen,
+// and returns the cached result after that, so each cert is decoded once per check. A missing
+// cert is cached too.
+func lookupCertOnce(certID uint64, seen map[uint64]unique.Handle[network.CertInfo], lookup lookupCertCb) unique.Handle[network.CertInfo] {
+	if !hasCert(certID) {
+		return unique.Handle[network.CertInfo]{}
+	}
+	if cert, ok := seen[certID]; ok {
+		return cert
+	}
+	cert := lookup(certID, true)
+	seen[certID] = cert
+	return cert
+}
+
+func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error) {
 	if t.sslCertInfoMap == nil {
 		return nil, nil
 	}
-	if certID == 0 {
+	if !hasCert(certID) {
 		return nil, nil
 	}
 
 	var certItem netebpf.CertItem
 	if err := t.sslCertInfoMap.Lookup(&certID, &certItem); err != nil {
-		if err == ebpf.ErrKeyNotExist {
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
 			EbpfTracerTelemetry.sslCertMissed.Inc()
 			return nil, nil
 		}
@@ -1141,25 +1190,25 @@ func (t *ebpfTracer) lookupSSLCertItem(certID uint32) (*netebpf.CertItem, error)
 	return &certItem, nil
 }
 
-func (t *ebpfTracer) refreshCertTimestamp(certID uint32, certItem *netebpf.CertItem) error {
+// refreshCertTimestamp marks the cert as seen now, so the map cleaner keeps it. It never writes
+// ssl_cert_info, which the uprobes may be republishing at the same time.
+func (t *ebpfTracer) refreshCertTimestamp(certID uint64) error {
+	if t.sslCertLastSeenMap == nil {
+		return nil
+	}
 	now, err := ddebpf.NowNanoseconds()
 	if err != nil {
 		return fmt.Errorf("refreshCert failed to get NowNanoseconds: %w", err)
 	}
 
-	certItem.Timestamp = uint64(now)
-	err = t.sslCertInfoMap.Update(&certID, certItem, ebpf.UpdateExist)
-	if err != nil {
-		// the map cleaner swiped this key out from under us?
-		if err == ebpf.ErrKeyNotExist {
-			return fmt.Errorf("tried to refresh timestamp for certID=%d but it was already deleted", certID)
-		}
+	lastSeen := uint64(now)
+	if err := t.sslCertLastSeenMap.Update(&certID, &lastSeen, ebpf.UpdateAny); err != nil {
 		return fmt.Errorf("failed to refresh timestamp for certID=%d: %w", certID, err)
 	}
 	return nil
 }
 
-func (t *ebpfTracer) getSSLCertInfo(certID uint32, refreshTimestamp bool) unique.Handle[network.CertInfo] {
+func (t *ebpfTracer) getSSLCertInfo(certID uint64, refreshTimestamp bool) unique.Handle[network.CertInfo] {
 	certItem, err := t.lookupSSLCertItem(certID)
 	if err != nil {
 		log.Warnf("getSSLCertInfoAndRefresh failed to lookupSSLCertItem: %s", err)
@@ -1173,8 +1222,8 @@ func (t *ebpfTracer) getSSLCertInfo(certID uint32, refreshTimestamp bool) unique
 	certInfo.FromCertItem(certItem)
 
 	if refreshTimestamp {
-		err := t.refreshCertTimestamp(certID, certItem)
-		if err != nil {
+		err := t.refreshCertTimestamp(certID)
+		if err != nil && certRefreshLogLimiter.ShouldLog() {
 			log.Warnf("getSSLCertInfoAndRefresh failed to refreshCert: %s", err)
 		}
 	}
