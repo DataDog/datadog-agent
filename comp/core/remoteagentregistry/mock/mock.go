@@ -35,8 +35,6 @@ func (m *mockRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.
 
 func (m *mockRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
 
-func (m *mockRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
-
 func (m *mockRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

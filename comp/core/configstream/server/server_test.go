@@ -99,10 +99,6 @@ func (m *mockRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.Re
 	return nil
 }
 
-func (m *mockRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
-	return nil
-}
-
 func (m *mockRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

@@ -63,9 +63,6 @@ func (f *fakeRemoteAgentRegistry) ReportRemoteAgentEvent(sessionID string, event
 func (f *fakeRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
 	return nil
 }
-func (f *fakeRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
-	return nil
-}
 func (f *fakeRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

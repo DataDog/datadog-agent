@@ -44,8 +44,6 @@ func (r *stubRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.
 
 func (r *stubRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
 
-func (r *stubRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
-
 func (r *stubRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

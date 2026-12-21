@@ -34,8 +34,7 @@ func TestGetRegisteredAgentStatuses(t *testing.T) {
 		}, nil),
 	)
 
-	statuses := component.GetRegisteredAgentStatuses()
-	t.Logf("statuses: %v\n", statuses[0])
+	statuses := component.getRegisteredAgentStatuses()
 	require.Len(t, statuses, 1)
 	require.Equal(t, "test-agent", statuses[0].Flavor)
 	require.Equal(t, "Test Agent", statuses[0].DisplayName)

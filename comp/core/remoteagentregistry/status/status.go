@@ -14,29 +14,40 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/status"
 )
 
-// populateStatus populates the status stats
-func populateStatus(registry remoteagentregistry.Component, stats map[string]interface{}) {
-	stats["registeredAgents"] = registry.GetRegisteredAgents()
-	stats["registeredAgentStatuses"] = registry.GetRegisteredAgentStatuses()
-}
-
 //go:embed status_templates
 var templatesFS embed.FS
 
 // Provider provides the functionality to populate the status output
 type Provider struct {
-	registry remoteagentregistry.Component
+	getRegisteredAgents        func() []remoteagentregistry.RegisteredAgent
+	getRegisteredAgentStatuses func() []remoteagentregistry.StatusData
 }
 
-// GetProvider returns status.Provider
-func GetProvider(registry remoteagentregistry.Component) status.Provider {
-	return Provider{registry: registry}
+// GetProvider returns status.Provider.
+//
+// getRegisteredAgents returns the currently registered remote agents, and getRegisteredAgentStatuses queries those
+// agents for their status details. Taking functions rather than the registry component lets the registry keep status
+// querying internal instead of exposing it on its component interface.
+func GetProvider(
+	getRegisteredAgents func() []remoteagentregistry.RegisteredAgent,
+	getRegisteredAgentStatuses func() []remoteagentregistry.StatusData,
+) status.Provider {
+	return Provider{
+		getRegisteredAgents:        getRegisteredAgents,
+		getRegisteredAgentStatuses: getRegisteredAgentStatuses,
+	}
+}
+
+// populateStatus populates the status stats
+func (p Provider) populateStatus(stats map[string]interface{}) {
+	stats["registeredAgents"] = p.getRegisteredAgents()
+	stats["registeredAgentStatuses"] = p.getRegisteredAgentStatuses()
 }
 
 func (p Provider) getStatusInfo() map[string]interface{} {
 	stats := make(map[string]interface{})
 
-	populateStatus(p.registry, stats)
+	p.populateStatus(stats)
 
 	return stats
 }
@@ -53,7 +64,7 @@ func (p Provider) Section() string {
 
 // JSON populates the status map
 func (p Provider) JSON(_ bool, stats map[string]interface{}) error {
-	populateStatus(p.registry, stats)
+	p.populateStatus(stats)
 
 	return nil
 }
