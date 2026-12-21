@@ -16,6 +16,10 @@ benchmark:
     # the GoBench output the analyzer parses. Set here rather than only in tasks/trace_agent.py
     # so it also applies to the baseline run, which is executed from a BASE_BRANCH checkout.
     DD_LOG_LEVEL: "off"
+    # The image is based on the official golang image, which sets GOTOOLCHAIN=local, so the job
+    # breaks whenever go.work requires a newer Go than the image ships. `auto` lets each checkout
+    # (current and BASE_BRANCH baseline) download the toolchain its own go.work requires.
+    GOTOOLCHAIN: auto
   script:
     - export ARTIFACTS_DIR="$(pwd)/artifacts" && mkdir -p $ARTIFACTS_DIR
     - export BUILDIMAGES_COMMIT="${CI_IMAGE_LINUX#*-}"
