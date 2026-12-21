@@ -1,6 +1,9 @@
 benchmark:
   stage: benchmarks
-  # This base image is created here: https://gitlab.ddbuild.io/DataDog/apm-reliability/benchmarking-platform
+  # This base image is built from container/Dockerfile on the trace-agent-microbenchmarks branch of:
+  # https://github.com/DataDog/benchmarking-platform/tree/trace-agent-microbenchmarks
+  # After merging changes there, trigger the manual `build-benchmark-ci-images` GitLab job to rebuild
+  # and push the image (see #apm-benchmarking-platform for help).
   image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/ci/benchmarking-platform:trace-agent_microbenchmarks
   timeout: 1h
   rules: !reference [.on_trace_agent_changes_or_manual]
