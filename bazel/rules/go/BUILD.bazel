@@ -27,6 +27,17 @@ config_setting(
     flag_values = {":keep_test_symbols": "True"},
 )
 
+bool_flag(
+    name = "keep_test_symtab",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "keep_test_symtab_enabled",
+    flag_values = {":keep_test_symtab": "True"},
+)
+
 config_setting(
     name = "compilation_mode_dbg",
     values = {"compilation_mode": "dbg"},

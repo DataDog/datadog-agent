@@ -705,7 +705,7 @@ def _prepare(
     flags: list[str] = []
     if component == "system-probe":
         # USM Go-TLS tests attach uprobes to crypto/tls.(*Conn).* in the test binary itself.
-        flags.append("--//bazel/rules/go:keep_test_symbols")
+        flags.append("--//bazel/rules/go:keep_test_symtab")
         if packages:
             flags.append(f"--//bazel/kmt:packages={packages}")
     target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
