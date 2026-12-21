@@ -50,6 +50,7 @@ dd_agent_go_test(
         "//pkg/collector/corechecks/snmp/internal/profile",
         "//pkg/collector/corechecks/snmp/internal/report",
         "//pkg/collector/corechecks/snmp/internal/session",
+        "//pkg/config/mock",
         "//pkg/metrics/servicecheck",
         "//pkg/networkdevice/metadata",
         "//pkg/networkdevice/pinger",

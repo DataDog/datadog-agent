@@ -160,8 +160,15 @@ type DeviceCheck struct {
 	// resent while the device is unreachable. Nil when keep_device_metadata_when_unreachable is
 	// off or the device was never polled successfully.
 	lastKnownMetadata *report.LastKnownDeviceMetadata
-	// lastKnownMetadataPersistedAt is when lastKnownMetadata was last written to the persistent cache.
-	lastKnownMetadataPersistedAt time.Time
+	// persistedMetadata is what the persistent cache holds, as of the last successful write or
+	// read. Compared to new metadata instead of lastKnownMetadata, so a failed write is retried
+	// on the next poll rather than skipped because memory already holds the new fields.
+	persistedMetadata *report.LastKnownDeviceMetadata
+	// persistedMetadataAt is when persistedMetadata was last written to the persistent cache.
+	persistedMetadataAt time.Time
+	// metadataWriteFailing reports that the last write to the persistent cache failed, so the
+	// error is logged once instead of on every run.
+	metadataWriteFailing bool
 }
 
 const (
@@ -616,26 +623,35 @@ func (d *DeviceCheck) readLastKnownMetadataFromCache() {
 		return
 	}
 	d.lastKnownMetadata = &lastKnown
+	d.persistedMetadata = &lastKnown
 }
 
 // updateLastKnownMetadata keeps freshly collected device metadata, and writes it to the
-// persistent cache when it changed or when the cached copy is getting old. Rewriting it on
-// every run would only refresh its collection time, at the cost of one disk write per device
-// per run.
+// persistent cache when it differs from what the cache holds, or when the cached copy is
+// getting old. Rewriting it on every run would only refresh its collection time, at the cost
+// of one disk write per device per run. A failed write is retried on the next run.
 func (d *DeviceCheck) updateLastKnownMetadata(collected *report.LastKnownDeviceMetadata, now time.Time) {
-	changed := !collected.SameFields(d.lastKnownMetadata)
 	d.lastKnownMetadata = collected
-	if !changed && now.Sub(d.lastKnownMetadataPersistedAt) < lastKnownMetadataPersistInterval {
+	if collected.SameFields(d.persistedMetadata) && now.Sub(d.persistedMetadataAt) < lastKnownMetadataPersistInterval {
 		return
 	}
 	cacheValue, err := json.Marshal(collected)
+	if err == nil {
+		err = persistentcache.WriteAtomic(d.metadataCacheKey, string(cacheValue))
+	}
 	if err != nil {
-		log.Errorf("%s: couldn't marshal device metadata cache: %s", d.config.IPAddress, err)
+		if !d.metadataWriteFailing {
+			log.Errorf("%s: couldn't write device metadata cache, will retry on each run: %s", d.config.IPAddress, err)
+		} else {
+			log.Debugf("%s: couldn't write device metadata cache: %s", d.config.IPAddress, err)
+		}
+		d.metadataWriteFailing = true
 		return
 	}
-	if err = persistentcache.WriteAtomic(d.metadataCacheKey, string(cacheValue)); err != nil {
-		log.Errorf("%s: couldn't write device metadata cache: %s", d.config.IPAddress, err)
-		return
+	if d.metadataWriteFailing {
+		log.Infof("%s: device metadata cache written again", d.config.IPAddress)
 	}
-	d.lastKnownMetadataPersistedAt = now
+	d.metadataWriteFailing = false
+	d.persistedMetadata = collected
+	d.persistedMetadataAt = now
 }

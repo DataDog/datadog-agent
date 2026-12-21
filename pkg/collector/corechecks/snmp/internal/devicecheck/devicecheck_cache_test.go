@@ -8,6 +8,8 @@ package devicecheck
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 	agentconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 
@@ -237,6 +240,48 @@ func TestUpdateLastKnownMetadataPersistence(t *testing.T) {
 	later := changed.Add(lastKnownMetadataPersistInterval)
 	check.updateLastKnownMetadata(&report.LastKnownDeviceMetadata{CollectedAt: later.Unix(), Name: "b"}, later)
 	assert.Equal(t, later.Unix(), readCached().CollectedAt)
+}
+
+func TestUpdateLastKnownMetadataRetriesFailedWrite(t *testing.T) {
+	runPath := t.TempDir()
+	cfg := configmock.New(t)
+	cfg.SetInTest("run_path", runPath)
+	cfg.SetInTest("hostname", "my-hostname")
+	profile.SetConfdPathAndCleanProfiles()
+	down := false
+	device := newCacheTestDevice(t, cacheTestInstance, newF5FakeSession("foo_sys_name"), &down)
+	check := device.check
+
+	readCachedName := func() string {
+		t.Helper()
+		value, err := persistentcache.Read(check.metadataCacheKey)
+		require.NoError(t, err)
+		var cached report.LastKnownDeviceMetadata
+		require.NoError(t, json.Unmarshal([]byte(value), &cached))
+		return cached.Name
+	}
+
+	start := time.Unix(1_700_000_000, 0)
+	check.updateLastKnownMetadata(&report.LastKnownDeviceMetadata{CollectedAt: start.Unix(), Name: "a"}, start)
+	require.Equal(t, "a", readCachedName())
+
+	// The device is renamed while the cache can't be written: a run_path that is a regular
+	// file makes every write fail.
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, nil, 0600))
+	cfg.SetInTest("run_path", notADir)
+	renamed := start.Add(time.Minute)
+	check.updateLastKnownMetadata(&report.LastKnownDeviceMetadata{CollectedAt: renamed.Unix(), Name: "b"}, renamed)
+	assert.Equal(t, "b", check.lastKnownMetadata.Name, "kept in memory")
+	assert.True(t, check.metadataWriteFailing)
+
+	// The next run, well within the rewrite interval, retries the write.
+	cfg.SetInTest("run_path", runPath)
+	assert.Equal(t, "a", readCachedName())
+	next := renamed.Add(time.Minute)
+	check.updateLastKnownMetadata(&report.LastKnownDeviceMetadata{CollectedAt: next.Unix(), Name: "b"}, next)
+	assert.Equal(t, "b", readCachedName())
+	assert.False(t, check.metadataWriteFailing)
 }
 
 func TestTagsCacheLegacyKeyFallback(t *testing.T) {
