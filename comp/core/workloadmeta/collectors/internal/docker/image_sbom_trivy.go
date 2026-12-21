@@ -11,14 +11,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors"
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors/docker"
 	"github.com/DataDog/datadog-agent/pkg/sbom/scanner"
-	dutil "github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -108,23 +106,7 @@ func (c *collector) startSBOMCollection(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				if result.ImgMeta == nil {
-					log.Errorf("Scan result does not hold the image identifier. Error: %s", result.Error)
-					continue
-				}
-
-				sbom := result.ConvertScanResultToSBOM()
-
-				// Updating workloadmeta entities directly is not thread-safe, that's why we
-				// generate an update event here instead.
-				event := &dutil.ImageEvent{
-					ImageID:   result.ImgMeta.ID,
-					Action:    imageEventActionSbom,
-					Timestamp: time.Now(),
-				}
-				if err := c.handleImageEvent(ctx, event, sbom); err != nil {
-					log.Warnf("Error extracting SBOM for image: namespace=%s name=%s, err: %s", result.ImgMeta.Namespace, result.ImgMeta.Name, err)
-				}
+				c.handleScanResult(ctx, &result)
 			case <-ctx.Done():
 				return
 			}

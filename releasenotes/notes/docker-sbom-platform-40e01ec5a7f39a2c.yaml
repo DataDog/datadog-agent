@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    On Docker's containerd image store, the Agent now scans an image as
+    soon as a pull adds the host platform to it. Since 7.87.0 it waited,
+    up to an hour, for the retry of the scan that failed while that
+    platform was missing.

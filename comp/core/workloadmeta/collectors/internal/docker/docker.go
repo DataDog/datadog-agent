@@ -34,6 +34,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	errorspkg "github.com/DataDog/datadog-agent/pkg/errors"
+	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/scanner"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/containers"
@@ -584,15 +585,43 @@ func extractHealth(containerLabels map[string]string, containerHealth *container
 	return workloadmeta.ContainerHealthUnknown
 }
 
-func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEvent, bom *workloadmeta.SBOM) error {
+// imageScan is the SBOM a scan made of an image, with the metadata workloadmeta
+// held for the image when the scan began.
+type imageScan struct {
+	sbom  *workloadmeta.SBOM
+	image *workloadmeta.ContainerImageMetadata
+}
+
+// handleScanResult stores the SBOM of result, a scan of the image in its
+// ImgMeta.
+func (c *collector) handleScanResult(ctx context.Context, result *sbompkg.ScanResult) {
+	if result.ImgMeta == nil {
+		log.Errorf("Scan result does not hold the image identifier. Error: %s", result.Error)
+		return
+	}
+
+	// Updating workloadmeta entities directly is not thread-safe, that's why we
+	// generate an update event here instead.
+	event := &docker.ImageEvent{
+		ImageID:   result.ImgMeta.ID,
+		Action:    imageEventActionSbom,
+		Timestamp: time.Now(),
+	}
+	scan := &imageScan{sbom: result.ConvertScanResultToSBOM(), image: result.ImgMeta}
+	if err := c.handleImageEvent(ctx, event, scan); err != nil {
+		log.Warnf("Error extracting SBOM for image: namespace=%s name=%s, err: %s", result.ImgMeta.Namespace, result.ImgMeta.Name, err)
+	}
+}
+
+func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEvent, scan *imageScan) error {
 	c.handleImagesMut.Lock()
 	defer c.handleImagesMut.Unlock()
-	return c.handleImageEventLocked(ctx, event, bom)
+	return c.handleImageEventLocked(ctx, event, scan)
 }
 
 // handleImageEventLocked is handleImageEvent for a caller that holds
 // handleImagesMut.
-func (c *collector) handleImageEventLocked(ctx context.Context, event *docker.ImageEvent, bom *workloadmeta.SBOM) error {
+func (c *collector) handleImageEventLocked(ctx context.Context, event *docker.ImageEvent, scan *imageScan) error {
 	if event.Action == events.ActionPull || event.Action == events.ActionLoad {
 		// A pull or a load can bring back an image that was missing.
 		c.images.ForgetMissingImageNames()
@@ -600,7 +629,7 @@ func (c *collector) handleImageEventLocked(ctx context.Context, event *docker.Im
 
 	switch event.Action {
 	case events.ActionPull, events.ActionTag, events.ActionUnTag, events.ActionLoad, imageEventActionSbom, imageEventActionRefresh:
-		imgMetadata, err := c.getImageMetadata(ctx, event.ImageID, bom)
+		imgMetadata, err := c.getImageMetadata(ctx, event.ImageID, scan)
 		if err != nil {
 			return fmt.Errorf("could not get image metadata for image %q: %w", event.ImageID, err)
 		}
@@ -732,7 +761,7 @@ func (c *collector) refreshImageLater(ctx context.Context, id string, attempt in
 	})
 }
 
-func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBOM *workloadmeta.SBOM) (*workloadmeta.ContainerImageMetadata, error) {
+func (c *collector) getImageMetadata(ctx context.Context, imageID string, scan *imageScan) (*workloadmeta.ContainerImageMetadata, error) {
 	imgInspect, err := c.images.ImageInspect(ctx, imageID)
 	if err != nil {
 		return nil, err
@@ -753,10 +782,17 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 
 	imageName := c.images.UpdateImageName(imgInspect.ID, imgInspect.RepoTags, imgInspect.RepoDigests)
 
-	sbom := newSBOM
+	var sbom *workloadmeta.SBOM
+	if scan != nil {
+		if samePlatform(scan.image, imgInspect) {
+			sbom = scan.sbom
+		} else {
+			log.Debugf("Dropping the SBOM of image %s, whose platform changed since its scan began", imgInspect.ID)
+		}
+	}
 	existingImg, err := c.store.GetImage(imgInspect.ID)
 	if err == nil {
-		if sbom == nil && existingImg.SBOM.Status != workloadmeta.Pending {
+		if sbom == nil && existingImg.SBOM.Status != workloadmeta.Pending && samePlatform(existingImg, imgInspect) {
 			oldSBOM, err := sbomutil.UncompressSBOM(existingImg.SBOM)
 			if err != nil {
 				log.Errorf("Failed to uncompress SBOM for image %s: %v", existingImg.ID, err)
@@ -811,6 +847,13 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 		Layers:       layersFromDockerHistoryAndInspect(imageHistory, imgInspect),
 		SBOM:         csbom,
 	}, nil
+}
+
+// samePlatform reports whether img has the platform of inspect. On the
+// containerd image store, ImageInspect reports another platform for the same ID
+// once a pull adds the host platform.
+func samePlatform(img *workloadmeta.ContainerImageMetadata, inspect image.InspectResponse) bool {
+	return img.OS == inspect.Os && img.Architecture == inspect.Architecture && img.Variant == inspect.Variant
 }
 
 // it has been observed that docker can return layers that are missing all metadata when inherited from a base container
