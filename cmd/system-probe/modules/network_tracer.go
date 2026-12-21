@@ -64,6 +64,16 @@ func createNetworkTracerModule(_ *sysconfigtypes.Config, deps module.FactoryDepe
 	var connsSender sender.Sender
 	var dsConsumer eventmonitor.EventConsumer
 	if ncfg.DirectSend {
+		if !events.Initialized() {
+			// we must create the poller here because eventmonitor is not supported/enabled
+			dsConsumer, err = sender.NewDirectSenderPoller(deps.Log, deps.SysprobeConfig)
+			if err != nil {
+				t.Stop()
+				cancel()
+				return nil, fmt.Errorf("create direct sender poller: %s", err)
+			}
+		}
+
 		connsSender, err = sender.New(ctx, t, sender.Dependencies{
 			Config:         deps.CoreConfig,
 			Logger:         deps.Log,
@@ -78,16 +88,6 @@ func createNetworkTracerModule(_ *sysconfigtypes.Config, deps module.FactoryDepe
 			t.Stop()
 			cancel()
 			return nil, fmt.Errorf("create direct sender: %s", err)
-		}
-
-		if !events.Initialized() {
-			// we must create the poller here because eventmonitor is not supported/enabled
-			dsConsumer, err = sender.NewDirectSenderPoller(deps.Log, deps.SysprobeConfig)
-			if err != nil {
-				t.Stop()
-				cancel()
-				return nil, fmt.Errorf("create direct sender poller: %s", err)
-			}
 		}
 	}
 
