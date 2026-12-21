@@ -8,15 +8,135 @@
 package collectorv2
 
 import (
+	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	rpmdb "github.com/knqyf263/go-rpmdb/pkg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestCopyRpmdbRefuses checks that copyRpmdb refuses at once a database that is
+// a FIFO or larger than maxRpmdbSize, removing its temporary directory.
+func TestCopyRpmdbRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plant func(path string) error
+		want  error
+	}{
+		{"fifo", func(path string) error { return syscall.Mkfifo(path, 0o644) }, errNotRegular},
+		{"sparse", func(path string) error {
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				return err
+			}
+			return os.Truncate(path, maxRpmdbSize+1)
+		}, errFileSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "rpmdb.sqlite")
+			require.NoError(t, tc.plant(path))
+			t.Cleanup(func() {
+				if w, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+					w.Close()
+				}
+			})
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { root.Close() })
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := copyRpmdb(root, "rpmdb.sqlite")
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, tc.want)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("copyRpmdb waits on the %s", tc.name)
+			}
+			left, err := os.ReadDir(tmp)
+			require.NoError(t, err)
+			assert.Empty(t, left, "copyRpmdb left its temporary directory")
+		})
+	}
+}
+
+// TestCopyToReadsSize checks that copyTo copies the size of the file at its
+// open, whatever a writer appends after.
+func TestCopyToReadsSize(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rpmdb.sqlite")
+	require.NoError(t, os.WriteFile(path, []byte("abc"), 0o644))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	f, err := openRegular(root, "rpmdb.sqlite", maxRpmdbSize)
+	require.NoError(t, err)
+	defer f.Close()
+	w, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = w.WriteString("def")
+	w.Close()
+	require.NoError(t, err)
+
+	dst := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, copyTo(f, "rpmdb.sqlite", dst))
+	data, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, "abc", string(data))
+}
+
+// TestRPMListPackagesRemovesCopy checks that a scan removes its copy of the rpm
+// database.
+func TestRPMListPackagesRemovesCopy(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "var/lib/rpm/rpmdb.sqlite")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = db.Exec("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB)")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	_, err = (&rpmScanner{}).ListPackages(t.Context(), root)
+	require.NoError(t, err)
+	left, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	assert.Empty(t, left, "the scan left its copy of the rpm database")
+}
+
+// TestRemoveRpmdbCopy checks that removeRpmdbCopy frees the blocks of a copy
+// that another descriptor holds open.
+func TestRemoveRpmdbCopy(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "rpmdb-copy")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	path := filepath.Join(dir, "rpmdb.sqlite")
+	require.NoError(t, os.WriteFile(path, []byte("SQLite format 3"), 0o644))
+	held, err := os.Open(path)
+	require.NoError(t, err)
+	defer held.Close()
+
+	removeRpmdbCopy(dir)
+	_, err = os.Stat(dir)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+	info, err := held.Stat()
+	require.NoError(t, err)
+	assert.Zero(t, info.Size(), "the held copy keeps its data")
+}
 
 func TestIndexedRPMFilesSizes(t *testing.T) {
 	dir := t.TempDir()
@@ -27,6 +147,7 @@ func TestIndexedRPMFilesSizes(t *testing.T) {
 	}
 	write("top", "12345")
 	write("usr/bin/kept", "12345")
+	write("usr/bin/12345", "12345")
 	write("usr/bin/copied", "copied over at build time")
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "usr/bin/dir"), 0o755))
 	require.NoError(t, os.Symlink("12345", filepath.Join(dir, "usr/bin/link")))

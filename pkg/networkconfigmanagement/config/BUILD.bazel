@@ -10,7 +10,7 @@ go_library(
         "//comp/core/autodiscovery/integration",
         "//comp/core/ipc/def",
         "//comp/core/ipc/httphelpers",
-        "//pkg/snmp/utils",
+        "//pkg/networkdevice/namespace",
         "//pkg/util/log",
         "@in_yaml_go_yaml_v2//:yaml",
     ],

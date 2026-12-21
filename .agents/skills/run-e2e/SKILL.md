@@ -216,7 +216,7 @@ To tell the phases apart, look for Pulumi resource events (`creating`, `**failed
 The test events go to `e2e_test_output.json.<attempt>.part` at the repository root: `run` lines
 stream live, but testify subtests only report `pass`/`fail` when the whole suite ends, so don't
 read missing results as a hang. The "Monitoring a local run" section of
-`/doc/how-to/test/e2e/running.md` lists every output.
+`/doc/dev/test/e2e/run.md` lists every output.
 
 ## Step 6 — Report
 

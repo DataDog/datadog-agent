@@ -72,6 +72,9 @@ def omnibazel_flags()
   # In macos, omnibus install_dir is the build location, which is different from the expected install location
   flags << (osx_target? ? "--//:install_dir=/opt/datadog-agent" : "--//:install_dir=#{install_dir}")
   flags << "--config=e2e-coverage" if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
-  flags << "--config=release" if ENV['DEPLOY_AGENT'] == 'true' || !ENV['DDR_WORKFLOW_ID'].to_s.empty?
+  # Only stamp release metadata (Go VCS build info, release compression) on deploy pipelines so PR builds stay cache-friendly.
+  if ENV['DEPLOY_AGENT'] == 'true' || !ENV.fetch('DDR_WORKFLOW_ID', '').empty?
+    flags << '--config=release'
+  end
   flags.join(' ')
 end

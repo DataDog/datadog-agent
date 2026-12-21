@@ -64,7 +64,8 @@ func (s *WorkloadService) Equal(o Service) bool {
 		s.pid == s2.pid &&
 		s.ready == s2.ready &&
 		s.metricsExcluded == s2.metricsExcluded &&
-		s.logsExcluded == s2.logsExcluded
+		s.logsExcluded == s2.logsExcluded &&
+		s.imageName == s2.imageName
 }
 
 // GetServiceID returns the AD entity ID of the service.
@@ -277,7 +278,16 @@ func (s *WorkloadService) GetExtraConfig(key string) (string, error) {
 	return result, nil
 }
 
+// unknownContainerImageName cannot equal a parsed short image name, which never contains "/".
+const unknownContainerImageName = "<unknown>/<unknown>"
+
 // GetImageName returns the image name for the monitored container
 func (s *WorkloadService) GetImageName() string {
+	if s.imageName == "" {
+		// secret_image_to_handle skips configs with an empty image name.
+		if _, ok := s.entity.(*workloadmeta.Container); ok {
+			return unknownContainerImageName
+		}
+	}
 	return s.imageName
 }

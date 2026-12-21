@@ -167,7 +167,7 @@ func annotation(doc *ast.CommentGroup) (skip, explicit bool) {
 			}
 		}
 
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, structSkipComment) {
 				return true, false
