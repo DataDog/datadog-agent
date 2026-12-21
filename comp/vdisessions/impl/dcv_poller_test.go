@@ -29,6 +29,16 @@ func TestDCVPollerCadenceAndCancellation(t *testing.T) {
 		var mu sync.Mutex
 		var saved int
 		var events, warnings []string
+		check := func(requests, saves int, eventTypes, warningTexts []string) {
+			t.Helper()
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, requests, source.requests)
+			require.Equal(t, saves, saved)
+			require.Equal(t, eventTypes, events)
+			require.Equal(t, warningTexts, warnings)
+		}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -38,34 +48,34 @@ func TestDCVPollerCadenceAndCancellation(t *testing.T) {
 			}, func() error {
 				saved++
 				return nil
-			}, func(warning string) { warnings = append(warnings, warning) })
+			}, func(warning string) {
+				mu.Lock()
+				warnings = append(warnings, warning)
+				mu.Unlock()
+			})
 		}()
-		synctest.Wait()
-		require.Equal(t, 1, source.requests)
-		require.Equal(t, 1, saved)
-		require.Empty(t, events)
+		check(1, 1, nil, nil)
 
+		mu.Lock()
 		source.log = fixtureDCVConnection(3, true)
+		mu.Unlock()
 		<-time.After(9 * time.Second)
-		synctest.Wait()
-		require.Equal(t, 1, source.requests)
+		check(1, 1, nil, nil)
 		<-time.After(time.Second)
-		synctest.Wait()
-		require.Equal(t, 2, source.requests)
-		require.Equal(t, 2, saved)
-		require.Equal(t, []string{"connection.connected"}, events)
+		connected := []string{"connection.connected"}
+		check(2, 2, connected, nil)
 
+		mu.Lock()
 		source.err = errors.New("private DCV read failure fixture")
+		mu.Unlock()
+		readWarning := []string{"WorkSpaces lifecycle events: could not read DCV records"}
 		for want := 3; want <= 4; want++ {
 			<-time.After(10 * time.Second)
-			synctest.Wait()
-			require.Equal(t, want, source.requests)
+			check(want, want, connected, readWarning)
 		}
-		require.Equal(t, []string{"WorkSpaces lifecycle events: could not read DCV records"}, warnings)
-		require.Equal(t, 4, saved)
 		cancel()
 		<-done
 		<-time.After(10 * time.Second)
-		require.Equal(t, 4, source.requests)
+		check(4, 4, connected, readWarning)
 	})
 }
