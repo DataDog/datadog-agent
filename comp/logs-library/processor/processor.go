@@ -258,9 +258,12 @@ func (p *Processor) processMessage(msg *message.Message) {
 	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
 	// the rules would have sent.
 	toSend := p.applyRedactingRules(msg)
+	var rendered []byte
 	if toSend {
 		p.resolveTagFilter(msg)
-		toSend = !p.dropByQuota(msg)
+		var dropped bool
+		dropped, rendered = p.dropByQuota(msg)
+		toSend = !dropped
 	}
 	if toSend {
 		metrics.LogsProcessed.Add(1)
@@ -273,11 +276,12 @@ func (p *Processor) processMessage(msg *message.Message) {
 			}
 		}
 
-		// render the message
-		rendered, err := msg.Render()
-		if err != nil {
-			log.Error("can't render the msg", err)
-			return
+		if rendered == nil {
+			var err error
+			if rendered, err = msg.Render(); err != nil {
+				log.Error("can't render the msg", err)
+				return
+			}
 		}
 		msg.SetRendered(rendered)
 
@@ -519,17 +523,22 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 	return true, nil // we want to send this message
 }
 
-func (p *Processor) dropByQuota(msg *message.Message) bool {
+// dropByQuota also returns msg's rendered bytes when it had to render them, so the caller does not render twice.
+func (p *Processor) dropByQuota(msg *message.Message) (bool, []byte) {
 	if p.quotaEnforcer == nil || !p.quotaEnforcer.Active() {
-		return false
+		return false, nil
 	}
+	var rendered []byte
 	if _, raw := p.encoder.(*rawEncoder); raw {
-		// The raw encoder sends an RFC5424 line as is, without the tags, service or source a quota matches on.
-		if rendered, err := msg.Render(); err == nil && isRFC5424Formatted(rendered) {
-			return false
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			rendered = nil
+		} else if isRFC5424Formatted(rendered) {
+			// The raw encoder sends an RFC5424 line as is, without the tags, service or source a quota matches on.
+			return false, rendered
 		}
 	}
-	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg) })
+	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg) }), rendered
 }
 
 // sentSize returns the uncompressed size of msg's encoded record, excluding batch framing. Other encoders than
