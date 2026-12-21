@@ -1,6 +1,7 @@
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+load("//bazel/rules/variables:variables.bzl", "compute_version_variables")
 
 # gazelle:go_canonical_test_tag_set functionaltests bpf
 # gazelle:exclude syscall_tester/go
@@ -551,6 +552,9 @@ go_test(
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//bazel/kmt:__subpackages__"],
+    x_defs = {
+        "github.com/DataDog/datadog-agent/pkg/version.AgentVersion": compute_version_variables()["agent_version"],
+    },
     deps = [
         "//pkg/config/env",
         "//pkg/config/setup/constants",
