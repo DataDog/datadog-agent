@@ -389,3 +389,20 @@ func TestSharedGlobalWarningShowsARemainingOwnerMessage(t *testing.T) {
 	RemoveSharedGlobalWarning("key", ownerB)
 	assert.Equal(t, []string{"limit 2 reached"}, Get(false).Warnings, "the message of the owner that withdrew is not kept")
 }
+
+// TestSharedGlobalWarningDoesNotWaitForStatus checks that reporting a shared warning does not wait for a
+// status being built, which holds globalsLock's read lock, possibly for long in verbose mode: the file
+// launcher reports the open files limit warning at the end of every scan. If the shared warning
+// functions took the lock exclusively, the calls below would block forever.
+func TestSharedGlobalWarningDoesNotWaitForStatus(t *testing.T) {
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	t.Cleanup(Clear)
+	owner := new(int)
+
+	globalsLock.RLock()
+	AddSharedGlobalWarning("key", owner, "warning")
+	RemoveSharedGlobalWarning("key", owner)
+	globalsLock.RUnlock()
+
+	assert.Empty(t, Get(false).Warnings)
+}

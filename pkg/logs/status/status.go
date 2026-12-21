@@ -46,8 +46,11 @@ var (
 
 	// sharedWarningOwners records, per warning key, the owners currently reporting a warning added
 	// with AddSharedGlobalWarning and the message each of them reported, so that the warning shows a
-	// message from an owner still reporting it, and is only removed once none of them does.
+	// message from an owner still reporting it, and is only removed once none of them does. Init and
+	// Clear replace it under globalsLock; otherwise it is read and written under globalsLock's read
+	// lock and sharedWarningsLock, so that updating it never waits for a status being built.
 	sharedWarningOwners map[string]map[any]string
+	sharedWarningsLock  sync.Mutex
 
 	// currentTransport is the current transport used by logs-agent, i.e TCP or HTTP
 	currentTransport Transport
@@ -201,12 +204,15 @@ func RemoveGlobalWarning(key string) {
 // that reported it withdrew it with RemoveSharedGlobalWarning, showing the message of an owner that
 // still reports it. owner must be comparable, e.g. a pointer.
 func AddSharedGlobalWarning(key string, owner any, warning string) {
-	globalsLock.Lock()
-	defer globalsLock.Unlock()
+	globalsLock.RLock()
+	defer globalsLock.RUnlock()
 
 	if warnings == nil {
 		return
 	}
+	sharedWarningsLock.Lock()
+	defer sharedWarningsLock.Unlock()
+
 	owners, ok := sharedWarningOwners[key]
 	if !ok {
 		owners = make(map[any]string)
@@ -220,11 +226,17 @@ func AddSharedGlobalWarning(key string, owner any, warning string) {
 // the message of another owner that still reports it, or is removed once no owner does. It does
 // nothing for an owner that did not report it.
 func RemoveSharedGlobalWarning(key string, owner any) {
-	globalsLock.Lock()
-	defer globalsLock.Unlock()
+	globalsLock.RLock()
+	defer globalsLock.RUnlock()
+
+	if warnings == nil {
+		return
+	}
+	sharedWarningsLock.Lock()
+	defer sharedWarningsLock.Unlock()
 
 	owners, ok := sharedWarningOwners[key]
-	if warnings == nil || !ok {
+	if !ok {
 		return
 	}
 	if _, reported := owners[owner]; !reported {
