@@ -235,11 +235,6 @@ func hasWorkloadTagPrefix(tag string) bool {
 	}
 }
 
-// ClassifyAnomalyScope returns the scope kind, optional service name, and whether the anomaly is ignored.
-func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
-	return classifyAnomalyScope(anomaly, checkWorkloadTags)
-}
-
 func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
 	return ClassifyAnomalyScope(anomaly, checkWorkloadTags)
 }
