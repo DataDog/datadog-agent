@@ -1212,7 +1212,7 @@ def extract_includes(include_list, origin: ProjectInclude | None = None):
     Args:
         origin: When set, the include list comes from a file fetched from another project:
             local includes resolve against that project and ref, and nested project includes
-            must follow the same pinned rules.
+            are disallowed.
     """
 
     if isinstance(include_list, dict):
@@ -1233,6 +1233,10 @@ def extract_includes(include_list, origin: ProjectInclude | None = None):
                 # Ugly hack to adapt Gitlab wildcards to glob.glob syntax
                 yield from glob.glob(include['local'].replace('**', '**/*'), recursive=True)
         elif isinstance(include, dict) and 'project' in include:
+            if origin is not None:
+                raise ValueError(
+                    f"Invalid include: {include}, inside {origin.label}. Nested project includes are disallowed for now."
+                )
             yield from extract_project_includes(include)
         else:
             raise ValueError(

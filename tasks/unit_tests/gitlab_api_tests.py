@@ -243,24 +243,22 @@ class TestProjectIncludes(unittest.TestCase):
 
     @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_nested_project_include_follows_same_rules(self, get):
+    def test_rejects_nested_project_includes(self, get):
         outer = self.raw_url('DataDog/benchmarking-platform-tools', self.ref, 'outer.yml')
-        inner = self.raw_url('DataDog/other-project', self.nested_ref, 'nested.yml')
         self.serve(
             get,
             {
                 outer: (
                     f'include:\n  - project: DataDog/other-project\n    ref: {self.nested_ref}\n    file: nested.yml\n'
                 ),
-                inner: 'nested_project_job: {script: echo}\n',
             },
         )
-        config = read_includes(
-            MockContext(),
-            [{'project': 'DataDog/benchmarking-platform-tools', 'ref': self.ref, 'file': 'outer.yml'}],
-            return_config=True,
-        )
-        self.assertEqual(set(config), {'nested_project_job'})
+        with self.assertRaisesRegex(ValueError, 'Nested project includes are disallowed for now'):
+            read_includes(
+                MockContext(),
+                [{'project': 'DataDog/benchmarking-platform-tools', 'ref': self.ref, 'file': 'outer.yml'}],
+            )
+        self.assertEqual(get.call_count, 1)
 
     @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
