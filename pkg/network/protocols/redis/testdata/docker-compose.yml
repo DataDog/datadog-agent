@@ -2,7 +2,7 @@ version: '3'
 name: redis
 services:
   redis:
-    image: redis:7-alpine
+    image: registry.ddbuild.io/images/mirror/redis:7-alpine
     entrypoint: redis-server --ignore-warnings ARM64-COW-BUG
     ports:
       - ${REDIS_ADDR:-127.0.0.1}:${REDIS_PORT:-6379}:6379

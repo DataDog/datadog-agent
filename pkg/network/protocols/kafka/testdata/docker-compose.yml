@@ -2,7 +2,7 @@ version: '3'
 name: kafka
 services:
   zookeeper:
-    image: bitnamilegacy/zookeeper:3.8
+    image: registry.ddbuild.io/images/mirror/bitnamilegacy/zookeeper:3.8
     ports:
       - "2181:2181"
     environment:
@@ -10,7 +10,7 @@ services:
     tmpfs:
       - /bitnami/zookeeper/data
   kafka:
-    image: bitnamilegacy/kafka:3.4
+    image: registry.ddbuild.io/images/mirror/bitnamilegacy/kafka:3.4
     ports:
       - "${KAFKA_PORT:-9092}:9092"
     environment:
