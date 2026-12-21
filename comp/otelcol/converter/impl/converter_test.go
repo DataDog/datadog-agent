@@ -1055,8 +1055,7 @@ func TestFindExistingExtensionID(t *testing.T) {
 			if tt.exts != nil {
 				m["extensions"] = tt.exts
 			}
-			conf := confmap.NewFromStringMap(m)
-			assert.Equal(t, tt.want, findExistingExtensionID(conf, tt.compName))
+			assert.Equal(t, tt.want, findExistingExtensionID(m, tt.compName))
 		})
 	}
 }
@@ -1065,31 +1064,32 @@ func TestReuseExtension(t *testing.T) {
 	c := &ddConverter{logger: zap.NewNop()}
 
 	t.Run("wires an existing unwired extension into service::extensions", func(t *testing.T) {
-		conf := confmap.NewFromStringMap(map[string]any{
+		m := map[string]any{
 			"extensions": map[string]any{"pprof/custom": nil},
 			"service":    map[string]any{"extensions": []any{}},
-		})
-		assert.True(t, c.reuseExtension(conf, "pprof"))
-		assert.Equal(t, []any{"pprof/custom"}, conf.Get("service::extensions"))
+		}
+		assert.True(t, c.reuseExtension(m, "pprof"))
+		assert.Equal(t, []any{"pprof/custom"}, m["service"].(map[string]any)["extensions"])
 	})
 
 	t.Run("returns false without an existing extension", func(t *testing.T) {
-		conf := confmap.NewFromStringMap(map[string]any{
+		m := map[string]any{
 			"service": map[string]any{"extensions": []any{}},
-		})
-		assert.False(t, c.reuseExtension(conf, "pprof"))
+		}
+		assert.False(t, c.reuseExtension(m, "pprof"))
 	})
 
 	t.Run("reports found and logs a warning when the service section is missing", func(t *testing.T) {
 		core, logs := observer.New(zapcore.WarnLevel)
 		c := &ddConverter{logger: zap.New(core)}
-		conf := confmap.NewFromStringMap(map[string]any{
+		m := map[string]any{
 			"extensions": map[string]any{"pprof/custom": nil},
-		})
+		}
 		// Found (so the caller must not add a duplicate), left unwired, but no
 		// longer silent: a warning is emitted.
-		assert.True(t, c.reuseExtension(conf, "pprof"))
-		assert.Nil(t, conf.Get("service::extensions"))
+		assert.True(t, c.reuseExtension(m, "pprof"))
+		_, hasService := m["service"]
+		assert.False(t, hasService)
 		assert.NotEmpty(t, filterLogsBySubstring(logs, "Could not wire existing extension"))
 	})
 }

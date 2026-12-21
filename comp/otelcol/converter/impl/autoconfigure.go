@@ -9,12 +9,9 @@ package converterimpl
 import (
 	"context"
 	"slices"
-	"strings"
 
-	"go.opentelemetry.io/collector/confmap"
+	"github.com/DataDog/datadog-agent/pkg/util/confmaputils"
 )
-
-var ddAutoconfiguredSuffix = "dd-autoconfigured"
 
 const (
 	defaultSite = "datadoghq.com"
@@ -29,7 +26,7 @@ type component struct {
 }
 
 // Applies selected feature changes
-func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
+func (c *ddConverter) enhanceConfig(ctx context.Context, conf confmaputils.ConfMap) {
 	var enabledFeatures []string
 	// If not specified, assume all features are enabled (ocb tests will not have coreConfig)
 	if c.coreConfig != nil {
@@ -158,11 +155,11 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 // In connected mode the core Datadog Agent already collects host metrics, so the
 // hostmetrics receiver will produce duplicate or conflicting metric names once
 // the otel. prefix remapping is disabled.
-func (c *ddConverter) warnIfHostmetricsInConnectedMode(conf *confmap.Conf) {
+func (c *ddConverter) warnIfHostmetricsInConnectedMode(conf confmaputils.ConfMap) {
 	if c.coreConfig == nil || c.coreConfig.GetBool("otel_standalone") {
 		return
 	}
-	if receivers := findComps(conf.ToStringMap(), "host_metrics", "receivers"); len(receivers) > 0 {
+	if receivers := findComps(conf, "host_metrics", "receivers"); len(receivers) > 0 {
 		if c.logger != nil {
 			c.logger.Warn("The hostmetrics receiver is enabled but the OTel Agent is running " +
 				"in connected mode (DD_OTEL_STANDALONE=false). In connected mode, the core " +
@@ -181,11 +178,6 @@ func (c *ddConverter) resolvedSite() string {
 	return defaultSite
 }
 
-func componentName(fullName string) string {
-	base, _, _ := strings.Cut(fullName, "/")
-	return base
-}
-
 // deprecatedTypeAliases maps the current type of a component the converter looks
 // up to the deprecated alias the collector still accepts for it
 // (WithDeprecatedTypeAlias). A config may use either name.
@@ -197,7 +189,7 @@ var deprecatedTypeAliases = map[string]string{
 // isComponentType reports whether fullName (<type> or <type>/<name>) has type
 // under its current name or its deprecated alias.
 func isComponentType(fullName, typ string) bool {
-	base := componentName(fullName)
+	base := confmaputils.ComponentName(fullName)
 	alias, ok := deprecatedTypeAliases[typ]
 	return base == typ || (ok && base == alias)
 }
@@ -238,7 +230,7 @@ func pipelineExportsTo(componentsMap map[string]any, t exporterTarget) bool {
 		return false
 	}
 	for _, exporter := range exporters {
-		if s, ok := exporter.(string); ok && slices.Contains(t.exporters, componentName(s)) {
+		if s, ok := exporter.(string); ok && slices.Contains(t.exporters, confmaputils.ComponentName(s)) {
 			return true
 		}
 	}
@@ -252,7 +244,7 @@ func pipelineHasOtherExporter(componentsMap map[string]any, t exporterTarget) bo
 		return false
 	}
 	for _, exporter := range exporters {
-		if s, ok := exporter.(string); ok && !slices.Contains(t.exporters, componentName(s)) {
+		if s, ok := exporter.(string); ok && !slices.Contains(t.exporters, confmaputils.ComponentName(s)) {
 			return true
 		}
 	}
@@ -286,25 +278,20 @@ func pipelineHasProcessor(componentsMap map[string]any, name string) bool {
 // processor that rewrites data — e.g. cumulativetodelta changing metric temporality —
 // also alters what the other exporter receives. This is the user's pipeline
 // topology to own; we surface it loudly and let them split the pipeline if unintended.
-func (c *ddConverter) addProcessorToPipelines(conf *confmap.Conf, comp component, pt pipelineType, t exporterTarget, warnOnMixedExporters bool) {
-	stringMapConf := conf.ToStringMap()
-	service, ok := stringMapConf["service"].(map[string]any)
-	if !ok {
-		return
-	}
-	pipelinesMap, ok := service["pipelines"].(map[string]any)
+func (c *ddConverter) addProcessorToPipelines(conf confmaputils.ConfMap, comp component, pt pipelineType, t exporterTarget, warnOnMixedExporters bool) {
+	pipelinesMap, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service::pipelines")
 	if !ok {
 		return
 	}
 
 	componentAddedToConfig := false
 	for pipelineName, components := range pipelinesMap {
-		// Restrict to the requested pipeline type when one is set. componentName
+		// Restrict to the requested pipeline type when one is set. ComponentName
 		// strips any "/<name>" suffix so both "metrics" and "metrics/foo" match.
 		// A malformed single pipeline is skipped, not fatal to the whole pass —
 		// otherwise map-iteration order would nondeterministically drop injection
 		// into the remaining (valid) pipelines.
-		if pt != pipelineAll && componentName(pipelineName) != string(pt) {
+		if pt != pipelineAll && confmaputils.ComponentName(pipelineName) != string(pt) {
 			continue
 		}
 		componentsMap, ok := components.(map[string]any)
@@ -338,83 +325,33 @@ func (c *ddConverter) addProcessorToPipelines(conf *confmap.Conf, comp component
 
 // addComponentToConfig adds comp to the collector config. It supports receivers,
 // processors, exporters and extensions.
-func addComponentToConfig(conf *confmap.Conf, comp component) {
-	stringMapConf := conf.ToStringMap()
-
-	components, present := stringMapConf[comp.Type]
-	if present {
-		componentsMap, ok := components.(map[string]any)
-		if !ok {
-			if components == nil {
-				// components map is nil. It is defined but section is empty.
-				// need to create map manually
-
-				componentsMap = make(map[string]any)
-				stringMapConf[comp.Type] = componentsMap
-			} else {
-				return
-			}
-		}
-		componentsMap[comp.EnhancedName] = comp.Config
-	} else {
-		stringMapConf[comp.Type] = map[string]any{
-			comp.EnhancedName: comp.Config,
-		}
+func addComponentToConfig(conf confmaputils.ConfMap, comp component) {
+	compsMap, err := confmaputils.Ensure[confmaputils.ConfMap](conf, comp.Type)
+	if err != nil {
+		return
 	}
-
-	*conf = *confmap.NewFromStringMap(stringMapConf)
+	compsMap[comp.EnhancedName] = comp.Config
 }
 
 // addComponentToPipeline adds comp into pipelineName. If pipelineName does not exist,
 // it creates it. It only supports receivers, processors and exporters.
-func addComponentToPipeline(conf *confmap.Conf, comp component, pipelineName string) {
-	stringMapConf := conf.ToStringMap()
-	service, ok := stringMapConf["service"]
-	if !ok {
+func addComponentToPipeline(conf confmaputils.ConfMap, comp component, pipelineName string) {
+	pipeline, err := confmaputils.Ensure[confmaputils.ConfMap](conf, "service::pipelines::"+pipelineName)
+	if err != nil {
 		return
 	}
-	serviceMap, ok := service.(map[string]any)
-	if !ok {
+	slot, err := confmaputils.Ensure[[]any](pipeline, comp.Type)
+	if err != nil {
 		return
 	}
-	pipelines, ok := serviceMap["pipelines"]
-	if !ok {
-		return
-	}
-	pipelinesMap, ok := pipelines.(map[string]any)
-	if !ok {
-		return
-	}
-	_, ok = pipelinesMap[pipelineName]
-	if !ok {
-		pipelinesMap[pipelineName] = map[string]any{}
-	}
-	pipelineMap, ok := pipelinesMap[pipelineName].(map[string]any)
-	if !ok {
-		return
-	}
-
-	_, ok = pipelineMap[comp.Type]
-	if !ok {
-		pipelineMap[comp.Type] = []any{}
-	}
-	if pipelineOfTypeSlice, ok := pipelineMap[comp.Type].([]any); ok {
-		pipelineOfTypeSlice = append(pipelineOfTypeSlice, comp.EnhancedName)
-		pipelineMap[comp.Type] = pipelineOfTypeSlice
-	}
-
-	*conf = *confmap.NewFromStringMap(stringMapConf)
+	pipeline[comp.Type] = append(slot, comp.EnhancedName)
 }
 
 // findComps finds and returns the components of type compName (or its deprecated
 // alias) and their configs in a string conf map.
 // Component can be receivers, processors, connectors or exporters.
-func findComps(stringMapConf map[string]any, compName string, compType string) map[string]map[string]any {
-	comps, ok := stringMapConf[compType]
-	if !ok {
-		return nil
-	}
-	compsMap, ok := comps.(map[string]any)
+func findComps(conf confmaputils.ConfMap, compName string, compType string) map[string]map[string]any {
+	compsMap, ok := confmaputils.Get[confmaputils.ConfMap](conf, compType)
 	if !ok {
 		return nil
 	}
