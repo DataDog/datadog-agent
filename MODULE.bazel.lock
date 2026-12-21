@@ -1621,11 +1621,6 @@
           "version": "v1.14.3"
         },
         {
-          "importpath": "cloud.google.com/go/monitoring",
-          "sum": "h1:r/d+JUbyKmJ8b07iznuKfzVzrIXTWxHQ3lBRm3x2LlY=",
-          "version": "v1.30.0"
-        },
-        {
           "importpath": "cloud.google.com/go/networkconnectivity",
           "sum": "h1:YsVhG71ZC4FkqCP2oCI55x/JeGFyd7738Lt8iNTrzJw=",
           "version": "v1.16.1"
@@ -2161,11 +2156,6 @@
           "version": "v1.28.2"
         },
         {
-          "importpath": "github.com/oklog/run",
-          "sum": "h1:O8x3yXwah4A73hJdlrwo/2X6J62gE5qTMusH0dvz60E=",
-          "version": "v1.2.0"
-        },
-        {
           "importpath": "github.com/open-feature/go-sdk",
           "sum": "h1:+Ge8LAJjqDwQBqAWaWiTbnsiJ22d5SPQq7/hOiBwpqM=",
           "version": "v1.18.0"
@@ -2326,11 +2316,6 @@
           "version": "v0.37.4"
         },
         {
-          "importpath": "github.com/VividCortex/ewma",
-          "sum": "h1:f58SaIzcDXrSy3kWaHNvuJgJ3Nmz59Zji6XoJR/q1ow=",
-          "version": "v1.2.0"
-        },
-        {
           "importpath": "github.com/acomagu/bufpipe",
           "sum": "h1:fxAGrHZTgQ9w5QqVItgzwj235/uYZYgbXitB+dLupOk=",
           "version": "v1.0.3"
@@ -2346,24 +2331,9 @@
           "version": "v0.5.0"
         },
         {
-          "importpath": "github.com/census-instrumentation/opencensus-proto",
-          "sum": "h1:iKLQ0xPNFxR/2hzXZMrBo8f1j86j5WHzznCCQxV/b8g=",
-          "version": "v0.4.1"
-        },
-        {
           "importpath": "github.com/charmbracelet/x/exp/golden",
           "sum": "h1:pk6gmGpCE7F3FcjaOEKYriCvpmIN4+6OS/RD0vm4uIA=",
           "version": "v0.0.0-20250806222409-83e3a29d542f"
-        },
-        {
-          "importpath": "github.com/chzyer/logex",
-          "sum": "h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=",
-          "version": "v1.2.1"
-        },
-        {
-          "importpath": "github.com/chzyer/test",
-          "sum": "h1:p3BQDXSxOhOG0P9z6/hGnII4LGiEPOYBhs8asl/fC04=",
-          "version": "v1.0.0"
         },
         {
           "importpath": "github.com/cloudwego/base64x",
@@ -2391,16 +2361,6 @@
           "version": "v0.8.0"
         },
         {
-          "importpath": "github.com/emersion/go-sasl",
-          "sum": "h1:oP4q0fw+fOSWn3DfFi4EXdT+B+gTtzx8GC9xsc26Znk=",
-          "version": "v0.0.0-20241020182733-b788ff22d5a6"
-        },
-        {
-          "importpath": "github.com/emersion/go-smtp",
-          "sum": "h1:g6AfoF140mvW0vLNPD/LuCBLEAdlxOjIXqbIkJIS6Wk=",
-          "version": "v0.24.0"
-        },
-        {
           "importpath": "github.com/gin-contrib/sse",
           "sum": "h1:n0w2GMuUpWDVp7qSpvze6fAu9iRxJY4Hmj6AmBOU05w=",
           "version": "v1.1.0"
@@ -2411,11 +2371,6 @@
           "version": "v10.30.1"
         },
         {
-          "importpath": "github.com/goccmack/gocc",
-          "sum": "h1:PHv20lcM1Erz+kovS+c07DnDFp6X5cvghndtTXuEyfE=",
-          "version": "v1.0.2"
-        },
-        {
           "importpath": "github.com/google/addlicense",
           "sum": "h1:W+DP4A639JGkcwBGMDvjSurZHvaq2FN0pP7se9czsKA=",
           "version": "v1.2.0"
@@ -2424,11 +2379,6 @@
           "importpath": "github.com/google/go-configfs-tsm",
           "sum": "h1:SG12DWUUM5igxm+//YX5Yq4vhdoRnOG9HkCodkOn+YU=",
           "version": "v0.3.3-0.20240919001351-b4b5b84fdcbc"
-        },
-        {
-          "importpath": "github.com/google/licenseclassifier",
-          "sum": "h1:8THAWyz8RWzYr1KHeDWUTxx4Sl2kIzKDRDxhcr4lhww=",
-          "version": "v0.0.0-20250213175939-b5d1a3369749"
         },
         {
           "importpath": "github.com/gookit/color",
@@ -2456,11 +2406,6 @@
           "version": "v0.3.0"
         },
         {
-          "importpath": "github.com/mozilla/tls-observatory",
-          "sum": "h1:gOlpekCwR+xjqedQsHo1c7aUSixaQUIe3sAcEeDCMLc=",
-          "version": "v0.0.0-20250923143331-eef96233227e"
-        },
-        {
           "importpath": "github.com/ncw/swift",
           "sum": "h1:luHjjTNtekIEvHg5KdAFIBaH7bWfNkefwFnpDffSIks=",
           "version": "v1.0.53"
@@ -2469,11 +2414,6 @@
           "importpath": "github.com/nsf/jsondiff",
           "sum": "h1:4YV96Dzy2csSnhzl14/Qk5YsSrKAQusGsIADDn/4/g8=",
           "version": "v0.0.0-20260207060731-8e8d90c4c0ac"
-        },
-        {
-          "importpath": "github.com/openshift/build-machinery-go",
-          "sum": "h1:+Sp5GGnjHDhT/a/nQ1xdp43UscBMr7G5wxsYotyhzJ4=",
-          "version": "v0.0.0-20250530140348-dc5b2804eeee"
         },
         {
           "importpath": "github.com/oschwald/geoip2-golang",
@@ -2486,19 +2426,9 @@
           "version": "v1.11.0"
         },
         {
-          "importpath": "github.com/segmentio/asm",
-          "sum": "h1:DTNbBqs57ioxAD4PrArqftgypG4/qNpXoJx8TVXxPR0=",
-          "version": "v1.2.1"
-        },
-        {
           "importpath": "github.com/yuin/goldmark",
           "sum": "h1:fVcFKWvrslecOb/tg+Cc05dkeYx540o0FuFt3nUVDoE=",
           "version": "v1.4.13"
-        },
-        {
-          "importpath": "go.elastic.co/go-licence-detector",
-          "sum": "h1:B/SQPnz1gFJMcqogZPhgmq9RSOrHPnlQ0csxjUZnsW0=",
-          "version": "v0.10.0"
         },
         {
           "importpath": "gocloud.dev",
@@ -2511,24 +2441,64 @@
           "version": "v0.49.0"
         },
         {
-          "importpath": "modernc.org/ccgo/v3",
-          "sum": "h1:KbDR3ZAVU+wiLyMESPtbtE/Add4elztFyfsWoNTgxS0=",
-          "version": "v3.16.15"
-        },
-        {
-          "importpath": "periph.io/x/host/v3",
-          "sum": "h1:g4g5xE1XZtDiGl1UAJaUur1aT7uNiFLMkyMEiZ7IHII=",
-          "version": "v3.8.5"
-        },
-        {
           "importpath": "sigs.k8s.io/kubectl-validate",
           "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
           "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
         },
         {
-          "importpath": "github.com/envoyproxy/go-control-plane",
-          "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
-          "version": "v0.14.1-0.20260409050421-3f47accd6e14"
+          "importpath": "cloud.google.com/go/firestore",
+          "sum": "h1:cuydCaLS7Vl2SatAeivXyhbhDEIR8BDmtn4egDhIn2s=",
+          "version": "v1.18.0"
+        },
+        {
+          "importpath": "contrib.go.opencensus.io/exporter/stackdriver",
+          "sum": "h1:xRc46S76eyn4ZF3jWX8I+aUSKVLw5EQ1aDvHwfV5W1o=",
+          "version": "v0.13.15-0.20230702191903-2de6d2748484"
+        },
+        {
+          "importpath": "github.com/PuerkitoBio/goquery",
+          "sum": "h1:mqHbjD7Jmnul4DTR24LKTjo1uUmHUh072kteGV+xpFM=",
+          "version": "v1.13.0"
+        },
+        {
+          "importpath": "github.com/andybalholm/cascadia",
+          "sum": "h1:vM2lgh0Vru9Vwyfm4cQqWP2HHMW0u0+2PAW7Q38Qufg=",
+          "version": "v1.3.4"
+        },
+        {
+          "importpath": "github.com/aws/amazon-vpc-resource-controller-k8s",
+          "sum": "h1:S6fvZf7+Xjho4LLo2AdxT3x9yaOJ37Ly/eGQd+ASWi4=",
+          "version": "v1.8.2"
+        },
+        {
+          "importpath": "github.com/aws/aws-sdk-go-v2/service/fis",
+          "sum": "h1:Y0lAiBT92SPZEAu0sXrRYBQdhsem6vS5yoxBwj5I4Xs=",
+          "version": "v1.46.1"
+        },
+        {
+          "importpath": "github.com/bits-and-blooms/bitset",
+          "sum": "h1:qcrftZUVBIwfs+m+nhoCBAPT+ZPZZjti8SbHbDQQkZ4=",
+          "version": "v1.24.6"
+        },
+        {
+          "importpath": "github.com/google/go-jsonnet",
+          "sum": "h1:43Bk3K4zMRP/aAZm9Po2uSEjY6ALCkYUVIcz9HLGMvA=",
+          "version": "v0.21.0"
+        },
+        {
+          "importpath": "github.com/kr/pty",
+          "sum": "h1:VkoXIwSboBpnk99O/KFauAEILuNHv5DVFKZMBN/gUgw=",
+          "version": "v1.1.1"
+        },
+        {
+          "importpath": "github.com/quic-go/qpack",
+          "sum": "h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=",
+          "version": "v0.6.0"
+        },
+        {
+          "importpath": "sigs.k8s.io/kind",
+          "sum": "h1:ZSUh6/kpab6fiowT6EqL4k8xSbedI2NWxyuUOtoPFe4=",
+          "version": "v0.19.0"
         }
       ],
       "required_mod_files_v1": [
