@@ -137,7 +137,6 @@ func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
 	client.FailureReason = "RPC unavailable"
 	component.pollHealth(context.Background())
 	require.True(t, proto.Equal(want, store.GetIssue(id)))
-	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
 	require.Empty(t, store.ResolvedIDs())
 
 	client.FailureReason = ""
@@ -145,8 +144,9 @@ func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
 	component.pollHealth(context.Background())
 	require.Nil(t, store.GetIssue(id))
 	require.Equal(t, []string{id}, store.ResolvedIDs())
-	count, _ := store.GetAllIssues()
-	require.Equal(t, 2, count)
+	for _, otherID := range []string{gpuenvironment.SystemProbeDataIssueID, "another-host"} {
+		require.NotNil(t, store.GetIssue(otherID))
+	}
 	component.pollHealth(context.Background())
 	require.Equal(t, []string{id}, store.ResolvedIDs())
 }
@@ -167,8 +167,8 @@ func TestHealthPollSkipsInvalidReports(t *testing.T) {
 			}
 			addHealthTestAgent(registry, owner, report)
 			component.pollHealth(context.Background())
-			count, _ := store.GetAllIssues()
-			require.Zero(t, count)
+			id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, owner, "test-host")
+			require.Nil(t, store.GetIssue(id))
 			require.Empty(t, store.ResolvedIDs())
 		})
 	}
@@ -181,7 +181,6 @@ func TestHealthPollKeepsOwnershipAcrossRegistrationGaps(t *testing.T) {
 	component.pollHealth(context.Background())
 	delete(registry.agents, client.SessionID)
 	component.pollHealth(context.Background())
-	require.Contains(t, component.healthReported[flavor.SystemProbe], id, "disconnecting is not a recovery")
 	require.Empty(t, store.ResolvedIDs())
 	require.NotNil(t, store.GetIssue(id))
 
@@ -200,7 +199,6 @@ func TestHealthPollDoesNotOwnRejectedReport(t *testing.T) {
 	client.Reports = nil
 	component.pollHealth(context.Background())
 	require.Nil(t, store.GetIssue(id))
-	require.NotContains(t, component.healthReported[flavor.SystemProbe], id)
 	require.Empty(t, store.ResolvedIDs())
 }
 
@@ -239,7 +237,6 @@ func TestHealthPollKeepsOwnedIssueWhenReportCannotBeBuilt(t *testing.T) {
 	component.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id), "an unbuildable report is not a recovery")
 	require.Empty(t, store.ResolvedIDs())
-	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
 }
 
 func TestHealthPollDisabledGates(t *testing.T) {
@@ -267,8 +264,9 @@ func TestHealthPollDisabledGates(t *testing.T) {
 				component.pollHealth(context.Background())
 				require.NoError(t, lc.Stop(context.Background()))
 				require.Zero(t, registry.callCount())
-				count, _ := store.GetAllIssues()
-				require.Zero(t, count)
+				id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+				require.Nil(t, store.GetIssue(id))
+				require.Empty(t, store.ResolvedIDs())
 			})
 		})
 	}
@@ -338,7 +336,6 @@ func TestHealthPollKeepsOwnedIssueWhenReportCannotBeStored(t *testing.T) {
 	component.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id))
 	require.Empty(t, store.ResolvedIDs())
-	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
 }
 
 func TestHealthPollDiscardsUnregisteredSession(t *testing.T) {
@@ -353,7 +350,6 @@ func TestHealthPollDiscardsUnregisteredSession(t *testing.T) {
 	component.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id))
 	require.Empty(t, store.ResolvedIDs())
-	require.Contains(t, component.healthReported[flavor.SystemProbe], id)
 }
 
 func TestHealthPollResolvesStaleUnregisteredFlavor(t *testing.T) {
@@ -380,7 +376,6 @@ func TestHealthPollResolvesStaleUnregisteredFlavor(t *testing.T) {
 				component.pollHealth(context.Background())
 				require.Equal(t, []string{id}, store.ResolvedIDs())
 				require.Nil(t, store.GetIssue(id))
-				require.NotContains(t, component.healthReported, flavor.SystemProbe)
 				require.NotContains(t, component.lastRegistered, flavor.SystemProbe)
 				component.pollHealth(context.Background())
 				require.Equal(t, []string{id}, store.ResolvedIDs())
@@ -414,7 +409,6 @@ func TestHealthPollNeverOwnsLocalIssue(t *testing.T) {
 		)
 		client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
 		component.pollHealth(context.Background())
-		require.NotContains(t, component.healthReported[flavor.SystemProbe], id)
 		client.Reports = nil
 		component.pollHealth(context.Background())
 		delete(registry.agents, client.SessionID)
@@ -423,4 +417,51 @@ func TestHealthPollNeverOwnsLocalIssue(t *testing.T) {
 		require.NotNil(t, store.GetIssue(id))
 		require.NotContains(t, store.ResolvedIDs(), id)
 	})
+}
+
+func TestHealthPollFlavorFailureReportsBuiltIssuesWithoutResolvingOthers(t *testing.T) {
+	for _, failure := range []string{"session", "build"} {
+		t.Run(failure, func(t *testing.T) {
+			component, store, registry := newHealthTestComponent(t)
+			owner := "remotehealth:" + flavor.SystemProbe
+			require.NoError(t, store.ReconcileIssues(owner, []*healthplatform.Issue{{Id: "omitted", IssueName: "other"}}))
+			reporting := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+			failed := addHealthTestAgent(registry, flavor.SystemProbe)
+			if failure == "session" {
+				failed.FailureReason = "RPC unavailable"
+			} else {
+				report := healthTestReport()
+				report.Context = nil
+				failed.Reports = []*healthprovider.HealthIssueReport{report}
+			}
+			component.pollHealth(context.Background())
+			id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+			require.NotNil(t, store.GetIssue(id), "successful reports still apply")
+			require.NotNil(t, store.GetIssue("omitted"), "any failure prevents reconciliation of the flavor")
+			require.Empty(t, store.ResolvedIDs())
+
+			reporting.Reports = nil
+			failed.FailureReason = ""
+			failed.Reports = nil
+			component.pollHealth(context.Background())
+			require.Nil(t, store.GetIssue(id), "issues first seen during a partial poll are resolved on recovery")
+			require.Nil(t, store.GetIssue("omitted"))
+			require.ElementsMatch(t, []string{id, "omitted"}, store.ResolvedIDs())
+		})
+	}
+}
+
+func TestHealthPollDoesNotRepeatManualResolution(t *testing.T) {
+	component, store, registry := newHealthTestComponent(t)
+	client := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
+	id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+	component.pollHealth(context.Background())
+	require.NoError(t, store.ResolveIssue(id))
+	client.Reports = nil
+	component.pollHealth(context.Background())
+	require.Equal(t, []string{id}, store.ResolvedIDs())
+	require.NoError(t, store.ReportIssue(&healthplatform.Issue{Id: id, IssueName: gpuenvironment.SystemProbeDataIssueName}))
+	component.pollHealth(context.Background())
+	require.Nil(t, store.GetIssue(id), "plain reports preserve ownership after resolution")
+	require.Equal(t, []string{id, id}, store.ResolvedIDs())
 }

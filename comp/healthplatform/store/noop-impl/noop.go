@@ -43,6 +43,16 @@ func (n *NoopHealthPlatform) ReportIssue(_ *healthplatformpayload.Issue) error {
 	return nil
 }
 
+// ReportOwnedIssues does nothing when the health platform is disabled.
+func (n *NoopHealthPlatform) ReportOwnedIssues(_ string, _ []*healthplatformpayload.Issue) error {
+	return nil
+}
+
+// ReconcileIssues does nothing when the health platform is disabled.
+func (n *NoopHealthPlatform) ReconcileIssues(_ string, _ []*healthplatformpayload.Issue) error {
+	return nil
+}
+
 // GetAllIssues returns empty results when the health platform is disabled.
 func (n *NoopHealthPlatform) GetAllIssues() (int, map[string]*healthplatformpayload.Issue) {
 	return 0, make(map[string]*healthplatformpayload.Issue)

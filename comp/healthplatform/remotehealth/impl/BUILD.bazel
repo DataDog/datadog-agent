@@ -16,6 +16,7 @@ go_library(
         "//comp/healthplatform/issues",
         "//comp/healthplatform/remotehealth/def",
         "//comp/healthplatform/store/def",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
     ],
 )
 

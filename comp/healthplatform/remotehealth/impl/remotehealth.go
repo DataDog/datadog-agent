@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 
+	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -47,7 +49,6 @@ type remoteHealth struct {
 	healthStore    healthstore.Component
 	issueRegistry  issueregistry.Component
 	hostname       hostname.Component
-	healthReported map[string]map[string]struct{}
 	lastRegistered map[string]time.Time
 	interval       time.Duration
 }
@@ -57,7 +58,6 @@ func NewComponent(reqs Requires) Provides {
 	r := &remoteHealth{
 		conf: reqs.Config, log: reqs.Log, registry: reqs.Registry,
 		healthStore: reqs.HealthStore, issueRegistry: reqs.IssueRegistry, hostname: reqs.Hostname,
-		healthReported: make(map[string]map[string]struct{}),
 		lastRegistered: make(map[string]time.Time),
 		interval:       reqs.Config.GetDuration("health_platform.remote_poll_interval"),
 	}
@@ -120,7 +120,7 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 		registeredFlavors[agent.Flavor] = true
 		r.lastRegistered[agent.Flavor] = now
 	}
-	reportedByFlavor := make(map[string]map[string]struct{})
+	reportedByFlavor := make(map[string][]*healthplatformpayload.Issue)
 	failedFlavors := make(map[string]bool)
 	for _, result := range results {
 		if ctx.Err() != nil {
@@ -133,38 +133,37 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 			failedFlavors[result.Flavor] = true
 			continue
 		}
-		if reportedByFlavor[result.Flavor] == nil {
-			reportedByFlavor[result.Flavor] = make(map[string]struct{})
+		built, failed := r.buildRemoteHealth(result, host)
+		reportedByFlavor[result.Flavor] = append(reportedByFlavor[result.Flavor], built...)
+		if failed {
+			failedFlavors[result.Flavor] = true
 		}
-		r.reportRemoteHealth(result, host, reportedByFlavor[result.Flavor])
 	}
 	for agentFlavor, reported := range reportedByFlavor {
-		// A failed session of the same flavor may still report the owned issues, so keep them.
 		if failedFlavors[agentFlavor] {
-			for id := range r.healthReported[agentFlavor] {
-				reported[id] = struct{}{}
+			if err := r.healthStore.ReportOwnedIssues("remotehealth:"+agentFlavor, reported); err != nil {
+				r.log.Warnf("Failed to report remote health issues from %s: %v", agentFlavor, err)
 			}
+			continue
 		}
-		for id := range r.healthReported[agentFlavor] {
-			if _, present := reported[id]; !present {
-				_ = r.healthStore.ResolveIssue(id)
-			}
+		if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported); err != nil {
+			r.log.Warnf("Failed to reconcile remote health issues from %s: %v", agentFlavor, err)
 		}
-		r.healthReported[agentFlavor] = reported
 	}
 	staleAfter := 10 * r.interval
-	for agentFlavor, owned := range r.healthReported {
-		if !registeredFlavors[agentFlavor] && now.Sub(r.lastRegistered[agentFlavor]) > staleAfter {
-			for id := range owned {
-				_ = r.healthStore.ResolveIssue(id)
+	for agentFlavor, lastRegistered := range r.lastRegistered {
+		if !registeredFlavors[agentFlavor] && now.Sub(lastRegistered) > staleAfter {
+			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, nil); err != nil {
+				r.log.Warnf("Failed to reconcile stale remote health issues from %s: %v", agentFlavor, err)
 			}
-			delete(r.healthReported, agentFlavor)
 			delete(r.lastRegistered, agentFlavor)
 		}
 	}
 }
 
-func (r *remoteHealth) reportRemoteHealth(result remoteagentregistry.HealthData, host string, reported map[string]struct{}) {
+func (r *remoteHealth) buildRemoteHealth(result remoteagentregistry.HealthData, host string) ([]*healthplatformpayload.Issue, bool) {
+	var built []*healthplatformpayload.Issue
+	failed := false
 	for _, report := range result.Reports {
 		name := report.GetIssueName()
 		template, found := r.issueRegistry.GetTemplate(name)
@@ -177,14 +176,10 @@ func (r *remoteHealth) reportRemoteHealth(result remoteagentregistry.HealthData,
 			r.log.Warnf("Remote health issue %q from %s has no ID prefix", name, result.Flavor)
 			continue
 		}
-		id := issues.RemoteIssueID(prefixer.IDPrefix(), result.Flavor, host)
-		if _, owned := r.healthReported[result.Flavor][id]; owned {
-			// A report that cannot be built or stored is still a report, not a recovery.
-			reported[id] = struct{}{}
-		}
 		issue, err := template.BuildIssue(report.GetContext())
 		if err != nil {
 			r.log.Warnf("Failed to build remote health issue %q: %v", name, err)
+			failed = true
 			continue
 		}
 		for _, tag := range report.GetTags() {
@@ -192,11 +187,8 @@ func (r *remoteHealth) reportRemoteHealth(result remoteagentregistry.HealthData,
 				issue.Tags = append(issue.Tags, tag)
 			}
 		}
-		issue.Id = id
-		if err := r.healthStore.ReportIssue(issue); err != nil {
-			r.log.Warnf("Failed to report remote health issue %q: %v", name, err)
-			continue
-		}
-		reported[id] = struct{}{}
+		issue.Id = issues.RemoteIssueID(prefixer.IDPrefix(), result.Flavor, host)
+		built = append(built, issue)
 	}
+	return built, failed
 }

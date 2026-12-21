@@ -29,7 +29,7 @@ Use **Path A** when you want to delegate detection logic and evaluation scheduli
 
 The Remote Agent Registry (RaR) transports on-demand health queries through `GetRegisteredAgentHealth`; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls registered health providers every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when the registry, health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
 
-It builds each report from the Core's registered template for its issue name, adds report tags, and calls `ReportIssue` with `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. Reports are aggregated by agent flavor; a successful poll resolves only IDs that flavor previously reported and now omits, provided none of its sessions failed. RPC failures and short registration gaps preserve ownership, and build or store failures retain already-owned IDs. Flavors unregistered for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. Reports are aggregated by agent flavor; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues`, resolving only that owner’s omitted active or pending issues. If any session or issue build fails, the poll calls `ReportOwnedIssues` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Flavors unregistered for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
 
 Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without the registry do not poll.
 
@@ -43,7 +43,7 @@ Sub-package roles:
 | `issueregistry/` | Consumes the `healthplatform_issue` Fx value group into a `Registry` at startup |
 | `runner/` | Executes `HealthCheckFunc`, translates `IssueReport` → proto `Issue` via the registry (falls back to a minimal proto when no template is registered) |
 | `scheduler/` | Drives periodic checks on a timer |
-| `remotehealth/` | Polls RaR health providers, builds and reports issues, and owns IDs for reconciliation |
+| `remotehealth/` | Polls RaR health providers, builds issues, and reconciles them through the store |
 | `store/` | Persists the current issue set across agent restarts |
 | `egress/` | Periodically fetches issues from the store and sends them |
 | `forwarder/` | Stateless HTTP client; POSTs a `HealthReport` to the Datadog intake |

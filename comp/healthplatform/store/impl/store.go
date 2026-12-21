@@ -572,20 +572,33 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // It validates and records the issue; the worker enriches and stores it. See
 // healthplatformdef.Component.ReportIssue for the errors.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
+	issue, err := prepareIssue(issue)
+	if err != nil {
+		return err
+	}
+	if !h.admitReport(issue) {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
+		return healthplatformdef.ErrQueueFull
+	}
+	return nil
+}
+
+// prepareIssue validates and copies a report, normalizing unknown severities.
+func prepareIssue(issue *healthplatform.Issue) (*healthplatform.Issue, error) {
 	if issue == nil {
-		return errors.New("issue cannot be nil")
+		return nil, errors.New("issue cannot be nil")
 	}
 	if issue.Id == "" {
-		return errors.New("issue id cannot be empty")
+		return nil, errors.New("issue id cannot be empty")
 	}
 	if issue.IssueName == "" {
-		return errors.New("issue name cannot be empty")
+		return nil, errors.New("issue name cannot be empty")
 	}
 
 	// IssueName and IssueType become telemetry labels, and Prometheus panics on a label that isn't valid UTF-8.
 	// Other fields may hold such strings: egress sends the report as JSON, which replaces the invalid bytes.
 	if !utf8.ValidString(issue.IssueName) || !utf8.ValidString(issue.IssueType) {
-		return fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
+		return nil, fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
 	}
 
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
@@ -595,11 +608,85 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	if _, ok := healthplatform.IssueSeverity_name[int32(issue.Severity)]; !ok {
 		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
 	}
-	if !h.admitReport(issue) {
-		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
-		return healthplatformdef.ErrQueueFull
+	return issue, nil
+}
+
+// ReconcileIssues reports the owner's snapshot and resolves its omitted active or pending issues.
+func (h *healthPlatformImpl) ReconcileIssues(owner string, issues []*healthplatform.Issue) error {
+	return h.reconcile(owner, issues, true)
+}
+
+// ReportOwnedIssues reports issues for owner without resolving any omitted issues.
+func (h *healthPlatformImpl) ReportOwnedIssues(owner string, issues []*healthplatform.Issue) error {
+	return h.reconcile(owner, issues, false)
+}
+
+func (h *healthPlatformImpl) reconcile(owner string, issues []*healthplatform.Issue, resolveOmitted bool) error {
+	if owner == "" {
+		return errors.New("issue owner cannot be empty")
 	}
-	return nil
+	var errs []error
+	prepared := make(map[string]*healthplatform.Issue, len(issues))
+	reported := make(map[string]struct{}, len(issues))
+	var order []string
+	for _, issue := range issues {
+		if issue.GetId() != "" {
+			reported[issue.Id] = struct{}{}
+		}
+		issue, err := prepareIssue(issue)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if prepared[issue.Id] == nil {
+			order = append(order, issue.Id)
+		}
+		prepared[issue.Id] = issue
+	}
+
+	h.pendingMu.Lock()
+	if h.phase == phaseStopping {
+		h.pendingMu.Unlock()
+		h.countDropped("report_issue", "the store is stopping")
+		return errors.Join(append(errs, healthplatformdef.ErrQueueFull)...)
+	}
+	var droppedReports []string
+	for _, id := range order {
+		issue := prepared[id]
+		if h.admitReportLocked(issue) {
+			h.pendingState.entries[id].owner = owner
+		} else {
+			droppedReports = append(droppedReports, issue.IssueType)
+		}
+	}
+	droppedResolutions := 0
+	if resolveOmitted && h.phase == phaseLoaded {
+		var omitted []string
+		for id, entry := range h.pendingState.entries {
+			_, present := reported[id]
+			if entry.owner == owner && !present &&
+				((entry.base == baseHeld && entry.pending != pendingResolve) || entry.pending == pendingReport) {
+				omitted = append(omitted, id)
+			}
+		}
+		for _, id := range omitted {
+			if !h.admitResolutionLocked(id) {
+				droppedResolutions++
+			}
+		}
+	}
+	h.pendingMu.Unlock()
+
+	for _, issueType := range droppedReports {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issueType+" issues are pending")
+	}
+	for range droppedResolutions {
+		h.countDropped("resolve_issue", "the store is stopping, or too many resolutions of unknown issues are pending")
+	}
+	if len(droppedReports) > 0 || droppedResolutions > 0 {
+		errs = append(errs, healthplatformdef.ErrQueueFull)
+	}
+	return errors.Join(errs...)
 }
 
 // applyReport enriches and stores a queued issue. Runs on the worker.

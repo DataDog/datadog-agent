@@ -52,6 +52,7 @@ The enum also retains three deprecated values for wire compatibility with older 
 The state machine in the store (`store/impl/store.go`):
 - Any `ReportIssue` call sets or keeps the issue `ACTIVE` and updates `LastSeen`.
 - `ResolveIssue` transitions to `RESOLVED` and sets `ResolvedAt`.
+- `ReconcileIssues(owner, issues)` reports an owner’s snapshot and, after restore, resolves its omitted active or pending issues.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
 These calls never block their caller, since the store cannot know which callers are on a critical
@@ -219,7 +220,7 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 
 The Remote Agent Registry (RaR) transports on-demand health queries through `GetRegisteredAgentHealth`; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls registered health providers every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when the registry, health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
 
-It builds each report from the Core's registered template for its issue name, adds report tags, and calls `ReportIssue` with `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. Reports are aggregated by agent flavor; a successful poll resolves only IDs that flavor previously reported and now omits, provided none of its sessions failed. RPC failures and short registration gaps preserve ownership, and build or store failures retain already-owned IDs. Flavors unregistered for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. Reports are aggregated by agent flavor; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues`, resolving only that owner’s omitted active or pending issues. If any session or issue build fails, the poll calls `ReportOwnedIssues` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Flavors unregistered for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
 
 Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without the registry do not poll.
 

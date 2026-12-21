@@ -60,6 +60,7 @@ const (
 // issueEntry is the admission state of one issue: its base, and the change it has pending on top of it.
 type issueEntry struct {
 	id         string
+	owner      string // opaque reconciliation owner
 	base       entryBase
 	heldName   string    // IssueName, when held
 	resolvedAt time.Time // when resolved
@@ -215,6 +216,11 @@ func (e *issueEntry) startsLifecycle(name string) bool {
 func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
+	return h.admitReportLocked(issue)
+}
+
+// admitReportLocked records the change while the caller holds pendingMu.
+func (h *healthPlatformImpl) admitReportLocked(issue *healthplatform.Issue) bool {
 	if h.phase == phaseStopping {
 		return false
 	}
@@ -258,6 +264,11 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
+	return h.admitResolutionLocked(issueID)
+}
+
+// admitResolutionLocked records the change while the caller holds pendingMu.
+func (h *healthPlatformImpl) admitResolutionLocked(issueID string) bool {
 	if h.phase == phaseStopping {
 		return false
 	}
