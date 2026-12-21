@@ -86,6 +86,12 @@ type FileProvider struct {
 	selectionMode       selectionStrategy
 	shouldLogErrors     bool
 	reachedNumFileLimit bool
+
+	// warningMu orders this provider's open files limit warning updates with Stop: the launcher does
+	// not wait for an in-flight scan when it stops, and that scan must not report the warning again
+	// once Stop withdrew it.
+	warningMu sync.Mutex
+	stopped   bool
 }
 
 // NewFileProvider returns a new Provider
@@ -168,6 +174,12 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 // file launcher of the process (anomaly detection runs its own), so it stays displayed while any of
 // them is at its limit.
 func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int) {
+	p.warningMu.Lock()
+	defer p.warningMu.Unlock()
+
+	if p.stopped {
+		return
+	}
 	if selectedFiles >= p.filesLimit {
 		status.AddSharedGlobalWarning(
 			openFilesLimitWarningType,
@@ -184,11 +196,15 @@ func (p *FileProvider) updateOpenFilesLimitWarning(selectedFiles int) {
 }
 
 // Stop withdraws this provider's open files limit warning, for a launcher that stops while the rest of
-// the process keeps running.
+// the process keeps running. A scan still running when Stop is called leaves the warning alone.
 func (p *FileProvider) Stop() {
 	if p == nil {
 		return
 	}
+	p.warningMu.Lock()
+	defer p.warningMu.Unlock()
+
+	p.stopped = true
 	status.RemoveSharedGlobalWarning(openFilesLimitWarningType, p)
 }
 
@@ -299,7 +315,10 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 		p.reachedNumFileLimit = false
 	}
 
-	p.updateOpenFilesLimitWarning(len(scanKeys))
+	// A cancelled scan is incomplete: it says nothing about the files in use.
+	if ctx.Err() == nil {
+		p.updateOpenFilesLimitWarning(len(scanKeys))
+	}
 
 	return filesToTail
 }

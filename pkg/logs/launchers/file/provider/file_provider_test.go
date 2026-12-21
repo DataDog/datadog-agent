@@ -746,14 +746,57 @@ func TestFilesToTailSharesOpenFilesLimitWarningBetweenProviders(t *testing.T) {
 			scan(providerA, sourcesA)
 			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider B is still at its limit")
 
-			providerB.Stop()
-			assert.Empty(t, status.Get(false).Warnings, "no provider is at its limit any more")
-
-			scan(providerB, sourcesB)
-			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider B reaches its limit again")
 			require.NoError(t, os.Remove(files[2]))
 			scan(providerB, sourcesB)
-			assert.Empty(t, status.Get(false).Warnings)
+			assert.Empty(t, status.Get(false).Warnings, "no provider is at its limit any more")
+
+			require.NoError(t, os.WriteFile(files[0], nil, 0o644))
+			require.NoError(t, os.WriteFile(files[1], nil, 0o644))
+			scan(providerA, sourcesA)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider A reaches its limit again")
+		})
+	}
+}
+
+// TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning checks that a cancelled scan, and a scan
+// that ends after its launcher stopped, leave the warning alone: the launcher does not wait for an
+// in-flight scan when it stops, and a report from a stopped provider would never be withdrawn.
+func TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning(t *testing.T) {
+	const filesLimit = 2
+	limitWarning := []string{fmt.Sprintf(fileLimitWarning, filesLimit)}
+	modes := []struct {
+		name              string
+		wildcardSelection WildcardSelectionStrategy
+	}{
+		{"by_name", WildcardUseFileName},
+		{"by_modification_time", WildcardUseFileModTime},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			fs := newTempFs(t)
+			fs.mkDir("a")
+			fs.createFile("a/1.log")
+			fs.createFile("a/2.log")
+			logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+			status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+			t.Cleanup(status.Clear)
+			fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+
+			fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor())
+			require.Equal(t, limitWarning, status.Get(false).Warnings)
+
+			// With no source left to check the context against, the scan runs to its end.
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			fileProvider.FilesToTail(cancelled, true, nil, auditor.NewMockAuditor())
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "a cancelled scan does not withdraw the warning")
+
+			fileProvider.Stop()
+			assert.Empty(t, status.Get(false).Warnings, "Stop withdraws the warning")
+
+			// A scan still in flight when its launcher stopped.
+			assert.Len(t, fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor()), filesLimit)
+			assert.Empty(t, status.Get(false).Warnings, "a stopped provider does not report the warning again")
 		})
 	}
 }
