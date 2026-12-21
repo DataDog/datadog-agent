@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -153,7 +154,7 @@ func startReflectorTestRun(t *testing.T, instance *KSMConfig, collectors []strin
 		return false, nil, nil
 	})
 
-	k := newKSMCheck(core.NewCheckBase(CheckName), instance, taggerfxmock.SetupFakeTagger(t), nil)
+	k := newKSMCheck(core.NewCheckBase(CheckName), instance, nil, nil)
 	instance.LabelJoins = defaultLabelJoins()
 	k.processLabelJoins()
 	c := &apiserver.APIClient{InformerCl: client, DynamicInformerCl: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())}
@@ -239,18 +240,27 @@ var sentinelFamilies = []string{
 	"kube_horizontalpodautoscaler_ownerref",
 }
 
+func reflectorBubble(t *testing.T, f func(t *testing.T)) {
+	synctest.Test(t, func(t *testing.T) {
+		// The allow/deny filter's regexp2 matches keep a package clock
+		// goroutine alive for a minute; let the bubble's fake time outlast it.
+		// Registered first so it runs after the check is canceled.
+		t.Cleanup(func() { time.Sleep(2 * time.Minute) })
+		f(t)
+	})
+}
+
+// waitForSentinels runs inside a synctest bubble: once every goroutine is
+// durably blocked, the reflectors have listed and are waiting on their watch.
 func waitForSentinels(t *testing.T, run *reflectorTestRun, sentinels []string) []string {
 	t.Helper()
-	var snap []string
-	ok := assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		snap = run.snapshot()
-		names := familyNames(snap)
-		for _, s := range sentinels {
-			assert.True(c, names[s], "missing family %s", s)
+	synctest.Wait()
+	snap := run.snapshot()
+	names := familyNames(snap)
+	for _, s := range sentinels {
+		if !names[s] {
+			t.Fatalf("missing family %s, emitted: %s", s, strings.Join(slices.Sorted(maps.Keys(names)), " "))
 		}
-	}, 30*time.Second, 20*time.Millisecond)
-	if !ok {
-		t.Fatalf("emitted: %s", strings.Join(slices.Sorted(maps.Keys(familyNames(run.snapshot()))), " "))
 	}
 	return snap
 }
@@ -259,54 +269,62 @@ func waitForSentinels(t *testing.T, run *reflectorTestRun, sentinels []string) [
 // standard collector and its extended counterpart cost one List per resource
 // type, not two, and emit exactly the metrics the two separate stores did.
 func TestExtendedGeneratorsShareTheStandardReflector(t *testing.T) {
-	legacy := startReflectorTestRun(t, &KSMConfig{}, mergedResources, true)
-	legacySnap := waitForSentinels(t, legacy, sentinelFamilies)
+	reflectorBubble(t, func(t *testing.T) {
+		legacy := startReflectorTestRun(t, &KSMConfig{}, mergedResources, true)
+		legacySnap := waitForSentinels(t, legacy, sentinelFamilies)
 
-	merged := startReflectorTestRun(t, &KSMConfig{}, mergedResources, false)
-	mergedSnap := waitForSentinels(t, merged, sentinelFamilies)
+		merged := startReflectorTestRun(t, &KSMConfig{}, mergedResources, false)
+		mergedSnap := waitForSentinels(t, merged, sentinelFamilies)
 
-	assert.Equal(t, legacySnap, mergedSnap)
+		assert.Equal(t, legacySnap, mergedSnap)
 
-	for _, res := range mergedResources {
-		require.Eventually(t, func() bool { return legacy.listCount(res) == 2 }, 30*time.Second, 20*time.Millisecond, "legacy wiring lists %s twice", res)
-		assert.Equal(t, 1, merged.listCount(res), "%s must be listed once", res)
-	}
+		for _, res := range mergedResources {
+			assert.Equal(t, 2, legacy.listCount(res), "legacy wiring lists %s twice", res)
+			assert.Equal(t, 1, merged.listCount(res), "%s must be listed once", res)
+		}
 
-	// Delete callbacks are registered per store type, so one store per type
-	// also means the rollout cleanup runs once per delete.
-	for typ, n := range merged.stores {
-		assert.Equal(t, 1, n, "stores of type %s", typ)
-	}
-	assert.Equal(t, 2, legacy.stores["*v1.Deployment"])
+		// Delete callbacks are registered per store type, so one store per type
+		// also means the rollout cleanup runs once per delete.
+		for typ, n := range merged.stores {
+			assert.Equal(t, 1, n, "stores of type %s", typ)
+		}
+		assert.Equal(t, 2, legacy.stores["*v1.Deployment"])
+	})
 }
 
 func TestExtendedGeneratorsShareTheStandardReflector_ClusterUnassigned(t *testing.T) {
-	run := startReflectorTestRun(t, &KSMConfig{PodCollectionMode: clusterUnassignedPodCollection}, []string{"pods"}, false)
-	assert.Equal(t, map[string]int{"*v1.Pod": 1, "*v2.HorizontalPodAutoscaler": 1}, run.stores)
-	require.Eventually(t, func() bool { return run.listCount("pods") > 0 }, 30*time.Second, 20*time.Millisecond)
-	assert.Equal(t, 1, run.listCount("pods"))
+	reflectorBubble(t, func(t *testing.T) {
+		run := startReflectorTestRun(t, &KSMConfig{PodCollectionMode: clusterUnassignedPodCollection}, []string{"pods"}, false)
+		assert.Equal(t, map[string]int{"*v1.Pod": 1, "*v2.HorizontalPodAutoscaler": 1}, run.stores)
+		synctest.Wait()
+		assert.Equal(t, 1, run.listCount("pods"))
+	})
 }
 
 // TestExtendedHPAStoreWithoutStandardCollector pins that the HPA ownerref
 // family keeps its own store when the standard HPA collector is not enabled.
 func TestExtendedHPAStoreWithoutStandardCollector(t *testing.T) {
-	run := startReflectorTestRun(t, &KSMConfig{}, []string{"pods"}, false)
-	waitForSentinels(t, run, []string{"kube_horizontalpodautoscaler_ownerref", "kube_pod_container_resource_with_owner_tag_requests"})
+	reflectorBubble(t, func(t *testing.T) {
+		run := startReflectorTestRun(t, &KSMConfig{}, []string{"pods"}, false)
+		waitForSentinels(t, run, []string{"kube_horizontalpodautoscaler_ownerref", "kube_pod_container_resource_with_owner_tag_requests"})
 
-	assert.Equal(t, map[string]int{"*v1.Pod": 1, "*v2.HorizontalPodAutoscaler": 1}, run.stores)
-	assert.Equal(t, 1, run.listCount("pods"))
-	assert.Equal(t, 1, run.listCount("horizontalpodautoscalers"))
+		assert.Equal(t, map[string]int{"*v1.Pod": 1, "*v2.HorizontalPodAutoscaler": 1}, run.stores)
+		assert.Equal(t, 1, run.listCount("pods"))
+		assert.Equal(t, 1, run.listCount("horizontalpodautoscalers"))
+	})
 }
 
 // TestExtendedPodStoreInClusterAggregatesOnly pins that cluster_aggregates_only
 // still builds only the extended pod store.
 func TestExtendedPodStoreInClusterAggregatesOnly(t *testing.T) {
-	run := startReflectorTestRun(t, &KSMConfig{PodCollectionMode: clusterAggregatesOnlyPodCollection}, []string{"pods"}, false)
-	snap := waitForSentinels(t, run, []string{"kube_pod_container_resource_with_owner_tag_requests"})
+	reflectorBubble(t, func(t *testing.T) {
+		run := startReflectorTestRun(t, &KSMConfig{PodCollectionMode: clusterAggregatesOnlyPodCollection}, []string{"pods"}, false)
+		snap := waitForSentinels(t, run, []string{"kube_pod_container_resource_with_owner_tag_requests"})
 
-	assert.Equal(t, map[string]int{"*v1.Pod": 1}, run.stores)
-	assert.Equal(t, 1, run.listCount("pods"))
-	assert.False(t, familyNames(snap)["kube_pod_info"], "the standard pod generators must not run")
+		assert.Equal(t, map[string]int{"*v1.Pod": 1}, run.stores)
+		assert.Equal(t, 1, run.listCount("pods"))
+		assert.False(t, familyNames(snap)["kube_pod_info"], "the standard pod generators must not run")
+	})
 }
 
 func TestDiscoverCustomResources_MergesExtendedCollectors(t *testing.T) {
