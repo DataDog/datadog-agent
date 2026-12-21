@@ -32,6 +32,7 @@ dd_agent_go_test(
         "//comp/healthplatform/issues",
         "//comp/healthplatform/issues/gpuenvironment",
         "//comp/healthplatform/remotehealth/def",
+        "//comp/healthplatform/store/def",
         "//comp/healthplatform/store/mock",
         "//pkg/proto/pbgo/healthprovider",
         "//pkg/util/flavor",

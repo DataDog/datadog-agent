@@ -141,7 +141,9 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 	for owner, lastSeen := range r.lastSeen {
 		if _, seen := snapshots[owner]; !seen && now.Sub(lastSeen) > staleAfter {
 			if err := r.healthStore.ReconcileIssues("remotehealth:"+owner, nil, true); err != nil {
+				// Keep the owner so the next poll retries the resolution.
 				r.log.Warnf("Failed to reconcile stale remote health issues from %s: %v", owner, err)
+				continue
 			}
 			delete(r.lastSeen, owner)
 		}

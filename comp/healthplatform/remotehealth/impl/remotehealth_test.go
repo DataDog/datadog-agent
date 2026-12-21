@@ -26,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
+	healthstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storemock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
@@ -63,6 +64,26 @@ func (r *healthTestProvider) collect(ctx context.Context) []remotehealth.Snapsho
 		results = append(results, *data)
 	}
 	return results
+}
+
+func TestHealthPollRetriesFailedStaleResolution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, "test-host")
+		component, store, provider := newHealthTestComponent(t)
+		addHealthTestSnapshot(provider, flavor.SystemProbe, healthTestReport())
+		component.pollHealth(context.Background())
+		require.NotNil(t, store.GetIssue(id))
+		provider.snapshots = nil
+		store.SetResolveIssueError(healthstore.ErrQueueFull)
+		<-time.After(11 * component.interval)
+		component.pollHealth(context.Background())
+		require.NotNil(t, store.GetIssue(id))
+		require.Contains(t, component.lastSeen, flavor.SystemProbe, "a failed stale resolution must be retried")
+		store.SetResolveIssueError(nil)
+		component.pollHealth(context.Background())
+		require.Nil(t, store.GetIssue(id))
+		require.NotContains(t, component.lastSeen, flavor.SystemProbe)
+	})
 }
 
 func healthTestRequires(t *testing.T, opts ...storemock.Option) (Requires, *storemock.Mock, *healthTestProvider, *compdef.TestLifecycle) {
