@@ -193,6 +193,95 @@ func TestWorker_ReEnqueueDuringPendingRetry_StopsAtMax(t *testing.T) {
 	})
 }
 
+// blockingCall returns a discoverer function that blocks its blockAt-th call
+// until release is closed, then returns result. Other calls return result
+// right away.
+func blockingCall(blockAt int, release <-chan struct{}, result string, err error) func(string, string) (string, error) {
+	var mu sync.Mutex
+	n := 0
+	return func(_, _ string) (string, error) {
+		mu.Lock()
+		n++
+		cur := n
+		mu.Unlock()
+		if cur == blockAt {
+			<-release
+		}
+		return result, err
+	}
+}
+
+// TestWorker_EnqueueDuringSuccessfulProbe_ProbesAgain: a service update that
+// arrives while a probe is running must get its own probe, even when the
+// running probe succeeds and ends the job.
+func TestWorker_EnqueueDuringSuccessfulProbe_ProbesAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const svcID = "containerd://svc-1"
+		release := make(chan struct{})
+		disco := &fakeDiscoverer{fn: blockingCall(1, release, `[{"instances":[{"host":"x"}]}]`, nil)}
+		lookup := &fixedLookup{services: map[string]ServiceInfo{svcID: newSvc(svcID)}}
+		cb := &recordingCallback{}
+		telStore := newTestTelemetryStore(t)
+
+		w := NewWorker(disco, lookup, cb.callback, Config{MaxAttempts: 3, RetryDelay: 10 * time.Second}, telStore)
+		w.Start()
+		defer w.Stop()
+
+		w.Enqueue(svcID, testTplDigest, "myinteg")
+		synctest.Wait()
+		require.Equal(t, 1, disco.callCount(), "first probe should be in flight")
+
+		// Service update while the first probe runs, then let it succeed.
+		w.Enqueue(svcID, testTplDigest, "myinteg")
+		close(release)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, 2, disco.callCount(), "the update must be probed after the in-flight probe finishes")
+		assert.Len(t, cb.snapshot(), 2)
+		assert.Empty(t, w.jobs)
+		assert.Equal(t, float64(0), telStore.DiscoveryQueueDepth.WithValues("myinteg", "containerd").Get())
+	})
+}
+
+// TestWorker_EnqueueDuringFinalAttempt_GetsFreshBudget: a service update that
+// arrives during the attempt that exhausts the budget must start a fresh
+// budget, and that budget must also end at MaxAttempts.
+func TestWorker_EnqueueDuringFinalAttempt_GetsFreshBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const svcID = "containerd://svc-1"
+		const max = 3
+		release := make(chan struct{})
+		disco := &fakeDiscoverer{fn: blockingCall(max, release, `[]`, nil)}
+		lookup := &fixedLookup{services: map[string]ServiceInfo{svcID: newSvc(svcID)}}
+		cb := &recordingCallback{}
+		telStore := newTestTelemetryStore(t)
+
+		w := NewWorker(disco, lookup, cb.callback, Config{MaxAttempts: max, RetryDelay: 10 * time.Second}, telStore)
+		w.Start()
+		defer w.Stop()
+
+		// Attempts 1 and 2 fail, attempt 3 (the last one) blocks.
+		w.Enqueue(svcID, testTplDigest, "myinteg")
+		time.Sleep(25 * time.Second)
+		synctest.Wait()
+		require.Equal(t, max, disco.callCount(), "final attempt should be in flight")
+
+		// Service update during the final attempt, then let it fail.
+		w.Enqueue(svcID, testTplDigest, "myinteg")
+		close(release)
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, 2*max, disco.callCount(), "the update must get a fresh budget of MaxAttempts probes, then stop")
+		assert.Empty(t, cb.snapshot())
+		assert.Empty(t, w.jobs)
+		assert.Equal(t, float64(0), telStore.DiscoveryQueueDepth.WithValues("myinteg", "containerd").Get())
+		assert.Equal(t, float64(2), telStore.DiscoveryResults.WithValues("myinteg", "max_attempts_exceeded", "containerd").Get(),
+			"both budgets ran out")
+	})
+}
+
 // TestWorker_PermFail_DropsImmediately: a PermFail error drops the job after
 // the first attempt without consuming any retry budget.
 func TestWorker_PermFail_DropsImmediately(t *testing.T) {
@@ -336,7 +425,7 @@ func TestWorker_NoHost_TriggersRetry(t *testing.T) {
 		assert.Empty(t, cb.snapshot())
 		w.m.Lock()
 		defer w.m.Unlock()
-		assert.Empty(t, w.attempts, "retry budget must be exhausted and the job dropped")
+		assert.Empty(t, w.jobs, "retry budget must be exhausted and the job dropped")
 	})
 }
 
@@ -365,7 +454,7 @@ func TestWorker_NoBookkeepingLeakAfterServiceRemoval(t *testing.T) {
 		require.Equal(t, int32(1), called.Load())
 
 		// Remove the service. The next retry pop will see ServiceLookup return
-		// false and call dropAttempts, clearing the entry.
+		// false and call finish, clearing the entry.
 		lookup.remove("svc-1")
 
 		time.Sleep(time.Minute)
@@ -373,7 +462,7 @@ func TestWorker_NoBookkeepingLeakAfterServiceRemoval(t *testing.T) {
 		assert.Equal(t, int32(1), called.Load())
 		w.m.Lock()
 		defer w.m.Unlock()
-		assert.Empty(t, w.attempts, "attempts map must be reaped after the service is removed")
+		assert.Empty(t, w.jobs, "attempts map must be reaped after the service is removed")
 	})
 }
 

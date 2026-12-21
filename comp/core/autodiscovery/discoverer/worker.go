@@ -32,6 +32,19 @@ type jobKey struct {
 	integrationName string
 }
 
+// jobState is the per-key retry bookkeeping. A key has a jobState from its
+// first Enqueue until its probe reaches a terminal outcome (success, give-up,
+// permanent failure or service removal).
+type jobState struct {
+	// attempts counts failed probes in the current retry budget.
+	attempts int
+	// requested is set by Enqueue and cleared when a probe starts. If it is
+	// still set when that probe finishes, a service update arrived during the
+	// probe: the workqueue re-runs the key once the probe is done, and that run
+	// must get a fresh budget instead of being treated as a stale retry.
+	requested bool
+}
+
 // Config configures Worker construction
 type Config struct {
 	MaxAttempts int
@@ -55,8 +68,9 @@ type Worker struct {
 	workers     int
 
 	m sync.Mutex
-	// attempts tracks per-key failure counts so we can give up at maxAttempts
-	attempts map[jobKey]int
+	// jobs tracks per-key retry state so we can give up at maxAttempts and
+	// tell explicit requests apart from leftover delayed retries.
+	jobs map[jobKey]*jobState
 
 	started     bool
 	stopCh      chan struct{}
@@ -85,7 +99,7 @@ func NewWorker(disco ConfigDiscoverer, services ServiceLookup, onResult ResultCa
 		maxAttempts: cfg.MaxAttempts,
 		retryDelay:  cfg.RetryDelay,
 		workers:     cfg.Workers,
-		attempts:    map[jobKey]int{},
+		jobs:        map[jobKey]*jobState{},
 		telStore:    telStore,
 	}
 }
@@ -94,12 +108,15 @@ func NewWorker(disco ConfigDiscoverer, services ServiceLookup, onResult ResultCa
 func (w *Worker) Enqueue(svcID, tplDigest, integrationName string) {
 	k := jobKey{svcID: svcID, tplDigest: tplDigest, integrationName: integrationName}
 	w.m.Lock()
-	if _, alreadyPending := w.attempts[k]; !alreadyPending {
-		w.attempts[k] = 0
+	st, alreadyPending := w.jobs[k]
+	if !alreadyPending {
+		st = &jobState{}
+		w.jobs[k] = st
 		if w.telStore != nil {
 			w.telStore.DiscoveryQueueDepth.Inc(integrationName, entityKindFromSvcID(svcID))
 		}
 	}
+	st.requested = true
 	w.m.Unlock()
 	w.queue.Add(k)
 }
@@ -147,11 +164,10 @@ func (w *Worker) processNext() bool {
 	}
 	defer w.queue.Done(key)
 
-	// A key without a counter already reached a terminal outcome (success,
-	// give-up, permanent failure or service removal). This entry is a leftover
-	// delayed retry from a chain that overlapped with a re-Enqueue, so skip it.
-	// Without this, the stale entry would retry forever with a zero counter.
-	if !w.isTracked(key) {
+	// A key without state already reached a terminal outcome. This entry is a
+	// leftover delayed retry from a chain that overlapped with a re-Enqueue, so
+	// skip it. Without this, the stale entry would retry forever.
+	if !w.startProbe(key) {
 		return true
 	}
 
@@ -159,7 +175,7 @@ func (w *Worker) processNext() bool {
 	svc, ok := w.services.LookupService(key.svcID)
 	if !ok {
 		w.recordResult(key.integrationName, "service_not_found", key.svcID)
-		w.dropAttempts(key)
+		w.finish(key)
 		return true
 	}
 
@@ -181,7 +197,7 @@ func (w *Worker) processNext() bool {
 		if _, ok := errors.AsType[PermFail](err); ok {
 			log.Debugf("DiscoveryConfig for integration %s on service %s failed permanently: %v", key.integrationName, key.svcID, err)
 			w.recordResult(key.integrationName, "permanent_failure", key.svcID)
-			w.dropAttempts(key)
+			w.finish(key)
 			return true
 		}
 		log.Debugf("DiscoveryConfig for integration %s on service %s failed: %v", key.integrationName, key.svcID, err)
@@ -207,51 +223,65 @@ func (w *Worker) processNext() bool {
 	}
 
 	w.recordResult(key.integrationName, "success", key.svcID)
-	w.dropAttempts(key)
+	w.finish(key)
 	w.onResult(key.svcID, key.tplDigest, configs)
 	return true
 }
 
-func (w *Worker) isTracked(key jobKey) bool {
+// startProbe marks the start of a probe for key. It returns false when the key
+// has no state, meaning the queue entry is a leftover delayed retry.
+func (w *Worker) startProbe(key jobKey) bool {
 	w.m.Lock()
 	defer w.m.Unlock()
-	_, tracked := w.attempts[key]
-	return tracked
+	st, tracked := w.jobs[key]
+	if !tracked {
+		return false
+	}
+	st.requested = false
+	return true
 }
 
 func (w *Worker) requeueOrDrop(key jobKey) {
 	w.m.Lock()
-	attempt, tracked := w.attempts[key]
+	st, tracked := w.jobs[key]
+	attempt := 0
 	if tracked {
-		attempt++
-		w.attempts[key] = attempt
+		st.attempts++
+		attempt = st.attempts
 	}
 	w.m.Unlock()
 	if !tracked {
-		// Another chain for this key reached a terminal outcome while this
-		// probe was running. Don't start a new untracked retry chain.
 		return
 	}
 	if attempt >= w.maxAttempts {
 		log.Debugf("Giving up on DiscoveryConfig for integration %s for service %s after %d attempts",
 			key.integrationName, key.svcID, attempt)
 		w.recordResult(key.integrationName, "max_attempts_exceeded", key.svcID)
-		w.dropAttempts(key)
+		w.finish(key)
 		return
 	}
 	w.queue.AddAfter(key, w.retryDelay)
 }
 
-// dropAttempts releases the per-key retry counter on a terminal outcome.
-func (w *Worker) dropAttempts(key jobKey) {
+// finish handles a terminal outcome for key. Normally it releases the key's
+// state. If Enqueue was called while the probe ran, the workqueue re-runs the
+// key once the probe is done; keep the state with a fresh budget so that run
+// probes the updated service.
+func (w *Worker) finish(key jobKey) {
 	w.m.Lock()
-	if _, wasPending := w.attempts[key]; wasPending {
-		delete(w.attempts, key)
-		if w.telStore != nil {
-			w.telStore.DiscoveryQueueDepth.Dec(key.integrationName, entityKindFromSvcID(key.svcID))
-		}
+	defer w.m.Unlock()
+	st, tracked := w.jobs[key]
+	if !tracked {
+		return
 	}
-	w.m.Unlock()
+	if st.requested {
+		st.attempts = 0
+		return
+	}
+	delete(w.jobs, key)
+	if w.telStore != nil {
+		w.telStore.DiscoveryQueueDepth.Dec(key.integrationName, entityKindFromSvcID(key.svcID))
+	}
 }
 
 // recordResult increments the discovery results counter for the given
