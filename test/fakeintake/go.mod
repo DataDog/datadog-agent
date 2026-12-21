@@ -1,6 +1,6 @@
 module github.com/DataDog/datadog-agent/test/fakeintake
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/DataDog/agent-payload/v5 v5.0.218
@@ -226,6 +226,7 @@ replace (
 	github.com/DataDog/datadog-agent/pkg/util/quantile => ../../pkg/util/quantile
 	github.com/DataDog/datadog-agent/pkg/util/quantile/sketchtest => ../../pkg/util/quantile/sketchtest
 	github.com/DataDog/datadog-agent/pkg/util/scrubber => ../../pkg/util/scrubber
+	github.com/DataDog/datadog-agent/pkg/util/secret => ../../pkg/util/secret
 	github.com/DataDog/datadog-agent/pkg/util/sort => ../../pkg/util/sort
 	github.com/DataDog/datadog-agent/pkg/util/startstop => ../../pkg/util/startstop
 	github.com/DataDog/datadog-agent/pkg/util/statstracker => ../../pkg/util/statstracker

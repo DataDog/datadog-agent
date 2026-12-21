@@ -11,6 +11,7 @@ package securityprofile
 // This file holds the functional tests of the workload profiles, driven through the security profile manager.
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
+	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -63,6 +65,21 @@ func wpEvent(eventType model.EventType, imageTag string, at time.Time, extraTags
 	event.TimestampRaw = uint64(at.UnixNano())
 	event.ProcessCacheEntry.ContainerContext.Tags = append(event.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
 	event.ProcessCacheEntry.Process.ExecTime = at
+	return event
+}
+
+func wpOpen(imageTag string, at time.Time, path string, extraTags ...string) *model.Event {
+	event := wpEvent(model.FileOpenEventType, imageTag, at, extraTags...)
+	event.Open.File.PathnameStr = path
+	event.Open.File.BasenameStr = filepath.Base(path)
+	return event
+}
+
+func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
+	event := wpEvent(model.FileMountEventType, imageTag, at)
+	event.Mount.Mount.Path = mountPoint
+	event.Mount.Mount.RootStr = "/"
+	event.Mount.Mount.FSType = "ext4"
 	return event
 }
 
@@ -139,4 +156,79 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 	tags := wpHeader(t, p, wpTag1).Tags
 	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "short_image:redis", "env:prod", "env:staging"}, tags)
 	assert.NotContains(t, tags, "env:dev", "a header only holds the tags of the workloads of its tag")
+}
+
+// --- Eviction tick ---
+
+// The eviction tick removes the nodes too old for a tag, keeps the others, and never evicts mount nodes.
+func TestWorkloadProfile_EvictionTick(t *testing.T) {
+	// The tick runs 2 hours after the old events:
+	//
+	//	* /usr/bin/proc
+	//	└─ / tmp
+	//	   ├─ / old                 7.2[old-old]                   evicted
+	//	   └─ / new                 7.2[now-now] 7.4[old-old]      → 7.2[now-now]
+	//	~ /data                     7.2[old-old]                   a mount is never evicted
+
+	m, _ := newWPManager(t)
+	old := time.Now().Add(-2 * time.Hour)
+	now := time.Now()
+	p := wpInsert(t, m, wpOpen(wpTag1, old, "/tmp/old"))
+	wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/new"))
+	wpInsert(t, m, wpOpen(wpTag2, old, "/tmp/new"))
+	wpInsert(t, m, wpMount(wpTag1, old, "/data"))
+
+	m.evictUnusedNodes()
+	tag1, tag2 := p.ActivityTree.GetImageTagID(wpTag1), p.ActivityTree.GetImageTagID(wpTag2)
+	var files []string
+	for _, root := range p.ActivityTree.ProcessNodes {
+		if tmp, ok := root.Files["tmp"]; ok {
+			for name, file := range tmp.Children {
+				files = append(files, name)
+				if name == "new" {
+					assert.True(t, file.HasImageTag(tag1), "/tmp/new is recent for %s", wpTag1)
+					assert.False(t, file.HasImageTag(tag2), "/tmp/new is too old for %s", wpTag2)
+				}
+			}
+		}
+	}
+	assert.Equal(t, []string{"new"}, files)
+	require.Len(t, p.ActivityTree.Mounts, 1, "a mount node is never evicted by the tick")
+	assert.True(t, p.ActivityTree.Mounts[0].HasImageTag(tag1))
+}
+
+// The persisted profiles and the dumps are encoded from a tree that holds the invariants: the encoding syncs the
+// last seen of the nodes, under the same lock.
+func TestWorkloadProfile_EncodingSyncsLastSeen(t *testing.T) {
+	// The file is refreshed alone at 100s, as the kernel sampling does:
+	//
+	//	* /usr/bin/proc             7.2[1s-1s]     → 7.2[1s-100s] once encoded
+	//	└─ / tmp
+	//	   └─ / known               7.2[1s-100s]
+
+	for _, format := range []config.StorageFormat{config.Profile, config.Protobuf, config.JSON} {
+		t.Run(format.String(), func(t *testing.T) {
+			m, _ := newWPManager(t)
+			p := wpInsert(t, m, wpEvent(model.FileOpenEventType, wpTag1, time.Unix(1, 0)))
+
+			// the file is refreshed alone, as the kernel sampling does: its process lags behind until the next sync
+			p.Lock()
+			leaf := findTestEventNode(p, model.FileOpenEventType, "known")
+			require.NotNil(t, leaf)
+			tagID := p.ActivityTree.GetImageTagID(wpTag1)
+			leaf.AppendImageTagID(tagID, time.Unix(100, 0))
+			root := &p.ActivityTree.ProcessNodes[0].NodeBase
+			_, lastSeen, _ := root.GetSeenTimes(tagID)
+			p.Unlock()
+			require.Less(t, lastSeen, time.Unix(100, 0).UnixNano())
+
+			_, err := p.Encode(format)
+			require.NoError(t, err)
+
+			p.Lock()
+			defer p.Unlock()
+			_, lastSeen, _ = root.GetSeenTimes(tagID)
+			assert.Equal(t, time.Unix(100, 0).UnixNano(), lastSeen, "the encoding should sync the last seen of the process")
+		})
+	}
 }

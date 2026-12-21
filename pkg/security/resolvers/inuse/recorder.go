@@ -45,6 +45,12 @@ const (
 	// so that a file an installer writes and renames over its path counts
 	// for the package that holds it then.
 	settleDelay = 3 * time.Second
+	// settleInterval is how often the opens of host files that waited
+	// settleDelay are recorded.
+	settleInterval = time.Second
+	// releaseDelay is how long the hold lasts after Release: the settle tick
+	// it ends on records the opens of host files queued before Release.
+	releaseDelay = settleDelay + settleInterval
 	// maxOpened bounds the opens of host files that wait settleDelay.
 	maxOpened = 4096
 	// rootReadInterval is how often the root mount of a container is read
@@ -60,6 +66,9 @@ const (
 	// workload and its root mount, and maxContainers the containers.
 	maxPendingRecords = 2048
 	maxContainers     = 1024
+	// kernelInterval is how often the files of the running kernel count as
+	// run again.
+	kernelInterval = time.Hour
 )
 
 // Config holds the bounds and the intervals of a Recorder.
@@ -128,6 +137,7 @@ type pendingKey struct {
 	key   uint64
 	mount uint32
 	upper bool
+	path  string // the file, while its layer is unknown, as a replay leaves it
 }
 
 // containerRoot is the root mount of a container, the mounts of its mount
@@ -222,6 +232,13 @@ type Recorder struct {
 	droppedOpens   atomic.Int64
 	forwarded      atomic.Int64
 	forwardDropped atomic.Int64
+
+	// held holds the reports of Forward and Replay until the settle loop passes
+	// releaseAt, so that the first ones carry the startup's processes. The last
+	// report of a workload that goes, at its eviction or at the end of its
+	// container, goes at once.
+	held      atomic.Bool
+	releaseAt atomic.Pointer[time.Time]
 }
 
 // New returns a Recorder that names the image of a container with image, and
@@ -238,7 +255,35 @@ func New(cfg Config, statsdClient statsd.ClientInterface, image func(id string) 
 	}
 	r := newRecorder(cfg, image, nil, hostRoot, stat.Dev, stat.Ino, fsStat.Type == unix.OVERLAYFS_SUPER_MAGIC)
 	r.statsdClient = statsdClient
+	r.held.Store(true)
 	return r, nil
+}
+
+// Release ends the hold at the first settle tick releaseDelay from now, which
+// records the opens of host files queued before Release.
+func (r *Recorder) Release() {
+	at := r.now().Add(releaseDelay)
+	r.releaseAt.Store(&at)
+	seclog.Infof("usage recorder: holding the reports until %s", at.Format(time.RFC3339))
+}
+
+// holding reports whether the reports wait at now. A hold the settle loop
+// leaves in place, as on a hung mount, lapses a ForwardInterval after releaseAt.
+func (r *Recorder) holding(now time.Time) bool {
+	if !r.held.Load() {
+		return false
+	}
+	at := r.releaseAt.Load()
+	return at == nil || now.Before(at.Add(r.cfg.ForwardInterval))
+}
+
+// settle records the opens of host files that settled at now, and ends the
+// hold once now passed releaseAt.
+func (r *Recorder) settle(now time.Time) {
+	r.recordSettled(now)
+	if at := r.releaseAt.Load(); at != nil && !now.Before(*at) {
+		r.held.Store(false)
+	}
 }
 
 // newRecorder returns a Recorder of the host whose root is at hostRoot, on the
@@ -265,37 +310,60 @@ func newRecorder(cfg Config, image imageResolver, send func(*usage.Report) bool,
 	return r
 }
 
-// Start records the files of the running kernel on the host, and reports the
-// workloads that change every ForwardInterval until ctx is done.
+// Start records the files of the running kernel on the host, again every
+// kernelInterval, and until ctx is done reports the workloads that change
+// every ForwardInterval. The reads of host files go on a goroutine apart
+// from the reports, as a read can block, as on a hung network mount.
 func (r *Recorder) Start(ctx context.Context) {
 	seclog.Infof("usage recorder started (host: %t)", r.cfg.Host)
-	if r.cfg.Host {
-		now := r.now().Unix()
-		r.mu.Lock()
-		w := r.workload(workloadID{kind: usage.KeyHost})
-		for _, p := range KernelFiles(r.hostRoot, r.kernelRelease, r.loadedModules) {
-			r.recordKeys(w, usage.AppendKeys(nil, usage.Clean(p)), now, usage.FlagRoot)
-		}
-		r.mu.Unlock()
-	}
+	r.recordKernel()
 
 	go func() {
 		forward := time.NewTicker(r.cfg.ForwardInterval)
 		defer forward.Stop()
-		settle := time.NewTicker(time.Second)
-		defer settle.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-settle.C:
-				r.recordSettled(now)
 			case now := <-forward.C:
 				r.retryPending(now)
 				r.Forward(now)
 			}
 		}
 	}()
+
+	go func() {
+		settle := time.NewTicker(settleInterval)
+		defer settle.Stop()
+		kernel := time.NewTicker(kernelInterval)
+		defer kernel.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-settle.C:
+				r.settle(now)
+			case <-kernel.C:
+				r.recordKernel()
+			}
+		}
+	}()
+}
+
+// recordKernel records the files of the running kernel and of its loaded
+// modules as run by root on the host.
+func (r *Recorder) recordKernel() {
+	if !r.cfg.Host {
+		return
+	}
+	files := KernelFiles(r.hostRoot, r.kernelRelease, r.loadedModules)
+	now := r.now().Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.workload(workloadID{kind: usage.KeyHost})
+	for _, p := range files {
+		r.recordKeys(w, usage.AppendKeys(nil, usage.Clean(p)), now, usage.FlagRoot)
+	}
 }
 
 // RecordRun records that the process of pc runs file: its executable, its
@@ -344,6 +412,9 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	keys := usage.AppendKeys(nil, path)
 	source, hasSource := usage.SourceKey(path)
 	upper := file.IsInUpperLayer()
+	// A replayed mapping or script carries no layer, which the upper layer of
+	// the root of the container tells once known.
+	layerKnown := upper || file.IsInLowerLayer()
 	now := r.now()
 	r.readRootOf(id, pc.Pid, pc.Tid, now)
 
@@ -354,6 +425,9 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	if !c.known || c.root.mountID == 0 {
 		for _, key := range keys {
 			pk := pendingKey{key: key, mount: file.MountID, upper: upper && (!hasSource || key != source)}
+			if !layerKnown {
+				pk.path = path
+			}
 			rec, ok := c.pending[pk]
 			if !ok && len(c.pending) >= maxPendingRecords {
 				c.truncated = true
@@ -371,6 +445,9 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	// bind mount or a volume at a path of a package is apart from.
 	if !c.root.onRoot(file.MountID) {
 		return
+	}
+	if !layerKnown {
+		upper = r.inUpperLayer(c.root.upper, path)
 	}
 	// A file the container wrote, as an install in the container writes it,
 	// drifts from the image. A file of the image copied up as it changed mode
@@ -405,6 +482,17 @@ func (r *Recorder) databasesInLayer(upper string) bool {
 		_, err := os.Lstat(path.Join(r.hostRoot, upper, db))
 		return err == nil
 	})
+}
+
+// inUpperLayer reports whether the file at p of a container lies in upper, the
+// upper layer of its root, a path of the host, as a file the container wrote
+// does.
+func (r *Recorder) inUpperLayer(upper, p string) bool {
+	if upper == "" {
+		return false
+	}
+	_, err := os.Lstat(path.Join(r.hostRoot, upper, p))
+	return err == nil
 }
 
 // recordHost records the run of the host file at p. r.mu must not be held.
@@ -524,7 +612,12 @@ func (r *Recorder) resolve(c *container, now time.Time) {
 	}
 	c.truncated = false
 	for pk, rec := range c.pending {
-		if !c.root.onRoot(pk.mount) || pk.upper && r.drifted(c, now) {
+		upper := pk.upper
+		if pk.path != "" {
+			source, hasSource := usage.SourceKey(pk.path)
+			upper = r.inUpperLayer(c.root.upper, pk.path) && (!hasSource || pk.key != source)
+		}
+		if !c.root.onRoot(pk.mount) || upper && r.drifted(c, now) {
 			continue
 		}
 		r.recordKeys(w, []uint64{pk.key}, rec.lastSeen, rec.flags)
@@ -695,12 +788,12 @@ func (r *Recorder) SetSend(send func(*usage.Report) bool) {
 }
 
 // Forward sends the report of each workload that changed since its last
-// report. A workload whose report send could not queue goes at the next
-// forward.
+// report, once the hold ended. A workload whose report send could not queue
+// goes at the next forward.
 func (r *Recorder) Forward(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.send == nil {
+	if r.send == nil || r.holding(now) {
 		return
 	}
 	// The send happens under r.mu, so that the reports of a workload reach
@@ -728,13 +821,24 @@ func (r *Recorder) sendReport(w *workload, now time.Time) {
 	w.forwardedAt = now
 }
 
-// Resend marks every workload to report, as a new stream of the core agent
-// holds none of them.
-func (r *Recorder) Resend() {
+// Replay hands a stream that opens the report of every workload, as it holds
+// none of them. A workload whose report changed since its last report goes
+// to every open stream, as a forward would send it, and the others go to
+// push. While the reports wait it returns at once, and the forward at the end
+// of the hold sends them all.
+func (r *Recorder) Replay(push func(*usage.Report)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
+	if r.holding(now) {
+		return
+	}
 	for _, w := range r.workloads {
-		w.dirty = true
+		if w.dirty && r.send != nil {
+			r.sendReport(w, now)
+			continue
+		}
+		push(r.report(w))
 	}
 }
 
@@ -792,6 +896,9 @@ func (r *Recorder) OnCGroupDeleted(cgroup *cgroupModel.CacheEntry, remaining fun
 	// The last lookup of the image of c records what waited for it.
 	r.resolve(c, r.now())
 	r.containers.Remove(id)
+	if !c.known {
+		return
+	}
 	w, ok := r.workloads[c.workload]
 	if !ok {
 		return

@@ -195,6 +195,14 @@ func (d *directSender) addTagsReference(builder *model.ConnectionBuilder, nc *ne
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
 	}
+	if nc.HasCertInfo() {
+		certInfo := nc.CertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, certInfo.GetDynamicTags())
+	}
+	if nc.HasPeerCertInfo() {
+		peerCertInfo := nc.PeerCertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
 	if nc.IsPreexistingTLS(nc.StaticTags | staticTags) {
 		if dynamicTags == nil {
 			dynamicTags = make(map[string]struct{}, 1)

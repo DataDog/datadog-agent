@@ -82,12 +82,12 @@ func TestHGXH100(t *testing.T) {
 		gpu := peering[strings.ToLower(info.UUID)]
 		require.Len(t, gpu.GPUPeers, 7, "GPU %d", i)
 		for _, peer := range gpu.GPUPeers {
-			assert.Empty(t, peer.DirectNVLinks, "GPU %d: links go through NVSwitches", i)
 			assert.Equal(t, &nvlinkP2P, peer.P2PCapabilities, "GPU %d to %s", i, peer.UUID)
 		}
-		require.Len(t, gpu.UnresolvedNVLinks, 18, "GPU %d", i)
+		require.Len(t, gpu.Links, 18, "GPU %d", i)
 		perSwitch := map[string]int{}
-		for _, link := range gpu.UnresolvedNVLinks {
+		for _, link := range gpu.Links {
+			assert.Equal(t, "nvlink", link.Protocol)
 			assert.Equal(t, "switch", link.RemoteType)
 			assert.Equal(t, "4.0", link.Version)
 			perSwitch[link.RemotePCIBusID]++
