@@ -1,6 +1,6 @@
 module github.com/DataDog/datadog-agent/pkg/rshell
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/DataDog/datadog-agent/pkg/fleet/installer v0.78.0

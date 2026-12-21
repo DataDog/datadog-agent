@@ -7,6 +7,7 @@ package procutil
 
 import (
 	"flag"
+	"fmt"
 	"runtime"
 	"testing"
 	"time"
@@ -427,6 +428,57 @@ func TestScrubWithCache(t *testing.T) {
 	}
 	assert.Equal(t, len(testProcs), len(scrubber.seenProcess))
 	assert.Equal(t, sensible, len(scrubber.scrubbedCmdlines))
+}
+
+// TestScrubProcessCommandRescrub checks that a process whose command line
+// changes under the same pid and create time, as after an exec, is scrubbed
+// again.
+func TestScrubProcessCommandRescrub(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}}
+	for _, tt := range []struct{ cmdline, want []string }{
+		{[]string{"sh", "wrapper.sh"}, []string{"sh", "wrapper.sh"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"mysqld", "--password=hunter2"}, []string{"mysqld", "--password=********"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"echo", "--pass", "word=hunter2"}, []string{"echo", "--pass", "word=hunter2"}},
+		{[]string{"echo", "--password=hunter2"}, []string{"echo", "--password=********"}},
+		{longCmdline("--port=1"), longCmdline("--port=1")},
+		{longCmdline("--password=hunter2"), longCmdline("--password=********")},
+	} {
+		p.Cmdline = tt.cmdline
+		assert.Equal(t, tt.want, scrubber.ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+	}
+}
+
+// TestScrubProcessCommandCacheHit checks that a known command line comes
+// from the cache: only the cache can hide its secret once the patterns go.
+func TestScrubProcessCommandCacheHit(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}, Cmdline: []string{"mysqld", "--user=mysql"}}
+	assert.Equal(t, []string{"mysqld", "--user=mysql"}, scrubber.ScrubProcessCommand(p))
+	p.Cmdline = []string{"mysqld", "--password=hunter2"}
+	want := []string{"mysqld", "--password=********"}
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+	scrubber.SensitivePatterns = nil
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+}
+
+// longCmdline returns a command line of 101 arguments that ends with last.
+func longCmdline(last string) []string {
+	cmdline := []string{"app"}
+	for i := 1; i < 100; i++ {
+		cmdline = append(cmdline, fmt.Sprintf("--opt%d", i))
+	}
+	return append(cmdline, last)
+}
+
+// TestCmdlineSum checks that the sum tells arguments apart where their bytes
+// run together.
+func TestCmdlineSum(t *testing.T) {
+	assert.NotEqual(t, cmdlineSum([]string{"ab", "c"}), cmdlineSum([]string{"a", "bc"}))
+	assert.NotEqual(t, cmdlineSum([]string{"a b"}), cmdlineSum([]string{"a", "b"}))
+	assert.Equal(t, cmdlineSum([]string{"a", "bc"}), cmdlineSum([]string{"a", "bc"}))
 }
 
 func TestWordToFastChecker(t *testing.T) {

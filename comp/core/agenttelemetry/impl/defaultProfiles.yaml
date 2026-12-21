@@ -1,3 +1,5 @@
+# A metric added here is stripped by the intake until its name is added to the
+# COAT Balto allowlist (see ../AGENTS.md, step 5).
 profiles:
 - name: par-phone-home
   metric:
@@ -40,6 +42,9 @@ profiles:
         preserve_tags:
           - check_name
           - state
+      - name: checks.skipped_already_running
+        preserve_tags:
+          - check_name
       - name: checks.metadata_message_oversized
         preserve_tags:
           - check_name

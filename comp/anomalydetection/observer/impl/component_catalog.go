@@ -113,11 +113,25 @@ type ComponentSettings struct {
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
 
+	// ScopedScorer optionally enables the per-service scoped anomaly scorer during replay.
+	ScopedScorer *ScopedAnomalyScorerConfig
+
 	// configs is populated internally by readConfig functions on catalog
 	// entries (e.g. from agent config). It is not exported because the
 	// values must match the typed config expected by each component's
 	// factory — a wrong type would panic at instantiation time.
 	configs map[string]any
+}
+
+// AnomalyScorerCooldownSecs returns the configured anomaly_scorer CooldownSecs from settings,
+// falling back to DefaultAnomalyScorerConfig().CooldownSecs when unset.
+func AnomalyScorerCooldownSecs(settings ComponentSettings) int64 {
+	if raw, ok := settings.configs["anomaly_scorer"]; ok {
+		if cfg, ok := raw.(AnomalyScorerConfig); ok {
+			return cfg.CooldownSecs
+		}
+	}
+	return DefaultAnomalyScorerConfig().CooldownSecs
 }
 
 // ApplyTestbenchDefaults applies replay-specific defaults used by the offline
