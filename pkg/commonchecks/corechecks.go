@@ -25,6 +25,7 @@ import (
 	corecheckLoader "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cloud/hostinfo"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/datadog_cluster_agent"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/helm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/kubernetesapiserver"
@@ -159,6 +160,7 @@ func RegisterChecks(store workloadmeta.Component, filterStore workloadfilter.Com
 	corecheckLoader.RegisterCheck(cri.CheckName, cri.Factory(store, filterStore, tagger, telemetry))
 	corecheckLoader.RegisterCheck(kata.CheckName, kata.Factory(store, tagger))
 	corecheckLoader.RegisterCheck(csidriver.CheckName, csidriver.Factory(telemetry))
+	corecheckLoader.RegisterCheck(datadogclusteragent.CheckName, datadogclusteragent.Factory())
 	corecheckLoader.RegisterCheck(ciscosdwan.CheckName, ciscosdwan.Factory())
 	corecheckLoader.RegisterCheck(discovery.CheckName, discovery.Factory())
 	corecheckLoader.RegisterCheck(versa.CheckName, versa.Factory())

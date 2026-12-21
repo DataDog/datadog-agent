@@ -15,6 +15,7 @@ go_library(
         "//pkg/aggregator/sender",
         "//pkg/collector/check",
         "//pkg/collector/corechecks",
+        "//pkg/collector/corechecks/internal/openmetrics",
         "//pkg/metrics/servicecheck",
         "//pkg/util/log",
         "//pkg/util/option",

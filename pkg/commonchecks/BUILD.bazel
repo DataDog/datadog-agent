@@ -29,6 +29,7 @@ go_library(
         "//pkg/collector/corechecks",
         "//pkg/collector/corechecks/agentprofiling",
         "//pkg/collector/corechecks/cloud/hostinfo",
+        "//pkg/collector/corechecks/cluster/datadog_cluster_agent",
         "//pkg/collector/corechecks/cluster/helm",
         "//pkg/collector/corechecks/cluster/ksm",
         "//pkg/collector/corechecks/cluster/kubernetesapiserver",
