@@ -2588,6 +2588,11 @@
           "version": "v1.5.2"
         },
         {
+          "importpath": "github.com/DataDog/agent-payload/v5",
+          "sha256": "40021adfa6a1e2c90573dfa0dfbd3bb24f2acd5a9f6ba6348ee02300cec4c021",
+          "version": "v5.0.219"
+        },
+        {
           "importpath": "github.com/DataDog/datadog-api-client-go/v2",
           "sha256": "5186fa4c61df3db903dbc499726736a0563a3d9a9adce118794459d5886ef19a",
           "version": "v2.68.1-0.20261210211406-b98623aac068"
@@ -3820,7 +3825,7 @@
         {
           "importpath": "github.com/DataDog/opentelemetry-ebpf-profiler",
           "sha256": "d7be4a25f330df12e1831a2d7f7f69b6c130b2ddc758041cfbdadf8ec834801d",
-          "version": "v0.0.0-20261125130437-6aac10b0c867"
+          "version": "v0.0.0-20261221155606-df95b4e532bb"
         },
         {
           "importpath": "go.opentelemetry.io/otel",
