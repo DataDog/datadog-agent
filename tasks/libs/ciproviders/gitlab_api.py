@@ -19,7 +19,6 @@ from functools import lru_cache
 from itertools import product
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
-from urllib.parse import quote
 
 import gitlab
 import requests
@@ -1168,7 +1167,7 @@ def read_includes(
         _include_stack.add(include_key)
 
         if file_origin is not None:
-            current_file = read_project_include(ctx, file_origin)
+            current_file = read_project_include(file_origin)
         else:
             current_file = read_content(ctx, yaml_file, git_ref=git_ref)
 
@@ -1292,27 +1291,26 @@ def read_content(ctx, file_path, git_ref: str | None = None):
     return read_content_cached(file_path, git_ref)
 
 
-def read_project_include(ctx, include: ProjectInclude) -> dict:
-    """Reads the file of a pinned project include, fetching it from the Gitlab raw file API.
-
-    The URL is always derived from BASE_URL, so the authentication token is never sent to
-    another host. Authenticates with the CI job token when available, else with a private token.
-    """
-
-    url = (
-        f"{BASE_URL}/api/v4/projects/{quote(include.project, safe='')}"
-        f"/repository/files/{quote(include.file, safe='')}/raw?ref={include.ref}"
-    )
+@lru_cache(maxsize=512)
+def _fetch_project_include_raw(project: str, ref: str, file_path: str) -> str:
     job_token = os.environ.get('CI_JOB_TOKEN')
     if job_token:
-        headers = {'JOB-TOKEN': job_token}
+        gl = gitlab.Gitlab(BASE_URL, job_token=job_token, retry_transient_errors=True)
     else:
-        headers = {'PRIVATE-TOKEN': get_gitlab_token(ctx)}
+        gl = get_gitlab_api(repo=project)
 
-    response = requests.get(url, headers=headers, timeout=30)
-    response.raise_for_status()
+    content = gl.projects.get(project, lazy=True).files.raw(file_path=file_path, ref=ref)
+    return content.decode('utf-8') if isinstance(content, bytes) else content
 
-    return yaml.safe_load(response.text)
+
+def read_project_include(include: ProjectInclude) -> dict:
+    """Reads the file of a pinned project include via python-gitlab against BASE_URL.
+
+    Uses CI_JOB_TOKEN in CI and get_gitlab_api(repo=include.project) locally so auth matches
+    the rest of gitlab_api.py and retries transient errors.
+    """
+
+    return yaml.safe_load(_fetch_project_include_raw(include.project, include.ref, include.file))
 
 
 def get_preset_contexts(required_tests):
