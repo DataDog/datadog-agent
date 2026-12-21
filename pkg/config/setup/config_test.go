@@ -2089,16 +2089,15 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 	}
 }
 
-// TestSanitizeDataPlaneConfigNotRunnable covers Agents next to which nothing will run ADP:
-// installs that do not ship the ADP binary (IoT, Heroku, standalone DogStatsD), and containers
-// whose launcher does not start ADP (ENTRYPOINT=agent, a custom `agent run`). A default-on
-// data_plane.enabled there would hand DogStatsD to an ADP that never starts.
+// TestSanitizeDataPlaneConfigNotRunnable covers installs that do not ship the ADP binary (IoT,
+// Heroku, standalone DogStatsD). A default-on data_plane.enabled there would hand DogStatsD to an
+// ADP that never starts.
 func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
+	t.Setenv("DOCKER_DD_AGENT", "")
 	tests := []struct {
 		name       string
 		goos       string
 		installed  bool
-		env        map[string]string
 		explicit   *bool // value set from file, nil leaves the default
 		wantValue  bool
 		wantSource pkgconfigmodel.Source
@@ -2139,32 +2138,6 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			wantSource: pkgconfigmodel.SourceDefault,
 		},
 		{
-			name:       "linux container turns the default off",
-			goos:       "linux",
-			installed:  true,
-			env:        map[string]string{"DOCKER_DD_AGENT": "true"},
-			wantValue:  false,
-			wantSource: pkgconfigmodel.SourceDefault,
-		},
-		{
-			name:       "windows container turns the default off",
-			goos:       "windows",
-			installed:  true,
-			env:        map[string]string{"DOCKER_DD_AGENT": "true"},
-			wantValue:  false,
-			wantSource: pkgconfigmodel.SourceDefault,
-		},
-		{
-			// Helm and the Operator run ADP in its own container and set this explicitly.
-			name:       "container keeps an explicit true",
-			goos:       "linux",
-			installed:  true,
-			env:        map[string]string{"DOCKER_DD_AGENT": "true"},
-			explicit:   boolPtr(true),
-			wantValue:  true,
-			wantSource: pkgconfigmodel.SourceFile,
-		},
-		{
 			// ADP can run in its own container next to the core Agent, so an explicit
 			// true is honoured even though the binary is not on this filesystem.
 			name:       "explicit true is kept when ADP is not installed",
@@ -2192,8 +2165,8 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			}
 			require.Equal(t, tt.explicit == nil, cfg.GetSource("data_plane.enabled") == pkgconfigmodel.SourceDefault)
 
-			envLookup := func(key string) string { return tt.env[key] }
-			sanitizeDataPlaneConfig(cfg, tt.goos, envLookup, func() bool { return tt.installed })
+			noEnv := func(string) string { return "" }
+			sanitizeDataPlaneConfig(cfg, tt.goos, noEnv, func() bool { return tt.installed })
 
 			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
 			assert.Equal(t, tt.wantSource, cfg.GetSource("data_plane.enabled"))
@@ -2213,9 +2186,35 @@ func TestDataPlaneExplicitlyEnabled(t *testing.T) {
 }
 
 func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
+	t.Setenv("DOCKER_DD_AGENT", "")
 	cfg := newTestConfWithoutOverrides(t)
 	assert.True(t, cfg.GetBool("data_plane.enabled"))
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+}
+
+// Containers keep data_plane.enabled off by default: whether ADP runs next to the core Agent
+// depends on the container's launcher.
+func TestDataPlaneEnabledDefaultsOffInContainers(t *testing.T) {
+	t.Setenv("DOCKER_DD_AGENT", "true")
+	noEnv := func(string) string { return "" }
+	installed := func() bool { return true }
+
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos+" default is off", func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			sanitizeDataPlaneConfig(cfg, goos, noEnv, installed)
+			assert.False(t, cfg.GetBool("data_plane.enabled"))
+			assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+		})
+	}
+
+	t.Run("explicit true is kept", func(t *testing.T) {
+		// Helm and the Operator run ADP in its own container and set this explicitly.
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.True(t, cfg.GetBool("data_plane.enabled"))
+	})
 }
 
 func TestPathContains(t *testing.T) {

@@ -817,7 +817,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 
 	switch {
 	case goos == "linux", goos == "darwin":
-		defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
+		defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
 		return
 	case goos == "aix":
 		// AIX defaulted to true before every other platform and packages ADP outside
@@ -831,7 +831,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
-			defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
+			defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
 			return
 		}
 		if dataPlaneExplicitlyEnabled(config) {
@@ -866,13 +866,11 @@ var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 // no supervisor will run ADP next to this core Agent (e.g. when ADP isn't packaged like IoT agent).
 //
 // Changed at SourceDefault so that it can be overridden.
-func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
+func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
 	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
 		return
 	}
-	// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
-	containerized := envLookup("DOCKER_DD_AGENT") != ""
-	if dataPlaneInstalled() && !containerized {
+	if dataPlaneInstalled() {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
