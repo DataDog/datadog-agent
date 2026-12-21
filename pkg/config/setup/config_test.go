@@ -2218,6 +2218,14 @@ func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
 }
 
+func TestPathContains(t *testing.T) {
+	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent/bin/agent"))
+	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent"))
+	assert.False(t, pathContains("/opt/datadog-agent", "/opt/datadog-dogstatsd/bin"), "standalone DogStatsD falling back to the full Agent's root")
+	assert.False(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent-other/bin"))
+	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent/..bin"))
+}
+
 func TestIsRunnableFile(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "executable")

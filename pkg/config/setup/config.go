@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -31,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
 	pkgfips "github.com/DataDog/datadog-agent/pkg/fips"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
+	"github.com/DataDog/datadog-agent/pkg/util/executable"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
@@ -887,8 +889,26 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup fun
 
 // dataPlaneBinaryInstalled reports whether the ADP binary exists where the
 // packaging puts it, relative to the running executable, and can be run.
+//
+// On Linux the install root is found by walking up from the executable to an
+// .install_root marker, falling back to /opt/datadog-agent when there is none.
+// The standalone DogStatsD package ships no marker, so it would see the full
+// Agent's ADP binary on a host that has both; the root must contain the
+// executable for its ADP binary to count.
 func dataPlaneBinaryInstalled() bool {
+	if runtime.GOOS == "linux" {
+		exeDir, err := executable.Folder()
+		if err != nil || !pathContains(defaultpaths.GetInstallPath(), exeDir) {
+			return false
+		}
+	}
 	return isRunnableFile(defaultpaths.GetDefaultDataPlaneBin(), runtime.GOOS)
+}
+
+// pathContains reports whether path is root or a directory below it.
+func pathContains(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // isRunnableFile reports whether path is a regular file that can be executed.

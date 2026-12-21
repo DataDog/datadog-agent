@@ -41,6 +41,7 @@ go_library(
         "//pkg/config/structure",
         "//pkg/fips",
         "//pkg/util/defaultpaths",
+        "//pkg/util/executable",
         "//pkg/util/log",
         "//pkg/util/scrubber",
         "//pkg/util/system",
