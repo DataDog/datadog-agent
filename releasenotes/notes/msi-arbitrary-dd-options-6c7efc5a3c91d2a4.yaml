@@ -1,6 +1,12 @@
 ---
 features:
   - |
-    Windows Agent MSI installations now accept supported ``DD_`` setup options
-    as direct MSI properties. Secret values are protected from standard MSI
-    logs while the options are passed to setup.
+    Windows Agent MSI installations now accept supported ``DD_`` options as
+    direct MSI properties and pass them to setup and the Agent's pre-remove and
+    post-install hooks. For other configuration values also supplied through MSI
+    properties, non-empty direct ``DD_*`` values take precedence; empty values
+    leave the MSI-provided value intact. Direct ``DD_API_KEY`` and ``DD_SITE``
+    values do not override the MSI's API-key and site inputs. FIPS mode, Agent
+    flavor/version selectors, and Agent-package install overrides are ignored
+    with a warning because the MSI controls the installed Agent. Secret values
+    are protected from standard MSI logs.

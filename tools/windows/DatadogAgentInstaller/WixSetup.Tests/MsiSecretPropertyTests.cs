@@ -12,7 +12,7 @@ namespace WixSetup.Tests
     public class MsiSecretPropertyTests
     {
         [Fact]
-        public void CatalogPropertiesAreHiddenAndSecureWithoutRows()
+        public void CatalogPropertiesHideSecretsAndSecureHandoffsWithoutRows()
         {
             var project = new AgentInstaller().Configure();
             var properties = project.Properties.ToDictionary(property => property.Name);
@@ -21,11 +21,27 @@ namespace WixSetup.Tests
             {
                 properties.Should().ContainKey(name);
                 var property = properties[name];
-                var isSecret = MsiOptionCatalog.Secrets.Contains(name);
-                property.AttributesDefinition.Should().Be(isSecret ? "Hidden=yes;Secure=yes" : "Secure=yes");
+                var isHidden = MsiOptionCatalog.Secrets.Contains(name);
+                property.AttributesDefinition.Should().Be(isHidden ? "Hidden=yes;Secure=yes" : "Secure=yes");
                 // No value means no Property-table row; a default would leak into
                 // other deferred actions that reference the property.
                 property.Value.Should().BeNullOrEmpty("catalogued options must not author Property-table rows");
+            }
+
+            foreach (var ignoredName in new[]
+            {
+                "DD_AGENT_FLAVOR",
+                "DD_FIPS_MODE",
+                "DD_AGENT_MAJOR_VERSION",
+                "DD_AGENT_MINOR_VERSION",
+                "DD_AGENT_DIST_CHANNEL",
+                "DD_AGENT_PIPELINE_ID",
+                "DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT",
+                "DD_INSTALLER_DEFAULT_PKG_INSTALL_DATADOG_AGENT",
+            })
+            {
+                MsiOptionCatalog.IgnoredNames.Should().Contain(ignoredName);
+                properties[ignoredName].AttributesDefinition.Should().Be("Secure=yes");
             }
 
             properties.Should().ContainKey("SITE");
@@ -58,6 +74,10 @@ namespace WixSetup.Tests
             customActions.MarshalMsiOptions.Execute.Should().Be(Execute.immediate);
             customActions.InstallOciPackages.Execute.Should().Be(Execute.deferred);
             customActions.InstallOciPackages.UsesProperties.Should().Contain("MSI_OPTIONS=[dd_msi_options]");
+            customActions.RunPreRemoveHook.Execute.Should().Be(Execute.deferred);
+            customActions.RunPreRemoveHook.UsesProperties.Should().Contain("MSI_OPTIONS=[dd_msi_options]");
+            customActions.RunPostInstallHook.Execute.Should().Be(Execute.deferred);
+            customActions.RunPostInstallHook.UsesProperties.Should().Contain("MSI_OPTIONS=[dd_msi_options]");
         }
 
         [Fact]

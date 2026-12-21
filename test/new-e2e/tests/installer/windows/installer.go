@@ -196,7 +196,7 @@ func (d *DatadogInstaller) Install(opts ...MsiOption) error {
 	if msiArgList != nil {
 		msiArgs = strings.Join(msiArgList, " ")
 	}
-	return windowsCommon.InstallMSI(d.env.RemoteHost, remoteMSIPath, msiArgs, logPath, params.msiLogFlag)
+	return windowsCommon.InstallMSI(d.env.RemoteHost, remoteMSIPath, msiArgs, logPath)
 }
 
 // Uninstall will attempt to uninstall the Datadog Agent on the remote host.

@@ -166,8 +166,9 @@ def validate_msi_option_tables(msi: str, option_manifest: str) -> None:
             name = option["Name"]
             if name not in secure:
                 raise MsiOptionTableError(f"MSI option {name} is not secure across the client-to-server boundary")
-            if (name in hidden) != option["Secret"]:
-                classification = "hidden" if option["Secret"] else "not hidden"
+            should_hide = option["Secret"]
+            if (name in hidden) != should_hide:
+                classification = "hidden" if should_hide else "not hidden"
                 raise MsiOptionTableError(f"MSI option {name} should be {classification} in the MSI metadata")
             # A default value would be passed to every deferred action that references the property.
             if _has_msi_property(db, name):

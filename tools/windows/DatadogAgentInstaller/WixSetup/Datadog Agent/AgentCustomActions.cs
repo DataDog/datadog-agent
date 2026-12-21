@@ -557,13 +557,16 @@ namespace WixSetup.Datadog_Agent
             .SetProperties("MSI_OPTIONS=[dd_msi_options]")
             .HideTarget(true);
 
+            // Run for install and removal transactions. This lets a full uninstall
+            // forward /x properties to prerm; during a major upgrade, the old product's
+            // session still cannot see properties supplied to the new product.
             MarshalMsiOptions = new CustomAction<CustomActions>(
                 new Id(nameof(MarshalMsiOptions)),
                 CustomActions.MarshalMsiOptions,
                 Return.check,
                 When.After,
                 Step.InstallInitialize,
-                Condition.NOT(Conditions.Uninstalling | Conditions.RemovingForUpgrade),
+                Condition.Always,
                 Sequence.InstallExecuteSequence
             )
             {
@@ -818,14 +821,11 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.deferred,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION], " +
+                .SetProperties("MSI_OPTIONS=[dd_msi_options], " +
+                               "PROJECTLOCATION=[PROJECTLOCATION], " +
                                "FLEET_INSTALL=[FLEET_INSTALL], " +
                                "UPGRADINGPRODUCTCODE=[UPGRADINGPRODUCTCODE], " +
-                               "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY], " +
-                               "DD_INSTALLER_REGISTRY_URL=[DD_INSTALLER_REGISTRY_URL], " +
-                               "DD_INSTALLER_REGISTRY_AUTH=[DD_INSTALLER_REGISTRY_AUTH], " +
-                               "DD_INSTALLER_REGISTRY_USERNAME=[DD_INSTALLER_REGISTRY_USERNAME], " +
-                               "DD_INSTALLER_REGISTRY_PASSWORD=[DD_INSTALLER_REGISTRY_PASSWORD]")
+                               "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY]")
                 .HideTarget(true);
 
             // Post-install hook: runs after the new agent is installed or upgraded
@@ -841,15 +841,10 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.deferred,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION], " +
+                .SetProperties("MSI_OPTIONS=[dd_msi_options], " +
+                               "PROJECTLOCATION=[PROJECTLOCATION], " +
                                "FLEET_INSTALL=[FLEET_INSTALL], " +
-                               "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY], " +
-                               "DD_INSTALLER_REGISTRY_URL=[DD_INSTALLER_REGISTRY_URL], " +
-                               "DD_INSTALLER_REGISTRY_AUTH=[DD_INSTALLER_REGISTRY_AUTH], " +
-                               "DD_INSTALLER_REGISTRY_USERNAME=[DD_INSTALLER_REGISTRY_USERNAME], " +
-                               "DD_INSTALLER_REGISTRY_PASSWORD=[DD_INSTALLER_REGISTRY_PASSWORD], " +
-                               "DD_OTELCOLLECTOR_ENABLED=[DD_OTELCOLLECTOR_ENABLED], " +
-                               "DD_INFRASTRUCTURE_MODE=[DD_INFRASTRUCTURE_MODE]")
+                               "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY]")
                 .HideTarget(true);
 
             ConfigureAutoLogger = new CustomAction<CustomActions>(

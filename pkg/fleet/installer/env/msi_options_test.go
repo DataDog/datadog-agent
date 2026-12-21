@@ -38,6 +38,45 @@ func TestMSIParamsOptionsStaySeparateFromInstallerOptions(t *testing.T) {
 	}, msiParamsNames)
 }
 
+func TestMSIOptionsCoverDefaultSetupScriptInputs(t *testing.T) {
+	options := AllMSIOptions()
+	for _, name := range []string{
+		envURL,
+		envHostTags,
+		envLogsEnabled,
+		envSystemProbeEnsureConfig,
+		envRuntimeSecurityConfigEnabled,
+		envComplianceConfigEnabled,
+		envSbomContainerImageEnabled,
+		envSbomHostEnabled,
+		envProcessConfigProcessCollectionEnabled,
+		envProcessAgentProcessCollectionEnabled,
+		envProcessConfigContainerCollectionEnabled,
+		envProcessAgentContainerCollectionEnabled,
+		envProcessConfigProcessDiscoveryEnabled,
+		envProcessAgentProcessDiscoveryEnabled,
+		envApmLibrariesLegacy,
+	} {
+		require.Contains(t, options, MSIOption{Name: name}, "%s is read or reported by the default setup script", name)
+	}
+}
+
+func TestAgentIdentityOptionsAreIgnored(t *testing.T) {
+	options := ExpandMSIOptions([]string{"datadog-agent"}, []string{"agent-package"})
+	for _, name := range []string{
+		envAgentFlavor,
+		envFIPSMode,
+		envAgentMajorVersion,
+		envAgentMinorVersion,
+		envAgentDistChannel,
+		envAgentPipelineID,
+		envDefaultPackageVersion + "_DATADOG_AGENT",
+		envDefaultPackageInstall + "_DATADOG_AGENT",
+	} {
+		require.Contains(t, options, MSIOption{Name: name, Ignored: true}, "%s must be marked ignored by the MSI", name)
+	}
+}
+
 func TestExpandMSIOptionsExpandsPackageAndImageFamilies(t *testing.T) {
 	options := ExpandMSIOptions(
 		[]string{"datadog-agent", "datadog-apm-library-java"},

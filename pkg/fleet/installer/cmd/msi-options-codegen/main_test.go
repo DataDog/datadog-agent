@@ -27,12 +27,19 @@ func TestGenerateIsDeterministicAndCatalogComplete(t *testing.T) {
 	generated := string(first)
 	secretMetadata := strings.SplitN(generated, "Secrets = new string[] {", 2)[1]
 	secretMetadata = strings.SplitN(secretMetadata, "};", 2)[0]
+	ignoredMetadata := strings.SplitN(generated, "IgnoredNames = new string[] {", 2)[1]
+	ignoredMetadata = strings.SplitN(ignoredMetadata, "};", 2)[0]
 	for _, option := range options {
 		require.Contains(t, generated, `"`+option.Name+`"`)
 		if option.Secret {
 			require.Contains(t, secretMetadata, `"`+option.Name+`"`, "secret %s must be in secret-only metadata", option.Name)
 		} else {
 			require.NotContains(t, secretMetadata, `"`+option.Name+`"`, "non-secret %s must not be in secret-only metadata", option.Name)
+		}
+		if option.Ignored {
+			require.Contains(t, ignoredMetadata, `"`+option.Name+`"`, "ignored %s must be in ignored-option metadata", option.Name)
+		} else {
+			require.NotContains(t, ignoredMetadata, `"`+option.Name+`"`, "forwarded %s must not be in ignored-option metadata", option.Name)
 		}
 	}
 
@@ -51,4 +58,5 @@ func TestGenerateIsDeterministicAndCatalogComplete(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(manifest), `"Secret":true`)
 	require.Contains(t, string(manifest), `"Name":"DD_SITE","Secret":false`)
+	require.Contains(t, string(manifest), `"Ignored":true`)
 }

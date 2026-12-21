@@ -245,7 +245,7 @@ namespace Datadog.AgentCustomActions
 
             foreach (var name in MsiOptionCatalog.Names)
             {
-                if (!Datadog.CustomActions.InstallOciPackages.IsIgnoredMsiEnvironmentOption(name) ||
+                if (!Datadog.CustomActions.InstallOciPackages.IsIgnoredMsiEnvironmentOption(name, MsiOptionCatalog.IgnoredNames) ||
                     !values.TryGetValue(name, out var value))
                 {
                     continue;
@@ -253,7 +253,10 @@ namespace Datadog.AgentCustomActions
 
                 if (!string.IsNullOrEmpty(value))
                 {
-                    session.Log($"Ignoring {name} in the MSI-to-installer setup handoff; use the MSI UI option instead.");
+                    var reason = Datadog.CustomActions.InstallOciPackages.IsMsiUiOption(name)
+                        ? "use the MSI UI option instead"
+                        : "the MSI owns this Agent setting";
+                    session.Log($"Ignoring {name} in the MSI-to-installer handoff; {reason}.");
                 }
                 values.Remove(name);
             }
@@ -265,7 +268,7 @@ namespace Datadog.AgentCustomActions
         [CustomAction]
         public static ActionResult InstallOciPackages(Session session)
         {
-            return Datadog.CustomActions.InstallOciPackages.InstallPackages(session);
+            return Datadog.CustomActions.InstallOciPackages.InstallPackages(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]
@@ -283,13 +286,13 @@ namespace Datadog.AgentCustomActions
         [CustomAction]
         public static ActionResult RunPreRemoveHook(Session session)
         {
-            return Datadog.CustomActions.InstallerHooksCustomAction.RunPreRemoveHook(session);
+            return Datadog.CustomActions.InstallerHooksCustomAction.RunPreRemoveHook(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]
         public static ActionResult RunPostInstallHook(Session session)
         {
-            return Datadog.CustomActions.InstallerHooksCustomAction.RunPostInstallHook(session);
+            return Datadog.CustomActions.InstallerHooksCustomAction.RunPostInstallHook(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]

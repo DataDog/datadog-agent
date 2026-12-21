@@ -6,6 +6,7 @@
 package installtest
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -351,13 +352,29 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 	vm := s.Env().RemoteHost
 
 	cmdPort := 4999
+	const (
+		directAPIKey   = "dd-api-key-canary-direct-7f4d2a"
+		appKeyCanary   = "dd-app-key-canary-7f4d2a"
+		rumTokenCanary = "dd-rum-token-canary-7f4d2a"
+	)
+	installLog := filepath.Join(s.SessionOutputDir(), "install.log")
 
 	installOpts := []windowsAgent.InstallAgentOption{
 		windowsAgent.WithAPIKey("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
 		windowsAgent.WithPackage(s.AgentPackage),
-		windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "install.log")),
+		windowsAgent.WithInstallLogFile(installLog),
+		windowsAgent.WithVerboseInstallLog(),
 		windowsAgent.WithTags("k1:v1,k2:v2"),
 		windowsAgent.WithHostname("win-installopts"),
+		// Direct DD_* options are passed to setup after WriteConfig applies legacy MSI
+		// options, so non-empty values win for the same config key.
+		windowsAgent.WithMSIArg("DD_TAGS=dk1:dv1,dk2:dv2"),
+		windowsAgent.WithMSIArg("DD_HOSTNAME=win-installopts-dd"),
+		// APIKEY and SITE are MSI-owned; their direct aliases are ignored.
+		windowsAgent.WithMSIArg("DD_API_KEY=" + directAPIKey),
+		windowsAgent.WithMSIArg("DD_SITE=datadoghq.com"),
+		windowsAgent.WithMSIArg("DD_APP_KEY=" + appKeyCanary),
+		windowsAgent.WithMSIArg("DD_RUM_CLIENT_TOKEN=" + rumTokenCanary),
 		windowsAgent.WithCmdPort(strconv.Itoa(cmdPort)),
 		windowsAgent.WithProxyHost("proxy.foo.com"),
 		windowsAgent.WithProxyPort("1234"),
@@ -381,15 +398,15 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 	s.Require().NoError(err)
 
 	assert.Contains(s.T(), confYaml, "hostname")
-	assert.Equal(s.T(), "win-installopts", confYaml["hostname"], "hostname should match")
+	assert.Equal(s.T(), "win-installopts-dd", confYaml["hostname"], "DD_HOSTNAME should take precedence over HOSTNAME")
 	assert.Contains(s.T(), confYaml, "api_key")
 	assert.Equal(s.T(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", confYaml["api_key"], "api_key should match")
 	assert.Contains(s.T(), confYaml, "tags")
-	assert.ElementsMatch(s.T(), []string{"k1:v1", "k2:v2"}, confYaml["tags"], "tags should match")
+	assert.ElementsMatch(s.T(), []string{"dk1:dv1", "dk2:dv2"}, confYaml["tags"], "DD_TAGS should take precedence over TAGS")
 	assert.Contains(s.T(), confYaml, "cmd_port")
 	assert.Equal(s.T(), cmdPort, confYaml["cmd_port"], "cmd_port should match")
 	assert.Contains(s.T(), confYaml, "site")
-	assert.Equal(s.T(), "eu", confYaml["site"], "site should match")
+	assert.Equal(s.T(), "eu", confYaml["site"], "SITE should take precedence over the ignored DD_SITE")
 	assert.Equal(s.T(), "staging", confYaml["env"], "env should match")
 	assert.Contains(s.T(), confYaml, "dd_url")
 	assert.Equal(s.T(), "https://someurl.datadoghq.com", confYaml["dd_url"], "dd_url should match")
@@ -427,6 +444,16 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 
 	assert.Contains(s.T(), confYaml, "infrastructure_mode")
 	assert.Equal(s.T(), "basic", confYaml["infrastructure_mode"], "infrastructure_mode should match")
+
+	logBytes, err := os.ReadFile(installLog)
+	s.Require().NoError(err, "should read the verbose MSI log")
+	decodedLog, err := windowsCommon.ConvertUTF16ToUTF8(logBytes)
+	s.Require().NoError(err, "should decode the UTF-16LE MSI log")
+	msiLog := string(decodedLog)
+	s.Require().Contains(msiLog, "win-installopts-dd", "verbose MSI logs should include non-secret option values")
+	for _, secret := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", directAPIKey, appKeyCanary, rumTokenCanary} {
+		s.Require().NotContains(msiLog, secret, "MSI logs must not expose secret option values")
+	}
 
 	// check that agent is listening on the new bound port
 	var boundPort boundport.BoundPort
