@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors/procfs"
 	sbomscanner "github.com/DataDog/datadog-agent/pkg/sbom/scanner"
 	sbomtelemetry "github.com/DataDog/datadog-agent/pkg/sbom/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	queue "github.com/DataDog/datadog-agent/pkg/util/aggregatingqueue"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders"
 	pkgimage "github.com/DataDog/datadog-agent/pkg/util/containers/image"
@@ -42,6 +43,7 @@ import (
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	model "github.com/DataDog/agent-payload/v5/sbom"
 
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 	gopsutil "github.com/shirou/gopsutil/v4/host"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -98,6 +100,36 @@ type processor struct {
 	hostHeldSince        time.Time
 	hostSentWithoutUsage bool // The host SBOM went out before the first usage report, which then triggers a scan
 
+	// The reports of the files that ran, from usageStream, which the SBOMs
+	// carry as they go out: the latest of each workload of an image, by image,
+	// the merged reports of the containers of an image that went away, the
+	// latest of the host, and those of the workloads whose image is unknown
+	// yet. fileUsageImages gives the image of each workload imageFileUsage
+	// holds.
+	imageFileUsage   map[string]map[sbom.UsageKey]*usage.Report
+	goneFileUsage    map[string]*usage.Report
+	fileUsageImages  map[sbom.UsageKey]string
+	hostFileUsage    *usage.Report
+	pendingFileUsage map[sbom.UsageKey]*usage.Report
+	// goneContainers gives the image of each of the containers that went away
+	// last, for their reports that arrive later. truncatedImages holds the
+	// images whose usage boundFileUsage dropped in part or in whole.
+	goneContainers  *simplelru.LRU[string, string]
+	truncatedImages *simplelru.LRU[string, struct{}]
+
+	// hostIndex is the usage index of the latest host scan, and hostPrevIndex
+	// that of the scan before it. hostReplaced holds, by key, the builds of
+	// host files that a package replaced, which the host report names, with
+	// the purls that the latest of the two indexes scanned before the
+	// replacement gives them. hostScanWanted asks for the host scan that a
+	// replaced build wants, which goes at most every hostTriggerInterval, the
+	// last one at hostTriggeredAt.
+	hostIndex       *usage.Index
+	hostPrevIndex   *usage.Index
+	hostReplaced    map[uint64]hostReplacedBuild
+	hostScanWanted  bool
+	hostTriggeredAt time.Time
+
 	// While the usage of a workload was recorded for less than its window, the
 	// unseen packages go out stripped of their runtime properties, which leaves
 	// their usage unknown.
@@ -138,7 +170,7 @@ func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workload
 	hostSBOM := cfg.GetBool("sbom.host.enabled")
 	procfsSBOM := isProcfsSBOMEnabled(cfg)
 
-	return &processor{
+	p := &processor{
 		cfg: cfg,
 		queue: queue.NewQueue(maxNbItem, maxRetentionTime, func(entities []*model.SBOMEntity) {
 			sendBatch(sender, hname, envVarEnv, entities)
@@ -159,7 +191,14 @@ func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workload
 		usageStream:           sbom.Usage(),
 		heldImages:            make(map[string]time.Time),
 		imagesWaited:          make(map[string]struct{}),
-	}, nil
+		imageFileUsage:        make(map[string]map[sbom.UsageKey]*usage.Report),
+		goneFileUsage:         make(map[string]*usage.Report),
+		fileUsageImages:       make(map[sbom.UsageKey]string),
+		pendingFileUsage:      make(map[sbom.UsageKey]*usage.Report),
+	}
+	p.goneContainers, _ = simplelru.NewLRU[string, string](maxPendingFileUsage, nil)
+	p.truncatedImages, _ = simplelru.NewLRU[string, struct{}](maxTruncatedImages, nil)
+	return p, nil
 }
 
 // sendBatch sends entities in one payload of host hname and environment env,
@@ -188,11 +227,7 @@ func sendBatch(s sender.Sender, hname, env string, entities []*model.SBOMEntity)
 			strconv.FormatBool(sbom.IsEnriched(entity.GetCyclonedx())),
 		)
 		if entity.GetType() == model.SBOMSourceType_HOST_FILE_SYSTEM {
-			var scanErr error
-			if entity.GetStatus() == model.SBOMStatus_FAILED {
-				scanErr = errors.New(entity.GetError())
-			}
-			host.RecordSent(entity.GetCyclonedx(), scanErr)
+			host.RecordSent(entity)
 		}
 	}
 }
@@ -243,9 +278,10 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 	// imageRepoDigests is up to date when the identifiers the containers use
 	// are resolved below.
 	var (
-		imageSetEvents     []workloadmeta.Event
-		imageUnsetEvents   []workloadmeta.Event
-		containerSetEvents []workloadmeta.Event
+		imageSetEvents       []workloadmeta.Event
+		imageUnsetEvents     []workloadmeta.Event
+		containerSetEvents   []workloadmeta.Event
+		containerUnsetEvents []workloadmeta.Event
 	)
 
 	for _, event := range evBundle.Events {
@@ -259,6 +295,8 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 		case workloadmeta.KindContainer:
 			if event.Type == workloadmeta.EventTypeSet {
 				containerSetEvents = append(containerSetEvents, event)
+			} else {
+				containerUnsetEvents = append(containerUnsetEvents, event)
 			}
 		}
 	}
@@ -271,7 +309,18 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 		p.unregisterImage(event.Entity.(*workloadmeta.ContainerImageMetadata))
 		// Let the SBOM expire on back-end side
 	}
+	for _, event := range containerUnsetEvents {
+		if ctr, ok := event.Entity.(*workloadmeta.Container); ok {
+			p.forgetContainerFileUsage(ctr)
+		}
+	}
+	if p.goneContainers != nil {
+		for _, event := range containerSetEvents {
+			p.goneContainers.Remove(event.Entity.GetID().ID)
+		}
+	}
 
+	var images []*workloadmeta.ContainerImageMetadata
 	for _, event := range imageSetEvents {
 		img := event.Entity.(*workloadmeta.ContainerImageMetadata)
 
@@ -281,9 +330,22 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 		}
 
 		p.registerImage(img)
+		images = append(images, img)
+	}
+
+	// A container or an image just set can name the image of a report, and so
+	// can a container just gone, which the SBOM of the image carries as it goes
+	// out below.
+	var resolved map[string]struct{}
+	if len(imageSetEvents) > 0 || len(containerSetEvents) > 0 || len(containerUnsetEvents) > 0 {
+		resolved = p.resolvePendingFileUsage()
+	}
+
+	for _, img := range images {
 		p.processImageSBOM(img, running)
 		reported[img.ID] = struct{}{}
 	}
+	p.sendImages(resolved, running, reported)
 
 	// Report images that gained their first running container, so that the
 	// back end learns about them without waiting for the periodic refresh.
@@ -314,6 +376,7 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 			}
 		}
 	}
+
 }
 
 func (p *processor) registerImage(img *workloadmeta.ContainerImageMetadata) {
@@ -331,6 +394,18 @@ func (p *processor) unregisterImage(img *workloadmeta.ContainerImageMetadata) {
 
 	delete(p.heldImages, img.ID)
 	delete(p.imagesWaited, img.ID)
+
+	// The reports of the image wait for it to come back, as a new container
+	// of an image pulled again runs what the image ran, which system-probe
+	// reports again only once it reruns past its gap. The usage of its
+	// containers gone stays with its ID, and boundFileUsage drops the usage
+	// of the images that went first.
+	for key, report := range p.imageFileUsage[img.ID] {
+		delete(p.fileUsageImages, key)
+		p.addPendingFileUsage(key, report)
+	}
+	delete(p.imageFileUsage, img.ID)
+	p.boundFileUsage()
 }
 
 // runningImages returns the identifiers of the images that have at least one
@@ -397,6 +472,11 @@ func (p *processor) reportImage(imgID string, running, reported map[string]struc
 func (p *processor) processHostScanResult(result sbom.ScanResult) {
 	log.Debugf("processing host scanresult: %v", result)
 
+	// The replaced builds that a report names take their purls from the
+	// index of the scan, held for usage or not.
+	if result.Error == nil {
+		p.keepHostIndex(sbom.UsageIndexOf(result.Report))
+	}
 	if p.hostWaitsForUsage(result, p.now()) {
 		log.Debugf("The host SBOM waits for the runtime usage of the host")
 		return
@@ -410,7 +490,7 @@ func (p *processor) processHostScanResult(result sbom.ScanResult) {
 // system-probe reports the usage, for usageGracePeriod at most and while usage
 // can come. A newer result replaces the one held and keeps its deadline.
 func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) bool {
-	if !p.usageEnrichment || result.Error != nil || p.hostUsage != nil || !p.hostLastFullSBOM.IsZero() {
+	if !p.usageEnrichment || result.Error != nil || p.hostUsage != nil || p.hostFileUsage != nil || !p.hostLastFullSBOM.IsZero() {
 		return false
 	}
 
@@ -428,6 +508,13 @@ func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) boo
 
 // sendHostScanResult sends the host SBOM of result, in full or as a heartbeat.
 func (p *processor) sendHostScanResult(result sbom.ScanResult) {
+	// With the report of the files that ran and the index of the scan, the
+	// stamp replaces the merge of a report of packages.
+	var index *usage.Index
+	if p.hostFileUsage != nil && result.Error == nil {
+		index = sbom.UsageIndexOf(result.Report)
+	}
+
 	info, err := gopsutil.Info()
 	if err != nil {
 		log.Warnf("Failed to get host info: %v", err)
@@ -451,7 +538,7 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 	if result.Error != nil {
 		log.Errorf("Scan error: %v", result.Error)
 		sbom.Sbom = &model.SBOMEntity_Error{
-			Error: result.Error.Error(),
+			Error: strings.ToValidUTF8(result.Error.Error(), "\uFFFD"),
 		}
 		sbom.Status = model.SBOMStatus_FAILED
 	} else {
@@ -460,12 +547,20 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 		// The SBOM the back end holds hides the unseen packages while the window
 		// is open, so the window closing makes it stale.
 		windowOpen := sbomutil.UsageWindowOpen(p.hostUsage, p.now(), p.hostUsageWindow)
+		if index != nil {
+			windowOpen = fileUsageWindowOpen(p.hostFileUsage, p.now(), p.hostUsageWindow)
+		}
 
 		if p.hostCache != "" && p.hostCache == result.Report.ID() && result.CreatedAt.Sub(p.hostLastFullSBOM) < p.hostHeartbeatValidity && windowOpen == p.hostSentWindowOpen {
 			sbom.Heartbeat = true
 		} else {
-			report := sbomutil.MergeRuntimeProperties(result.Report.ToCycloneDX(), p.hostUsage)
-			sbomutil.HideUnreported(report, p.hostUsage)
+			var report *cyclonedx_v1_4.Bom
+			if index != nil {
+				report = sbomutil.Stamp(result.Report.ToCycloneDX(), index, p.hostFileUsage, p.hostReplacedPurls())
+			} else {
+				report = sbomutil.MergeRuntimeProperties(result.Report.ToCycloneDX(), p.hostUsage)
+				sbomutil.HideUnreported(report, p.hostUsage)
+			}
 			if windowOpen {
 				sbomutil.HideUnobserved(report)
 			}
@@ -476,7 +571,7 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 			sbom.Hash = result.Report.ID()
 			p.hostCache = result.Report.ID()
 			p.hostLastFullSBOM = result.CreatedAt
-			p.hostSentWithoutUsage = p.usageEnrichment && p.hostUsage == nil
+			p.hostSentWithoutUsage = p.usageEnrichment && p.hostUsage == nil && p.hostFileUsage == nil
 			p.hostSentWindowOpen = windowOpen
 		}
 	}
@@ -511,6 +606,9 @@ func (p *processor) processHostUsage(usage *cyclonedx_v1_4.Bom) {
 // runtime usage as they are, and all the SBOMs waiting once usage is
 // unavailable.
 func (p *processor) releaseExpiredHolds(now time.Time) {
+	if p.hostScanWanted {
+		p.wantHostScan(now)
+	}
 	available := p.usageAvailable(now)
 	reason := "after waiting " + usageGracePeriod.String() + " for it"
 	if !available {
@@ -602,7 +700,7 @@ func (p *processor) processProcfsScanResult(result sbom.ScanResult) {
 
 		log.Errorf("Scan error: %v", result.Error)
 		sbom.Sbom = &model.SBOMEntity_Error{
-			Error: result.Error.Error(),
+			Error: strings.ToValidUTF8(result.Error.Error(), "\uFFFD"),
 		}
 		sbom.Status = model.SBOMStatus_FAILED
 	} else {
@@ -675,6 +773,11 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 	// The copy of the SBOM that runtime usage merges into keeps the repo tags
 	// and digests the image had at the first merge, so take those it has now.
 	cyclosbom = sbomutil.UpdateSBOMRepoMetadata(cyclosbom, img.RepoTags, img.RepoDigests)
+
+	// Every repo entity shares the BOM, so stamp it once.
+	if report := p.imageFileUsageOf(img.ID); report != nil && cyclosbom.Status == workloadmeta.Success {
+		cyclosbom.CycloneDXBOM = sbomutil.Stamp(cyclosbom.CycloneDXBOM, cyclosbom.UsageIndex, report, nil)
+	}
 
 	// UncompressSBOM returns a BOM of its own, which every repo entity shares.
 	if cyclosbom.Status == workloadmeta.Success && sbomutil.UsageWindowOpen(cyclosbom.CycloneDXBOM, p.now(), p.imageUsageWindow) {
@@ -777,11 +880,11 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 // imageWaitsForUsage reports whether the SBOM of the image imgID waits for the
 // runtime usage of the image before it goes out, as the first successful SBOM
-// of an image in use does until its usage merges, for usageGracePeriod at most,
-// counted from the first time it waited, and while usage can come. Usage covers
-// the OS packages alone, so the SBOM waits when it lists one. The remote SBOM
-// collector merges usage into full SBOMs only, so an SBOM of the OS packages
-// alone goes out at once.
+// of an image in use does until a report of the files that ran, or a report of
+// packages merged into it, for usageGracePeriod at most, counted from the
+// first time it waited, and while usage can come. It waits when its index
+// holds an anchor, or, without an index, when it lists an OS package, which a
+// report of packages covers. An SBOM of the OS packages alone goes out at once.
 func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse bool, now time.Time) bool {
 	if !p.usageEnrichment || !inUse || s.Status != workloadmeta.Success || s.OSFallback || !p.usageAvailable(now) {
 		return false
@@ -791,7 +894,16 @@ func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse
 		return false
 	}
 
-	if sbom.IsEnriched(s.CycloneDXBOM) || !sbomutil.HasOSPackage(s.CycloneDXBOM) {
+	if p.imageFileUsageOf(imgID) != nil || sbom.IsEnriched(s.CycloneDXBOM) {
+		return false
+	}
+	// A report of the files that ran reaches the anchors of the index, while
+	// a report of packages reaches the OS packages alone.
+	waits := sbomutil.HasOSPackage(s.CycloneDXBOM)
+	if index := s.UsageIndex; index != nil && p.usageStream != nil && p.usageStream.FilesReported() {
+		waits = index.Anchors() > 0
+	}
+	if !waits {
 		return false
 	}
 

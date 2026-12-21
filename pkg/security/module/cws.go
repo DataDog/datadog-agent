@@ -348,10 +348,7 @@ func (c *CWSConsumer) Start() error {
 // PostProbeStart is called after the event stream is started
 func (c *CWSConsumer) PostProbeStart() error {
 	if c.selfTester != nil {
-		c.wg.Add(1)
-		go func() {
-			defer c.wg.Done()
-
+		c.wg.Go(func() {
 			select {
 			case <-c.ctx.Done():
 
@@ -360,7 +357,7 @@ func (c *CWSConsumer) PostProbeStart() error {
 					seclog.Warnf("failed to run self test: %s", err)
 				}
 			}
-		}()
+		})
 	}
 
 	return nil

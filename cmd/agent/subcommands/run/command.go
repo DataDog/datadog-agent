@@ -57,6 +57,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/diagnose/connectivity"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/firewallscanner"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/ports"
+	"github.com/DataDog/datadog-agent/pkg/sbom"
 
 	// checks implemented as components
 
@@ -92,7 +93,7 @@ import (
 	healthprobe "github.com/DataDog/datadog-agent/comp/core/healthprobe/def"
 	healthprobefx "github.com/DataDog/datadog-agent/comp/core/healthprobe/fx"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -231,6 +232,19 @@ type cliParams struct {
 
 // Commands returns a slice of subcommands for the 'agent' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
+	return commands(globalParams)
+}
+
+// CommandsWith returns Commands for an Agent that also runs extraOptions. The
+// core Agent uses it for components that other binaries sharing these
+// subcommands, such as the IoT Agent, don't include.
+func CommandsWith(extraOptions ...fx.Option) command.SubcommandFactory {
+	return func(globalParams *command.GlobalParams) []*cobra.Command {
+		return commands(globalParams, extraOptions...)
+	}
+}
+
+func commands(globalParams *command.GlobalParams, extraOptions ...fx.Option) []*cobra.Command {
 	cliParams := &cliParams{
 		GlobalParams: globalParams,
 	}
@@ -255,6 +269,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 			fxinstrumentation.Module(),
 			getSharedFxOption(),
 			getPlatformModules(),
+			fx.Options(extraOptions...),
 		)
 	}
 
@@ -453,6 +468,9 @@ func getSharedFxOption() fx.Option {
 				Config: cfg,
 			}
 			return flaretypes.NewProvider(provider.ProvideFlare)
+		}),
+		fx.Provide(func() flaretypes.Provider {
+			return flaretypes.NewProvider(sbom.ProvideUsageFlare)
 		}),
 		lsof.Module(),
 		// Enable core agent specific features like persistence-to-disk

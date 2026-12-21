@@ -15,7 +15,6 @@
 package schedulerevents
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -32,7 +31,6 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
-	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -86,7 +84,7 @@ func Factory(wmeta workloadmeta.Component, tagger tagger.Component, cfg config.C
 			wmeta:     wmeta,
 			tagger:    tagger,
 			cfg:       cfg,
-			leader:    func() (bool, error) { return isLeader(cfg) },
+			leader:    func() (bool, error) { return cluster.IsLeader(cfg) },
 		}
 	})
 }
@@ -212,18 +210,4 @@ func (c *Check) send(e event.Event) {
 // transitionOf returns the transition an event was sent for, such as admitted.
 func transitionOf(e event.Event) string {
 	return e.EventType[strings.LastIndexByte(e.EventType, '.')+1:]
-}
-
-// isLeader tells whether this replica of the Cluster Agent is the leader. When
-// leader election is off nobody is the leader and no event is sent; Configure
-// warns about it once.
-func isLeader(cfg config.Component) (bool, error) {
-	if !cfg.GetBool("leader_election") {
-		return false, nil
-	}
-	_, err := cluster.RunLeaderElection()
-	if errors.Is(err, apiserver.ErrNotLeader) {
-		return false, nil
-	}
-	return err == nil, err
 }

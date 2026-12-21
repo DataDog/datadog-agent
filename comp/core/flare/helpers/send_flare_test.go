@@ -489,7 +489,7 @@ func TestAnalyzeResponse(t *testing.T) {
 	t.Run("unparseable-from-server-huge", func(t *testing.T) {
 		var respBuilder strings.Builder
 		respBuilder.WriteString("uhoh")
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			respBuilder.WriteString("\npad this out to be pretty long")
 		}
 		resp := respBuilder.String()

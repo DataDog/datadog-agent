@@ -46,8 +46,7 @@ func PortableErrMsg(err error) string {
 // stringified) so errors.Is checks against fs.ErrNotExist/fs.ErrPermission
 // etc. still work when the result is passed through PortableErrMsg again.
 func rewrapPathError(op, path string, err error) error {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
 		return &os.PathError{Op: op, Path: path, Err: pe.Err}
 	}
 	return &os.PathError{Op: op, Path: path, Err: err}

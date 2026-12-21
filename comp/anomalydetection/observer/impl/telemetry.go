@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -656,10 +657,8 @@ func classifyLogSource(source string, tags []string) string {
 	if source == "agent_logs" {
 		return "internal"
 	}
-	for _, tag := range tags {
-		if tag == "source:kubelet" {
-			return "kubelet"
-		}
+	if slices.Contains(tags, "source:kubelet") {
+		return "kubelet"
 	}
 	return "containers"
 }
