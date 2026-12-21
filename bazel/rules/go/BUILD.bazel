@@ -37,6 +37,13 @@ config_setting(
     flag_values = {"@rules_go//go/config:debug": "True"},
 )
 
+config_setting(
+    name = "boringcrypto",
+    constraint_values = ["@platforms//os:linux"],
+    flag_values = {"@rules_go//go/toolchain:sdk_name": "boringcrypto"},
+    visibility = ["//visibility:public"],
+)
+
 # strip the leading _ solely meant to prevent `go mod tidy` from adding @gazelle deps to the root go.mod
 copy_file(
     name = "gazelle_extension_src",

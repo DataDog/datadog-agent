@@ -59,7 +59,7 @@ def fips_mode?()
   return ENV['AGENT_FLAVOR'] == "fips" && (linux_target? || windows_target?)
 end
 
-# Expose either --platforms for FIPS or --//packages/agent:flavor, then --//:install_dir and --//:output_config_dir,
+# Expose either --platforms for FIPS or --//packages/agent:flavor, then --//:install_dir,
 # pinned from the corresponding omnibus build environment variables.
 # 💡 Mirrors `_insert_omnibazel_flags` in tasks/libs/build/bazel.py.
 def omnibazel_flags()
@@ -71,7 +71,10 @@ def omnibazel_flags()
   end
   # In macos, omnibus install_dir is the build location, which is different from the expected install location
   flags << (osx_target? ? "--//:install_dir=/opt/datadog-agent" : "--//:install_dir=#{install_dir}")
-  flags << "--//:output_config_dir=#{ENV['OUTPUT_CONFIG_DIR']}"
   flags << "--config=e2e-coverage" if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
+  # Only stamp release metadata (Go VCS build info, release compression) on deploy pipelines so PR builds stay cache-friendly.
+  if ENV['DEPLOY_AGENT'] == 'true' || !ENV.fetch('DDR_WORKFLOW_ID', '').empty?
+    flags << '--config=release'
+  end
   flags.join(' ')
 end

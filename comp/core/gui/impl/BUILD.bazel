@@ -35,6 +35,9 @@ go_library(
         "checks_nopy.go",
         "checks_python.go",
         "gui.go",
+        "listener.go",
+        "listener_unix.go",
+        "listener_windows.go",
         "platform_darwin.go",
         "platform_nix.go",
         "platform_windows.go",
@@ -48,6 +51,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/comp/core/gui/impl",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/api/api/apiimpl/observability",
         "//comp/api/api/def",
         "//comp/core/autodiscovery/impl",
         "//comp/core/autodiscovery/integration",
@@ -86,6 +90,7 @@ go_library(
         ],
         "@rules_go//go/platform:windows": [
             "//pkg/util/executable",
+            "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
     }),
@@ -98,6 +103,9 @@ dd_agent_go_test(
         "auth_test.go",
         "checks_test.go",
         "gui_test.go",
+        "listener_test.go",
+        "listener_unix_test.go",
+        "listener_windows_test.go",
         "platform_darwin_test.go",
         "platform_nix_test.go",
         "platform_windows_test.go",
@@ -105,7 +113,15 @@ dd_agent_go_test(
     data = glob(["testdata/**"]),
     embed = [":impl"],
     deps = [
+        "//comp/api/api/apiimpl/observability",
         "//comp/core/config",
+        "//comp/core/ipc/def",
+        "//comp/core/log/mock",
+        "//comp/core/sysprobeconfig/def",
+        "//comp/core/telemetry/def",
+        "//comp/core/telemetry/mock",
+        "//comp/def",
+        "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ] + select({
@@ -114,6 +130,9 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:ios": [
             "//comp/core/sysprobeconfig/mock",
+        ],
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
     }),

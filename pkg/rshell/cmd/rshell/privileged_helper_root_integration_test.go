@@ -292,7 +292,7 @@ func TestPrivilegedHelperConcurrentSocketStartsRootIntegration(t *testing.T) {
 		t.Fatal("RSHELL_BINARY is required")
 	}
 	const starters = 20
-	for iteration := 0; iteration < 60; iteration++ {
+	for iteration := range 60 {
 		dir, err := os.MkdirTemp("", "rsh")
 		require.NoError(t, err)
 		require.NoError(t, os.Chmod(dir, 0o755))
@@ -332,7 +332,7 @@ func TestPrivilegedHelperConcurrentSocketStartsRootIntegration(t *testing.T) {
 		close(release)
 
 		// Every starter but one exits; the survivor keeps serving.
-		for i := 0; i < starters-1; i++ {
+		for i := range starters - 1 {
 			select {
 			case <-exited:
 			case <-time.After(20 * time.Second):

@@ -168,11 +168,9 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 	// or touch the trace agent's heartbeat.
 	if r := newOfflineReporter(deps.CoreConfig, statsdCl); r != nil {
 		tracecfg.OnReceiverServing = func() {
-			c.wg.Add(1)
-			go func() {
-				defer c.wg.Done()
+			c.wg.Go(func() {
 				r.run(ctx)
-			}()
+			})
 		}
 	}
 
@@ -262,11 +260,9 @@ func start(ag component) error {
 	if err := runAgentSidekicks(ag); err != nil {
 		return err
 	}
-	ag.wg.Add(1)
-	go func() {
-		defer ag.wg.Done()
+	ag.wg.Go(func() {
 		ag.Run()
-	}()
+	})
 	return nil
 }
 

@@ -108,6 +108,7 @@ configure_make(
             ":datadog-aix.conf",
         ],
         "@platforms//os:windows": [
+            "@winlibs_mingw64//:ar",
             "@winlibs_mingw64//:windres",
         ],
         "//conditions:default": [],
@@ -238,6 +239,12 @@ configure_make(
         "@platforms//os:windows": """
         mv $$INSTALLDIR/lib/libcrypto.dll.a $$INSTALLDIR/lib/libcrypto.lib
         mv $$INSTALLDIR/lib/libssl.dll.a $$INSTALLDIR/lib/libssl.lib
+        # ld --out-implib stamps the import libraries' archive symbol table with the link time,
+        # which SOURCE_DATE_EPOCH does not override. Rewrite it deterministically (D: zero
+        # timestamp, uid and gid), otherwise every OpenSSL rebuild changes the bytes of these
+        # files and re-keys consumers such as CPython's python_win, forcing a full CPython build.
+        "$(execpath @winlibs_mingw64//:ar)" sD $$INSTALLDIR/lib/libcrypto.lib
+        "$(execpath @winlibs_mingw64//:ar)" sD $$INSTALLDIR/lib/libssl.lib
         """,
         # Flatten the DESTDIR-staged install (see `args`) into $INSTALLDIR, the
         # flat layout rules_foreign_cc collects outputs from. Not `cp -a`: preserving timestamps

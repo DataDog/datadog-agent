@@ -73,7 +73,7 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
-	for i := 0; i < nodeCount; i++ {
+	for range nodeCount {
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
 			NodeBase: activity_tree.NewNodeBase(),
 			Process: activity_tree.ProcessInfo{
@@ -1598,7 +1598,7 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	const maxPendingPerCgroup = 4
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, 100)
 
-	for i := 0; i < maxPendingPerCgroup+10; i++ {
+	for range maxPendingPerCgroup + 10 {
 		m.ProcessEvent(newUntaggedTestEventV2(0))
 	}
 	m.ProcessEvent(newUntaggedTestEventV2(1))
@@ -1678,8 +1678,8 @@ func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, maxPending)
 
 	fullCgroups := maxPending / maxPendingPerCgroup
-	for c := 0; c < fullCgroups; c++ {
-		for i := 0; i < maxPendingPerCgroup; i++ {
+	for c := range fullCgroups {
+		for range maxPendingPerCgroup {
 			m.ProcessEvent(newUntaggedTestEventV2(c))
 		}
 	}
@@ -2654,7 +2654,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				ev := newTestEventV2(model.ExecEventType, "v1", "known")
 				if i%2 == 1 {
 					ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(secondContainerID)
@@ -2664,14 +2664,14 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				_, err := m.ListActivityDumps(&api.ActivityDumpListParams{})
 				assert.NoError(t, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				_, err := m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: testContainerID})
 				assert.NoError(t, err)
 			}

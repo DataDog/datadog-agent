@@ -108,8 +108,8 @@ dd_collect_dependencies(
         ],
         # Not part of :all_files on Windows (CPython is installed by
         # datadog-agent-integrations-py3.rb, secret-generic-connector by
-        # datadog-agent.rb); listed here so that :license_files picks up their
-        # licenses.
+        # datadog-agent.rb); listed here so that :collected_licenses picks up
+        # their licenses.
         "@platforms//os:windows": [
             "//cmd/secret-generic-connector",
             "@cpython//:all_files",
@@ -124,7 +124,7 @@ pkg_filegroup(
 )
 
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":_collected_libs",
 )
 

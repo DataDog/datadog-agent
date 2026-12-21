@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -327,9 +328,9 @@ func TestNewComponentIngestLogServiceFilterStartup(t *testing.T) {
 		require.NoError(t, err)
 		obs := provides.Comp.(*observerImpl)
 		t.Cleanup(func() {
-			for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
-				if lc.hooks[idx].OnStop != nil {
-					_ = lc.hooks[idx].OnStop(context.Background())
+			for _, v := range slices.Backward(lc.hooks) {
+				if v.OnStop != nil {
+					_ = v.OnStop(context.Background())
 				}
 			}
 		})
@@ -472,9 +473,9 @@ anomaly_detection:
 		}
 	}
 	t.Cleanup(func() {
-		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
-			if lc.hooks[idx].OnStop != nil {
-				_ = lc.hooks[idx].OnStop(context.Background())
+		for _, v := range slices.Backward(lc.hooks) {
+			if v.OnStop != nil {
+				_ = v.OnStop(context.Background())
 			}
 		}
 	})

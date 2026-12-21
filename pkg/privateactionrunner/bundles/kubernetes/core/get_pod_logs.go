@@ -15,6 +15,7 @@ import (
 	logsconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	support "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -29,9 +30,39 @@ type GetPodLogsHandler struct {
 	config pkgconfigmodel.Reader
 }
 
-// NewGetPodLogsHandler creates a Pod logs handler.
+// NewGetPodLogsHandler creates a Pod logs handler. It warns once when the global
+// rules make every request fail, so operators see it without running the action.
 func NewGetPodLogsHandler() *GetPodLogsHandler {
-	return newGetPodLogsHandler(pkgconfigsetup.Datadog())
+	h := newGetPodLogsHandler(pkgconfigsetup.Datadog())
+	if warning := h.ottlMaskWarning(); warning != "" {
+		log.Warn(warning)
+	}
+	return h
+}
+
+// ottlMaskWarning describes the global OTTL mask that disables getPodLogs, or is
+// empty. Rules that fail to load are reported by each request instead.
+func (h *GetPodLogsHandler) ottlMaskWarning() string {
+	rules, err := logsconfig.GlobalProcessingRules(h.config)
+	if err != nil {
+		return ""
+	}
+	name, found := ottlMaskRule(rules)
+	if !found {
+		return ""
+	}
+	return fmt.Sprintf("getPodLogs: global mask_sequences rule %q uses ottl, which getPodLogs does not support; every getPodLogs request fails until the rule is removed or written as a regex pattern", name)
+}
+
+// ottlMaskRule returns the name of the first global mask_sequences rule that uses
+// OTTL. getPodLogs can't run OTTL, so such a rule makes it refuse every request.
+func ottlMaskRule(rules []*logsconfig.ProcessingRule) (string, bool) {
+	for _, rule := range rules {
+		if rule.Type == logsconfig.MaskSequences && rule.OTTL != "" {
+			return rule.Name, true
+		}
+	}
+	return "", false
 }
 
 func newGetPodLogsHandler(config pkgconfigmodel.Reader) *GetPodLogsHandler {
@@ -93,6 +124,12 @@ func (h *GetPodLogsHandler) maskSequences(logs string, timestamps bool) (string,
 	rules, err := logsconfig.GlobalProcessingRules(h.config)
 	if err != nil {
 		return "", fmt.Errorf("could not load global log processing rules: %w", err)
+	}
+
+	// OTTL masks need the logs runtime, which this path does not link. Fail
+	// closed rather than return unmasked logs.
+	if name, found := ottlMaskRule(rules); found {
+		return "", fmt.Errorf("global mask_sequences rule %q uses ottl, which getPodLogs does not support; refusing to return unmasked logs", name)
 	}
 
 	masked := make([]byte, 0, len(logs))
