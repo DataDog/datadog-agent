@@ -245,12 +245,13 @@ func (c *nativeCore) HandleTimer(sender SenderID, stream StreamID, timer TimerKi
 	return p.result()
 }
 
-func (c *nativeCore) PollNotifications() []Notification {
+func (c *nativeCore) PollNotifications() ([]Notification, bool) {
 	var list C.foldspace_notifications
 	must(C.foldspace_poll_notifications(c.client, &list))
 	defer C.foldspace_notifications_free(&list)
+	hasCapacity := list.has_capacity != 0
 	if list.len == 0 {
-		return nil
+		return nil, hasCapacity
 	}
 
 	natives := unsafe.Slice(list.items, int(list.len))
@@ -258,7 +259,7 @@ func (c *nativeCore) PollNotifications() []Notification {
 	for i := range natives {
 		out[i] = notificationFrom(&natives[i])
 	}
-	return out
+	return out, hasCapacity
 }
 
 // SenderStats reads the library's counters without entering a sender's

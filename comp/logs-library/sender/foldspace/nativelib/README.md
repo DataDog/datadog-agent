@@ -11,14 +11,14 @@ library's own sources stay in its repository.
 | | |
 |---|---|
 | Source | `DataDog/foldspace`, crate `bindings/go/native` (`foldspace-go-ffi`) |
-| Commit | `70d88503d56165003da4b94d76430a3e14895066` |
+| Commit | `50b41471f7a96d314e975549f5c678e802df7999` |
 | Rust | 1.94.0, per the library's `rust-toolchain.toml` |
 | ABI | 1, as asserted against `FOLDSPACE_ABI_VERSION` at construction |
 
 | Platform | sha256 |
 |---|---|
-| `linux_amd64/libfoldspace_go.so` | `878a6b391738460173dea9dbe2bbc87f939132b1003bf838e104f2da4b03bf3d` |
-| `linux_arm64/libfoldspace_go.so` | `2762467b4eb2b30bf28417f2a41670f0e584b4a571214359df22610ee51f0664` |
+| `linux_amd64/libfoldspace_go.so` | `2da8af77f9785db7ebde38f9aa9d4b546bfe4ed30f05d666a11b0e505196bf1d` |
+| `linux_arm64/libfoldspace_go.so` | `aa38b52842c61bea85ed72dd499ed8718355fd5282fbc5a8ccff31d0f94a91c6` |
 
 Platforms without a binary here cannot build the `foldspace` tag from this
 directory. Windows and AIX exclude the tag in `tasks/build_tags.bzl`. Darwin
@@ -44,7 +44,7 @@ because that is the one directory every macOS Docker VM shares by default;
 Colima shares nothing else.
 
 ```bash
-git -C <foldspace> worktree add ~/fs-pin 70d88503d56165003da4b94d76430a3e14895066
+git -C <foldspace> worktree add ~/fs-pin 50b41471f7a96d314e975549f5c678e802df7999
 
 IMAGE="registry.ddbuild.io/ci/datadog-agent-buildimages/linux:$(awk '/^  CI_IMAGE_LINUX:/ {print $2}' .gitlab-ci.yml)"
 docker run --rm --platform linux/arm64 \

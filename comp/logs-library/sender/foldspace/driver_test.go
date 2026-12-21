@@ -222,11 +222,55 @@ func TestRefuseThenRetry(t *testing.T) {
 	require.Equal(t, Refused, admission)
 
 	core.HandleAck(0, effects[0].Stream, batchID, AckOK)
-	require.Equal(t, PayloadDurable, core.PollNotifications()[0].Kind)
+	require.Equal(t, PayloadDurable, pollNotifications(core)[0].Kind)
 
 	admission, progress := core.PushLog(Record{Body: []byte("second")}, 3, 2, AllSenders(1))
 	require.Equal(t, Accepted, admission)
 	require.Contains(t, progress.Wake, SenderID(0))
+}
+
+// A record counts against the unresolved bound until its outcome is drained,
+// so the ack that resolves it cannot report the capacity the drain frees.
+func TestDrainRestoresUnresolvedCapacity(t *testing.T) {
+	core := NewFakeCore(FakeCoreConfig{Classes: []SenderClass{Reliable}, MaxUnresolved: 1})
+
+	admission, _ := core.PushLog(Record{Body: []byte("first")}, 1, 1, AllSenders(1))
+	require.Equal(t, Accepted, admission)
+	_, effects := openFor(t, core, 0)
+	require.Equal(t, SendBatch, effects[0].Kind)
+	effects[0].Batch.Release()
+
+	progress := core.HandleAck(0, effects[0].Stream, effects[0].BatchID, AckOK)
+	assert.True(t, progress.NotificationsReady)
+	assert.False(t, progress.HasCapacity, "the outcome is not drained yet")
+	admission, _ = core.PushLog(Record{Body: []byte("second")}, 2, 2, AllSenders(1))
+	require.Equal(t, Refused, admission)
+
+	notifications, hasCapacity := core.PollNotifications()
+	require.Len(t, notifications, 1)
+	assert.True(t, hasCapacity, "draining the outcome frees its record")
+	admission, _ = core.PushLog(Record{Body: []byte("second")}, 3, 2, AllSenders(1))
+	assert.Equal(t, Accepted, admission)
+}
+
+// An offer refused at the unresolved bound has no sender event to wake it:
+// the drain that frees the bound has to.
+func TestOfferResumesAfterDrainFreesUnresolved(t *testing.T) {
+	core := NewFakeCore(FakeCoreConfig{Classes: []SenderClass{Reliable}, MaxUnresolved: 1})
+	transport := NewFakeTransport(1)
+	sink := newChannelSink()
+	d := startDriver(t, core, transport, sink, false)
+
+	bodies := []string{"one", "two", "three", "four"}
+	for _, body := range bodies {
+		d.Offer(testMessage(body))
+	}
+	waitPayloads(t, sink, len(bodies))
+	sent := make([]string, 0, len(bodies))
+	for _, b := range transport.Sent(0) {
+		sent = append(sent, string(b))
+	}
+	assert.Equal(t, bodies, sent)
 }
 
 func TestTooLargeSkipsAuditor(t *testing.T) {
@@ -376,10 +420,10 @@ func TestStaleStreamIDDiscarded(t *testing.T) {
 
 	// Stale generation is ignored.
 	core.HandleAck(0, live+99, effects[0].BatchID, AckOK)
-	assert.Empty(t, core.PollNotifications())
+	assert.Empty(t, pollNotifications(core))
 
 	core.HandleAck(0, live, effects[0].BatchID, AckOK)
-	notes := core.PollNotifications()
+	notes := pollNotifications(core)
 	require.Len(t, notes, 1)
 	assert.Equal(t, PayloadDurable, notes[0].Kind)
 	assert.Equal(t, []uint64{7}, notes[0].MetadataIDs)
@@ -462,11 +506,11 @@ func TestReliableAckResolvesUnreliableDropDoesNot(t *testing.T) {
 	}
 
 	core.Drop(1, streams[1], false)
-	assert.Empty(t, core.PollNotifications(), "a drop counts, and resolves nothing")
+	assert.Empty(t, pollNotifications(core), "a drop counts, and resolves nothing")
 	assert.Equal(t, SenderCounts{DroppedRecords: 1, DroppedBytes: 6}, core.SenderStats(1))
 
 	core.HandleAck(0, streams[0], reliableBatch, AckOK)
-	notes := core.PollNotifications()
+	notes := pollNotifications(core)
 	require.Len(t, notes, 1)
 	assert.Equal(t, PayloadDurable, notes[0].Kind)
 	assert.Equal(t, []uint64{9}, notes[0].MetadataIDs)
@@ -483,7 +527,7 @@ func TestReliableSetFirstAckMakesDurable(t *testing.T) {
 	require.Len(t, effects, 1)
 	effects[0].Batch.Release()
 	core.HandleAck(0, first, effects[0].BatchID, AckOK)
-	notes := core.PollNotifications()
+	notes := pollNotifications(core)
 	require.Len(t, notes, 1)
 	assert.Equal(t, PayloadDurable, notes[0].Kind)
 	assert.Equal(t, []uint64{4}, notes[0].MetadataIDs)
@@ -493,7 +537,7 @@ func TestReliableSetFirstAckMakesDurable(t *testing.T) {
 	require.Equal(t, SendBatch, effects[0].Kind)
 	effects[0].Batch.Release()
 	core.HandleAck(1, late, effects[0].BatchID, AckOK)
-	assert.Empty(t, core.PollNotifications(), "a payload resolves once")
+	assert.Empty(t, pollNotifications(core), "a payload resolves once")
 	assert.Equal(t, SenderCounts{SentRecords: 1, SentBytes: 3}, core.SenderStats(1))
 }
 
@@ -506,14 +550,14 @@ func TestReliableSetAbandonsOnlyWhenEveryMemberGivesUp(t *testing.T) {
 		dial := core.PollSender(0)
 		require.Len(t, dial, 1)
 		core.HandleStreamAbandoned(0, dial[0].Stream, errNoCredential.Error())
-		assert.Empty(t, core.PollNotifications(), "the other member still owes it")
+		assert.Empty(t, pollNotifications(core), "the other member still owes it")
 		assert.Equal(t, uint64(1), core.SenderStats(0).DroppedRecords)
 
 		stream, effects := openFor(t, core, 1)
 		require.Len(t, effects, 1)
 		effects[0].Batch.Release()
 		core.HandleAck(1, stream, effects[0].BatchID, AckOK)
-		notes := core.PollNotifications()
+		notes := pollNotifications(core)
 		require.Len(t, notes, 1)
 		assert.Equal(t, PayloadDurable, notes[0].Kind)
 		assert.Equal(t, []uint64{5}, notes[0].MetadataIDs)
@@ -527,7 +571,7 @@ func TestReliableSetAbandonsOnlyWhenEveryMemberGivesUp(t *testing.T) {
 			require.Len(t, dial, 1)
 			core.HandleStreamAbandoned(sender, dial[0].Stream, errNoCredential.Error())
 		}
-		notes := core.PollNotifications()
+		notes := pollNotifications(core)
 		require.Len(t, notes, 1)
 		assert.Equal(t, PayloadAbandoned, notes[0].Kind)
 		assert.Equal(t, []uint64{6}, notes[0].MetadataIDs)
@@ -540,7 +584,7 @@ func TestReliableSetAbandonsOnlyWhenEveryMemberGivesUp(t *testing.T) {
 func TestUnreliableOnlyRouteIsDurableAtSeal(t *testing.T) {
 	core := NewFakeCore(FakeCoreConfig{Classes: []SenderClass{Reliable, Unreliable}})
 	_, _ = core.PushLog(Record{Body: []byte("extra")}, 1, 7, Route(0).WithSender(1))
-	notes := core.PollNotifications()
+	notes := pollNotifications(core)
 	require.Len(t, notes, 1)
 	assert.Equal(t, PayloadDurable, notes[0].Kind)
 	assert.Equal(t, []uint64{7}, notes[0].MetadataIDs)
@@ -1090,4 +1134,10 @@ func TestDialAbandonsWithoutDelegatedAuthKey(t *testing.T) {
 	assert.Empty(t, sink.ch)
 	require.Eventually(t, func() bool { return dropped.Get() == before+1 }, 2*time.Second, 5*time.Millisecond,
 		"the given-up record is counted dropped")
+}
+
+// pollNotifications drains core's notifications, discarding the capacity level.
+func pollNotifications(core Core) []Notification {
+	notifications, _ := core.PollNotifications()
+	return notifications
 }

@@ -28,7 +28,11 @@ type Core interface {
 	HandleStreamError(sender SenderID, stream StreamID, message string) Progress
 	HandleStreamAbandoned(sender SenderID, stream StreamID, message string) Progress
 	HandleTimer(sender SenderID, stream StreamID, timer TimerKind) Progress
-	PollNotifications() []Notification
+	// PollNotifications drains the outcomes waiting for the consumer, and
+	// reports whether a record can be offered once they are drained. Draining
+	// releases its records from the library's unresolved-record bound, so it
+	// can restore capacity with no sender event to report it.
+	PollNotifications() (notifications []Notification, hasCapacity bool)
 	// SenderStats may be called from any goroutine: it enters no sender's
 	// region.
 	SenderStats(sender SenderID) SenderCounts

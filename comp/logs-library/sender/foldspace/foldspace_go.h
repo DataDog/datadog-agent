@@ -14,6 +14,10 @@
  * Check foldspace_abi_version() against FOLDSPACE_ABI_VERSION at startup: this
  * header and the shared library are built separately, so a mismatch is
  * otherwise silent until a field is read at the wrong offset.
+ *
+ * ABI 1 is unreleased: a declaration can change without the version
+ * changing, so the check passes even when this header and the library
+ * disagree on a layout. Build both from the same revision.
  */
 
 #ifndef FOLDSPACE_GO_H
@@ -106,7 +110,8 @@
 #define FOLDSPACE_ADMISSION_ACCEPTED 1
 
 /*
- The retained set is at its bound; offer the same record again later.
+ The retained set is at its bound, or the records accepted and not yet
+ drained are at `max_unresolved_records`; offer the same record again later.
  */
 #define FOLDSPACE_ADMISSION_REFUSED 2
 
@@ -375,43 +380,43 @@ typedef struct {
  What the library's buffer pool and rule store have been doing.
 
  An eviction seals a buffer early rather than full, which raises no error
- and refuses no record, so these counters are the only account of a client
- whose routes are displacing each other. The two eviction counters split by
- policy because the remedies differ: byte evictions mean `max_open_bytes`
- is too small for the workload's records, mask evictions mean more routes
- are live than `max_open_buffers` allows. `max_open_bytes` is
- library-chosen through this ABI, so its counter reads as a diagnosis of the
- workload; mask evictions are the one to answer by raising
+ and refuses no record, so `mask_evictions` is the only account of a client
+ whose routes are displacing each other: more routes are live than
+ `max_open_buffers` allows. A caller answers it by raising
  `max_open_buffers`, together with `max_inflight_payloads`.
 
  The rule counters account for the rules the library holds and what it has
  told each destination. `store_entries` is how many rules the store holds,
  counting patterns and dictionary entries together rather than either
  alone. `sent_entries` sums across destinations, so it is bounded by
- `store_entries` times the endpoint count. A `retired_entries` that never
- falls is a reference never given back. `retractions` counts the deletes sent for rules a
- destination was told and the store has since dropped, summed across
- destinations.
+ `store_entries` times the endpoint count. `retired_entries` holds steady
+ while a reliable sender retries the payloads naming those rules; one still
+ above zero once `foldspace_is_drained` reports drained is a reference never
+ given back. `retired_bytes` is what those retired rules keep resident: each
+ one's slot in the store, the allocation holding its definition, and its
+ template or value bytes; it is zero when `retired_entries` is. `retractions`
+ counts the deletes sent for rules a destination was told and the store has
+ since dropped, summed across destinations.
 
  The table figures report the pattern table and the dictionary apart.
  `*_entries` and `*_bytes` are the live table, with bytes measured the way
  the table's `max_memory_bytes` budget measures it. `*_candidates` and
  `*_candidate_bytes` are the values the admission gate is holding back, which
  sit outside the table and outside that budget; the bytes are estimated from
- the set's capacity, because a set emptied at its cap keeps its allocation.
+ the largest capacity the set has reached, because a set gives no memory
+ back, whether candidates leave it or it is emptied at its cap.
  `*_candidate_bytes` also count the admission contest's frequency sketch and
  victim queue, and for the pattern table its churn meter, so a table with no
  gate reports zero candidates and still reports candidate bytes once its
  sketch is in use.
  */
 typedef struct {
-  uint64_t byte_evictions;
   uint64_t mask_evictions;
   uint64_t open_buffers;
-  uint64_t open_bytes;
   uint64_t oldest_open_buffer_idle_pushes;
   uint64_t store_entries;
   uint64_t retired_entries;
+  uint64_t retired_bytes;
   uint64_t sent_entries;
   uint64_t retractions;
   uint64_t pattern_entries;
@@ -507,13 +512,20 @@ typedef struct {
 } foldspace_notification;
 
 /*
- A drained run of notifications. `items` and `len` are the caller's to
- read; the whole struct goes back to `foldspace_notifications_free`.
+ A drained run of notifications. `items`, `len` and `has_capacity` are the
+ caller's to read; the whole struct goes back to
+ `foldspace_notifications_free`.
+
+ Draining releases the records it reports from the unresolved-record bound,
+ so it can restore capacity with no sender event to report it.
+ `has_capacity` is the level a `foldspace_progress` carries, read after the
+ drain.
  */
 typedef struct {
   const foldspace_notification *items;
   size_t len;
   foldspace_notifications_owner *owner;
+  uint8_t has_capacity;
 } foldspace_notifications;
 
 #ifdef __cplusplus
@@ -666,13 +678,31 @@ int foldspace_is_drained(const foldspace_client *client, uint8_t *out);
 /*
  Gives up on everything undelivered, reporting a final outcome for each
  record still seated. Idempotent.
+
+ The final outcomes wait in the notification queue: `progress` reports
+ `notifications_ready`, and the caller drains them with
+ `foldspace_poll_notifications`. Every sender's queue is emptied, and
+ afterwards a stream event, an ack, or a timer is accepted, discarded, and
+ produces no effect, so a late ack is not an error.
+
+ What the caller took before the call is still the caller's. A send
+ effect's lease keeps its batch bytes valid until `foldspace_lease_free`,
+ so a write still in flight reads valid memory, but its records are
+ already reported abandoned. The caller stops its pending writes, frees
+ each lease, returns any effect or notification list to its free
+ function, and drains the final outcomes before `foldspace_client_free`.
  */
 int foldspace_force_shutdown(foldspace_client *client, foldspace_progress *progress);
 
 /*
  Drains one sender's effects into `out`, which the caller frees with
- `foldspace_effects_free`. Effects are produced only on seal and surface
- only here.
+ `foldspace_effects_free`. Effects surface only here.
+
+ A seal is not the only thing that gives a sender effects. A stream open
+ plans the stream's timers and lets it carry what was sealed before it, and
+ an ack or a timer can free or plan more. Every such call names the senders
+ it gave work to in its progress `wake`, so polling each sender a call names
+ reaches all of it.
  */
 int foldspace_poll_sender(foldspace_client *client, uint64_t sender_id, foldspace_effects *out);
 

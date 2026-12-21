@@ -807,8 +807,12 @@ func (d *Driver) recordDrops(seen []uint64) {
 }
 
 func (d *Driver) drainNotifications() {
-	for _, n := range d.core.PollNotifications() {
+	notifications, hasCapacity := d.core.PollNotifications()
+	for _, n := range notifications {
 		d.handleNotification(n)
+	}
+	if hasCapacity {
+		d.signalCapacity()
 	}
 }
 
@@ -842,16 +846,21 @@ func (d *Driver) dispatch(progress Progress) {
 		d.nudge(sender)
 	}
 	if progress.HasCapacity {
-		select {
-		case d.capacity <- struct{}{}:
-		default:
-		}
+		d.signalCapacity()
 	}
 	if progress.NotificationsReady {
 		select {
 		case d.notifyWake <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// signalCapacity wakes an offer waiting for capacity, if one is.
+func (d *Driver) signalCapacity() {
+	select {
+	case d.capacity <- struct{}{}:
+	default:
 	}
 }
 

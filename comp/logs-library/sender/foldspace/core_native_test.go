@@ -91,8 +91,9 @@ func TestNativeCoreRoundTrip(t *testing.T) {
 	// Acknowledging every batch in order is what makes the record durable,
 	// reported as a notification naming the metadata id offered above.
 	require.True(t, ack.NotificationsReady, "a durable payload should be announced")
-	notifications := core.PollNotifications()
+	notifications, hasCapacity := core.PollNotifications()
 	require.NotEmpty(t, notifications)
+	require.True(t, hasCapacity, "a drain that leaves nothing unresolved reports capacity")
 	var durable *Notification
 	for i := range notifications {
 		t.Logf("notification kind=%v ids=%v", notifications[i].Kind, notifications[i].MetadataIDs)
@@ -192,7 +193,7 @@ func TestNativeAbandonedDialGivesUpTheRecord(t *testing.T) {
 	require.Positive(t, redial.After, "the redial waits out the backoff")
 
 	var abandoned []uint64
-	for _, n := range core.PollNotifications() {
+	for _, n := range pollNotifications(core) {
 		if n.Kind == PayloadAbandoned {
 			abandoned = append(abandoned, n.MetadataIDs...)
 		}
@@ -280,7 +281,7 @@ func sendFirstRecord(t *testing.T, cfg Config, body string) []int {
 		core.HandleAck(0, opening[0].Stream, e.BatchID, AckOK)
 	}
 	var durable bool
-	for _, n := range core.PollNotifications() {
+	for _, n := range pollNotifications(core) {
 		durable = durable || n.Kind == PayloadDurable
 	}
 	require.True(t, durable, "the record should be durable once every batch is acked")

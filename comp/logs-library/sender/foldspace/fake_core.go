@@ -32,12 +32,18 @@ const fakeRedialBackoff = 10 * time.Millisecond
 // while a sender still owes a durable payload. The library holds it until
 // every sender that owes it has settled.
 //
+// FakeCoreConfig.MaxUnresolved bounds the records accepted and not yet
+// drained, as the library's max_unresolved_records does: a record counts
+// against it until PollNotifications hands over its outcome, so draining can
+// restore capacity with no sender event to report it.
+//
 // A sender dials from the PollSender that finds it holding a queued payload,
 // and a stream that ends with nothing outstanding and nothing queued closes
 // without a redial, as the library's do.
 type FakeCore struct {
 	classes         []SenderClass
 	maxInflight     int
+	maxUnresolved   int
 	maxPayloadBytes int
 
 	ingestHeld atomic.Bool
@@ -50,6 +56,7 @@ type FakeCore struct {
 	abandoned    bool
 	closed       bool
 	inflight     int
+	unresolved   int // records accepted whose outcome PollNotifications has not handed over
 	nextStream   uint64
 	nextBatch    []uint32
 
@@ -93,8 +100,11 @@ type fakePayload struct {
 
 // FakeCoreConfig tunes FakeCore construction.
 type FakeCoreConfig struct {
-	Classes         []SenderClass
-	MaxInflight     int
+	Classes     []SenderClass
+	MaxInflight int
+	// MaxUnresolved bounds the records accepted and not yet drained. Zero
+	// leaves them unbounded.
+	MaxUnresolved   int
 	MaxPayloadBytes int
 }
 
@@ -113,6 +123,7 @@ func NewFakeCore(cfg FakeCoreConfig) *FakeCore {
 	c := &FakeCore{
 		classes:         cfg.Classes,
 		maxInflight:     cfg.MaxInflight,
+		maxUnresolved:   cfg.MaxUnresolved,
 		maxPayloadBytes: cfg.MaxPayloadBytes,
 		senderHeld:      make([]atomic.Bool, n),
 		nextBatch:       make([]uint32, n),
@@ -181,7 +192,8 @@ func (c *FakeCore) HasCapacity() bool {
 }
 
 func (c *FakeCore) hasCapacityLocked() bool {
-	return !c.shuttingDown && !c.abandoned && c.inflight < c.maxInflight
+	return !c.shuttingDown && !c.abandoned && c.inflight < c.maxInflight &&
+		(c.maxUnresolved == 0 || c.unresolved < c.maxUnresolved)
 }
 
 // PushLog offers one record. Only senders named in route receive it, and only
@@ -212,6 +224,7 @@ func (c *FakeCore) PushLog(record Record, nowNanos uint64, metadataID uint64, ro
 		return Empty, c.progressLocked(nil)
 	}
 	c.inflight++
+	c.unresolved++
 	body := append([]byte(nil), record.Body...)
 	p := &fakePayload{
 		id:      metadataID,
@@ -630,15 +643,19 @@ func (c *FakeCore) HandleTimer(sender SenderID, stream StreamID, _ TimerKind) Pr
 	return c.progressLocked(nil)
 }
 
-// PollNotifications drains the outcomes waiting for the consumer.
-func (c *FakeCore) PollNotifications() []Notification {
+// PollNotifications drains the outcomes waiting for the consumer, releasing
+// their records from the unresolved bound.
+func (c *FakeCore) PollNotifications() ([]Notification, bool) {
 	c.enterNotify()
 	defer c.leaveNotify()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := c.notifications
 	c.notifications = nil
-	return out
+	for _, n := range out {
+		c.unresolved -= len(n.MetadataIDs)
+	}
+	return out, c.hasCapacityLocked()
 }
 
 // Close destroys the client.
