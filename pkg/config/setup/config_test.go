@@ -2058,7 +2058,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := newTestConf(t)
+			cfg := newTestConfWithoutOverrides(t)
 			if tt.priorRuntimeLock {
 				cfg.Set("process_manager.enabled", false, pkgconfigmodel.SourceFile)
 				cfg.Set("data_plane.enabled", tt.initialValue, pkgconfigmodel.SourceFleetPolicies)
@@ -2186,7 +2186,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := newTestConf(t)
+			cfg := newTestConfWithoutOverrides(t)
 			if tt.explicit != nil {
 				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
 			}
@@ -2202,7 +2202,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 }
 
 func TestDataPlaneExplicitlyEnabled(t *testing.T) {
-	cfg := newTestConf(t)
+	cfg := newTestConfWithoutOverrides(t)
 	assert.False(t, dataPlaneExplicitlyEnabled(cfg), "the default must not count as explicit")
 
 	cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
@@ -2213,7 +2213,7 @@ func TestDataPlaneExplicitlyEnabled(t *testing.T) {
 }
 
 func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
-	cfg := newTestConf(t)
+	cfg := newTestConfWithoutOverrides(t)
 	assert.True(t, cfg.GetBool("data_plane.enabled"))
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
 }
@@ -2231,14 +2231,14 @@ func TestSanitizeDataPlaneConfigBinaryWithoutDataPlane(t *testing.T) {
 
 	t.Run("binary that ships ADP keeps the default on", func(t *testing.T) {
 		SetBinaryShipsDataPlane(true)
-		config := newTestConf(t)
+		config := newTestConfWithoutOverrides(t)
 		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
 		assert.True(t, config.GetBool(DataPlaneEnabled))
 	})
 
 	t.Run("binary without ADP turns the default off", func(t *testing.T) {
 		SetBinaryShipsDataPlane(false)
-		config := newTestConf(t)
+		config := newTestConfWithoutOverrides(t)
 		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
 		assert.False(t, config.GetBool(DataPlaneEnabled))
 		assert.Equal(t, pkgconfigmodel.SourceDefault, config.GetSource(DataPlaneEnabled))
@@ -2246,7 +2246,7 @@ func TestSanitizeDataPlaneConfigBinaryWithoutDataPlane(t *testing.T) {
 
 	t.Run("binary without ADP keeps an explicit true", func(t *testing.T) {
 		SetBinaryShipsDataPlane(false)
-		config := newTestConf(t)
+		config := newTestConfWithoutOverrides(t)
 		config.Set(DataPlaneEnabled, true, pkgconfigmodel.SourceFile)
 		sanitizeDataPlaneConfig(config, "linux", noEnv, dataPlaneInstalled)
 		assert.True(t, config.GetBool(DataPlaneEnabled))

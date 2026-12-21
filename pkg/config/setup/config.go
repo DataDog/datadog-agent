@@ -278,10 +278,6 @@ func LoadDatadog(config pkgconfigmodel.Config, secretResolver secrets.Component,
 	// Feature detection running in a defer func as it always  need to run (whether config load has been successful or not)
 	// Because some Agents (e.g. trace-agent) will run even if config file does not exist
 	defer func() {
-		// The data plane gate runs even when loading fails, notably when the main
-		// config file is missing and the caller carries on: data_plane.enabled
-		// defaults to true, which hands DogStatsD to an ADP that may not run here.
-		SanitizeDataPlaneConfig(config)
 		// Environment feature detection needs to run before applying override funcs
 		// as it may provide such overrides
 		pkgconfigenv.DetectFeatures(config)
