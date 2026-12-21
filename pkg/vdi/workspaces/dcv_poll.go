@@ -77,10 +77,8 @@ func validDCVRecord(r DCVRecord) bool {
 		return false
 	}
 	switch r.Kind {
-	case DCVAgentBinding:
-		return r.ConnectionID == 0 && r.ConnectionSuffix == ""
 	case DCVConnected, DCVDisconnected:
-		return r.WindowsSessionID == 0 && dcvID.MatchString(r.ConnectionSuffix)
+		return dcvID.MatchString(r.ConnectionSuffix)
 	default:
 		return false
 	}
@@ -158,12 +156,7 @@ func (t *Tracker) applyDCVLine(st *dcvState, line DCVLine, enqueue func(lifecycl
 		poll.Gap = true
 		return
 	}
-	rec := *line.Record
-	// A reusable Windows session ID cannot identify a lifetime across independently read logs.
-	if rec.Kind == DCVAgentBinding {
-		return
-	}
-	ev, ok := t.dcvEvent(st, rec, poll)
+	ev, ok := t.dcvEvent(st, *line.Record, poll)
 	if !ok || slices.Contains(t.state.Seen, ev.EventUID) {
 		return
 	}

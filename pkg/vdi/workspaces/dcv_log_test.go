@@ -35,7 +35,6 @@ var dcvAccepted = []struct {
 	want DCVRecord
 }{
 	{"old connect", dcvOldConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionSuffix: dcvOldSuffix}},
-	{"binding", dcvBindingLine, DCVRecord{Kind: DCVAgentBinding, Time: "2026-01-15 08:00:02,125000", DCVSessionID: dcvSession, WindowsSessionID: 2}},
 	{"old disconnect", dcvOldDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:03,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionSuffix: dcvOldSuffix}},
 	{"new connect", dcvNewConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:04,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionSuffix: dcvNewSuffix}},
 	{"new disconnect", dcvNewDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:05,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionSuffix: dcvNewSuffix}},
@@ -70,6 +69,7 @@ var dcvRejected = []struct {
 	{"non-INFO client message", strings.Replace(dcvOldConnect, "INFO ", "WARN ", 1), ErrIgnoredDCVRecord},
 	{"IPC channel open", "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  ipc - Client 5 connected to channel 'display'", ErrIgnoredDCVRecord},
 	{"IPC channel closed", "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  ipc - Client 5 disconnected from channel 'display'", ErrIgnoredDCVRecord},
+	{"interactive binding", dcvBindingLine, ErrIgnoredDCVRecord},
 	{"system binding mode", strings.Replace(dcvBindingLine, "mode: 'user'", "mode: 'system'", 1), ErrIgnoredDCVRecord},
 	{"SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1), ErrIgnoredDCVRecord},
 	{"qualified SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "NT AUTHORITY\\sYsTeM", 1), ErrIgnoredDCVRecord},

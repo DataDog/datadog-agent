@@ -19,11 +19,11 @@ import (
 func TestScanDCVLog(t *testing.T) {
 	ignored := strings.Replace(dcvOldConnect, "session-manager", "ipc", 1)
 	unsupported := strings.Replace(dcvOldConnect, "25352", "25353", 1)
-	complete := strings.Join([]string{dcvOldConnect, ignored, unsupported, "invalid fixture", dcvBindingLine}, "\r\n") + "\r\n"
+	complete := strings.Join([]string{dcvBindingLine, dcvOldConnect, ignored, unsupported, "invalid fixture"}, "\r\n") + "\r\n"
 	consumed, pending, lines := ScanDCVLog([]byte(complete+dcvOldDisconnect), false)
 	require.Equal(t, int64(len(complete)), consumed)
 	require.Equal(t, len(dcvOldDisconnect), pending)
-	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Invalid: true}, {Record: &dcvAccepted[1].want}}, lines)
+	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Invalid: true}}, lines)
 
 	consumed, pending, lines = ScanDCVLog([]byte("skipped fixture\n"+dcvOldConnect+"\n"), true)
 	require.Equal(t, int64(len("skipped fixture\n"+dcvOldConnect+"\n")), consumed)
@@ -74,8 +74,7 @@ func TestValidDCVChunk(t *testing.T) {
 		{"unknown kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 0 }},
 		{"invalid session", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "prefix-" + dcvSession }},
 		{"invalid suffix", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionSuffix = dcvOldSuffix + "-tail" }},
-		{"client with binding fields", func(c *DCVLogChunk) { c.Lines[0].Record.WindowsSessionID = 2 }},
-		{"binding with client fields", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = DCVAgentBinding }},
+		{"former binding kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 3 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := dcvAccepted[0].want
@@ -88,7 +87,7 @@ func TestValidDCVChunk(t *testing.T) {
 }
 
 func TestServeDCVRead(t *testing.T) {
-	log := strings.Join([]string{dcvNewConnect, "invalid private fixture", dcvBindingLine, ""}, "\n")
+	log := strings.Join([]string{dcvBindingLine, dcvNewConnect, "invalid private fixture", ""}, "\n")
 	for _, tc := range []struct {
 		name    string
 		body    string
@@ -125,9 +124,12 @@ func TestServeDCVRead(t *testing.T) {
 				var chunk DCVLogChunk
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &chunk))
 				require.True(t, validDCVChunk(chunk, 4096))
-				connection, binding := dcvAccepted[3].want, dcvAccepted[1].want
-				connection.Time, binding.Time = "", ""
-				require.Equal(t, []DCVLine{{Record: &connection}, {Invalid: true}, {Record: &binding}}, chunk.Lines)
+				require.Equal(t, int64(len(log)), chunk.Consumed)
+				require.Zero(t, chunk.Pending)
+				require.NotContains(t, response.Body.String(), `"WindowsSessionID"`)
+				connection := dcvAccepted[2].want
+				connection.Time = ""
+				require.Equal(t, []DCVLine{{Record: &connection}, {Invalid: true}}, chunk.Lines)
 			}
 		})
 	}
