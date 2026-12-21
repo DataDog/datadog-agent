@@ -138,7 +138,10 @@ type EBPFProbe struct {
 	eventPool       *ddsync.TypedPool[model.Event]
 	variableStore   *eval.VariableStore
 	variableStoreMu sync.RWMutex
-	numCPU          int
+	// numCPU is the online CPU count, used to size maps
+	numCPU int
+	// numPossibleCPUs is the per-CPU value count of per-CPU maps
+	numPossibleCPUs int
 	pid             uint32
 
 	ctx       context.Context
@@ -192,6 +195,10 @@ type EBPFProbe struct {
 	// snapshot
 	ruleSetVersion    uint64
 	replayEventsState *atomic.Bool
+
+	// usageGate releases the usage reports once the stream has handed the
+	// events queued before it started, when a usage recorder runs.
+	usageGate *usageGate
 
 	// Setsockopt and BPF Filter
 	BPFFilterTruncated *atomic.Uint64
@@ -323,6 +330,21 @@ func (p *EBPFProbe) GetUseFentry() bool {
 	return p.useFentry
 }
 
+// GetUseTCX returns true if the TC classifiers are attached with TCX links
+func (p *EBPFProbe) GetUseTCX() bool {
+	return p.config.Probe.NetworkTCXEnabled
+}
+
+// selectTCAttachMode keeps TCX on, for every device of every namespace, only if the kernel supports it: probing needs TCX on
+func selectTCAttachMode(cfg *pconfig.Config, hasTCX func() bool) (tcxUnsupported bool) {
+	cfg.NetworkTCXEnabled = cfg.NetworkTCXEnabled && cfg.NetworkEnabled
+	if cfg.NetworkTCXEnabled && !hasTCX() {
+		cfg.NetworkTCXEnabled = false
+		return true
+	}
+	return false
+}
+
 var fentrySupportCache struct {
 	sync.Mutex
 	previousErr error
@@ -440,6 +462,17 @@ func (p *EBPFProbe) sanityChecks() error {
 	if p.config.Probe.NetworkFlowMonitorEnabled && p.isNetworkFlowMonitorNotSupported() {
 		seclog.Warnf("The network flow monitor feature of CWS requires a more recent kernel (at least 5.13) with support for the bpf_for_each_elem map helper, setting event_monitoring_config.network.flow_monitor.enabled to false")
 		p.config.Probe.NetworkFlowMonitorEnabled = false
+	}
+
+	if tcxUnsupported := selectTCAttachMode(p.config.Probe, p.kernelVersion.HasTCX); tcxUnsupported {
+		seclog.Infof("TCX isn't supported on this kernel, the network classifiers of CWS are attached as legacy tc filters")
+	}
+
+	if p.config.Probe.NetworkTCXEnabled {
+		seclog.Infof("the network classifiers of CWS are attached with TCX links")
+		if settings := p.config.Probe.NetworkTCFilterSettings; len(settings) > 0 {
+			seclog.Warnf("%s only apply to legacy tc filters, they're ignored with TCX links", strings.Join(settings, ", "))
+		}
 	}
 
 	if p.config.Probe.NetworkSkLookupPidResolutionEnabled && !p.config.Probe.NetworkEnabled {
@@ -689,13 +722,11 @@ func (p *EBPFProbe) Init() error {
 	p.processKiller.Start(p.ctx, &p.wg)
 
 	if p.config.RuntimeSecurity.ActivityDumpEnabled || p.config.RuntimeSecurity.SecurityProfileEnabled || p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			if p.profileManager != nil {
 				p.profileManager.Start(p.ctx)
 			}
-		}()
+		})
 	}
 
 	if err := p.initCgroupMountIDFilter(); err != nil {
@@ -790,7 +821,7 @@ func (p *EBPFProbe) enableRawPacket(enable bool) error {
 		return errors.New("unable to find `raw_packet_enabled` map")
 	}
 
-	enabledData := make([]uint32, p.numCPU)
+	enabledData := make([]uint32, p.numPossibleCPUs)
 	if enable {
 		for i := range enabledData {
 			enabledData[i] = 1
@@ -830,7 +861,7 @@ func (p *EBPFProbe) setupRawPacketProgs(progSpecs []*lib.ProgramSpec, progKey ui
 		_, routerMap, err := p.getRawPacketMaps(writeInactiveBuffer)
 		if err == nil && routerMap != nil {
 			// Remove all potential tail call entries for this program key range
-			for i := 0; i < maxProgs; i++ {
+			for i := range maxProgs {
 				key := progKey + uint32(i)
 				_ = routerMap.Delete(key)
 			}
@@ -1031,15 +1062,13 @@ func (p *EBPFProbe) getDropActionRuleIDs() map[uint32]string {
 	defer p.dropActionRuleIDsLock.RUnlock()
 
 	out := make(map[uint32]string, len(p.dropActionRuleIDs))
-	for index, ruleID := range p.dropActionRuleIDs {
-		out[index] = ruleID
-	}
+	maps.Copy(out, p.dropActionRuleIDs)
 	return out
 }
 
 func (p *EBPFProbe) clearDroppedPacketsMap(droppedPacketsMap *lib.Map) {
-	zero := make([]uint32, p.numCPU)
-	for i := uint32(0); i < rawpacket.MaxDropActionFilters; i++ {
+	zero := make([]uint32, p.numPossibleCPUs)
+	for i := range uint32(rawpacket.MaxDropActionFilters) {
 		_ = droppedPacketsMap.Put(i, zero)
 	}
 }
@@ -1063,17 +1092,46 @@ func (p *EBPFProbe) resetRawPacketDropStats() error {
 func (p *EBPFProbe) Start() error {
 	// Apply rules to the already stored data before starting the event stream to avoid concurrency issues
 	p.replayEvents(true)
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		p.usageGate = newUsageGate(recorder.Release, p.triggerNopEvent)
+	}
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			p.startSysCtlSnapshotLoop()
-		}()
+		})
 	}
 
-	return p.eventStream.Start(&p.wg)
+	return p.startEventStream()
+}
+
+// usageGateBackstop bounds the wait of the usage gate for an event stamped
+// after the start of the event stream, as on a host where eRPC fails.
+const usageGateBackstop = time.Minute
+
+// startEventStream starts the event stream, then the clock and the NOP events
+// of the usage gate, or opens the gate when the stream fails to start.
+func (p *EBPFProbe) startEventStream() error {
+	err := p.eventStream.Start(&p.wg)
+	if p.usageGate == nil {
+		return err
+	}
+	if err != nil {
+		p.usageGate.open()
+		return err
+	}
+	p.usageGate.started(uint64(p.Resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now())))
+	p.wg.Go(func() {
+		timedOut, err := p.usageGate.push(p.ctx, usageGateBackstop)
+		switch {
+		case timedOut && err != nil:
+			seclog.Warnf("usage gate: opened %s after the start of the event stream, the last NOP event failing: %v", usageGateBackstop, err)
+		case timedOut:
+			seclog.Warnf("usage gate: opened %s after the start of the event stream, ahead of an event stamped after it", usageGateBackstop)
+		}
+	})
+	return nil
 }
 
 // ReplayEvents replays the events from the rule set
@@ -1116,8 +1174,9 @@ func (p *EBPFProbe) replayEvents(notifyConsumers bool) {
 		var mmapedFiles []procfs.MmapedFile
 		var script string
 
-		// Replay mmaped files and the script (only needed if SBOM resolver is enabled)
-		if p.config.RuntimeSecurity.SBOMResolverEnabled {
+		// Replay mmaped files and the script, for the package fields of CWS and
+		// the usage recorder
+		if p.config.RuntimeSecurity.SBOMResolverEnabled || p.Resolvers.UsageRecorder != nil {
 			var err error
 			if mmapedFiles, err = procfs.GetMmapedFiles(entry.Pid); err != nil {
 				seclog.Debugf("mmaped files snapshot failed for (pid: %v): %s", entry.Pid, err)
@@ -1189,17 +1248,16 @@ func procfsScript(entry *model.ProcessCacheEntry) string {
 }
 
 // creditScript records the run of script by entry, a process read from procfs,
-// as usage of the package that owns the script, behind the gate DispatchEvent
-// puts on the SBOM resolution of an event. The path comes from the arguments of
-// the process, resolved through its root, so it goes to the SBOM resolver alone
-// rather than to the rule engine and its discarders, which take the paths the
-// kernel resolves.
+// with the usage recorder. The path comes from the arguments of the process,
+// resolved through its root, so it goes to the recorder alone rather than to
+// the rule engine and its discarders, which take the paths the kernel
+// resolves.
 func (p *EBPFProbe) creditScript(entry *model.ProcessCacheEntry, script string) {
-	if p.Resolvers.SBOMResolver == nil || (entry.ContainerContext.IsNull() && !p.config.RuntimeSecurity.SBOMResolverHostEnabled) {
+	if p.Resolvers.UsageRecorder == nil {
 		return
 	}
 	file := procfs.StatScript(entry.Pid, script)
-	p.Resolvers.SBOMResolver.ResolvePackage(&entry.ProcessContext, &file)
+	p.Resolvers.UsageRecorder.RecordRun(&entry.ProcessContext, &file)
 }
 
 // newSyntheticUnknownLoaderEntry returns a transient PCE used as the anchor for
@@ -1273,35 +1331,33 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		p.probe.sendEventToConsumers(event)
 	}
 
-	// handle sbom resolution
-	if p.Resolvers.SBOMResolver != nil {
-		if !event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMResolverHostEnabled {
-			if event.GetEventType() == model.ExecEventType {
-				p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.FileEvent)
-				// The kernel runs a script through its interpreter, which LinuxBinprm names.
-				if event.Exec.Process.HasInterpreter() {
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+	// record the files that run, for the runtime usage enrichment of SBOMs
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		if event.GetEventType() == model.ExecEventType {
+			recorder.RecordRun(event.ProcessContext, &event.Exec.Process.FileEvent)
+			// The kernel runs a script through its interpreter, which LinuxBinprm names.
+			if event.Exec.Process.HasInterpreter() {
+				recorder.RecordRun(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+			}
+		} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) &&
+			(!event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMUsageHostEnabled) {
+			// Resolve the path on a copy of the file, which keeps the error of a
+			// path the recorder fails to resolve off the event: the v1 profiles
+			// skip an event carrying an error, and the probe monitor reports it
+			// as an abnormal path.
+			file := event.Open.File
+			if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
+				if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
+					file.SetPathnameStr(path)
 				}
-			} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) {
-				// Resolve the path on a copy of the file, which keeps the error of a
-				// path the SBOM resolver fails to resolve off the event: the v1
-				// profiles skip an event carrying an error, and the probe monitor
-				// reports it as an abnormal path.
-				file := event.Open.File
-				if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
-					if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
-						file.SetPathnameStr(path)
-					}
-				}
+			}
 
-				// NOTE(safchain) pass the file path & the required metadata to the resolver instead of the file event
-				if event.IsEventFromReplay() {
-					// A replayed open stands for an executable mapping of a
-					// running process, which runs whatever becomes of the file.
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &file)
-				} else {
-					p.Resolvers.SBOMResolver.ResolveOpen(event.ProcessContext, &file)
-				}
+			if event.IsEventFromReplay() {
+				// A replayed open stands for an executable mapping of a
+				// running process, which runs whatever becomes of the file.
+				recorder.RecordRun(event.ProcessContext, &file)
+			} else {
+				recorder.RecordOpen(event.ProcessContext, &file)
 			}
 		}
 	}
@@ -1652,6 +1708,10 @@ func (p *EBPFProbe) regularUnmarshalEvent(bu BinaryUnmarshaler, eventType model.
 
 // handleEvent processes raw eBPF events received from the kernel, unmarshaling and dispatching them appropriately.
 func (p *EBPFProbe) handleEvent(CPU int, data []byte) {
+	// Apply completed async OTel process context resolutions before handling or
+	// replaying events so ProcessCacheEntry.Tracer stays single-writer.
+	p.Resolvers.ProcessResolver.ApplyPendingOTelUpdates()
+
 	// handle play snapshot
 	if p.replayEventsState.Swap(false) {
 		// do not notify consumers as we are replaying the process cache entries after a ruleset reload
@@ -1682,6 +1742,9 @@ func (p *EBPFProbe) handleEvent(CPU int, data []byte) {
 		return
 	}
 	offset += read
+	if p.usageGate != nil {
+		p.usageGate.observe(event.TimestampRaw)
+	}
 
 	eventType := event.GetEventType()
 	if eventType > model.MaxKernelEventType {
@@ -2000,6 +2063,8 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			// no need to trigger a dentry resolver, not backed by any file
 			event.LoadModule.File.SetPathnameStr("")
 			event.LoadModule.File.SetBasenameStr("")
+		} else if event.LoadModule.Name == "" {
+			event.LoadModule.Name = utils.ModuleNameFromFilename(p.fieldHandlers.ResolveFileBasename(event, &event.LoadModule.File))
 		}
 	case model.UnloadModuleEventType:
 		if !p.regularUnmarshalEvent(&event.UnloadModule, eventType, offset, dataLen, data) {
@@ -2020,7 +2085,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 		}
 
 		request := netns.TcClassifierRequest{
-			RequestType: netns.TcNewDeviceRequestType,
+			RequestType: netns.TcRegisteredDeviceRequestType,
 			Device:      event.NetDevice.Device,
 		}
 
@@ -2056,7 +2121,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 				seclog.Tracef("failed to decode DNS request: %s (offset %d, len %d, data %s)", err, offset, len(data), string(data[offset:]))
 				return false
 			}
-			seclog.Warnf("failed to decode DNS request: %s", err)
+			seclog.Debugf("failed to decode DNS request: %s", err)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2077,7 +2142,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			offset += read
 
 			if err := p.dnsLayer.DecodeFromBytes(data[offset:], gopacket.NilDecodeFeedback); err != nil {
-				seclog.Warnf("failed to decode the full DNS response: %s", err)
+				seclog.Debugf("failed to decode the full DNS response: %s", err)
 				event.Error = model.ErrFailedDNSPacketDecoding
 				event.FailedDNS = model.FailedDNSEvent{
 					Payload: trimRightZeros(data[offset:]),
@@ -2359,6 +2424,8 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 			return false
 		}
 
+		p.Resolvers.DentryResolver.DelCacheEntriesForMountID(event.MountReleased.MountID)
+
 		// Delete new mount point from cache
 		if err = p.Resolvers.MountResolver.Delete(event.MountReleased.MountID, event.MountReleased.MountIDUnique); err != nil {
 			seclog.Tracef("failed to delete mount point %d from cache: %s", event.MountReleased.MountID, err)
@@ -2386,7 +2453,11 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 			return false
 		}
 
+		pathKey := event.CgroupTracing.CGroupContext.CGroupPathKey
 		event.CgroupTracing.CGroupContext = cacheEntry.GetCGroupContext()
+		if pathKey.Inode != 0 {
+			event.CgroupTracing.CGroupContext.CGroupPathKey = pathKey
+		}
 		event.CgroupTracing.ContainerContext = cacheEntry.GetContainerContext()
 
 		if p.profileManager != nil {
@@ -2412,7 +2483,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 				return false
 			}
 
-			seclog.Warnf("failed to decode the short DNS response: %s", decodeErr)
+			seclog.Debugf("failed to decode the short DNS response: %s", decodeErr)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2597,18 +2668,9 @@ func (b *filterPolicyBlock) apply(m *manager.Manager) error {
 
 // setApprovers applies approvers and removes the unused ones
 func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Approvers) error {
-	kfiltersGetter, exists := kfilters.KFilterGetters[eventType]
-	if !exists {
-		return nil
-	}
-
-	newKFilters, fieldHandled, err := kfiltersGetter(approvers)
+	newKFilters, err := kfilters.NewKFilters(eventType, approvers)
 	if err != nil {
 		return err
-	}
-
-	if len(approvers) != len(fieldHandled) {
-		return fmt.Errorf("all the approvers should be handled : %v vs %v", approvers, fieldHandled)
 	}
 
 	type tag struct {
@@ -2779,8 +2841,6 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 		activatedProbes = append(activatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"}})
 	}
 
-	activatedProbes = append(activatedProbes, p.Resolvers.TCResolver.SelectTCProbes())
-
 	// on-demand probes
 	if p.config.RuntimeSecurity.OnDemandEnabled {
 		p.onDemandManager.updateProbes()
@@ -2832,11 +2892,35 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 		return fmt.Errorf("failed to set enabled events: %w", err)
 	}
 
-	if err = p.Manager.Get().UpdateActivatedProbes(activatedProbes); err != nil {
+	// step 1, TC programs frozen: BestEffort skips the validators, as a failed one would stop the manager, which waits
+	// for event handlers that can be blocked on the frozen TC programs (deadlock)
+	running, unfreeze := p.Resolvers.TCResolver.FreezePrograms()
+	err = p.Manager.Get().UpdateActivatedProbes([]manager.ProbesSelector{&manager.BestEffort{Selectors: append(slices.Clone(activatedProbes), running)}})
+	unfreeze()
+	if err != nil {
+		return err
+	}
+	// step 2, TC programs unfrozen: run the validators skipped in step 1, which can now safely stop the manager
+	if err = validateProbes(p.Manager.Get(), activatedProbes); err != nil {
 		return err
 	}
 
 	p.updateEBPFCheckMapping()
+	return nil
+}
+
+// validateProbes runs the validators of the provided selectors, and stops the manager if one fails
+func validateProbes(m *manager.Manager, selectors []manager.ProbesSelector) error {
+	var validationErrs error
+	for _, selector := range selectors {
+		if err := selector.RunValidator(m); err != nil {
+			validationErrs = errors.Join(validationErrs, err)
+		}
+	}
+	if validationErrs != nil {
+		_ = m.Stop(manager.CleanInternal)
+		return fmt.Errorf("probes activation validation failed: %w", validationErrs)
+	}
 	return nil
 }
 
@@ -2938,6 +3022,7 @@ func (p *EBPFProbe) Stop() {
 	// - the security profile manager
 	// - the process killer goroutine
 	// - the startSysCtlSnapshotLoop goroutine
+	// - the usage gate's NOP events (if a usage recorder runs)
 	p.wg.Wait()
 }
 
@@ -3002,13 +3087,9 @@ func (p *EBPFProbe) startSysCtlSnapshotLoop() {
 	}
 }
 
-// FlushNetworkNamespace removes all references and stops all TC programs in the provided network namespace. This method
-// flushes the network namespace in the network namespace resolver as well.
+// FlushNetworkNamespace removes all references and stops all TC programs in the provided network namespace
 func (p *EBPFProbe) FlushNetworkNamespace(namespace *netns.NetworkNamespace) {
 	p.Resolvers.NamespaceResolver.FlushNetworkNamespace(namespace)
-
-	// cleanup internal structures
-	p.Resolvers.TCResolver.FlushNetworkNamespaceID(namespace.ID(), p.Manager.Get())
 }
 
 func (p *EBPFProbe) handleNewMount(ev *model.Event, m *model.Mount) error {
@@ -3024,12 +3105,14 @@ func (p *EBPFProbe) handleNewMount(ev *model.Event, m *model.Mount) error {
 		// Moved mounts resolve their mount point in InsertMoved
 		if ev.GetEventType() != model.FileMoveMountEventType && ev.GetEventType() != model.PivotRootEventType {
 			if err := p.Resolvers.PathResolver.SetMountPoint(ev, m); err != nil {
+				_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 				return fmt.Errorf("failed to set mount point: %w", err)
 			}
 		}
 
 		// Resolve root
 		if err := p.Resolvers.PathResolver.SetMountRoot(ev, m); err != nil {
+			_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 			return fmt.Errorf("failed to set mount root: %w", err)
 		}
 	}
@@ -3866,6 +3949,11 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 		return nil, fmt.Errorf("failed to parse CPU count: %w", err)
 	}
 
+	p.numPossibleCPUs, err = lib.PossibleCPU()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse possible CPU count: %w", err)
+	}
+
 	p.constantOffsets, err = p.getOffsetConstants()
 	if err != nil {
 		seclog.Warnf("constant fetcher failed: %v", err)
@@ -3893,7 +3981,7 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	}
 
 	// Create the process killer with the CGroupResolver for container scope support
-	pkos := NewProcessKillerOS(func(sig, pid uint32) error {
+	pkos := NewProcessKillerOS(func(pid, sig uint32) error {
 		if p.supportsBPFSendSignal {
 			err := p.killListMap.Put(uint32(pid), uint32(sig))
 			if err != nil {
@@ -4413,6 +4501,9 @@ func AppendProbeRequestsToFetcher(constantFetcher constantfetch.ConstantFetcher,
 
 	// module
 	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameModuleName, "struct module", "name")
+	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameTaskStructFiles, "struct task_struct", "files")
+	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameFilesStructFdt, "struct files_struct", "fdt")
+	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameFdtableStructFd, "struct fdtable", "fd")
 
 	// cgroup
 	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameKernfsOpenFileFile, "struct kernfs_open_file", "file")

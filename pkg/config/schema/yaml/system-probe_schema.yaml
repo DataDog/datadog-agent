@@ -579,7 +579,7 @@ properties:
       darwin_connection_tracer_backend:
         node_type: setting
         type: string
-        default: ebpfless
+        default: auto
         enum:
         - ebpfless
         - nstat
@@ -636,6 +636,18 @@ properties:
         format: duration
         tags:
         - golang_type:duration
+      cert_collection_max_tracked_certs:
+        node_type: setting
+        type: integer
+        default: 4096
+        comment: |-
+          Maximum number of distinct TLS certificates, sent or received, that TLS
+          certificate collection tracks at once. When unset or not positive, it is
+          the larger of 4096 and system_probe_config.max_tracked_connections / 32.
+          A set value is capped at the larger of 65536 and
+          system_probe_config.max_tracked_connections / 32.
+        tags:
+        - golang_type:int64
       closed_buffer_wakeup_count:
         node_type: setting
         type: integer
@@ -755,6 +767,10 @@ properties:
         default: true
         env_vars:
         - DD_ENABLE_PROTOCOL_CLASSIFICATION
+      enable_quic_tls_tags:
+        node_type: setting
+        type: boolean
+        default: false
       enable_ringbuffers:
         node_type: setting
         type: boolean
@@ -925,12 +941,12 @@ properties:
 
             - 'gh-[a-zA-Z0-9]+'
 
-          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT"]
-          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
-          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
+          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT", "DD_SERVICE", "OTEL_SERVICE_NAME", "CLAUDECODE", "RUNNER_TRACKING_ID", "npm_lifecycle_event", "npm_package_version", "npm_package_name", "npm_package_integrity", "npm_config_registry"]
+          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
+          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
           # Define your own list of non-sensitive environment variable names whose value will not be
           # concealed by the runtime security module.
-          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, OTEL_SERVICE_NAME, DD_SERVICE
+          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, SSH_CLIENT, DD_SERVICE, OTEL_SERVICE_NAME, CLAUDECODE, RUNNER_TRACKING_ID, npm_lifecycle_event, npm_package_version, npm_package_name, npm_package_integrity, npm_config_registry
 
           envs_with_value:
             - LD_PRELOAD
@@ -938,8 +954,17 @@ properties:
             - PATH
             - HISTSIZE
             - HISTFILESIZE
-            - OTEL_SERVICE_NAME
+            - GLIBC_TUNABLES
+            - SSH_CLIENT
             - DD_SERVICE
+            - OTEL_SERVICE_NAME
+            - CLAUDECODE
+            - RUNNER_TRACKING_ID
+            - npm_lifecycle_event
+            - npm_package_version
+            - npm_package_name
+            - npm_package_integrity
+            - npm_config_registry
       network:
         node_type: section
         type: object
@@ -994,6 +1019,7 @@ properties:
               period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 10s
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_FLOW_MONITOR_PERIOD
@@ -1097,6 +1123,32 @@ properties:
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
                 - DD_RUNTIME_SECURITY_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
+          tcx:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_ENABLED
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_ENABLED
+                description: |-
+                  Set to true to attach the network classifiers with TCX on kernels that support it.
+                  Ignored on other kernels, where the classifiers are attached as legacy tc filters.
+                  With TCX, the classifier priority and handle settings are ignored.
+              settle_delay:
+                node_type: setting
+                type: string
+                format: duration
+                default: 5s
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                comment: |-
+                  With TCX, how long a new device of a kind that container runtimes move into another network namespace
+                  is left alone before its classifiers are attached, since TCX links follow moved devices.
       basename_approvers_size:
         node_type: setting
         type: integer
@@ -1118,6 +1170,7 @@ properties:
           period:
             node_type: setting
             type: string
+            format: duration
             default: 5s
             env_vars:
             - DD_EVENT_MONITORING_CONFIG_CAPABILITIES_MONITORING_PERIOD
@@ -1205,6 +1258,11 @@ properties:
         - OTEL_SERVICE_NAME
         - CLAUDECODE
         - RUNNER_TRACKING_ID
+        - npm_lifecycle_event
+        - npm_package_version
+        - npm_package_name
+        - npm_package_integrity
+        - npm_config_registry
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE
         - DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE
@@ -1312,6 +1370,7 @@ properties:
             env_vars:
             - DD_EVENT_MONITORING_CONFIG_EVENTS_STATS_POLLING_INTERVAL
             - DD_RUNTIME_SECURITY_CONFIG_EVENTS_STATS_POLLING_INTERVAL
+            comment: The value is in seconds.
           tags_cardinality:
             node_type: setting
             type: string
@@ -1452,7 +1511,12 @@ properties:
       cgroup_reapply_infinitely:
         node_type: setting
         type: boolean
-        default: false
+        default: true
+        description: |-
+          When gpu_monitoring.configure_cgroup_perms is enabled, re-apply the GPU device
+          permissions of the Agent every gpu_monitoring.cgroup_reapply_interval, so that they
+          are restored after the Agent container restarts or systemd reloads its configuration.
+          When false, they are applied at startup and once more after cgroup_reapply_interval.
       cgroup_reapply_interval:
         node_type: setting
         type: string
@@ -1490,6 +1554,15 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      mig_gr_endpoint_enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        visibility: public
+        description: |-
+          Read gpu.gr_engine_active (and its gpu.sm_active alias) of NVIDIA MIG devices
+          through system-probe, which needs CAP_SYS_ADMIN, when the core Agent lacks the
+          MIG config capability needed to read it.
       nvml_lib_path:
         node_type: setting
         type: string
@@ -1584,6 +1657,9 @@ properties:
         node_type: setting
         type: integer
         default: 60
+        comment: |-
+          Time (in seconds) delay during which the auto exit validates that the selected method continuously detects an exit condition, before exiting.
+          The value is verified every 30s. By default, three consecutive checks need to return true to trigger an automatic exit.
   bind_host:
     node_type: setting
     type: string
@@ -1634,6 +1710,7 @@ properties:
       service_collection_interval:
         node_type: setting
         type: string
+        format: duration
         default: 60s
       service_collection_max_consecutive_timeouts:
         node_type: setting
@@ -1966,6 +2043,7 @@ properties:
     node_type: setting
     type: integer
     default: 30
+    comment: The timeout to execute the command, in seconds.
   syslog_rfc:
     node_type: setting
     type: boolean

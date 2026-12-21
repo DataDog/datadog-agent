@@ -27,7 +27,7 @@ func validateNode(ctx context.Context, node syntax.Node, remediationMode bool) e
 	// Bound the AST nesting depth before the recursive syntax.Walk below (and
 	// before any recursive execution) so that neither can overflow the stack.
 	// See [MaxNestingDepth]. This is iterative and cannot itself overflow.
-	if err := checkNestingDepth(node); err != nil {
+	if err := checkNestingDepthOnce(node); err != nil {
 		return err
 	}
 	var err error
@@ -226,6 +226,9 @@ func validateWordTilde(ctx context.Context, w *syntax.Word, literal bool) error 
 	}
 	if maxDepth > maxBraceTildeDepth {
 		return fmt.Errorf("tilde expansion is not supported (brace nesting exceeds %d)", maxBraceTildeDepth)
+	}
+	if braceSplitWorkExceeds(w.Parts) {
+		return braceWorkLimitError()
 	}
 	split := *w // SplitBraces replaces the Parts slice, so work on a copy
 	if !syntax.SplitBraces(&split) {

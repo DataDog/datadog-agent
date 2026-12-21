@@ -359,6 +359,7 @@ const (
 	MetricSourceCrossplane
 	MetricSourceLlmD
 	MetricSourceDynamo
+	MetricSourceTensorrtLlm
 	// OpenTelemetry Collector receivers
 	MetricSourceOpenTelemetryCollectorUnknown
 	MetricSourceOpenTelemetryCollectorDockerstatsReceiver
@@ -1200,6 +1201,8 @@ func (ms MetricSource) String() string {
 		return "llm_d"
 	case MetricSourceDynamo:
 		return "dynamo"
+	case MetricSourceTensorrtLlm:
+		return "tensorrt_llm"
 	default:
 		return "<unknown>"
 	}
@@ -1928,12 +1931,45 @@ func CheckNameToMetricSource(name string) MetricSource {
 		return MetricSourceLlmD
 	case "dynamo":
 		return MetricSourceDynamo
+	case "tensorrt_llm":
+		return MetricSourceTensorrtLlm
 	default:
 		return MetricSourceUnknown
 	}
 }
 
+// IsDogstatsd reports whether metrics with this source were received through
+// Dogstatsd: plain Dogstatsd metrics and JMXFetch metrics, which JMXFetch
+// reports over Dogstatsd. Checks never produce these sources.
+//
+// Keep in sync with JMXCheckNameToMetricSource.
+func (ms MetricSource) IsDogstatsd() bool {
+	switch ms {
+	case MetricSourceDogstatsd,
+		MetricSourceJmxCustom,
+		MetricSourceActivemq,
+		MetricSourceCassandra,
+		MetricSourceConfluentPlatform,
+		MetricSourceHazelcast,
+		MetricSourceHive,
+		MetricSourceHivemq,
+		MetricSourceHudi,
+		MetricSourceIgnite,
+		MetricSourceJbossWildfly,
+		MetricSourceKafka,
+		MetricSourcePresto,
+		MetricSourceSolr,
+		MetricSourceSonarqube,
+		MetricSourceTomcat,
+		MetricSourceWeblogic:
+		return true
+	}
+	return false
+}
+
 // JMXCheckNameToMetricSource returns a MetricSource given the checkName
+//
+// Keep in sync with IsDogstatsd.
 func JMXCheckNameToMetricSource(name string) MetricSource {
 	switch name {
 	case "activemq":

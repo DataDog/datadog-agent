@@ -502,15 +502,15 @@ func extractImpactedServices(c observerdef.ActiveCorrelation) []map[string]any {
 	seen := make(map[string]bool)
 	for _, m := range c.Members {
 		m.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}
 	for _, a := range c.Anomalies {
 		a.Source.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}
@@ -655,6 +655,12 @@ func BuildChangeMessage(c observerdef.ActiveCorrelation, storage observerdef.Sto
 	for _, a := range c.Anomalies {
 		if IsLogDerivedAnomaly(a) {
 			anomalyLines = append(anomalyLines, "- "+logDerivedDescription(a, storage))
+		} else if a.Evidence == observerdef.EvidenceFailure && a.DebugInfo != nil {
+			// Failure evidence has no baseline; report the qualifying count.
+			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.0f errors in %ds", anomalyDisplayKey(a), a.DebugInfo.CurrentValue, a.DebugInfo.FailureWindowSeconds))
+		} else if a.DebugInfo != nil && a.DebugInfo.IsSlope {
+			display := anomalyDisplayKey(a)
+			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: slope %.4f/s (baseline slope median: %.4f/s, %.1f MADs)", display, a.DebugInfo.CurrentValue, a.DebugInfo.BaselineMedian, a.DebugInfo.DeviationSigma))
 		} else if a.DebugInfo != nil {
 			display := anomalyDisplayKey(a)
 			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.2f (baseline mean: %.2f, %.1f sigma)", display, a.DebugInfo.CurrentValue, a.DebugInfo.BaselineMean, a.DebugInfo.DeviationSigma))

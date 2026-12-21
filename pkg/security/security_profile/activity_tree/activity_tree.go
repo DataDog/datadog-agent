@@ -191,6 +191,11 @@ type ActivityTree struct {
 	CookieToProcessNode *simplelru.LRU[cookieSelector, *ProcessNode]
 	ProcessNodes        []*ProcessNode `json:"-"`
 
+	// KeepUnattributedActivity enables UnattributedActivity
+	KeepUnattributedActivity bool
+	// UnattributedActivity holds the activity of the processes that can't be placed in the tree. Its process is unset.
+	UnattributedActivity *ProcessNode `json:"-"`
+
 	// top level lists used to summarize the content of the tree
 	DNSNames     *utils.StringKeys
 	SyscallsMask map[int]int
@@ -320,10 +325,6 @@ func (at *ActivityTree) AppendChild(node *ProcessNode) {
 	node.Parent = at
 }
 
-// AppendImageTagID appends the given image tag
-func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) {
-}
-
 // GetParent returns nil for the ActivityTree
 func (at *ActivityTree) GetParent() ProcessNodeParent {
 	return nil
@@ -344,12 +345,7 @@ func (at *ActivityTree) ComputeActivityTreeStats() {
 	pnodes := at.ProcessNodes
 	var fnodes []*FileNode
 
-	for len(pnodes) > 0 {
-		node := pnodes[0]
-
-		at.Stats.ProcessNodes++
-		pnodes = append(pnodes, node.Children...)
-
+	countActivity := func(node *ProcessNode) {
 		at.Stats.DNSNodes += int64(len(node.DNSNames))
 		at.Stats.SocketNodes += int64(len(node.Sockets))
 
@@ -360,8 +356,19 @@ func (at *ActivityTree) ComputeActivityTreeStats() {
 		for _, f := range node.Files {
 			fnodes = append(fnodes, f)
 		}
+	}
+
+	for len(pnodes) > 0 {
+		node := pnodes[0]
+
+		at.Stats.ProcessNodes++
+		pnodes = append(pnodes, node.Children...)
+		countActivity(node)
 
 		pnodes = pnodes[1:]
+	}
+	if at.UnattributedActivity != nil {
+		countActivity(at.UnattributedActivity)
 	}
 
 	for len(fnodes) > 0 {
@@ -383,7 +390,7 @@ func (at *ActivityTree) ComputeActivityTreeStats() {
 
 // IsEmpty returns true if the tree is empty
 func (at *ActivityTree) IsEmpty() bool {
-	return len(at.ProcessNodes) == 0
+	return len(at.ProcessNodes) == 0 && at.UnattributedActivity == nil
 }
 
 // Debug dumps the content of an activity tree
@@ -488,6 +495,47 @@ func hasError[E error](err error) bool {
 	return ok
 }
 
+// EventInsertionError returns the error that keeps an event carrying an error (model.Event.Error) out of the tree, nil
+// if the event can still be inserted. The tree decides on its own whether the process of such an event can be placed.
+func EventInsertionError(event *model.Event) error {
+	if event.Error == nil {
+		return nil
+	}
+	// the event only keeps the last error raised, which can hide the one of the file stored by the tree
+	if file := insertedFile(event); file != nil && file.PathResolutionError != nil {
+		// on a kernel-internal mount, the tree can't store a file whose dentry path couldn't be resolved either
+		noPath := file.IsPathnameStrResolved && (file.PathnameStr == "" || file.PathnameStr == "/")
+		if noPath || hasError[*path.ErrPathResolution](file.PathResolutionError) {
+			return file.PathResolutionError
+		}
+	}
+	switch InsertionErrorType(event.Error) {
+	case InsertionErrorBrokenLineage, InsertionErrorNoProcessContext:
+		// a process without context has no lineage at all, its activity can only be unattributed
+		return nil
+	case InsertionErrorPathResolution, InsertionErrorPathResolutionNotCritical:
+		// either another file failed, or the path is on a kernel-internal mount, where the dentry path is all there
+		// is. A DNS packet that couldn't be decoded is hidden by such an error.
+		if event.GetEventType() != model.DNSEventType {
+			return nil
+		}
+	}
+	return event.Error
+}
+
+// insertedFile returns the file of the event that the tree stores, if any
+func insertedFile(event *model.Event) *model.FileEvent {
+	switch event.GetEventType() {
+	case model.FileOpenEventType:
+		return &event.Open.File
+	case model.ExecEventType:
+		if event.ProcessCacheEntry != nil {
+			return &event.ProcessCacheEntry.FileEvent
+		}
+	}
+	return nil
+}
+
 // isEventValid evaluates if the provided event is valid
 func (at *ActivityTree) isEventValid(event *model.Event, dryRun bool) (bool, error) {
 	// check event type
@@ -529,12 +577,26 @@ func (at *ActivityTree) isEventValid(event *model.Event, dryRun bool) (bool, err
 	return true, nil
 }
 
-// Insert inserts the event in the activity tree
-func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *ProcessNode, *NodeBase, error) {
+// nodeList returns the activity node of a single-activity event. A nil node yields a nil
+// slice, which callers already treat as "this event has no activity node".
+func nodeList(node *NodeBase) []*NodeBase {
+	if node == nil {
+		return nil
+	}
+	return []*NodeBase{node}
+}
+
+// Insert inserts the event in the activity tree.
+//
+// The activity nodes are the nodes whose lastAnomalySent tracks this event: the process
+// node for an exec, the leaf for a file, DNS, bind, connect or mount, and every syscall
+// or capability node the event touched. Nodes that already existed are included. The slice
+// is nil for event types that are not tracked per node.
+func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *ProcessNode, []*NodeBase, error) {
 	freshTag := at.GetImageTagID(imageTag) == 0
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 
-	newEntry, node, eventNodeBase, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
+	newEntry, node, activityNodes, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
 	if newEntry {
 		at.Stats.counts[event.GetEventType()].addedCount[generationType].Inc()
 	}
@@ -545,10 +607,14 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 		at.removeImageTag(imageTag)
 	}
 
-	return newEntry, node, eventNodeBase, err
+	return newEntry, node, activityNodes, err
 }
 
-// Contains looks up the event in the activity tree
+// Contains looks up the event in the activity tree.
+//
+// Contains is only used by the security profiles v1, which are deprecated. Known limitations, left as is until the v1
+// is removed: insertMissingProcesses has no effect (the lookup never inserts a process), and the dry run still
+// increments the processed event counters and the matched rules of the network devices.
 func (at *ActivityTree) Contains(event *model.Event, insertMissingProcesses bool, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, error) {
 	imageTagID := at.GetImageTagID(imageTag)
 	if imageTagID == 0 {
@@ -560,8 +626,9 @@ func (at *ActivityTree) Contains(event *model.Event, insertMissingProcesses bool
 }
 
 // insertEvent inserts the event in the activity tree, returns true if the event generated a new entry in the tree.
-// The returned *NodeBase is the event-level node (file, bind, etc.) when applicable, nil otherwise.
-func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissingProcesses bool, imageTagID uint64, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *ProcessNode, *NodeBase, error) {
+// The activity nodes are the ones Insert documents. A dry run of syscalls or capabilities returns
+// no nodes: those scans stop at the first value that is not already present.
+func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissingProcesses bool, imageTagID uint64, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *ProcessNode, []*NodeBase, error) {
 	if generationType == Unknown || generationType > MaxNodeGenerationType {
 		return false, nil, nil, fmt.Errorf("%w: %v", ErrInvalidGenerationType, generationType)
 	}
@@ -570,56 +637,120 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, err
 	}
 
-	node, newProcessNode, err := at.createProcessNode(event.ProcessCacheEntry, imageTagID, generationType, !insertMissingProcesses /*dryRun*/, resolvers)
-	if err != nil {
+	// the binary of an exec, which makes its process node, is resolved before the event gets here
+	if err := at.eventInsertionError(event); err != nil {
 		return false, nil, nil, err
 	}
-	if newProcessNode && !insertMissingProcesses {
+
+	// a dry run never modifies the tree, even when it would insert the missing processes
+	lookupOnly := dryRun || !insertMissingProcesses
+	node, newProcessNode, err := at.createProcessNode(event.ProcessCacheEntry, imageTagID, event.ResolveEventTime(), generationType, lookupOnly, resolvers)
+	unattributed := errors.Is(err, ErrBrokenLineage) && at.canBeUnattributed(event, dryRun, insertMissingProcesses)
+	if err != nil && !unattributed {
+		return false, nil, nil, err
+	}
+	if newProcessNode && lookupOnly {
 		return true, nil, nil, nil
-	} else if node == nil {
+	} else if node == nil && !unattributed {
 		return false, nil, nil, ErrProcessNodeNotCreated
 	}
 
 	event.ResolveFieldsForAD()
 
-	if event.Error != nil {
-		at.Stats.counts[event.GetEventType()].droppedCount[brokenEventReason].Inc()
-		return false, nil, nil, event.Error
+	if err := at.eventInsertionError(event); err != nil {
+		return false, nil, nil, err
+	}
+
+	if unattributed {
+		node = at.getOrCreateUnattributedActivity(generationType)
 	}
 
 	at.Stats.counts[event.GetEventType()].processedCount.Inc()
-	node.AppendImageTagID(imageTagID, event.ResolveEventTime())
-
-	switch event.GetEventType() {
-	case model.ExecEventType:
-		node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
-		return newProcessNode, node, nil, nil
-	case model.FileOpenEventType:
-		newEntry, eventNodeBase := node.InsertFileEvent(&event.Open.File, event, imageTagID, generationType, at.Stats, dryRun, at.pathsReducer, resolvers)
-		return newEntry, node, eventNodeBase, nil
-	case model.DNSEventType:
-		return node.InsertDNSEvent(event, imageTagID, generationType, at.Stats, at.DNSNames, dryRun, at.DNSMatchMaxDepth), node, nil, nil
-	case model.IMDSEventType:
-		return node.InsertIMDSEvent(event, imageTagID, generationType, at.Stats, dryRun), node, nil, nil
-	case model.BindEventType:
-		newEntry, eventNodeBase := node.InsertBindEvent(event, imageTagID, generationType, at.Stats, dryRun)
-		return newEntry, node, eventNodeBase, nil
-	case model.ConnectEventType:
-		newEntry, eventNodeBase := node.InsertConnectEvent(event, imageTagID, generationType, at.Stats, dryRun)
-		return newEntry, node, eventNodeBase, nil
-	case model.SyscallsEventType:
-		return node.InsertSyscalls(event, imageTagID, at.SyscallsMask, at.Stats, dryRun), node, nil, nil
-	case model.NetworkFlowMonitorEventType:
-		return node.InsertNetworkFlowMonitorEvent(event, imageTagID, generationType, at.Stats, dryRun), node, nil, nil
-	case model.CapabilitiesEventType:
-		return node.InsertCapabilitiesUsageEvent(event, imageTagID, at.Stats, dryRun), node, nil, nil
-	case model.FileMountEventType, model.FileMoveMountEventType, model.PivotRootEventType:
-		return at.insertMountEvent(event, imageTagID, generationType, resolvers, dryRun), node, nil, nil
-	case model.ExitEventType:
-		node.Process.ExitTime = event.Timestamp
+	newEntry, activityNodes := at.insertActivity(node, newProcessNode, event, imageTagID, generationType, dryRun, resolvers)
+	if unattributed && !node.hasActivity() {
+		// the unattributed activity only exists to hold activity, which a failed bind for instance doesn't have
+		at.Stats.SizeBytes -= node.size()
+		at.UnattributedActivity = nil
+		return false, nil, nil, ErrBrokenLineage
+	}
+	if !dryRun {
+		node.refreshLineage(imageTagID, event.ResolveEventTime(), at.Stats)
 	}
 
-	return false, node, nil, nil
+	return newEntry, node, activityNodes, nil
+}
+
+// insertActivity inserts the activity of the event in its process node, returns true if it generated a new entry in the
+// tree, and the activity nodes of the event, as described by Insert
+func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, event *model.Event, imageTagID uint64, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (bool, []*NodeBase) {
+	switch event.GetEventType() {
+	case model.ExecEventType:
+		if !dryRun {
+			node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
+		}
+		return newProcessNode, nodeList(&node.NodeBase)
+	case model.FileOpenEventType:
+		newEntry, eventNode := node.InsertFileEvent(&event.Open.File, event, imageTagID, generationType, at.Stats, dryRun, at.pathsReducer, resolvers)
+		return newEntry, nodeList(eventNode)
+	case model.DNSEventType:
+		newEntry, eventNode := node.InsertDNSEvent(event, imageTagID, generationType, at.Stats, at.DNSNames, dryRun, at.DNSMatchMaxDepth)
+		return newEntry, nodeList(eventNode)
+	case model.IMDSEventType:
+		return node.InsertIMDSEvent(event, imageTagID, generationType, at.Stats, dryRun), nil
+	case model.BindEventType:
+		newEntry, eventNode := node.InsertBindEvent(event, imageTagID, generationType, at.Stats, dryRun)
+		return newEntry, nodeList(eventNode)
+	case model.ConnectEventType:
+		newEntry, eventNode := node.InsertConnectEvent(event, imageTagID, generationType, at.Stats, dryRun)
+		return newEntry, nodeList(eventNode)
+	case model.SyscallsEventType:
+		return node.InsertSyscalls(event, imageTagID, at.SyscallsMask, at.Stats, dryRun)
+	case model.NetworkFlowMonitorEventType:
+		return node.InsertNetworkFlowMonitorEvent(event, imageTagID, generationType, at.Stats, dryRun), nil
+	case model.CapabilitiesEventType:
+		return node.InsertCapabilitiesUsageEvent(event, imageTagID, at.Stats, dryRun)
+	case model.FileMountEventType, model.FileMoveMountEventType, model.PivotRootEventType:
+		newEntry, eventNode := at.insertMountEvent(event, imageTagID, generationType, resolvers, dryRun)
+		return newEntry, nodeList(eventNode)
+	case model.ExitEventType:
+		if !dryRun {
+			node.Process.ExitTime = event.Timestamp
+		}
+	}
+	return false, nil
+}
+
+func (at *ActivityTree) eventInsertionError(event *model.Event) error {
+	err := EventInsertionError(event)
+	if err != nil {
+		at.Stats.counts[event.GetEventType()].droppedCount[brokenEventReason].Inc()
+	}
+	return err
+}
+
+// canBeUnattributed reports whether the activity of an event whose process can't be placed in the tree can be kept in
+// UnattributedActivity
+func (at *ActivityTree) canBeUnattributed(event *model.Event, dryRun bool, insertMissingProcesses bool) bool {
+	if !at.KeepUnattributedActivity || dryRun || !insertMissingProcesses {
+		return false
+	}
+	switch event.GetEventType() {
+	case model.FileOpenEventType, model.DNSEventType, model.IMDSEventType, model.BindEventType, model.ConnectEventType,
+		model.SyscallsEventType, model.NetworkFlowMonitorEventType, model.CapabilitiesEventType:
+		return true
+	}
+	return false
+}
+
+func (at *ActivityTree) getOrCreateUnattributedActivity(generationType NodeGenerationType) *ProcessNode {
+	if at.UnattributedActivity == nil {
+		at.UnattributedActivity = &ProcessNode{
+			NodeBase:       NewNodeBase(),
+			GenerationType: generationType,
+		}
+		at.Stats.SizeBytes += at.UnattributedActivity.size()
+	}
+	return at.UnattributedActivity
 }
 
 func isContainerRuntimePrefix(basename string) bool {
@@ -664,9 +795,9 @@ func FindRootProcess(entry *model.ProcessContext) *model.ProcessContext {
 		cur = &cur.Ancestor.ProcessContext
 	}
 
-	for i := len(branch) - 1; i >= 0; i-- {
-		if isValidRootNode(branch[i]) {
-			return branch[i]
+	for _, b := range slices.Backward(branch) {
+		if isValidRootNode(b) {
+			return b
 		}
 	}
 	return nil
@@ -716,23 +847,20 @@ func GetNextAncestorBinaryOrArgv0(entry *model.ProcessContext) *model.ProcessCac
 }
 
 // buildBranchAndLookupCookies iterates over the ancestors of entry with 2 intentions in mind:
-//   - check if one of the ancestors of entry is already in the tree and has a shortcut thanks to its cookie
+//   - if lookupCookies is set, check if one of the ancestors of entry, including the ones skipped by
+//     "GetNextAncestorBinaryOrArgv0", is already in the tree and has a shortcut thanks to its cookie
 //   - creates the list of ancestors "we care about" for the tree, i.e. the chain of ancestors created by calling
 //     "GetNextAncestorBinaryOrArgv0" and that match the tree selector.
-func (at *ActivityTree) buildBranchAndLookupCookies(entry *model.ProcessCacheEntry, imageTagID uint64) ([]*model.ProcessCacheEntry, *ProcessNode, error) {
-	var cs cookieSelector
-	var fastMatch *ProcessNode
-	var found bool
+func (at *ActivityTree) buildBranchAndLookupCookies(entry *model.ProcessCacheEntry, lookupCookies bool) ([]*model.ProcessCacheEntry, *ProcessNode, error) {
 	var branch []*model.ProcessCacheEntry
 	nextAncestor := entry
 
 	for nextAncestor != nil {
+		next := GetNextAncestorBinaryOrArgv0(&nextAncestor.ProcessContext)
+
 		// look for the current ancestor
-		cs.fillFromEntry(nextAncestor)
-		if cs.isSet() {
-			fastMatch, found = at.CookieToProcessNode.Get(cs)
-			if found {
-				fastMatch.applyImageTagOnLineageIfNeeded(imageTagID)
+		if lookupCookies {
+			if fastMatch := at.lookupSameBinaryCookies(nextAncestor, next); fastMatch != nil {
 				return branch, fastMatch, nil
 			}
 		}
@@ -746,15 +874,15 @@ func (at *ActivityTree) buildBranchAndLookupCookies(entry *model.ProcessCacheEnt
 
 		// append current ancestor to the branch
 		branch = append(branch, nextAncestor)
-		nextAncestor = GetNextAncestorBinaryOrArgv0(&nextAncestor.ProcessContext)
+		nextAncestor = next
 	}
 	if len(branch) == 0 {
 		return nil, nil, nil
 	}
 
 	// make sure the branch has a valid root node
-	for i := len(branch) - 1; i >= 0; i-- {
-		if isValidRootNode(&branch[i].ProcessContext) {
+	for i, b := range slices.Backward(branch) {
+		if isValidRootNode(&b.ProcessContext) {
 			return branch[:i+1], nil, nil
 		}
 	}
@@ -762,6 +890,39 @@ func (at *ActivityTree) buildBranchAndLookupCookies(entry *model.ProcessCacheEnt
 	return branch, nil, ErrNotValidRootNode
 }
 
+// lookupSameBinaryCookies returns the node of entry, or of one of its ancestors up to next that have the same binary,
+// from their cookies
+func (at *ActivityTree) lookupSameBinaryCookies(entry, next *model.ProcessCacheEntry) *ProcessNode {
+	var cs cookieSelector
+	for ancestor := entry; ancestor != nil && ancestor != next; ancestor = ancestor.Ancestor {
+		if ancestor.FileEvent.PathnameStr != entry.FileEvent.PathnameStr {
+			break
+		}
+		cs.fillFromEntry(ancestor)
+		if !cs.isSet() {
+			continue
+		}
+		if node, found := at.CookieToProcessNode.Get(cs); found {
+			return node
+		}
+	}
+	return nil
+}
+
+// lineageLeavesSelector reports whether the lineage of entry reaches an ancestor known to be outside of the tree
+// selector. When it does, a break further up the lineage doesn't affect the branch inserted in the tree. An ancestor
+// whose cgroup isn't resolved may still be inside the selector.
+func (at *ActivityTree) lineageLeavesSelector(entry *model.ProcessCacheEntry) bool {
+	for ancestor := entry; ancestor != nil; ancestor = ancestor.Ancestor {
+		if !at.validator.MatchesSelector(ancestor) {
+			return ancestor.CGroup.IsResolved()
+		}
+	}
+	return false
+}
+
+// CreateProcessNode looks up or inserts the provided entry in the tree, and refreshes its lineage for the image tag.
+// It serves the snapshot, which sees the processes now: their exec time can be older than the eviction timeout.
 func (at *ActivityTree) CreateProcessNode(entry *model.ProcessCacheEntry, imageTag string, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	var imageTagID uint64
 	if dryRun {
@@ -770,28 +931,29 @@ func (at *ActivityTree) CreateProcessNode(entry *model.ProcessCacheEntry, imageT
 	} else {
 		imageTagID = at.GetOrInsertImageTag(imageTag)
 	}
-	return at.createProcessNode(entry, imageTagID, generationType, dryRun, resolvers)
+	return at.createProcessNode(entry, imageTagID, time.Now(), generationType, dryRun, resolvers)
 }
 
 // createProcessNode looks up or inserts the provided entry in the tree
-func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageTagID uint64, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
+func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	if entry == nil {
 		return nil, false, nil
 	}
 
-	if _, err := entry.HasValidLineage(); err != nil {
-		// check if the node belongs to the container
-		var mn *model.ErrProcessMissingParentNode
-		if !errors.As(err, &mn) {
-			return nil, false, ErrBrokenLineage
-		}
-	}
+	// when the lineage breaks inside the selector, the top of the branch is unknown: the entry can only be placed below
+	// one of its ancestors that is already in the tree
+	_, lineageErr := entry.HasValidLineage()
+	brokenInSelector := lineageErr != nil && !at.lineageLeavesSelector(entry)
 
-	// Check if entry or one of its parents cookies are in CookieToProcessNode while building the branch we're trying to
-	// insert.
-	branchToInsert, quickMatch, err := at.buildBranchAndLookupCookies(entry, imageTagID)
+	branchToInsert, quickMatch, err := at.buildBranchAndLookupCookies(entry, brokenInSelector)
+	if brokenInSelector && quickMatch == nil {
+		return nil, false, ErrBrokenLineage
+	}
 	if err != nil {
 		return nil, false, err
+	}
+	if quickMatch != nil && !dryRun {
+		quickMatch.refreshLineage(imageTagID, timestamp, at.Stats)
 	}
 	if quickMatch != nil && len(branchToInsert) == 0 {
 		// we can return immediately, we've found a direct hit from the cookie of the input entry
@@ -809,17 +971,17 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		parent = quickMatch
 	}
 
-	return at.insertBranch(parent, branchToInsert, imageTagID, generationType, dryRun, resolvers)
+	return at.insertBranch(parent, branchToInsert, imageTagID, timestamp, generationType, dryRun, resolvers)
 }
 
-func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, generationType NodeGenerationType, dryRun bool, r *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
+func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, dryRun bool, r *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	var matchingNode *ProcessNode
 	var branchIncrement int
 	var newNode, newNodeFromRebase bool
 	i := len(branchToInsert) - 1
 
 	for i >= 0 {
-		matchingNode, branchIncrement, newNodeFromRebase = at.findBranch(parent, branchToInsert[:i+1], dryRun, generationType, r)
+		matchingNode, branchIncrement, newNodeFromRebase = at.findBranch(parent, branchToInsert[:i+1], imageTagID, timestamp, dryRun, generationType, r)
 		if newNodeFromRebase {
 			newNode = true
 			if dryRun {
@@ -828,6 +990,9 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 			}
 		}
 		if matchingNode != nil {
+			if !dryRun {
+				at.cacheProcessNode(branchToInsert[i-branchIncrement+1], matchingNode)
+			}
 			parent = matchingNode
 			i -= branchIncrement
 			continue
@@ -844,6 +1009,7 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 			// create the node
 			matchingNode = NewProcessNode(branchToInsert[j], generationType, r)
 			parent.AppendChild(matchingNode)
+			at.cacheProcessNode(branchToInsert[j], matchingNode)
 
 			// insert the new node in the list of children
 			at.Stats.counts[model.ExecEventType].addedCount[generationType].Inc()
@@ -854,25 +1020,55 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 		}
 
 		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
-	if matchingNode != nil {
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+	if matchingNode != nil && !dryRun {
+		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
 	}
 	return matchingNode, newNode, nil
 }
 
-// findBranch looks for the provided branch in the list of children. Returns the node that matches the
-// first node of the branch and true if a new entry was inserted.
-func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
-	for i := len(branch) - 1; i >= 0; i-- {
-		branchCursor := branch[i]
+// cacheProcessNode records node as the shortcut to the process of entry
+func (at *ActivityTree) cacheProcessNode(entry *model.ProcessCacheEntry, node *ProcessNode) {
+	var cs cookieSelector
+	cs.fillFromEntry(entry)
+	if cs.isSet() {
+		at.CookieToProcessNode.Add(cs, node)
+	}
+}
 
+// forgetEvictedProcessNodes removes the cookies whose process node is no longer in the tree
+func (at *ActivityTree) forgetEvictedProcessNodes() {
+	if at.CookieToProcessNode == nil || at.CookieToProcessNode.Len() == 0 {
+		return
+	}
+
+	inTree := make(map[*ProcessNode]bool, at.CookieToProcessNode.Len())
+	for _, node := range at.CookieToProcessNode.Values() {
+		inTree[node] = false
+	}
+	at.visit(func(pn *ProcessNode) {
+		if _, cached := inTree[pn]; cached {
+			inTree[pn] = true
+		}
+	})
+	for _, cs := range at.CookieToProcessNode.Keys() {
+		if node, ok := at.CookieToProcessNode.Peek(cs); ok && !inTree[node] {
+			at.CookieToProcessNode.Remove(cs)
+		}
+	}
+}
+
+// findBranch looks for the provided branch in the list of children. Returns the node that matches the
+// first node of the branch and true if a new entry was inserted. The nodes a rebase inserts are seen for imageTagID
+// at timestamp, as the rest of the branch.
+func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
+	for i, branchCursor := range slices.Backward(branch) {
 		// look for branchCursor in the children
-		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor)
+		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor, nil)
 
 		if matchingNode != nil {
 			// if this is the first iteration, we've just identified a direct match without looking for execs in the event.
@@ -893,7 +1089,7 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 			//   parent -> treeNodeToRebase -> [...] -> matchingNode
 			// here is what we want:
 			//   parent -> { result of branch[i+1:].insert(treeNodeToRebase) } -> matchingNode
-			at.rebaseTree(parent, treeNodeToRebaseIndex, parent, branch[i:], generationType, resolvers)
+			at.rebaseTree(parent, treeNodeToRebaseIndex, parent, branch[i:], imageTagID, timestamp, generationType, resolvers)
 
 			return matchingNode, len(branch) - i, true
 		}
@@ -902,7 +1098,9 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 		if siblings := parent.GetSiblings(); branchCursor.IsExecExec && siblings != nil {
 
 			// if yes, then look for branchCursor in the siblings of the parent of children
-			matchingNode, treeNodeToRebaseIndex = at.findProcessCacheEntryInTree(*siblings, branchCursor)
+			// the siblings hold the parent itself: an exec back into the binary of the parent (sh -> env -> sh) is not
+			// the parent, and rebasing the parent below itself would make a cycle
+			matchingNode, treeNodeToRebaseIndex = at.findProcessCacheEntryInTree(*siblings, branchCursor, parent)
 			if treeNodeToRebaseIndex >= 0 {
 
 				// We're about to rebase part of the tree, exit early if this is a dry run.
@@ -919,7 +1117,7 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 				//   parent of parent -> treeNodeToRebase -> [...] -> matchingNode
 				// here is what we want:
 				//   parent -> { result of branch[i+1:].insert(treeNodeToRebase) } -> matchingNode
-				at.rebaseTree(parent.GetParent(), treeNodeToRebaseIndex, parent, branch[i:], generationType, resolvers)
+				at.rebaseTree(parent.GetParent(), treeNodeToRebaseIndex, parent, branch[i:], imageTagID, timestamp, generationType, resolvers)
 
 				return matchingNode, len(branch) - i, i < len(branch)-1
 			}
@@ -942,20 +1140,27 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 
 // rebaseTree rebases the node identified by "nodeIndexToRebase" in the input "tree" onto a newly created branch made of
 // "branchToInsert" and appended to "treeToRebaseOnto". New nodes will be tagged with the input "generationType".
-// This function returns the top level node, owner of the newly inserted branch that lead to the rebased node
-func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase int, newParent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) *ProcessNode {
+// This function returns the top level node, owner of the newly inserted branch that lead to the rebased node. The
+// nodes of the branch inserted on top of a merged node are seen for imageTagID at timestamp.
+func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase int, newParent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) *ProcessNode {
+	childToRebase := (*parent.GetChildren())[childIndexToRebase]
+	if ProcessNodeParent(childToRebase) == newParent {
+		// rebasing a node below itself would make a cycle: keep the tree as it is
+		return childToRebase
+	}
+
 	if len(branchToInsert) > 1 {
 		// We know that the entries in "branch" are all "isExecChild = true" nodes, except the top level entry that might be
 		// a "isExecChild = false" node. Similarly, all the nodes below parent.GetChildren()[childIndexToRebase] must be non
 		// matching "isExecChild = true" nodes, except parent.GetChildren()[childIndexToRebase] that might be a "isExecChild
 		// = false" node. To be safe, check if the 2 top level nodes match if one of them is an "isExecChild = true" node.
-		childToRebase := (*parent.GetChildren())[childIndexToRebase]
 		if topLevelNode := branchToInsert[len(branchToInsert)-1]; !topLevelNode.IsExecExec || !childToRebase.Process.IsExecExec {
 			if childToRebase.Matches(&topLevelNode.Process, at.differentiateArgs, true) {
 				// ChildNodeToRebase and topLevelNode match and need to be merged, rebase the one in the profile, and insert
 				// the remaining nodes of the branch on top of it
-				newRebasedChild := at.rebaseTree(parent, childIndexToRebase, newParent, nil, generationType, resolvers)
-				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], 0, generationType, false, resolvers)
+				newRebasedChild := at.rebaseTree(parent, childIndexToRebase, newParent, nil, imageTagID, timestamp, generationType, resolvers)
+				at.cacheProcessNode(topLevelNode, newRebasedChild)
+				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], imageTagID, timestamp, generationType, false, resolvers)
 
 				if output == nil {
 					return newRebasedChild
@@ -970,6 +1175,7 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 	for i := len(branchToInsert) - 1; i >= 1; i-- {
 		eventExecChildTmp := branchToInsert[i]
 		n := NewProcessNode(eventExecChildTmp, generationType, resolvers)
+		at.cacheProcessNode(eventExecChildTmp, n)
 		if i == len(branchToInsert)-1 {
 			rebaseRoot = n
 		}
@@ -992,14 +1198,18 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 
 	if childrenCursor != nil {
 		// attach the head of to the last newly inserted child
-		childrenCursor.Children = append(childrenCursor.Children, (*parent.GetChildren())[childIndexToRebase])
+		childrenCursor.AppendChild((*parent.GetChildren())[childIndexToRebase])
 	}
 
 	// rebase the node onto treeToRebaseOnto
 	*newParent.GetChildren() = append(*newParent.GetChildren(), rebaseRoot)
+	rebaseRoot.Parent = newParent
 
 	// break the link between the parent and the node to rebase
 	*parent.GetChildren() = append((*parent.GetChildren())[0:childIndexToRebase], (*parent.GetChildren())[childIndexToRebase+1:]...)
+
+	// the rebased node keeps its image tags: give them to the nodes created above it and to its new ancestors
+	childToRebase.syncSeenToLineage(at.Stats)
 
 	// now that the tree is ready, call the validator on the first node
 	at.validator.NewProcessNodeCallback(rebaseRoot)
@@ -1008,15 +1218,22 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 }
 
 // findProcessCacheEntryInTree looks for the provided entry in the list of process nodes, returns the node (if
-// found) and the index of the top level child that lead to the matching node (or -1 if not found).
-func (at *ActivityTree) findProcessCacheEntryInTree(tree []*ProcessNode, entry *model.ProcessCacheEntry) (*ProcessNode, int) {
+// found) and the index of the top level child that lead to the matching node (or -1 if not found). The excluded node,
+// if any, is skipped.
+func (at *ActivityTree) findProcessCacheEntryInTree(tree []*ProcessNode, entry *model.ProcessCacheEntry, excluded ProcessNodeParent) (*ProcessNode, int) {
 	for i, child := range tree {
+		if excluded != nil && ProcessNodeParent(child) == excluded {
+			continue
+		}
 		if child.Matches(&entry.Process, at.differentiateArgs, true) {
 			return child, i
 		}
 	}
 
 	for i, child := range tree {
+		if excluded != nil && ProcessNodeParent(child) == excluded {
+			continue
+		}
 		// has the parent execed into one of its own children ?
 		if execChild := at.findProcessCacheEntryInChildExecedNodes(child, entry); execChild != nil {
 			return execChild, i
@@ -1089,9 +1306,9 @@ func (at *ActivityTree) Snapshot(newEvent func() *model.Event, containerID conta
 	}
 }
 
-// SendStats sends the tree statistics
-func (at *ActivityTree) SendStats(client statsd.ClientInterface) error {
-	return at.Stats.SendStats(client, at.treeType)
+// SendStats sends the tree statistics. extraTags are added to the per-profile v2 metrics.
+func (at *ActivityTree) SendStats(client statsd.ClientInterface, extraTags ...string) error {
+	return at.Stats.SendStats(client, at.treeType, extraTags...)
 }
 
 // TagAllNodes tags all the activity tree's nodes with the given image tag
@@ -1099,6 +1316,9 @@ func (at *ActivityTree) TagAllNodes(imageTag string, timestamp time.Time) {
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 	for _, rootNode := range at.ProcessNodes {
 		rootNode.TagAllNodes(imageTagID, timestamp)
+	}
+	if at.UnattributedActivity != nil {
+		at.UnattributedActivity.TagAllNodes(imageTagID, timestamp)
 	}
 	// every node may have grown a seen slot; the walk costs the same as tagging
 	at.recomputeSizeBytes()
@@ -1108,8 +1328,11 @@ func (at *ActivityTree) TagAllNodes(imageTag string, timestamp time.Time) {
 // Called from ComputeActivityTreeStats and TagAllNodes to correct any accumulated drift.
 func (at *ActivityTree) recomputeSizeBytes() {
 	var total int64
-	openList := make([]*ProcessNode, len(at.ProcessNodes))
+	openList := make([]*ProcessNode, len(at.ProcessNodes), len(at.ProcessNodes)+1)
 	copy(openList, at.ProcessNodes)
+	if at.UnattributedActivity != nil {
+		openList = append(openList, at.UnattributedActivity)
+	}
 	for len(openList) > 0 {
 		pn := openList[len(openList)-1]
 		openList = openList[:len(openList)-1]
@@ -1133,8 +1356,8 @@ func fileSubtreeSizeBytes(fn *FileNode) int64 {
 }
 
 // processNodeOwnActivitySize returns the size of all activity nodes directly owned by pn,
-// excluding child process nodes. Used when a process node is removed entirely and its
-// activity nodes were not individually evicted (early-return path in EvictUnusedNodes).
+// excluding child process nodes. Used when a process node is removed with its whole subtree,
+// whose activity nodes are not individually evicted.
 func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	var total int64
 	for _, fn := range pn.Files {
@@ -1164,14 +1387,16 @@ func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	return total
 }
 
-// processSubtreeSizeBytes returns the total size of pn plus all its descendants (activity nodes and child
-// process nodes recursively). Used when an entire process subtree is removed at once.
-func processSubtreeSizeBytes(pn *ProcessNode) int64 {
-	total := pn.size() + processNodeOwnActivitySize(pn)
+// processSubtreeSize returns the number of process nodes of the subtree of pn, pn included, and their total size
+// with their activity nodes. Used when an entire process subtree is removed at once.
+func processSubtreeSize(pn *ProcessNode) (int, int64) {
+	processes, total := 1, pn.size()+processNodeOwnActivitySize(pn)
 	for _, child := range pn.Children {
-		total += processSubtreeSizeBytes(child)
+		childProcesses, childTotal := processSubtreeSize(child)
+		processes += childProcesses
+		total += childTotal
 	}
-	return total
+	return processes, total
 }
 
 // FinalizePatterns runs a merge pass on every FileNode map in the tree
@@ -1188,6 +1413,7 @@ func (at *ActivityTree) FinalizePatterns() {
 	for _, pn := range at.ProcessNodes {
 		at.finalizePatternsOnProcess(pn, cfg.MinGroupSize)
 	}
+	at.finalizePatternsOnProcess(at.UnattributedActivity, cfg.MinGroupSize)
 }
 
 func (at *ActivityTree) finalizePatternsOnProcess(pn *ProcessNode, minGroupSize int) {
@@ -1219,32 +1445,40 @@ func (at *ActivityTree) finalizePatternsOnFile(fn *FileNode, minGroupSize int) {
 
 // EvictImageTag will remove every trace of the given image tag from the tree
 func (at *ActivityTree) EvictImageTag(imageTag string) {
-	// purge the cookies which todays are never set. TODO: once they'll get used, recompute them here
-	at.CookieToProcessNode.Purge()
-
 	imageTagID := at.GetImageTagID(imageTag)
 	if imageTagID == 0 {
 		return
 	}
 
-	// recompute also the full list of DNSNames and Syscalls when evicting nodes
-	DNSNames := utils.NewStringKeys(nil)
-	SyscallsMask := make(map[int]int)
-	var removedBytes int64
+	// the eviction skips the subtrees whose root doesn't have the tag: restore the invariants first, so that no node
+	// keeps the tag (and passes it to the next tag that reuses its ID)
+	at.SyncLastSeen()
+
 	newProcessNodes := []*ProcessNode{}
 	for _, node := range at.ProcessNodes {
-		shouldRemoveNode, nodeRemoved := node.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemoveNode, _, _ := node.EvictImageTag(imageTagID)
 		if !shouldRemoveNode {
 			newProcessNodes = append(newProcessNodes, node)
 		}
-		removedBytes += nodeRemoved
 	}
 	at.ProcessNodes = newProcessNodes
+	at.forgetEvictedProcessNodes()
+
+	if ua := at.UnattributedActivity; ua != nil {
+		shouldRemove, _, _ := ua.EvictImageTag(imageTagID)
+		if !shouldRemove && !ua.hasActivity() {
+			shouldRemove = true
+		}
+		if shouldRemove {
+			// the sample cookies that point to it must see it as orphaned
+			ua.clearSubtreeSeen()
+			at.UnattributedActivity = nil
+		}
+	}
 
 	newMounts := at.Mounts[:0]
 	for _, mn := range at.Mounts {
 		if mn.EvictImageTag(imageTagID) {
-			removedBytes += mn.size()
 			delete(at.mountIndex, mountNodeKey{mountPoint: mn.MountPoint, filesystem: mn.Filesystem, mountFlags: mn.MountFlags, inBaseNamespace: mn.InBaseNamespace})
 			continue
 		}
@@ -1253,7 +1487,9 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	at.Mounts = newMounts
 
 	at.removeImageTag(imageTag)
-	at.Stats.SizeBytes -= removedBytes
+	// Eviction already walks the tree; recompute so uncharged parent-container growth
+	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
+	at.recomputeSizeBytes()
 }
 
 func (at *ActivityTree) visitProcessNode(processNode *ProcessNode, cb func(processNode *ProcessNode)) {
@@ -1280,6 +1516,14 @@ func (at *ActivityTree) visitFileNode(fileNode *FileNode, isPattern []bool, cb f
 func (at *ActivityTree) visit(cb func(processNode *ProcessNode)) {
 	for _, pn := range at.ProcessNodes {
 		at.visitProcessNode(pn, cb)
+	}
+}
+
+// visitActivity is visit followed by UnattributedActivity
+func (at *ActivityTree) visitActivity(cb func(processNode *ProcessNode)) {
+	at.visit(cb)
+	if at.UnattributedActivity != nil {
+		cb(at.UnattributedActivity)
 	}
 }
 
@@ -1336,7 +1580,7 @@ func (at *ActivityTree) ExtractPaths(_, fimEnabled, lineageEnabled bool) (map[st
 func (at *ActivityTree) ExtractSyscalls(arch string) []string {
 	var syscalls []string
 
-	at.visit(func(processNode *ProcessNode) {
+	at.visitActivity(func(processNode *ProcessNode) {
 		for _, s := range processNode.Syscalls {
 			sycallKey := utils.SyscallKey{Arch: arch, ID: s.Syscall}
 			syscall, ok := utils.Syscalls[sycallKey]
@@ -1353,7 +1597,7 @@ func (at *ActivityTree) ExtractSyscalls(arch string) []string {
 func (at *ActivityTree) SyscallsByImageTagID() map[uint64][]uint32 {
 	sets := make(map[uint64]map[uint32]struct{})
 
-	at.visit(func(processNode *ProcessNode) {
+	at.visitActivity(func(processNode *ProcessNode) {
 		for _, syscallNode := range processNode.Syscalls {
 			if syscallNode.Syscall < 0 || uint64(syscallNode.Syscall) > math.MaxUint32 {
 				continue
@@ -1389,38 +1633,70 @@ type ImageProcessKey struct {
 	Filepath  string
 }
 
+// SyncLastSeen restores the invariants of the tree: every node carries the image tags of its children, with a last
+// seen at least as recent as theirs. An insertion only refreshes the node of the activity and its process, and a
+// sample refresh only the node it targets, so the last seen of the nodes above them can lag behind until this runs.
+// It runs before any operation that relies on the invariants: the eviction tick and the encoding of the profile.
+func (at *ActivityTree) SyncLastSeen() {
+	for _, root := range at.ProcessNodes {
+		root.syncLastSeen(at.Stats)
+	}
+	if at.UnattributedActivity != nil {
+		at.UnattributedActivity.syncLastSeen(at.Stats)
+	}
+}
+
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
-	totalEvicted := 0
-
-	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
-	// seen entry of a node, so map the IDs back to their tags once for the whole tree.
-	imageTags := make(map[uint64]string, len(at.imageTagIDs))
-	for i, entry := range at.imageTagIDs {
-		if entry.inUse {
-			imageTags[uint64(i)+1] = entry.tag
+	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
+	// process cache is looked up once the tree is synced, for the image tags that would really expire.
+	at.SyncLastSeen()
+	if len(filepathsInProcessCache) > 0 {
+		// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
+		// seen entry of a node, so map the IDs back to their tags once for the whole tree.
+		imageTags := make(map[uint64]string, len(at.imageTagIDs))
+		for i, entry := range at.imageTagIDs {
+			if entry.inUse {
+				imageTags[uint64(i)+1] = entry.tag
+			}
+		}
+		key := ImageProcessKey{ImageName: profileImageName}
+		now := time.Now()
+		for _, node := range at.ProcessNodes {
+			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
 		}
 	}
 
-	// Iterate through all process nodes and evict unused nodes
-	for i := len(at.ProcessNodes) - 1; i >= 0; i-- {
-		node := at.ProcessNodes[i]
-		if node == nil {
-			continue
-		}
-
-		evicted, removedBytes := node.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
+	totalEvicted := 0
+	at.ProcessNodes = slices.DeleteFunc(at.ProcessNodes, func(node *ProcessNode) bool {
+		remove, evicted, _ := node.evictBefore(before)
 		totalEvicted += evicted
-		at.Stats.SizeBytes -= removedBytes
+		return remove
+	})
 
-		// If the process node itself has no image tags left after eviction, remove it entirely.
-		if node.SeenIsEmpty() {
-			at.Stats.SizeBytes -= processSubtreeSizeBytes(node)
-			at.ProcessNodes = append(at.ProcessNodes[:i], at.ProcessNodes[i+1:]...)
+	if ua := at.UnattributedActivity; ua != nil {
+		// without a process, there is no entry of the process cache that could keep it alive
+		remove, evicted, _ := ua.evictBefore(before)
+		totalEvicted += evicted
+		if !remove && !ua.hasActivity() {
+			remove = true
 			totalEvicted++
 		}
+		if remove {
+			// the sample cookies that point to it must see it as orphaned
+			ua.clearSubtreeSeen()
+			at.UnattributedActivity = nil
+		}
 	}
+
+	if totalEvicted > 0 {
+		at.forgetEvictedProcessNodes()
+	}
+
+	// Eviction already walks the tree; recompute so uncharged parent-container growth
+	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
+	at.recomputeSizeBytes()
 
 	return totalEvicted
 }

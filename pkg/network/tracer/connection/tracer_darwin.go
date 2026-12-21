@@ -16,7 +16,7 @@ import (
 )
 
 // NewTracer returns a new Tracer for Darwin
-// The private NStat backend is opt-in and falls back to the existing
+// The default NStat backend falls back to the existing
 // eBPF-less implementation when its kernel control is unavailable.
 func NewTracer(cfg *config.Config, _ telemetry.Component) (Tracer, error) {
 	return newDarwinTracer(
@@ -30,9 +30,9 @@ func NewTracer(cfg *config.Config, _ telemetry.Component) (Tracer, error) {
 
 func newDarwinTracer(cfg *config.Config, newEbpfless, newComposite func() (Tracer, error)) (Tracer, error) {
 	switch cfg.DarwinConnectionTracerBackend {
-	case "", config.DarwinConnectionTracerEbpfless:
+	case config.DarwinConnectionTracerEbpfless:
 		return newEbpfless()
-	case config.DarwinConnectionTracerNStat,
+	case "", config.DarwinConnectionTracerNStat,
 		config.DarwinConnectionTracerNStatPcap,
 		config.DarwinConnectionTracerAuto:
 		tracer, err := newComposite()
@@ -54,7 +54,7 @@ func darwinCompositeConfig(cfg *config.Config) *config.Config {
 	switch cfg.DarwinConnectionTracerBackend {
 	case config.DarwinConnectionTracerNStat:
 		compositeCfg.DarwinConnectionTracerPacketEnabled = false
-	case config.DarwinConnectionTracerAuto:
+	case "", config.DarwinConnectionTracerAuto:
 		compositeCfg.DarwinConnectionTracerPacketEnabled = true
 	}
 	return &compositeCfg

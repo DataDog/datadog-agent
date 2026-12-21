@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"runtime/pprof"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,9 +26,10 @@ var l *loader
 
 func init() {
 	l = &loader{
-		modules: make(map[sysconfigtypes.ModuleName]Module),
-		errors:  make(map[sysconfigtypes.ModuleName]error),
-		routers: make(map[sysconfigtypes.ModuleName]*Router),
+		modules:                  make(map[sysconfigtypes.ModuleName]Module),
+		errors:                   make(map[sysconfigtypes.ModuleName]error),
+		routers:                  make(map[sysconfigtypes.ModuleName]*Router),
+		loadErrorHealthReporters: make(map[sysconfigtypes.ModuleName]func(error) []HealthReport),
 	}
 }
 
@@ -37,12 +39,13 @@ func init() {
 // * Module telemetry consolidation;
 type loader struct {
 	sync.Mutex
-	modules map[sysconfigtypes.ModuleName]Module
-	errors  map[sysconfigtypes.ModuleName]error
-	stats   map[string]any
-	cfg     *sysconfigtypes.Config
-	routers map[sysconfigtypes.ModuleName]*Router
-	closed  bool
+	modules                  map[sysconfigtypes.ModuleName]Module
+	errors                   map[sysconfigtypes.ModuleName]error
+	stats                    map[string]any
+	cfg                      *sysconfigtypes.Config
+	routers                  map[sysconfigtypes.ModuleName]*Router
+	closed                   bool
+	loadErrorHealthReporters map[sysconfigtypes.ModuleName]func(error) []HealthReport
 
 	statsUpdateTime  telemetry.Gauge
 	statsUpdateCount telemetry.Counter
@@ -95,14 +98,14 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		// In case a module failed to be started, do not make the whole `system-probe` abort.
 		// Let `system-probe` run the other modules.
 		if err != nil {
-			l.moduleError(factory.Name, err)
+			l.moduleError(factory, err)
 			log.Errorf("error creating module %s: %s", factory.Name, err)
 			continue
 		}
 
 		subRouter := NewRouter(string(factory.Name), httpMux)
 		if err = module.Register(subRouter); err != nil {
-			l.moduleError(factory.Name, err)
+			l.moduleError(factory, err)
 			log.Errorf("error registering HTTP endpoints for module %s: %s", factory.Name, err)
 			continue
 		}
@@ -141,12 +144,15 @@ func (l *loader) registerModule(name sysconfigtypes.ModuleName, module Module, s
 	defer l.Unlock()
 	l.routers[name] = subRouter
 	l.modules[name] = module
+	delete(l.errors, name)
+	delete(l.loadErrorHealthReporters, name)
 }
 
-func (l *loader) moduleError(name sysconfigtypes.ModuleName, err error) {
+func (l *loader) moduleError(factory *Factory, err error) {
 	l.Lock()
 	defer l.Unlock()
-	l.errors[name] = err
+	l.errors[factory.Name] = err
+	l.loadErrorHealthReporters[factory.Name] = factory.LoadErrorHealthReports
 }
 
 // IsLoaded returns whether the named module has successfully loaded
@@ -156,6 +162,39 @@ func IsLoaded(name sysconfigtypes.ModuleName) bool {
 
 	_, found := l.modules[name]
 	return found
+}
+
+// HealthReports returns copied health reports from loaded and failed modules, ordered by module name.
+func HealthReports(now time.Time) []HealthReport {
+	l.Lock()
+	defer l.Unlock()
+
+	names := make([]sysconfigtypes.ModuleName, 0, len(l.modules)+len(l.errors))
+	for name := range l.modules {
+		names = append(names, name)
+	}
+	for name := range l.errors {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	var reports []HealthReport
+	appendReports := func(moduleReports []HealthReport) {
+		for _, report := range moduleReports {
+			report.Context = maps.Clone(report.Context)
+			report.Tags = slices.Clone(report.Tags)
+			reports = append(reports, report)
+		}
+	}
+	for _, name := range slices.Compact(names) {
+		if reporter, ok := l.modules[name].(HealthReporter); ok {
+			appendReports(reporter.HealthReports(now))
+		}
+		if reporter := l.loadErrorHealthReporters[name]; reporter != nil {
+			appendReports(reporter(l.errors[name]))
+		}
+	}
+	return reports
 }
 
 // GetStats returns the stats from all modules, namespaced by their names

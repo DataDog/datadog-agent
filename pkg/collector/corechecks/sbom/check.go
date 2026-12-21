@@ -34,7 +34,7 @@ const (
 	metricPeriod = 15 * time.Minute
 
 	// usageGraceSweepPeriod is how often the SBOMs that waited long enough for
-	// their runtime usage go out.
+	// their runtime usage, or whose usage is unavailable, go out.
 	usageGraceSweepPeriod = 10 * time.Second
 )
 
@@ -234,6 +234,12 @@ func (c *Check) Run() error {
 		usageGraceSweep = usageGraceTicker.C
 	}
 
+	// The reports of the files that ran wait for the first bundle, which
+	// registers the images they name, as do the reports the stream held from
+	// before the check started.
+	var fileUsageChanged <-chan struct{}
+	started := false
+
 	defer c.processor.stop()
 	for {
 		select {
@@ -242,6 +248,13 @@ func (c *Check) Run() error {
 				return nil
 			}
 			c.processor.processContainerImagesEvents(eventBundle)
+			if !started {
+				started = true
+				fileUsageChanged = c.processor.fileUsageChanged()
+				if c.processor.usageStream != nil {
+					c.processor.usageStream.ChangeAll()
+				}
+			}
 		case scanResult, ok := <-hostSbomChan:
 			if !ok {
 				return nil
@@ -249,6 +262,8 @@ func (c *Check) Run() error {
 			c.processor.processHostScanResult(scanResult)
 		case usage := <-sbom.HostUsage():
 			c.processor.processHostUsage(usage)
+		case <-fileUsageChanged:
+			c.processor.processFileUsage()
 		case scanResult, ok := <-procfsSbomChan:
 			if !ok {
 				return nil

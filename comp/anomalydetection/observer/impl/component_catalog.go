@@ -6,8 +6,12 @@
 package observerimpl
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -102,15 +106,32 @@ type ComponentSettings struct {
 	// StablePipeline optionally overrides the stable pipeline configuration.
 	// Nil selects defaults.
 	StablePipeline *StablePipelineConfig
+	// LinearPipeline optionally overrides the linear pipeline configuration.
+	// Nil selects defaults (linear route disabled).
+	LinearPipeline *LinearPipelineConfig
 	// MetricPipelineAnomalyCutoff controls whether reactivated-series anomalies
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
+
+	// ScopedScorer optionally enables the per-service scoped anomaly scorer during replay.
+	ScopedScorer *ScopedAnomalyScorerConfig
 
 	// configs is populated internally by readConfig functions on catalog
 	// entries (e.g. from agent config). It is not exported because the
 	// values must match the typed config expected by each component's
 	// factory — a wrong type would panic at instantiation time.
 	configs map[string]any
+}
+
+// AnomalyScorerCooldownSecs returns the configured anomaly_scorer CooldownSecs from settings,
+// falling back to DefaultAnomalyScorerConfig().CooldownSecs when unset.
+func AnomalyScorerCooldownSecs(settings ComponentSettings) int64 {
+	if raw, ok := settings.configs["anomaly_scorer"]; ok {
+		if cfg, ok := raw.(AnomalyScorerConfig); ok {
+			return cfg.CooldownSecs
+		}
+	}
+	return DefaultAnomalyScorerConfig().CooldownSecs
 }
 
 // ApplyTestbenchDefaults applies replay-specific defaults used by the offline
@@ -128,6 +149,10 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if settings.StablePipeline == nil {
 		cfg := DefaultStablePipelineConfig()
 		settings.StablePipeline = &cfg
+	}
+	if settings.LinearPipeline == nil {
+		cfg := DefaultLinearPipelineConfig()
+		settings.LinearPipeline = &cfg
 	}
 	if settings.MetricPipelineAnomalyCutoff == nil {
 		enabled := true
@@ -162,6 +187,10 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if _, explicitlyConfigured := settings.configs["anomaly_scorer"]; !explicitlyConfigured {
 		scorer := DefaultAnomalyScorerConfig()
 		scorer.CorrelationEvents = true
+		// Replay evaluation should recover late evidence: 10m reordering with
+		// clamping. Production defaults remain 0s + clamp.
+		scorer.ReorderingWindowSecs = 600
+		scorer.LateAnomalyBehavior = "clamp"
 		// Keep the live cooldown default; set cooldown_secs: 0 in --config
 		// when inspecting severity transitions without the de-escalation hold.
 		settings.configs["anomaly_scorer"] = scorer
@@ -189,7 +218,25 @@ type componentCatalog struct {
 func defaultCatalog() *componentCatalog {
 	return &componentCatalog{
 		entries: []componentEntry{
+			{
+				name: LogFailureDetectorName, displayName: "Log Failure", kind: componentDetector,
+				defaultConfig: DefaultLogFailureConfig(), defaultEnabled: false,
+				factory:    func(cfg any) any { return newLogFailureDetector(cfg.(LogFailureConfig)) },
+				readConfig: readLogFailureConfig,
+				parseJSON: func(defaults any, raw []byte) (any, error) {
+					return parseLogFailureConfig(defaults.(LogFailureConfig), raw)
+				},
+			},
 			// ---- Extractors ----
+			{
+				// Not independently toggleable: Instantiate enables it exactly
+				// when log_failure is enabled.
+				name:           LogErrorCountExtractorName,
+				displayName:    "Log Error Count Extractor",
+				kind:           componentExtractor,
+				factory:        func(any) any { return &LogErrorCountExtractor{} },
+				defaultEnabled: false,
+			},
 			{
 				name:           "log_metrics_extractor",
 				displayName:    "Log Metrics Extractor",
@@ -204,6 +251,16 @@ func defaultCatalog() *componentCatalog {
 				},
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(LogMetricsExtractorConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "include_fields") {
+						cfg.IncludeFields = nil
+					}
+					if hasJSONField(rawFields, "exclude_fields") {
+						cfg.ExcludeFields = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
 					}
@@ -399,6 +456,13 @@ func defaultCatalog() *componentCatalog {
 				defaultEnabled: false,
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(AnomalyScorerConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "detector_thresholds") {
+						cfg.DetectorThresholds = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
 					}
@@ -407,6 +471,15 @@ func defaultCatalog() *componentCatalog {
 						return nil, fmt.Errorf("anomaly_scorer: invalid correlation_event_threshold: %w", err)
 					}
 					cfg.CorrelationEventThreshold = threshold
+					if !validReorderingWindow(cfg.ReorderingWindowSecs) {
+						return nil, fmt.Errorf("anomaly_scorer: invalid anomaly_reordering_window_secs: %d", cfg.ReorderingWindowSecs)
+					}
+					if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
+						return nil, fmt.Errorf("anomaly_scorer: invalid late_anomaly_behavior: %q", cfg.LateAnomalyBehavior)
+					}
+					if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+						return nil, fmt.Errorf("anomaly_scorer: invalid scoring_algorithm: %q", cfg.ScoringAlgorithm)
+					}
 					return cfg, nil
 				},
 			},
@@ -430,6 +503,13 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	err error,
 ) {
 	components = make(map[string]*componentInstance, len(c.entries))
+	// Error-count extraction exists only to feed log_failure, so it runs exactly
+	// when the detector does and any explicit toggle is ignored. Copy the map
+	// rather than mutate the caller's settings.
+	enabled := make(map[string]bool, len(settings.Enabled)+1)
+	maps.Copy(enabled, settings.Enabled)
+	enabled[LogErrorCountExtractorName] = settings.Enabled[LogFailureDetectorName]
+	settings.Enabled = enabled
 
 	if settings.UseMetricPipeline {
 		logging.Info("metric pipeline enabled")
@@ -438,7 +518,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 			enabled := true
 			anomalyCutoff = &enabled
 		}
-		pipeline, pipelineErr := newStableMetricPipeline(settings.StablePipeline, *anomalyCutoff)
+		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, *anomalyCutoff)
 		if pipelineErr != nil {
 			return nil, nil, nil, nil, nil, pipelineErr
 		}
@@ -446,7 +526,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	}
 
 	for _, entry := range c.entries {
-		if settings.UseMetricPipeline && entry.kind == componentDetector {
+		if settings.UseMetricPipeline && entry.kind == componentDetector && entry.name != LogFailureDetectorName {
 			continue
 		}
 
@@ -458,6 +538,11 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 		enabled := entry.defaultEnabled
 		if override, ok := settings.Enabled[entry.name]; ok {
 			enabled = override
+		}
+		if entry.name == LogFailureDetectorName {
+			if err := cfg.(LogFailureConfig).validate(); err != nil {
+				return nil, nil, nil, nil, nil, err
+			}
 		}
 
 		instance := entry.factory(cfg)
@@ -497,6 +582,42 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 		}
 	}
 	return detectors, correlators, scorer, extractors, components, err
+}
+
+func parseLogFailureConfig(defaults LogFailureConfig, raw []byte) (LogFailureConfig, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return LogFailureConfig{}, fmt.Errorf("log_failure: %w", err)
+	}
+	if fields == nil {
+		return LogFailureConfig{}, errors.New("log_failure config must be an object")
+	}
+	for name, value := range fields {
+		if name != "enabled" && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return LogFailureConfig{}, fmt.Errorf("log_failure %s must be a number", name)
+		}
+	}
+	envelope := struct {
+		Enabled *bool `json:"enabled"`
+		LogFailureConfig
+	}{LogFailureConfig: defaults}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&envelope); err != nil {
+		return LogFailureConfig{}, fmt.Errorf("log_failure: %w", err)
+	}
+	return envelope.LogFailureConfig, envelope.LogFailureConfig.validate()
+}
+
+// hasJSONField matches encoding/json's case-insensitive key lookup so map
+// replacements clear inherited defaults regardless of field casing.
+func hasJSONField(fields map[string]json.RawMessage, name string) bool {
+	for key := range fields {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // CatalogEntry is a public view of a catalog component.

@@ -451,23 +451,23 @@ func TestInfoReceiverStats(t *testing.T) {
 
 	// run this with -race flag
 	done := make(chan struct{}, 4)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
-			for j := 0; j < 1000; j++ {
+			for range 1000 {
 				UpdateReceiverStats(stats)
 			}
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
-			for j := 0; j < 1000; j++ {
+			for range 1000 {
 				_ = publishReceiverStats()
 			}
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		<-done
 	}
 	s := publishReceiverStats()
@@ -563,6 +563,7 @@ func TestPublishReceiverStats(t *testing.T) {
 				atom(7),
 				atom(8),
 				atom(9),
+				atom(10),
 			},
 			SpansMalformed: &SpansMalformed{
 				atom(1),
@@ -647,15 +648,16 @@ func TestPublishReceiverStats(t *testing.T) {
 			"TracerVersion": "",
 			"TracesBytes":   9.0,
 			"TracesDropped": map[string]interface{}{
-				"DecodingError":   1.0,
-				"PayloadTooLarge": 2.0,
-				"EmptyTrace":      3.0,
-				"TraceIDZero":     4.0,
-				"SpanIDZero":      5.0,
-				"ForeignSpan":     6.0,
-				"MSGPShortBytes":  9.0,
-				"Timeout":         7.0,
-				"EOF":             8.0,
+				"DecodingError":            1.0,
+				"PayloadTooLarge":          2.0,
+				"EmptyTrace":               3.0,
+				"TraceIDZero":              4.0,
+				"SpanIDZero":               5.0,
+				"ForeignSpan":              6.0,
+				"MSGPShortBytes":           9.0,
+				"Timeout":                  7.0,
+				"EOF":                      8.0,
+				"DuplicateStreamingString": 10.0,
 			},
 			"TracesFiltered":            4.0,
 			"TracesPerSamplingPriority": map[string]interface{}{},

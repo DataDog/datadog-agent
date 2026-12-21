@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 )
 
 // ObserverOutput is the top-level JSON structure produced by headless mode.
@@ -21,6 +24,17 @@ type ObserverOutput struct {
 	Metadata          ObserverMetadata         `json:"metadata"`
 	AnomalyPeriods    []ObserverCorrelation    `json:"anomaly_periods"`
 	DetectorAnomalies *[]DetectorOutputAnomaly `json:"detector_anomalies,omitempty"`
+	// AcceptedAnomalies preserves scorer inputs, including their evidence meaning.
+	AcceptedAnomalies *[]ObserverAnomaly `json:"accepted_anomalies,omitempty"`
+	ScopedEvaluation  *ScopedOutputData  `json:"scoped_output,omitempty"`
+}
+
+// ScopedOutputData holds the scenario service list and scoped severity transitions.
+type ScopedOutputData struct {
+	HostMaxSeverity        string                     `json:"host_max_severity"`
+	HostAndWorkloadEnabled bool                       `json:"host_and_workload_enabled"`
+	Services               []string                   `json:"services"`
+	Transitions            []scoring.ScopedTransition `json:"transitions"`
 }
 
 // ObserverMetadata describes the scenario and pipeline configuration.
@@ -50,22 +64,29 @@ type DetectorOutputAnomaly struct {
 
 // ObserverCorrelation is one correlation cluster.
 type ObserverCorrelation struct {
-	Pattern      string            `json:"pattern"`
-	PeriodStart  int64             `json:"period_start"`
-	PeriodEnd    int64             `json:"period_end"`
-	Title        string            `json:"title,omitempty"`
-	Message      string            `json:"message,omitempty"`
-	Tags         []string          `json:"tags,omitempty"`
-	MemberSeries []string          `json:"member_series,omitempty"`
-	Anomalies    []ObserverAnomaly `json:"anomalies,omitempty"`
+	Pattern     string `json:"pattern"`
+	PeriodStart int64  `json:"period_start"`
+	PeriodEnd   int64  `json:"period_end"`
+	// TriggerTimestamp is the delivered episode start. It matches period_start;
+	// both are kept for backward compatibility with existing consumers.
+	TriggerTimestamp int64 `json:"trigger_timestamp,omitempty"`
+	// HistoricalTimestamp is the corrected historical High crossing, when the
+	// episode was delivered after the threshold crossing.
+	HistoricalTimestamp int64             `json:"historical_timestamp,omitempty"`
+	Title               string            `json:"title,omitempty"`
+	Message             string            `json:"message,omitempty"`
+	Tags                []string          `json:"tags,omitempty"`
+	MemberSeries        []string          `json:"member_series,omitempty"`
+	Anomalies           []ObserverAnomaly `json:"anomalies,omitempty"`
 }
 
 // ObserverAnomaly is a single anomaly nested inside a correlation (verbose only).
 type ObserverAnomaly struct {
-	Timestamp      int64  `json:"timestamp"`
-	Source         string `json:"source"`
-	SourceSeriesID string `json:"source_series_id"`
-	Detector       string `json:"detector"`
+	Timestamp      int64                    `json:"timestamp"`
+	Source         string                   `json:"source"`
+	SourceSeriesID string                   `json:"source_series_id"`
+	Detector       string                   `json:"detector"`
+	Evidence       observerdef.EvidenceKind `json:"evidence,omitempty"`
 }
 
 // WriteObserverOutput collects correlations and metadata from the Bench
@@ -144,6 +165,58 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			return left.Title < right.Title
 		})
 	}
+	var scopedData *ScopedOutputData
+	if tb.settings.ScopedScorer != nil {
+		scenarioServices := tb.collectScenarioServicesLocked(sv)
+		keyToService := make(map[severityeventsdef.ScopeKey]string, len(scenarioServices))
+		for _, svc := range scenarioServices {
+			keyToService[severityeventsdef.ScopeKeyForService(svc)] = svc
+		}
+		for _, a := range sv.Anomalies() {
+			kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled)
+			if !ignored && kind == severityeventsdef.ScopeKindService && svc != "" {
+				k := severityeventsdef.ScopeKeyForService(svc)
+				if _, exists := keyToService[k]; !exists {
+					keyToService[k] = svc
+					scenarioServices = append(scenarioServices, svc)
+				}
+			}
+		}
+		sort.Strings(scenarioServices)
+
+		tb.scopedMu.Lock()
+		rawEvents := append([]severityeventsdef.ScopedSeverityEvent(nil), tb.scopedEvents...)
+		tb.scopedMu.Unlock()
+
+		transitions := make([]scoring.ScopedTransition, 0, len(rawEvents))
+		for _, evt := range rawEvents {
+			tr := scoring.ScopedTransition{
+				ScopeKind:           evt.ScopeKind.String(),
+				Timestamp:           evt.Event.Timestamp,
+				HistoricalTimestamp: evt.Event.HistoricalTimestamp,
+				FromLevel:           int(evt.Event.FromLevel),
+				ToLevel:             int(evt.Event.ToLevel),
+			}
+			if evt.ScopeKind == severityeventsdef.ScopeKindService {
+				if svc, ok := keyToService[evt.ScopeKey]; ok {
+					tr.Service = svc
+				} else {
+					tr.Service = fmt.Sprintf("unknown:%d", evt.ScopeKey)
+				}
+			}
+			transitions = append(transitions, tr)
+		}
+		hostMax := strings.TrimSpace(tb.config.ScopedHostMaxSeverity)
+		if hostMax == "" {
+			hostMax = "high"
+		}
+		scopedData = &ScopedOutputData{
+			HostMaxSeverity:        hostMax,
+			HostAndWorkloadEnabled: tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled,
+			Services:               scenarioServices,
+			Transitions:            transitions,
+		}
+	}
 	tb.mu.RUnlock()
 
 	sort.Strings(detectorNames)
@@ -157,9 +230,11 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	outCorrelations := make([]ObserverCorrelation, len(correlations))
 	for i, corr := range correlations {
 		oc := ObserverCorrelation{
-			Pattern:     corr.Pattern,
-			PeriodStart: corr.FirstSeen,
-			PeriodEnd:   corr.LastUpdated,
+			Pattern:             corr.Pattern,
+			PeriodStart:         corr.FirstSeen,
+			PeriodEnd:           corr.LastUpdated,
+			TriggerTimestamp:    corr.FirstSeen,
+			HistoricalTimestamp: corr.HistoricalFirstSeen,
 		}
 
 		if verbose {
@@ -177,6 +252,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 					Source:         a.Source.String(),
 					SourceSeriesID: a.SourceRef.CompactID(),
 					Detector:       a.DetectorName,
+					Evidence:       a.Evidence,
 				}
 			}
 		}
@@ -196,10 +272,25 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		Stats:               replayStats,
 	}
 	output := ObserverOutput{
-		Metadata:       metadata,
-		AnomalyPeriods: outCorrelations,
+		Metadata:         metadata,
+		AnomalyPeriods:   outCorrelations,
+		ScopedEvaluation: scopedData,
 	}
 	if tb.config.IncludeDetectorAnomalies {
+		accepted := make([]ObserverAnomaly, 0)
+		for _, a := range sv.Anomalies() {
+			if a.SourceRef == nil {
+				continue
+			}
+			accepted = append(accepted, ObserverAnomaly{Timestamp: a.Timestamp, Source: a.Source.Key(), SourceSeriesID: a.SourceRef.CompactID(), Detector: a.DetectorName, Evidence: a.Evidence})
+		}
+		sort.Slice(accepted, func(i, j int) bool {
+			if accepted[i].Timestamp != accepted[j].Timestamp {
+				return accepted[i].Timestamp < accepted[j].Timestamp
+			}
+			return accepted[i].Source < accepted[j].Source
+		})
+		output.AcceptedAnomalies = &accepted
 		output.DetectorAnomalies = &detectorAnomalies
 		totalDetectorAnomalies := len(detectorAnomalies)
 		output.Metadata.TotalDetectorAnomalies = &totalDetectorAnomalies

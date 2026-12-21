@@ -124,8 +124,7 @@ type BOCPDDetector struct {
 	// Refresh refs on series generation changes.
 	// Holding []SeriesRef instead of []SeriesMeta avoids retaining the Tags []string
 	// backing array for every series (~5.8 MiB at 50k series).
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 }
 
 // NewBOCPDDetector creates a streaming BOCPD detector with the given config.
@@ -133,6 +132,8 @@ type BOCPDDetector struct {
 func NewBOCPDDetector(config BOCPDConfig) *BOCPDDetector {
 	return newBOCPDDetector(config, false)
 }
+
+func (b *BOCPDDetector) effectiveConfig() any { return b.config }
 
 // newBOCPDDetector creates a detector, optionally with median evidence.
 func newBOCPDDetector(config BOCPDConfig, stablePipelineEnabled bool) *BOCPDDetector {
@@ -195,18 +196,17 @@ func (b *BOCPDDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // points into existing history, so this detector gates incremental work on
 // visible point counts rather than raw slice positions.
 func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if b.cachedRefs == nil || gen != b.cachedGen {
-		b.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), b.cachedRefs)
-		b.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	b.selection.refresh(storage, filter)
 
 	var allAnomalies []observer.Anomaly
 
-	for _, ref := range b.cachedRefs {
+	for i, ref := range b.selection.refs {
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
 		for _, agg := range aggregations[:numAggregations] {
+			if !b.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -317,8 +317,7 @@ func (b *BOCPDDetector) shortRunPostCount(state *bocpdSeriesState) int {
 // Reset clears all per-series state for replay/reanalysis.
 func (b *BOCPDDetector) Reset() {
 	b.series = make(map[bocpdStateKey]*bocpdSeriesState)
-	b.cachedRefs = nil
-	b.cachedGen = 0
+	b.selection = detectorSeriesSelection{}
 	b.ready = false
 }
 
@@ -339,8 +338,7 @@ func (b *BOCPDDetector) RemoveSeries(refs []observer.SeriesRef) {
 	}
 	// Drop the cached series snapshot so the next Detect re-lists from
 	// storage and we don't iterate over removed refs.
-	b.cachedRefs = nil
-	b.cachedGen = 0
+	b.selection = detectorSeriesSelection{}
 }
 
 // processPoint handles a single new observation for a series.
@@ -548,10 +546,7 @@ func (b *BOCPDDetector) makeAnomaly(state *bocpdSeriesState, p observer.Point, s
 }
 
 func shortRunLengthMass(runProbs []float64, shortRunLength int) float64 {
-	maxIdx := shortRunLength
-	if maxIdx > len(runProbs)-1 {
-		maxIdx = len(runProbs) - 1
-	}
+	maxIdx := min(shortRunLength, len(runProbs)-1)
 	var mass float64
 	// Start from index 1: index 0 is cpProb (changepoint probability),
 	// which is tested separately via CPThreshold. Including it here

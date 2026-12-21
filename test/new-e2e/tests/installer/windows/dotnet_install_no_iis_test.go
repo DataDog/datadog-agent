@@ -8,7 +8,7 @@ package installer
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	unixinstaller "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 
 	"testing"
@@ -30,10 +30,7 @@ func (s *testDotnetLibraryInstallSuiteWithoutIIS) TestInstallDotnetLibraryPackag
 	defer s.Installer().Purge()
 
 	// TODO: remove override once image is published in prod
-	_, err := s.Installer().InstallPackage("datadog-apm-library-dotnet",
-		unixinstaller.WithVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1"),
-		unixinstaller.WithRegistry("install.datad0g.com.internal.dda-testing.com"),
-	)
+	_, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1", Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "Installing the dotnet library package without IIS should not fail")
 }
 
@@ -42,7 +39,7 @@ func (s *testDotnetLibraryInstallSuiteWithoutIIS) TestMSIInstallDotnetLibraryFai
 	s.Require().NoError(s.Installer().Install(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
 		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com.internal.dda-testing.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version),
 		WithMSILogFile("install-rollback.log"),
 	))

@@ -8,7 +8,6 @@ post-validation:
     variables:
       - CI_IMAGE_LINUX
       - CI_IMAGE_LINUX_SUFFIX
-      - AGENT_API_KEY_ORG2
       - AGENT_QA_E2E
       - COMPARE_TO_BRANCH
       - DDA_FEATURE_FLAGS_CI_TOKEN_COMMAND
@@ -23,18 +22,14 @@ post-validation:
       - PYTHONDONTWRITEBYTECODE
   rules:
     # Evaluate this in the parent to preserve unset versus empty base branches.
+    # Light pipelines don't run E2E, so the child would have no jobs.
     - if: !reference [.if_light_pipeline, if]
-      when: always
-      variables:
-        POST_VALIDATION_CLEANUP_ENABLED: "false"
+      when: never
     - when: always
   variables:
     POST_VALIDATION_PARENT_ID: $CI_PIPELINE_ID
-    POST_VALIDATION_PARENT_SOURCE: $CI_PIPELINE_SOURCE
     POST_VALIDATION_PARENT_BRANCH: $CI_COMMIT_BRANCH
     POST_VALIDATION_PARENT_TAG: $CI_COMMIT_TAG
-    POST_VALIDATION_CLEANUP_ENABLED: "true"
-    DDCI_REQUEST_ID: $DDCI_REQUEST_ID
   trigger:
     include:
       - local: .gitlab/childs/post-validation.yml

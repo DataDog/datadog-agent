@@ -34,6 +34,8 @@ var (
 		common.DatadogAPMLibraryPythonPackage: "3",
 		common.DatadogAPMLibraryPHPPackage:    "1",
 		common.DatadogAPMLibraryNginxPackage:  "1",
+		common.DatadogAPMLibraryHttpdPackage:  "1",
+		common.DatadogAPMLibraryIISRumPackage: "1",
 	}
 
 	fullSemverRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)
@@ -241,11 +243,15 @@ func setConfigInstallerDaemon(s *common.Setup) {
 func setConfigInstallerRegistries(s *common.Setup) {
 	registryURL, registryURLOk := os.LookupEnv("DD_INSTALLER_REGISTRY_URL")
 	registryAuth, registryAuthOk := os.LookupEnv("DD_INSTALLER_REGISTRY_AUTH")
-	if registryURLOk || registryAuthOk {
+	registryUsername, registryUsernameOk := os.LookupEnv("DD_INSTALLER_REGISTRY_USERNAME")
+	registryPassword, registryPasswordOk := os.LookupEnv("DD_INSTALLER_REGISTRY_PASSWORD")
+	if registryURLOk || registryAuthOk || registryUsernameOk || registryPasswordOk {
 		s.Config.DatadogYAML.Installer = config.DatadogConfigInstaller{
 			Registry: config.DatadogConfigInstallerRegistry{
-				URL:  registryURL,
-				Auth: registryAuth,
+				URL:      registryURL,
+				Auth:     registryAuth,
+				Username: registryUsername,
+				Password: registryPassword,
 			},
 		}
 	}

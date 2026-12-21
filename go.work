@@ -1,4 +1,4 @@
-go 1.26.11
+go 1.27.5
 
 // Disable new post-quantum key exchange mechanism X25519MLKEM768
 // See https://github.com/DataDog/datadog-agent/issues/34323 for historical context.
@@ -92,7 +92,6 @@ use (
 	internal/anomalydetection/scorer
 	internal/anomalydetection/testbench
 	internal/tools
-	internal/tools/gotest-custom
 	internal/tools/independent-lint
 	internal/tools/modformatter
 	internal/tools/modparser
@@ -176,6 +175,7 @@ use (
 	pkg/util/hostname/validate
 	pkg/util/hostport
 	pkg/util/http
+	pkg/util/installinfo
 	pkg/util/json
 	pkg/util/jsonquery
 	pkg/util/kubernetes/apiserver/common/namespace
@@ -188,6 +188,7 @@ use (
 	pkg/util/quantile
 	pkg/util/quantile/sketchtest
 	pkg/util/scrubber
+	pkg/util/secret
 	pkg/util/sort
 	pkg/util/startstop
 	pkg/util/statstracker

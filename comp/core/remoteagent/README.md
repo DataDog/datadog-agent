@@ -8,6 +8,8 @@ The Remote Agent currently supports these services:
 - **StatusProvider**: provides status details printed by the `agent status` command
 - **FlareProvider**: provides flare files inserted in the flare archive  
 - **TelemetryProvider**: provides telemetry data aggregated to the Core Agent telemetry component
+- **RemoteCommandProvider**: lists diagnostic commands and streams their output and exit status
+- **Health Provider** (`datadog.remoteagent.health.v1.Provider`): returns the process's active Agent Health issue reports
 
 More services will be added in the future. Feel free to reach out to us (Agent-runtimes team) if you need any specific service.
 
@@ -45,6 +47,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
    // Register your services:
    pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+   healthprovider.RegisterProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
    // ...
 }
 
@@ -66,7 +69,7 @@ func (r *remoteagentImpl) GetStatusDetails(_ context.Context, req *pbcore.GetSta
 The `helper` package handles the complex parts of remote Agent setup:
 
 - **TLS Configuration**: Automatic TLS setup using the IPC component
-- **Authentication**: Token-based authentication with the Core Agent
+- **Authentication**: mTLS — inbound connections must present a certificate signed by the IPC CA; outbound registration calls to the Core Agent are authenticated by the client certificate as well
 - **Registration**: Automatic registration and periodic refresh with the Core Agent  
 - **Session Management**: Session ID handling for proper Agent identification
 - **Lifecycle**: Proper startup/shutdown hooks and gRPC server management

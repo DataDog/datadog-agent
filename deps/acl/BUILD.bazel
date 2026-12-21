@@ -13,6 +13,7 @@ generate_module_bazel(
     urls = [
         "https://download.savannah.nongnu.org/releases/acl/acl-%s.tar.xz" % VERSION,
     ],
+    version = VERSION,
 )
 
 write_source_file(

@@ -56,7 +56,8 @@ func dnsTestRoot(t *testing.T) (*ActivityTree, *ProcessNode, uint64) {
 }
 
 func (pn *ProcessNode) insertDNSForTest(evt *model.Event, tree *ActivityTree, tagID uint64) bool {
-	return pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+	inserted, _ := pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+	return inserted
 }
 
 // TestDNSResponseMergeIsNotDrift locks in the single most important property of DNS response
@@ -169,7 +170,7 @@ func TestDNSResponseCaps(t *testing.T) {
 	tree, root, tagID := dnsTestRoot(t)
 
 	root.insertDNSForTest(newDNSEvent("rr.example.com", 1), tree, tagID)
-	for i := 0; i < maxDNSResponseIPs*2; i++ {
+	for i := range maxDNSResponseIPs * 2 {
 		ip := ipv4Net(fmt.Sprintf("10.%d.%d.1", i/256, i%256))
 		cname := fmt.Sprintf("edge-%d.example.net", i)
 		root.insertDNSForTest(
@@ -189,7 +190,7 @@ func TestDNSResponseCapsOnFirstInsert(t *testing.T) {
 
 	ips := make([]net.IPNet, 0, maxDNSResponseIPs*2)
 	cnames := make([]string, 0, maxDNSResponseCNames*2)
-	for i := 0; i < maxDNSResponseIPs*2; i++ {
+	for i := range maxDNSResponseIPs * 2 {
 		ips = append(ips, ipv4Net(fmt.Sprintf("10.%d.%d.1", i/256, i%256)))
 		cnames = append(cnames, fmt.Sprintf("edge-%d.example.net", i))
 	}
@@ -353,7 +354,7 @@ func TestDNSResolvedIPsLabel(t *testing.T) {
 
 	t.Run("truncates", func(t *testing.T) {
 		ips := make([]net.IPNet, 0, maxGraphDNSIPs+2)
-		for i := 0; i < maxGraphDNSIPs+2; i++ {
+		for i := range maxGraphDNSIPs + 2 {
 			ips = append(ips, ipv4Net(fmt.Sprintf("10.0.0.%d", i+1)))
 		}
 		node := &DNSNode{Requests: []DNSRequestNode{{Response: &DNSResponseAggregate{IPs: ips}}}}

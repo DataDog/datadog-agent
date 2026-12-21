@@ -25,10 +25,14 @@ profiles:
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.first_execution_time
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.delay
         preserve_tags:
           - check_name
@@ -46,20 +50,10 @@ profiles:
           - check_name
           - kind
       - name: pymem.inuse
-      - name: health_platform.issues_detected
-        preserve_tags:
-          - issue_type
-          - severity
       - name: health_platform.active_issues
         preserve_tags:
           - issue_type
-      - name: health_platform.reports_sent
-        preserve_tags:
-          - status
-          - error_type
-      - name: health_platform.issues_resolved
-        preserve_tags:
-          - issue_type
+          - severity
   schedule:
     start_after: 30
     iterations: 0
@@ -286,6 +280,7 @@ profiles:
           - method
           - path
           - auth
+          - source
       - name: grpc.request_duration_seconds
         preserve_tags:
           - service_method
@@ -391,6 +386,12 @@ profiles:
       zero_metric: true
     metrics:
       - name: runtime.running
+      # Reported by every process embedding agent telemetry (see process_telemetry.go): the process is the emitter.
+      # `install_method` / `install_method_version` come from install_info.
+      - name: runtime.process_running
+        preserve_tags:
+          - install_method
+          - install_method_version
 - name: hostname
   metric:
     exclude:
@@ -599,14 +600,13 @@ profiles:
       - name: cluster_checks.unscheduled_check
         preserve_tags:
           - config_source
+      - name: instrumentation_controller.resources
+      - name: instrumentation_controller.section_resources
+        preserve_tags:
+          - section
       - name: language_detection_patcher.patches
         preserve_tags:
           - owner_kind
-          - status
-      - name: instrumentation_controller.resources
-      - name: instrumentation_controller.reconciliations
-        preserve_tags:
-          - section
           - status
       - name: metadata_streaming.history_resyncs
       - name: workloadmeta.stored_entities
@@ -636,6 +636,10 @@ profiles:
           - proxy_type
           - outcome
           - reason
+      - name: appsec_injector.enabled
+        preserve_tags:
+          - proxy_type
+          - mode
   schedule:
     start_after: 30
     iterations: 0
@@ -699,6 +703,10 @@ profiles:
       - name: injector.crashes_during_injection
         preserve_tags:
           - ddinjector_version
+      - name: injector.crashes_during_injection_by_exit_class
+        preserve_tags:
+          - ddinjector_version
+          - exit_class
       - name: injector.crashes_post_injection
         preserve_tags:
           - ddinjector_version
@@ -804,14 +812,30 @@ profiles:
       # of values that we expect to have for the `finding` tag.
       #
       # `source_file` and `source_line` are the Agent Data Plane source location that logged the problem, and are
-      # only populated for the `errors_in_log` and `warnings_in_log` findings; every other finding carries them
-      # empty. They are bounded on the producing side: the values come from ADP's `file!()`/`line!()` rather than
-      # from any log message, and the number of distinct locations reported per finding is capped.
+      # only populated for the `errors_in_log`, `warnings_in_log`, and `config_advisory` findings; every other
+      # finding carries them empty. They are bounded on the producing side: the values come from ADP's
+      # `file!()`/`line!()` rather than from any log message, and the number of distinct locations reported per
+      # finding is capped.
+      #
+      # `config_key` and `worker_name` say what the problem is about, for the few log sites where the location alone
+      # cannot: the configuration key ADP's compatibility check warned about or rejected, and the name of the child
+      # that the supervisor reported as failed. Every other point carries them empty. They are bounded on the
+      # producing side too: each is only read from records logged by specific ADP modules, and those modules fill it
+      # from a closed set. Config keys come from ADP's generated configuration classifier and are never values.
+      # Worker names are string constants in ADP's source. See `subjectTargets` in
+      # `comp/dataplane/preflightmode/impl/capture.go`.
+      #
+      # `spawn_stage` and `spawn_error` are the step a `spawn_failed` run failed at and the class of its error, and
+      # are only populated for that finding. Both come from closed sets of constants, never from error text.
       - name: data_plane.preflight_mode_finding
         preserve_tags:
           - finding
           - source_file
           - source_line
+          - config_key
+          - worker_name
+          - spawn_stage
+          - spawn_error
       - name: data_plane.preflight_mode_duration_seconds
   schedule:
     # Preflight mode runs once at startup, for at least minPreflightModeDuration (90s, see

@@ -345,7 +345,7 @@ func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing
 }
 
 func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.T) {
-	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{})
+	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{MinClusterSizeBeforeEmit: 1})
 	detector := newSeriesDetectorAdapter(&emitOnSeriesDetector{name: "test_series_detector"})
 	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
@@ -816,7 +816,7 @@ func TestReplayUniqueAnomalySourcesAreBounded(t *testing.T) {
 	})
 
 	// Generate 1000 unique anomaly sources across many advance cycles.
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		det.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -840,7 +840,7 @@ func TestFindingM4_UnboundedGrowthOfAccumulatedCorrelations(t *testing.T) {
 		correlators: []observerdef.Correlator{corr},
 	})
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		corr.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -871,7 +871,7 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine A: Advance in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
@@ -879,7 +879,7 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine B: SetDetectors in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetDetectors([]detectorRegistration{{detector: &mockDetector{name: fmt.Sprintf("det_%d", i)}}})
 		}
 	}()
@@ -901,14 +901,14 @@ func TestFindingM9_SetCorrelatorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetCorrelators([]observerdef.Correlator{
 				&mockCorrelator{name: fmt.Sprintf("corr_%d", i)},
 			})
@@ -936,14 +936,14 @@ func TestFindingM10_ResetRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			e.Reset()
 		}
 	}()
@@ -998,4 +998,192 @@ func TestEngineDetectorRegistrationFilters(t *testing.T) {
 	e.Advance(2)
 	require.Len(t, first.filters, 1)
 	require.Equal(t, []observerdef.DetectionFilter{secondFilter, secondFilter}, second.filters)
+}
+
+type firstSeriesAnomalyDetector struct {
+	emitted bool
+}
+
+func (*firstSeriesAnomalyDetector) Name() string { return "first_series_anomaly" }
+func (*firstSeriesAnomalyDetector) Ready() bool  { return true }
+func (d *firstSeriesAnomalyDetector) Detect(storage observerdef.StorageReader, dataTime int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
+	if d.emitted {
+		return observerdef.DetectionResult{}
+	}
+	seriesList := storage.ListSeries(observerdef.WorkloadSeriesFilter())
+	if len(seriesList) == 0 {
+		return observerdef.DetectionResult{}
+	}
+	d.emitted = true
+	meta := seriesList[0]
+	return observerdef.DetectionResult{
+		Anomalies: []observerdef.Anomaly{{
+			Source: observerdef.SeriesDescriptor{
+				Namespace: meta.Namespace,
+				Name:      meta.Name,
+				Host:      meta.Host,
+				Tags:      meta.Tags,
+				Aggregate: observerdef.AggregateAverage,
+			},
+			SourceRef:    &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: observerdef.AggregateAverage},
+			DetectorName: d.Name(),
+			Timestamp:    dataTime,
+		}},
+	}
+}
+
+func TestIngestLogPreservesServiceOnEmittedAnomalyContext(t *testing.T) {
+	cfg := DefaultLogMetricsExtractorConfig()
+	cfg.MinClusterSizeBeforeEmit = 1
+	e := mustNewEngine(engineConfig{
+		storage:    newTimeSeriesStorage(),
+		extractors: []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(cfg)},
+		detectors:  []detectorRegistration{{detector: &firstSeriesAnomalyDetector{}}},
+	})
+
+	e.IngestLog("logs", &logObs{
+		source:      "containerd",
+		service:     "checkout",
+		content:     "request failed with 500",
+		timestampMs: 1_000,
+	})
+	result := e.Advance(5)
+	require.Len(t, result.anomalies, 1)
+	require.NotNil(t, result.anomalies[0].Context)
+	assert.Equal(t, "checkout", result.anomalies[0].Context.Service)
+}
+
+func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
+	for _, useBuckets := range []bool{false, true} {
+		name := "direct_storage"
+		bucketCfg := LogCountBucketConfig{}
+		if useBuckets {
+			name = "log_count_bucketizer"
+			bucketCfg = LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 60}
+		}
+		t.Run(name, func(t *testing.T) {
+			storage := newTimeSeriesStorage()
+			lmeCfg := DefaultLogMetricsExtractorConfig()
+			lmeCfg.MinClusterSizeBeforeEmit = 1
+			e := mustNewEngine(engineConfig{
+				storage: storage,
+				extractors: []observerdef.LogMetricsExtractor{
+					NewLogMetricsExtractor(lmeCfg),
+					&ConnectionErrorExtractor{},
+				},
+				logCountBuckets: bucketCfg,
+			})
+
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "checkout",
+				content:     `{"latency_ms":10,"msg":"connection refused"}`,
+				timestampMs: 1_000,
+			})
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "payments",
+				content:     `{"latency_ms":20,"msg":"connection refused"}`,
+				timestampMs: 2_000,
+			})
+			e.Advance(6)
+
+			jsonFields := storage.ListSeries(observerdef.SeriesFilter{
+				Namespace:   LogMetricsExtractorName,
+				NamePattern: "log.field.latency_ms",
+			})
+			require.Len(t, jsonFields, 2)
+
+			connErrors := storage.ListSeries(observerdef.SeriesFilter{
+				Namespace:   "connection_error_extractor",
+				NamePattern: "connection.errors",
+			})
+			require.Len(t, connErrors, 2)
+
+			for _, group := range [][]observerdef.SeriesMeta{jsonFields, connErrors} {
+				services := make(map[string]bool, 2)
+				for _, meta := range group {
+					ctx, ok := storage.GetContext(meta.Ref)
+					require.True(t, ok)
+					services[ctx.Service] = true
+				}
+				assert.Equal(t, map[string]bool{"checkout": true, "payments": true}, services)
+			}
+		})
+	}
+
+	t.Run("origin_overrides_shared_tag_service_key", func(t *testing.T) {
+		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
+		e := mustNewEngine(engineConfig{
+			storage: storage,
+			extractors: []observerdef.LogMetricsExtractor{
+				NewLogMetricsExtractor(lmeCfg),
+				&ConnectionErrorExtractor{},
+			},
+		})
+
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "checkout",
+			tags:        []string{"service:shared"},
+			content:     `{"latency_ms":10,"msg":"connection refused"}`,
+			timestampMs: 1_000,
+		})
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "payments",
+			tags:        []string{"service:shared"},
+			content:     `{"latency_ms":20,"msg":"connection refused"}`,
+			timestampMs: 2_000,
+		})
+		e.Advance(3)
+
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   LogMetricsExtractorName,
+			NamePattern: "log.field.latency_ms",
+		}), 2)
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   "connection_error_extractor",
+			NamePattern: "connection.errors",
+		}), 2)
+	})
+
+	t.Run("matching_tag_and_origin_merge", func(t *testing.T) {
+		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
+		e := mustNewEngine(engineConfig{
+			storage: storage,
+			extractors: []observerdef.LogMetricsExtractor{
+				NewLogMetricsExtractor(lmeCfg),
+				&ConnectionErrorExtractor{},
+			},
+		})
+
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "api",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":10,"msg":"connection refused"}`,
+			timestampMs: 1_000,
+		})
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":20,"msg":"connection refused"}`,
+			timestampMs: 2_000,
+		})
+		e.Advance(3)
+
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   LogMetricsExtractorName,
+			NamePattern: "log.field.latency_ms",
+		}), 1)
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   "connection_error_extractor",
+			NamePattern: "connection.errors",
+		}), 1)
+	})
 }

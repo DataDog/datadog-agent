@@ -21,16 +21,27 @@ from tasks.libs.common.git import (
     check_clean_branch_state,
     check_uncommitted_changes,
 )
-from tasks.libs.common.utils import running_in_ci
+from tasks.libs.common.utils import retry_function, running_in_ci
 
 LICENSE_HEADER = """// Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 """
-OCB_VERSION = "0.165.0"
+OCB_VERSION = "0.166.0"
 # The version the core collector and collector-contrib may or may not match
-OTEL_CONTRIB_VERSION = "0.165.1"
+OTEL_CONTRIB_VERSION = "0.166.0"
+
+# Module path prefixes whose releases are cut in lockstep with the collector (and
+# therefore with OCB). Custom components outside of these repositories follow their own
+# versioning scheme, so pinning them to OCB_VERSION would mean requiring a version
+# they never published. OCB's own strict versioning check still verifies that the
+# version in the manifest matches the one resolved in the generated go.mod.
+LOCKSTEP_MODULE_PREFIXES = (
+    "go.opentelemetry.io/collector/",
+    "github.com/open-telemetry/opentelemetry-collector-contrib/",
+    "go.opentelemetry.io/collector-contrib/",  # future home of contrib modules
+)
 
 MANDATORY_COMPONENTS = {
     "extensions": [
@@ -147,12 +158,15 @@ def validate_manifest(manifest) -> list:
         if components:
             for component in components:
                 for module in component.values():
-                    module_info = module.split(" ")
+                    module_info = module.split()
                     if len(module_info) == 2:
-                        _, module_version = module_info
+                        module_path, module_version = module_info
                         # Stable (v1+) components (e.g. k8sattributesprocessor) are versioned
                         # independently of the collector release, so they cannot match OCB_VERSION.
                         if is_stable_version(module_version):
+                            continue
+                        # Custom components outside lockstep repos follow their own versioning scheme.
+                        if not module_path.startswith(LOCKSTEP_MODULE_PREFIXES):
                             continue
                         if not versions_equal(module_version, OCB_VERSION, True):
                             raise YAMLValidationError(
@@ -212,7 +226,7 @@ def generate(ctx):
         print(f"Downloading {binary_url} to {binary_path}...")
 
         try:
-            urllib.request.urlretrieve(binary_url, binary_path)
+            retry_function("download {0}", max_retries=4)(urllib.request.urlretrieve)(binary_url, binary_path)
             os.chmod(binary_path, 0o755)
             print(f"Downloaded to {binary_path}")
         except Exception as e:
@@ -322,38 +336,21 @@ def update_go_mod_file(go_mod_path, module_versions):
     updated_lines = []
     file_updated = False  # To check if the file was modified
 
-    # Compile a regex for each module to match the module name exactly
-    compiled_modules = {module: re.compile(rf"^\s*{re.escape(module)}\s+v[\d\.]+") for module in module_versions.keys()}
-
-    # Regex to match any `require` line
-    require_regex = re.compile(r"^require\s+(\S+)\s+v[\d\.]+")
+    # Matches `require <module> <version>` as well as `<module> <version>` inside a block. Only the version is replaced:
+    # the indentation and any trailing `// indirect` comment must be kept, otherwise `bazel mod tidy` treats indirect
+    # dependencies as direct ones and adds them to deps/go.MODULE.bazel's use_repo().
+    module_line_regex = re.compile(r"^(\s*(?:require\s+)?)(\S+)(\s+)v[\d\.]+\S*")
 
     for line in lines:
         updated_line = line
-
-        # Check for any `require` line case
-        require_match = require_regex.match(line)
-        if require_match:
-            module_name = require_match.group(1)
-            for module, version in module_versions.items():
-                if module_name == module:
-                    print(f"Updating {module_name} to version {version} in {go_mod_path}")
-                    updated_line = f"require {module_name} {version}\n"
-                    file_updated = True
-                    break  # Stop checking once updated
-
-        # General case for other module versions
-        else:
-            for module, version in module_versions.items():
-                module_regex = compiled_modules[module]
-                match = module_regex.match(line)
-                if match:
-                    print(f"Updating {module} to version {version} in {go_mod_path}")
-                    updated_line = f"{match.group(0).split()[0]} {version}\n"
-                    file_updated = True
-                    break  # Stop checking other modules once we find a match
-                if updated_line != line:
-                    break  # If the line was updated, stop checking other versions
+        match = module_line_regex.match(line)
+        if match and match.group(2) in module_versions:
+            prefix, module, separator = match.groups()
+            version = module_versions[module]
+            updated_line = f"{prefix}{module}{separator}{version}{line[match.end() :]}"
+            if updated_line != line:
+                print(f"Updating {module} to version {version} in {go_mod_path}")
+                file_updated = True
 
         updated_lines.append(updated_line)
 

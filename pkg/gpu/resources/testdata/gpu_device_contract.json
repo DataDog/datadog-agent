@@ -1,18 +1,29 @@
 {
-  "source": "dd-source commit e383684a690d5793950ff9c4c3dd884a8ee0c689 (verified locally; remote publication and deployment not verified)",
-  "schema_commit": "e383684a690d5793950ff9c4c3dd884a8ee0c689",
+  "generated_by": "dda inv gpu.sync-redapl-contract",
+  "dd_source_ref": "e57435164df385df93a00d5c906d5b0974d67060",
   "schema_path": "domains/redapl/shared/udm/specs/resources/generic/gpu_device.yaml",
-  "schema_base_commit": "2e2b8eb3f9bb45453c9c9c1119a4180f5c168c58",
-  "schema_version_hash": "38e751c4c47a19b4",
-  "schema_changed_at": "2026-11-19T17:21:16Z",
-  "historical_source": "https://github.com/ddoghq/dd-source/blob/8d8ac212b4500f7f25c24023072e79f9b2178700/domains/redapl/shared/udm/specs/resources/generic/gpu_device.yaml",
   "resource_type": "gpu_device",
-  "host_relationship": {
-    "references": "host_v2",
-    "type": "contains",
-    "direction": "inbound",
-    "source": ".hostname"
-  },
+  "relationships": [
+    {
+      "cardinality": "single",
+      "references": "host_v2",
+      "type": "contains",
+      "direction": "inbound",
+      "source": ".hostname"
+    },
+    {
+      "cardinality": "many",
+      "references": "gpu_device",
+      "type": "connects",
+      "source": "[.gpu_peers[]?.gpu_uuid] | unique"
+    },
+    {
+      "cardinality": "many",
+      "references": "gpu_fabric_switch",
+      "type": "connects",
+      "source": "[.links[]? | select(.remote_type == \"switch\" and .remote_switch_id != null) | .remote_switch_id] | unique"
+    }
+  ],
   "properties": {
     "hostname": {
       "type": "string",
@@ -68,7 +79,10 @@
       "type": "string"
     },
     "pcie_path": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "gpu_numa_node": {
       "type": "int32"
@@ -107,19 +121,116 @@
       "type": "int32"
     },
     "platform": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "host_id": {
+          "type": "int32"
+        }
+      }
     },
     "host_link": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "pcie",
+            "nvlink_c2c"
+          ]
+        },
+        "pcie_max_generation": {
+          "type": "int32"
+        },
+        "pcie_gpu_max_generation": {
+          "type": "int32"
+        },
+        "pcie_max_width": {
+          "type": "int32"
+        },
+        "pcie_max_bandwidth_bytes_per_second": {
+          "type": "int64"
+        },
+        "c2c_link_count": {
+          "type": "int32"
+        },
+        "c2c_max_bandwidth_mbps": {
+          "type": "int64"
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "required": true
+          },
+          "port": {
+            "type": "int32",
+            "required": true
+          },
+          "version": {
+            "type": "string"
+          },
+          "remote_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "gpu",
+              "switch",
+              "other",
+              "unknown"
+            ]
+          },
+          "remote_gpu_uuid": {
+            "type": "string"
+          },
+          "remote_switch_id": {
+            "type": "string"
+          },
+          "remote_port": {
+            "type": "int32"
+          },
+          "remote_pci_bus_id": {
+            "type": "string"
+          }
+        }
+      }
     },
     "gpu_peers": {
-      "type": "array"
-    },
-    "switch_connections": {
-      "type": "array"
-    },
-    "unresolved_nvlinks": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "gpu_uuid": {
+            "type": "string",
+            "required": true
+          },
+          "p2p_capabilities": {
+            "type": "object",
+            "properties": {
+              "read": {
+                "type": "boolean"
+              },
+              "write": {
+                "type": "boolean"
+              },
+              "atomics": {
+                "type": "boolean"
+              },
+              "nvlink": {
+                "type": "boolean"
+              },
+              "pci": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
     }
-  }
+  },
+  "content_sha256": "07b028034cd28702715cf7432dad292219a4c280e3417be9262bb7e8b568129f"
 }

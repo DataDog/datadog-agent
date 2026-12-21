@@ -29,7 +29,7 @@ func TestNVLinkFieldsCollectorQueriesAllConfiguredPorts(t *testing.T) {
 				}
 				testutil.ApplyMockFieldValue(&fv[i], testutil.DefaultFieldValues[fv[i].FieldId])
 			}
-			if fv[0].FieldId != nvml.FI_DEV_NVLINK_LINK_COUNT {
+			if fv[0].FieldId != nvml.FI_DEV_NVLINK_LINK_COUNT && fv[0].FieldId != nvml.FI_DEV_C2C_LINK_COUNT {
 				requests = append(requests, append([]nvml.FieldValue(nil), fv...))
 			}
 			return nvml.SUCCESS
@@ -78,7 +78,7 @@ func TestNVLinkFieldsCollectorQueriesForcedScopeForEachPort(t *testing.T) {
 				}
 				testutil.ApplyMockFieldValue(&fv[i], testutil.DefaultFieldValues[fv[i].FieldId])
 			}
-			if fv[0].FieldId != nvml.FI_DEV_NVLINK_LINK_COUNT {
+			if fv[0].FieldId != nvml.FI_DEV_NVLINK_LINK_COUNT && fv[0].FieldId != nvml.FI_DEV_C2C_LINK_COUNT {
 				requests = append(requests, append([]nvml.FieldValue(nil), fv...))
 			}
 			return nvml.SUCCESS
@@ -597,4 +597,16 @@ func TestNVLinkFieldsCollectorDecodesBERFields(t *testing.T) {
 			require.InEpsilon(t, value, got[name][port], 1e-9, "metric %s port %s", name, port)
 		}
 	}
+}
+
+func TestNVLinkRecoveryFieldsShareMetricName(t *testing.T) {
+	// Blackwell reports recovery through field 215 (ERROR_DL_* is unsupported there),
+	// older architectures through the legacy fields. They must map to the same metric
+	// and not outrank the stateless collector (Medium).
+	m, ok := nvlinkFieldsMetrics[nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS]
+	require.True(t, ok)
+	require.Equal(t, "nvlink.errors.recovery", m.name)
+	require.Equal(t, metrics.GaugeType, m.metricType)
+	require.Equal(t, MediumLow, m.priority)
+	require.Equal(t, nvlinkFieldsMetrics[nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY].name, m.name)
 }

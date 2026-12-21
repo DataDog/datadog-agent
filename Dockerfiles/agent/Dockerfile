@@ -180,6 +180,10 @@ ENV \
 # Copy agent from extract stage
 COPY --from=extract /output/ /
 
+# COPY --chmod=644 also sets the processes.d directories to 0644, which a non-root user cannot
+# traverse. Set them after the copy above so nothing can reset them.
+RUN find /opt/datadog-agent/processes.d -type d -exec chmod 0755 {} +
+
 # Prepare for running without root
 # - Create a dd-agent:root user and give it permissions on relevant folders
 # - Remove the /var/run -> /run symlink and create a legit /var/run folder
@@ -188,7 +192,8 @@ RUN adduser --system --no-create-home --disabled-password --ingroup root dd-agen
   && install -o dd-agent -g root -m 0440 /dev/null /opt/datadog-agent/.dd-agent-identity \
   && addgroup --system secret-manager \
   && usermod -a -G secret-manager dd-agent \
-  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /opt/datadog-agent/run \
+  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /var/run/datadog-procmgr-staging /opt/datadog-agent/run \
+  && chown root:root /var/run/datadog-procmgr-staging && chmod 01777 /var/run/datadog-procmgr-staging \
   && if [ -f /etc/datadog-agent/private-action-runner/script-config.yaml.example ]; then \
        cp -n /etc/datadog-agent/private-action-runner/script-config.yaml.example /etc/datadog-agent/private-action-runner/script-config.yaml; \
      fi \
@@ -256,8 +261,10 @@ EXPOSE 8125/udp 8126/tcp
 HEALTHCHECK --interval=30s --timeout=5s --retries=2 \
   CMD ["/probe.sh"]
 
-# Leave following directories RW to allow use of kubernetes readonlyrootfs flag
-VOLUME ["/var/run/s6", "/opt/datadog-agent/run", "/var/log/datadog"]
+# Leave following directories RW to allow use of kubernetes readonlyrootfs flag.
+# /var/run/datadog-procmgr-staging is root-owned and sticky, so dd-agent cannot rename or remove
+# root's staged entries in it, while non-root containers can still stage there.
+VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/opt/datadog-agent/run", "/var/log/datadog"]
 
 # Ensure the glibc doesn't try to call syscalls that may not be supported
 COPY --from=artifacts nosys.so /opt/lib/nosys.so

@@ -11,9 +11,9 @@ The build-time values are used if the prefix cannot be determined.
 ---
  crypto/ct/ct_log.c     | 12 ++++++++++
  crypto/cversion.c      | 12 ++++++--
- crypto/defaults.c      | 69 ++++++++++++++++++++++++++++++++++++++++++
+ crypto/defaults.c      | 71 ++++++++++++++++++++++++++++++++++++++++++
  crypto/x509/x509_def.c | 36 ++++++++--------------
- 4 files changed, 105 insertions(+), 24 deletions(-)
+ 4 files changed, 107 insertions(+), 24 deletions(-)
 
 diff --git a/crypto/ct/ct_log.c b/crypto/ct/ct_log.c
 index b9990dc..74c8812 100644
@@ -86,14 +86,10 @@ diff --git a/crypto/defaults.c b/crypto/defaults.c
 index 17d8ffd..30a0df1 100644
 --- a/crypto/defaults.c
 +++ b/crypto/defaults.c
-@@ -7,12 +7,69 @@
+@@ -7,12 +7,71 @@
   * https://www.openssl.org/source/license.html
   */
 
-+#if !defined(_WIN32)
-+#define _GNU_SOURCE
-+#endif
-+
  #include <stdio.h>
  #include <openssl/opensslv.h>
  #include "internal/thread_once.h"
@@ -101,7 +97,7 @@ index 17d8ffd..30a0df1 100644
  #include "internal/e_os.h"
 
 +#if !defined(_WIN32)
-+#include <dlfcn.h>
++#include "internal/dso.h"
 +#include <limits.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -130,15 +126,21 @@ index 17d8ffd..30a0df1 100644
 + */
 +DEFINE_RUN_ONCE_STATIC(do_defaults_setup)
 +{
-+    Dl_info info;
++    char path[PATH_MAX];
 +    char prefix[PATH_MAX];
 +    char *sep;
-+    int i;
++    int i, len;
 +
-+    if (dladdr((void *)ossl_get_openssldir, &info) == 0
-+        || info.dli_fname == NULL
-+        || info.dli_fname[0] != '/'
-+        || realpath(info.dli_fname, prefix) == NULL)
++    ERR_set_mark();
++    len = DSO_pathbyaddr((void *)ossl_get_openssldir, path, sizeof(path));
++    ERR_pop_to_mark();
++    if (len <= 0 || len >= (int)sizeof(path) || path[0] != '/')
++        return 1;
++#if defined(_AIX)
++    if (len > 1 && path[len - 2] == ')' && (sep = strrchr(path, '(')) != NULL)
++        *sep = '\0';
++#endif
++    if (realpath(path, prefix) == NULL)
 +        return 1;
 +    for (i = 0; i < 2; i++) {
 +        sep = strrchr(prefix, '/');
@@ -156,7 +158,7 @@ index 17d8ffd..30a0df1 100644
  #if defined(_WIN32) && defined(OSSL_WINCTX)
 
  #define TOSTR(x) #x
-@@ -154,6 +211,10 @@ const char *ossl_get_openssldir(void)
+@@ -154,6 +213,10 @@ const char *ossl_get_openssldir(void)
      if (!RUN_ONCE(&defaults_setup_init, do_defaults_setup))
          return NULL;
      return (const char *)openssldirptr;
@@ -167,7 +169,7 @@ index 17d8ffd..30a0df1 100644
  #else
      return OPENSSLDIR;
  #endif
-@@ -170,6 +231,10 @@ const char *ossl_get_enginesdir(void)
+@@ -170,6 +233,10 @@ const char *ossl_get_enginesdir(void)
      if (!RUN_ONCE(&defaults_setup_init, do_defaults_setup))
          return NULL;
      return (const char *)enginesdirptr;
@@ -178,7 +180,7 @@ index 17d8ffd..30a0df1 100644
  #else
      return ENGINESDIR;
  #endif
-@@ -186,6 +251,10 @@ const char *ossl_get_modulesdir(void)
+@@ -186,6 +253,10 @@ const char *ossl_get_modulesdir(void)
      if (!RUN_ONCE(&defaults_setup_init, do_defaults_setup))
          return NULL;
      return (const char *)modulesdirptr;

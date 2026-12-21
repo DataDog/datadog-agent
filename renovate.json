@@ -26,19 +26,19 @@
         "schedule": ["* 2-6 * * 1,3"]
       },
       {
+        "matchDepNames": ["btfhub-archive"],
+        "changelogUrl": "https://github.com/DataDog/btfhub-archive/compare/{{currentDigest}}..{{newDigest}}",
+        "schedule": ["* 2-6 * * 1"]
+      },
+      {
         "matchDepNames": ["omnibus-ruby"],
         "changelogUrl": "https://github.com/DataDog/omnibus-ruby/compare/{{currentDigest}}..{{newDigest}}",
         "matchUpdateTypes": ["major", "minor", "patch"],
         "enabled": false
       },
       {
-        "matchDepNames": ["linux-images"],
-        "maxMajorIncrement": 0,
-        "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
-        "schedule": ["* 2-6 * * 1-5"]
-      },
-      {
-        "matchDepNames": ["linux-images-devcontainer"],
+        "matchDepNames": ["linux-images", "linux-images-devcontainer"],
+        "branchTopic": "{{{depNameSanitized}}}",
         "maxMajorIncrement": 0,
         "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
         "schedule": ["* 2-6 * * 1-5"]
@@ -107,7 +107,6 @@
         "matchManagers": ["gomod"],
         "matchDepNames": [
           "github.com/DataDog/datadog-agent/**",
-          "golang.org/x/**",
           "go.opentelemetry.io/**",
           "github.com/open-telemetry/opentelemetry-collector-contrib/**",
           "github.com/prometheus/prometheus",
@@ -138,10 +137,29 @@
         "enabled": true
       },
       {
+        "description": "aquasecurity/trivy is replaced by the DataDog fork, pinned on a commit that a repin moves: bumping the upstream require is a no-op, and go mod tidy raises it when ddtrivy requires more. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aquasecurity/trivy"],
+        "enabled": false
+      },
+      {
+        "description": "aptly-dev/aptly is replaced at every version by the DataDog fork, so a bump of the upstream require builds the same code. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aptly-dev/aptly"],
+        "enabled": false
+      },
+      {
         "description": "Disable when pinned on a commit (->forks)",
         "matchManagers": ["gomod"],
         "matchUpdateTypes": ["digest"],
         "enabled": false
+      },
+      {
+        "description": "Bump golang.org/x/... together, including the pseudo-versioned ones like golang.org/x/exp",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["golang.org/x/**"],
+        "groupName": "golang.org/x",
+        "enabled": true
       },
       {
         "description": "DBMON-6923: paused pending a product decision on Oracle version support",
@@ -150,7 +168,7 @@
         "enabled": false
       },
       {
-        "description": "Test programs built with the oldest supported Go toolchain (tasks/system_probe.py) pin compatible dd-trace-go versions",
+        "description": "Test programs built with the oldest Go toolchain in pkg/dyninst/testprogs/toolchains.json pin compatible dd-trace-go versions",
         "matchManagers": ["gomod"],
         "matchFileNames": ["pkg/dyninst/testprogs/**"],
         "enabled": false
@@ -176,9 +194,15 @@
         "groupName": "aws-sdk-go-v2"
       },
       {
+        "description": "Hold rds below its init-time schemas (+3 MiB RSS) until https://github.com/aws/aws-sdk-go-v2/issues/3601 is fixed",
         "matchManagers": ["gomod"],
-        "matchDepNames": ["github.com/pulumi/pulumi-azure-native-sdk{,/**}"],
-        "groupName": "pulumi-azure-native-sdk"
+        "matchDepNames": ["github.com/aws/aws-sdk-go-v2/service/rds"],
+        "allowedVersions": "<1.133.0"
+      },
+      {
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/pulumi/**"],
+        "groupName": "pulumi"
       },
       {
         "matchManagers": ["gomod"],
@@ -232,6 +256,17 @@
         "matchManagers": ["bazel-module"],
         "matchDepNames": ["org.bouncycastle:*-fips"],
         "groupName": "bouncycastle-fips"
+      },
+      {
+        "description": "Keep Bazel base images pinned to their declared tags and only auto-bump digests",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "matchUpdateTypes": ["major", "minor", "patch"],
+        "enabled": false
+      },
+      {
+        "description": "Label Bazel base image digest bumps with dependencies-bazel so deps-tidy repins MODULE.bazel.lock",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "labels": ["dependencies", "dependencies-bazel", "changelog/no-changelog", "qa/no-code-change"]
       },
       {
         "matchManagers": ["bundler"],
@@ -350,6 +385,18 @@
       },
       {
         "customType": "regex",
+        "managerFilePatterns": ["deps/btfhub/btfhub.MODULE.bazel"],
+        "matchStrings": [
+          "BTFHUB_ARCHIVE_COMMIT = \"(?<currentDigest>[0-9a-f]{40})\""
+        ],
+        "currentValueTemplate": "main",
+        "depNameTemplate": "btfhub-archive",
+        "packageNameTemplate": "https://github.com/DataDog/btfhub-archive",
+        "datasourceTemplate": "git-refs",
+        "registryUrlTemplate": ""
+      },
+      {
+        "customType": "regex",
         "managerFilePatterns": ["tasks/gpu.py"],
         "matchStrings": [
           "GPU_BURNER_VERSION = \"(?<currentDigest>[a-f0-9]{8})\""
@@ -425,6 +472,15 @@
         "depNameTemplate": "temurin_jre_windows_x64",
         "datasourceTemplate": "custom.temurin-jre-11-windows-x64",
         "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?\\+(?<revision>\\d+)$"
+      },
+      {
+        "description": "Track rules_img images.pull() base image digests; Renovate's built-in bazel-module manager only supports the use_repo_rule pull() form, not the images module extension",
+        "customType": "regex",
+        "managerFilePatterns": ["deps/images/images.MODULE.bazel"],
+        "matchStrings": [
+          "images\\.pull\\([^)]*?digest = \"(?<currentDigest>sha256:[a-f0-9]{64})\"[^)]*?repository = \"(?<depName>[^\"]+)\"[^)]*?tag = \"(?<currentValue>[^\"]+)\""
+        ],
+        "datasourceTemplate": "docker"
       }
     ],
     "customDatasources": {

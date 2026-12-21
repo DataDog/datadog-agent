@@ -116,11 +116,7 @@ dd_agent_go_binary(
     name = "loader",
     basename = "trace-loader",
     embed = [":loader_lib"],
-    # LOADER_TAGS is actually empty. We're including it to keep a consistent style.
-    exact_gotags = list(LOADER_TAGS) + select({
-        "@platforms//os:linux": ["bpf"],
-        "//conditions:default": [],
-    }),
+    gotags = LOADER_TAGS,
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],

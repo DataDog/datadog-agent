@@ -1,0 +1,27 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "sysprobedata",
+    srcs = ["module.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment/sysprobedata",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/def",
+        "//comp/healthplatform/issues",
+        "//comp/healthplatform/issues/gpuenvironment",
+        "//comp/healthplatform/runner/def",
+        "//pkg/util/fxutil",
+    ],
+)
+
+dd_agent_go_test(
+    name = "sysprobedata_test",
+    srcs = ["module_test.go"],
+    embed = [":sysprobedata"],
+    deps = [
+        "//comp/healthplatform/issues/gpuenvironment",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

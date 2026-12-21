@@ -106,8 +106,8 @@ passphrase (from `~/.test_infra_config.yaml` when the environment has none) and 
 `--ci` backend in one place:
 
 - **Secrets travel in `env=`, never in the command string** — argv is visible in `/proc`
-  and in `echo=True` traces. Invoke merges `env=` into the parent environment, so this
-  composes with ambient variables instead of replacing them.
+  and in the command line the `bazel` helper prints. It merges `env=` into the parent
+  environment, so this composes with ambient variables instead of replacing them.
 - **Cloud resource names come from `get_resource_owner_id()`**, not `getpass.getuser()`.
   It prefers `$REAL_USER` and appends `$WORKSPACE_NAME`, so two remote dev VMs owned by
   the same developer do not collide on stack or EC2 keypair names in the shared account.
@@ -203,3 +203,7 @@ py_binary(
 - **A `py_binary` that runs `bazel` itself under `bazel run`** (e.g. `//tasks:write_go_tag_manifest`): run it in
   `$BUILD_WORKSPACE_DIRECTORY` and drop `BAZEL_REAL` / `BAZELISK_SKIP_WRAPPER` from its environment. `bazel run`
   passes them on, so the nested bazelisk would skip `tools/bazel` and lose the flags it adds (`--config=ci`, caches).
+- **Staging Bazel outputs:** use `cquery --output=files` with the same configuration/repository flags as the build,
+  and resolve its paths against `bazel info execution_root`. Do not depend on `bazel-bin`: CI disables convenience
+  symlinks with `--symlink_prefix=/dev/null`. Request `--remote_download_outputs=toplevel` when copying outputs:
+  `--config=rbe` otherwise enables minimal downloads, which can leave those files only in the remote cache.

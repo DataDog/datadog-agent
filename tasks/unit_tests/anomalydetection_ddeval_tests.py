@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shlex
 import tempfile
 import unittest
@@ -57,6 +58,44 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
 
         self.assertEqual(command, [executable])
         self.assertIsNone(command_dir)
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_installed_ddeval_is_used_by_default(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value="/opt/dogbrew/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["/opt/dogbrew/bin/ddeval"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_relative_ddeval_path_is_made_absolute(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=".venv/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, _ = _local_ddeval_command("", "")
+
+        self.assertEqual(command, [os.path.abspath(".venv/bin/ddeval")])
+        self.assertTrue(os.path.isabs(command[0]))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_ddsource_is_used_when_ddeval_is_missing(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=None),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_missing_ddsource_reports_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "dd-source checkout does not contain"):
+            _local_ddeval_command("", "/tmp/does-not-exist")
 
     def test_sha256_file_streams_file(self):
         with tempfile.NamedTemporaryFile() as testbench:
@@ -253,6 +292,27 @@ class TestDDEvalAlignment(unittest.TestCase):
     def test_unsupported_sites_fail_before_build_or_upload(self):
         for kwargs in ({"site": "datad0g.com"}, {"site": "datadoghq.eu"}, {"data_env": "staging"}):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(Exit, "production LLMObs"):
+                eval_ddeval.body(None, **kwargs)
+
+    def test_staging_submits_to_named_test_drive_with_pinned_artifact(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad165-scorer-v3", limit=1)
+        args = submitted["args"]
+        self.assertEqual(args[args.index("--env") + 1], "staging")
+        self.assertEqual(args[args.index("--workflow-test-drive") + 1], "aad165-scorer-v3")
+        self.assertEqual(args[args.index("--limit") + 1], "1")
+        self.assertNotIn("--data-env", args)
+        executor_config = submitted["config"]["executor_config"]
+        self.assertEqual(executor_config["binary_artifacts"]["testbench"]["uri"], PRESIGNED_URL)
+        self.assertFalse(executor_config["score_timeout_as_zero"])
+        self.assertNotIn("time_mode", executor_config)
+
+    def test_invalid_remote_targets_fail_before_build_or_upload(self):
+        for kwargs, message in (
+            ({"env": "prod"}, "--env must be"),
+            ({"env": "staging", "workflow_test_drive": " "}, "requires --workflow-test-drive"),
+            ({"workflow_test_drive": "my-drive"}, "requires --env staging"),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(Exit, message):
                 eval_ddeval.body(None, **kwargs)
 
     def test_conflicting_config_aliases_fail_before_build_or_upload(self):

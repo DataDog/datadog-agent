@@ -33,22 +33,87 @@ func main() {
 	scenariosDir := flag.String("scenarios-dir", "./comp/anomalydetection/observer/scenarios", "Directory containing scenario subdirectories (for episode.json lookup)")
 	groundTruthTS := flag.Int64("ground-truth-ts", 0, "Ground truth disruption onset timestamp in unix seconds (overrides episode.json)")
 	sigma := flag.Float64("sigma", 30.0, "Gaussian width in seconds")
+	timeMode := flag.String("time-mode", timeModeHistorical, "Episode timestamp used for scoring: historical (default) or trigger")
 	jsonOutput := flag.Bool("json", false, "Output result as JSON")
 	scoreTP := flag.Bool("score-tp", false, "Score true positive detection using metric ground truth from ground_truth.json. Requires passthrough correlator output.")
 	scoreNoFault := flag.Bool("score-no-faults", false, "Count High-severity episode starts inside an explicitly healthy evaluation window")
+	scoreScoped := flag.Bool("scoped", false, "Score effective per-service timelines from scoped_output")
 	flag.Parse()
 	if *scoreNoFault && (*scoreTP || *groundTruthTS != 0) {
 		fmt.Fprintln(os.Stderr, "--score-no-faults cannot be combined with --score-tp or --ground-truth-ts")
 		os.Exit(1)
 	}
-
-	if *outputPath == "" {
-		fmt.Fprintf(os.Stderr, "Usage: anomalydetection-scorer --input <path> [--scenarios-dir <dir>] [--ground-truth-ts <unix>] [--sigma <seconds>] [--score-tp | --score-no-faults] [--json]\n")
+	if *scoreScoped && *scoreTP {
+		fmt.Fprintln(os.Stderr, "--scoped cannot be combined with --score-tp")
 		os.Exit(1)
 	}
 
+	if *outputPath == "" {
+		fmt.Fprintf(os.Stderr, "Usage: anomalydetection-scorer --input <path> [--scenarios-dir <dir>] [--ground-truth-ts <unix>] [--sigma <seconds>] [--time-mode historical|trigger] [--scoped] [--score-tp | --score-no-faults] [--json]\n")
+		os.Exit(1)
+	}
+	mode, err := normalizeTimeMode(*timeMode)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Invalid --time-mode: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *scoreScoped && *scoreNoFault {
+		result, err := scoreScopedNoFaultsFile(*outputPath, *scenariosDir, mode)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Scoped no-fault scoring failed: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonOutput {
+			data, err := json.Marshal(result)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "JSON marshal failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+		} else {
+			fmt.Printf("Scoped no-fault evaluation\n")
+			fmt.Printf("  Services:            %d\n", result.ServiceCount)
+			fmt.Printf("  Avg FP per service:  %.4f (%d total)\n", result.AvgFalsePositivesPerService, result.TotalServiceFalsePositives)
+			fmt.Printf("  Elevated service %%:  %.2f%%\n", result.ElevatedServiceTimePct)
+		}
+		return
+	}
+
+	if *scoreScoped {
+		result, err := scoreScopedFaultsFile(*outputPath, *groundTruthTS, *scenariosDir, *sigma, mode)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Scoped scoring failed: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonOutput {
+			data, err := json.Marshal(result)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "JSON marshal failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
+		}
+		fmt.Printf("Scoped Gaussian F1 Score\n")
+		fmt.Printf("  Input:       %s\n", *outputPath)
+		fmt.Printf("  Time mode:   %s\n", result.TimeMode)
+		fmt.Printf("  Sigma:       %.1fs\n", result.Sigma)
+		fmt.Printf("  Services:    %d\n", result.ServiceCount)
+		fmt.Printf("  Onset:       %s @ %d\n", result.OnsetService, result.OnsetTimestamp)
+		fmt.Printf("  Service FPs: %d baseline (%.3f/svc), %d recovery (%.3f/svc)\n",
+			result.BaselineServiceFPs, result.AvgBaselineFPPerService, result.RecoveryServiceFPs, result.AvgRecoveryFPPerService)
+		fmt.Printf("  Elevated %%:  %.2f%% (baseline %.2f%%, recovery quiet %.2f%%)\n",
+			result.ElevatedServiceTimePct, result.BaselineElevatedServiceTimePct, result.RecoveryQuietElevatedServiceTimePct)
+		fmt.Println()
+		fmt.Printf("  F1:        %.4f\n", result.F1)
+		fmt.Printf("  Precision: %.4f\n", result.Precision)
+		fmt.Printf("  Recall:    %.4f\n", result.Recall)
+		return
+	}
+
 	if *scoreNoFault {
-		result, err := scoreNoFaults(*outputPath, *scenariosDir)
+		result, err := scoreNoFaults(*outputPath, *scenariosDir, mode)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "No-fault scoring failed: %v\n", err)
 			os.Exit(1)
@@ -87,7 +152,7 @@ func main() {
 		return
 	}
 
-	result, err := ScoreOutputFile(*outputPath, gtTimestamps, *scenariosDir, *sigma)
+	result, err := ScoreOutputFile(*outputPath, gtTimestamps, *scenariosDir, *sigma, mode)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Scoring failed: %v\n", err)
 		os.Exit(1)
@@ -106,6 +171,7 @@ func main() {
 	// Text output: timestamp score
 	fmt.Printf("Gaussian F1 Score\n")
 	fmt.Printf("  Input:       %s\n", *outputPath)
+	fmt.Printf("  Time mode:   %s\n", mode)
 	fmt.Printf("  Sigma:       %.1fs\n", *sigma)
 	fmt.Printf("  Predictions: %d high-severity after warmup, %d warmup filtered, %d subsequent incident starts ignored\n",
 		result.NumPredictions, result.NumFilteredWarmup, result.NumFilteredCascading)

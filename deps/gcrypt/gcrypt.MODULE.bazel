@@ -1,0 +1,30 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+GCRYPT_VERSION = "1.12.4"
+
+GCRYPT_URL = "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-{0}.tar.bz2".format(GCRYPT_VERSION)
+
+# Read by gcrypt.BUILD.bazel (package_metadata purl, gcrypt.h version).
+constants_repo(
+    name = "gcrypt_constants",
+    items = {
+        "URL": GCRYPT_URL,
+        "VERSION": GCRYPT_VERSION,
+    },
+)
+
+http_archive(
+    name = "gcrypt",
+    files = {
+        "config-linux-x86_64.h": "//deps/gcrypt:config-linux-x86_64.h",
+        "config-linux-aarch64.h": "//deps/gcrypt:config-linux-aarch64.h",
+        "BUILD.bazel": "//deps/gcrypt:gcrypt.BUILD.bazel",
+    },
+    sha256 = "d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e",
+    strip_prefix = "libgcrypt-{}".format(GCRYPT_VERSION),
+    urls = [
+        GCRYPT_URL,
+    ],
+)

@@ -12,23 +12,113 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"testing"
+	"unique"
 	"unsafe"
 
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	ebpfmaps "github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/fentry"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
+	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
 )
+
+// TestSKLoadFailureFallback checks which SK tracer load failures fall back to the fentry or
+// kprobe tracer instead of failing tracer creation. A BTF lookup failure (e.g. a kernel that
+// changed inet_csk_accept again) returns sk.ErrorUnsupported wrapped through
+// enabledPrograms and initSKTracer; it must load the fentry tracer, not error out and leave
+// system-probe collecting no connections.
+func TestSKLoadFailureFallback(t *testing.T) {
+	prevSKLoader, prevFentryLoader, prevKprobeLoader := skTracerLoader, fentryTracerLoader, kprobeTracerLoader
+	t.Cleanup(func() {
+		skTracerLoader, fentryTracerLoader, kprobeTracerLoader = prevSKLoader, prevFentryLoader, prevKprobeLoader
+	})
+
+	skMgr, fentryMgr, kprobeMgr := &ddebpf.Manager{}, &ddebpf.Manager{}, &ddebpf.Manager{}
+	var fentryCalled, kprobeCalled bool
+	fentryTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		fentryCalled = true
+		return fentryMgr, func() {}, nil
+	}
+	kprobeTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		kprobeCalled = true
+		return kprobeMgr, func() {}, kprobe.TracerTypeCORE, nil
+	}
+
+	// the error an inet_csk_accept BTF lookup failure produces: sk.enabledPrograms wraps it in
+	// sk.ErrorUnsupported, and sk.initSKTracer wraps that in "invalid probe configuration"
+	btfLookupFailure := fmt.Errorf("invalid probe configuration: %w",
+		fmt.Errorf("%w: could not determine inet_csk_accept signature: %w", sk.ErrorUnsupported, btf.ErrMultipleMatches))
+
+	tests := []struct {
+		name      string
+		skErr     error
+		wantType  TracerType
+		wantErrIs []error
+	}{
+		{name: "sk loads", wantType: TracerTypeSK},
+		{name: "BTF lookup failure falls back to fentry", skErr: btfLookupFailure, wantType: TracerTypeFentry},
+		{name: "disabled sk loads fentry", skErr: sk.ErrorDisabled, wantType: TracerTypeFentry},
+		{name: "unsupported sk falls back to fentry", skErr: fmt.Errorf("%w: %s", sk.ErrorUnsupported, "udp_sendmsg attach probe failed"), wantType: TracerTypeFentry},
+		// an unexpected load failure stays a hard error rather than a silent fallback
+		{name: "unexpected load error is fatal", skErr: assert.AnError, wantErrIs: []error{assert.AnError}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fentryCalled, kprobeCalled = false, false
+			skTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+				if tt.skErr != nil {
+					return nil, nil, tt.skErr
+				}
+				return skMgr, func() {}, nil
+			}
+
+			cfg := &config.Config{AllowKprobeFallback: true, MaxTrackedConnections: 1024}
+			m, closeFn, tracerType, err := loadSKOrFallbackTracer(cfg, manager.Options{MapSpecEditors: map[string]manager.MapSpecEditor{}}, nil, options{})
+
+			if len(tt.wantErrIs) > 0 {
+				require.Error(t, err)
+				for _, target := range tt.wantErrIs {
+					assert.ErrorIs(t, err, target)
+				}
+				assert.Nil(t, m)
+				assert.Nil(t, closeFn)
+				assert.False(t, fentryCalled, "a fatal SK error must not fall back")
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantType, tracerType)
+			require.NotNil(t, closeFn)
+			closeFn()
+			switch tt.wantType {
+			case TracerTypeSK:
+				assert.False(t, fentryCalled)
+				assert.Same(t, skMgr, m)
+			case TracerTypeFentry:
+				assert.True(t, fentryCalled)
+				assert.Same(t, fentryMgr, m)
+			}
+			assert.False(t, kprobeCalled)
+		})
+	}
+}
 
 func TestFailedConnectionTelemetryMapLoads(t *testing.T) {
 	tr, err := newEbpfTracer(config.New(), nil, options{})
@@ -416,4 +506,213 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+// TestLookupCertOnce checks that a connections check refreshes each cert once, on its first lookup
+func TestLookupCertOnce(t *testing.T) {
+	type call struct {
+		certID  uint64
+		refresh bool
+	}
+	var calls []call
+	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
+		calls = append(calls, call{certID, refresh})
+		if certID == 3 {
+			// not in the map
+			return unique.Handle[network.CertInfo]{}
+		}
+		return unique.Make(network.CertInfo{SerialNumber: strconv.FormatUint(certID, 16)})
+	}
+
+	seen := map[uint64]unique.Handle[network.CertInfo]{}
+
+	// ID 0 is a connection without a cert
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(0, seen, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, seen)
+	// so is CertIDNone, a handshake whose leaf couldn't be parsed
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(netebpf.CertIDNone, seen, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, seen)
+
+	// each ID is looked up and refreshed once per check, then served from the cache, misses included
+	assert.Equal(t, "1", lookupCertOnce(1, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, "1", lookupCertOnce(1, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, "2", lookupCertOnce(2, seen, lookup).Value().SerialNumber)
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(3, seen, lookup))
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(3, seen, lookup))
+	assert.Equal(t, []call{{1, true}, {2, true}, {3, true}}, calls)
+
+	// the next check looks up and refreshes again
+	calls = nil
+	seen = map[uint64]unique.Handle[network.CertInfo]{}
+	lookupCertOnce(1, seen, lookup)
+	assert.Equal(t, []call{{1, true}}, calls)
+}
+
+// TestClosedConnHandlerCerts checks that a closed connection takes each slot's cert from its own ID
+func TestClosedConnHandlerCerts(t *testing.T) {
+	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
+		assert.False(t, refresh, "a closed connection must not refresh its cert")
+		return unique.Make(network.CertInfo{SerialNumber: strconv.FormatUint(certID, 16)})
+	}
+	var got *network.ConnectionStats
+	handler := closedConnHandler(lookup, func(c *network.ConnectionStats) { got = c }, ddsync.NewDefaultTypedPool[network.ConnectionStats]())
+
+	var ct netebpf.Conn
+	ct.Conn_stats.Cert_id = 0xa
+	ct.Conn_stats.Peer_cert_id = 0xb
+	handler(unsafe.Slice((*byte)(unsafe.Pointer(&ct)), netebpf.SizeofConn))
+
+	require.NotNil(t, got)
+	assert.Equal(t, "a", got.CertInfo.Value().SerialNumber)
+	assert.Equal(t, "b", got.PeerCertInfo.Value().SerialNumber)
+}
+
+// TestRefreshCertTimestamp checks that a refresh writes only the last-seen map, never the cert entry
+// the uprobes publish
+func TestRefreshCertTimestamp(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	lastSeenMap, err := ebpfmaps.Map[uint64, uint64](m)
+	require.NoError(t, err)
+
+	// without an ssl_cert_info map, a write to it would panic
+	tr := &ebpfTracer{sslCertLastSeenMap: lastSeenMap}
+
+	before, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	require.NoError(t, tr.refreshCertTimestamp(7))
+	after, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+
+	var lastSeen uint64
+	certID := uint64(7)
+	require.NoError(t, lastSeenMap.Lookup(&certID, &lastSeen))
+	assert.GreaterOrEqual(t, lastSeen, uint64(before))
+	assert.LessOrEqual(t, lastSeen, uint64(after))
+
+	// a tracer without the map, as when cert collection is off, does nothing
+	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7))
+}
+
+func TestLookupSSLCertItemNoCert(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: uint32(unsafe.Sizeof(netebpf.CertItem{})), MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	certInfoMap, err := ebpfmaps.Map[uint64, netebpf.CertItem](m)
+	require.NoError(t, err)
+	tr := &ebpfTracer{sslCertInfoMap: certInfoMap}
+
+	// entries at the no-cert IDs, so only the ID check keeps the lookup from returning them
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item := netebpf.CertItem{Timestamp: 1}
+		require.NoError(t, certInfoMap.Put(&id, &item))
+	}
+	missed := EbpfTracerTelemetry.sslCertMissed.WithValues()
+	before := missed.Get()
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item, err := tr.lookupSSLCertItem(id)
+		require.NoError(t, err)
+		assert.Nil(t, item, "cert ID %x", id)
+	}
+	assert.Equal(t, before, missed.Get(), "a connection without a cert isn't a missed cert")
+
+	// a cert ID that isn't in the map is a miss
+	item, err := tr.lookupSSLCertItem(5)
+	require.NoError(t, err)
+	assert.Nil(t, item)
+	assert.Equal(t, before+1, missed.Get())
+}
+
+// A kernel whose verifier rejects the QUIC program still gets the tracer, loaded without it.
+func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
+	prevFentryLoader := fentryTracerLoader
+	prevKprobeLoader := kprobeTracerLoader
+	t.Cleanup(func() {
+		fentryTracerLoader = prevFentryLoader
+		kprobeTracerLoader = prevKprobeLoader
+	})
+
+	rejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierQUICSocketFilter, &ebpf.VerifierError{Cause: unix.EINVAL})
+	var loads []string
+	var fentryErr func(*config.Config) error
+	fentryTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		loads = append(loads, fmt.Sprintf("fentry quic=%t", c.EnableQUICTLSTags))
+		if err := fentryErr(c); err != nil {
+			return nil, nil, err
+		}
+		return &ddebpf.Manager{}, func() {}, nil
+	}
+	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, fmt.Sprintf("kprobe quic=%t", c.EnableQUICTLSTags))
+		return &ddebpf.Manager{}, func() {}, kprobe.TracerTypeCORE, nil
+	}
+
+	// fentry stays the tracer type, without QUIC
+	loads = nil
+	fentryErr = func(c *config.Config) error {
+		if c.EnableQUICTLSTags {
+			return rejection
+		}
+		return nil
+	}
+	cfg := &config.Config{EnableQUICTLSTags: true, AllowKprobeFallback: true}
+	_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, TracerTypeFentry, tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "fentry quic=false"}, loads)
+	assert.False(t, cfg.EnableQUICTLSTags)
+
+	// a failure without QUIC too lets the next tracer type try with it
+	loads = nil
+	fentryErr = func(*config.Config) error { return assert.AnError }
+	cfg = &config.Config{EnableQUICTLSTags: true, AllowKprobeFallback: true}
+	_, _, tracerType, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, TracerType(kprobe.TracerTypeCORE), tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "fentry quic=false", "kprobe quic=true"}, loads)
+	assert.True(t, cfg.EnableQUICTLSTags)
+
+	// fentry being unavailable isn't a load failure
+	loads = nil
+	fentryErr = func(*config.Config) error { return fentry.ErrorDisabled }
+	_, _, _, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true"}, loads)
+}
+
+// The manager installs tail calls in Start, so a tracer whose QUIC monitor failed must clear the QUIC slot after it.
+func TestQUICTailCallRemovedWithoutMonitor(t *testing.T) {
+	quicSlot := func(t *testing.T, dropMonitor bool) bool {
+		cfg := config.New()
+		cfg.EnableQUICTLSTags = true
+		tr, err := newEbpfTracer(cfg, nil, options{})
+		require.NoError(t, err)
+		et := tr.(*ebpfTracer)
+		if !quicLoaded(et.ebpfTracerType, et.config) {
+			tr.Stop()
+			t.Skip("QUIC isn't supported by this tracer")
+		}
+		require.NotNil(t, et.quicMonitor)
+		if dropMonitor {
+			et.quicMonitor.Stop()
+			et.quicMonitor = nil
+		}
+		require.NoError(t, tr.Start(func(*network.ConnectionStats) {}))
+		defer tr.Stop()
+		progs, ok, err := et.m.GetMap(probes.ClassificationProgsMap)
+		require.NoError(t, err)
+		require.True(t, ok)
+		var fd uint32
+		err = progs.Lookup(uint32(netebpf.ClassificationQUIC), &fd)
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+	require.True(t, quicSlot(t, false), "the QUIC tail call is installed with a monitor")
+	require.False(t, quicSlot(t, true), "the QUIC tail call is removed without one")
 }

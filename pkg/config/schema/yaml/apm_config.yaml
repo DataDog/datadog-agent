@@ -807,6 +807,36 @@ properties:
     description: |-
       Optional list of supplementary peer tags that go beyond the defaults. The Datadog backend validates all tags
       and will drop ones that are unapproved.
+  peer_tags_k8s_scope:
+    node_type: section
+    type: object
+    visibility: public
+    description: Kubernetes scope of peers in trace stats.
+    tags:
+    - template_section:TraceAgent
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        env_vars:
+        - DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED
+        visibility: public
+        description: |-
+          Adds the `peer.k8s.cluster.uid` and `peer.k8s.namespace` peer tags to trace stats of calls whose
+          peer hostname names a Kubernetes service: a fully qualified in-cluster name (`<service>.<namespace>.svc`,
+          `<service>.<namespace>.svc.cluster.local`, or a headless service pod
+          `<pod>.<service>.<namespace>.svc[.cluster.local]`), whose namespace is read from the name, or a bare
+          `<service>`, which resolves in the namespace of the calling container, with an optional port. Bare names assume standard
+          cluster DNS: custom DNS policies or search domains and host-network pods can resolve them elsewhere.
+          `<service>.<namespace>` gets no tags: it can also name a pod of a headless service in the namespace of
+          the calling container. Only the `cluster.local` cluster domain is recognized. The Agent does not check
+          that the service exists. For stats computed by tracers, bare names get no tags when the
+          `disable_cid_stats` APM feature is enabled, because the namespace of the calling container is unknown.
+          Only applies when the Agent runs in Kubernetes and knows the cluster ID, which comes from
+          DD_ORCHESTRATOR_CLUSTER_ID or the Cluster Agent, and when `peer_tags_aggregation` is enabled.
+          The cluster UID is the cluster of the receiving Agent, so the tags are wrong for spans that tracers
+          in another cluster send to this Agent.
   features:
     node_type: setting
     type: array
@@ -880,10 +910,12 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
+            default: true
             env_vars:
             - DD_APM_INSTRUMENTATION_APM_BASIC_ENABLED
-            description: Set to true to inject dd-trace-c into workloads opted into APM Basic.
+            description: |-
+              Enable the APM Basic target for workloads with the admission.datadoghq.com/apm-basic.enabled label.
+              Set to false to disable this target. Workloads without the opt-in label are not instrumented by it.
           tracer_versions:
             node_type: setting
             type: object
@@ -1071,7 +1103,6 @@ properties:
       tags that should be applied to all profiles (e.g., origin).
 
       Note: For Azure App Service in Windows, this configuration is set in the AAS Site Extension.
-      Overriding the default tags in AAS Windows should be done with reference to https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
 
       Example:
       additional_profile_tags:
@@ -1080,6 +1111,9 @@ properties:
 
       Example using environment variables:
       DD_APM_ADDITIONAL_PROFILE_TAGS='{"_dd.origin":"appservice","secondtag":"custom"}'
+    comment: |-
+      Overriding the default tags in AAS Windows should be done with reference to
+      https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
   analyzed_rate_by_service:
     node_type: setting
     type: object
@@ -1186,6 +1220,7 @@ properties:
     default: 1000
     env_vars:
     - DD_APM_DECODER_TIMEOUT
+    comment: The value is in milliseconds.
   decoders:
     node_type: setting
     type: integer
@@ -1329,6 +1364,7 @@ properties:
     default: 0
     env_vars:
     - DD_APM_RECEIVER_TIMEOUT
+    comment: The value is in seconds.
   send_all_internal_stats:
     node_type: setting
     type: boolean
@@ -1442,6 +1478,13 @@ properties:
         node_type: setting
         type: integer
         default: 0
+      flush_period_seconds:
+        node_type: setting
+        type: number
+        default: 0
+        description: |-
+          How often, in seconds, the trace writer flushes buffered traces to the intake.
+          Fractions are permitted. 0 keeps the built-in default of 5 seconds.
       queue_size:
         node_type: setting
         type: integer
@@ -1470,6 +1513,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   windows_pipe_buffer_size:
     node_type: setting
     type: integer

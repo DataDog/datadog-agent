@@ -17,19 +17,24 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/NVIDIA/go-nvml/pkg/nvml"
+
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/uprobes"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor/consumers"
-	"github.com/DataDog/datadog-agent/pkg/gpu"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	gpuconfigconsts "github.com/DataDog/datadog-agent/pkg/gpu/config/consts"
 	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
+	gpu "github.com/DataDog/datadog-agent/pkg/gpu/probe"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	usm "github.com/DataDog/datadog-agent/pkg/network/usm/utils"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
@@ -42,6 +47,7 @@ import (
 func init() { registerModule(GPUMonitoring) }
 
 var _ module.Module = &GPUMonitoringModule{}
+var _ module.HealthReporter = &GPUMonitoringModule{}
 
 // processEventConsumer is a global variable that holds the process event consumer, created in the eventmonitor module
 // Note: In the future we should have a better way to handle dependencies between modules
@@ -82,8 +88,9 @@ var GPUMonitoring = &module.Factory{
 			}
 		}
 
-		var p *gpu.Probe
+		var p gpuProbe
 		var driverEventSubscriber driverEventSubscriber
+		var driverEventStartupErr error
 		var err error
 		if c.EnableEBPFProbes {
 			ebpfConfig := ebpf.NewConfig()
@@ -106,17 +113,20 @@ var GPUMonitoring = &module.Factory{
 				QueueSize: driverEventQueueSize,
 			})
 			if err != nil {
+				driverEventStartupErr = err
 				log.Errorf("unable to start GPU driver event subscriber: %v", err)
 			} else {
 				driverEventSubscriber = subscriber
 			}
 		} else if c.DriverEventsEnabled {
+			driverEventStartupErr = deviceCacheRefreshErr
 			log.Errorf("unable to start GPU driver event subscriber due to device cache refresh error %v", deviceCacheRefreshErr)
 		}
 
 		mod := &GPUMonitoringModule{
 			Probe:                 p,
 			driverEventSubscriber: driverEventSubscriber,
+			driverEventStartupErr: driverEventStartupErr,
 			prmHandler: prm.NewHandler(func(uuid string) (prm.Device, error) {
 				// Gate the device access: the release monitor can shut NVML
 				// down concurrently with an active PRM request.
@@ -127,10 +137,15 @@ var GPUMonitoring = &module.Factory{
 				return deviceCache.GetByUUID(uuid)
 			}),
 			cfg:           c,
+			coreConfig:    deps.CoreConfig,
 			contextCancel: cancel,
 			context:       ctx,
 			deviceCache:   deviceCache,
 			leaseDone:     make(chan struct{}),
+			migGrSamples:  map[string]migGrSample{},
+		}
+		if driverEventStartupErr != nil {
+			mod.recordSourceResult(gpuenvironment.SystemProbeSourceDriverEvents, driverEventStartupErr)
 		}
 		// The release monitor lives on the module (not the probe) and runs
 		// in every mode: PRM requests, driver events and the eBPF probe all
@@ -141,14 +156,20 @@ var GPUMonitoring = &module.Factory{
 	NeedsEBPF: func() bool {
 		return gpuconfig.New().EnableEBPFProbes
 	},
+	LoadErrorHealthReports: gpuLoadErrorHealthReports,
 }
 
 // GPUMonitoringModule is a module for GPU monitoring
 type GPUMonitoringModule struct {
-	*gpu.Probe
+	Probe                 gpuProbe
 	driverEventSubscriber driverEventSubscriber
+	driverEventStartupErr error
+	healthMu              sync.Mutex
+	sourceFailures        gpuenvironment.SourceFailureTracker
+	lastRecorded          map[string]time.Time
 	prmHandler            *prm.Handler
 	cfg                   *gpuconfig.Config
+	coreConfig            pkgconfigmodel.Reader
 	context               context.Context    // Context associated with the module
 	contextCancel         context.CancelFunc // Cancel function associated with the context
 	deviceCache           ddnvml.DeviceCache // deviceCache is the module's cache in every mode (the probe's in eBPF mode)
@@ -160,11 +181,166 @@ type GPUMonitoringModule struct {
 	nvmlLease gpu.NvmlReleaseLease
 	leaseDone chan struct{}
 	leaseWG   sync.WaitGroup
+
+	// migGrSamples holds the previous GPM sample per MIG device UUID for /mig-gr
+	migGrMu          sync.Mutex
+	migGrSamples     map[string]migGrSample
+	migGrLastRefresh time.Time
+}
+
+type migGrSample struct {
+	sample nvml.GpmSample
+	at     time.Time
+}
+
+const (
+	// migGrMinWindow keeps a close second request (e.g. a manual check) from replacing the baseline with a tiny window
+	migGrMinWindow = time.Second
+	// migGrMaxAge treats an older baseline (agent restart, long outage) as missing rather than averaging over the gap.
+	// It is well above the usual check intervals, so that a longer min_collection_interval still gets values.
+	migGrMaxAge = 10 * time.Minute
+	// migGrRefreshInterval limits the device cache refreshes triggered by unknown UUIDs
+	migGrRefreshInterval = 30 * time.Second
+	// migGrBaselineStoredStatus answers a request that stored a new baseline and has no value yet
+	migGrBaselineStoredStatus = http.StatusAccepted
+	// migGrTooRecentStatus answers a request less than migGrMinWindow after the previous one, which keeps the baseline.
+	// 503 is left for system-probe failures (NVML library unavailable, device listing failed)
+	migGrTooRecentStatus = http.StatusTooManyRequests
+	// migGrReleaseWindowStatus answers while NVML is released for a GPU reset or MIG reconfiguration, which ends shortly
+	migGrReleaseWindowStatus = http.StatusTooEarly
+)
+
+// dropMigGrSamples forgets the stored samples, freeing them when NVML is still usable (before a release, at close).
+func (t *GPUMonitoringModule) dropMigGrSamples(free bool) {
+	t.migGrMu.Lock()
+	defer t.migGrMu.Unlock()
+	if len(t.migGrSamples) == 0 {
+		// Nothing to free: don't initialize NVML just as it is being released
+		return
+	}
+	if free {
+		if lib, err := ddnvml.GetSafeNvmlLib(); err == nil {
+			for _, s := range t.migGrSamples {
+				_ = lib.GpmSampleFree(s.sample)
+			}
+		}
+	}
+	clear(t.migGrSamples)
+}
+
+type gpuProbe interface {
+	GetAndFlush() (*model.GPUStats, error)
+	GetDebugStats() map[string]interface{}
+	CollectConsumedEvents(context.Context, int) ([][]byte, error)
+	ReleaseForNvmlLease()
+	ReacquireForNvmlLease()
+	Close()
 }
 
 type driverEventSubscriber interface {
 	GetAndFlush() ([]model.DriverEvent, error)
+	Err() error
 	Stop()
+}
+
+func (t *GPUMonitoringModule) recordSourceResult(source string, err error) {
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	t.recordLocked(source, err, time.Now())
+}
+
+func (t *GPUMonitoringModule) recordLocked(source string, err error, now time.Time) {
+	// Driver-event failures are terminal, so a polling gap must not restart their failure time.
+	if last, ok := t.lastRecorded[source]; ok && source != gpuenvironment.SystemProbeSourceDriverEvents && now.Sub(last) > gpuenvironment.SourceFailureThreshold {
+		t.sourceFailures.Record(source, nil, now)
+	}
+	t.sourceFailures.Record(source, err, now)
+	if t.lastRecorded == nil {
+		t.lastRecorded = make(map[string]time.Time)
+	}
+	t.lastRecorded[source] = now
+}
+
+func (t *GPUMonitoringModule) recordDriverEventResult(err error) {
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	if err == nil {
+		err = t.driverEventSubscriber.Err()
+	}
+	t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, err, time.Now())
+}
+
+func gpuEnabledHealthSources(cfg *gpuconfig.Config) []string {
+	if cfg == nil || !cfg.Enabled {
+		return nil
+	}
+	var sources []string
+	if cfg.EnableEBPFProbes {
+		sources = append(sources, gpuenvironment.SystemProbeSourceEBPF)
+	}
+	if cfg.PRMEndpointEnabled {
+		sources = append(sources, gpuenvironment.SystemProbeSourcePRM)
+	}
+	if cfg.DriverEventsEnabled {
+		sources = append(sources, gpuenvironment.SystemProbeSourceDriverEvents)
+	}
+	return sources
+}
+
+func gpuHealthReports(failures []gpuenvironment.SystemProbeSourceFailure) []module.HealthReport {
+	if len(failures) == 0 {
+		return nil
+	}
+	return []module.HealthReport{{
+		IssueName: gpuenvironment.SystemProbeDataIssueName,
+		Context:   gpuenvironment.EncodeSourceFailures(failures),
+	}}
+}
+
+func gpuLoadErrorHealthReports(err error) []module.HealthReport {
+	cfg := gpuconfig.New()
+	if err == nil || !cfg.GPUMonitoringEnabled {
+		return nil
+	}
+	var failures []gpuenvironment.SystemProbeSourceFailure
+	for _, source := range gpuEnabledHealthSources(cfg) {
+		failures = append(failures, gpuenvironment.SystemProbeSourceFailure{
+			Source: source, ErrorClass: gpuenvironment.SystemProbeErrorModuleNotLoaded, Error: err.Error(),
+		})
+	}
+	return gpuHealthReports(failures)
+}
+
+// HealthReports returns persistent errors for sources enabled and consumed by the Agent.
+func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport {
+	// Read streamed gpu.enabled updates on every poll; system-probe cannot observe Agent scheduling or Configure results.
+	if t.coreConfig == nil || !t.coreConfig.GetBool("gpu.enabled") {
+		return nil
+	}
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	if t.cfg != nil && t.cfg.DriverEventsEnabled {
+		t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, t.driverEventsTerminalErr(), now)
+	}
+	for source, last := range t.lastRecorded {
+		if now.Sub(last) > gpuenvironment.SourceFailureThreshold {
+			t.sourceFailures.Record(source, nil, now)
+		}
+	}
+	return gpuHealthReports(t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable }))
+}
+
+func (t *GPUMonitoringModule) driverEventsTerminalErr() error {
+	if t.cfg == nil || !t.cfg.DriverEventsEnabled {
+		return nil
+	}
+	if t.driverEventSubscriber != nil {
+		return t.driverEventSubscriber.Err()
+	}
+	if t.driverEventStartupErr != nil {
+		return t.driverEventStartupErr
+	}
+	return errors.New("GPU driver event subscriber failed to start, check the system-probe logs")
 }
 
 // Register registers the GPU monitoring module
@@ -181,6 +357,7 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 		}
 
 		stats, err := t.Probe.GetAndFlush()
+		t.recordSourceResult(gpuenvironment.SystemProbeSourceEBPF, err)
 		if err != nil {
 			log.Errorf("Error getting GPU stats: %v", err)
 			w.WriteHeader(500)
@@ -196,10 +373,17 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 			return
 		}
 		if t.driverEventSubscriber == nil {
-			http.Error(w, "GPU driver event subscriber failed to start, check the system-probe logs", http.StatusServiceUnavailable)
+			const msg = "GPU driver event subscriber failed to start, check the system-probe logs"
+			err := t.driverEventStartupErr
+			if err == nil {
+				err = errors.New(msg)
+			}
+			t.recordSourceResult(gpuenvironment.SystemProbeSourceDriverEvents, err)
+			http.Error(w, msg, http.StatusServiceUnavailable)
 			return
 		}
 		events, err := t.driverEventSubscriber.GetAndFlush()
+		t.recordDriverEventResult(err)
 		if err != nil {
 			log.Errorf("Error getting GPU driver events: %v", err)
 			http.Error(w, "GPU driver event subscriber stopped", http.StatusServiceUnavailable)
@@ -223,6 +407,8 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 		defer ddnvml.EndNVMLUse()
 		t.prmHandler.HandlePRMMetrics(w, req)
 	}))
+
+	httpMux.HandleFunc("/mig-gr", t.migGrHandler)
 
 	httpMux.HandleFunc("/debug/traced-programs", usm.GetTracedProgramsEndpoint(gpuconfigconsts.GpuModuleName))
 	httpMux.HandleFunc("/debug/blocked-processes", usm.GetBlockedPathIDEndpoint(gpuconfigconsts.GpuModuleName))
@@ -275,6 +461,7 @@ func (t *GPUMonitoringModule) startNvmlReleaseMonitor() {
 // they would be discarded. The pre-reset mapping is kept instead (best-effort
 // attribution for the events in flight) and invalidated at reacquire time.
 func (t *GPUMonitoringModule) releaseNVMLForLease() {
+	t.dropMigGrSamples(true)
 	if t.Probe != nil {
 		t.Probe.ReleaseForNvmlLease()
 		return
@@ -292,6 +479,8 @@ func (t *GPUMonitoringModule) releaseNVMLForLease() {
 // changed) device layout. The cache refresh loop re-populates the
 // driver-events-only cache; eBPF mode re-enumerates lazily on next use.
 func (t *GPUMonitoringModule) reacquireNVMLForLease() {
+	// samples stored between the release and here belong to the previous NVML session: drop them without freeing
+	t.dropMigGrSamples(false)
 	if t.Probe != nil {
 		t.Probe.ReacquireForNvmlLease()
 		return
@@ -324,6 +513,102 @@ func (t *GPUMonitoringModule) nvmlReleaseHandler(w http.ResponseWriter, r *http.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("{}"))
+}
+
+// migGrHandler serves GET /mig-gr?uuid=<MIG device UUID>: the GPM GRAPHICS_UTIL of a
+// MIG device between this request and the previous one for the same UUID. On MIG,
+// GPM reads need CAP_SYS_ADMIN (or the MIG config capability), which system-probe
+// may hold but the core agent does not. Without a usable previous sample (first
+// request, too old) it stores one and answers 202; for a request too close to the
+// previous one it keeps the baseline and answers 429.
+func (t *GPUMonitoringModule) migGrHandler(w http.ResponseWriter, req *http.Request) {
+	if t.cfg == nil || !t.cfg.MigGrEndpointEnabled {
+		http.Error(w, "GPU MIG gr_engine_active endpoint is disabled", http.StatusNotImplemented)
+		return
+	}
+	uuid := req.URL.Query().Get("uuid")
+	if req.Method != http.MethodGet || uuid == "" {
+		http.Error(w, "expected GET with a uuid parameter", http.StatusBadRequest)
+		return
+	}
+	// Queue on the module lock before holding NVML, and skip requests whose caller gave up meanwhile
+	t.migGrMu.Lock()
+	defer t.migGrMu.Unlock()
+	if req.Context().Err() != nil {
+		return
+	}
+	if err := ddnvml.BeginNVMLUse(); err != nil {
+		// A GPU reset or MIG reconfiguration in progress, which ends shortly: not a failure to back off from
+		http.Error(w, fmt.Sprintf("NVML unavailable (release window active): %v", err), migGrReleaseWindowStatus)
+		return
+	}
+	defer ddnvml.EndNVMLUse()
+
+	dev, err := t.deviceCache.GetByUUID(uuid)
+	if err != nil && time.Since(t.migGrLastRefresh) >= migGrRefreshInterval {
+		t.migGrLastRefresh = time.Now()
+		if refreshErr := t.deviceCache.Refresh(); refreshErr != nil {
+			http.Error(w, fmt.Sprintf("cannot list GPU devices: %v", refreshErr), http.StatusServiceUnavailable)
+			return
+		}
+		dev, err = t.deviceCache.GetByUUID(uuid)
+	}
+	mig, ok := dev.(*ddnvml.MIGDevice)
+	if err != nil || !ok || mig.Parent == nil {
+		http.Error(w, fmt.Sprintf("MIG device %q not found", uuid), http.StatusNotFound)
+		return
+	}
+	lib, err := ddnvml.GetSafeNvmlLib()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+
+	now := time.Now()
+	// Free the samples of MIG devices nobody asked about for migGrMaxAge, e.g. removed by a MIG reconfiguration
+	for id, s := range t.migGrSamples {
+		if id != uuid && now.Sub(s.at) > migGrMaxAge {
+			_ = lib.GpmSampleFree(s.sample)
+			delete(t.migGrSamples, id)
+		}
+	}
+	prev, hasPrev := t.migGrSamples[uuid]
+	if hasPrev && now.Sub(prev.at) < migGrMinWindow {
+		http.Error(w, "previous GPM sample too recent", migGrTooRecentStatus)
+		return
+	}
+	sample, err := lib.GpmSampleAlloc()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if hasPrev {
+		delete(t.migGrSamples, uuid)
+		defer func() { _ = lib.GpmSampleFree(prev.sample) }()
+	}
+	if err := mig.Parent.GpmMigSampleGet(mig.MIGInstanceID, sample); err != nil {
+		_ = lib.GpmSampleFree(sample)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	t.migGrSamples[uuid] = migGrSample{sample: sample, at: now}
+	if !hasPrev || now.Sub(prev.at) > migGrMaxAge {
+		// Its own status, so that the Agent can tell a new baseline from the other non-OK answers
+		http.Error(w, "GPM baseline stored, no value yet", migGrBaselineStoredStatus)
+		return
+	}
+
+	get := &nvml.GpmMetricsGetType{NumMetrics: 1, Version: nvml.GPM_METRICS_GET_VERSION, Sample1: prev.sample, Sample2: sample}
+	get.Metrics[0] = nvml.GpmMetric{MetricId: uint32(nvml.GPM_METRIC_GRAPHICS_UTIL), NvmlReturn: uint32(nvml.ERROR_UNKNOWN)}
+	if err := lib.GpmMetricsGet(get); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if ret := nvml.Return(get.Metrics[0].NvmlReturn); ret != nvml.SUCCESS {
+		http.Error(w, nvml.ErrorString(ret), http.StatusInternalServerError)
+		return
+	}
+	utils.WriteAsJSON(req, w, get.Metrics[0].Value, utils.CompactOutput)
 }
 
 // GetStats returns the debug stats for the GPU monitoring module
@@ -386,6 +671,7 @@ func (t *GPUMonitoringModule) Close() {
 		close(t.leaseDone)
 		t.leaseWG.Wait()
 	}
+	t.dropMigGrSamples(true)
 	t.contextCancel()
 	if t.driverEventSubscriber != nil {
 		t.driverEventSubscriber.Stop()
@@ -521,27 +807,118 @@ func configureCgroupPermissions(ctx context.Context, reapplyInterval time.Durati
 	}
 }
 
+// cgroupPermissionWarnings holds the cgroup permission failures already logged as warnings, so that a
+// persistent failure is not logged on every re-application
+var cgroupPermissionWarnings sync.Map
+
+// warnCgroupPermissionsOnce logs the failure as a warning the first time it happens for the key, and at debug
+// level afterwards.
+func warnCgroupPermissionsOnce(key string, format string, args ...interface{}) {
+	if _, warned := cgroupPermissionWarnings.LoadOrStore(key, struct{}{}); warned {
+		log.Debugf(format, args...)
+		return
+	}
+	log.Warnf(format, args...)
+}
+
+// forgetDepartedAgentWarnings drops the warning state of the agent processes that are gone, so that it does not
+// grow with each restart of a failing agent
+func forgetDepartedAgentWarnings(agentPIDs []uint32) {
+	current := make(map[string]struct{}, 2*len(agentPIDs))
+	for _, pid := range agentPIDs {
+		current[agentWarningKey(pid)] = struct{}{}
+		current[agentCgroupWarningKey(pid)] = struct{}{}
+	}
+	cgroupPermissionWarnings.Range(func(key, _ any) bool {
+		if k := key.(string); strings.HasPrefix(k, "agent-") {
+			if _, ok := current[k]; !ok {
+				cgroupPermissionWarnings.Delete(k)
+			}
+		}
+		return true
+	})
+}
+
+// agentWarningKey is the warning key of a failure to configure the cgroup of an agent process
+func agentWarningKey(pid uint32) string { return fmt.Sprintf("agent-%d", pid) }
+
+// agentCgroupWarningKey is the warning key of a failure to read the cgroup of an agent process
+func agentCgroupWarningKey(pid uint32) string { return fmt.Sprintf("agent-cgroup-%d", pid) }
+
+// agentCgroup is an agent process and its cgroup, as seen from the host
+type agentCgroup struct {
+	pid    uint32
+	cgroup string
+}
+
+// agentsNextToSystemProbe returns the agent processes whose cgroup is a sibling of the system-probe one: the agent
+// container of the same pod in Kubernetes, the agent service next to the system-probe service on a host. Other
+// agents on the node (e.g. another agent DaemonSet or cluster check runners) are left alone, and so are the agent
+// processes whose cgroup cannot be read, so that a lookup failure never targets another deployment.
+func agentsNextToSystemProbe(sysprobeCgroup string, agentPIDs []uint32, cgroupOf func(uint32) (string, error)) []agentCgroup {
+	parent := filepath.Dir(sysprobeCgroup)
+	var kept []agentCgroup
+	for _, pid := range agentPIDs {
+		cgroup, err := cgroupOf(pid)
+		if err != nil {
+			warnCgroupPermissionsOnce(agentCgroupWarningKey(pid), "Not configuring cgroup permissions for agent process with PID %d: cannot get its cgroup: %v. gpu-monitoring module might not work properly", pid, err)
+			continue
+		}
+		cgroupPermissionWarnings.Delete(agentCgroupWarningKey(pid))
+		switch {
+		case filepath.Dir(cgroup) != parent:
+			log.Debugf("Not configuring cgroup permissions for agent process with PID %d: its cgroup %s is not next to the system-probe one %s", pid, cgroup, sysprobeCgroup)
+		default:
+			kept = append(kept, agentCgroup{pid: pid, cgroup: cgroup})
+		}
+	}
+	if len(kept) == 0 {
+		// Usually the agent of this pod is restarting: skip this round rather than touching the other agents
+		log.Debugf("No agent process found next to the system-probe cgroup %s, not configuring any cgroup permissions this time", sysprobeCgroup)
+	}
+	return kept
+}
+
 // doConfigureCgroupPermissions configures the cgroup permissions to access NVIDIA
 // devices for the system-probe and agent processes.
 func doConfigureCgroupPermissions(root string) {
-	sysprobePID := uint32(os.Getpid())
+	sysprobePID := gpu.SelfHostPID()
 
-	log.Debugf("Configuring cgroup permissions for system-probe process with PID %d", sysprobePID)
-	if err := gpu.ConfigureDeviceCgroups(sysprobePID, root); err != nil {
-		log.Warnf("Failed to configure cgroup permissions for system-probe process: %v. gpu-monitoring module might not work properly", err)
+	// Resolved once: it is the cgroup to patch for system-probe, and it tells the agent of this pod apart from the
+	// other agents of the node
+	sysprobeCgroup, err := gpu.CgroupPathForProcess(sysprobePID, root)
+	if err != nil {
+		warnCgroupPermissionsOnce("system-probe-cgroup", "Failed to get the system-probe cgroup: %v. Cannot patch cgroup permissions, gpu-monitoring module might not work properly", err)
+		return
+	}
+	cgroupPermissionWarnings.Delete("system-probe-cgroup")
+
+	log.Debugf("Configuring cgroup permissions for system-probe process with PID %d, cgroup %s", sysprobePID, sysprobeCgroup)
+	if err := gpu.ConfigureCgroupDevices(sysprobeCgroup, root); err != nil {
+		warnCgroupPermissionsOnce("system-probe", "Failed to configure cgroup permissions for system-probe process: %v. gpu-monitoring module might not work properly", err)
+	} else {
+		cgroupPermissionWarnings.Delete("system-probe")
 	}
 
 	procRoot := filepath.Join(root, "proc")
 	agentPIDs, err := getAgentPIDs(procRoot)
 	if err != nil {
-		log.Warnf("Failed to get agent PIDs: %v. Cannot patch cgroup permissions, gpu-monitoring module might not work properly", err)
+		warnCgroupPermissionsOnce("agent-pids", "Failed to get agent PIDs: %v. Cannot patch cgroup permissions, gpu-monitoring module might not work properly", err)
 		return
 	}
+	cgroupPermissionWarnings.Delete("agent-pids")
 
-	for _, agentPID := range agentPIDs {
-		log.Debugf("Configuring cgroup permissions for agent process with PID %d", agentPID)
-		if err := gpu.ConfigureDeviceCgroups(agentPID, root); err != nil {
-			log.Warnf("Failed to configure cgroup permissions for agent process with PID %d: %v. gpu-monitoring module might not work properly", agentPID, err)
+	forgetDepartedAgentWarnings(agentPIDs)
+	agents := agentsNextToSystemProbe(sysprobeCgroup, agentPIDs, func(pid uint32) (string, error) {
+		return gpu.CgroupPathForProcess(pid, root)
+	})
+	for _, agent := range agents {
+		log.Debugf("Configuring cgroup permissions for agent process with PID %d, cgroup %s", agent.pid, agent.cgroup)
+		key := agentWarningKey(agent.pid)
+		if err := gpu.ConfigureCgroupDevices(agent.cgroup, root); err != nil {
+			warnCgroupPermissionsOnce(key, "Failed to configure cgroup permissions for agent process with PID %d: %v. gpu-monitoring module might not work properly", agent.pid, err)
+		} else {
+			cgroupPermissionWarnings.Delete(key)
 		}
 	}
 }

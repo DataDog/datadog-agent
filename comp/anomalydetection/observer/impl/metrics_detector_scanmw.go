@@ -59,8 +59,9 @@ func DefaultScanMWConfig() ScanMWConfig {
 // assigned once per scan (O(n log n)). After a changepoint, only the new segment
 // is scanned. Configuration is immutable; state is single-writer.
 type ScanMWDetector struct {
-	config ScanMWConfig
-	ready  bool
+	config    ScanMWConfig
+	slopeMode bool
+	ready     bool
 
 	series map[scanmwStateKey]*scanmwSeriesState
 	// Shared scratch avoids retaining a scan buffer per series and aggregation.
@@ -68,8 +69,17 @@ type ScanMWDetector struct {
 	workspace stableDetectorWorkspace
 
 	// Cache the discovered series list across Detect calls.
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
+}
+
+func (d *ScanMWDetector) effectiveConfig() any { return d.config }
+
+// NewSlopeScanMWDetector constructs a ScanMWDetector that runs on per-second
+// slopes (change per second) instead of raw values, for LINEAR-routed series.
+func NewSlopeScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
+	d := NewScanMWDetector(cfg)
+	d.slopeMode = true
+	return d
 }
 
 // NewScanMWDetector normalizes and copies configuration once at construction.
@@ -87,6 +97,14 @@ func NewScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
 	if cfg.MaxPoints < cfg.MinPoints {
 		logging.Warnf("ScanMW max_points=%d is below min_points=%d; using %d", cfg.MaxPoints, cfg.MinPoints, cfg.MinPoints)
 		cfg.MaxPoints = cfg.MinPoints
+	}
+	if cfg.MinSegment > cfg.MaxPoints/2 {
+		fallback := defaults.MinSegment
+		if fallback > cfg.MaxPoints/2 {
+			fallback = max(1, cfg.MaxPoints/2)
+		}
+		logging.Warnf("ScanMW min_segment=%d exceeds half of max_points=%d; using %d", cfg.MinSegment, cfg.MaxPoints, fallback)
+		cfg.MinSegment = fallback
 	}
 	if cfg.SignificanceThreshold <= 0 {
 		cfg.SignificanceThreshold = defaults.SignificanceThreshold
@@ -112,14 +130,20 @@ func (d *ScanMWDetector) Ready() bool { return d.ready }
 
 // DetectorPointWindow implements observer.DetectorPointWindowRequirement.
 func (d *ScanMWDetector) DetectorPointWindow() observer.DetectorPointWindow {
-	return observer.DetectorPointWindow{MinPoints: d.config.MinPoints, MaxPoints: d.config.MaxPoints}
+	extra := 0
+	if d.slopeMode {
+		extra = 1
+	}
+	return observer.DetectorPointWindow{
+		MinPoints: d.config.MinPoints + extra,
+		MaxPoints: d.config.MaxPoints + extra,
+	}
 }
 
 // Reset clears all per-series state for replay/reanalysis.
 func (d *ScanMWDetector) Reset() {
 	d.series = make(map[scanmwStateKey]*scanmwSeriesState)
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
 
@@ -133,8 +157,7 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 			delete(d.series, scanmwStateKey{ref: ref, agg: agg})
 		}
 	}
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements Detector. It discovers series, reads segment data,
@@ -144,29 +167,32 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 // Iteration pattern is the same as BOCPD (metrics_detector_bocpd.go Detect loop)
 // and ScanWelch — consider dedup if more scan-based detectors are added.
 func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if d.cachedRefs == nil || gen != d.cachedGen {
-		d.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), d.cachedRefs)
-		d.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.cachedRefs, dataTime)
+	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range d.cachedRefs {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
 		for _, agg := range aggregations[:numAggregations] {
+			if !d.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
 			sk := scanmwStateKey{ref: ref, agg: agg}
 
 			state, exists := d.series[sk]
-			if !exists && status.pointCount < d.config.MinPoints {
+			minRaw := d.config.MinPoints
+			if d.slopeMode {
+				minRaw++
+			}
+			if !exists && status.pointCount < minRaw {
 				continue
 			}
 			activated := !exists
@@ -186,8 +212,12 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 				continue
 			}
 
+			fetchMax := d.config.MaxPoints
+			if d.slopeMode {
+				fetchMax++
+			}
 			var seriesMeta *observer.Series
-			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, agg, d.scanBuf)
+			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, fetchMax, agg, d.scanBuf)
 			if state.segmentStartTime > 0 {
 				kept := d.scanBuf[:0]
 				for _, p := range d.scanBuf {
@@ -196,6 +226,9 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 					}
 				}
 				d.scanBuf = kept
+			}
+			if d.slopeMode {
+				d.scanBuf = computeSlopesInPlace(d.scanBuf)
 			}
 
 			if seriesMeta == nil || len(d.scanBuf) < d.config.MinPoints {
@@ -226,15 +259,18 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 // Returns (anomaly, changeIndex, found). Pure function over the input data.
 func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series, agg observer.Aggregate) (observer.Anomaly, int, bool) {
 	n := len(points)
+	minSeg := d.config.MinSegment
+	if minSeg <= 0 || minSeg > n/2 {
+		return observer.Anomaly{}, 0, false
+	}
 
 	values := d.workspace.valuesFromPoints(points)
 
 	// Efficient O(n log n) scan: assign ranks once, then slide the split point.
 	ranks, tieCorrection := d.workspace.assignRanks(values)
 
-	minSeg := d.config.MinSegment
 	var R1 float64
-	for i := 0; i < minSeg; i++ {
+	for i := range minSeg {
 		R1 += ranks[i]
 	}
 
@@ -314,6 +350,24 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 		return observer.Anomaly{}, 0, false
 	}
 
+	// Refine the changepoint boundary with capped CUSUM.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
+	}
+
 	changePtTime := points[bestK].Timestamp
 	score := -math.Log10(bestPValue)
 	if math.IsInf(score, 1) {
@@ -338,8 +392,35 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 			DeviationSigma: deviation,
 			PValue:         bestPValue,
 			EffectSize:     effectSize,
+			IsSlope:        d.slopeMode,
 		},
 	}
 
 	return anomaly, bestK, true
+}
+
+// computeSlopesInPlace converts ordered raw points into per-second slopes
+// (change per second), stamped at each step's end timestamp. Pairs with
+// non-positive dt or non-finite slopes are skipped.
+func computeSlopesInPlace(points []observer.Point) []observer.Point {
+	if len(points) < 2 {
+		return points[:0]
+	}
+	slopes := points[:0]
+	prev := points[0]
+	for i := 1; i < len(points); i++ {
+		cur := points[i]
+		dt := cur.Timestamp - prev.Timestamp
+		if dt > 0 {
+			slope := (cur.Value - prev.Value) / float64(dt)
+			if !math.IsNaN(slope) && !math.IsInf(slope, 0) {
+				slopes = append(slopes, observer.Point{
+					Timestamp: cur.Timestamp,
+					Value:     slope,
+				})
+			}
+		}
+		prev = cur
+	}
+	return slopes
 }

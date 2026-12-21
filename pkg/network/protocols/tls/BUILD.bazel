@@ -17,6 +17,7 @@ cgo_godefs(
 go_library(
     name = "tls",
     srcs = [
+        "hello.go",
         "tags.go",
         "tags_linux.go",
         "tags_nolinux.go",
@@ -30,8 +31,10 @@ go_library(
 dd_agent_go_test(
     name = "tls_test",
     srcs = [
+        "hello_test.go",
         "types_linux_test.go",
         "types_test.go",
     ],
     embed = [":tls"],
+    deps = ["@com_github_stretchr_testify//require"],
 )

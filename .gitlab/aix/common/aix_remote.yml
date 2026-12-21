@@ -50,7 +50,25 @@
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SITEOX_AIX_CI_RUNNER key > ~/.ssh/aix_ci_key || exit $?
     - chmod 600 ~/.ssh/aix_ci_key
-    - ssh-keyscan -p $AIX_PORT $AIX_HOST >> ~/.ssh/known_hosts
+    - |
+      keyscan_output=$(mktemp)
+      keyscan_error=$(mktemp)
+      for attempt in 1 2 3; do
+        if ssh-keyscan -T 10 -p "$AIX_PORT" "$AIX_HOST" >"$keyscan_output" 2>"$keyscan_error"; then
+          cat "$keyscan_output" >> ~/.ssh/known_hosts
+          rm -f "$keyscan_output" "$keyscan_error"
+          break
+        fi
+        echo "=== AIX: host-key scan failed (attempt $attempt/3), retrying ===" >&2
+        if [ "$attempt" -lt 3 ]; then
+          sleep $((attempt * 15))
+        else
+          echo "ERROR: cannot reach AIX host $AIX_HOST:$AIX_PORT after 3 attempts" >&2
+          cat "$keyscan_error" >&2
+          rm -f "$keyscan_output" "$keyscan_error"
+          exit 1
+        fi
+      done
     # Add the key to the ssh-agent so script steps don't need -i.
     - eval $(ssh-agent -s)
     - ssh-add ~/.ssh/aix_ci_key

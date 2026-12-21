@@ -88,6 +88,7 @@ dd_agent_go_test(
         "process_node_snapshot_test.go",
         "size_test.go",
         "utils_test.go",
+        "workload_profile_test.go",
     ],
     embed = [":activity_tree"],
     deps = select({
@@ -95,6 +96,7 @@ dd_agent_go_test(
             "//pkg/security/probe/procfs/procmaps",
             "//pkg/security/resolvers/path",
             "//pkg/security/secl/model",
+            "//pkg/security/utils",
             "@com_github_shirou_gopsutil_v4//process",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
@@ -104,6 +106,7 @@ dd_agent_go_test(
             "//pkg/security/probe/procfs/procmaps",
             "//pkg/security/resolvers/path",
             "//pkg/security/secl/model",
+            "//pkg/security/utils",
             "@com_github_shirou_gopsutil_v4//process",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",

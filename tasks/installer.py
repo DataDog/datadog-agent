@@ -6,7 +6,6 @@ import glob
 import hashlib
 import sys
 from os import getenv, makedirs, path
-from pathlib import PurePosixPath
 
 from invoke import task
 
@@ -88,12 +87,6 @@ def build(
 
     if no_cgo:
         env["CGO_ENABLED"] = "0"
-        if fips_backend == FipsBackend.msgo and install_path:
-            rpath = [f"{install_path}/embedded/lib"]  # OpenSSL is dlopen'ed from there at runtime
-            package_path = PurePosixPath(install_path).parent
-            if package_path.parent.name == "datadog-packages":
-                rpath.append(f"{package_path}/stable/embedded/lib")  # OpenSSL is dlopen'ed from there at upgrade time
-            ldflags += f" -r {':'.join(rpath)}"
     else:
         env["CGO_ENABLED"] = "1"
 
@@ -113,6 +106,7 @@ def build(
         check_deadcode=getenv("DEPLOY_AGENT") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 
@@ -136,11 +130,14 @@ def build_linux_script(ctx, flavor, version, bin_amd64, bin_arm64, output, packa
     install_script = install_script.replace('INSTALLER_ARM64_SHA256', bin_arm64_sha256)
     install_script = install_script.replace('PACKAGE_NAME', package)
 
-    if flavor in ("emr", "databricks", "dataproc"):
+    if flavor in ("emr", "databricks", "databricks-gpu", "dataproc"):
         install_script = install_script.replace(
             'DATADOG_AGENT_OPTIONAL_REMOVE_CMD',
             """
-if command -v dpkg >/dev/null && dpkg -s datadog-agent >/dev/null 2>&1; then
+# Keep the Agent already on the host when DD_NO_AGENT_INSTALL=true, since setup won't install one
+if [ "${DD_NO_AGENT_INSTALL:-}" = "true" ]; then
+  :
+elif command -v dpkg >/dev/null && dpkg -s datadog-agent >/dev/null 2>&1; then
   "${sudo_cmd[@]+"${sudo_cmd[@]}"}" datadog-agent purge >/dev/null 2>&1 || true
   "${sudo_cmd[@]+"${sudo_cmd[@]}"}" dpkg --purge datadog-agent >/dev/null 2>&1 || true
   DATADOG_AGENT_OPTIONAL_REMOVE_DEB_CMD
