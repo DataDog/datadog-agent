@@ -5,7 +5,7 @@ go 1.21
 replace github.com/DataDog/datadog-agent/pkg/security/secl => ../secl
 
 require (
-	github.com/DataDog/datadog-agent/pkg/security/secl v0.53.2-rc.19.0.20261210162643-15790572aaf9
+	github.com/DataDog/datadog-agent/pkg/security/secl v0.53.2-rc.19.0.20261218160253-b372ffe61a1a
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 )
 
