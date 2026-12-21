@@ -1010,11 +1010,11 @@ func TestAdaptiveSampler_TagBytesDropped(t *testing.T) {
 
 	require.NotNil(t, s.Process(testMsg(), tokens))
 
-	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags", "false").Get()
+	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags", "false", "sampling").Get()
 
 	require.Nil(t, s.Process(testMsg(), tokens))
 
-	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags", "false").Get()
+	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags", "false", "sampling").Get()
 	assert.Equal(t, float64(42), after-before)
 }
 
@@ -1032,13 +1032,13 @@ func TestAdaptiveSampler_TagBytesDroppedIncludesParsingExtra(t *testing.T) {
 
 	require.NotNil(t, s.Process(testMsg(), tokens))
 
-	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_extra", "false").Get()
+	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_extra", "false", "sampling").Get()
 
 	msg := testMsg()
 	msg.ParsingExtra.Tags = []string{"truncated:single_line", "multiline:aggregate"}
 	require.Nil(t, s.Process(msg, tokens))
 
-	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_extra", "false").Get()
+	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_extra", "false", "sampling").Get()
 	expected := float64(message.AppendTagMetadataBytes(10, []string{"truncated:single_line", "multiline:aggregate"}))
 	assert.Equal(t, expected, after-before)
 }
@@ -1057,11 +1057,11 @@ func TestAdaptiveSampler_TagBytesDroppedZeroWhenNoTags(t *testing.T) {
 
 	require.NotNil(t, s.Process(testMsg(), tokens))
 
-	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_zero", "false").Get()
+	before := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_zero", "false", "sampling").Get()
 
 	require.Nil(t, s.Process(testMsg(), tokens))
 
-	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_zero", "false").Get()
+	after := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_tags_zero", "false", "sampling").Get()
 	assert.Equal(t, float64(0), after-before, "no tag bytes tracked when base is 0 and no ParsingExtra tags")
 }
 
@@ -1080,16 +1080,16 @@ func TestAdaptiveSampler_DetectionOnly_TracksBytesWithoutDropping(t *testing.T) 
 
 	require.NotNil(t, s.Process(testMsg(), tokens))
 
-	beforeBytes := tlmAdaptiveSamplerBytesDropped.WithValues("test_detect", "true").Get()
-	beforeTagBytes := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_detect", "true").Get()
+	beforeBytes := tlmAdaptiveSamplerBytesDropped.WithValues("test_detect", "true", "tagging").Get()
+	beforeTagBytes := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_detect", "true", "tagging").Get()
 
 	msg := testMsg()
 	result := s.Process(msg, tokens)
 	require.NotNil(t, result, "detection-only must not drop messages")
 	assert.Contains(t, result.ParsingExtra.Tags, adaptiveSamplerNoisyLogTag)
 
-	afterBytes := tlmAdaptiveSamplerBytesDropped.WithValues("test_detect", "true").Get()
-	afterTagBytes := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_detect", "true").Get()
+	afterBytes := tlmAdaptiveSamplerBytesDropped.WithValues("test_detect", "true", "tagging").Get()
+	afterTagBytes := tlmAdaptiveSamplerTagBytesDropped.WithValues("test_detect", "true", "tagging").Get()
 
 	assert.Greater(t, afterBytes-beforeBytes, float64(0), "bytes_dropped should be tracked in detection-only mode")
 	assert.Equal(t, float64(20), afterTagBytes-beforeTagBytes, "tag_bytes_dropped should reflect baseBytesEstimate")
@@ -1207,9 +1207,9 @@ func TestAdaptiveSampler_ResolveSourceTag(t *testing.T) {
 
 		// Swap the source; the next drop must be attributed to the new value.
 		src = "after"
-		beforeDropped := tlmAdaptiveSamplerDropped.WithValues("after", "false").Get()
+		beforeDropped := tlmAdaptiveSamplerDropped.WithValues("after", "false", "sampling").Get()
 		require.Nil(t, s.Process(testMsg(), tokens))
-		assert.Equal(t, float64(1), tlmAdaptiveSamplerDropped.WithValues("after", "false").Get()-beforeDropped)
+		assert.Equal(t, float64(1), tlmAdaptiveSamplerDropped.WithValues("after", "false", "sampling").Get()-beforeDropped)
 	})
 }
 
@@ -1327,5 +1327,109 @@ func TestAdaptiveSampler_ExactIndexMatchesLinearScan(t *testing.T) {
 				require.Nil(t, got.exactIndex, "small tables should not build the index")
 			}
 		})
+	}
+}
+
+func TestAdaptiveSampler_ShadowPreservesMessagesAndProjectsSampling(t *testing.T) {
+	cfg := AdaptiveSamplerConfig{
+		MaxPatterns: 10, RateLimit: 1, BurstSize: 2, MatchThreshold: 0.9,
+		ProtectImportantLogs: true, TagPatternHash: true,
+		Exclude: []AdaptiveSamplerFilter{{Regex: regexp.MustCompile("excluded")}},
+	}
+	actual := NewAdaptiveSampler(cfg, staticSourceTag("shadow-parity"), 20)
+	cfg.Shadow = true
+	shadow := NewAdaptiveSampler(cfg, staticSourceTag("shadow-parity"), 20)
+	require.Zero(t, cap(shadow.entries), "idle shadow samplers should not reserve pattern storage")
+	now := time.Unix(100, 0)
+	actual.now = func() time.Time { return now }
+	shadow.now = func() time.Time { return now }
+	dropped := tlmAdaptiveSamplerDropped.WithValues("shadow-parity", "true", "shadow")
+	bytes := tlmAdaptiveSamplerBytesDropped.WithValues("shadow-parity", "true", "shadow")
+	tagBytes := tlmAdaptiveSamplerTagBytesDropped.WithValues("shadow-parity", "true", "shadow")
+	observed := tlmAdaptiveSamplerObservedLogs.WithValues("shadow-parity", "shadow")
+	observedBytes := tlmAdaptiveSamplerObservedBytes.WithValues("shadow-parity", "shadow")
+	observedTags := tlmAdaptiveSamplerObservedTagBytes.WithValues("shadow-parity", "shadow")
+	beforeDrops, beforeBytes, beforeTags := dropped.Get(), bytes.Get(), tagBytes.Get()
+	beforeObserved, beforeObservedBytes, beforeObservedTags := observed.Get(), observedBytes.Get(), observedTags.Get()
+	var wantDrops, wantBytes, wantTags, totalBytes, totalTags float64
+	contents := []string{"repeat 123", "repeat 456", "repeat 789", "repeat 101", "ERROR protected", "excluded repeat", "", "repeat 202"}
+	for i, content := range contents {
+		if i == len(contents)-1 {
+			now = now.Add(2 * time.Second)
+		}
+		msg := message.NewMessage([]byte(content), nil, message.StatusInfo, 42)
+		msg.RawDataLen = len(content) + 1
+		msg.ParsingExtra.Tags = []string{"user:original"}
+		baseline := message.NewMessage([]byte(content), nil, message.StatusInfo, 42)
+		baseline.RawDataLen = msg.RawDataLen
+		baseline.ParsingExtra.Tags = []string{"user:original"}
+		tagSize := float64(message.AppendTagMetadataBytes(20, msg.ParsingExtra.Tags))
+		if msg.HasContent() {
+			totalBytes += float64(msg.RawDataLen)
+			totalTags += tagSize
+		}
+		if actual.Process(baseline, tokenize(content)) == nil {
+			wantDrops++
+			wantBytes += float64(msg.RawDataLen)
+			wantTags += tagSize
+		}
+		snapshot := *msg
+		snapshot.ParsingExtra.Tags = append([]string(nil), msg.ParsingExtra.Tags...)
+		require.Same(t, msg, shadow.Process(msg, tokenize(content)))
+		assert.Equal(t, snapshot, *msg, "shadow must preserve content, tags, metadata and checkpoints")
+	}
+	require.Positive(t, wantDrops)
+	assert.Equal(t, wantDrops, dropped.Get()-beforeDrops)
+	assert.Equal(t, wantBytes, bytes.Get()-beforeBytes)
+	assert.Equal(t, wantTags, tagBytes.Get()-beforeTags)
+	assert.Equal(t, float64(len(contents)-1), observed.Get()-beforeObserved)
+	assert.Equal(t, totalBytes, observedBytes.Get()-beforeObservedBytes)
+	assert.Equal(t, totalTags, observedTags.Get()-beforeObservedTags)
+	assert.Nil(t, shadow.Flush())
+}
+
+func TestAdaptiveSampler_ShadowOptOutSkipsObservation(t *testing.T) {
+	source := "shadow-opt-out"
+	observed := tlmAdaptiveSamplerObservedLogs.WithValues(source, "shadow")
+	before := observed.Get()
+	sampler := NewAdaptiveSampler(AdaptiveSamplerConfig{
+		MaxPatterns:      10,
+		Shadow:           true,
+		IsShadowDisabled: func() bool { return true },
+	}, staticSourceTag(source), 0)
+
+	msg := testMsg()
+	require.Same(t, msg, sampler.Process(msg, tokenize("repeat 123")))
+	assert.Equal(t, before, observed.Get())
+	assert.Zero(t, cap(sampler.entries))
+}
+
+func TestAdaptiveSampler_ShadowDisabledSourceTotals(t *testing.T) {
+	disabled := false
+	s := NewAdaptiveSampler(AdaptiveSamplerConfig{
+		MaxPatterns: 10, BurstSize: 1, MatchThreshold: 0.9, Shadow: true,
+		IsSourceDisabled: func() bool { return disabled },
+	}, func() string {
+		if disabled {
+			return "shadow-disabled"
+		}
+		return "shadow-enabled"
+	}, 0)
+	for _, source := range []string{"shadow-enabled", "shadow-disabled"} {
+		disabled = source == "shadow-disabled"
+		observed := tlmAdaptiveSamplerObservedLogs.WithValues(source, "shadow")
+		projected := tlmAdaptiveSamplerDropped.WithValues(source, "true", "shadow")
+		beforeTotal, beforeDrops := observed.Get(), projected.Get()
+		for range 3 {
+			msg := testMsg()
+			require.Same(t, msg, s.Process(msg, tokenize("repeat 123")))
+			assert.Empty(t, msg.ParsingExtra.Tags)
+		}
+		assert.Equal(t, 3.0, observed.Get()-beforeTotal)
+		if disabled {
+			assert.Equal(t, 0.0, projected.Get()-beforeDrops)
+		} else {
+			assert.Equal(t, 2.0, projected.Get()-beforeDrops)
+		}
 	}
 }

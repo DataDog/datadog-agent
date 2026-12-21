@@ -90,6 +90,11 @@ func NewTokenizer(maxEvalBytes int) *Tokenizer {
 	}
 }
 
+// MaxInputBytes returns the configured byte window; a non-positive value is unlimited.
+// Consumers using a narrower window must tokenize that prefix independently:
+// truncating a wider token stream does not preserve token shapes at the boundary.
+func (t *Tokenizer) MaxInputBytes() int { return t.maxEvalBytes }
+
 // Tokenize returns freshly-allocated, caller-owned tokens and start indices,
 // safe to retain. It is the public API for callers that store tokens (config
 // samples, timestamp formats, sampler rules). The per-line preprocessing

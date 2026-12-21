@@ -50,10 +50,10 @@ func (s *NoopSampler) Flush() *message.Message {
 }
 
 var tlmAdaptiveSamplerDropped = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "dropped",
-	[]string{"log_source", "detection_only"}, "Number of log messages dropped by the adaptive sampler, or that would be dropped when detection_only is true")
+	[]string{"log_source", "detection_only", "mode"}, "Number of log messages dropped by the adaptive sampler, or that would be dropped when detection_only is true")
 
 var tlmAdaptiveSamplerBytesDropped = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "bytes_dropped",
-	[]string{"log_source", "detection_only"}, "Number of bytes dropped by the adaptive sampler, or that would be dropped when detection_only is true")
+	[]string{"log_source", "detection_only", "mode"}, "Number of bytes dropped by the adaptive sampler, or that would be dropped when detection_only is true")
 
 var tlmAdaptiveSamplerKept = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "kept",
 	[]string{"log_source"}, "Number of log messages emitted by the adaptive sampler")
@@ -71,7 +71,16 @@ var tlmAdaptiveSamplerProtected = telemetryimpl.GetCompatComponent().NewCounter(
 	[]string{"log_source"}, "Number of important log messages that bypassed adaptive sampling")
 
 var tlmAdaptiveSamplerTagBytesDropped = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "tag_bytes_dropped",
-	[]string{"log_source", "detection_only"}, "Estimated pre-tailer tag metadata bytes for logs dropped by the adaptive sampler, or that would be dropped when detection_only is true")
+	[]string{"log_source", "detection_only", "mode"}, "Estimated pre-tailer tag metadata bytes for logs dropped by the adaptive sampler, or that would be dropped when detection_only is true")
+
+// Observed totals count non-empty messages before source, filter and importance
+// bypasses. Raw bytes and pre-tailer tag estimates are separate, not billable bytes.
+var tlmAdaptiveSamplerObservedLogs = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "observed_logs",
+	[]string{"log_source", "mode"}, "Non-empty log messages observed before adaptive sampler bypasses")
+var tlmAdaptiveSamplerObservedBytes = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "observed_bytes",
+	[]string{"log_source", "mode"}, "Raw source bytes observed before adaptive sampler bypasses")
+var tlmAdaptiveSamplerObservedTagBytes = telemetryimpl.GetCompatComponent().NewCounter("logs_adaptive_sampler", "observed_tag_bytes",
+	[]string{"log_source", "mode"}, "Estimated pre-tailer tag metadata bytes observed before adaptive sampler bypasses")
 
 func adaptiveSamplerSampledCountTag(count int64) string {
 	return "adaptive_sampler_sampled_count:" + strconv.FormatInt(count, 10)
@@ -144,6 +153,11 @@ type AdaptiveSamplerConfig struct {
 	ProtectImportantLogs bool
 	// DetectionOnly tags messages that would be dropped, without dropping them.
 	DetectionOnly bool
+	// Shadow records sampling projections and forwards every message unchanged.
+	// It takes precedence over DetectionOnly and all sampler annotations.
+	Shadow bool
+	// IsShadowDisabled skips both shadow decisions and telemetry for a source that opts out.
+	IsShadowDisabled func() bool
 	// TagPatternHash tags messages with the hash of their structural pattern.
 	TagPatternHash bool
 	// Include limits adaptive sampling to messages matching at least one filter.
@@ -254,8 +268,14 @@ const UnknownSourceTag = "unknown"
 // baseBytesEstimate is the static portion of the ddtags byte count (source config
 // tags + sourcecategory), computed once at decoder construction time.
 func NewAdaptiveSampler(config AdaptiveSamplerConfig, sourceTag func() string, baseBytesEstimate int) *AdaptiveSampler {
+	initialCapacity := config.MaxPatterns
+	if config.Shadow {
+		// Shadow mode runs by default, including on idle sources. Grow the table
+		// as eligible patterns appear.
+		initialCapacity = 0
+	}
 	return &AdaptiveSampler{
-		entries:           make([]samplerEntry, 0, config.MaxPatterns),
+		entries:           make([]samplerEntry, 0, initialCapacity),
 		config:            config,
 		sourceTag:         sourceTag,
 		now:               time.Now,
@@ -405,6 +425,16 @@ func (s *AdaptiveSampler) recordSmartSeverityOutcome(outcome string) {
 	tlmAdaptiveSamplerOutcomes.Inc(s.appliedLevel.String(), outcome)
 }
 
+func (c *AdaptiveSamplerConfig) mode() string {
+	if c.Shadow {
+		return "shadow"
+	}
+	if c.DetectionOnly {
+		return "tagging"
+	}
+	return "sampling"
+}
+
 // Process applies credit-based rate limiting to the message.
 // Returns the message if allowed, nil if dropped.
 func (s *AdaptiveSampler) Process(msg *message.Message, tokens BorrowedTokens) *message.Message {
@@ -413,6 +443,14 @@ func (s *AdaptiveSampler) Process(msg *message.Message, tokens BorrowedTokens) *
 	if !msg.HasContent() {
 		return msg
 	}
+	if s.config.Shadow && s.config.IsShadowDisabled != nil && s.config.IsShadowDisabled() {
+		return msg
+	}
+	sourceTag := s.resolveSourceTag()
+	mode := s.config.mode()
+	tlmAdaptiveSamplerObservedLogs.Inc(sourceTag, mode)
+	tlmAdaptiveSamplerObservedBytes.Add(float64(msg.RawDataLen), sourceTag, mode)
+	tlmAdaptiveSamplerObservedTagBytes.Add(float64(message.AppendTagMetadataBytes(s.baseBytesEstimate, msg.ParsingExtra.Tags)), sourceTag, mode)
 	if !s.syncSmartSeverityState() && s.config.SmartSeverityProfilesEnabled {
 		s.applyProfileIfChanged(false)
 	}
@@ -422,9 +460,6 @@ func (s *AdaptiveSampler) Process(msg *message.Message, tokens BorrowedTokens) *
 	// raw is borrowed: used only for synchronous reads below. trackNewPattern
 	// clones before storing.
 	raw := tokens.Borrow()
-	// Resolve once per message: the closure reads through a lock, and every
-	// counter below tags with the same value.
-	sourceTag := s.resolveSourceTag()
 	if !s.shouldSample(msg, raw) {
 		tlmAdaptiveSamplerKept.Inc(sourceTag)
 		return msg
@@ -435,7 +470,7 @@ func (s *AdaptiveSampler) Process(msg *message.Message, tokens BorrowedTokens) *
 		return msg
 	}
 	now := s.now()
-	detectionOnly := s.config.DetectionOnly
+	detectionOnly := s.config.DetectionOnly || s.config.Shadow
 	passThrough := s.config.PassThrough
 
 	thresh := s.config.MatchThreshold
@@ -594,11 +629,16 @@ func (s *AdaptiveSampler) Flush() *message.Message {
 
 // updateForMatchedPattern runs after a log matched an existing pattern and credits
 // decided allow vs deny. It mutates msg tags and e.sampled:
+//   - Shadow: forward unchanged and reset e.sampled, without any annotations.
 //   - DetectionOnly: tag lines the credit bucket would reject (noisy_log, optional hash),
 //     and reset e.sampled (detection-only never accumulates “suppressed since last emit”).
 //   - Otherwise: on allow, attach adaptive_sampler_sampled_count from prior denials and
 //     reset e.sampled; on deny, increment e.sampled for a future allowed line.
 func (s *AdaptiveSampler) updateForMatchedPattern(e *samplerEntry, msg *message.Message, matchedTokens []Token, allow, detectionOnly bool) {
+	if s.config.Shadow {
+		e.sampled = 0
+		return
+	}
 	if detectionOnly {
 		if !allow {
 			s.appendPatternHashTagIfEnabled(msg, matchedTokens)
@@ -620,13 +660,13 @@ func (s *AdaptiveSampler) updateForMatchedPattern(e *samplerEntry, msg *message.
 // recordDrop runs when credits rejected a matched-pattern line
 // It records drop projection metrics (bytes + optional tag-byte estimate), with the
 // detection_only series tag distinguishing detection-only runs from real drops, then resolves
-// outcome: msg when DetectionOnly still forwards the line, nil on real drop.
+// outcome: msg when shadow or detection-only still forwards the line, nil on real drop.
 func (s *AdaptiveSampler) recordDrop(msg *message.Message, tb int, sourceTag string, detectionOnly bool) *message.Message {
 	detectionTag := strconv.FormatBool(detectionOnly)
-	tlmAdaptiveSamplerDropped.Add(1, sourceTag, detectionTag)
-	tlmAdaptiveSamplerBytesDropped.Add(float64(msg.RawDataLen), sourceTag, detectionTag)
+	tlmAdaptiveSamplerDropped.Add(1, sourceTag, detectionTag, s.config.mode())
+	tlmAdaptiveSamplerBytesDropped.Add(float64(msg.RawDataLen), sourceTag, detectionTag, s.config.mode())
 	if tb > 0 {
-		tlmAdaptiveSamplerTagBytesDropped.Add(float64(tb), sourceTag, detectionTag)
+		tlmAdaptiveSamplerTagBytesDropped.Add(float64(tb), sourceTag, detectionTag, s.config.mode())
 	}
 	if detectionOnly {
 		tlmAdaptiveSamplerKept.Inc(sourceTag)

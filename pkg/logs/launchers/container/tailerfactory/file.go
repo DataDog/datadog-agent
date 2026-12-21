@@ -170,6 +170,7 @@ func (tf *factory) makeDockerFileSource(source *sources.LogSource) (*sources.Log
 		AutoMultiLineSamples:          source.Config.AutoMultiLineSamples,
 		ExperimentalAdaptiveSampling:  source.Config.ExperimentalAdaptiveSampling,
 		ExperimentalNoisyLogDetection: source.Config.ExperimentalNoisyLogDetection,
+		ExperimentalNoisyLogDetectionShadowEnabled: source.Config.ExperimentalNoisyLogDetectionShadowEnabled,
 	})
 
 	// inform the file launcher that it should expect docker-formatted content
@@ -312,6 +313,7 @@ func (tf *factory) makeK8sFileSource(source *sources.LogSource) (*sources.LogSou
 			AutoMultiLineSamples:          source.Config.AutoMultiLineSamples,
 			ExperimentalAdaptiveSampling:  source.Config.ExperimentalAdaptiveSampling,
 			ExperimentalNoisyLogDetection: source.Config.ExperimentalNoisyLogDetection,
+			ExperimentalNoisyLogDetectionShadowEnabled: source.Config.ExperimentalNoisyLogDetectionShadowEnabled,
 		})
 
 	switch source.Config.Type {

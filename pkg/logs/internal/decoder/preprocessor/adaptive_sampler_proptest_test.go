@@ -303,3 +303,27 @@ func stringSlicesEqualAsSet(a, b []string) bool {
 	}
 	return true
 }
+
+// Shadow exercises the same credit/pattern transitions across refill and eviction,
+// while preserving every message regardless of tagging/hash settings.
+func TestAdaptiveSampler_ShadowUnchanged_Property(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		s := newSamplerForProptest(
+			float64(rapid.IntRange(1, 5).Draw(t, "burst")),
+			float64(rapid.IntRange(0, 5).Draw(t, "rate")),
+			rapid.Bool().Draw(t, "protect"))
+		s.config.MaxPatterns = 2
+		s.config.Shadow = true
+		s.config.DetectionOnly = rapid.Bool().Draw(t, "tagging")
+		s.config.TagPatternHash = true
+		t0 := time.Unix(100, 0)
+		var elapsed time.Duration
+		calls := rapid.SliceOfN(genSamplerCall(), 1, 50).Draw(t, "calls")
+		for _, call := range calls {
+			emitted, tags, content := runOneCall(s, t0, &elapsed, call)
+			if !emitted || !bytes.Equal(content, call.content) || strings.Join(tags, "\x00") != strings.Join(call.inputTags, "\x00") {
+				t.Fatalf("shadow modified a message: emitted=%v content=%q tags=%v; want content=%q tags=%v", emitted, content, tags, call.content, call.inputTags)
+			}
+		}
+	})
+}
