@@ -496,6 +496,7 @@ func newTestManagerV2(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookie
 		sampleRefreshReceived: atomic.NewUint64(0),
 		sampleRefreshHits:     atomic.NewUint64(0),
 		sampleRefreshMisses:   atomic.NewUint64(0),
+		agentOpensSkipped:     atomic.NewUint64(0),
 	}
 	return m, cookieMap
 }
@@ -3042,6 +3043,7 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 	m.sampleRefreshReceived = atomic.NewUint64(0)
 	m.sampleRefreshHits = atomic.NewUint64(0)
 	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
 	m.tagResolutionEventsDropped = atomic.NewUint64(0)
 	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
@@ -3096,6 +3098,7 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 	m.sampleRefreshReceived = atomic.NewUint64(0)
 	m.sampleRefreshHits = atomic.NewUint64(0)
 	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
 	m.tagResolutionEventsDropped = atomic.NewUint64(0)
 	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
