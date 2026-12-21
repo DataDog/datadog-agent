@@ -9,6 +9,7 @@ package com_datadoghq_script
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,7 +147,7 @@ func TestRunPredefinedScriptPassesEnvToScript(t *testing.T) {
 	assert.NotContains(t, outputs.ExecutedCommand, "v-7c1e")
 }
 
-func TestTestConnectionReportsScriptEnv(t *testing.T) {
+func TestTestConnectionReportsScriptEnvNamesOnly(t *testing.T) {
 	credentials := &privateconnection.PrivateCredentials{Tokens: []privateconnection.PrivateCredentialsToken{
 		{Name: "configFileLocation", Value: envScriptConfig},
 	}}
@@ -155,5 +156,8 @@ func TestTestConnectionReportsScriptEnv(t *testing.T) {
 	require.NoError(t, err)
 	outputs, ok := output.(*TestConnectionOutputs)
 	require.True(t, ok)
-	assert.Equal(t, "{{ parameters.token }}", outputs.AvailableScripts["env"].Env["TOKEN"])
+	assert.Equal(t, []string{"ALPHA", "TOKEN", "ZED"}, outputs.AvailableScripts["env"].EnvNames)
+	serialized, err := json.Marshal(outputs)
+	require.NoError(t, err)
+	assert.NotContains(t, string(serialized), "fixed")
 }
