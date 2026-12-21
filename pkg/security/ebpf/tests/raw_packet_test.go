@@ -9,6 +9,7 @@
 package tests
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,11 +25,12 @@ import (
 )
 
 const (
-	// Len tailCallInsts: 4
-	// Len headerInsts: 14
+	// in kernel instructions, a map pointer load counting as two
+	// Len tailCallInsts: 5
+	// Len headerInsts: 15
 	// Len filterInsts: 36
-	// Len footerInsts: 8
-	instLen = 62
+	// Len footerInsts: 9
+	instLen = 65
 )
 
 func testRawPacketFilter(t *testing.T, filters []rawpacket.Filter, progName string, expRetCode int64, expProgNum int, opts rawpacket.ProgOpts, catchCompilerError bool) {
@@ -400,6 +402,27 @@ func TestRawPacketRuleRateLimit(t *testing.T) {
 		testRawPacketFilterOnVM(t, vm, filters, "test/raw_packet_tail_calls", sent, 2, opts, true)
 		assert.Equal(t, period|1, limiter(t, limiters, 1), "second rule not counted")
 	})
+}
+
+func TestRawPacketMaxProgSize(t *testing.T) {
+	var filters []rawpacket.Filter
+	for i := range rawpacket.MaxDropActionFilters {
+		filters = append(filters, rawpacket.Filter{
+			RuleID:    fmt.Sprintf("rule_%d", i),
+			BPFFilter: "greater 100",
+		})
+	}
+
+	// small filters, each with its rate limiter map pointer load, pack the most two-slot instructions in a program
+	opts := rawpacket.DefaultProgOpts()
+	opts.WithRateLimiter(4, 10)
+
+	progSpecs, err := rawpacket.FiltersToProgramSpecs(1, 2, filters, opts)
+	require.NoError(t, err)
+
+	for _, progSpec := range progSpecs {
+		assert.LessOrEqual(t, int(progSpec.Instructions.Size()/asm.InstructionSize), opts.MaxProgSize, progSpec.Name)
+	}
 }
 
 func TestRawPacketDropAction(t *testing.T) {

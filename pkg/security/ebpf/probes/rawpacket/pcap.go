@@ -312,6 +312,11 @@ func FilterToInsts(index int, filter Filter, opts ProgOpts) (asm.Instructions, e
 	return insts, nil
 }
 
+// the kernel limit counts a 64-bit immediate load, like a map pointer, as two instructions
+func insnCnt(insts asm.Instructions) int {
+	return int(insts.Size() / asm.InstructionSize)
+}
+
 // we want to create progs like that
 // prog1 -> prog2 -> ... -> progN
 //
@@ -346,7 +351,7 @@ func filtersToProgs(filters []Filter, opts ProgOpts, headerInsts, footerInsts as
 		}
 
 		// single program exceeded the limit
-		if len(headerInsts)+len(filterInsts)+len(tailCallInsts)+len(footerInsts) > opts.MaxProgSize {
+		if insnCnt(headerInsts)+insnCnt(filterInsts)+insnCnt(tailCallInsts)+insnCnt(footerInsts) > opts.MaxProgSize {
 			mErr = multierror.Append(mErr, fmt.Errorf("max number of intructions exceeded for rule `%s`", filter.RuleID))
 			continue
 		}
@@ -355,7 +360,7 @@ func filtersToProgs(filters []Filter, opts ProgOpts, headerInsts, footerInsts as
 			header = true
 		}
 		// max size exceeded, generate a new tail call
-		if len(progInsts[tailCalls])+len(filterInsts)+len(tailCallInsts)+len(footerInsts) > opts.MaxProgSize {
+		if insnCnt(progInsts[tailCalls])+insnCnt(filterInsts)+insnCnt(tailCallInsts)+insnCnt(footerInsts) > opts.MaxProgSize {
 			// check if the max number of tail calls has been reached
 			if opts.MaxTailCalls != 0 && tailCalls >= opts.MaxTailCalls {
 				mErr = multierror.Append(mErr, fmt.Errorf("maximum allowed tail calls reach: %d vs %d", tailCalls, opts.MaxTailCalls))
