@@ -144,6 +144,10 @@ func TestScrubberValueSpans(t *testing.T) {
 		{[]string{"--password", "--api_key", "tokenfile", "abc"}, []string{"--password", "********", "********", "********"}},
 		{[]string{"--password", "--api_key", "tokenfile", "secretname", "VALUE"}, []string{"--password", "********", "********", "********", "********"}},
 		{[]string{"--password", "secretX", "--token", "api_keyZ", "VALUE"}, []string{"--password", "********", "--token", "********", "********"}},
+		{[]string{"mysql --password --db_password KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"app", "--token", "--refresh_token", "RT"}, []string{"app", "--token", "********", "********"}},
+		{[]string{"--password", "secretX", "secretY", "tokenZ", "VALUE"}, []string{"--password", "********", "secretY", "********", "********"}},
+		{[]string{"mysql --password --token tokenfile abc"}, []string{"mysql", "--password", "********", "********", "********"}},
 	} {
 		assert.Equal(t, tt.want, scrubber.ScrubCommand(tt.in), "ScrubCommand(%q)", tt.in)
 	}
