@@ -52,7 +52,7 @@ func jsonStringLen(s string) int {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
-		n += runeLen(r, size, 6)
+		n += runeLen(r, size)
 		i += size
 	}
 	return n
@@ -68,16 +68,16 @@ func jsonContentLen(s []byte) int {
 			continue
 		}
 		r, size := utf8.DecodeRune(s[i:])
-		n += runeLen(r, size, len(string(utf8.RuneError)))
+		n += runeLen(r, size)
 		i += size
 	}
 	return n
 }
 
-func runeLen(r rune, size, invalid int) int {
+func runeLen(r rune, size int) int {
 	switch {
 	case r == utf8.RuneError && size == 1:
-		return invalid
+		return utf8.RuneLen(utf8.RuneError)
 	case r == ' ' || r == ' ':
 		return 6
 	default:
