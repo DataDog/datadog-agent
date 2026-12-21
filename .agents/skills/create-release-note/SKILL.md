@@ -94,10 +94,10 @@ Release note content must follow these rules:
 
 ### Step 4: Verify
 
-Validate the new file locally with the RST release note linter:
+Run the release note linter to validate:
 
 ```bash
-dda inv linter.rst-releasenotes --files=<path-to-new-note.yaml>
+dda inv linter.releasenote
 ```
 
 This checks:
@@ -106,10 +106,6 @@ This checks:
 - No empty items
 - Valid RST formatting (no Markdown patterns)
 - No Markdown links `[text](url)`, headers `#`, or single-backtick code
-
-`dda inv linter.releasenote` checks whether a PR needs and contains a release
-note, then runs `reno lint`. It skips outside a PR context, so it does not
-replace the local file validation above.
 
 If linting fails, fix the issues and re-run.
 
