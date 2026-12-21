@@ -135,11 +135,8 @@ func Parse(line []byte) (SyslogMessage, error) {
 	// --- Extract PRI (find '>') ---
 	// PRI is at most 5 chars: '<' + 3 digits + '>'. Cap scan at 5.
 	gtPos := -1
-	limit := len(line)
-	if limit > 5 {
-		limit = 5
-	}
-	for i := 0; i < limit; i++ {
+	limit := min(len(line), 5)
+	for i := range limit {
 		if line[i] == '>' {
 			gtPos = i
 			break
@@ -603,7 +600,7 @@ func parseBSDTag(msg *SyslogMessage, rest []byte) {
 	// Scan for the first TAG delimiter: '[', ':', or ' '.
 	delimIdx := -1
 	delimChar := byte(0)
-	for i := 0; i < len(rest); i++ {
+	for i := range rest {
 		if rest[i] == '[' || rest[i] == ':' || rest[i] == ' ' {
 			delimIdx = i
 			delimChar = rest[i]

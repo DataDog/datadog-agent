@@ -46,7 +46,7 @@ func TestShouldLogNewCheck(t *testing.T) {
 	mockConfig := configmock.New(t)
 	setUp(mockConfig)
 
-	for idx := 0; idx < 10; idx++ {
+	for idx := range 10 {
 		fakeID := checkid.ID(fmt.Sprintf("testcheck %d", idx))
 
 		shouldLog, lastVerboseLog := shouldLogCheck(fakeID)
@@ -93,7 +93,7 @@ func TestShouldLogInitialCheckLoggingSeries(t *testing.T) {
 	mockConfig := configmock.New(t)
 	setUp(mockConfig)
 
-	for idx := 0; idx < 5; idx++ {
+	for idx := range 5 {
 		testCheck := newTestCheck(fmt.Sprintf("testcheck %d", idx))
 
 		for logIdx := 1; logIdx < 61; logIdx++ {

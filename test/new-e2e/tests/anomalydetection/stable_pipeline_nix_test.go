@@ -177,7 +177,7 @@ func stablePipelineJournalCursor(s observerTestSuite) string {
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		out, err := s.Env().RemoteHost.Execute("sudo journalctl -u datadog-agent -n 0 --show-cursor --no-pager")
 		require.NoError(c, err, "read journal cursor")
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if value, found := strings.CutPrefix(line, "-- cursor: "); found {
 				fields := strings.Fields(value)
 				if len(fields) > 0 {
@@ -206,7 +206,7 @@ func stablePipelineJournalAfter(s observerTestSuite, cursor string) string {
 
 func countStablePipelineAnomalies(journal, metric string) int {
 	count := 0
-	for _, line := range strings.Split(journal, "\n") {
+	for line := range strings.SplitSeq(journal, "\n") {
 		if isAcceptedAnomalyLine(line, metric) {
 			count++
 		}
@@ -215,7 +215,7 @@ func countStablePipelineAnomalies(journal, metric string) int {
 }
 
 func findAcceptedAnomalyLine(journal, metric string) string {
-	for _, line := range strings.Split(journal, "\n") {
+	for line := range strings.SplitSeq(journal, "\n") {
 		if isAcceptedAnomalyLine(line, metric) {
 			return line
 		}
@@ -227,7 +227,7 @@ func isAcceptedAnomalyLine(line, metric string) bool {
 	if !strings.Contains(line, stablePipelineAcceptedMarker) {
 		return false
 	}
-	for _, field := range strings.Fields(line) {
+	for field := range strings.FieldsSeq(line) {
 		if strings.HasPrefix(field, "source="+metric+":") || strings.HasPrefix(field, "source="+metric+"{") {
 			return true
 		}
@@ -238,7 +238,7 @@ func isAcceptedAnomalyLine(line, metric string) bool {
 func telemetryCounterValue(telemetryOutput, metric string, tags map[string]string) (float64, bool) {
 	var total float64
 	found := false
-	for _, line := range strings.Split(telemetryOutput, "\n") {
+	for line := range strings.SplitSeq(telemetryOutput, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || !matchesTelemetryName(trimmed, metric) {
 			continue
@@ -266,10 +266,10 @@ func telemetryCounterValue(telemetryOutput, metric string, tags map[string]strin
 }
 
 func matchesTelemetryName(line, metric string) bool {
-	open := strings.Index(line, "{")
+	before, _, ok := strings.Cut(line, "{")
 	name := line
-	if open >= 0 {
-		name = line[:open]
+	if ok {
+		name = before
 	}
 	name = strings.TrimSuffix(name, "_total")
 	snake := strings.ReplaceAll(metric, ".", "_")
@@ -283,7 +283,7 @@ func matchesTelemetryName(line, metric string) bool {
 
 func telemetryLineHasTags(tagsText string, want map[string]string) bool {
 	observed := make(map[string]string)
-	for _, pair := range strings.Split(tagsText, ",") {
+	for pair := range strings.SplitSeq(tagsText, ",") {
 		key, value, found := strings.Cut(pair, "=")
 		if !found {
 			continue

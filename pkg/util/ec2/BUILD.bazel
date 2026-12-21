@@ -39,6 +39,7 @@ dd_agent_go_test(
         "ec2_test.go",
         "network_test.go",
         "spot_test.go",
+        "test_offline_test.go",
     ],
     data = ["payloads/instance_indentity.json"],
     embed = [":ec2"],

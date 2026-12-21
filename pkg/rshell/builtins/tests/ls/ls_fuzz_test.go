@@ -140,7 +140,7 @@ func FuzzLsRecursive(f *testing.F) {
 		dir, cleanup := testutil.FuzzIterDir(t, tmpRoot, &counter)
 		defer cleanup()
 		current := dir
-		for i := int64(0); i < depth; i++ {
+		for range depth {
 			subdir := filepath.Join(current, "sub")
 			if err := os.Mkdir(subdir, 0755); err != nil {
 				t.Fatal(err)

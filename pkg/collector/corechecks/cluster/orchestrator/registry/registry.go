@@ -40,6 +40,8 @@ type Resource struct {
 	Resource string
 	// Kind is the resource kind. Discovery sets the kind of custom resources.
 	Kind string
+	// ClusterScoped reports whether a custom resource is cluster-scoped. Discovery sets it.
+	ClusterScoped bool
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
 	NodeType pkgorchestratormodel.NodeType
 
@@ -106,8 +108,6 @@ type Processing struct {
 	Processor processors.ListProcessor
 	// IsMetadataProducer reports whether the processor sends a structured metadata payload.
 	IsMetadataProducer bool
-	// IsGeneric reports whether the resource is sent as an unstructured object, without a payload envelope.
-	IsGeneric bool
 }
 
 // LegacyProcessing returns how the existing pipeline processes a version of the resource. A resource without a
@@ -117,8 +117,7 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 	if r.NewProcessor != nil {
 		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
-	isGeneric := !r.IsCustomResource()
-	return Processing{Processor: processors.NewHandlerListProcessor(&k8sProcessors.CRHandlers{IsGenericResource: isGeneric}), IsGeneric: isGeneric}
+	return Processing{Processor: processors.NewHandlerListProcessor(k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource()))}
 }
 
 // NewInformer returns the informer that watches a version of the resource.
@@ -127,7 +126,7 @@ func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr sch
 	case r.Watch.Informer != nil:
 		return r.Watch.Informer(f, gvr)
 	case r.NewProcessor == nil:
-		return dynamicInformer(f, gvr)
+		return dynamicInformer(f, gvr, r.ClusterScoped)
 	default:
 		return typedInformer(f, gvr)
 	}

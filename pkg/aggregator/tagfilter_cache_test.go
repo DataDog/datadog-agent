@@ -18,7 +18,7 @@ import (
 
 func TestReverseCacheRingAddBelowCapacity(t *testing.T) {
 	r := reverseCacheRing{capacity: defaultReverseCacheCapacity}
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		evicted, didEvict := r.add(ckey.ContextKey(i))
 		assert.False(t, didEvict, "should not evict before full")
 		assert.Equal(t, ckey.ContextKey(0), evicted)
@@ -29,7 +29,7 @@ func TestReverseCacheRingAddBelowCapacity(t *testing.T) {
 func TestReverseCacheRingEvictsOldest(t *testing.T) {
 	r := reverseCacheRing{capacity: defaultReverseCacheCapacity}
 	// Fill the ring
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		r.add(ckey.ContextKey(i))
 	}
 
@@ -46,12 +46,12 @@ func TestReverseCacheRingEvictsOldest(t *testing.T) {
 
 func TestReverseCacheRingEvictsInOrder(t *testing.T) {
 	r := reverseCacheRing{capacity: defaultReverseCacheCapacity}
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		r.add(ckey.ContextKey(i))
 	}
 
 	// Wrap around fully and verify FIFO eviction order
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		evicted, didEvict := r.add(ckey.ContextKey(1000 + i))
 		require.True(t, didEvict)
 		assert.Equal(t, ckey.ContextKey(i), evicted, "eviction %d should evict key %d", i, i)
@@ -73,7 +73,7 @@ func TestReverseCacheRingForEach(t *testing.T) {
 
 func TestReverseCacheRingForEachAfterWrap(t *testing.T) {
 	r := reverseCacheRing{capacity: defaultReverseCacheCapacity}
-	for i := 0; i < defaultReverseCacheCapacity+5; i++ {
+	for i := range defaultReverseCacheCapacity + 5 {
 		r.add(ckey.ContextKey(i))
 	}
 
@@ -100,7 +100,7 @@ func TestReverseCacheRingForEachEmpty(t *testing.T) {
 
 func TestReverseCacheRingCountNeverExceedsCapacity(t *testing.T) {
 	r := reverseCacheRing{capacity: defaultReverseCacheCapacity}
-	for i := 0; i < defaultReverseCacheCapacity*3; i++ {
+	for i := range defaultReverseCacheCapacity * 3 {
 		r.add(ckey.ContextKey(i))
 		assert.LessOrEqual(t, r.count, uint(defaultReverseCacheCapacity))
 	}
@@ -132,12 +132,12 @@ func TestTagFilterCacheMultiplePreFilterSamePostFilter(t *testing.T) {
 	sc := newTagFilterCache(defaultReverseCacheCapacity)
 
 	postKey := ckey.ContextKey(100)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
 	// All pre-filter keys should be retrievable
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		got, ok := sc.get(ckey.ContextKey(i))
 		require.True(t, ok, "pre-filter key %d should exist", i)
 		assert.Equal(t, postKey, got.contextKey)
@@ -148,14 +148,14 @@ func TestTagFilterCacheDeleteRemovesForwardEntries(t *testing.T) {
 	sc := newTagFilterCache(defaultReverseCacheCapacity)
 
 	postKey := ckey.ContextKey(100)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
 	// Delete by post-filter key should remove all forward entries
 	sc.delete(postKey)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		_, ok := sc.get(ckey.ContextKey(i))
 		assert.False(t, ok, "pre-filter key %d should be gone after delete", i)
 	}
@@ -175,12 +175,12 @@ func TestTagFilterCacheEvictsOldestPreFilterAtCapacity(t *testing.T) {
 
 	postKey := ckey.ContextKey(500)
 	// Fill ring to capacity
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
 	// All should be present
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		_, ok := sc.get(ckey.ContextKey(i))
 		assert.True(t, ok, "key %d should exist before eviction", i)
 	}
@@ -208,11 +208,11 @@ func TestTagFilterCacheEvictionContinuity(t *testing.T) {
 	total := defaultReverseCacheCapacity + defaultReverseCacheCapacity/2 // 1.5x capacity
 	evicted := total - defaultReverseCacheCapacity                       // first half-capacity should be evicted
 
-	for i := 0; i < total; i++ {
+	for i := range total {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
-	for i := 0; i < evicted; i++ {
+	for i := range evicted {
 		_, ok := sc.get(ckey.ContextKey(i))
 		assert.False(t, ok, "key %d should have been evicted", i)
 	}
@@ -225,13 +225,13 @@ func TestTagFilterCacheEvictionContinuity(t *testing.T) {
 func TestTagFilterCacheClear(t *testing.T) {
 	sc := newTagFilterCache(defaultReverseCacheCapacity)
 	postKey := ckey.ContextKey(100)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
 	sc.clear()
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		_, ok := sc.get(ckey.ContextKey(i))
 		assert.False(t, ok, "key %d should be gone after clear", i)
 	}
@@ -274,7 +274,7 @@ func TestTagFilterCacheDeleteAfterEviction(t *testing.T) {
 	postKey := ckey.ContextKey(500)
 
 	// Fill past capacity so some entries are evicted
-	for i := 0; i < defaultReverseCacheCapacity+10; i++ {
+	for i := range defaultReverseCacheCapacity + 10 {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 
@@ -292,13 +292,13 @@ func TestTagFilterCacheEvictionTelemetry(t *testing.T) {
 	before := tlmFilteredTagsCacheEvict.Get()
 
 	// Fill ring to capacity — no evictions yet
-	for i := 0; i < defaultReverseCacheCapacity; i++ {
+	for i := range defaultReverseCacheCapacity {
 		sc.add(ckey.ContextKey(i), tagFilterCacheEntry{contextKey: postKey})
 	}
 	assert.Equal(t, before, tlmFilteredTagsCacheEvict.Get(), "no evictions before capacity reached")
 
 	// Add 10 more — each should evict one entry
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		sc.add(ckey.ContextKey(defaultReverseCacheCapacity+i), tagFilterCacheEntry{contextKey: postKey})
 	}
 	assert.Equal(t, before+10, tlmFilteredTagsCacheEvict.Get(), "should count 10 evictions")

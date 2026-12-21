@@ -163,6 +163,16 @@ func (s *DriverEventSubscriber) GetAndFlush() ([]model.DriverEvent, error) {
 	}
 }
 
+// Err reports whether the subscriber has stopped without consuming queued events.
+func (s *DriverEventSubscriber) Err() error {
+	select {
+	case <-s.done:
+		return errDriverEventSubscriberStopped
+	default:
+		return nil
+	}
+}
+
 // Stop terminates the kernel reader and waits for the subscriber to exit.
 func (s *DriverEventSubscriber) Stop() {
 	s.stopOnce.Do(func() {

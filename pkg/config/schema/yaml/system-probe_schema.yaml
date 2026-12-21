@@ -579,7 +579,7 @@ properties:
       darwin_connection_tracer_backend:
         node_type: setting
         type: string
-        default: ebpfless
+        default: auto
         enum:
         - ebpfless
         - nstat
@@ -636,6 +636,18 @@ properties:
         format: duration
         tags:
         - golang_type:duration
+      cert_collection_max_tracked_certs:
+        node_type: setting
+        type: integer
+        default: 4096
+        comment: |-
+          Maximum number of distinct TLS certificates, sent or received, that TLS
+          certificate collection tracks at once. When unset or not positive, it is
+          the larger of 4096 and system_probe_config.max_tracked_connections / 32.
+          A set value is capped at the larger of 65536 and
+          system_probe_config.max_tracked_connections / 32.
+        tags:
+        - golang_type:int64
       closed_buffer_wakeup_count:
         node_type: setting
         type: integer

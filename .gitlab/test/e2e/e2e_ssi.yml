@@ -22,6 +22,8 @@
         - comp/core/workloadmeta/collectors/internal/kubeapiserver/**/*
         - comp/languagedetection/**/*
         - pkg/ssi/**/*
+        - comp/instrumentation/apm/**/*
+        - comp/instrumentation/common/apm_store.go
       compare_to: $COMPARE_TO_BRANCH
 
 .new-e2e_ssi:
