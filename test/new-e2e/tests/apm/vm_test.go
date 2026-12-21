@@ -492,6 +492,9 @@ func (s *VMFakeintakeSuite) TestAPMModeEdge() {
 // TODO: TestAPMMode with DD_APM_MODE env var configured
 
 func (s *VMFakeintakeSuite) TestSIGTERM() {
+	if s.adp {
+		wakeRelocatedTraceAgent(s.T(), s.Env().RemoteHost)
+	}
 	output := s.Env().RemoteHost.MustExecute("cat /opt/datadog-agent/run/trace-agent.pid")
 	pid, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
 	s.Require().NoError(err, "failed to parse trace-agent pid")

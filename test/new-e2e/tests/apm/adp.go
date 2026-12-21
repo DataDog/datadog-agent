@@ -98,6 +98,18 @@ func assertADPOwnsTraceReceiver(t *testing.T, host *components.RemoteHost, conta
 	}
 }
 
+// wakeRelocatedTraceAgent makes sure the trace-agent process runs behind ADP. The trace-agent is socket-activated:
+// trace-loader holds its receiver and only execs the trace-agent on the first connection. With ADP serving the trace
+// intake itself, nothing may have connected yet, so tests that act on the trace-agent process connect first.
+func wakeRelocatedTraceAgent(t *testing.T, host *components.RemoteHost) {
+	t.Helper()
+	_, _ = host.Execute(fmt.Sprintf("curl -s -m 5 -o /dev/null http://127.0.0.1:%d/info", adpTraceAgentPort))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		_, err := host.Execute("test -s /opt/datadog-agent/run/trace-agent.pid")
+		assert.NoError(c, err, "trace-agent.pid not written yet")
+	}, 1*time.Minute, 2*time.Second, "the trace-agent did not start behind ADP")
+}
+
 // nativeTraceIntakeOn matches the setting in the flat or nested JSON output of `agent-data-plane config --json`.
 var nativeTraceIntakeOn = regexp.MustCompile(`"(data_plane\.experimental\.apm\.)?native_trace_intake"\s*:\s*true`)
 
