@@ -90,7 +90,8 @@ kmt_setup_env_sysprobe_x64:
     - !reference [.kmt_new_profile]
     - !reference [.write_ssh_key_file]
   script:
-    - bazel build --remote_download_toplevel //bazel/kmt:sysprobe_tar //test/new-e2e/system-probe/connector
+    # Keep Go test symbols: USM Go-TLS tests attach uprobes to crypto/tls.(*Conn).* in the test binary itself.
+    - bazel build --remote_download_toplevel --//bazel/rules/go:keep_test_symbols //bazel/kmt:sysprobe_tar //test/new-e2e/system-probe/connector
     - BAZEL_BIN="$(bazel info bazel-bin)"
     - install -m 0755 "$BAZEL_BIN/test/new-e2e/system-probe/connector/connector_/connector" "$CI_PROJECT_DIR/connector-${ARCH}"
     # upload tests and connector

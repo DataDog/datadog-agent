@@ -702,7 +702,12 @@ def _prepare(
     use_container = _check_local_kmt_host(arch_obj)
     paths.arch_dir.mkdir(exist_ok=True, parents=True)
     bundle = "secagent" if component == "security-agent" else "sysprobe"
-    flags = [f"--//bazel/kmt:packages={packages}"] if component == "system-probe" and packages else []
+    flags: list[str] = []
+    if component == "system-probe":
+        # USM Go-TLS tests attach uprobes to crypto/tls.(*Conn).* in the test binary itself.
+        flags.append("--//bazel/rules/go:keep_test_symbols")
+        if packages:
+            flags.append(f"--//bazel/kmt:packages={packages}")
     target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
     if use_container:
         container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()

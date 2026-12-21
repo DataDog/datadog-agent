@@ -554,7 +554,12 @@ class TestLocalBazelPrepare(unittest.TestCase):
             ):
                 kmt._prepare(ctx, "st", "system-probe", amd64, packages="./pkg/ebpf", compile_only=True)
                 mock_bazel.assert_called_once_with(
-                    "run", "--//bazel/kmt:packages=./pkg/ebpf", "//bazel/kmt:install_sysprobe_x86_64", "--", destdir
+                    "run",
+                    "--//bazel/rules/go:keep_test_symbols",
+                    "--//bazel/kmt:packages=./pkg/ebpf",
+                    "//bazel/kmt:install_sysprobe_x86_64",
+                    "--",
+                    destdir,
                 )
                 mock_get_compiler.assert_not_called()
 
@@ -574,7 +579,7 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 kmt._prepare(ctx, "st", "system-probe", arm64, packages="./pkg/ebpf", compile_only=True)
                 mock_get_compiler.assert_called_once_with(ctx)
                 mock_get_compiler.return_value.exec.assert_called_once_with(
-                    f"bazel run --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
+                    f"bazel run --//bazel/rules/go:keep_test_symbols --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
                     run_dir=kmt.CONTAINER_AGENT_PATH,
                     buildbarn_token=True,
                 )
