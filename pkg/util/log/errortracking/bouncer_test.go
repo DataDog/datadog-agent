@@ -105,7 +105,7 @@ func TestBouncer_PerPCIndependent(t *testing.T) {
 func TestBouncer_DisabledWindowPassesThrough(t *testing.T) {
 	b := NewBouncer(0, 0)
 	now := time.Now()
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		suppressed, count, _ := b.Observe(0xCAFE, now.Add(time.Duration(i)*time.Second))
 		assert.False(t, suppressed, "disabled window must never suppress (i=%d)", i)
 		assert.Equal(t, uint32(1), count, "disabled window count (i=%d)", i)
@@ -119,12 +119,11 @@ func TestBouncer_RaceFree_ConcurrentObserve(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for g := 0; g < goroutines; g++ {
-		g := g
+	for g := range goroutines {
 		go func() {
 			defer wg.Done()
 			now := time.Now()
-			for i := 0; i < perGoroutine; i++ {
+			for i := range perGoroutine {
 				pc := uint64(g*1000 + i%50) // some overlap to exercise the suppress path
 				b.Observe(pc, now)
 			}

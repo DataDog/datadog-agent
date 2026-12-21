@@ -234,7 +234,7 @@ func newDispatchingEnv(t *testing.T, configs []integration.Config) *dispatchingE
 	ac, _ := env.startAutodiscovery()
 	ac.AddConfigProvider(env.source, true, env.pollInterval)
 
-	handler, err := clusterchecks.NewHandler(ac, taggerComp)
+	handler, err := clusterchecks.NewHandler(ac, taggerComp, nil)
 	require.NoError(t, err)
 	env.handler = handler
 	env.serveClusterAgentAPI()
@@ -459,6 +459,10 @@ func (s *recordingScheduler) Unschedule(configs []integration.Config) {
 }
 
 func (*recordingScheduler) Stop() {}
+
+func (*recordingScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
+}
 
 func (s *recordingScheduler) instances() []string {
 	s.m.Lock()

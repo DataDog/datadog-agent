@@ -89,6 +89,10 @@ type SafeDevice interface {
 	// ReadWritePRM_v1 performs a raw PRM read or write with TLV data.
 	//nolint:revive // Maintaining consistency with go-nvml API naming
 	ReadWritePRM_v1(buffer *nvml.PRMTLV_v1) error
+	// ReadPRMCounters_v1 reads the given typed PRM counters for a local port.
+	// Individual counters carry their own status in CounterValue.Status.
+	//nolint:revive // Maintaining consistency with go-nvml API naming
+	ReadPRMCounters_v1(counters []nvml.PRMCounterId, localPort int) ([]nvml.PRMCounter_v1, error)
 	// GetGpuInstanceId returns the GPU instance ID for MIG devices
 	//nolint:revive // Maintaining consistency with go-nvml API naming
 	GetGpuInstanceId() (int, error)
@@ -732,7 +736,7 @@ func (d *DeviceInfo) fillNVLinkDataFromNVML(dev SafeDevice) {
 		return
 	}
 
-	linkCount, err := nvmlFieldValueToInt(fields[0])
+	linkCount, err := FieldValueToInt(fields[0])
 	if err != nil {
 		singleton.logDeviceWarning(d.UUID, "cannot parse NVLink link count: %v", err)
 		return
@@ -758,7 +762,8 @@ func (d *DeviceInfo) fillNVLinkDataFromNVML(dev SafeDevice) {
 	}
 }
 
-func nvmlFieldValueToInt(fv nvml.FieldValue) (int, error) {
+// FieldValueToInt decodes an integer NVML field value.
+func FieldValueToInt(fv nvml.FieldValue) (int, error) {
 	switch nvml.ValueType(fv.ValueType) {
 	case nvml.VALUE_TYPE_UNSIGNED_INT:
 		return int(binary.LittleEndian.Uint32(fv.Value[:4])), nil
@@ -898,7 +903,7 @@ func (d *DeviceInfo) queryC2CLinkCount(dev SafeDevice) int {
 		singleton.logDeviceWarning(d.UUID, "cannot get C2C link count: %v", ret)
 		return 0
 	}
-	count, err := nvmlFieldValueToInt(countField[0])
+	count, err := FieldValueToInt(countField[0])
 	if err != nil || count <= 0 {
 		return 0
 	}
@@ -928,7 +933,7 @@ func (d *DeviceInfo) queryC2CBandwidth(dev SafeDevice, count int) uint64 {
 		if nvml.Return(field.NvmlReturn) != nvml.SUCCESS {
 			continue
 		}
-		if value, err := nvmlFieldValueToInt(field); err == nil && value > 0 {
+		if value, err := FieldValueToInt(field); err == nil && value > 0 {
 			bandwidths = append(bandwidths, uint64(value))
 		}
 	}

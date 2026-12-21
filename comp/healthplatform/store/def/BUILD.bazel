@@ -5,5 +5,8 @@ go_library(
     srcs = ["component.go"],
     importpath = "github.com/DataDog/datadog-agent/comp/healthplatform/store/def",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_datadog_agent_payload_v5//healthplatform"],
+    deps = [
+        "@com_github_datadog_agent_payload_v5//healthplatform",
+        "@org_uber_go_fx//:fx",
+    ],
 )

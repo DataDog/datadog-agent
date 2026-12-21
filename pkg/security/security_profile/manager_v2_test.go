@@ -46,6 +46,7 @@ import (
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -72,7 +73,7 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
-	for i := 0; i < nodeCount; i++ {
+	for range nodeCount {
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
 			NodeBase: activity_tree.NewNodeBase(),
 			Process: activity_tree.ProcessInfo{
@@ -183,6 +184,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.sampleRefreshReceived = atomic.NewUint64(0)
 		m.sampleRefreshHits = atomic.NewUint64(0)
 		m.sampleRefreshMisses = atomic.NewUint64(0)
+		m.agentOpensSkipped = atomic.NewUint64(0)
 		m.tagResolutionEventsDropped = atomic.NewUint64(0)
 		m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
@@ -762,6 +764,7 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 		sampleRefreshReceived:     atomic.NewUint64(0),
 		sampleRefreshHits:         atomic.NewUint64(0),
 		sampleRefreshMisses:       atomic.NewUint64(0),
+		agentOpensSkipped:         atomic.NewUint64(0),
 		cleanupProfilesRemoved:    atomic.NewUint64(0),
 		imageExcluder:             imgExcluder,
 		sendAnomalyDetection: func(event *model.Event) {
@@ -966,22 +969,41 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 }
 
 func TestManagerV2_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
-	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
+	eventTypes := append(append([]model.EventType(nil), testEventTypesV2...), model.SyscallsEventType, model.CapabilitiesEventType)
+	for _, eventType := range eventTypes {
+		t.Run(eventType.String(), func(t *testing.T) {
+			m, _ := newInsertionTestManagerV2(t)
+			m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
+			m.config.RuntimeSecurity.SecurityProfileV2EventTypes = eventTypes
 
-	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
-	require.NotNil(t, p)
-	require.True(t, inserted)
-	maxSize := int(p.ComputeHeapSize())
-	require.Positive(t, maxSize)
-	m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+			makeEvent := func(tag string) *model.Event {
+				evt := newTestEventV2(eventType, tag, "known")
+				switch eventType {
+				case model.SyscallsEventType:
+					evt.Syscalls.Syscalls = []model.Syscall{unix.SYS_OPENAT}
+				case model.CapabilitiesEventType:
+					evt.CapabilitiesUsage.Attempted = 1 << unix.CAP_NET_ADMIN
+				}
+				return evt
+			}
 
-	for i := 2; i < 25; i++ {
-		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, fmt.Sprintf("v%d", i), "known"))
-		require.NotNil(t, p, "evicting the previous version must free room for the next one")
-		require.True(t, inserted)
-		assert.Len(t, p.GetVersions(), 1)
-		assert.Positive(t, p.ComputeHeapSize())
+			p, inserted, _ := m.insertEventIntoProfile(makeEvent("v1"))
+			require.NotNil(t, p)
+			require.True(t, inserted)
+			maxSize := int(p.ComputeHeapSize())
+			require.Positive(t, maxSize)
+			m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+
+			// Enough versions for any eviction drift to matter: the tracked size must never go negative.
+			for i := 2; i < 55; i++ {
+				p, inserted, _ = m.insertEventIntoProfile(makeEvent(fmt.Sprintf("v%d", i)))
+				require.NotNil(t, p, "evicting the previous version must free room for the next one")
+				require.True(t, inserted)
+				assert.Len(t, p.GetVersions(), 1)
+				assert.Positive(t, p.ComputeHeapSize())
+				assert.GreaterOrEqual(t, p.ActivityTree.Stats.SizeBytes, int64(0))
+			}
+		})
 	}
 }
 
@@ -1576,7 +1598,7 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	const maxPendingPerCgroup = 4
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, 100)
 
-	for i := 0; i < maxPendingPerCgroup+10; i++ {
+	for range maxPendingPerCgroup + 10 {
 		m.ProcessEvent(newUntaggedTestEventV2(0))
 	}
 	m.ProcessEvent(newUntaggedTestEventV2(1))
@@ -1590,6 +1612,64 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	assert.Zero(t, m.tagResolutionCappedTotal.Load())
 }
 
+// TestManagerV2_ProcessEvent_skipsAgentOpens checks that the opens that the scanners of the Agent
+// make in its own pod or container, and that reach system-probe only for profiling, stay out of
+// the profiles, while the opens that rules approve, their other events, and the opens of a binary
+// at the path of the Agent in another container still reach them.
+func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
+	agentPath := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+	atAgentPath := func(event *model.Event) *model.Event {
+		event.ProcessContext.Process.FileEvent.PathnameStr = agentPath
+		return event
+	}
+	sampled := func(event *model.Event) *model.Event {
+		event.Open.SampleCookie = 1
+		event.Flags |= model.EventFlagsSavedByAD
+		return event
+	}
+
+	m := newTagResolutionTestManagerV2(t, 4, 100)
+	agentOpen := sampled(atAgentPath(newUntaggedTestEventV2(0)))
+	m.agentWorkload = newAgentWorkload("", agentOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentOpen)
+	m.ProcessEvent(sampled(newUntaggedTestEventV2(1)))
+	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEventV2(2))))
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(2))
+	assert.EqualValues(t, 1, m.agentOpensSkipped.Load())
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	m.agentWorkload = newAgentWorkload(agentPodUID, "")
+	for i, pod := range []string{agentPodUID, "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6"} {
+		event := sampled(atAgentPath(newUntaggedTestEventV2(i)))
+		event.ProcessContext.Process.ContainerContext.PodUID = pod
+		m.ProcessEvent(event)
+	}
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "a sampled open of the agent in its pod")
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1), "a sampled open at the path of the agent in another pod")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	approvedOpen := atAgentPath(newUntaggedTestEventV2(0))
+	m.agentWorkload = newAgentWorkload("", approvedOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(approvedOpen)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an open that a rule approved stays in the profile")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	agentExec := newTestEventV2(model.ExecEventType, "v1", "new")
+	agentExec.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(untaggedTestCGroupID(0))
+	agentExec.ProcessContext.Process.ContainerContext.Tags = nil
+	agentExec.ProcessContext.Process.CGroup.CGroupID = untaggedTestCGroupID(0)
+	agentExec = sampled(atAgentPath(agentExec))
+	m.agentWorkload = newAgentWorkload("", agentExec.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentExec)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an exec of the agent stays in its profile")
+}
+
 func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	const (
 		maxPendingPerCgroup = 4
@@ -1598,8 +1678,8 @@ func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, maxPending)
 
 	fullCgroups := maxPending / maxPendingPerCgroup
-	for c := 0; c < fullCgroups; c++ {
-		for i := 0; i < maxPendingPerCgroup; i++ {
+	for c := range fullCgroups {
+		for range maxPendingPerCgroup {
 			m.ProcessEvent(newUntaggedTestEventV2(c))
 		}
 	}
@@ -2574,7 +2654,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				ev := newTestEventV2(model.ExecEventType, "v1", "known")
 				if i%2 == 1 {
 					ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(secondContainerID)
@@ -2584,14 +2664,14 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				_, err := m.ListActivityDumps(&api.ActivityDumpListParams{})
 				assert.NoError(t, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				_, err := m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: testContainerID})
 				assert.NoError(t, err)
 			}

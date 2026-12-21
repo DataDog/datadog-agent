@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -104,15 +105,11 @@ func (s *fipsServer) provisionedAppsRegistry() string {
 
 func (s *fipsServer) composeEnv(extra map[string]string) map[string]string {
 	env := make(map[string]string, len(s.extraEnv)+len(extra)+1)
-	for k, v := range s.extraEnv {
-		env[k] = v
-	}
+	maps.Copy(env, s.extraEnv)
 	if s.appsRegistry != "" {
 		env["DD_APPS_REGISTRY"] = s.appsRegistry
 	}
-	for k, v := range extra {
-		env[k] = v
-	}
+	maps.Copy(env, extra)
 	return env
 }
 

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,8 +42,6 @@ type DockerUtil struct {
 	sync.Mutex
 	cli          *client.Client
 	queryTimeout time.Duration
-	// tracks the last time we invalidate our internal caches
-	lastInvalidate time.Time
 	// image sha mapping cache
 	imageNameBySha map[string]string
 	// event subscribers and state
@@ -64,7 +63,6 @@ func (d *DockerUtil) init() error {
 
 	d.cli = cli
 	d.imageNameBySha = make(map[string]string)
-	d.lastInvalidate = time.Now()
 	d.eventState = newEventStreamState()
 
 	return nil
@@ -224,17 +222,24 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 			return image, err
 		}
 		d.imageNameBySha[image] = image
+		d.Unlock()
+		return image, nil
 	}
 
+	name := d.cachedImageName(r.InspectResponse.ID, r.InspectResponse.RepoTags, r.InspectResponse.RepoDigests)
 	d.Unlock()
-	return d.GetPreferredImageName(r.InspectResponse.ID, r.InspectResponse.RepoTags, r.InspectResponse.RepoDigests), nil
+	return name, nil
 }
 
 // GetPreferredImageName returns preferred image name based on RepoTags and RepoDigests
 func (d *DockerUtil) GetPreferredImageName(imageID string, repoTags []string, repoDigests []string) string {
 	d.Lock()
 	defer d.Unlock()
+	return d.cachedImageName(imageID, repoTags, repoDigests)
+}
 
+// cachedImageName is GetPreferredImageName for a caller that holds the lock.
+func (d *DockerUtil) cachedImageName(imageID string, repoTags []string, repoDigests []string) string {
 	if preferredName, found := d.imageNameBySha[imageID]; found {
 		return preferredName
 	}
@@ -255,6 +260,22 @@ func (d *DockerUtil) GetPreferredImageName(imageID string, repoTags []string, re
 
 	d.imageNameBySha[imageID] = preferredName
 	return preferredName
+}
+
+// ForgetImageName drops the cached name of the image of imageID.
+func (d *DockerUtil) ForgetImageName(imageID string) {
+	d.Lock()
+	defer d.Unlock()
+	delete(d.imageNameBySha, imageID)
+}
+
+// ForgetMissingImageNames drops the names cached under their own key, as
+// ResolveImageName caches a missing image. An image with no tags and no
+// digests, which its ID names, gets its name back on its next read.
+func (d *DockerUtil) ForgetMissingImageNames() {
+	d.Lock()
+	defer d.Unlock()
+	maps.DeleteFunc(d.imageNameBySha, func(ref, name string) bool { return ref == name })
 }
 
 // ImageInspect returns an image inspect object for a given image ID

@@ -21,6 +21,27 @@
 .if_light_pipeline: &if_light_pipeline
   if: $CI_COMMIT_BRANCH =~ /^mq-working-branch-/ || ($GIT_BASE_BRANCH != null && $GIT_BASE_BRANCH != "main" && $GIT_BASE_BRANCH !~ /^[67]\.[0-9]+\.x$/)
 
+# Skip the regular pipeline for the revert pull requests our automation opens. A revert runs only the
+# revert_pr_noop job, so dd-gitlab/default-pipeline turns green in seconds instead of running full CI.
+# Trigger a full pipeline on a revert when needed (Doggo "trigger all jobs", 'dda inv pipeline.run --here',
+# or any RUN_* / DEPLOY_* override): those pipelines don't come from a push, so this rule never matches.
+# Any commit pushed on top of the revert changes the title, or is not authored by the automation, and
+# also gets the full pipeline.
+.if_revert_pipeline: &if_revert_pipeline
+  if: >-
+    $CI_COMMIT_BRANCH =~ /^revert-[0-9]+-/ &&
+    $CI_COMMIT_TITLE =~ /^Revert "/ &&
+    $CI_PIPELINE_SOURCE == "push" &&
+    ($DDCI_PULL_REQUEST_AUTHOR_HANDLE =~ /^(dd-octo-sts|datadog-prod-us1-[0-9]+)\[bot\]$/ ||
+    $CI_COMMIT_AUTHOR =~ /(dd-octo-sts|datadog-prod-us1-[0-9]+)\[bot\]/) &&
+    $RUN_ALL_BUILDS != "true" &&
+    $RUN_E2E_TESTS != "on" &&
+    $RUN_UNIT_TESTS != "on" &&
+    $RUN_KMT_TESTS != "on" &&
+    $DEPLOY_AGENT != "true" &&
+    $DEPLOY_INSTALLER != "true" &&
+    $DDR_WORKFLOW_ID == null
+
 .if_deploy: &if_deploy
   if: $DEPLOY_AGENT == "true" || $DDR_WORKFLOW_ID != null
 
@@ -140,23 +161,55 @@
 
 include:
   - local: .gitlab/common/checkout.yml
+  - local: .gitlab/deploy/conditions.yml
   - local: .adms/**/*.yaml
+  - local: .gitlab/revert/revert_noop.yml
+    rules:
+      - <<: *if_revert_pipeline
   - local: .gitlab/.pre/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/build/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/deploy/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/test/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/.post/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   # AIX jobs
   - local: .gitlab/aix/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   # Installer lint has its own change rules, independent of the broader Windows gates.
   - local: .gitlab/windows/build/lint/windows.yml
     rules:
+      - <<: *if_revert_pipeline
+        when: never
       - if: $SKIP_WINDOWS == "true"
         when: never
       - when: always
   # Windows jobs - set SKIP_WINDOWS=true to exclude all Windows-related jobs
   - local: .gitlab/windows/**.yml
     rules:
+      - <<: *if_revert_pipeline
+        when: never
       - if: $SKIP_WINDOWS == "true"
         when: never
       - <<: *if_main_branch
@@ -308,23 +361,23 @@ variables:
   # Build images versions
   # To use images from datadog-agent-buildimages dev branches, set the corresponding
   # SUFFIX variable to
-  CI_IMAGE_DOCKER_X64: v156968175-084287b0
+  CI_IMAGE_DOCKER_X64: v160304670-d7d13cec
   CI_IMAGE_DOCKER_X64_SUFFIX: ""
-  CI_IMAGE_DOCKER_ARM64: v156968175-084287b0
+  CI_IMAGE_DOCKER_ARM64: v160304670-d7d13cec
   CI_IMAGE_DOCKER_ARM64_SUFFIX: ""
-  CI_IMAGE_GITLAB_AGENT_DEPLOY: v156968175-084287b0
+  CI_IMAGE_GITLAB_AGENT_DEPLOY: v160304670-d7d13cec
   CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX: ""
-  CI_IMAGE_LINUX: v156968175-084287b0
+  CI_IMAGE_LINUX: v160304670-d7d13cec
   CI_IMAGE_LINUX_SUFFIX: ""
-  CI_IMAGE_RPM_X64: v156968175-084287b0
+  CI_IMAGE_RPM_X64: v160304670-d7d13cec
   CI_IMAGE_RPM_X64_SUFFIX: ""
-  CI_IMAGE_RPM_ARM64: v156968175-084287b0
+  CI_IMAGE_RPM_ARM64: v160304670-d7d13cec
   CI_IMAGE_RPM_ARM64_SUFFIX: ""
-  CI_IMAGE_RPM_ARMHF: v156968175-084287b0
+  CI_IMAGE_RPM_ARMHF: v160304670-d7d13cec
   CI_IMAGE_RPM_ARMHF_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2022_X64: v158581991-efe6df0c
+  CI_IMAGE_WIN_LTSC2022_X64: v160304670-d7d13cec
   CI_IMAGE_WIN_LTSC2022_X64_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2025_X64: v158581991-efe6df0c
+  CI_IMAGE_WIN_LTSC2025_X64: v160304670-d7d13cec
   CI_IMAGE_WIN_LTSC2025_X64_SUFFIX: ""
 
   DATADOG_AGENT_EMBEDDED_PATH: /opt/datadog-agent/embedded
@@ -340,6 +393,7 @@ variables:
   KERNEL_MATRIX_TESTING_ARM_AMI_ID: "ami-0b5f838a19d37fc61"
   RUN_E2E_TESTS: "auto" # Should be "off", "auto" or "on" it will change the trigger condition for new-e2e tests on branch != main
   RUN_KMT_TESTS: "auto" # Should be "auto" or "on". "on" forces all Kernel Matrix Testing jobs to run.
+  DDCI_DISABLE_PRE_MERGE_TESTS_AGENT: "false" # Set to "true" to make E2E jobs manual on PR (branch) pipelines. Overridden by RUN_E2E_TESTS=on. KMT jobs are not affected.
   RUN_UNIT_TESTS: "auto" # Should be "auto", "on", "off" it will change the trigger condition for unit tests on branch != main
   # skip known flaky tests by default
   GO_TEST_SKIP_FLAKE: "true"
@@ -457,6 +511,15 @@ variables:
 .if_run_all_kmt_tests: &if_run_all_kmt_tests
   if: $RUN_KMT_TESTS == 'on'
 
+# Pre-merge test gating.
+# When DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is "true", E2E jobs become manual on PR/branch pipelines
+# (any pipeline that is not main, a release branch, a tag, or a triggered/deploy pipeline).
+# A "full pipeline" still runs everything: RUN_E2E_TESTS=on. KMT jobs are not affected.
+# Changes to test/e2e-framework and fakeintake always trigger the E2E tests, see .on_e2e_infra_changes.
+.if_e2e_pr_disabled: &if_e2e_pr_disabled
+  if: $CI_COMMIT_BRANCH != "main" && $CI_COMMIT_BRANCH !~ /^[0-9]+\.[0-9]+\.x$/ && $CI_COMMIT_TAG == null && $CI_PIPELINE_SOURCE != "trigger" && $CI_PIPELINE_SOURCE != "pipeline" && $DEPLOY_AGENT != "true" && $DDR_WORKFLOW_ID == null && $DDCI_DISABLE_PRE_MERGE_TESTS_AGENT == "true" && $RUN_E2E_TESTS != "on"
+
+
 .if_disable_unit_tests: &if_disable_unit_tests
   if: $RUN_UNIT_TESTS == "off"
 
@@ -470,29 +533,13 @@ variables:
 .fakeintake_paths: &fakeintake_paths
   paths:
     - "test/fakeintake/**/*"
-    - .gitlab/build/binary_build/fakeintake.yml
     - .gitlab/deploy/container_build/fakeintake.yml
     - .gitlab/deploy/dev_container_deploy/fakeintake.yml
 
-# fakeintake changes that rebuild the published image (server binary only).
-# Client/CLI/docs changes don't. Keep in sync with _is_server_file() in tasks/fakeintake.py.
-# Only `.go` files under the server paths matter: the image is built from the Go sources
-# via test/fakeintake/Dockerfile, so BUILD.bazel and test fixtures don't affect it
-# (rules:changes has no exclusion syntax, hence the extension in the glob).
-.fakeintake_server_paths: &fakeintake_server_paths
+# fakeintake changes that rebuild the published image.
+.fakeintake_image_paths: &fakeintake_image_paths
   paths:
-    - test/fakeintake/cmd/server/**/*.go
-    - test/fakeintake/server/**/*.go
-    - test/fakeintake/aggregator/**/*.go
-    - test/fakeintake/api/**/*.go
-    - test/fakeintake/go.mod
-    - test/fakeintake/go.sum
-    - pkg/zstd/**/*.go
-    - pkg/zstd/go.mod
-    - pkg/zstd/go.sum
-    - test/fakeintake/Dockerfile
-    - test/fakeintake/version/VERSION
-    - .gitlab/build/binary_build/fakeintake.yml
+    - test/fakeintake/version/VERSION # image digest, kept current by //test/fakeintake/version:write_version
     - .gitlab/deploy/container_build/fakeintake.yml
     - .gitlab/deploy/dev_container_deploy/fakeintake.yml
 
@@ -554,6 +601,7 @@ workflow:
     - <<: *if_run_all_e2e_tests
     - !reference [.if_deploy_installer]
     - <<: *if_light_pipeline
+    - <<: *if_revert_pipeline
     # An ADP version bump swaps the prebuilt ADP binary shipped in every Agent package. Keep
     # Windows enabled so the Windows suites that start ADP run; the suites themselves opt in
     # through .on_adp_version_bump. ADP_VERSION_BUMP disables --impacted test selection in
@@ -802,9 +850,8 @@ workflow:
   - <<: *on_build_changes
 
 .on_all_install_script_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
   - changes:
@@ -826,82 +873,77 @@ workflow:
 
 # Specific rules for each e2e test type
 .on_install_script_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
-  - <<: *if_installer_tests
-  - <<: *on_build_changes
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/install_script*
         - test/e2e-framework/**/*
+  - !reference [.on_e2e_pr_manual]
+  - <<: *if_installer_tests
+  - <<: *on_build_changes
 
 .on_ddot_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.except_e2e_disabled]
+  - changes:
+      paths:
+        - test/new-e2e/tests/agent-platform/tests/ddot*
+        - test/e2e-framework/**/*
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
   - changes:
       paths:
         - pkg/fleet/installer/packages/**/* # https://github.com/DataDog/datadog-agent/pull/56399
-        - test/new-e2e/tests/agent-platform/tests/ddot*
-        - test/e2e-framework/**/*
 
 .on_step_by_step_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
-  - <<: *if_installer_tests
-  - <<: *on_build_changes
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/step_by_step*
         - test/e2e-framework/**/*
-
-.on_upgrade_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
+
+.on_upgrade_tests:
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/upgrade*
         - test/e2e-framework/**/*
-
-.on_persisting_integrations_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
+
+.on_persisting_integrations_tests:
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/persisting_integrations*
         - test/e2e-framework/**/*
-
-.on_rpm_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
+
+.on_rpm_tests:
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/rpm*
         - test/e2e-framework/**/*
-
-.on_package_signing_tests:
-  - !reference [.except_light_pipeline]
-  - <<: *if_disable_e2e_tests
-    when: never
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
+
+.on_package_signing_tests:
+  - !reference [.except_e2e_disabled]
   - changes:
       paths:
         - test/new-e2e/tests/agent-platform/tests/package_signing*
         - test/e2e-framework/**/*
+  - !reference [.on_e2e_pr_manual]
+  - <<: *if_installer_tests
+  - <<: *on_build_changes
 
 .security_agent_change_paths: &security_agent_change_paths
   - pkg/ebpf/**/*
@@ -931,7 +973,7 @@ workflow:
   - when: manual
     allow_failure: true
 
-.if_windows_installer_changes: &if_windows_installer_changes
+.if_windows_msi_changes: &if_windows_msi_changes
   changes:
     paths:
       - tools/windows/DatadogAgentInstaller/**/*
@@ -944,7 +986,6 @@ workflow:
       - omnibus/config/projects/agent.rb
       - omnibus/config/software/**/*
       - release.json
-      - packages/installer/README.md.in
       # dd-procmgr supervises Agent processes on Windows: the MSI writes their processes.d
       # entries, and the core Agent skips the legacy SCM service each one replaces.
       - pkg/procmgr/**/*
@@ -955,8 +996,8 @@ workflow:
       - cmd/agent/subcommands/run/dependent_services_windows.go
     compare_to: $COMPARE_TO_BRANCH
 
-.except_windows_installer_changes:
-  - <<: *if_windows_installer_changes
+.except_windows_msi_changes:
+  - <<: *if_windows_msi_changes
     when: never
 
 .system_probe_change_paths: &system_probe_change_paths
@@ -1001,20 +1042,69 @@ workflow:
     allow_failure: true
 
 # New E2E related rules
+#
+# Every E2E test rule is written in this order (the first matching rule wins):
+#
+#   - !reference [.except_e2e_disabled]    RUN_E2E_TESTS=off and light pipelines: never run
+#   - !reference [.on_e2e_infra_changes]   fakeintake / e2e-framework changed: always run
+#   - changes: <the test's own definition, test/new-e2e/tests/<area>/**>   (written by the owner)
+#       when: on_success                   always runs, even with DDCI_DISABLE_PRE_MERGE_TESTS_AGENT=true
+#   - !reference [.on_e2e_default]         main / release / rc / full pipelines run; on a PR it is manual
+#                                          when DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is "true"
+#   - changes: <the owner's source paths, pkg/**, cmd/**, ...>             (written by the owner)
+#                                          only reached when DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is not "true"
+#
+# Jobs that run on every PR and have no paths of their own use .on_e2e_pr_manual instead of the last two.
 
-.on_e2e_main_release_or_rc: # This rule is used as a base for all new-e2e rules
+# Never run when E2E is explicitly disabled or in a light pipeline.
+# Always first in an E2E rule, so nothing below it can override it.
+.except_e2e_disabled:
   - <<: *if_disable_e2e_tests
     when: never
   - !reference [.except_light_pipeline]
+
+# Never run when E2E is explicitly disabled (RUN_E2E_TESTS=off).
+.except_disable_e2e_tests:
+  - <<: *if_disable_e2e_tests
+    when: never
+
+# Changes to the test infrastructure (fakeintake, e2e framework) always run the E2E tests, even with
+# DDCI_DISABLE_PRE_MERGE_TESTS_AGENT=true. Always reference this right after .except_e2e_disabled so that
+# RUN_E2E_TESTS=off and light pipelines still win.
+.on_e2e_infra_changes:
   # Fakeintake server change: run e2e against the built v<sha> override image.
-  # Main-targeting pipelines only.
-  - if: $COMPARE_TO_BRANCH == "main"
-    changes:
-      <<: *fakeintake_server_paths
+  - changes:
+      <<: *fakeintake_image_paths
       compare_to: $COMPARE_TO_BRANCH
     variables:
       E2E_FAKEINTAKE_IMAGE_OVERRIDE: "public.ecr.aws/datadog/fakeintake:v$CI_COMMIT_SHORT_SHA"
     when: on_success
+  # Other fakeintake changes (client/CLI/docs) don't rebuild the image but do
+  # compile into the test binaries — run e2e against the pinned image (no override).
+  - changes:
+      <<: *fakeintake_paths
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  # The e2e framework is shared by all the tests: any change runs them.
+  - changes:
+      paths:
+        - test/e2e-framework/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
+# Manual on PRs when DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is "true" (a no-op otherwise).
+# Reference it after .on_e2e_infra_changes and the job's own test-definition paths.
+.on_e2e_pr_manual:
+  - <<: *if_e2e_pr_disabled
+    when: manual
+    allow_failure: true
+
+# Decides by pipeline type: main / release / rc / full pipelines run; on a PR it is manual when
+# DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is "true". Reference it after the test's own definition paths.
+.on_e2e_default: # This rule is used as a base for all new-e2e rules
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_run_all_e2e_tests
     when: on_success
   - <<: *if_main_branch
@@ -1023,18 +1113,11 @@ workflow:
     when: on_success
   - if: $CI_COMMIT_TAG =~ /^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$/
     when: on_success
-  # Other fakeintake changes (client/CLI/docs) don't rebuild the image but do
-  # compile into the test binaries — run e2e against the pinned image (no override).
-  - changes:
-      <<: *fakeintake_paths
-      compare_to: $COMPARE_TO_BRANCH
-    when: on_success
   - changes:
       paths:
         - .gitlab/test/e2e/*.yml
         - bazel/rules/go_shim/**/* # Runs bazelified Go tools
         - internal/tools/**/* # Go tools: gotestsum, etc. (incident-59251/59255/59256/59257/59258)
-        - test/e2e-framework/**/*
         - test/new-e2e/go.mod
         - flakes.yaml
         - release.json
@@ -1049,46 +1132,92 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
-.on_e2e_or_windows_installer_changes:
-  - !reference [.on_e2e_main_release_or_rc]
-  - <<: *if_windows_installer_changes
+.on_e2e_or_windows_msi_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  # Test definitions (also listed in .if_windows_msi_changes, which is shared with
+  # .except_windows_msi_changes, hence not removed there).
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/install-test/**/*
+        - test/new-e2e/tests/windows/domain-test/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - <<: *if_windows_msi_changes
     when: on_success
 
-# fakeintake changes (and the override) are handled by .on_e2e_main_release_or_rc.
+.on_e2e_or_windows_msi_or_installer_test_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/install-test/**/*
+        - test/new-e2e/tests/windows/domain-test/**/*
+        - test/new-e2e/tests/installer/windows/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - <<: *if_windows_msi_changes
+    when: on_success
+
+# fakeintake changes (and the override) are handled by .on_e2e_default.
 .on_e2e_or_fakeintake_changes_or_manual:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/agent-devx/pre-test/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
+  - !reference [.on_e2e_default]
   - when: manual
     allow_failure: true
 
 .on_npm_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/npm/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         # TODO: Add paths that should trigger tests for npm
         - pkg/network/**/*
-        - test/new-e2e/tests/npm/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 .on_acfg_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - if: $DDCI_DISABLE_PRE_MERGE_TESTS_AGENT == "true"
+    changes:
+      paths:
+        - test/new-e2e/tests/agent-configuration/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/**/*
         - pkg/**/*
         - comp/**/*
-        - test/new-e2e/tests/agent-configuration//**/*
+        - test/new-e2e/tests/agent-configuration//**/*   # kept as it was: this path never matched real files
       compare_to: $COMPARE_TO_BRANCH
 
 .on_process_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/process/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
         - cmd/process-agent/**/*
         - comp/core/tagger/**/*
         - comp/core/workloadmeta/collectors/internal/process/**/*
@@ -1099,10 +1228,16 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
 
 .on_alp_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/agent-log-pipelines/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
         - cmd/agent/subcommands/streamlogs/*
         - comp/core/agenttelemetry/**/*
         - comp/core/autodiscovery/providers/config_reader*.go
@@ -1112,13 +1247,28 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
 
 .on_cws_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/cws/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths: *security_agent_change_paths
       compare_to: $COMPARE_TO_BRANCH
 
 .on_installer_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/fleet/**/*
+        - test/new-e2e/tests/installer/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - .gitlab/build/packaging/**/* # https://github.com/DataDog/datadog-agent/pull/56690
@@ -1130,15 +1280,20 @@ workflow:
         - omnibus/config/**/*
         - pkg/fleet/**/*
         - cmd/installer/**/*
-        - test/new-e2e/tests/fleet/**/*
-        - test/new-e2e/tests/installer/**/*
         - tasks/installer.py
         - tools/windows/DatadogAgentInstaller/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_netpath_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/netpath/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/system-probe/modules/traceroute.go
@@ -1150,13 +1305,19 @@ workflow:
         - pkg/process/checks/net.go
         - comp/rdnsquerier/impl/config.go
         - comp/networkpath/**/*
-        - test/new-e2e/tests/netpath/**/*
         - test/new-e2e/go.mod
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_otel_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/otel/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/otel-agent/**/*
@@ -1167,7 +1328,6 @@ workflow:
         - pkg/trace/otel/stats/otel_util.go
         - pkg/trace/otel/traceutil/otel_util.go
         - pkg/trace/transform/transform.go
-        - test/new-e2e/tests/otel/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
@@ -1182,7 +1342,14 @@ workflow:
     when: on_success
 
 .on_windows_service_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/service-test/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/agent/**/*
@@ -1195,39 +1362,89 @@ workflow:
         - pkg/util/winutil/servicemain/**/*
         - pkg/util/winutil/messagestrings/**/*
         - tasks/windows_resources.py
-        - test/new-e2e/tests/windows/service-test/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_windows_powershell_check_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/powershell-check/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/agent/dist/conf.d/powershell.d/**/*
         - cmd/agent/dist/protected/**/*
         - pkg/collector/corechecks/system/powershell/**/*
         - tools/windows/DatadogAgentInstaller/WixSetup/Datadog Agent/AgentInstaller.cs
-        - test/new-e2e/tests/windows/powershell-check/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
+.on_windows_security_events_or_e2e_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/security-events/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
+        - cmd/agent/dist/conf.d/win32_event_log.d/**/*
+        - comp/checks/windowseventlog/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
+.on_windows_vdi_or_e2e_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/vdi/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
+        - pkg/vdi/**/*
+        - pkg/collector/corechecks/vdi/**/*
+        - cmd/agent/dist/conf.d/vdi.d/**/*
+        - cmd/agent/subcommands/run/dependent_services_windows.go
+        - cmd/system-probe/modules/vdi_windows.go
+        - pkg/system-probe/config/config.go
+        - pkg/system-probe/config/types/config.go
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_windows_certificate_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/windows/windows-certificate/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
         - pkg/collector/corechecks/system/windowscertificate/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_windows_fips_compliance_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
-  - <<: *on_build_changes
-    when: on_success
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/fips-compliance/**/*
       compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - <<: *on_build_changes
     when: on_success
 
 .on_trace_agent_changes_or_manual:
@@ -1255,7 +1472,15 @@ workflow:
     allow_failure: true
 
 .on_systemprobe_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/sysprobe-functional/**/*
+        - test/new-e2e/tests/usm/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - pkg/discovery/module/*
@@ -1263,18 +1488,22 @@ workflow:
         - pkg/process/checks/**/*
         - pkg/process/monitor/*
         - pkg/util/kernel/**/*
-        - test/new-e2e/tests/sysprobe-functional/**/*
-        - test/new-e2e/tests/usm/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 .on_windows_security_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/security-agent-functional/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - pkg/security/**/*
         - pkg/eventmonitor/**/*
-        - test/new-e2e/tests/security-agent-functional/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
@@ -1329,6 +1558,15 @@ workflow:
       paths: *bazel_paths
       compare_to: $COMPARE_TO_BRANCH
 
+# new-e2e-fleet-config-macos runs on branches that change its test, so the x64 dmg it installs
+# must be built and deployed there too.
+.on_fleet_config_macos_test_changes:
+  - !reference [.except_light_pipeline] # The prerequisites are not run in the light pipeline so we need to skip this rule
+  - changes:
+      paths:
+        - test/new-e2e/tests/fleet/config_macos_test.go
+      compare_to: $COMPARE_TO_BRANCH
+
 .on_go-version_change:
   - !reference [.except_light_pipeline] # The prerequisites are not run in the light pipeline so we need to skip this rule
   - changes:
@@ -1337,22 +1575,21 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
 
 # Gates build/publish/version-check jobs on image-rebuilding (server) changes.
-# The e2e override is set in .on_e2e_main_release_or_rc, not here.
+# The e2e override is set in .on_e2e_default, not here.
 .on_fakeintake_changes:
   - changes:
-      <<: *fakeintake_server_paths
+      <<: *fakeintake_image_paths
       compare_to: $COMPARE_TO_BRANCH
-
-# Fakeintake is built and published from main-targeting pipelines only; release
-# branches and PRs targeting them are skipped (see test/fakeintake/AGENTS.md).
-.except_fakeintake_off_main:
-  - !reference [.except_release_branch]
-  - !reference [.except_pr_targeting_release_branch]
 
 .on_fakeintake_changes_on_main:
   - changes:
-      <<: *fakeintake_server_paths
+      <<: *fakeintake_image_paths
     <<: *if_main_branch
+
+.on_fakeintake_changes_on_release_branch:
+  - changes:
+      <<: *fakeintake_image_paths
+    <<: *if_release_branch
 
 .fast_tests_variables_named_branches:
   - <<: *if_main_branch

@@ -37,6 +37,9 @@ import (
 // - the path to the package that should be installed
 // - an error if the package is not found or if there are multiple packages
 func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, arch tifos.Architecture, pipelineID string) (string, error) {
+	// Windows Server and Windows client install the same MSI.
+	isWindows := flavor.Type() == tifos.WindowsFamily
+
 	var wantedExt string
 	var subFolder string
 	switch flavor {
@@ -47,7 +50,7 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 		subFolder = "suse"
 	case tifos.Debian, tifos.Ubuntu:
 		wantedExt = ".deb"
-	case tifos.WindowsServer:
+	case tifos.WindowsServer, tifos.WindowsClient:
 		wantedExt = ".msi"
 	case tifos.MacosOS, tifos.Unknown:
 		fallthrough
@@ -65,7 +68,7 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 		packagePath = path.Join(packagePath, subFolder, "pkg")
 
 		// On Windows, if a dedicated pipeline-identified folder is available, use that
-		if flavor == tifos.WindowsServer {
+		if isWindows {
 			packagePathWithPipelineID := path.Join(packagePath, "pipeline-"+pipelineID)
 			if info, err := os.Stat(packagePathWithPipelineID); err == nil && info.IsDir() {
 				packagePath = packagePathWithPipelineID
@@ -91,12 +94,12 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 			}
 
 			// Exclude datadog-agent-upgrade-test package on Windows
-			if flavor == tifos.WindowsServer && strings.Contains(entry.Name(), "upgrade-test") {
+			if isWindows && strings.Contains(entry.Name(), "upgrade-test") {
 				continue
 			}
 
 			// Skip architecture check for Windows packages
-			if flavor != tifos.WindowsServer {
+			if !isWindows {
 				archStr := string(arch)
 				if arch == tifos.AMD64Arch {
 					if !strings.Contains(entry.Name(), "x86_64") && !strings.Contains(entry.Name(), "amd64") {
@@ -114,7 +117,7 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 
 			// If we're on Windows, we need to check if the pipeline ID is in the package name, this is a workaround to avoid an issue with the Windows Runners
 			// where other pipelines packages can pollute the artifacts
-			if flavor == tifos.WindowsServer && pipelineID != "" {
+			if isWindows && pipelineID != "" {
 
 				// If the package name contains "pipeline." and the pipeline ID is not in the name, skip it
 				if strings.Contains(entry.Name(), "pipeline.") && !strings.Contains(entry.Name(), pipelineID) {
@@ -123,7 +126,7 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 			}
 
 			// Arm64 is not supported for Windows
-			if flavor == tifos.WindowsServer && arch == tifos.ARM64Arch {
+			if isWindows && arch == tifos.ARM64Arch {
 				panic("arm64 is not supported for Windows")
 			}
 
@@ -149,7 +152,7 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 				return "", fmt.Errorf("no FIPS package found in %s matching pattern %s", localPath, fipsPattern)
 			}
 			archInfo := ""
-			if flavor != tifos.WindowsServer {
+			if !isWindows {
 				if arch == tifos.AMD64Arch {
 					archInfo = " with architecture x86_64 or amd64"
 				} else {

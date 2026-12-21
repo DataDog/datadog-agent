@@ -9,6 +9,7 @@ package module
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strconv"
 	"sync"
@@ -86,6 +87,10 @@ func NewCommandServer(cfg *config.RuntimeSecurityConfig, ipcComp ipc.Component) 
 	}
 
 	family, socketPath := socket.GetSocketAddress(cmdSocketPath)
+	if family == "vsock" {
+		// vsock endpoints are unauthenticated and reachable by any micro VM guest
+		return nil, fmt.Errorf("the runtime security cmd socket can't be a vsock address: %s", cmdSocketPath)
+	}
 
 	grpcCmdServer, err := grpcutils.NewServer(family, socketPath, ipcComp)
 	if err != nil {
@@ -343,10 +348,7 @@ func (c *CWSConsumer) Start() error {
 // PostProbeStart is called after the event stream is started
 func (c *CWSConsumer) PostProbeStart() error {
 	if c.selfTester != nil {
-		c.wg.Add(1)
-		go func() {
-			defer c.wg.Done()
-
+		c.wg.Go(func() {
 			select {
 			case <-c.ctx.Done():
 
@@ -355,7 +357,7 @@ func (c *CWSConsumer) PostProbeStart() error {
 					seclog.Warnf("failed to run self test: %s", err)
 				}
 			}
-		}()
+		})
 	}
 
 	return nil

@@ -17,16 +17,15 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/containerd/containerd/v2/pkg/protobuf/proto"
 )
 
 // DumpDiscarders handles discarder dump requests
@@ -315,107 +314,104 @@ func createSSHSessionPatcher(ev *model.Event, p *probe.Probe) sshSessionPatcher 
 	return nil
 }
 
-func (a *SBOMAPIServer) collectSBOMS() {
-	ebpfProbe, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)
-	if !ok {
-		return
+// collectSBOMS queues the usage reports of the recorder of the probe for the
+// streams, and returns the recorder, which replays them to a stream that
+// opens, or nil without one. A queue holds one report of each workload, so the
+// report of a workload always takes its place there.
+func (a *SBOMAPIServer) collectSBOMS() usageReplayer {
+	recorder := a.usageRecorder()
+	if recorder == nil {
+		return nil
 	}
-
-	if sbomResolver := ebpfProbe.Resolvers.SBOMResolver; sbomResolver != nil {
-		seclog.Debugf("registering SBOM listener")
-		if err := sbomResolver.RegisterListener(sbom.SBOMComputed, func(sbom *sbompkg.ScanResult) {
-			if a.sboms.push(sbom) {
-				sbomResolver.CountEnrichedSBOMForwardDropped()
-				seclog.Warnf("dropping the oldest SBOM report waiting to be sent")
-			}
-			seclog.Debugf("SBOM for %s queued for the core agent", sbomWorkload(sbom))
-		}); err != nil {
-			seclog.Errorf("failed to register SBOM listener: %s", err)
+	recorder.SetSend(func(report *usage.Report) bool {
+		if dropped := a.sboms.push(report); dropped > 0 {
+			recorder.CountForwardDropped(dropped)
+			seclog.Warnf("dropping the oldest usage report waiting to be sent")
 		}
-	}
+		return true
+	})
+	return recorder
 }
 
-// sbomWorkload names the workload of an SBOM report in logs. The report of the
-// host has an empty container ID.
-func sbomWorkload(report *sbompkg.ScanResult) string {
-	if report.RequestID == "" {
-		return "the host"
-	}
-	return report.RequestID
-}
-
-// GetSBOMStream handles SBOM stream requests
+// GetSBOMStream handles SBOM stream requests. A stream starts with the current
+// usage report of every workload, then gets each report that comes while it is
+// open. A stream that opens during the startup hold of the recorder gets the
+// reports with the first forward after the hold.
 func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	recorder := a.usageRecorder()
+	q := a.sboms.subscribe()
+	var unsent []*usage.Report
+	defer func() {
+		if dropped := a.sboms.unsubscribe(q, unsent); dropped > 0 && recorder != nil {
+			recorder.CountForwardDropped(dropped)
+		}
+	}()
+
+	if a.replayer != nil {
+		a.replayer.Replay(func(report *usage.Report) {
+			if dropped := q.push(report); dropped > 0 && recorder != nil {
+				recorder.CountForwardDropped(dropped)
+			}
+		})
+	}
+
 	for {
 		select {
 		case <-stream.Context().Done():
 			return nil
 		case <-a.stopChan:
 			return nil
-		case <-a.sboms.ready:
-			resolver := a.sbomResolver()
-			reports := a.sboms.take()
-			for i, sbom := range reports {
-				sent, err := sendSBOM(stream, sbom)
-				if err != nil {
-					for range a.sboms.requeue(reports[i:]) {
-						if resolver != nil {
-							resolver.CountEnrichedSBOMForwardDropped()
-						}
-					}
-					return err
-				}
-				if resolver == nil {
-					continue
-				}
-				if sent {
-					resolver.CountEnrichedSBOMForwarded()
-				} else {
-					resolver.CountEnrichedSBOMForwardDropped()
-				}
+		case <-q.ready:
+			var err error
+			if unsent, err = sendUsage(stream, q.take(), recorder); err != nil {
+				return err
 			}
 		}
 	}
 }
 
-// sbomResolver returns the SBOM resolver of the probe, if any.
-func (a *SBOMAPIServer) sbomResolver() *sbom.Resolver {
+// sendUsage sends reports on stream, and counts them on recorder, if any. It
+// returns the reports from the first that it failed to send.
+func sendUsage(stream sbompb.SBOMCollector_GetSBOMStreamServer, reports []*usage.Report, recorder *inuse.Recorder) ([]*usage.Report, error) {
+	for i, report := range reports {
+		if err := stream.Send(usageMessage(report)); err != nil {
+			return reports[i:], fmt.Errorf("failed to send a usage report: %w", err)
+		}
+		if recorder != nil {
+			recorder.CountForwarded()
+		}
+	}
+	return nil, nil
+}
+
+// servesUsage reports whether the server sends the runtime usage of packages:
+// the probe must record it, as the eBPF probe does.
+func (a *SBOMAPIServer) servesUsage() bool {
+	return a.usageRecorder() != nil
+}
+
+// usageRecorder returns the usage recorder of the probe, if any.
+func (a *SBOMAPIServer) usageRecorder() *inuse.Recorder {
 	if a.probe == nil {
 		return nil
 	}
 	if ebpfProbe, ok := a.probe.PlatformProbe.(*probe.EBPFProbe); ok {
-		return ebpfProbe.Resolvers.SBOMResolver
+		return ebpfProbe.Resolvers.UsageRecorder
 	}
 	return nil
 }
 
-// sendSBOM sends sbom on stream and reports whether it did. A report that fails
-// to marshal is dropped.
-func sendSBOM(stream sbompb.SBOMCollector_GetSBOMStreamServer, sbom *sbompkg.ScanResult) (bool, error) {
-	seclog.Debugf("received SBOM for %s, forwarding to core agent", sbomWorkload(sbom))
-
-	data, err := proto.Marshal(sbom.Report.ToCycloneDX())
-	if err != nil {
-		seclog.Errorf("failed to marshal SBOM for %s: %v", sbomWorkload(sbom), err)
-		return false, nil
+// usageMessage returns the message of report on the SBOM stream, whose kind and
+// ID name the workload of the report.
+func usageMessage(report *usage.Report) *sbompb.SBOMMessage {
+	msg := &sbompb.SBOMMessage{Usage: sbompkg.UsageToProto(report)}
+	switch key := sbompkg.UsageKeyOf(report); key.Kind {
+	case usage.KeyHost:
+		msg.Kind = sbompkg.HostKind
+	case usage.KeyImage:
+		msg.Kind, msg.ID = string(workloadmeta.KindContainerImageMetadata), key.ID
+	default:
+		msg.Kind, msg.ID = string(workloadmeta.KindContainer), key.ID
 	}
-
-	// The report of the host is the one with an empty container ID.
-	kind := string(workloadmeta.KindContainer)
-	if sbom.RequestID == "" {
-		kind = sbompkg.HostKind
-	}
-
-	msg := &sbompb.SBOMMessage{
-		Data: data,
-		Kind: kind,
-		ID:   sbom.RequestID,
-	}
-
-	if err := stream.Send(msg); err != nil {
-		return false, fmt.Errorf("failed to send SBOM: %s", err)
-	}
-
-	log.Debugf("Forwarding SBOM for %s to core agent", sbomWorkload(sbom))
-	return true, nil
+	return msg
 }

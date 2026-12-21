@@ -35,7 +35,6 @@ import (
 	collectorimpl "github.com/DataDog/datadog-agent/comp/collector/collector/impl"
 	"github.com/DataDog/datadog-agent/comp/core"
 	agenttelemetryfx "github.com/DataDog/datadog-agent/comp/core/agenttelemetry/fx"
-	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	adfx "github.com/DataDog/datadog-agent/comp/core/autodiscovery/fx"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -80,9 +79,10 @@ import (
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroutefx "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/appsec"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 
 	adproviders "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
+	instrumentationbundle "github.com/DataDog/datadog-agent/comp/instrumentation"
+	instrumentationstore "github.com/DataDog/datadog-agent/comp/instrumentation/common"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	metadatarunner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
 	metadatarunnerfx "github.com/DataDog/datadog-agent/comp/metadata/runner/fx"
@@ -107,7 +107,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/provider"
 	pkgclusterchecks "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks"
-	instrumentationhandlers "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation/handlers"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeactions"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeinfo"
 	clusteragentMetricsStatus "github.com/DataDog/datadog-agent/pkg/clusteragent/metricsstatus"
@@ -200,6 +200,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					AgentType:  workloadmeta.ClusterAgent,
 				}), // TODO(components): check what this must be for cluster-agent-cloudfoundry
 				fx.Supply(autoscalinggate.New()),
+				fx.Supply(gputopologygate.New()),
 				fx.Supply(context.Background()),
 				localTaggerfx.Module(),
 				workloadfilterfx.Module(),
@@ -239,9 +240,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					return option.None[serializer.MetricSerializer]()
 				}),
 				adfx.Module(),
-				// both concrete and interface typs of service store are needed.
-				fx.Provide(instrumentationhandlers.NewServiceCheckTemplateStore),
-				fx.Provide(func(s *instrumentationhandlers.ServiceCheckTemplateStore) adtypes.ServiceTracker { return s }),
+				instrumentationbundle.Bundle(),
 				rcservicefx.Module(),
 				rcstatusfx.Module(),
 				rctelemetryreporterfx.Module(),
@@ -326,14 +325,16 @@ func start(log log.Component,
 	eventPlatform eventplatform.Component,
 	healthPlatform healthplatformdef.Component,
 	autoscalingGate *autoscalinggate.Gate,
-	serviceTemplateStore *instrumentationhandlers.ServiceCheckTemplateStore,
+	serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore,
+	checkStore *instrumentationstore.CheckStore,
+	apmTargetStore *instrumentationstore.APMTargetStore,
+	instrHandlers instrumentationstore.Handlers,
 	refreshTaggerGlobalTags option.Option[func(context.Context)],
 	helmactions helmactions.Component,
 	kubeActions kubeactionscomp.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
 ) error {
 	stopCh := make(chan struct{})
-	validatingStopCh := make(chan struct{})
 
 	// The leader engine can be created while registering other subcommands, so use the
 	// process-wide context shared by those commands.
@@ -443,10 +444,11 @@ func start(log log.Component,
 	eventBroadcaster.StartRecordingToSink(&corev1.EventSinkImpl{Interface: apiCl.Cl.CoreV1().Events("")})
 	eventRecorder := eventBroadcaster.NewRecorder(scheme.Scheme, v1.EventSource{Component: "datadog-cluster-agent"})
 
-	apmTargetStore := instrumentationhandlers.NewAPMTargetStore()
-	var instrHandlers []instrumentation.Handler
 	if config.GetBool("instrumentation_crd_controller.enabled") {
-		instrHandlers = setupInstrumentationCRDHandler(le, ac, serviceTemplateStore, apmTargetStore)
+		// Resolving this after the API client is ready also caches it for the checks
+		// handler, which only reads the cached value so admission never blocks.
+		useEndpointSlices := apiserver.UseEndpointSlices()
+		setupInstrumentationCRDHandler(ac, checkStore, serviceTemplateStore, useEndpointSlices)
 	} else {
 		pkglog.Debug("DatadogInstrumentation CRD controller is disabled")
 	}
@@ -463,8 +465,6 @@ func start(log log.Component,
 		WorkloadMeta:                wmeta,
 		StopCh:                      stopCh,
 		DatadogClient:               dc,
-		InstrumentationHandlers:     instrHandlers,
-		Telemetry:                   telemetry,
 	}
 
 	if aggErr := controllers.StartControllers(&ctx); aggErr != nil {
@@ -588,7 +588,7 @@ func start(log log.Component,
 
 	if config.GetBool("cluster_checks.enabled") {
 		// Start the cluster check Autodiscovery
-		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp)
+		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp, healthPlatform)
 		if err == nil {
 			api.ModifyAPIRouter(func(r *http.ServeMux) {
 				dcav1.InstallChecksEndpoints(r, clusteragent.ServerContext{ClusterCheckHandler: clusterCheckHandler})
@@ -736,6 +736,7 @@ func start(log log.Component,
 		}
 	}
 
+	var startErr error
 	if config.GetBool("admission_controller.enabled") {
 		if config.GetBool("admission_controller.auto_instrumentation.patcher.enabled") {
 			patchCtx := admissionpatch.ControllerContext{
@@ -759,7 +760,9 @@ func start(log log.Component,
 			csiDriverWatcher = libraryinjection.NewCSIDriverWatcher(mainCtx, wmeta)
 		}
 
+		startupCtx, stopStartupCtx := signal.NotifyContext(mainCtx, os.Interrupt, syscall.SIGTERM)
 		admissionCtx := admissionpkg.ControllerContext{
+			StartupCtx:                   startupCtx,
 			LeadershipStateSubscribeFunc: le.Subscribe,
 			SecretInformers:              apiCl.CertificateSecretInformerFactory,
 			ValidatingInformers:          apiCl.WebhookConfigInformerFactory,
@@ -767,7 +770,6 @@ func start(log log.Component,
 			DynamicInformer:              apiCl.DynamicInformerFactory,
 			Client:                       apiCl.Cl,
 			StopCh:                       stopCh,
-			ValidatingStopCh:             validatingStopCh,
 			Demultiplexer:                demultiplexer,
 			FilterStore:                  filterStore,
 			InstrumentationHandlers:      instrHandlers,
@@ -776,18 +778,21 @@ func start(log log.Component,
 			RcClient:                     rcClient,
 		}
 
+		// Registered before starting the controllers so that the replica isn't
+		// ready until the webhook server listens.
+		webhookReadiness := health.RegisterReadiness("admission-controller-webhook")
 		webhooks, err := admissionpkg.StartControllers(admissionCtx, datadogConfig, wmeta, pp, sh, healthPlatform)
-		// Ignore the error if it's related to the validatingwebhookconfigurations.
-		var syncInformerError *apiserver.SyncInformersError
-		if err != nil && !(errors.As(err, &syncInformerError) && syncInformerError.Name == apiserver.ValidatingWebhooksInformer) {
-			pkglog.Errorf("Could not start admission controller: %v", err)
-		} else {
-			if err != nil {
-				pkglog.Warnf("Admission controller started with errors: %v", err)
-				pkglog.Debugf("Closing ValidatingWebhooksInformer channel")
-				close(validatingStopCh)
+		interrupted := startupCtx.Err() != nil
+		stopStartupCtx()
+		if err != nil {
+			if interrupted {
+				pkglog.Infof("Admission controller startup interrupted: %v", err)
+			} else {
+				// No admission controller was started, and this replica could
+				// otherwise become leader with nothing to rotate the certificate.
+				startErr = fmt.Errorf("could not start admission controller: %w", err)
 			}
-			// Webhook and secret controllers are started successfully
+		} else {
 			// Set up the k8s admission webhook server
 			secretsLister := apiCl.CertificateSecretInformerFactory.Core().V1().Secrets().Lister()
 			server := admissioncmd.NewServer(secretsLister)
@@ -801,7 +806,7 @@ func start(log log.Component,
 			go func() {
 				defer wg.Done()
 
-				errServ := server.Run(mainCtx)
+				errServ := server.Run(mainCtx, webhookReadiness)
 				if errServ != nil {
 					pkglog.Errorf("Error in the Admission Controller Webhook Server: %v", errServ)
 				}
@@ -811,12 +816,16 @@ func start(log log.Component,
 		pkglog.Info("Admission controller is disabled")
 	}
 
-	pkglog.Infof("All components started. Cluster Agent now running.")
+	if startErr == nil {
+		pkglog.Infof("All components started. Cluster Agent now running.")
 
-	// Block here until we receive the interrupt signal or a stop request
-	select {
-	case <-signalCh:
-	case <-signals.Stopper:
+		// Block here until we receive the interrupt signal or a stop request
+		select {
+		case <-signalCh:
+		case <-signals.Stopper:
+		}
+	} else {
+		pkglog.Errorf("%v, stopping the Cluster Agent", startErr)
 	}
 
 	// retrieve the agent health before stopping the components
@@ -842,9 +851,6 @@ func start(log log.Component,
 	wg.Wait()
 
 	close(stopCh)
-	if validatingStopCh != nil {
-		close(validatingStopCh)
-	}
 
 	if err := metricsServer.Shutdown(context.Background()); err != nil {
 		pkglog.Errorf("Error shutdowning metrics server on port %d: %v", metricsPort, err)
@@ -853,7 +859,7 @@ func start(log log.Component,
 	pkglog.Info("See ya!")
 	pkglog.Flush()
 
-	return nil
+	return startErr
 }
 
 // loopbackOnly serves h only for requests originating from a loopback address;
@@ -875,20 +881,12 @@ func loopbackOnly(h http.Handler) http.HandlerFunc {
 	}
 }
 
-func setupInstrumentationCRDHandler(le *leaderelection.LeaderEngine, ac autodiscovery.Component, serviceTemplateStore *instrumentationhandlers.ServiceCheckTemplateStore, apmStore *instrumentationhandlers.APMTargetStore) []instrumentation.Handler {
-	checkStore := instrumentationhandlers.NewCheckStore()
-	instrHandlers := instrumentationhandlers.DefaultHandlers(&instrumentationhandlers.Deps{
-		IsLeader:                  le.IsLeader,
-		CheckStore:                checkStore,
-		ServiceCheckTemplateStore: serviceTemplateStore,
-		APMTargetStore:            apmStore,
-	})
-
+func setupInstrumentationCRDHandler(ac autodiscovery.Component, checkStore *instrumentationstore.CheckStore, serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore, useEndpointSlices bool) {
 	api.ModifyAPIRouter(func(r *http.ServeMux) {
 		dcav1.InstallInstrumentationChecksEndpoints(r, checkStore)
 	})
 
-	if apiserver.UseEndpointSlices() {
+	if useEndpointSlices {
 		epSlicesCRProvider, err := adproviders.NewKubeEndpointSlicesCRConfigProvider(serviceTemplateStore)
 		if err != nil {
 			pkglog.Warnf("Failed to create EndpointSlices CR config provider: %v", err)
@@ -896,11 +894,10 @@ func setupInstrumentationCRDHandler(le *leaderelection.LeaderEngine, ac autodisc
 			ac.AddConfigProvider(epSlicesCRProvider, true, 10*time.Second)
 		}
 	}
-	return instrHandlers
 }
 
-func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component) (*pkgclusterchecks.Handler, error) {
-	handler, err := pkgclusterchecks.NewHandler(ac, tagger)
+func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component, healthPlatform healthplatformdef.Component) (*pkgclusterchecks.Handler, error) {
+	handler, err := pkgclusterchecks.NewHandler(ac, tagger, healthPlatform)
 	if err != nil {
 		return nil, err
 	}

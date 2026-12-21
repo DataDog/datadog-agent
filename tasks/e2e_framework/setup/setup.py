@@ -16,7 +16,6 @@ from tasks.e2e_framework.tool import (
     get_resource_owner_id,
     info,
     is_windows,
-    run_pulumi,
     warn,
 )
 
@@ -144,9 +143,6 @@ def setup(
         from tasks.e2e_framework.setup.gcp import install_gcloud_auth_plugin
 
         install_gcloud_auth_plugin(ctx)
-
-    run_pulumi("login", "--local", project_dir=False)
-    info("✓ Pulumi CLI and plugins installed; local backend configured")
 
     try:
         cfg = config.get_local_config(config_path)
@@ -447,15 +443,6 @@ def debug_env(ctx, config_path: str | None = None):
     Debug E2E and test-infra-definitions required tools and configuration
     """
     from tasks.e2e_framework.setup.aws import DEFAULT_AWS_REGION
-
-    out = run_pulumi("version", project_dir=False, capture_output=True)
-    info(f"Pulumi version: {out.strip()}")
-
-    # Check pulumi credentials
-    if run_pulumi("whoami", project_dir=False, ignore_errors=True).returncode != 0:
-        error("No pulumi credentials found")
-        info("Please login, e.g. `bazel run @pulumi -- login --local`")
-        raise Exit(code=1)
 
     # check awscli version
     out = ctx.run("aws --version", hide=True)

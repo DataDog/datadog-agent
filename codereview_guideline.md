@@ -21,7 +21,7 @@ When a PR changes **shipped Agent runtime behavior** and has a clear coverage
 gap, you may add a single brief, optional note in the top-level review summary
 (not inline comments) naming the untested behavior, the failure it could miss,
 the cheapest test category that catches it (see
-[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+[`doc/dev/test/category.md`](doc/dev/test/category.md)),
 and where it belongs. Omit the note when coverage is already adequate or the gap
 is minor.
 
@@ -31,12 +31,15 @@ High-signal gaps worth a brief summary note:
 2. A new or changed user-visible runtime behavior (metric, tag, log line,
    payload field, config setting, CLI output, API response) with no test in any
    category, or a data-pipeline change with no test asserting expected data
-   arrives in fakeintake (prefer a local fakeintake integration test unless the
-   installed Agent is part of the behavior).
+   arrives in fakeintake (prefer an in-process fakeintake integration test, or
+   a `rules_itest` binary test when the built binaries on one machine are the
+   boundary and the harness supports the required binaries, platform, build
+   flavor, and runtime capabilities, unless the installed Agent or its real
+   environment is part of the behavior).
 3. A change only E2E catches, with no E2E test and no local validation or QA
    plan in the PR description that exercises the installed Agent (see the
    `qa/done` / `qa/rc-required` definitions in
-   [`doc/guidelines/contributing.md`](doc/guidelines/contributing.md):
+   [`doc/contrib/index.md`](doc/contrib/index.md):
    `qa/rc-required` marks when such validation could not be done locally).
 
 **Skip test-coverage notes for:**
@@ -49,9 +52,10 @@ High-signal gaps worth a brief summary note:
 - Concerns owned by other checks (such as package size or performance).
 
 **Tests added or modified by the PR (inline, non-blocking):**
-When a PR adds a new E2E test whose assertions could be caught by a unit or
-integration test (per
-[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+When a PR adds a new E2E test whose assertions could be caught by a unit,
+integration, or binary test (when the `rules_itest` harness supports the
+required binaries, platform, build flavor, and runtime capabilities per
+[`doc/dev/test/category.md#rollout`](doc/dev/test/category.md#rollout)),
 flag that inline using the `e2e-audit` skill if available. Keep this
 non-blocking for the correctness verdict.
 
@@ -74,9 +78,9 @@ The agent ships on Linux, Windows, and macOS. Platform-specific code paths (via
 `runtime.GOOS`, build tags, OS-specific file paths) are a frequent source of
 bugs — typically the "other" platform is untested. The same applies to
 packaging: Windows MSI and Linux deb/rpm have independent logic that can
-silently diverge. Verifying the other platform is cheap — see "Typechecking code
-for another platform" in `AGENTS.md` — so ask for it rather than assuming CI
-will catch it.
+silently diverge. Verifying the other platform is cheap — prefix the linter with
+`GOOS`/`GOARCH` to typecheck it locally (`GOOS=windows GOARCH=amd64 dda inv linter.go
+--module=<module path>`) — so ask for it rather than assuming CI will catch it.
 
 ### Concurrency and component lifecycle
 The agent runs many concurrent goroutines with explicit `Start()`/`Stop()`
@@ -93,6 +97,15 @@ dependency is unavailable, not propagate errors or panic.
 If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
 incorrect assumptions.
+
+### Generated files are refreshed by release automation
+Never edit or commit the schema-generated `pkg/config/example/<build-type>_<os>.yaml.example`
+files, nor the generated settings code in `pkg/config/setup/generatedsettings/`: release
+automation refreshes them after each release. A PR changes `pkg/config/schema/yaml/` instead;
+in-repo builds use `pkg/config/setup/generatedsettings_local/`, whose generated files are
+gitignored and rebuilt from the schema by every `dda inv` task, so the change takes effect
+immediately. When a PR changes the schema and these committed copies keep the old value, that
+is correct: do not flag it as a bug and do not ask the author to regenerate and commit them.
 
 ### Linters, allowlists, and suppressions
 Flag changes that weaken mechanical checks:
