@@ -22,4 +22,6 @@ const (
 	NetworkConfigManagement Integration = "network-configuration-management"
 	// Autodiscovery the network device autodiscovery integration
 	Autodiscovery Integration = "autodiscovery"
+	// Gnmi the gNMI integration
+	Gnmi Integration = "gnmi"
 )
