@@ -430,13 +430,42 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgsStep(args, i+1, 2)
 
 	case "HSETEX":
-		// Every 2nd argument after the FIELDS numfields block.
+		// Every 2nd argument of the numfields field/value pairs. The condition
+		// and expiration flags can appear before or after the FIELDS block.
 		// • HSETEX key [FNX|FXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] FIELDS numfields field value [field value ...]
-		for i := 1; i < len(args); i++ {
-			if strings.ToUpper(args[i]) == "FIELDS" {
-				obfuscateRedisArgsStep(args, i+2, 2)
-				break
+		i := skipRedisExpireFlags(args, 1, "FNX", "FXX")
+		if i == len(args) {
+			// No FIELDS block, so no values.
+			break
+		}
+		if strings.ToUpper(args[i]) != "FIELDS" {
+			// Unknown argument, like the SETEX-style "HSETEX key seconds field value"
+			// of some other servers: fail closed by obfuscating everything after the key.
+			args[1] = "?"
+			args = args[:2]
+			break
+		}
+		if i+1 == len(args) {
+			break
+		}
+		numfields, err := strconv.Atoi(args[i+1])
+		if err != nil || numfields <= 0 {
+			// numfields is invalid, likely missing:
+			// fail closed by obfuscating everything after it.
+			if i+2 < len(args) {
+				args[i+2] = "?"
+				args = args[:i+3]
 			}
+			break
+		}
+		// clamp numfields so that a huge value can't overflow end
+		end := min(i+2+2*min(numfields, len(args)), len(args))
+		obfuscateRedisArgsStep(args[:end], i+2, 2)
+		if end < len(args) && skipRedisExpireFlags(args, end, "FNX", "FXX") < len(args) {
+			// Unknown arguments after the pairs, likely because numfields is wrong:
+			// fail closed by obfuscating everything after the pairs.
+			args[end] = "?"
+			args = args[:end+1]
 		}
 
 	case "EVAL", "EVAL_RO", "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO":
@@ -482,7 +511,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 		end := 1 + 2*numkeys
 		obfuscateRedisArgsStep(args[:end], 1, 2)
-		if end < len(args) && skipRedisMsetexFlags(args, end) < len(args) {
+		if end < len(args) && skipRedisExpireFlags(args, end, "NX", "XX") < len(args) {
 			// Unknown arguments after the pairs, likely because numkeys is wrong:
 			// fail closed by obfuscating everything after the pairs.
 			args[end] = "?"
@@ -673,12 +702,13 @@ func obfuscateRedisCompareValues(args []string, start int) {
 	}
 }
 
-// skipRedisMsetexFlags returns the index of the first argument at or after i
-// that is not an MSETEX condition or expiration flag.
-func skipRedisMsetexFlags(args []string, i int) int {
+// skipRedisExpireFlags returns the index of the first argument at or after i
+// that is neither one of the given condition flags nor an expiration flag, as
+// accepted by MSETEX (NX, XX) and HSETEX (FNX, FXX).
+func skipRedisExpireFlags(args []string, i int, condition1, condition2 string) int {
 	for i < len(args) {
 		switch strings.ToUpper(args[i]) {
-		case "NX", "XX", "KEEPTTL":
+		case condition1, condition2, "KEEPTTL":
 			i++
 		case "EX", "PX", "EXAT", "PXAT":
 			i += 2 // seconds|milliseconds|unix-time
