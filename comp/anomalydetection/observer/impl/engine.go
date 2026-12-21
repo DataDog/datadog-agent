@@ -277,7 +277,7 @@ type engine struct {
 	// errorCountHeartbeats throttles active-service zero heartbeats to at most
 	// one per five-second bucket per canonical (host, service, env) scope.
 	// Single-goroutine access from the engine run loop.
-	errorCountHeartbeats map[errorCountScopeKey]int64
+	errorCountHeartbeats errorCountHeartbeatThrottle
 
 	// baseline is accessed only from the engine run goroutine.
 	baseline *baselineController
@@ -538,19 +538,8 @@ func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp 
 	}
 	bucket := timestamp / defaultLogCountBucketSeconds
 	key := errorCountScopeKey{host: host, service: service, env: env}
-	if e.errorCountHeartbeats == nil {
-		e.errorCountHeartbeats = make(map[errorCountScopeKey]int64)
-	}
-	if last, ok := e.errorCountHeartbeats[key]; ok && last >= bucket {
+	if !e.errorCountHeartbeats.allow(key, bucket) {
 		return
-	}
-	if _, exists := e.errorCountHeartbeats[key]; !exists && len(e.errorCountHeartbeats) >= errorCountMaxPendingSeries {
-		pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
-		for k, last := range e.errorCountHeartbeats {
-			if last < pruneBefore {
-				delete(e.errorCountHeartbeats, k)
-			}
-		}
 	}
 	tags := errorCountScopeTags(service, env)
 	contextKey := e.contextKeyForLogComposite(logErrorCountMetric, host, tags)
@@ -561,6 +550,7 @@ func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp 
 		}
 	}
 	if !e.errorCounts.hasErrorCountCapacity(seriesKey, timestamp, false) {
+		e.errorCountHeartbeats.delete(key)
 		return
 	}
 	zeroMetric := observerdef.MetricOutput{
@@ -575,9 +565,7 @@ func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp 
 		},
 	}
 	if e.errorCounts.observe(LogErrorCountExtractorName, zeroMetric, host, timestamp, tags, seriesKey) {
-		if _, exists := e.errorCountHeartbeats[key]; exists || len(e.errorCountHeartbeats) < errorCountMaxPendingSeries {
-			e.errorCountHeartbeats[key] = bucket
-		}
+		e.errorCountHeartbeats.record(key, bucket)
 	}
 }
 
@@ -1476,7 +1464,7 @@ func (e *engine) SetExtractors(extractors []observerdef.LogMetricsExtractor) err
 	}
 	e.extractors = extractors
 	e.errorCounts = errorCountBucketizer(extractors)
-	clear(e.errorCountHeartbeats)
+	e.errorCountHeartbeats.reset()
 	return nil
 }
 
@@ -1517,7 +1505,7 @@ func (e *engine) Reset() {
 			buckets.reset()
 		}
 	}
-	clear(e.errorCountHeartbeats)
+	e.errorCountHeartbeats.reset()
 	e.resetPipelineKinds()
 
 	if e.baseline != nil {

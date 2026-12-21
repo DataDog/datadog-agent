@@ -41,6 +41,76 @@ type errorCountScopeKey struct {
 
 const errorCountMaxPendingSeries = 256
 
+// errorCountHeartbeatThrottle bounds and throttles per-scope zero heartbeats to
+// at most one per five-second bucket across at most errorCountMaxPendingSeries
+// active scopes. Tracking minBucket as a lower bound on all entry buckets lets
+// overflow observations reject in O(1) without scanning the map while all
+// tracked scopes remain within the idle TTL.
+type errorCountHeartbeatThrottle struct {
+	entries      map[errorCountScopeKey]int64
+	minBucket    int64
+	hasMinBucket bool
+}
+
+func (t *errorCountHeartbeatThrottle) allow(key errorCountScopeKey, bucket int64) bool {
+	if last, ok := t.entries[key]; ok {
+		return last < bucket
+	}
+	if len(t.entries) < errorCountMaxPendingSeries {
+		return true
+	}
+	pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
+	if t.hasMinBucket && t.minBucket >= pruneBefore {
+		return false
+	}
+	var newMin int64
+	hasNewMin := false
+	for k, last := range t.entries {
+		if last < pruneBefore {
+			delete(t.entries, k)
+			continue
+		}
+		if !hasNewMin || last < newMin {
+			newMin = last
+			hasNewMin = true
+		}
+	}
+	t.minBucket = newMin
+	t.hasMinBucket = hasNewMin
+	return len(t.entries) < errorCountMaxPendingSeries
+}
+
+func (t *errorCountHeartbeatThrottle) record(key errorCountScopeKey, bucket int64) {
+	if t.entries == nil {
+		t.entries = make(map[errorCountScopeKey]int64)
+	}
+	if _, exists := t.entries[key]; !exists && len(t.entries) >= errorCountMaxPendingSeries {
+		return
+	}
+	t.entries[key] = bucket
+	if !t.hasMinBucket || bucket < t.minBucket {
+		t.minBucket = bucket
+		t.hasMinBucket = true
+	}
+}
+
+func (t *errorCountHeartbeatThrottle) delete(key errorCountScopeKey) {
+	if len(t.entries) == 0 {
+		return
+	}
+	delete(t.entries, key)
+	if len(t.entries) == 0 {
+		t.minBucket = 0
+		t.hasMinBucket = false
+	}
+}
+
+func (t *errorCountHeartbeatThrottle) reset() {
+	clear(t.entries)
+	t.minBucket = 0
+	t.hasMinBucket = false
+}
+
 func extractErrorCountScopeFromSlice(originService string, tags []string) (service, env string) {
 	service = originService
 	for _, tag := range tags {

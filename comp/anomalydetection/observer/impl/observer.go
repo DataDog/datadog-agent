@@ -2000,7 +2000,7 @@ type handle struct {
 	droppedMetricsSource *shardedAtomicCounter
 
 	heartbeatMu   sync.Mutex
-	lastHeartbeat map[errorCountScopeKey]int64
+	lastHeartbeat errorCountHeartbeatThrottle
 }
 
 const telemetryFlushInterval = time.Second
@@ -2257,30 +2257,15 @@ func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource
 	key := errorCountScopeKey{host: host, service: scopeService, env: env}
 
 	h.heartbeatMu.Lock()
-	if h.lastHeartbeat == nil {
-		h.lastHeartbeat = make(map[errorCountScopeKey]int64)
-	}
-	if last, ok := h.lastHeartbeat[key]; ok && last >= bucket {
+	if !h.lastHeartbeat.allow(key, bucket) {
 		h.heartbeatMu.Unlock()
 		return
-	}
-	if _, exists := h.lastHeartbeat[key]; !exists && len(h.lastHeartbeat) >= errorCountMaxPendingSeries {
-		pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
-		for k, last := range h.lastHeartbeat {
-			if last < pruneBefore {
-				delete(h.lastHeartbeat, k)
-			}
-		}
-		if len(h.lastHeartbeat) >= errorCountMaxPendingSeries {
-			h.heartbeatMu.Unlock()
-			return
-		}
 	}
 	if h.logFilter.rules != nil && !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
 		h.heartbeatMu.Unlock()
 		return
 	}
-	h.lastHeartbeat[key] = bucket
+	h.lastHeartbeat.record(key, bucket)
 	h.heartbeatMu.Unlock()
 
 	select {
