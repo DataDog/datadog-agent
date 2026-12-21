@@ -265,6 +265,9 @@ func FakeintakeEnv(url, rcRootJSON string) []interface{} {
 		"DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL",
 		"DD_HEALTH_PLATFORM_FORWARDER_DD_URL",
 		"DD_AGENT_TELEMETRY_LOGS_DD_URL",
+		// Workload Protection (CWS) events and compliance findings go through their own logs endpoints.
+		"DD_RUNTIME_SECURITY_CONFIG_ENDPOINTS_LOGS_DD_URL",
+		"DD_COMPLIANCE_CONFIG_ENDPOINTS_LOGS_DD_URL",
 	} {
 		env = append(env, map[string]interface{}{"name": name, "value": url})
 	}

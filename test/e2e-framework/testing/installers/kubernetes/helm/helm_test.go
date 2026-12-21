@@ -76,6 +76,8 @@ func TestBuildValuesPointsEveryProductAtFakeintake(t *testing.T) {
 		map[string]interface{}{"name": "DD_APM_DD_URL", "value": "http://fakeintake"},
 		map[string]interface{}{"name": "DD_PROCESS_CONFIG_PROCESS_DD_URL", "value": "http://fakeintake"},
 		map[string]interface{}{"name": "DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_RUNTIME_SECURITY_CONFIG_ENDPOINTS_LOGS_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_COMPLIANCE_CONFIG_ENDPOINTS_LOGS_DD_URL", "value": "http://fakeintake"},
 	}
 	assert.Subset(t, values["datadog"].(map[string]interface{})["env"], expected)
 	assert.Equal(t, "http://fakeintake", values["datadog"].(map[string]interface{})["dd_url"])
