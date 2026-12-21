@@ -10,8 +10,6 @@ package cgroups
 import (
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 )
@@ -100,29 +98,29 @@ func TestCgroupV1MemoryStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.ElementsMatch(t, []error{}, tr.errors)
 	assert.Equal(t, "", cmp.Diff(MemoryStats{
-		UsageTotal:    pointer.Ptr(uint64(354488320)),
-		Cache:         pointer.Ptr(uint64(4866048)),
-		Swap:          pointer.Ptr(uint64(0)),
-		RSS:           pointer.Ptr(uint64(19058688)),
-		RSSHuge:       pointer.Ptr(uint64(0)),
-		Shmem:         pointer.Ptr(uint64(12)),
-		FileMapped:    pointer.Ptr(uint64(34)),
-		FileDirty:     pointer.Ptr(uint64(56)),
-		FileWriteback: pointer.Ptr(uint64(78)),
-		RefaultAnon:   pointer.Ptr(uint64(89)),
-		RefaultFile:   pointer.Ptr(uint64(1755220566)),
-		Pgpgin:        pointer.Ptr(uint64(878460)),
-		Pgpgout:       pointer.Ptr(uint64(872515)),
-		Pgfault:       pointer.Ptr(uint64(879450)),
-		Pgmajfault:    pointer.Ptr(uint64(0)),
-		InactiveAnon:  pointer.Ptr(uint64(101)),
-		ActiveAnon:    pointer.Ptr(uint64(18923520)),
-		InactiveFile:  pointer.Ptr(uint64(4595712)),
-		ActiveFile:    pointer.Ptr(uint64(131)),
-		Unevictable:   pointer.Ptr(uint64(151)),
-		OOMEvents:     pointer.Ptr(uint64(0)),
-		Limit:         pointer.Ptr(uint64(67108864)),
-		KernelMemory:  pointer.Ptr(uint64(4444160)),
-		Peak:          pointer.Ptr(uint64(400000000)),
+		UsageTotal:    new(uint64(354488320)),
+		Cache:         new(uint64(4866048)),
+		Swap:          new(uint64(0)),
+		RSS:           new(uint64(19058688)),
+		RSSHuge:       new(uint64(0)),
+		Shmem:         new(uint64(12)),
+		FileMapped:    new(uint64(34)),
+		FileDirty:     new(uint64(56)),
+		FileWriteback: new(uint64(78)),
+		RefaultAnon:   new(uint64(89)),
+		RefaultFile:   new(uint64(1755220566)),
+		Pgpgin:        new(uint64(878460)),
+		Pgpgout:       new(uint64(872515)),
+		Pgfault:       new(uint64(879450)),
+		Pgmajfault:    new(uint64(0)),
+		InactiveAnon:  new(uint64(101)),
+		ActiveAnon:    new(uint64(18923520)),
+		InactiveFile:  new(uint64(4595712)),
+		ActiveFile:    new(uint64(131)),
+		Unevictable:   new(uint64(151)),
+		OOMEvents:     new(uint64(0)),
+		Limit:         new(uint64(67108864)),
+		KernelMemory:  new(uint64(4444160)),
+		Peak:          new(uint64(400000000)),
 	}, *stats))
 }

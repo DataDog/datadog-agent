@@ -40,7 +40,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -339,7 +338,7 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 			if err != nil {
 				log.Debugf("Cannot convert exit code %q: %v", exitCodeString, err)
 			} else {
-				exitCode = pointer.Ptr(exitCodeInt)
+				exitCode = new(exitCodeInt)
 			}
 		}
 
@@ -811,8 +810,8 @@ func extractResources(container container.InspectResponse) workloadmeta.Containe
 		}
 	}
 
-	resources.GPURequest = pointer.Ptr(int64(numRequestedGPUs))
-	resources.GPULimit = pointer.Ptr(int64(numRequestedGPUs))
+	resources.GPURequest = new(int64(numRequestedGPUs))
+	resources.GPULimit = new(int64(numRequestedGPUs))
 
 	return resources
 }

@@ -14,7 +14,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	batchv1 "k8s.io/api/batch/v1"
@@ -49,7 +48,7 @@ func TestExtractJob(t *testing.T) {
 					OwnerReferences: []metav1.OwnerReference{
 						{
 							APIVersion: "batch/v1beta1",
-							Controller: pointer.Ptr(true),
+							Controller: new(true),
 							Kind:       "CronJob",
 							Name:       "test-job",
 							UID:        "d0326ca4-d405-4fe9-99b5-7bfc4a6722b6",
@@ -59,9 +58,9 @@ func TestExtractJob(t *testing.T) {
 					UID:             types.UID("8893e7a0-fc49-4627-b695-3ed47074ecba"),
 				},
 				Spec: batchv1.JobSpec{
-					BackoffLimit: pointer.Ptr(int32(6)),
-					Completions:  pointer.Ptr(int32(1)),
-					Parallelism:  pointer.Ptr(int32(1)),
+					BackoffLimit: new(int32(6)),
+					Completions:  new(int32(1)),
+					Parallelism:  new(int32(1)),
 					Selector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{
 							"controller-uid": "43739057-c6d7-4a5e-ab63-d0c8844e5272",
@@ -121,7 +120,7 @@ func TestExtractJob(t *testing.T) {
 					OwnerReferences: []metav1.OwnerReference{
 						{
 							APIVersion: "batch/v1beta1",
-							Controller: pointer.Ptr(true),
+							Controller: new(true),
 							Kind:       "CronJob",
 							Name:       "test-job",
 							UID:        "d0326ca4-d405-4fe9-99b5-7bfc4a6722b6",
@@ -131,9 +130,9 @@ func TestExtractJob(t *testing.T) {
 					UID:             types.UID("8893e7a0-fc49-4627-b695-3ed47074ecba"),
 				},
 				Spec: batchv1.JobSpec{
-					BackoffLimit: pointer.Ptr(int32(6)),
-					Completions:  pointer.Ptr(int32(1)),
-					Parallelism:  pointer.Ptr(int32(1)),
+					BackoffLimit: new(int32(6)),
+					Completions:  new(int32(1)),
+					Parallelism:  new(int32(1)),
 					Selector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{
 							"controller-uid": "43739057-c6d7-4a5e-ab63-d0c8844e5272",
@@ -214,7 +213,7 @@ func TestExtractJob(t *testing.T) {
 					OwnerReferences: []metav1.OwnerReference{
 						{
 							APIVersion: "batch/v1beta1",
-							Controller: pointer.Ptr(true),
+							Controller: new(true),
 							Kind:       "CronJob",
 							Name:       "test-job",
 							UID:        "d0326ca4-d405-4fe9-99b5-7bfc4a6722b6",
@@ -224,9 +223,9 @@ func TestExtractJob(t *testing.T) {
 					UID:             types.UID("8893e7a0-fc49-4627-b695-3ed47074ecba"),
 				},
 				Spec: batchv1.JobSpec{
-					BackoffLimit: pointer.Ptr(int32(6)),
-					Completions:  pointer.Ptr(int32(1)),
-					Parallelism:  pointer.Ptr(int32(1)),
+					BackoffLimit: new(int32(6)),
+					Completions:  new(int32(1)),
+					Parallelism:  new(int32(1)),
 					Selector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{
 							"controller-uid": "43739057-c6d7-4a5e-ab63-d0c8844e5272",

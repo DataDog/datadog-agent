@@ -11,8 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func container1(testTime time.Time) Container {
@@ -91,7 +89,7 @@ func container2() Container {
 			CreatedAt:  time.Time{},
 			StartedAt:  time.Time{},
 			FinishedAt: time.Time{},
-			ExitCode:   pointer.Ptr(int64(100)),
+			ExitCode:   new(int64(100)),
 			Health:     ContainerHealthHealthy,
 		},
 		CollectorTags: []string{"tag3"},
@@ -119,7 +117,7 @@ func TestMerge(t *testing.T) {
 			CreatedAt:  testTime,
 			StartedAt:  testTime,
 			FinishedAt: time.Time{},
-			ExitCode:   pointer.Ptr(int64(100)),
+			ExitCode:   new(int64(100)),
 			Health:     ContainerHealthHealthy,
 		},
 		EnvVars: map[string]string{

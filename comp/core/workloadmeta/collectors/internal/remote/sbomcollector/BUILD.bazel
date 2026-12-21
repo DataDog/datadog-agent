@@ -60,7 +60,6 @@ dd_agent_go_test(
         "//pkg/sbom",
         "//pkg/sbom/usage",
         "//pkg/util/fxutil",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

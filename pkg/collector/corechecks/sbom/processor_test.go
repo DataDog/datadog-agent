@@ -54,7 +54,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcessEvents(t *testing.T) {
@@ -93,7 +92,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -137,7 +136,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -176,7 +175,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -215,7 +214,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -261,7 +260,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -303,7 +302,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -340,7 +339,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -379,7 +378,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -412,7 +411,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 							},
 							GenerationTime:     sbomGenerationTime,
 							GenerationDuration: 10 * time.Second,
@@ -460,7 +459,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 						},
 					},
 					Status: model.SBOMStatus_SUCCESS,
@@ -767,7 +766,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 				CycloneDXBOM: &cyclonedx_v1_4.Bom{
 					SpecVersion: cyclonedx.SpecVersion1_4.String(),
-					Version:     pointer.Ptr(version),
+					Version:     new(version),
 				},
 				GenerationTime:     sbomTime,
 				GenerationDuration: time.Second,
@@ -802,7 +801,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			GenerationDuration: durationpb.New(time.Second),
 			Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{
 				SpecVersion: "1.4",
-				Version:     pointer.Ptr(version),
+				Version:     new(version),
 			}},
 			Status: model.SBOMStatus_SUCCESS,
 		}
@@ -1186,7 +1185,7 @@ func newHostScan(createdAt time.Time) sbom.ScanResult {
 			bom: &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
 				Name:    "bash",
 				Version: "5.2.26-6.el10",
-				Purl:    pointer.Ptr("pkg:rpm/redhat/bash@5.2.26-6.el10"),
+				Purl:    new("pkg:rpm/redhat/bash@5.2.26-6.el10"),
 			}}},
 		},
 		CreatedAt: createdAt,
@@ -1219,9 +1218,9 @@ func TestProcessHostUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1321,7 +1320,7 @@ func TestHostSBOMForFlare(t *testing.T) {
 	usage := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
 		Name:       "bash",
 		Version:    "5.2.26-6.el10",
-		Properties: []*cyclonedx_v1_4.Property{{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")}},
+		Properties: []*cyclonedx_v1_4.Property{{Name: sbom.LastAccessProperty, Value: new("1700000000")}},
 	}}}
 	// scan returns a successful scan, taken at createdAt, of a host holding
 	// packages, whose list hashes to id.
@@ -1544,9 +1543,9 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1742,7 +1741,7 @@ func debPackage(properties ...*cyclonedx_v1_4.Property) *cyclonedx_v1_4.Componen
 	return &cyclonedx_v1_4.Component{
 		Name:       "bash",
 		Version:    "5.2.15-2",
-		Purl:       pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+		Purl:       new("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
 		Properties: properties,
 	}
 }
@@ -1839,9 +1838,9 @@ func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
 // goes out as it is once the wait ends.
 func TestImageSBOMWaitsForUsage(t *testing.T) {
 	used := debPackage(
-		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: new("true")},
 	)
 	set := func(entity workloadmeta.Entity) workloadmeta.Event {
 		return workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: entity}
@@ -2030,7 +2029,7 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 		{name: "no OS package", inUse: true, img: graceImage(t, workloadmeta.Success, &cyclonedx_v1_4.Component{
 			Name:    "lodash",
 			Version: "4.17.21",
-			Purl:    pointer.Ptr("pkg:npm/lodash@4.17.21"),
+			Purl:    new("pkg:npm/lodash@4.17.21"),
 		})},
 		{name: "already enriched", inUse: true, img: graceImage(t, workloadmeta.Success, used)},
 	} {
@@ -2066,9 +2065,9 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 			Name:    name,
 			Version: "5.2",
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: sbom.LastAccessProperty, Value: pointer.Ptr(lastSeen)},
-				{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-				{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("false")},
+				{Name: sbom.LastAccessProperty, Value: new(lastSeen)},
+				{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+				{Name: sbom.RunningAsRootProperty, Value: new("false")},
 			},
 		}
 	}
@@ -2076,7 +2075,7 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 	bom := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{used("bash", "1700000000"), used("zsh", "0")}}
 	if !since.IsZero() {
 		bom.Metadata = &cyclonedx_v1_4.Metadata{Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.UsageObservedSinceProperty, Value: pointer.Ptr(strconv.FormatInt(since.Unix(), 10))},
+			{Name: sbom.UsageObservedSinceProperty, Value: new(strconv.FormatInt(since.Unix(), 10))},
 		}}
 	}
 	return bom
@@ -2085,8 +2084,8 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 // shellPackages returns the rpm packages bash and zsh.
 func shellPackages() []*cyclonedx_v1_4.Component {
 	return []*cyclonedx_v1_4.Component{
-		{Name: "bash", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/bash@5.2")},
-		{Name: "zsh", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/zsh@5.2")},
+		{Name: "bash", Version: "5.2", Purl: new("pkg:rpm/redhat/bash@5.2")},
+		{Name: "zsh", Version: "5.2", Purl: new("pkg:rpm/redhat/zsh@5.2")},
 	}
 }
 
@@ -2140,7 +2139,7 @@ func TestHostSBOMHidesUnobservedDuringWindow(t *testing.T) {
 		p.clock = func() time.Time { return scanned.Add(2 * time.Hour) }
 		p.processHostUsage(usageReport(scanned))
 
-		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: pointer.Ptr("pkg:rpm/redhat/fish@3.7")})
+		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: new("pkg:rpm/redhat/fish@3.7")})
 		p.processHostScanResult(sbom.ScanResult{
 			Report:    hostReport{id: "sha256:packages", bom: &cyclonedx_v1_4.Bom{Components: packages}},
 			CreatedAt: scanned.Add(2 * time.Hour),

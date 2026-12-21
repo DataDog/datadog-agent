@@ -29,7 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestCronJobV1Handlers_BeforeCacheCheck(t *testing.T) {
@@ -169,11 +168,11 @@ func createTestCronJobV1(name, namespace string) *batchv1.CronJob {
 		},
 		Spec: batchv1.CronJobSpec{
 			ConcurrencyPolicy:          batchv1.ForbidConcurrent,
-			FailedJobsHistoryLimit:     pointer.Ptr(int32(4)),
+			FailedJobsHistoryLimit:     new(int32(4)),
 			Schedule:                   "*/5 * * * *",
-			StartingDeadlineSeconds:    pointer.Ptr(int64(120)),
-			SuccessfulJobsHistoryLimit: pointer.Ptr(int32(2)),
-			Suspend:                    pointer.Ptr(false),
+			StartingDeadlineSeconds:    new(int64(120)),
+			SuccessfulJobsHistoryLimit: new(int32(2)),
+			Suspend:                    new(false),
 			JobTemplate: batchv1.JobTemplateSpec{
 				Spec: batchv1.JobSpec{
 					Template: corev1.PodTemplateSpec{

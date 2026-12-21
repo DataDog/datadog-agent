@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	"github.com/CycloneDX/cyclonedx-go"
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -55,7 +53,7 @@ func (b *bomConvertor) convertedRef(ref string) string {
 func (b *bomConvertor) convertBOM(in *cyclonedx.BOM) *cyclonedx_v1_4.Bom {
 	return &cyclonedx_v1_4.Bom{
 		SpecVersion:        cyclonedx.SpecVersion1_4.String(),
-		Version:            pointer.Ptr(int32(in.Version)),
+		Version:            new(int32(in.Version)),
 		SerialNumber:       stringPtr(in.SerialNumber),
 		Metadata:           b.convertMetadata(in.Metadata),
 		Components:         convertArray(in.Components, b.convertComponent),
@@ -515,25 +513,25 @@ func convertImpactAnalysisJustification(in cyclonedx.ImpactAnalysisJustification
 
 	switch in {
 	case cyclonedx.IAJCodeNotPresent:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_CODE_NOT_PRESENT)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_CODE_NOT_PRESENT)
 	case cyclonedx.IAJCodeNotReachable:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_CODE_NOT_REACHABLE)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_CODE_NOT_REACHABLE)
 	case cyclonedx.IAJRequiresConfiguration:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_CONFIGURATION)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_CONFIGURATION)
 	case cyclonedx.IAJRequiresDependency:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_DEPENDENCY)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_DEPENDENCY)
 	case cyclonedx.IAJRequiresEnvironment:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_ENVIRONMENT)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_REQUIRES_ENVIRONMENT)
 	case cyclonedx.IAJProtectedByCompiler:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_BY_COMPILER)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_BY_COMPILER)
 	case cyclonedx.IAJProtectedAtRuntime:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_AT_RUNTIME)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_AT_RUNTIME)
 	case cyclonedx.IAJProtectedAtPerimeter:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_AT_PERIMETER)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_AT_PERIMETER)
 	case cyclonedx.IAJProtectedByMitigatingControl:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_BY_MITIGATING_CONTROL)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_PROTECTED_BY_MITIGATING_CONTROL)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_NULL)
+		return new(cyclonedx_v1_4.ImpactAnalysisJustification_IMPACT_ANALYSIS_JUSTIFICATION_NULL)
 	}
 }
 
@@ -561,19 +559,19 @@ func convertImpactAnalysisState(in cyclonedx.ImpactAnalysisState) *cyclonedx_v1_
 
 	switch in {
 	case cyclonedx.IASResolved:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_RESOLVED)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_RESOLVED)
 	case cyclonedx.IASResolvedWithPedigree:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_RESOLVED_WITH_PEDIGREE)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_RESOLVED_WITH_PEDIGREE)
 	case cyclonedx.IASExploitable:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_EXPLOITABLE)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_EXPLOITABLE)
 	case cyclonedx.IASInTriage:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_IN_TRIAGE)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_IN_TRIAGE)
 	case cyclonedx.IASFalsePositive:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_FALSE_POSITIVE)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_FALSE_POSITIVE)
 	case cyclonedx.IASNotAffected:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_NOT_AFFECTED)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_NOT_AFFECTED)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_NULL)
+		return new(cyclonedx_v1_4.ImpactAnalysisState_IMPACT_ANALYSIS_STATE_NULL)
 	}
 }
 
@@ -805,13 +803,13 @@ func convertScope(in cyclonedx.Scope) *cyclonedx_v1_4.Scope {
 
 	switch in {
 	case cyclonedx.ScopeExcluded:
-		return pointer.Ptr(cyclonedx_v1_4.Scope_SCOPE_EXCLUDED)
+		return new(cyclonedx_v1_4.Scope_SCOPE_EXCLUDED)
 	case cyclonedx.ScopeOptional:
-		return pointer.Ptr(cyclonedx_v1_4.Scope_SCOPE_OPTIONAL)
+		return new(cyclonedx_v1_4.Scope_SCOPE_OPTIONAL)
 	case cyclonedx.ScopeRequired:
-		return pointer.Ptr(cyclonedx_v1_4.Scope_SCOPE_REQUIRED)
+		return new(cyclonedx_v1_4.Scope_SCOPE_REQUIRED)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.Scope_SCOPE_UNSPECIFIED)
+		return new(cyclonedx_v1_4.Scope_SCOPE_UNSPECIFIED)
 	}
 }
 
@@ -822,17 +820,17 @@ func convertScoringMethod(in cyclonedx.ScoringMethod) *cyclonedx_v1_4.ScoreMetho
 
 	switch in {
 	case cyclonedx.ScoringMethodOther:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_OTHER)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_OTHER)
 	case cyclonedx.ScoringMethodCVSSv2:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV2)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV2)
 	case cyclonedx.ScoringMethodCVSSv3:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV3)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV3)
 	case cyclonedx.ScoringMethodCVSSv31:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV31)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_CVSSV31)
 	case cyclonedx.ScoringMethodOWASP:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_OWASP)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_OWASP)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_NULL)
+		return new(cyclonedx_v1_4.ScoreMethod_SCORE_METHOD_NULL)
 	}
 }
 
@@ -867,21 +865,21 @@ func convertSeverity(in cyclonedx.Severity) *cyclonedx_v1_4.Severity {
 
 	switch in {
 	case cyclonedx.SeverityUnknown:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_UNKNOWN)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_UNKNOWN)
 	case cyclonedx.SeverityNone:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_NONE)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_NONE)
 	case cyclonedx.SeverityInfo:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_INFO)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_INFO)
 	case cyclonedx.SeverityLow:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_LOW)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_LOW)
 	case cyclonedx.SeverityMedium:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_MEDIUM)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_MEDIUM)
 	case cyclonedx.SeverityHigh:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_HIGH)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_HIGH)
 	case cyclonedx.SeverityCritical:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_CRITICAL)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_CRITICAL)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.Severity_SEVERITY_UNKNOWN)
+		return new(cyclonedx_v1_4.Severity_SEVERITY_UNKNOWN)
 	}
 }
 
@@ -903,7 +901,7 @@ func convertSwid(in *cyclonedx.SWID) *cyclonedx_v1_4.Swid {
 
 	var tagVersion *int32
 	if in.TagVersion != nil {
-		tagVersion = pointer.Ptr(int32(*in.TagVersion))
+		tagVersion = new(int32(*in.TagVersion))
 	}
 
 	return &cyclonedx_v1_4.Swid{
@@ -992,13 +990,13 @@ func convertVulnerabilityAffectedStatus(in cyclonedx.VulnerabilityStatus) *cyclo
 
 	switch in {
 	case cyclonedx.VulnerabilityStatusUnknown:
-		return pointer.Ptr(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_UNKNOWN)
+		return new(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_UNKNOWN)
 	case cyclonedx.VulnerabilityStatusAffected:
-		return pointer.Ptr(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_AFFECTED)
+		return new(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_AFFECTED)
 	case cyclonedx.VulnerabilityStatusNotAffected:
-		return pointer.Ptr(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_NOT_AFFECTED)
+		return new(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_NOT_AFFECTED)
 	default:
-		return pointer.Ptr(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_UNKNOWN)
+		return new(cyclonedx_v1_4.VulnerabilityAffectedStatus_VULNERABILITY_AFFECTED_STATUS_UNKNOWN)
 	}
 }
 

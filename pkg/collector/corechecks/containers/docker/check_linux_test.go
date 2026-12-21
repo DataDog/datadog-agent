@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/generic"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -120,28 +119,28 @@ func TestDockerNetworkExtension(t *testing.T) {
 		NetworkStats: &metrics.ContainerNetworkStats{
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(1.0),
-					BytesRcvd:   pointer.Ptr(1.0),
-					PacketsSent: pointer.Ptr(1.0),
-					PacketsRcvd: pointer.Ptr(1.0),
+					BytesSent:   new(1.0),
+					BytesRcvd:   new(1.0),
+					PacketsSent: new(1.0),
+					PacketsRcvd: new(1.0),
 				},
 				"docker0": {
-					BytesSent:   pointer.Ptr(2.0),
-					BytesRcvd:   pointer.Ptr(2.0),
-					PacketsSent: pointer.Ptr(2.0),
-					PacketsRcvd: pointer.Ptr(2.0),
+					BytesSent:   new(2.0),
+					BytesRcvd:   new(2.0),
+					PacketsSent: new(2.0),
+					PacketsRcvd: new(2.0),
 				},
 				"cbr0": {
-					BytesSent:   pointer.Ptr(3.0),
-					BytesRcvd:   pointer.Ptr(3.0),
-					PacketsSent: pointer.Ptr(3.0),
-					PacketsRcvd: pointer.Ptr(3.0),
+					BytesSent:   new(3.0),
+					BytesRcvd:   new(3.0),
+					PacketsSent: new(3.0),
+					PacketsRcvd: new(3.0),
 				},
 				"vethc71e3170": {
-					BytesSent:   pointer.Ptr(4.0),
-					BytesRcvd:   pointer.Ptr(4.0),
-					PacketsSent: pointer.Ptr(4.0),
-					PacketsRcvd: pointer.Ptr(4.0),
+					BytesSent:   new(4.0),
+					BytesRcvd:   new(4.0),
+					PacketsSent: new(4.0),
+					PacketsRcvd: new(4.0),
 				},
 			},
 		},
@@ -169,10 +168,10 @@ func TestDockerNetworkExtension(t *testing.T) {
 		NetworkStats: &metrics.ContainerNetworkStats{
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(5.0),
-					BytesRcvd:   pointer.Ptr(5.0),
-					PacketsSent: pointer.Ptr(5.0),
-					PacketsRcvd: pointer.Ptr(5.0),
+					BytesSent:   new(5.0),
+					BytesRcvd:   new(5.0),
+					PacketsSent: new(5.0),
+					PacketsRcvd: new(5.0),
 				},
 			},
 		},
@@ -217,16 +216,16 @@ func TestDockerNetworkExtension(t *testing.T) {
 		NetworkStats: &metrics.ContainerNetworkStats{
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(6.0),
-					BytesRcvd:   pointer.Ptr(6.0),
-					PacketsSent: pointer.Ptr(6.0),
-					PacketsRcvd: pointer.Ptr(6.0),
+					BytesSent:   new(6.0),
+					BytesRcvd:   new(6.0),
+					PacketsSent: new(6.0),
+					PacketsRcvd: new(6.0),
 				},
 				"eth1": {
-					BytesSent:   pointer.Ptr(7.0),
-					BytesRcvd:   pointer.Ptr(7.0),
-					PacketsSent: pointer.Ptr(7.0),
-					PacketsRcvd: pointer.Ptr(7.0),
+					BytesSent:   new(7.0),
+					BytesRcvd:   new(7.0),
+					PacketsSent: new(7.0),
+					PacketsRcvd: new(7.0),
 				},
 			},
 		},

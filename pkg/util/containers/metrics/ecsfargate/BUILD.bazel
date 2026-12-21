@@ -17,7 +17,6 @@ go_library(
         "//pkg/util/ecs/metadata/v2:metadata",
         "//pkg/util/log",
         "//pkg/util/option",
-        "//pkg/util/pointer",
     ],
 )
 
@@ -34,7 +33,6 @@ dd_agent_go_test(
     deps = [
         "//pkg/util/containers/metrics/provider",
         "//pkg/util/ecs/metadata/v2:metadata",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
     ],
 )

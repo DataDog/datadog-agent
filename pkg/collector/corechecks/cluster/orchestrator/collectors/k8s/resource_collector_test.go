@@ -70,7 +70,6 @@ import (
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -1014,8 +1013,8 @@ func (s *terminatedPodsTestSuite) TestRun_NoPodListed() {
 
 func (s *terminatedPodsTestSuite) TestCollect_Success_PodForceDeletionIsProcessed() {
 	pod := newTerminatedPodTestPod("force-deleted-pod", "uid-3", "3")
-	pod.DeletionTimestamp = pointer.Ptr(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
-	pod.DeletionGracePeriodSeconds = pointer.Ptr(int64(0))
+	pod.DeletionTimestamp = new(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
+	pod.DeletionGracePeriodSeconds = new(int64(0))
 
 	result := s.processDeleted(pod)
 
@@ -1025,8 +1024,8 @@ func (s *terminatedPodsTestSuite) TestCollect_Success_PodForceDeletionIsProcesse
 
 func (s *terminatedPodsTestSuite) TestCollect_Success_PodRegularDeletionIsProcessed() {
 	pod := newTerminatedPodTestPod("deleted-pod", "uid-4", "4")
-	pod.DeletionTimestamp = pointer.Ptr(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
-	pod.DeletionGracePeriodSeconds = pointer.Ptr(int64(0))
+	pod.DeletionTimestamp = new(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
+	pod.DeletionGracePeriodSeconds = new(int64(0))
 	pod.Status.Phase = corev1.PodSucceeded
 
 	result := s.processDeleted(pod)

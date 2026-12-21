@@ -31,7 +31,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/tagger/fx-mock",
         "//comp/core/workloadmeta/def",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_stretchr_testify//require",
     ],

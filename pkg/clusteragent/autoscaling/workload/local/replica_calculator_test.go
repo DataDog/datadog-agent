@@ -30,7 +30,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/loadstore"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func cpuPodObjective(utilization int32) datadoghqcommon.DatadogPodAutoscalerObjective {
@@ -40,7 +39,7 @@ func cpuPodObjective(utilization int32) datadoghqcommon.DatadogPodAutoscalerObje
 			Name: "cpu",
 			Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 				Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-				Utilization: pointer.Ptr(utilization),
+				Utilization: new(utilization),
 			},
 		},
 	}
@@ -497,7 +496,7 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			}
@@ -866,7 +865,7 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 				Name: "cpu",
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr(int32(80)),
+					Utilization: new(int32(80)),
 				},
 				Container: "container-name1",
 			},
@@ -932,7 +931,7 @@ func TestCalculateReplicas(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(tt.targetUtilization),
+						Utilization: new(tt.targetUtilization),
 					},
 				},
 			})
@@ -1565,7 +1564,7 @@ func TestRecommend(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			})
@@ -1594,7 +1593,7 @@ func TestCalculateHorizontalRecommendations(t *testing.T) {
 			Name: "cpu",
 			Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 				Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-				Utilization: pointer.Ptr(int32(80)),
+				Utilization: new(int32(80)),
 			},
 		},
 	}

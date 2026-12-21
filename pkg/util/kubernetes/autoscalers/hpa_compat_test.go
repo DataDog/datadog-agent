@@ -25,7 +25,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/custommetrics"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func newLegacyHPA(apiVersion string, spec, status map[string]interface{}) *unstructured.Unstructured {
@@ -199,11 +198,11 @@ func TestToHPAv2(t *testing.T) {
 			ObjectMeta: objectMeta,
 			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 				ScaleTargetRef: crossVersionObjectReference,
-				MinReplicas:    pointer.Ptr[int32](1),
+				MinReplicas:    new(int32(1)),
 				MaxReplicas:    10,
 				Metrics:        []autoscalingv2.MetricSpec{requestsPerSecond, queueLength},
 				Behavior: &autoscalingv2.HorizontalPodAutoscalerBehavior{
-					ScaleDown: &autoscalingv2.HPAScalingRules{StabilizationWindowSeconds: pointer.Ptr[int32](300)},
+					ScaleDown: &autoscalingv2.HPAScalingRules{StabilizationWindowSeconds: new(int32(300))},
 				},
 			},
 			Status: autoscalingv2.HorizontalPodAutoscalerStatus{CurrentReplicas: 3, DesiredReplicas: 4},
@@ -218,7 +217,7 @@ func TestToHPAv2(t *testing.T) {
 			ObjectMeta: objectMeta,
 			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 				ScaleTargetRef: crossVersionObjectReference,
-				MinReplicas:    pointer.Ptr[int32](1),
+				MinReplicas:    new(int32(1)),
 				MaxReplicas:    10,
 				Metrics: []autoscalingv2.MetricSpec{
 					requestsPerSecond,
@@ -242,7 +241,7 @@ func TestToHPAv2(t *testing.T) {
 						Type: autoscalingv2.ResourceMetricSourceType,
 						Resource: &autoscalingv2.ResourceMetricSource{
 							Name:   corev1.ResourceCPU,
-							Target: autoscalingv2.MetricTarget{Type: autoscalingv2.UtilizationMetricType, AverageUtilization: pointer.Ptr[int32](50)},
+							Target: autoscalingv2.MetricTarget{Type: autoscalingv2.UtilizationMetricType, AverageUtilization: new(int32(50))},
 						},
 					},
 					{

@@ -12,6 +12,5 @@ go_library(
     deps = [
         "//pkg/util/containers/metrics",
         "//pkg/util/containers/metrics/provider",
-        "//pkg/util/pointer",
     ],
 )

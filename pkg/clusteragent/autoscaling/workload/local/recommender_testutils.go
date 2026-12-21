@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/loadstore"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func resetWorkloadMetricStore() {
@@ -72,8 +71,8 @@ func newFakePod(config fakePodConfig) *workloadmeta.KubernetesPod {
 			ID:   c + "-id",
 			Name: c,
 			Resources: workloadmeta.ContainerResources{
-				CPURequest:    pointer.Ptr(config.cpuRequest),
-				MemoryRequest: pointer.Ptr[uint64](2048),
+				CPURequest:    new(config.cpuRequest),
+				MemoryRequest: new(uint64(2048)),
 			},
 		})
 	}
@@ -131,7 +130,7 @@ func newAutoscaler(name string, fallbackEnabled bool) model.PodAutoscalerInterna
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(80)),
+							Utilization: new(int32(80)),
 						},
 					},
 				},

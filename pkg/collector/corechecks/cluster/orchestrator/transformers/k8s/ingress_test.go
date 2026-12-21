@@ -13,7 +13,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
@@ -62,7 +61,7 @@ func TestExtractIngress(t *testing.T) {
 					},
 					DefaultBackend: &netv1.IngressBackend{
 						Resource: &v1.TypedLocalObjectReference{
-							APIGroup: pointer.Ptr("apiGroup"),
+							APIGroup: new("apiGroup"),
 							Kind:     "kind",
 							Name:     "name",
 						},
@@ -73,7 +72,7 @@ func TestExtractIngress(t *testing.T) {
 							SecretName: "secret",
 						},
 					},
-					IngressClassName: pointer.Ptr("ingressClassName"),
+					IngressClassName: new("ingressClassName"),
 				},
 				Status: netv1.IngressStatus{
 					LoadBalancer: netv1.IngressLoadBalancerStatus{
@@ -240,7 +239,7 @@ func TestExtractIngressBackend(t *testing.T) {
 		"with resource": {
 			input: netv1.IngressBackend{
 				Resource: &v1.TypedLocalObjectReference{
-					APIGroup: pointer.Ptr("apiGroup"),
+					APIGroup: new("apiGroup"),
 					Kind:     "kind",
 					Name:     "name",
 				},

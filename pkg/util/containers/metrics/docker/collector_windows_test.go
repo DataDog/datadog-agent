@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -34,9 +33,9 @@ func Test_convertCPUStats(t *testing.T) {
 				},
 			},
 			expectedOutput: provider.ContainerCPUStats{
-				Total:  pointer.Ptr(4200.0),
-				System: pointer.Ptr(4300.0),
-				User:   pointer.Ptr(4400.0),
+				Total:  new(4200.0),
+				System: new(4300.0),
+				User:   new(4400.0),
 			},
 		},
 	}
@@ -62,10 +61,10 @@ func Test_convertMemoryStats(t *testing.T) {
 				PrivateWorkingSet: 46,
 			},
 			expectedOutput: provider.ContainerMemStats{
-				UsageTotal:        pointer.Ptr(44.0),
-				PrivateWorkingSet: pointer.Ptr(46.0),
-				CommitBytes:       pointer.Ptr(44.0),
-				CommitPeakBytes:   pointer.Ptr(45.0),
+				UsageTotal:        new(44.0),
+				PrivateWorkingSet: new(46.0),
+				CommitBytes:       new(44.0),
+				CommitPeakBytes:   new(45.0),
 			},
 		},
 	}
@@ -92,10 +91,10 @@ func Test_convertIOStats(t *testing.T) {
 				WriteSizeBytes:       45,
 			},
 			expectedOutput: provider.ContainerIOStats{
-				ReadBytes:       pointer.Ptr(43.0),
-				WriteBytes:      pointer.Ptr(45.0),
-				ReadOperations:  pointer.Ptr(42.0),
-				WriteOperations: pointer.Ptr(44.0),
+				ReadBytes:       new(43.0),
+				WriteBytes:      new(45.0),
+				ReadOperations:  new(42.0),
+				WriteOperations: new(44.0),
 			},
 		},
 	}
@@ -117,7 +116,7 @@ func Test_convetrPIDStats(t *testing.T) {
 			name:  "basic",
 			input: 42,
 			expectedOutput: provider.ContainerPIDStats{
-				ThreadCount: pointer.Ptr(42.0),
+				ThreadCount: new(42.0),
 			},
 		},
 	}

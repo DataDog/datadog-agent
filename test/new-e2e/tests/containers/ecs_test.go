@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 
@@ -136,7 +135,7 @@ func (suite *ecsSuite) Test00UpAndRunning() {
 
 				servicesList, err := client.ListServices(ctx, &awsecs.ListServicesInput{
 					Cluster:    &suite.ecsClusterName,
-					MaxResults: pointer.Ptr(int32(10)), // Because `DescribeServices` takes at most 10 services in input
+					MaxResults: new(int32(10)), // Because `DescribeServices` takes at most 10 services in input
 					NextToken:  nextToken,
 				})
 				require.NoErrorf(c, err, "Failed to list ECS services")
@@ -163,7 +162,7 @@ func (suite *ecsSuite) Test00UpAndRunning() {
 							Cluster:       &suite.ecsClusterName,
 							ServiceName:   serviceDescription.ServiceName,
 							DesiredStatus: awsecstypes.DesiredStatusRunning,
-							MaxResults:    pointer.Ptr(int32(100)), // Because `DescribeTasks` takes at most 100 tasks in input
+							MaxResults:    new(int32(100)), // Because `DescribeTasks` takes at most 100 tasks in input
 							NextToken:     nextToken,
 						})
 						require.NoErrorf(c, err, "Failed to list ECS tasks for service %s", *serviceDescription.ServiceName)
@@ -286,7 +285,7 @@ func (suite *ecsSuite) TestRedisECS() {
 				`^ecs_container_name:redis$`,
 				`^ecs_service:` + regexp.QuoteMeta(strings.TrimSuffix(suite.ecsClusterName, "-ecs")) + `-redis-ec2$`,
 				`^ecs_launch_type:ec2$`,
-				`^git\.commit\.sha:[[:xdigit:]]{40}$`, // org.opencontainers.image.revision docker image label
+				`^git\.commit\.sha:[[:xdigit:]]{40}$`,                                    // org.opencontainers.image.revision docker image label
 				`^git.repository_url:https://github.com/DataDog/test-infra-definitions$`, // org.opencontainers.image.source   docker image label
 				`^image_id:sha256:`,
 				"^image_name:.*/redis$",

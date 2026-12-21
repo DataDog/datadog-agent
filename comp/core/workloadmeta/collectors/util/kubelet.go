@@ -32,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const dockerImageIDPrefix = "docker-pullable://"
@@ -543,7 +542,7 @@ func extractResources(spec *kubelet.ContainerSpec, status *kubelet.ContainerStat
 	if cpuReq, found := requests[kubelet.ResourceCPU]; found {
 		resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
 		if cpuReq.MilliValue()%1000 == 0 {
-			resources.RequestedWholeCores = pointer.Ptr(true)
+			resources.RequestedWholeCores = new(true)
 		}
 	}
 

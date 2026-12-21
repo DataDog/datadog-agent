@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -175,10 +174,10 @@ func createTestStorageClass() *storagev1.StorageClass {
 		Parameters: map[string]string{
 			"foo": "bar",
 		},
-		ReclaimPolicy:        pointer.Ptr(corev1.PersistentVolumeReclaimRetain),
+		ReclaimPolicy:        new(corev1.PersistentVolumeReclaimRetain),
 		MountOptions:         []string{"mount-option"},
-		AllowVolumeExpansion: pointer.Ptr(true),
-		VolumeBindingMode:    pointer.Ptr(storagev1.VolumeBindingWaitForFirstConsumer),
+		AllowVolumeExpansion: new(true),
+		VolumeBindingMode:    new(storagev1.VolumeBindingWaitForFirstConsumer),
 		AllowedTopologies: []corev1.TopologySelectorTerm{
 			{
 				MatchLabelExpressions: []corev1.TopologySelectorLabelRequirement{

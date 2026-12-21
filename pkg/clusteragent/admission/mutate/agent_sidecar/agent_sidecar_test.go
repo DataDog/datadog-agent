@@ -28,7 +28,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const commonRegistry = "gcr.io/datadoghq"
@@ -125,7 +124,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := *NewWebhook(mockConfig).getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				return &corev1.Pod{
 					ObjectMeta: metav1.ObjectMeta{
@@ -165,7 +164,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := *NewWebhook(mockConfig).getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				sidecar.VolumeMounts = kubernetesAPILoggingVolumeMounts
 				return &corev1.Pod{
@@ -208,7 +207,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := webhook.getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				sidecar.VolumeMounts = readOnlyRootFilesystemVolumeMounts
 				webhook.addSecurityConfigToAgent(sidecar)
@@ -323,7 +322,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 					Value: "true",
 				})
 				defaultContainer.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				return &corev1.Pod{
 					ObjectMeta: metav1.ObjectMeta{
@@ -401,7 +400,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 						},
 					},
 					Spec: corev1.PodSpec{
-						ShareProcessNamespace: pointer.Ptr(true),
+						ShareProcessNamespace: new(true),
 						InitContainers:        []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
 							{
@@ -528,7 +527,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 						},
 					},
 					Spec: corev1.PodSpec{
-						ShareProcessNamespace: pointer.Ptr(true),
+						ShareProcessNamespace: new(true),
 						InitContainers:        []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
 							{
@@ -625,7 +624,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 			profilesJSON:       "[]",
 			TLSEnabled:         true,
 			TLSCopyCAConfigMap: true,
-			DryRun:             pointer.Ptr(true),
+			DryRun:             new(true),
 			ExpectError:        false,
 			ExpectInjection:    true,
 			ExpectedPodAfterInjection: func() *corev1.Pod {

@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/sbom"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/trivy"
 )
 
@@ -183,7 +182,7 @@ func TestNothingFoundOrder(t *testing.T) {
 	component := func(class cyclonedx_v1_4.Classification, name, purl string) *cyclonedx_v1_4.Component {
 		c := &cyclonedx_v1_4.Component{Type: class, Name: name}
 		if purl != "" {
-			c.Purl = pointer.Ptr(purl)
+			c.Purl = new(purl)
 		}
 		return c
 	}

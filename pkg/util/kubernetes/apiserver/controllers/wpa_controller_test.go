@@ -46,7 +46,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var scheme = kscheme.Scheme
@@ -248,7 +247,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 14.123),
 					makePoints(0, 25.12),
 				},
-				Scope: pointer.Ptr("foo:bar"),
+				Scope: new("foo:bar"),
 			},
 		}
 
@@ -375,7 +374,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 1.01),
 					makePoints(0, 0.902),
 				},
-				Scope: pointer.Ptr("dcos_version:2.1.9"),
+				Scope: new("dcos_version:2.1.9"),
 			},
 		}
 

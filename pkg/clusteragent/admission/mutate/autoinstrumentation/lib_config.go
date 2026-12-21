@@ -15,17 +15,16 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // basicConfig returns the default tracing config to inject into application pods
 // when no other config has been provided.
 func basicConfig() common.LibConfig {
 	return common.LibConfig{
-		Tracing:        pointer.Ptr(true),
-		LogInjection:   pointer.Ptr(true),
-		HealthMetrics:  pointer.Ptr(true),
-		RuntimeMetrics: pointer.Ptr(true),
+		Tracing:        new(true),
+		LogInjection:   new(true),
+		HealthMetrics:  new(true),
+		RuntimeMetrics: new(true),
 	}
 }
 

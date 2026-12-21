@@ -17,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // NodeMetadataMapping fetches endpoints or endpointslices from Kubernetes apiserver and adds the metadataMapper
@@ -33,7 +32,7 @@ func (c *APIClient) NodeMetadataMapping(nodeName string, pods []*kubelet.Pod) er
 		sliceList, err := c.Cl.DiscoveryV1().EndpointSlices("").List(
 			context.TODO(),
 			metav1.ListOptions{
-				TimeoutSeconds:  pointer.Ptr(int64(c.defaultClientTimeout.Seconds())),
+				TimeoutSeconds:  new(int64(c.defaultClientTimeout.Seconds())),
 				ResourceVersion: "0",
 			},
 		)
@@ -52,7 +51,7 @@ func (c *APIClient) NodeMetadataMapping(nodeName string, pods []*kubelet.Pod) er
 		endpointList, err := c.Cl.CoreV1().Endpoints("").List(
 			context.TODO(),
 			metav1.ListOptions{
-				TimeoutSeconds:  pointer.Ptr(int64(c.defaultClientTimeout.Seconds())),
+				TimeoutSeconds:  new(int64(c.defaultClientTimeout.Seconds())),
 				ResourceVersion: "0",
 			},
 		)

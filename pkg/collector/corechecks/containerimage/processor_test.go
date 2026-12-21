@@ -23,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	pkgconfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcessEvents(t *testing.T) {
@@ -69,7 +68,7 @@ func TestProcessEvents(t *testing.T) {
 								SizeBytes: 43,
 								URLs:      []string{"url"},
 								History: &v1.History{
-									Created: pointer.Ptr(time.Unix(42, 43)),
+									Created: new(time.Unix(42, 43)),
 								},
 							},
 							{
@@ -78,7 +77,7 @@ func TestProcessEvents(t *testing.T) {
 								URLs:      []string{"url"},
 								SizeBytes: 44,
 								History: &v1.History{
-									Created: pointer.Ptr(time.Unix(43, 44)),
+									Created: new(time.Unix(43, 44)),
 								},
 							},
 						},
@@ -393,7 +392,7 @@ func TestProcessEvents(t *testing.T) {
 								SizeBytes: 43,
 								URLs:      []string{"url"},
 								History: &v1.History{
-									Created: pointer.Ptr(time.Unix(42, 43)),
+									Created: new(time.Unix(42, 43)),
 								},
 							},
 							{
@@ -402,7 +401,7 @@ func TestProcessEvents(t *testing.T) {
 								URLs:      []string{"url"},
 								SizeBytes: 44,
 								History: &v1.History{
-									Created: pointer.Ptr(time.Unix(43, 44)),
+									Created: new(time.Unix(43, 44)),
 								},
 							},
 						},

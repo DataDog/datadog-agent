@@ -21,7 +21,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var (
@@ -50,7 +49,7 @@ func IsProcessHostNetwork(procPath string, netDevInode uint64) *bool {
 	if netDevPid1 == 0 {
 		return nil
 	}
-	return pointer.Ptr(netDevInode == netDevPid1)
+	return new(netDevInode == netDevPid1)
 }
 
 // ParseProcessRoutes parses /proc/<pid>/net/route into a list of NetworkDestionation

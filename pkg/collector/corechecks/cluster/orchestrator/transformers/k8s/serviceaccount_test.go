@@ -14,7 +14,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
@@ -31,7 +30,7 @@ func TestExtractServiceAccount(t *testing.T) {
 	}{
 		"standard": {
 			input: corev1.ServiceAccount{
-				AutomountServiceAccountToken: pointer.Ptr(false),
+				AutomountServiceAccountToken: new(false),
 				ImagePullSecrets: []corev1.LocalObjectReference{
 					{
 						Name: "registry-key",

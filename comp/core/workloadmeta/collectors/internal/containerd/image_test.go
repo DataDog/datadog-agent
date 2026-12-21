@@ -38,7 +38,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containerd/fake"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestKnownImages(t *testing.T) {
@@ -346,8 +345,8 @@ func TestImageEventKeepsSBOM(t *testing.T) {
 				Component: &cyclonedx_v1_4.Component{
 					Name: repo,
 					Properties: []*cyclonedx_v1_4.Property{
-						{Name: "aquasecurity:trivy:RepoTag", Value: pointer.Ptr(tag)},
-						{Name: "aquasecurity:trivy:RepoDigest", Value: pointer.Ptr(repoDigest)},
+						{Name: "aquasecurity:trivy:RepoTag", Value: new(tag)},
+						{Name: "aquasecurity:trivy:RepoDigest", Value: new(repoDigest)},
 					},
 				},
 			},

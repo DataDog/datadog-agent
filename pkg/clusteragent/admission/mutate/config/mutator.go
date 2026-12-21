@@ -22,7 +22,6 @@ import (
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // MutatorConfig contains the settings for the config injector.
@@ -410,7 +409,7 @@ func buildCSIVolume(volumeName, path string, csiVolumeType csiInjectionType, rea
 		VolumeSource: corev1.VolumeSource{
 			CSI: &corev1.CSIVolumeSource{
 				Driver:   csiDriver,
-				ReadOnly: pointer.Ptr(readOnly),
+				ReadOnly: new(readOnly),
 				VolumeAttributes: map[string]string{
 					"type": string(csiVolumeType),
 				},

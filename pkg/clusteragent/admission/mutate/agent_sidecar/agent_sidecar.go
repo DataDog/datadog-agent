@@ -37,7 +37,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const webhookName = "agent_sidecar"
@@ -488,7 +487,7 @@ func (w *Webhook) addSecurityConfigToAgent(agentContainer *corev1.Container) {
 	if agentContainer.SecurityContext == nil {
 		agentContainer.SecurityContext = &corev1.SecurityContext{}
 	}
-	agentContainer.SecurityContext.ReadOnlyRootFilesystem = pointer.Ptr(true)
+	agentContainer.SecurityContext.ReadOnlyRootFilesystem = new(true)
 }
 
 func (w *Webhook) getDefaultSidecarTemplate() *corev1.Container {

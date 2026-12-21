@@ -10,8 +10,6 @@ package cgroups
 import (
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 )
@@ -75,26 +73,26 @@ func TestCgroupV1IOStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.ElementsMatch(t, []error{}, tr.errors)
 	assert.Empty(t, cmp.Diff(IOStats{
-		ReadBytes:       pointer.Ptr(uint64(80053760)),
-		WriteBytes:      pointer.Ptr(uint64(2237900288)),
-		ReadOperations:  pointer.Ptr(uint64(38)),
-		WriteOperations: pointer.Ptr(uint64(27528)),
+		ReadBytes:       new(uint64(80053760)),
+		WriteBytes:      new(uint64(2237900288)),
+		ReadOperations:  new(uint64(38)),
+		WriteOperations: new(uint64(27528)),
 		Devices: map[string]DeviceIOStats{
 			"8:16": {
-				ReadBytes:  pointer.Ptr(uint64(585728)),
-				WriteBytes: pointer.Ptr(uint64(0)),
+				ReadBytes:  new(uint64(585728)),
+				WriteBytes: new(uint64(0)),
 			},
 			"8:32": {
-				ReadBytes:  pointer.Ptr(uint64(4410880)),
-				WriteBytes: pointer.Ptr(uint64(273678336)),
+				ReadBytes:  new(uint64(4410880)),
+				WriteBytes: new(uint64(273678336)),
 			},
 			"8:48": {
-				ReadBytes:  pointer.Ptr(uint64(75057152)),
-				WriteBytes: pointer.Ptr(uint64(1964221952)),
+				ReadBytes:  new(uint64(75057152)),
+				WriteBytes: new(uint64(1964221952)),
 			},
 			"259:0": {
-				ReadOperations:  pointer.Ptr(uint64(38)),
-				WriteOperations: pointer.Ptr(uint64(27528)),
+				ReadOperations:  new(uint64(38)),
+				WriteOperations: new(uint64(27528)),
 			},
 		},
 	}, *stats))
@@ -108,10 +106,10 @@ func TestCgroupV1IOStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.ElementsMatch(t, []error{}, tr.errors)
 	assert.Empty(t, cmp.Diff(IOStats{
-		ReadBytes:       pointer.Ptr(uint64(0)),
-		WriteBytes:      pointer.Ptr(uint64(0)),
-		ReadOperations:  pointer.Ptr(uint64(0)),
-		WriteOperations: pointer.Ptr(uint64(0)),
+		ReadBytes:       new(uint64(0)),
+		WriteBytes:      new(uint64(0)),
+		ReadOperations:  new(uint64(0)),
+		WriteOperations: new(uint64(0)),
 		Devices:         nil,
 	}, *stats))
 }

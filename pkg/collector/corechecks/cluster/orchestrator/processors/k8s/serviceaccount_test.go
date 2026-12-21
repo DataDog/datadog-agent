@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestServiceAccountHandlers_BeforeCacheCheck(t *testing.T) {
@@ -161,7 +160,7 @@ func createTestServiceAccount() *corev1.ServiceAccount {
 			},
 			CreationTimestamp: creationTime,
 		},
-		AutomountServiceAccountToken: pointer.Ptr(true),
+		AutomountServiceAccountToken: new(true),
 		ImagePullSecrets: []corev1.LocalObjectReference{
 			{
 				Name: "registry-key",

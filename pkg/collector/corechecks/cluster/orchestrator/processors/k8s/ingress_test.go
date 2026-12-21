@@ -29,7 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestIngressHandlers_BeforeCacheCheck(t *testing.T) {
@@ -161,10 +160,10 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 			},
 		},
 		Spec: netv1.IngressSpec{
-			IngressClassName: pointer.Ptr("nginx"),
+			IngressClassName: new("nginx"),
 			DefaultBackend: &netv1.IngressBackend{
 				Resource: &v1.TypedLocalObjectReference{
-					APIGroup: pointer.Ptr("apiGroup"),
+					APIGroup: new("apiGroup"),
 					Kind:     "kind",
 					Name:     "name",
 				},

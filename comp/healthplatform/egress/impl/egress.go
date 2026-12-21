@@ -26,7 +26,6 @@ import (
 	forwarderdef "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/def"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -244,7 +243,7 @@ func (e *egress) buildReport(issues map[string]*healthplatform.Issue) *healthpla
 		Service:   e.agentFlavor,
 		Host: &healthplatform.HostInfo{
 			Hostname:     e.hostname,
-			AgentVersion: pointer.Ptr(version.AgentVersion),
+			AgentVersion: new(version.AgentVersion),
 			ResourceType: resourceType,
 			ResourceId:   resourceID,
 		},

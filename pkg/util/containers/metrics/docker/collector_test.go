@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConvertNetworkStats(t *testing.T) {
@@ -54,22 +53,22 @@ func TestConvertNetworkStats(t *testing.T) {
 				},
 			},
 			expectedOutput: provider.ContainerNetworkStats{
-				BytesSent:   pointer.Ptr(92.0),
-				BytesRcvd:   pointer.Ptr(88.0),
-				PacketsSent: pointer.Ptr(94.0),
-				PacketsRcvd: pointer.Ptr(90.0),
+				BytesSent:   new(92.0),
+				BytesRcvd:   new(88.0),
+				PacketsSent: new(94.0),
+				PacketsRcvd: new(90.0),
 				Interfaces: map[string]provider.InterfaceNetStats{
 					"eth0": {
-						BytesSent:   pointer.Ptr(44.0),
-						BytesRcvd:   pointer.Ptr(42.0),
-						PacketsSent: pointer.Ptr(45.0),
-						PacketsRcvd: pointer.Ptr(43.0),
+						BytesSent:   new(44.0),
+						BytesRcvd:   new(42.0),
+						PacketsSent: new(45.0),
+						PacketsRcvd: new(43.0),
 					},
 					"eth1": {
-						BytesSent:   pointer.Ptr(48.0),
-						BytesRcvd:   pointer.Ptr(46.0),
-						PacketsSent: pointer.Ptr(49.0),
-						PacketsRcvd: pointer.Ptr(47.0),
+						BytesSent:   new(48.0),
+						BytesRcvd:   new(46.0),
+						PacketsSent: new(49.0),
+						PacketsRcvd: new(47.0),
 					},
 				},
 			},
@@ -155,7 +154,7 @@ func Test_fillStatsFromSpec(t *testing.T) {
 			},
 			expectedStats: &provider.ContainerStats{
 				Memory: &provider.ContainerMemStats{
-					Limit: pointer.Ptr(500.0),
+					Limit: new(500.0),
 				},
 			},
 		},

@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestLoadSidecarProfiles(t *testing.T) {
@@ -76,7 +74,7 @@ func TestLoadSidecarProfiles(t *testing.T) {
 							"memory": resource.MustParse("256Mi"),
 						},
 					},
-					SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true)},
+					SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true)},
 				},
 			},
 			expectError: false,
@@ -202,7 +200,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 						"memory": resource.MustParse("256Mi"),
 					},
 				},
-				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true), RunAsNonRoot: pointer.Ptr(false), RunAsUser: pointer.Ptr(int64(1000))},
+				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true), RunAsNonRoot: new(false), RunAsUser: new(int64(1000))},
 			},
 			expectError:   false,
 			expectMutated: true,
@@ -282,7 +280,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 					Limits:   corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("512Mi")},
 					Requests: corev1.ResourceList{"cpu": resource.MustParse("0.5"), "memory": resource.MustParse("256Mi")},
 				},
-				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true)},
+				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true)},
 			},
 			expectError:   false,
 			expectMutated: true,

@@ -19,7 +19,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestExtractStorageClass(t *testing.T) {
@@ -110,7 +109,7 @@ func TestExtractStorageClass(t *testing.T) {
 					},
 				},
 			},
-			AllowVolumeExpansion: pointer.Ptr(true),
+			AllowVolumeExpansion: new(true),
 			MountOptions:         []string{"mount-option"},
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
@@ -129,8 +128,8 @@ func TestExtractStorageClass(t *testing.T) {
 				"foo": "bar",
 			},
 			Provisioner:       "provisioner",
-			ReclaimPolicy:     pointer.Ptr(corev1.PersistentVolumeReclaimRetain),
-			VolumeBindingMode: pointer.Ptr(storagev1.VolumeBindingWaitForFirstConsumer),
+			ReclaimPolicy:     new(corev1.PersistentVolumeReclaimRetain),
+			VolumeBindingMode: new(storagev1.VolumeBindingWaitForFirstConsumer),
 		}
 
 		expected := &model.StorageClass{

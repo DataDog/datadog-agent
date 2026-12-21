@@ -19,7 +19,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/yusufpapurcu/wmi"
@@ -52,18 +51,18 @@ func (r *Report) ToCycloneDX() *cyclonedx_v1_4.Bom {
 	osProperties := []*cyclonedx_v1_4.Property{
 		{
 			Name:  "Platform",
-			Value: pointer.Ptr(r.platform),
+			Value: new(r.platform),
 		},
 		{
 			Name:  "Family",
-			Value: pointer.Ptr(r.family),
+			Value: new(r.family),
 		}, {
 			Name:  "Build",
-			Value: pointer.Ptr(r.build),
+			Value: new(r.build),
 		},
 		{
 			Name:  "Architecture",
-			Value: pointer.Ptr(r.arch),
+			Value: new(r.arch),
 		},
 	}
 

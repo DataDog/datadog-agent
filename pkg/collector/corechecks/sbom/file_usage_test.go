@@ -21,7 +21,6 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const fileUsageSerial = "urn:uuid:5a1c3ce2-4ae5-4a4d-a7a9-1f6a1e4e9d11"
@@ -34,12 +33,12 @@ func indexedImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{{
-				BomRef:  pointer.Ptr("bash"),
+				BomRef:  new("bash"),
 				Name:    "bash",
 				Version: "5.2.15-2",
-				Purl:    pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+				Purl:    new("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
 			}},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -71,12 +70,12 @@ func languageImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{{
-				BomRef:  pointer.Ptr("requests"),
+				BomRef:  new("requests"),
 				Name:    "requests",
 				Version: "2.31.0",
-				Purl:    pointer.Ptr("pkg:pypi/requests@2.31.0"),
+				Purl:    new("pkg:pypi/requests@2.31.0"),
 			}},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -109,10 +108,10 @@ func twoPackageImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{
-				{BomRef: pointer.Ptr("bash"), Name: "bash", Version: "5.2.15-2", Purl: pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64")},
-				{BomRef: pointer.Ptr("python3"), Name: "python3", Version: "3.11.2-1", Purl: pointer.Ptr("pkg:deb/debian/python3@3.11.2-1?arch=amd64")},
+				{BomRef: new("bash"), Name: "bash", Version: "5.2.15-2", Purl: new("pkg:deb/debian/bash@5.2.15-2?arch=amd64")},
+				{BomRef: new("python3"), Name: "python3", Version: "3.11.2-1", Purl: new("pkg:deb/debian/python3@3.11.2-1?arch=amd64")},
 			},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -538,8 +537,8 @@ func (r fileUsageHostReport) UsageIndex() *usage.Index { return r.index }
 func newIndexedHostScan(createdAt time.Time) sbom.ScanResult {
 	result := newHostScan(createdAt)
 	report := result.Report.(hostReport)
-	report.bom.SerialNumber = pointer.Ptr(fileUsageSerial)
-	report.bom.Components[0].BomRef = pointer.Ptr("bash")
+	report.bom.SerialNumber = new(fileUsageSerial)
+	report.bom.Components[0].BomRef = new("bash")
 	var b usage.Builder
 	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
 	result.Report = fileUsageHostReport{hostReport: report, index: b.Build(fileUsageSerial, createdAt, createdAt)}

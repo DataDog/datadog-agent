@@ -36,7 +36,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/config/mock",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//core/v1:core",

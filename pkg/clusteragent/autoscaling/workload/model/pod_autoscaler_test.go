@@ -21,7 +21,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
@@ -1079,8 +1078,8 @@ func TestUpdateFromOpsAnnotationsForceReplicas(t *testing.T) {
 		value    string
 		expected *int32
 	}{
-		{name: "positive integer", value: "28", expected: pointer.Ptr[int32](28)},
-		{name: "one", value: "1", expected: pointer.Ptr[int32](1)},
+		{name: "positive integer", value: "28", expected: new(int32(28))},
+		{name: "one", value: "1", expected: new(int32(1))},
 		// Scaling to zero is not something the autoscaler does, so "0" is a mistake rather
 		// than a way to stop a workload.
 		{name: "zero is invalid", value: "0"},
@@ -1122,7 +1121,7 @@ func TestSetActiveScalingValuesForcedReplicas(t *testing.T) {
 		},
 	}, 1)
 
-	pai.SetActiveScalingValues(currentTime, pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), nil)
+	pai.SetActiveScalingValues(currentTime, new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource), nil)
 
 	require.NotNil(t, pai.ScalingValues().Horizontal)
 	assert.Equal(t, int32(5), pai.ScalingValues().Horizontal.Replicas)
@@ -1142,7 +1141,7 @@ func TestParseForceReplicasAnnotation(t *testing.T) {
 		expected *int32
 	}{
 		{value: "", expected: nil},
-		{value: "28", expected: pointer.Ptr[int32](28)},
+		{value: "28", expected: new(int32(28))},
 		{value: "abc", expected: nil},
 		{value: "0", expected: nil},
 		{value: "-3", expected: nil},

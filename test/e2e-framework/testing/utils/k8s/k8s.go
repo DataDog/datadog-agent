@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -132,7 +130,7 @@ func DumpK8sClusterState(ctx context.Context, kubeconfig *clientcmdapi.Config, o
 				logs, err := k8sClient.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
 					Container: containerStatus.Name,
 					Previous:  true,
-					TailLines: pointer.Ptr(int64(100)),
+					TailLines: new(int64(100)),
 				}).Stream(ctx)
 				if err != nil {
 					fmt.Fprintf(out, "Failed to get logs: %v\n", err)
@@ -355,7 +353,7 @@ func DescribeJob(ctx context.Context, client kubernetes.Interface, namespace, jo
 func fetchContainerLogs(ctx context.Context, client kubernetes.Interface, namespace, podName, containerName string) string {
 	logStream, err := client.CoreV1().Pods(namespace).GetLogs(podName, &corev1.PodLogOptions{
 		Container: containerName,
-		TailLines: pointer.Ptr(int64(20)),
+		TailLines: new(int64(20)),
 	}).Stream(ctx)
 	if err != nil {
 		return fmt.Sprintf("error: %v", err)

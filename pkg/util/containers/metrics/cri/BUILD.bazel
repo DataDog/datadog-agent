@@ -15,7 +15,6 @@ go_library(
         "//pkg/util/containers/cri",
         "//pkg/util/containers/metrics/provider",
         "//pkg/util/option",
-        "//pkg/util/pointer",
         "@io_k8s_cri_api//pkg/apis/runtime/v1:runtime",
     ],
 )
@@ -28,7 +27,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/util/containers/cri/crimock",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@io_k8s_cri_api//pkg/apis/runtime/v1:runtime",
     ],

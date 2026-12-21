@@ -20,7 +20,6 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var staticKubeletConfig = workloadmeta.KubeletConfigDocument{
@@ -36,11 +35,11 @@ var noneKubeletConfig = workloadmeta.KubeletConfigDocument{
 }
 
 var requestedWholeCores = workloadmeta.ContainerResources{
-	RequestedWholeCores: pointer.Ptr(true),
+	RequestedWholeCores: new(true),
 }
 
 var requestedPartialCores = workloadmeta.ContainerResources{
-	RequestedWholeCores: pointer.Ptr(false),
+	RequestedWholeCores: new(false),
 }
 
 var nilRequestedWholeCores = workloadmeta.ContainerResources{

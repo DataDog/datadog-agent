@@ -22,7 +22,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // This is used to make sure `RemoteVersion` field in CRD .Spec reflect the working version of the CRD
@@ -82,7 +81,7 @@ func (p *autoscalingSettingsProcessor) processItem(receivedTimestamp time.Time, 
 		}
 
 		podAutoscalerID := autoscaling.BuildObjectID(settings.Namespace, settings.Name)
-		spec.RemoteVersion = pointer.Ptr(versionOffset + rawConfig.Metadata.Version)
+		spec.RemoteVersion = new(versionOffset + rawConfig.Metadata.Version)
 		p.newState[podAutoscalerID] = settingsItem{
 			namespace:         settings.Namespace,
 			name:              settings.Name,
@@ -175,12 +174,12 @@ func extractConvertAutoscalerSpec(settings model.AutoscalingSettings) *datadoghq
 		}
 
 		if settings.Specs.V1Alpha1 != nil {
-			return pointer.Ptr(datadoghq.ConvertDatadogPodAutoscalerSpecFromV1Alpha1(*settings.Specs.V1Alpha1))
+			return new(datadoghq.ConvertDatadogPodAutoscalerSpecFromV1Alpha1(*settings.Specs.V1Alpha1))
 		}
 	}
 
 	if settings.Spec != nil {
-		return pointer.Ptr(datadoghq.ConvertDatadogPodAutoscalerSpecFromV1Alpha1(*settings.Spec))
+		return new(datadoghq.ConvertDatadogPodAutoscalerSpecFromV1Alpha1(*settings.Spec))
 	}
 
 	return nil

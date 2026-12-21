@@ -44,7 +44,6 @@ import (
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // ---------------------------------------------------------------------------
@@ -104,7 +103,7 @@ func component(name, version string, props ...*cyclonedx_v1_4.Property) *cyclone
 }
 
 func prop(name, value string) *cyclonedx_v1_4.Property {
-	return &cyclonedx_v1_4.Property{Name: name, Value: pointer.Ptr(value)}
+	return &cyclonedx_v1_4.Property{Name: name, Value: new(value)}
 }
 
 // findProp returns the value of the first property matching name (or "" if absent).
@@ -137,7 +136,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotOverridePurl(t *testing.T) {
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr(trustedPurl),
+			Purl:    new(trustedPurl),
 		},
 	)
 
@@ -145,7 +144,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotOverridePurl(t *testing.T) {
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr("pkg:deb/openssl@1.1.1k?malicious=true"),
+			Purl:    new("pkg:deb/openssl@1.1.1k?malicious=true"),
 			Properties: []*cyclonedx_v1_4.Property{
 				prop(sbomutil.LastAccessProperty, "1700000000"),
 			},
@@ -197,7 +196,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotAddPurlWhenAbsent(t *testing.T
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr("pkg:deb/openssl@1.1.1k?injected=true"),
+			Purl:    new("pkg:deb/openssl@1.1.1k?injected=true"),
 			Properties: []*cyclonedx_v1_4.Property{
 				prop(sbomutil.LastAccessProperty, "1700000000"),
 			},

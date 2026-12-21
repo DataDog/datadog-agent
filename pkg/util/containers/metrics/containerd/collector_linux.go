@@ -12,7 +12,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/util/cgroups"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 
 	v1 "github.com/containerd/cgroups/v3/cgroup1/stats"
@@ -55,7 +54,7 @@ func fillStatsFromSpec(outContainerStats *provider.ContainerStats, spec *oci.Spe
 	if outContainerStats.Memory != nil && outContainerStats.Memory.Limit == nil &&
 		spec.Linux.Resources != nil && spec.Linux.Resources.Memory != nil &&
 		spec.Linux.Resources.Memory.Limit != nil && *spec.Linux.Resources.Memory.Limit > 0 {
-		outContainerStats.Memory.Limit = pointer.Ptr(float64(*spec.Linux.Resources.Memory.Limit))
+		outContainerStats.Memory.Limit = new(float64(*spec.Linux.Resources.Memory.Limit))
 	}
 
 	if outContainerStats.CPU == nil {
@@ -69,7 +68,7 @@ func fillStatsFromSpec(outContainerStats *provider.ContainerStats, spec *oci.Spe
 	// If no limit is available, setting the limit to number of CPUs.
 	// Always reporting a limit allows to compute CPU % accurately.
 	if outContainerStats.CPU.Limit == nil {
-		outContainerStats.CPU.Limit = pointer.Ptr(100 * float64(system.HostCPUCount()))
+		outContainerStats.CPU.Limit = new(100 * float64(system.HostCPUCount()))
 		outContainerStats.CPU.DefaultedLimit = true
 	}
 }
@@ -77,12 +76,12 @@ func fillStatsFromSpec(outContainerStats *provider.ContainerStats, spec *oci.Spe
 func computeCPULimit(containerStats *provider.ContainerStats, spec *specs.LinuxCPU) {
 	switch {
 	case spec.Cpus != "":
-		containerStats.CPU.Limit = pointer.Ptr(100 * float64(cgroups.ParseCPUSetFormat(spec.Cpus)))
+		containerStats.CPU.Limit = new(100 * float64(cgroups.ParseCPUSetFormat(spec.Cpus)))
 	case spec.Quota != nil && *spec.Quota > 0:
 		period := 100000 // Default CFS Period
 		if spec.Period != nil && *spec.Period > 0 {
 			period = int(*spec.Period)
 		}
-		containerStats.CPU.Limit = pointer.Ptr(100 * float64(*spec.Quota) / float64(period))
+		containerStats.CPU.Limit = new(100 * float64(*spec.Quota) / float64(period))
 	}
 }

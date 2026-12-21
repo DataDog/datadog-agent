@@ -14,7 +14,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
@@ -61,7 +60,7 @@ func TestExtractPersistentVolumeClaim(t *testing.T) {
 						},
 					},
 					VolumeName:       "elasticsearch-volume",
-					StorageClassName: pointer.Ptr("gold"),
+					StorageClassName: new("gold"),
 					VolumeMode:       &filesystem,
 					DataSource: &corev1.TypedLocalObjectReference{
 						Name: "srcpvc",

@@ -13,7 +13,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
@@ -80,7 +79,7 @@ func fillPlacement(d *Device, info *safenvml.DeviceInfo) {
 	// Like the matching metric tags, placement is only known with an
 	// identified chassis: without one, NVML reports zero or 255 placeholders.
 	if d.ChassisSerial != "" {
-		d.SlotNumber, d.TrayIndex, d.ModuleID = pointer.Ptr(info.SlotNumber), pointer.Ptr(info.TrayIndex), pointer.Ptr(info.ModuleID)
+		d.SlotNumber, d.TrayIndex, d.ModuleID = new(info.SlotNumber), new(info.TrayIndex), new(info.ModuleID)
 		d.Platform = &Platform{HostID: info.HostID}
 	}
 	d.HostLink = hostLink(info.HostLink)

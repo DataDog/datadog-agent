@@ -64,7 +64,6 @@ dd_agent_go_test(
         "//pkg/util/containers/metrics/mock",
         "//pkg/util/containers/metrics/provider",
         "//pkg/util/kubernetes",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//mock",
         "@com_github_stretchr_testify//suite",

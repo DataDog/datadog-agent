@@ -9,8 +9,6 @@ package system
 
 import (
 	"path/filepath"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // From https://github.com/torvalds/linux/blob/5859a2b1991101d6b978f3feb5325dad39421f29/include/linux/proc_ns.h#L41-L49
@@ -30,5 +28,5 @@ func GetProcessNamespaceInode(procPath string, pid string, namespace string) (ui
 // IsProcessHostUTSNamespace compares namespaceID with known, harcoded host PID Namespace inode
 // Keeps same signature as `IsProcessHostNetwork` as we may need to change implementation depending on Kernel evolution
 func IsProcessHostUTSNamespace(_ string, namespaceID uint64) *bool {
-	return pointer.Ptr(namespaceID == hostUTSNamespecInode)
+	return new(namespaceID == hostUTSNamespecInode)
 }

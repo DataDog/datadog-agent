@@ -14,7 +14,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	batchv1 "k8s.io/api/batch/v1"
@@ -49,12 +48,12 @@ func TestExtractCronJobV1Beta1(t *testing.T) {
 				},
 				Spec: batchv1beta1.CronJobSpec{
 					ConcurrencyPolicy:          batchv1beta1.ForbidConcurrent,
-					FailedJobsHistoryLimit:     pointer.Ptr(int32(4)),
+					FailedJobsHistoryLimit:     new(int32(4)),
 					Schedule:                   "*/5 * * * *",
-					StartingDeadlineSeconds:    pointer.Ptr(int64(120)),
-					SuccessfulJobsHistoryLimit: pointer.Ptr(int32(2)),
-					Suspend:                    pointer.Ptr(false),
-					TimeZone:                   pointer.Ptr("Europe/London"),
+					StartingDeadlineSeconds:    new(int64(120)),
+					SuccessfulJobsHistoryLimit: new(int32(2)),
+					Suspend:                    new(false),
+					TimeZone:                   new("Europe/London"),
 				},
 				Status: batchv1beta1.CronJobStatus{
 					Active: []corev1.ObjectReference{

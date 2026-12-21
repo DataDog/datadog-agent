@@ -14,7 +14,6 @@ import (
 	v2 "github.com/containerd/cgroups/v3/cgroup2/stats"
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func getContainerdStatsV2(metrics *v2.Metrics) *provider.ContainerStats {
@@ -39,11 +38,11 @@ func getCPUStatsCgroupV2(cpuStat *v2.CPUStat) *provider.ContainerCPUStats {
 
 	// Unfortunately the underlying struct does not provide a way to know if metrics are set or not
 	return &provider.ContainerCPUStats{
-		Total:            pointer.Ptr(float64(cpuStat.UsageUsec * uint64(time.Microsecond))),
-		System:           pointer.Ptr(float64(cpuStat.SystemUsec * uint64(time.Microsecond))),
-		User:             pointer.Ptr(float64(cpuStat.UserUsec * uint64(time.Microsecond))),
-		ThrottledTime:    pointer.Ptr(float64(cpuStat.ThrottledUsec * uint64(time.Microsecond))),
-		ThrottledPeriods: pointer.Ptr(float64(cpuStat.NrThrottled)),
+		Total:            new(float64(cpuStat.UsageUsec * uint64(time.Microsecond))),
+		System:           new(float64(cpuStat.SystemUsec * uint64(time.Microsecond))),
+		User:             new(float64(cpuStat.UserUsec * uint64(time.Microsecond))),
+		ThrottledTime:    new(float64(cpuStat.ThrottledUsec * uint64(time.Microsecond))),
+		ThrottledPeriods: new(float64(cpuStat.NrThrottled)),
 	}
 }
 
@@ -53,24 +52,24 @@ func getMemoryStatsCgroupV2(memStat *v2.MemoryStat, memEvents *v2.MemoryEvents) 
 	}
 
 	res := provider.ContainerMemStats{
-		UsageTotal:   pointer.Ptr(float64(memStat.Usage)),
-		RSS:          pointer.Ptr(float64(memStat.Anon)),
-		Cache:        pointer.Ptr(float64(memStat.File)),
-		KernelMemory: pointer.Ptr(float64(memStat.Slab + memStat.KernelStack)),
-		Limit:        pointer.Ptr(float64(memStat.UsageLimit)), // TODO: Check value if no limit
-		Swap:         pointer.Ptr(float64(memStat.SwapUsage)),
-		Pgfault:      pointer.Ptr(float64(memStat.Pgfault)),
-		Pgmajfault:   pointer.Ptr(float64(memStat.Pgmajfault)),
-		Peak:         pointer.Ptr(float64(memStat.MaxUsage)),
+		UsageTotal:   new(float64(memStat.Usage)),
+		RSS:          new(float64(memStat.Anon)),
+		Cache:        new(float64(memStat.File)),
+		KernelMemory: new(float64(memStat.Slab + memStat.KernelStack)),
+		Limit:        new(float64(memStat.UsageLimit)), // TODO: Check value if no limit
+		Swap:         new(float64(memStat.SwapUsage)),
+		Pgfault:      new(float64(memStat.Pgfault)),
+		Pgmajfault:   new(float64(memStat.Pgmajfault)),
+		Peak:         new(float64(memStat.MaxUsage)),
 	}
 
 	// guard against buffer overflows
 	if memStat.InactiveFile < memStat.Usage {
-		res.WorkingSet = pointer.Ptr(float64(memStat.Usage - memStat.InactiveFile))
+		res.WorkingSet = new(float64(memStat.Usage - memStat.InactiveFile))
 	}
 
 	if memEvents != nil {
-		res.OOMEvents = pointer.Ptr(float64(memEvents.Oom))
+		res.OOMEvents = new(float64(memEvents.Oom))
 	}
 
 	return &res
@@ -93,10 +92,10 @@ func getIOStatsCgroupV2(ioStat *v2.IOStat) *provider.ContainerIOStats {
 		sumWOps += float64(ioEntry.Wios)
 
 		outIOStats := provider.DeviceIOStats{
-			ReadBytes:       pointer.Ptr(float64(ioEntry.Rbytes)),
-			WriteBytes:      pointer.Ptr(float64(ioEntry.Wbytes)),
-			ReadOperations:  pointer.Ptr(float64(ioEntry.Rios)),
-			WriteOperations: pointer.Ptr(float64(ioEntry.Wios)),
+			ReadBytes:       new(float64(ioEntry.Rbytes)),
+			WriteBytes:      new(float64(ioEntry.Wbytes)),
+			ReadOperations:  new(float64(ioEntry.Rios)),
+			WriteOperations: new(float64(ioEntry.Wios)),
 		}
 		deviceName := fmt.Sprintf("%d:%d", ioEntry.Major, ioEntry.Minor)
 		result.Devices[deviceName] = outIOStats

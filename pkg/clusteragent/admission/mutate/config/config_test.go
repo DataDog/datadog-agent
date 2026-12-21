@@ -26,7 +26,6 @@ import (
 	admCommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func Test_injectionMode(t *testing.T) {
@@ -339,7 +338,7 @@ func TestInjectSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-apm",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
+							Type: new(corev1.HostPathDirectoryOrCreate),
 						},
 					},
 				},
@@ -348,7 +347,7 @@ func TestInjectSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-dsd",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
+							Type: new(corev1.HostPathDirectoryOrCreate),
 						},
 					},
 				},
@@ -383,7 +382,7 @@ func TestInjectSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
+							Type: new(corev1.HostPathDirectoryOrCreate),
 						},
 					},
 				},
@@ -411,7 +410,7 @@ func TestInjectSocket(t *testing.T) {
 
 					VolumeSource: corev1.VolumeSource{
 						CSI: &corev1.CSIVolumeSource{
-							ReadOnly: pointer.Ptr(true),
+							ReadOnly: new(true),
 							Driver:   "k8s.csi.datadoghq.com",
 							VolumeAttributes: map[string]string{
 								"type": string(csiDSDSocketDirectory),
@@ -424,7 +423,7 @@ func TestInjectSocket(t *testing.T) {
 
 					VolumeSource: corev1.VolumeSource{
 						CSI: &corev1.CSIVolumeSource{
-							ReadOnly: pointer.Ptr(true),
+							ReadOnly: new(true),
 							Driver:   "k8s.csi.datadoghq.com",
 							VolumeAttributes: map[string]string{
 								"type": string(csiAPMSocketDirectory),
@@ -526,7 +525,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-dsd/dsd.socket",
-							Type: pointer.Ptr(corev1.HostPathSocket),
+							Type: new(corev1.HostPathSocket),
 						},
 					},
 				},
@@ -535,7 +534,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-apm/apm.sock",
-							Type: pointer.Ptr(corev1.HostPathSocket),
+							Type: new(corev1.HostPathSocket),
 						},
 					},
 				},
@@ -572,7 +571,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-dsd/dsd.socket",
-							Type: pointer.Ptr(corev1.HostPathSocket),
+							Type: new(corev1.HostPathSocket),
 						},
 					},
 				},
@@ -581,7 +580,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog-apm/apm.sock",
-							Type: pointer.Ptr(corev1.HostPathSocket),
+							Type: new(corev1.HostPathSocket),
 						},
 					},
 				},
@@ -616,7 +615,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						CSI: &corev1.CSIVolumeSource{
 							Driver:   "k8s.csi.datadoghq.com",
-							ReadOnly: pointer.Ptr(true),
+							ReadOnly: new(true),
 							VolumeAttributes: map[string]string{
 								"type": string(csiDSDSocket),
 							},
@@ -628,7 +627,7 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						CSI: &corev1.CSIVolumeSource{
 							Driver:   "k8s.csi.datadoghq.com",
-							ReadOnly: pointer.Ptr(true),
+							ReadOnly: new(true),
 							VolumeAttributes: map[string]string{
 								"type": string(csiAPMSocket),
 							},
@@ -738,7 +737,7 @@ func TestInjectSocketWithConflictingVolumeAndInitContainer(t *testing.T) {
 					VolumeSource: corev1.VolumeSource{
 						HostPath: &corev1.HostPathVolumeSource{
 							Path: "/var/run/datadog",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
+							Type: new(corev1.HostPathDirectoryOrCreate),
 						},
 					},
 				},
