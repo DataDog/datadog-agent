@@ -1,15 +1,16 @@
 {
   "issueName": "Log Data Lost After Rotation",
-  "title": "Lost 4.2 MB of logs from 3 sources in the last 24 hours",
-  "description": "Logs from 3 sources never reached Datadog: 4 log rotations closed a file before the Agent finished reading it. Most affected: nginx/web 4.0 MB, redis/cache 200 kB, kafka/queue 512 B.",
+  "title": "Lost 4.2 MB of logs from 3 sources",
+  "description": "Since 2026-11-16 08:00 UTC, logs from 3 sources never reached Datadog: 4 log rotations closed a file before the Agent finished reading it. Most affected: nginx/web 4.0 MB, redis/cache 200 kB, kafka/queue 512 B.",
   "category": "logs_pipeline",
   "location": "logs-agent",
-  "severity": "ISSUE_SEVERITY_HIGH",
+  "severity": "ISSUE_SEVERITY_MEDIUM",
   "source": "logs",
   "extra": {
-    "bytes_missed_24h": 4200512,
+    "bytes_missed": 4200512,
+    "counts_since": "2026-11-16T08:00:00Z",
     "last_loss_at": "2026-11-16T10:00:00Z",
-    "rotation_count_24h": 4,
+    "rotation_count": 4,
     "source_count": 3,
     "source_service_pairs_omitted": 0,
     "sources": [
@@ -31,14 +32,15 @@
         "service": "queue",
         "source": "kafka"
       }
-    ]
+    ],
+    "started_at": "2026-11-16T08:00:00Z"
   },
   "remediation": {
     "summary": "Give the Agent more time to finish reading rotated files, and relieve any saturation in the logs pipeline.",
     "steps": [
       {
         "order": 1,
-        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section."
+        "text": "Run `sudo datadog-agent status --verbose` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status --verbose`."
       },
       {
         "order": 2,
@@ -62,7 +64,7 @@
       },
       {
         "order": 7,
-        "text": "Re-run `sudo datadog-agent status` under representative log volume and confirm no new rotation warnings appear in the Agent log."
+        "text": "Re-run `sudo datadog-agent status --verbose` under representative log volume. In the Logs Agent Backpressure section, confirm the `Current` and `30m saturated` columns drop for the component you fixed, and that no new rotation warnings appear in the Agent log. This issue clears within two hours after the last loss, or sooner if the Agent restarts."
       }
     ]
   },

@@ -33,9 +33,12 @@ func newChecker(hostname hostnameinterface.Component) *checker {
 	return &checker{hostname: hostname}
 }
 
-// Run summarises every tuple in the tracker's window into one issue: the backend
-// keeps a single row per {org, issue_type}. Always empty on Windows, where the
-// tailer holds no os.File to size a loss with.
+// Run summarises every ongoing incident into one issue: the backend keeps a single
+// row per {org, issue_type}. Once every incident has gone
+// logsmetrics.RotationQuietPeriod (90 minutes) without a new loss the tracker
+// returns nothing, and the next check (up to 15 minutes) and egress tick (up to 15
+// more) resolve the issue, so within two hours of the last loss.
+// Always empty on Windows, where the tailer holds no os.File to size a loss with.
 func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 	// Error means "state unknown" and leaves the scheduler's active ids alone; nil
 	// would resolve the running agent's issue. See MarkLogsAgentRunning.
@@ -49,15 +52,43 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 	}
 
 	var totalBytes, totalRotations int64
-	var lastLossAt time.Time
+	var startedAt, lastLossAt time.Time
+	// The most losses in one incident (one source and service) rate severity: two
+	// sources losing once each are not a source that keeps losing data. Losses
+	// count rotations of one source and service within
+	// logsmetrics.RotationMergeWindow of each other once, so three files of one
+	// wildcard path rotating together are one loss.
+	var maxIncidentRotations int64
+	// The earliest time the counts can cover: startedAt, or later once an incident
+	// outlasted a day and its totals restarted.
+	var countsSince time.Time
 	// Counted here, not in BuildIssue, which only receives the capped breakdown.
 	distinctSources := make(map[string]struct{}, len(summaries))
 	for _, s := range summaries {
 		totalBytes += s.Bytes
 		totalRotations += s.Rotations
 		distinctSources[s.Source] = struct{}{}
+		if startedAt.IsZero() || s.StartedAt.Before(startedAt) {
+			startedAt = s.StartedAt
+		}
 		if s.LastLossAt.After(lastLossAt) {
 			lastLossAt = s.LastLossAt
+		}
+		if s.Source != logsmetrics.OverflowLabel {
+			// The overflow folds every source and service past the tracker's key cap
+			// into one entry, so its losses may come from as many unrelated sources:
+			// they count in the totals, never toward one incident's severity.
+			incidentRotations := s.Losses
+			if s.CountsSince.After(s.StartedAt) {
+				// Its totals restarted after a day, so its count holds only the losses
+				// since. It lost data at least every RotationQuietPeriod for that day,
+				// far more than brokenAfterLosses, so it stays Broken.
+				incidentRotations = max(incidentRotations, brokenAfterLosses)
+			}
+			maxIncidentRotations = max(maxIncidentRotations, incidentRotations)
+		}
+		if countsSince.IsZero() || s.CountsSince.Before(countsSince) {
+			countsSince = s.CountsSince
 		}
 	}
 
@@ -73,12 +104,15 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 		IssueName: IssueName,
 		Source:    logshared.Source,
 		Context: map[string]string{
-			contextKeyBytes:        strconv.FormatInt(totalBytes, 10),
-			contextKeyRotations:    strconv.FormatInt(totalRotations, 10),
-			contextKeySourceCount:  strconv.Itoa(len(distinctSources)),
-			contextKeyPairsOmitted: strconv.Itoa(omitted),
-			contextKeyLastLossAt:   lastLossAt.UTC().Format(time.RFC3339),
-			contextKeySources:      string(encoded),
+			contextKeyBytes:                strconv.FormatInt(totalBytes, 10),
+			contextKeyRotations:            strconv.FormatInt(totalRotations, 10),
+			contextKeySourceCount:          strconv.Itoa(len(distinctSources)),
+			contextKeyPairsOmitted:         strconv.Itoa(omitted),
+			contextKeyStartedAt:            startedAt.UTC().Format(time.RFC3339),
+			contextKeyLastLossAt:           lastLossAt.UTC().Format(time.RFC3339),
+			contextKeyCountsSince:          countsSince.UTC().Format(time.RFC3339),
+			contextKeyMaxIncidentRotations: strconv.FormatInt(maxIncidentRotations, 10),
+			contextKeySources:              string(encoded),
 		},
 	}}, nil
 }

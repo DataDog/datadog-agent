@@ -23,6 +23,20 @@ func ResetDroppedLogsForTest() {
 	logsAgentRunning.Store(false)
 }
 
+// SetMissedBytesClockForTest makes the rotation-loss tracker read clk, and returns
+// a func that restores the real clock. Reset the tracker around it, as with
+// SetDroppedLogsClockForTest.
+func SetMissedBytesClockForTest(clk clock.Clock) (restore func()) {
+	missedBytes.mu.Lock()
+	defer missedBytes.mu.Unlock()
+	missedBytes.clk = clk
+	return func() {
+		missedBytes.mu.Lock()
+		defer missedBytes.mu.Unlock()
+		missedBytes.clk = clock.New()
+	}
+}
+
 // SetDroppedLogsClockForTest makes the dropped-logs tracker read clk, and returns
 // a func that restores the real clock. Reset the tracker around it: its incidents
 // are stamped with whichever clock was in place.
