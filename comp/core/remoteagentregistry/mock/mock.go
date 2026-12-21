@@ -21,17 +21,7 @@ func Mock(_ *testing.T) remoteagentregistry.Component {
 	return &Registry{}
 }
 
-// Registry is a no-op implementation of remoteagentregistry.Component; its zero value is ready to use.
-//
-// Tests that need custom behavior should embed Registry in their own fake and override only the methods
-// they exercise, so that their fake keeps compiling when methods are added to the Component interface:
-//
-//	type fakeRegistry struct {
-//		mock.Registry
-//		validSessions map[string]bool
-//	}
-//
-//	func (f *fakeRegistry) RefreshRemoteAgent(sessionID string) bool { return f.validSessions[sessionID] }
+// Registry is a no-op remoteagentregistry.Component; embed it in test fakes and override only the methods needed.
 type Registry struct{}
 
 var _ remoteagentregistry.Component = (*Registry)(nil)
