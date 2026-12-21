@@ -1,3 +1,4 @@
+import copy
 import os
 import unittest
 from collections import OrderedDict
@@ -133,6 +134,35 @@ class TestReadIncludes(unittest.TestCase):
         self.assertEqual(configs["defaults.yml"]["variables"], {"GIT_DEPTH": 1, "GIT_STRATEGY": "fetch"})
         self.assertEqual(configs["overrides.yml"]["variables"], {"GIT_DEPTH": 2})
 
+    @patch("tasks.libs.ciproviders.gitlab_api.read_content")
+    def test_merged_job_overrides_do_not_mutate_cached_configs(self, read):
+        # read_content hands out the same dict objects on every call, like a cache: merging a
+        # job override must not leak the override keys into them, nor change later merge results.
+        configs = {
+            "template.yml": {
+                "my_job": {"script": "echo hello", "image": "ci-image", "variables": {"TEMPLATE_VAR": "keep"}}
+            },
+            "override.yml": {"my_job": {"stage": "test", "variables": {"OVERRIDE_VAR": "new"}}},
+        }
+        read.side_effect = lambda _, path, **kwargs: configs[path]
+        expected = {
+            "my_job": {
+                "script": "echo hello",
+                "image": "ci-image",
+                "stage": "test",
+                "variables": {"TEMPLATE_VAR": "keep", "OVERRIDE_VAR": "new"},
+            }
+        }
+        for _ in range(2):
+            self.assertEqual(
+                read_includes(MockContext(), ["template.yml", "override.yml"], return_config=True), expected
+            )
+        self.assertEqual(
+            configs["template.yml"]["my_job"],
+            {"script": "echo hello", "image": "ci-image", "variables": {"TEMPLATE_VAR": "keep"}},
+        )
+        self.assertEqual(configs["override.yml"]["my_job"], {"stage": "test", "variables": {"OVERRIDE_VAR": "new"}})
+
     def test_with_includes(self):
         includes = []
         read_includes(MockContext(), "tasks/unit_tests/testdata/in.yml", includes)
@@ -257,6 +287,54 @@ class TestProjectIncludes(unittest.TestCase):
         )
         self.assertEqual(config['variables'], {'toto': 'foo', 'bar': 'baz'})
         self.assertEqual(config['remote_job'], {'script': 'echo'})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.read_content')
+    @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_local_file_overriding_project_include_job_keeps_template_keys(self, gitlab_cls, read_content):
+        # Reproduces .gitlab/test/benchmarks/benchmarks.yml including build-ci-images.template.yml:
+        # the local file overrides only part of the template job, and GitLab deep-merges both so
+        # the merged job keeps the template keys it does not redefine (script, image, id_tokens,
+        # artifacts) and the template variables (e.g. KUBERNETES_MEMORY_REQUEST).
+        project = 'DataDog/benchmarking-platform-tools'
+        template = yaml.safe_dump(
+            {
+                'build-benchmark-ci-images': {
+                    'stage': 'build_images',
+                    'image': 'registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX',
+                    'tags': ['arch:amd64'],
+                    'id_tokens': {'BENCH_S3_ROLE': 'bencher-s3-role'},
+                    'variables': {'KUBERNETES_MEMORY_REQUEST': 4, 'KUBERNETES_CPU_REQUEST': 1},
+                    'artifacts': {'paths': ['artifacts/']},
+                    'script': ['docker login', 'docker buildx build --push .'],
+                }
+            }
+        )
+        self.serve(gitlab_cls, {(project, self.ref, 'build-ci-images.template.yml'): template})
+        benchmarks = {
+            'include': [{'project': project, 'ref': self.ref, 'file': 'build-ci-images.template.yml'}],
+            'build-benchmark-ci-images': {
+                'stage': 'benchmarks',
+                'rules': [{'if': '$CI_PIPELINE_SOURCE == "schedule"'}, {'when': 'manual'}],
+                'tags': ['team:apm-k8s-tweaked-metal-datadog-agent', 'specific:true'],
+                'variables': {'KUBERNETES_MEMORY_REQUEST': 8, 'GIT_DEPTH': 0},
+            },
+        }
+        read_content.side_effect = lambda _, path, **kwargs: copy.deepcopy(benchmarks)
+        expected = {
+            'stage': 'benchmarks',
+            'image': 'registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX',
+            'tags': ['team:apm-k8s-tweaked-metal-datadog-agent', 'specific:true'],
+            'id_tokens': {'BENCH_S3_ROLE': 'bencher-s3-role'},
+            'variables': {'KUBERNETES_MEMORY_REQUEST': 8, 'KUBERNETES_CPU_REQUEST': 1, 'GIT_DEPTH': 0},
+            'artifacts': {'paths': ['artifacts/']},
+            'script': ['docker login', 'docker buildx build --push .'],
+            'rules': [{'if': '$CI_PIPELINE_SOURCE == "schedule"'}, {'when': 'manual'}],
+        }
+        # The raw project include is cached between calls, the merged result must be stable.
+        for _ in range(2):
+            config = read_includes(MockContext(), 'benchmarks.yml', return_config=True)
+            self.assertEqual(config, {'build-benchmark-ci-images': expected})
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)

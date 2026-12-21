@@ -1128,6 +1128,25 @@ def extract_project_includes(include: dict) -> Iterator[ProjectInclude]:
         yield ProjectInclude(project, ref, file)
 
 
+def _merge_gitlab_configs(base: dict, override: dict) -> dict:
+    """Merges GitLab configuration files the way GitLab CI merges includes.
+
+    Keys of `override` win over `base`, but when both sides hold a dict — a job overriding a
+    template job, or a job's `variables:`/`id_tokens:` — the dicts merge key by key so the
+    override keeps the keys it does not redefine. Without this, a job overriding only `stage`,
+    `rules` or `tags` drops the template's `script` and GitLab rejects the pipeline. Neither
+    input is mutated: the merged dicts are fresh objects, cached include dicts stay pristine.
+    """
+
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge_gitlab_configs(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def read_includes(
     ctx,
     yaml_files,
@@ -1197,10 +1216,7 @@ def read_includes(
     if return_config:
         full_configuration = {}
         for config in includes:
-            # Later variable definitions override earlier defaults without dropping other keys.
-            if isinstance(full_configuration.get('variables'), dict) and isinstance(config.get('variables'), dict):
-                config = config | {'variables': full_configuration['variables'] | config['variables']}
-            full_configuration.update(config)
+            full_configuration = _merge_gitlab_configs(full_configuration, config)
 
         return full_configuration
 
