@@ -14,10 +14,6 @@ import (
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
 )
 
-func boolPtr(b bool) *bool {
-	return new(b)
-}
-
 func TestCEdgeInterface(t *testing.T) {
 	tests := []struct {
 		name                     string
