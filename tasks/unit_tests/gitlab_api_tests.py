@@ -1,13 +1,16 @@
+import os
 import unittest
 from collections import OrderedDict
 from unittest.mock import MagicMock, patch
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
+import requests
 import yaml
 from invoke import MockContext, Result
 from invoke.exceptions import Exit
 
 from tasks.libs.ciproviders.gitlab_api import (
+    BASE_URL,
     GitlabCIDiff,
     MultiGitlabCIDiff,
     ReferenceTag,
@@ -136,6 +139,282 @@ class TestReadIncludes(unittest.TestCase):
         includes = []
         read_includes(MockContext(), "tasks/unit_tests/testdata/b.yml", includes)
         self.assertEqual(len(includes), 1)
+
+
+class TestProjectIncludes(unittest.TestCase):
+    ref = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0'
+    nested_ref = 'b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1'
+
+    @staticmethod
+    def raw_url(project, ref, file):
+        return (
+            f"{BASE_URL}/api/v4/projects/{quote(project, safe='')}"
+            f"/repository/files/{quote(file, safe='')}/raw?ref={ref}"
+        )
+
+    def serve(self, get, files):
+        """Serves `files`, a dict of raw URL to yaml content. Any other URL raises like a 404."""
+
+        def side_effect(url, headers=None, timeout=None):
+            if url in files:
+                response = MagicMock(status_code=200, text=files[url])
+                response.raise_for_status.return_value = None
+            else:
+                response = MagicMock(status_code=404)
+                response.raise_for_status.side_effect = requests.HTTPError(f'404 Client Error for url: {url}')
+            return response
+
+        get.side_effect = side_effect
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_single_file_include_from_datadog_project(self, get):
+        # Hand-written URL: it also checks that the project and file paths are quoted for the API
+        expected_url = (
+            f"{BASE_URL}/api/v4/projects/DataDog%2Fbenchmarking-platform-tools"
+            f"/repository/files/templates%2Fbuild.yml/raw?ref={self.ref}"
+        )
+        self.serve(get, {expected_url: 'included_job:\n  script: echo hello\n'})
+        config = read_includes(
+            MockContext(),
+            [{'project': 'DataDog/benchmarking-platform-tools', 'ref': self.ref, 'file': 'templates/build.yml'}],
+            return_config=True,
+            git_ref='main',  # a pinned include is immutable, git_ref must be ignored
+        )
+        self.assertEqual(config, {'included_job': {'script': 'echo hello'}})
+        self.assertEqual(get.call_args.args[0], expected_url)
+        self.assertEqual(get.call_args.kwargs['headers'], {'JOB-TOKEN': 'job-token'})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_file_list_include_from_ddoghq_project(self, get):
+        project = 'ddoghq/images'
+        urls = {
+            self.raw_url(project, self.ref, 'a.yml'): 'first_job:\n  script: echo first\n',
+            self.raw_url(project, self.ref, 'sub/b.yaml'): 'second_job:\n  script: echo second\n',
+        }
+        self.serve(get, urls)
+        config = read_includes(
+            MockContext(), [{'project': project, 'ref': self.ref, 'file': ['a.yml', 'sub/b.yaml']}], return_config=True
+        )
+        self.assertEqual(set(config), {'first_job', 'second_job'})
+        self.assertEqual(sorted(call.args[0] for call in get.call_args_list), sorted(urls))
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_missing_file_defaults_to_gitlab_ci_yml(self, get):
+        url = self.raw_url('DataDog/agent', self.ref, '.gitlab-ci.yml')
+        self.serve(get, {url: 'default_file_job: {script: echo}\n'})
+        config = read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref}], return_config=True)
+        self.assertEqual(config, {'default_file_job': {'script': 'echo'}})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_local_and_project_includes_in_the_same_list(self, get):
+        url = self.raw_url('DataDog/agent', self.ref, 'a.yml')
+        self.serve(get, {url: 'remote_job: {script: echo}\n'})
+        config = read_includes(
+            MockContext(),
+            [
+                {'local': 'tasks/unit_tests/testdata/b.yml'},
+                {'project': 'DataDog/agent', 'ref': self.ref, 'file': 'a.yml'},
+            ],
+            return_config=True,
+        )
+        self.assertEqual(config['variables'], {'toto': 'foo', 'bar': 'baz'})
+        self.assertEqual(config['remote_job'], {'script': 'echo'})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_local_include_inside_project_file_resolves_to_same_project(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        self.serve(
+            get,
+            {
+                self.raw_url(project, self.ref, 'outer.yml'): 'include:\n  - local: inner.yml\n  - other_inner.yml\n',
+                self.raw_url(project, self.ref, 'inner.yml'): 'local_dict_job: {script: echo}\n',
+                self.raw_url(project, self.ref, 'other_inner.yml'): 'local_string_job: {script: echo}\n',
+            },
+        )
+        config = read_includes(
+            MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}], return_config=True
+        )
+        self.assertEqual(set(config), {'local_dict_job', 'local_string_job'})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_nested_project_include_follows_same_rules(self, get):
+        outer = self.raw_url('DataDog/benchmarking-platform-tools', self.ref, 'outer.yml')
+        inner = self.raw_url('DataDog/other-project', self.nested_ref, 'nested.yml')
+        self.serve(
+            get,
+            {
+                outer: (
+                    f'include:\n  - project: DataDog/other-project\n    ref: {self.nested_ref}\n    file: nested.yml\n'
+                ),
+                inner: 'nested_project_job: {script: echo}\n',
+            },
+        )
+        config = read_includes(
+            MockContext(),
+            [{'project': 'DataDog/benchmarking-platform-tools', 'ref': self.ref, 'file': 'outer.yml'}],
+            return_config=True,
+        )
+        self.assertEqual(set(config), {'nested_project_job'})
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_cycle_across_project_files_raises(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        self.serve(
+            get,
+            {
+                self.raw_url(project, self.ref, 'a.yml'): 'include:\n  - local: b.yml\n',
+                self.raw_url(project, self.ref, 'b.yml'): 'include:\n  - local: a.yml\n',
+            },
+        )
+        with self.assertRaisesRegex(ValueError, 'Circular include detected'):
+            read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'a.yml'}])
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_project_file_including_itself_raises(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        self.serve(
+            get,
+            {self.raw_url(project, self.ref, 'self.yml'): 'include:\n  - local: self.yml\n'},
+        )
+        with self.assertRaisesRegex(ValueError, 'Circular include detected'):
+            read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'self.yml'}])
+
+    def test_local_file_cycle_raises(self):
+        with self.assertRaisesRegex(ValueError, 'Circular include detected'):
+            read_includes(MockContext(), 'tasks/unit_tests/testdata/include_cycle_a.yml')
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_add_file_path_tags_pinned_project(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        url = self.raw_url(project, self.ref, 'templates/build.yml')
+        self.serve(get, {url: 'remote_job: {script: echo}\n'})
+        includes = []
+        read_includes(
+            MockContext(),
+            [{'project': project, 'ref': self.ref, 'file': 'templates/build.yml'}],
+            includes,
+            add_file_path=True,
+        )
+        self.assertEqual(includes[0]['remote_job']['_file_path'], f'{project}@{self.ref}:templates/build.yml')
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_http_errors_are_raised(self, get):
+        self.serve(get, {})  # Every URL answers 404
+        with self.assertRaises(requests.HTTPError):
+            read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': 'missing.yml'}])
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch('tasks.libs.ciproviders.gitlab_api.get_gitlab_token', return_value='private-token')
+    @patch.dict(os.environ, {}, clear=True)
+    def test_private_token_used_outside_ci(self, get_gitlab_token_mock, get):
+        url = self.raw_url('DataDog/agent', self.ref, 'a.yml')
+        self.serve(get, {url: 'private_job: {script: echo}\n'})
+        config = read_includes(
+            MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': 'a.yml'}], return_config=True
+        )
+        self.assertEqual(config, {'private_job': {'script': 'echo'}})
+        self.assertEqual(get.call_args.kwargs['headers'], {'PRIVATE-TOKEN': 'private-token'})
+        get_gitlab_token_mock.assert_called_once()
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_projects_outside_allowed_namespaces(self, get):
+        for project in (
+            'foo/bar',
+            'datadog/agent',
+            'DataDog',
+            'DataDog/agent/',
+            'https://gitlab.com/DataDog/agent',
+            'gitlab.com/DataDog/agent',
+            'DataDog/../agent',
+            'DataDog//agent',
+            'DataDog/./agent',
+        ):
+            with self.subTest(project=project):
+                with self.assertRaisesRegex(ValueError, "'project' must be a string under the DataDog or ddoghq"):
+                    read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'a.yml'}])
+        get.assert_not_called()
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_unpinned_refs(self, get):
+        for ref in ('main', 'v1.2.3', 'a1b2c3d4', 'e' * 41, 'z' * 40, 123):
+            with self.subTest(ref=ref):
+                with self.assertRaisesRegex(ValueError, "'ref' must be pinned"):
+                    read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': ref, 'file': 'a.yml'}])
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_missing_ref(self, get):
+        with self.assertRaisesRegex(ValueError, "'ref' must be pinned"):
+            read_includes(MockContext(), [{'project': 'DataDog/agent', 'file': 'a.yml'}])
+        get.assert_not_called()
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_unsafe_files(self, get):
+        for file in (
+            '/absolute/path.yml',
+            'a/../b.yml',
+            'a//b.yml',
+            'a/./b.yml',
+            'a.json',
+            '',
+            'a\\b.yml',
+            None,
+            [],
+            42,
+        ):
+            with self.subTest(file=file):
+                with self.assertRaisesRegex(ValueError, "'file'"):
+                    read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': file}])
+        get.assert_not_called()
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_one_bad_file_in_a_list(self, get):
+        url = self.raw_url('DataDog/agent', self.ref, 'ok.yml')
+        self.serve(get, {url: 'ok_job: {script: echo}\n'})
+        with self.assertRaisesRegex(ValueError, "'file' entries must be relative"):
+            read_includes(
+                MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': ['ok.yml', '../bad.yml']}]
+            )
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_unsafe_nested_local_includes(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        url = self.raw_url(project, self.ref, 'outer.yml')
+        for local in ('tpl/*.yml', 'tpl/**.yml', '../escape.yml', '/absolute.yml', 'not-yaml.txt'):
+            with self.subTest(local=local):
+                self.serve(get, {url: f'include:\n  - local: {local}\n'})
+                with self.assertRaisesRegex(ValueError, 'must be relative .yml or .yaml paths without wildcards'):
+                    read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}])
+
+    @patch('tasks.libs.ciproviders.gitlab_api.requests.get')
+    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
+    def test_rejects_unsafe_nested_project_includes(self, get):
+        project = 'DataDog/benchmarking-platform-tools'
+        url = self.raw_url(project, self.ref, 'outer.yml')
+        for nested in (
+            {'project': 'evil/corp', 'ref': self.ref, 'file': 'a.yml'},
+            {'project': 'DataDog/other', 'ref': 'main', 'file': 'a.yml'},
+            {'remote': f'{BASE_URL}/evil.yml'},
+        ):
+            with self.subTest(nested=nested):
+                self.serve(get, {url: 'include:\n  - ' + yaml.safe_dump(nested).replace('\n', '\n    ')})
+                with self.assertRaisesRegex(ValueError, 'Invalid include'):
+                    read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}])
 
 
 class TestGitlabCiConfig(unittest.TestCase):

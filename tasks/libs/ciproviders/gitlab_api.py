@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import Differ
@@ -18,6 +19,7 @@ from functools import lru_cache
 from itertools import product
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
+from urllib.parse import quote
 
 import gitlab
 import requests
@@ -1042,38 +1044,155 @@ def resolve_gitlab_ci_configuration(
     return merged_config
 
 
-def read_includes(ctx, yaml_files, includes=None, return_config=False, add_file_path=False, git_ref: str | None = None):
+# Safe rules for `include: {project: ...}` entries pointing at another Gitlab project: the
+# project must live in a DataDog or ddoghq namespace and the ref must be a full commit SHA.
+# Anything else (other organizations, URLs, branch or tag refs) is rejected, so that an
+# upstream edit can never silently change the CI configuration computed from it.
+PROJECT_INCLUDE_PROJECT_PATTERN = re.compile(r'^(?:DataDog|ddoghq)/[A-Za-z0-9._/-]+$')
+PROJECT_INCLUDE_REF_PATTERN = re.compile(r'^[0-9a-fA-F]{40}$')
+
+
+@dataclass(frozen=True)
+class ProjectInclude:
+    """A pinned `include: {project: ..., ref: ..., file: ...}` entry from another Gitlab project.
+
+    The (project, ref, file) triple is immutable by construction, so it resolves to the same
+    content in the before and after configurations of a diff.
+    """
+
+    project: str
+    ref: str
+    file: str
+
+    @property
+    def label(self) -> str:
+        """Human-readable identifier of the pinned file, used for cycle detection and file path tags."""
+
+        return f'{self.project}@{self.ref}:{self.file}'
+
+
+def _has_unsafe_segments(path: str) -> bool:
+    """Whether a project or file path has an empty, '.' or '..' segment."""
+
+    return any(segment in ('', '.', '..') for segment in path.split('/'))
+
+
+def _is_unsafe_include_file(file) -> bool:
+    """Whether a file path is not a relative .yml/.yaml path without traversal segments."""
+
+    return (
+        not isinstance(file, str)
+        or not file.endswith(('.yml', '.yaml'))
+        or file.startswith('/')
+        or '\\' in file
+        or _has_unsafe_segments(file)
+    )
+
+
+def extract_project_includes(include: dict) -> Iterator[ProjectInclude]:
+    """Splits a `{'project': ..., 'ref': ..., 'file': ...}` include entry into pinned project includes.
+
+    Only includes from a DataDog or ddoghq project, pinned to a 40-character commit SHA, with
+    relative .yml/.yaml file paths, are accepted. Everything else raises a ValueError.
+    """
+
+    project = include['project']
+    ref = include.get('ref')
+    files = include.get('file', '.gitlab-ci.yml')  # Gitlab defaults to .gitlab-ci.yml when 'file' is omitted
+    if isinstance(files, str):
+        files = [files]
+
+    if (
+        not isinstance(project, str)
+        or not PROJECT_INCLUDE_PROJECT_PATTERN.match(project)
+        or _has_unsafe_segments(project)
+    ):
+        raise ValueError(
+            f"Invalid include: {include}. 'project' must be a string under the DataDog or ddoghq namespaces, got {project!r}."
+        )
+    if not isinstance(ref, str) or not PROJECT_INCLUDE_REF_PATTERN.match(ref):
+        raise ValueError(
+            f"Invalid include: {include}. 'ref' must be pinned to a 40-character commit SHA, got {ref!r}, "
+            'branches and tags are not accepted.'
+        )
+    if not isinstance(files, list) or not files:
+        raise ValueError(
+            f"Invalid include: {include}. 'file' must be a string or a non-empty list of strings, got {files!r}."
+        )
+
+    for file in files:
+        if _is_unsafe_include_file(file):
+            raise ValueError(
+                f"Invalid include: {include}. 'file' entries must be relative .yml or .yaml paths, got {file!r}."
+            )
+
+        yield ProjectInclude(project, ref, file)
+
+
+def read_includes(
+    ctx,
+    yaml_files,
+    includes=None,
+    return_config=False,
+    add_file_path=False,
+    git_ref: str | None = None,
+    origin: ProjectInclude | None = None,
+    _include_stack: set[str] | None = None,
+):
     """Recursive method to read all includes from yaml files and store them in a list.
 
     Args:
-        add_file_path: add the file path to each object of the parsed file.
+        add_file_path: add the file path to each object of the parsed file. Files included
+            from another project are tagged as '<project>@<ref>:<file>'.
+        origin: When set, `yaml_files` are the include entries of a file that was fetched from
+            another project: local entries in them resolve against that project and ref.
     """
 
     if includes is None:
         includes = []
+    if _include_stack is None:
+        _include_stack = set()
 
-    include_files = []
     if isinstance(yaml_files, str):
         include_files = [yaml_files]
     else:
-        include_files = extract_includes(yaml_files)
+        include_files = extract_includes(yaml_files, origin=origin)
 
     for yaml_file in include_files:
-        current_file = read_content(ctx, yaml_file, git_ref=git_ref)
+        file_origin = yaml_file if isinstance(yaml_file, ProjectInclude) else None
+        # A pinned project include is immutable, so it is read at its own ref: only local
+        # files depend on git_ref.
+        include_key = file_origin.label if file_origin is not None else yaml_file
+        if include_key in _include_stack:
+            raise ValueError(f'Circular include detected: {include_key}.')
+        _include_stack.add(include_key)
+
+        if file_origin is not None:
+            current_file = read_project_include(ctx, file_origin)
+        else:
+            current_file = read_content(ctx, yaml_file, git_ref=git_ref)
 
         if add_file_path:
             for value in current_file.values():
                 if isinstance(value, dict):
-                    value['_file_path'] = yaml_file
+                    value['_file_path'] = include_key
 
         if 'include' not in current_file:
             includes.append(current_file)
         else:
             read_includes(
-                ctx, extract_includes(current_file['include']), includes, add_file_path=add_file_path, git_ref=git_ref
+                ctx,
+                current_file['include'],
+                includes,
+                add_file_path=add_file_path,
+                git_ref=git_ref,
+                origin=file_origin,
+                _include_stack=_include_stack,
             )
             del current_file['include']
             includes.append(current_file)
+
+        _include_stack.remove(include_key)
 
     # Merge all files
     if return_config:
@@ -1087,23 +1206,55 @@ def read_includes(ctx, yaml_files, includes=None, return_config=False, add_file_
         return full_configuration
 
 
-def extract_includes(include_list):
+def extract_includes(include_list, origin: ProjectInclude | None = None):
+    """Extracts the files to include from an include list.
+
+    Args:
+        origin: When set, the include list comes from a file fetched from another project:
+            local includes resolve against that project and ref, and nested project includes
+            must follow the same pinned rules.
+    """
+
     if isinstance(include_list, dict):
         raise ValueError(f"Invalid include list: {include_list}. We only support lists for now.")
     for include in include_list:
         if isinstance(include, str):
-            if "*" in include:
+            if origin is not None:
+                yield from _extract_origin_local_includes(include, origin)
+            elif "*" in include:
                 # Handle the bazel/*.yaml that used to be in the .gitlab-ci.yml
                 yield from glob.glob(include, recursive=True)
             else:
                 yield include
         elif isinstance(include, dict) and 'local' in include:
-            # Ugly hack to adapt Gitlab wildcards to glob.glob syntax
-            yield from glob.glob(include['local'].replace('**', '**/*'), recursive=True)
+            if origin is not None:
+                yield from _extract_origin_local_includes(include['local'], origin)
+            else:
+                # Ugly hack to adapt Gitlab wildcards to glob.glob syntax
+                yield from glob.glob(include['local'].replace('**', '**/*'), recursive=True)
+        elif isinstance(include, dict) and 'project' in include:
+            yield from extract_project_includes(include)
         else:
             raise ValueError(
-                f"Invalid include: {include}. We only support strings and dicts with a 'local' key for now."
+                f"Invalid include: {include}. We only support strings, dicts with a 'local' key "
+                "and pinned dicts with a 'project' key for now."
             )
+
+
+def _extract_origin_local_includes(local, origin: ProjectInclude) -> Iterator[ProjectInclude]:
+    """Resolves a local include found inside a file fetched from another project.
+
+    Gitlab resolves these against the root of the same project and ref the including file came
+    from. The raw file API cannot expand wildcards, so they are rejected.
+    """
+
+    if _is_unsafe_include_file(local) or '*' in local:
+        raise ValueError(
+            f"Invalid include: {local!r}, inside {origin.label}. Local includes inside a fetched project file "
+            'must be relative .yml or .yaml paths without wildcards.'
+        )
+
+    yield ProjectInclude(origin.project, origin.ref, local)
 
 
 def read_content(ctx, file_path, git_ref: str | None = None):
@@ -1132,6 +1283,29 @@ def read_content(ctx, file_path, git_ref: str | None = None):
         return yaml.safe_load(content)
 
     return read_content_cached(file_path, git_ref)
+
+
+def read_project_include(ctx, include: ProjectInclude) -> dict:
+    """Reads the file of a pinned project include, fetching it from the Gitlab raw file API.
+
+    The URL is always derived from BASE_URL, so the authentication token is never sent to
+    another host. Authenticates with the CI job token when available, else with a private token.
+    """
+
+    url = (
+        f"{BASE_URL}/api/v4/projects/{quote(include.project, safe='')}"
+        f"/repository/files/{quote(include.file, safe='')}/raw?ref={include.ref}"
+    )
+    job_token = os.environ.get('CI_JOB_TOKEN')
+    if job_token:
+        headers = {'JOB-TOKEN': job_token}
+    else:
+        headers = {'PRIVATE-TOKEN': get_gitlab_token(ctx)}
+
+    response = requests.get(url, headers=headers, timeout=30)
+    response.raise_for_status()
+
+    return yaml.safe_load(response.text)
 
 
 def get_preset_contexts(required_tests):

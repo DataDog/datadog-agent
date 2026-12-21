@@ -1,0 +1,3 @@
+include:
+  - tasks/unit_tests/testdata/include_cycle_a.yml
+b_key: b_value
