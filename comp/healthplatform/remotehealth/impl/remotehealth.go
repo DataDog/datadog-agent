@@ -141,19 +141,19 @@ func (r *remoteHealth) pollHealth(ctx context.Context) {
 	}
 	for agentFlavor, reported := range reportedByFlavor {
 		if failedFlavors[agentFlavor] {
-			if err := r.healthStore.ReportOwnedIssues("remotehealth:"+agentFlavor, reported); err != nil {
+			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported, false); err != nil {
 				r.log.Warnf("Failed to report remote health issues from %s: %v", agentFlavor, err)
 			}
 			continue
 		}
-		if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported); err != nil {
+		if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, reported, true); err != nil {
 			r.log.Warnf("Failed to reconcile remote health issues from %s: %v", agentFlavor, err)
 		}
 	}
 	staleAfter := 10 * r.interval
 	for agentFlavor, lastRegistered := range r.lastRegistered {
 		if !registeredFlavors[agentFlavor] && now.Sub(lastRegistered) > staleAfter {
-			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, nil); err != nil {
+			if err := r.healthStore.ReconcileIssues("remotehealth:"+agentFlavor, nil, true); err != nil {
 				r.log.Warnf("Failed to reconcile stale remote health issues from %s: %v", agentFlavor, err)
 			}
 			delete(r.lastRegistered, agentFlavor)

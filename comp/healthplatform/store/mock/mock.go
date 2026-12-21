@@ -121,17 +121,8 @@ func (m *Mock) ReportIssue(issue *healthplatformpayload.Issue) error {
 	return nil
 }
 
-// ReconcileIssues synchronously reports a snapshot and resolves omitted issues previously admitted for owner.
-func (m *Mock) ReconcileIssues(owner string, issues []*healthplatformpayload.Issue) error {
-	return m.reconcile(owner, issues, true)
-}
-
-// ReportOwnedIssues synchronously reports issues for owner without resolving any omitted issues.
-func (m *Mock) ReportOwnedIssues(owner string, issues []*healthplatformpayload.Issue) error {
-	return m.reconcile(owner, issues, false)
-}
-
-func (m *Mock) reconcile(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error {
+// ReconcileIssues reports issues for owner and, with resolveOmitted, resolves its omitted active or pending issues.
+func (m *Mock) ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error {
 	m.reconcileMu.Lock()
 	defer m.reconcileMu.Unlock()
 	if owner == "" {

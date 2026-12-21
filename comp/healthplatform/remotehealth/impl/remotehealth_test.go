@@ -424,7 +424,7 @@ func TestHealthPollFlavorFailureReportsBuiltIssuesWithoutResolvingOthers(t *test
 		t.Run(failure, func(t *testing.T) {
 			component, store, registry := newHealthTestComponent(t)
 			owner := "remotehealth:" + flavor.SystemProbe
-			require.NoError(t, store.ReconcileIssues(owner, []*healthplatform.Issue{{Id: "omitted", IssueName: "other"}}))
+			require.NoError(t, store.ReconcileIssues(owner, []*healthplatform.Issue{{Id: "omitted", IssueName: "other"}}, true))
 			reporting := addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
 			failed := addHealthTestAgent(registry, flavor.SystemProbe)
 			if failure == "session" {

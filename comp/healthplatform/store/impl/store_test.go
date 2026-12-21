@@ -2454,20 +2454,20 @@ func TestReconcileIssuesResolvesOnlyOmittedOwnedIssues(t *testing.T) {
 	h.RegisterIssuesObserver(obs)
 	kept := &healthplatformpayload.Issue{Id: "kept", IssueName: "same"}
 	omitted := &healthplatformpayload.Issue{Id: "omitted", IssueName: "same"}
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept, omitted}))
-	require.NoError(t, h.ReconcileIssues("other", []*healthplatformpayload.Issue{{Id: "other", IssueName: "same"}}))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept, omitted}, true))
+	require.NoError(t, h.ReconcileIssues("other", []*healthplatformpayload.Issue{{Id: "other", IssueName: "same"}}, true))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "ownerless", IssueName: "same"}))
 	flush(t, h)
 	require.NotNil(t, h.GetIssue(omitted.Id))
 
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept}))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept}, true))
 	flush(t, h)
 	require.Nil(t, h.GetIssue(omitted.Id))
 	require.Equal(t, omitted.Id, receiveResolved(t, obs.ResolvedCh).Id)
 	for _, id := range []string{kept.Id, "other", "ownerless"} {
 		require.NotNil(t, h.GetIssue(id))
 	}
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept}))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{kept}, true))
 	flush(t, h)
 	require.Empty(t, obs.ResolvedCh, "already resolved issues are not resolved again")
 }
@@ -2478,8 +2478,8 @@ func TestReconcileIssuesCancelsPendingReport(t *testing.T) {
 	obs := newTestObserver(4)
 	h.RegisterIssuesObserver(obs)
 	parkWorker(t, h, gate)
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "pending", IssueName: "t"}}))
-	require.NoError(t, h.ReconcileIssues("owner", nil))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "pending", IssueName: "t"}}, true))
+	require.NoError(t, h.ReconcileIssues("owner", nil, true))
 	_, exists := pendingKindOf(h, "pending")
 	require.False(t, exists)
 	gate.Release()
@@ -2497,15 +2497,15 @@ func TestReconcileIssuesWhileLoadingOnlyReports(t *testing.T) {
 	}}
 	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{
 		{Id: "saved", IssueName: "t"}, {Id: "new", IssueName: "t"},
-	}))
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "latest", IssueName: "t"}}))
+	}, true))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "latest", IssueName: "t"}}, true))
 	require.Equal(t, []pendingKind{pendingReport, pendingReport, pendingReport}, pendingStates(h))
 	startTestStore(t, h)
 	flush(t, h)
 	for _, id := range []string{"saved", "new", "latest"} {
 		require.NotNil(t, h.GetIssue(id))
 	}
-	require.NoError(t, h.ReconcileIssues("owner", nil))
+	require.NoError(t, h.ReconcileIssues("owner", nil, true))
 	flush(t, h)
 	for _, id := range []string{"saved", "new", "latest"} {
 		require.Nil(t, h.GetIssue(id))
@@ -2516,10 +2516,10 @@ func TestReconcileIssuesStopping(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	require.NoError(t, h.start(context.Background()))
 	require.NoError(t, h.stop(context.Background()))
-	err := h.ReconcileIssues("owner", []*healthplatformpayload.Issue{nil, {Id: "valid", IssueName: "t"}})
+	err := h.ReconcileIssues("owner", []*healthplatformpayload.Issue{nil, {Id: "valid", IssueName: "t"}}, true)
 	require.ErrorIs(t, err, storedef.ErrQueueFull)
 	require.ErrorContains(t, err, "issue cannot be nil")
-	require.ErrorIs(t, h.ReconcileIssues("owner", nil), storedef.ErrQueueFull)
+	require.ErrorIs(t, h.ReconcileIssues("owner", nil, true), storedef.ErrQueueFull)
 	require.Equal(t, 2.0, h.metrics.droppedOperations.WithValues("report_issue").Get())
 	require.Nil(t, h.GetIssue("valid"))
 }
@@ -2531,7 +2531,7 @@ func TestReconcileIssuesValidationAndLastDuplicateWins(t *testing.T) {
 		nil, {IssueName: "t"}, {Id: "missing-name"}, {Id: "bad-name", IssueName: "\xff"},
 		{Id: "bad-type", IssueName: "t", IssueType: "\xff"},
 		{Id: "valid", IssueName: "t", Title: "first"}, last,
-	})
+	}, true)
 	require.ErrorContains(t, err, "issue cannot be nil")
 	require.ErrorContains(t, err, "issue id cannot be empty")
 	require.ErrorContains(t, err, "issue name cannot be empty")
@@ -2552,7 +2552,7 @@ func TestReconcileIssuesValidationAndLastDuplicateWins(t *testing.T) {
 func TestReconcileIssuesEmptyOwnerChangesNothing(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "ownerless", IssueName: "t"}))
-	require.Error(t, h.ReconcileIssues("", []*healthplatformpayload.Issue{{Id: "new", IssueName: "t"}}))
+	require.Error(t, h.ReconcileIssues("", []*healthplatformpayload.Issue{{Id: "new", IssueName: "t"}}, true))
 	flush(t, h)
 	require.NotNil(t, h.GetIssue("ownerless"))
 	require.Nil(t, h.GetIssue("new"))
@@ -2563,7 +2563,7 @@ func TestReconcileIssuesReportIssuePreservesOwner(t *testing.T) {
 		t.Run(fmt.Sprintf("resolveFirst=%t", resolveFirst), func(t *testing.T) {
 			h := newTestStore(t)
 			issue := &healthplatformpayload.Issue{Id: "owned", IssueName: "t"}
-			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}))
+			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}, true))
 			flush(t, h)
 			if resolveFirst {
 				require.NoError(t, h.ResolveIssue(issue.Id))
@@ -2572,7 +2572,7 @@ func TestReconcileIssuesReportIssuePreservesOwner(t *testing.T) {
 			require.NoError(t, h.ReportIssue(issue))
 			flush(t, h)
 			require.NotNil(t, h.GetIssue(issue.Id))
-			require.NoError(t, h.ReconcileIssues("owner", nil))
+			require.NoError(t, h.ReconcileIssues("owner", nil, true))
 			flush(t, h)
 			require.Nil(t, h.GetIssue(issue.Id))
 		})
@@ -2581,23 +2581,23 @@ func TestReconcileIssuesReportIssuePreservesOwner(t *testing.T) {
 
 func TestReconcileIssuesRefusedReportsPreserveOwnership(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	require.NoError(t, h.ReconcileIssues("original", []*healthplatformpayload.Issue{{Id: "owned", IssueName: "t", IssueType: "t"}}))
+	require.NoError(t, h.ReconcileIssues("original", []*healthplatformpayload.Issue{{Id: "owned", IssueName: "t", IssueType: "t"}}, true))
 	fillNewIssues(t, h, "full")
 	err := h.ReconcileIssues("other", []*healthplatformpayload.Issue{
 		nil, {Id: "owned", IssueName: "t", IssueType: "full"},
 		{Id: "refused", IssueName: "t", IssueType: "full"}, {Id: "accepted", IssueName: "t", IssueType: "quiet"},
-	})
+	}, true)
 	require.ErrorIs(t, err, storedef.ErrQueueFull)
 	require.ErrorContains(t, err, "issue cannot be nil")
 	require.Equal(t, 2.0, h.metrics.droppedOperations.WithValues("report_issue").Get())
 	startTestStore(t, h)
 	flush(t, h)
-	require.NoError(t, h.ReconcileIssues("other", nil))
+	require.NoError(t, h.ReconcileIssues("other", nil, true))
 	flush(t, h)
 	require.NotNil(t, h.GetIssue("owned"))
 	require.Nil(t, h.GetIssue("refused"))
 	require.Nil(t, h.GetIssue("accepted"))
-	require.NoError(t, h.ReconcileIssues("original", nil))
+	require.NoError(t, h.ReconcileIssues("original", nil, true))
 	flush(t, h)
 	require.Nil(t, h.GetIssue("owned"))
 }
@@ -2605,10 +2605,10 @@ func TestReconcileIssuesRefusedReportsPreserveOwnership(t *testing.T) {
 func TestReconcileIssuesInvalidUpdateDoesNotResolveOwnedIssue(t *testing.T) {
 	h := newTestStore(t)
 	issue := &healthplatformpayload.Issue{Id: "owned", IssueName: "t"}
-	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}))
+	require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}, true))
 	flush(t, h)
 	issue.IssueName = "\xff"
-	require.Error(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}))
+	require.Error(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{issue}, true))
 	flush(t, h)
 	require.Equal(t, "t", h.GetIssue(issue.Id).GetIssueName())
 }
@@ -2620,7 +2620,7 @@ func TestReconcileIssuesAdmitsReportsInInputOrder(t *testing.T) {
 		{Id: "first", IssueName: "t", IssueType: "t", Title: "old"},
 		{Id: "second", IssueName: "t", IssueType: "t"},
 		{Id: "first", IssueName: "t", IssueType: "t", Title: "last"},
-	})
+	}, true)
 	require.ErrorIs(t, err, storedef.ErrQueueFull)
 	startTestStore(t, h)
 	flush(t, h)
@@ -2628,21 +2628,21 @@ func TestReconcileIssuesAdmitsReportsInInputOrder(t *testing.T) {
 	require.Nil(t, h.GetIssue("second"))
 }
 
-func TestReportOwnedIssuesPreservesOmittedIssuesUntilReconciled(t *testing.T) {
+func TestReconcileIssuesWithoutResolvePreservesOmittedIssues(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
 			gate := GateWorker(t)
 			h := newTestStore(t)
 			obs := newTestObserver(4)
 			h.RegisterIssuesObserver(obs)
-			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "existing", IssueName: "t"}}))
+			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "existing", IssueName: "t"}}, true))
 			flush(t, h)
 			if pending {
 				parkWorker(t, h, gate)
 				defer gate.Release()
 			}
-			require.NoError(t, h.ReportOwnedIssues("owner", []*healthplatformpayload.Issue{{Id: "partial", IssueName: "t"}}))
-			require.NoError(t, h.ReportOwnedIssues("owner", nil))
+			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "partial", IssueName: "t"}}, false))
+			require.NoError(t, h.ReconcileIssues("owner", nil, false))
 			if pending {
 				kind, exists := pendingKindOf(h, "partial")
 				require.True(t, exists)
@@ -2654,7 +2654,7 @@ func TestReportOwnedIssuesPreservesOmittedIssuesUntilReconciled(t *testing.T) {
 			require.NotNil(t, h.GetIssue("existing"))
 			require.Empty(t, obs.ResolvedCh)
 
-			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "existing", IssueName: "t"}}))
+			require.NoError(t, h.ReconcileIssues("owner", []*healthplatformpayload.Issue{{Id: "existing", IssueName: "t"}}, true))
 			if pending {
 				_, exists := pendingKindOf(h, "partial")
 				require.False(t, exists)

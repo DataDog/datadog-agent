@@ -611,17 +611,8 @@ func prepareIssue(issue *healthplatform.Issue) (*healthplatform.Issue, error) {
 	return issue, nil
 }
 
-// ReconcileIssues reports the owner's snapshot and resolves its omitted active or pending issues.
-func (h *healthPlatformImpl) ReconcileIssues(owner string, issues []*healthplatform.Issue) error {
-	return h.reconcile(owner, issues, true)
-}
-
-// ReportOwnedIssues reports issues for owner without resolving any omitted issues.
-func (h *healthPlatformImpl) ReportOwnedIssues(owner string, issues []*healthplatform.Issue) error {
-	return h.reconcile(owner, issues, false)
-}
-
-func (h *healthPlatformImpl) reconcile(owner string, issues []*healthplatform.Issue, resolveOmitted bool) error {
+// ReconcileIssues reports issues for owner and, with resolveOmitted, resolves its omitted active or pending issues.
+func (h *healthPlatformImpl) ReconcileIssues(owner string, issues []*healthplatform.Issue, resolveOmitted bool) error {
 	if owner == "" {
 		return errors.New("issue owner cannot be empty")
 	}
