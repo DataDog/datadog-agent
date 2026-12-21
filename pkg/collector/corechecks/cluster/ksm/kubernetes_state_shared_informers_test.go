@@ -48,7 +48,7 @@ type sharedTestClient struct {
 	run *reflectorTestRun
 }
 
-func newSharedTestClient(t *testing.T) *sharedTestClient {
+func newSharedTestClient() *sharedTestClient {
 	objects := append(reflectorTestObjects(), &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "pending", Namespace: "default", UID: "pending-uid"},
 		Status:     corev1.PodStatus{Phase: corev1.PodPending},
@@ -174,7 +174,7 @@ func TestSharedInformersStreams(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("enabled=%v,mode=%q", tc.enabled, tc.mode), func(t *testing.T) {
 			setupSharedTest(t, tc.enabled)
-			c := newSharedTestClient(t)
+			c := newSharedTestClient()
 			collectorsList := []string{"deployments", "replicasets", "pods"}
 			ksm := startKSM(t, c, &KSMConfig{PodCollectionMode: tc.mode}, collectorsList)
 			startOrchestrator(t, c, "deployments", "replicasets", "pods")
@@ -186,7 +186,14 @@ func TestSharedInformersStreams(t *testing.T) {
 					return lists == want && watches == want
 				}, 10*time.Second, 10*time.Millisecond, res)
 			}
-			time.Sleep(100 * time.Millisecond)
+			assert.Never(t, func() bool {
+				for res, want := range tc.want {
+					if lists, watches := c.streams(res); lists > want || watches > want {
+						return true
+					}
+				}
+				return false
+			}, 200*time.Millisecond, 10*time.Millisecond, "extra streams")
 			for res, want := range tc.want {
 				lists, watches := c.streams(res)
 				t.Logf("%s: %d LIST, %d WATCH", res, lists, watches)
@@ -227,7 +234,7 @@ func mutated(snap []string) bool {
 // applies the same changes, and returns their outputs before and after.
 func runBoth(t *testing.T, enabled bool) (ksmBefore, ksmAfter []string, orch map[string][]string) {
 	setupSharedTest(t, enabled)
-	c := newSharedTestClient(t)
+	c := newSharedTestClient()
 	ksm := startKSM(t, c, &KSMConfig{PodCollectionMode: clusterUnassignedPodCollection}, []string{"deployments", "replicasets", "pods"})
 	o := startOrchestrator(t, c, "deployments", "replicasets", "pods")
 	ksmBefore = waitForSentinels(t, ksm, ksmSharedSentinels)
@@ -265,7 +272,7 @@ func TestSharedInformersLifecycle(t *testing.T) {
 
 	t.Run("KSM stops first", func(t *testing.T) {
 		setupSharedTest(t, true)
-		c := newSharedTestClient(t)
+		c := newSharedTestClient()
 		ksm := startKSM(t, c, &KSMConfig{}, []string{"deployments"})
 		o := startOrchestrator(t, c, "deployments")
 		waitForSentinels(t, ksm, []string{"kube_deployment_spec_replicas"})
@@ -282,7 +289,7 @@ func TestSharedInformersLifecycle(t *testing.T) {
 
 	t.Run("orchestrator stops first", func(t *testing.T) {
 		setupSharedTest(t, true)
-		c := newSharedTestClient(t)
+		c := newSharedTestClient()
 		ksm := startKSM(t, c, &KSMConfig{}, []string{"deployments", "replicasets"})
 		o := startOrchestrator(t, c, "deployments", "replicasets")
 		waitForSentinels(t, ksm, []string{"kube_deployment_spec_replicas", "kube_replicaset_spec_replicas"})
@@ -295,7 +302,7 @@ func TestSharedInformersLifecycle(t *testing.T) {
 
 	t.Run("KSM joins late", func(t *testing.T) {
 		setupSharedTest(t, true)
-		c := newSharedTestClient(t)
+		c := newSharedTestClient()
 		startOrchestrator(t, c, "deployments", "replicasets")
 		ksm := startKSM(t, c, &KSMConfig{}, []string{"deployments", "replicasets"})
 		waitForSentinels(t, ksm, []string{"kube_deployment_spec_replicas", "kube_replicaset_spec_replicas", "kube_deployment_ongoing_rollout_duration"})

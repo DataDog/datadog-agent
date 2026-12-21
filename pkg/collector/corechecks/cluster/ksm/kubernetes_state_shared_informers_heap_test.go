@@ -53,7 +53,7 @@ func heapTestMeta(kind string, i int) metav1.ObjectMeta {
 		Labels:      map[string]string{"app": "svc-" + strconv.Itoa(i%300), "team": "t" + strconv.Itoa(i%40), "env": "prod"},
 		Annotations: map[string]string{"checksum/config": "3f1c2a9e8b7d60543f1c2a9e8b7d60543f1c2a9e8b7d6054", "deployment.kubernetes.io/revision": "3"},
 		ManagedFields: []metav1.ManagedFieldsEntry{{Manager: "kube-controller-manager", Operation: "Update", APIVersion: "v1", Time: &now, FieldsType: "FieldsV1",
-			FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:labels":{".":{},"f:app":{},"f:team":{}}},"f:spec":{"f:replicas":{},"f:template":{"f:spec":{"f:containers":{}}}}}`)}}},
+			FieldsV1: metav1.NewFieldsV1(`{"f:metadata":{"f:labels":{".":{},"f:app":{},"f:team":{}}},"f:spec":{"f:replicas":{},"f:template":{"f:spec":{"f:containers":{}}}}}`)}},
 	}
 }
 
