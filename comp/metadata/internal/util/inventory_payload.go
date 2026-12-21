@@ -69,6 +69,7 @@ import (
 	runnerdef "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
+	"github.com/DataDog/datadog-agent/pkg/serializer/sizeguard"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
 
@@ -119,6 +120,9 @@ type InventoryPayload struct {
 	nextInterval  time.Duration
 	forceRefresh  atomic.Bool
 	FlareFileName string
+
+	// refreshRegistered is set once Refresh is registered with the metadata size guard.
+	refreshRegistered bool
 }
 
 // SetFirstRunDelay sets a provider-specific startup delay. Providers without a
@@ -232,6 +236,7 @@ func (i *InventoryPayload) Collect(_ context.Context) time.Duration {
 		i.log.Debugf("inventory payload is nil, skipping submission")
 		return i.MinInterval
 	}
+	i.registerRefresh(p)
 	if err := i.serializer.SendMetadata(p); err != nil {
 		i.log.Errorf("unable to submit inventories payload, %s", err)
 	}
@@ -284,10 +289,22 @@ func (i *InventoryPayload) Submit() error {
 	if p == nil {
 		return errors.New("inventory payload is nil")
 	}
+	i.registerRefresh(p)
 	if err := i.serializer.SendMetadata(p); err != nil {
 		return fmt.Errorf("unable to submit inventories payload: %w", err)
 	}
 	return nil
+}
+
+// registerRefresh registers Refresh with the metadata size guard, keyed by the payload's type, so
+// that a payload rejected by the intake for its size is sent again once the Agent knows a lower
+// limit. It must be called with i.m held.
+func (i *InventoryPayload) registerRefresh(p marshaler.TypedJSONMarshaler) {
+	if i.refreshRegistered {
+		return
+	}
+	sizeguard.DefaultRefreshers.Register(p.PayloadType(), i.Refresh)
+	i.refreshRegistered = true
 }
 
 // Refresh trigger a new payload to be send while still respecting the minimal interval between two updates.

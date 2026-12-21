@@ -198,6 +198,22 @@ func (p *testErrorPayload) Len() int { return 1 }
 
 func (p *testErrorPayload) DescribeItem(_ int) string { return "description" }
 
+// sameBodies matches payloads by their bodies only: metadata payloads carry a response handler,
+// and functions never compare equal.
+func sameBodies(expected transaction.BytesPayloads) interface{} {
+	return mock.MatchedBy(func(actual transaction.BytesPayloads) bool {
+		if len(actual) != len(expected) {
+			return false
+		}
+		for i := range actual {
+			if !bytes.Equal(actual[i].GetContent(), expected[i].GetContent()) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 func mkPayloads(payload []byte, compress bool, s *Serializer) (transaction.BytesPayloads, error) {
 	payloads := transaction.BytesPayloads{}
 	var err error
@@ -510,14 +526,14 @@ func TestSendMetadata(t *testing.T) {
 			jsonPayloads, _ := mkPayloads(jsonString, true, s)
 			expectedHeaders := s.jsonExtraHeadersWithCompression.Clone()
 			expectedHeaders.Set("DD-Payload-Type", "agent_metadata")
-			f.On("SubmitMetadata", jsonPayloads, expectedHeaders).Return(nil).Times(1)
+			f.On("SubmitMetadata", sameBodies(jsonPayloads), expectedHeaders).Return(nil).Times(1)
 
 			payload := &testPayload{compressor: compressor}
 			err := s.SendMetadata(payload)
 			require.Nil(t, err)
 			f.AssertExpectations(t)
 
-			f.On("SubmitMetadata", jsonPayloads, expectedHeaders).Return(errors.New("some error")).Times(1)
+			f.On("SubmitMetadata", sameBodies(jsonPayloads), expectedHeaders).Return(errors.New("some error")).Times(1)
 			err = s.SendMetadata(payload)
 			require.NotNil(t, err)
 			f.AssertExpectations(t)
@@ -694,7 +710,7 @@ func TestSendWithDisabledKind(t *testing.T) {
 			f.AssertNotCalled(t, "SubmitSketchSeries")
 
 			// We never disable metadata
-			f.On("SubmitMetadata", jsonPayloads, mock.Anything).Return(nil).Times(1)
+			f.On("SubmitMetadata", sameBodies(jsonPayloads), mock.Anything).Return(nil).Times(1)
 			s.SendMetadata(payload)
 			f.AssertNumberOfCalls(t, "SubmitMetadata", 1) // called once for the metadata
 		})
