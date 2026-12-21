@@ -101,6 +101,10 @@ func applyCWSPolicies(ctx context.Context, env *sandboxEnv, policies map[string]
 	if err != nil {
 		return err
 	}
+	// Before the first deploy, the Agent's namespace doesn't exist yet: Helm creates it later.
+	if err := ensureNamespace(env, agentNamespace); err != nil {
+		return fmt.Errorf("CWS policies: %w", err)
+	}
 	if _, err := applyManifests(ctx, env, agentNamespace, string(cm)); err != nil {
 		return fmt.Errorf("CWS policies: %w", err)
 	}
