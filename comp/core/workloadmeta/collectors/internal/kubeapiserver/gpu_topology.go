@@ -46,15 +46,15 @@ var kaiTopologyGroupResource = schema.GroupResource{
 // KAI Scheduler Topologies). It requires the Kueue or the KAI Scheduler
 // metadata collection, which both collect every pod at startup.
 func shouldHaveGPUTopologyData(cfg config.Reader) bool {
-	return cfg.GetBool("gpu_topology.enabled") && (shouldHaveKueueMetadata(cfg) || shouldHaveKAIMetadata(cfg))
+	return cfg.GetBool("gpu.topology.enabled") && (shouldHaveKueueMetadata(cfg) || shouldHaveKAIMetadata(cfg))
 }
 
 // warnIfGPUTopologyWithoutScheduler logs a warning when gpu_topology is
 // enabled but can't work because neither the Kueue nor the KAI Scheduler
 // metadata collection is enabled.
 func warnIfGPUTopologyWithoutScheduler(cfg config.Reader) {
-	if cfg.GetBool("gpu_topology.enabled") && !shouldHaveGPUTopologyData(cfg) {
-		log.Warnf("gpu_topology.enabled requires cluster_agent.kueue.enabled or cluster_agent.kai_scheduler.enabled, GPU topology data won't be collected")
+	if cfg.GetBool("gpu.topology.enabled") && !shouldHaveGPUTopologyData(cfg) {
+		log.Warnf("gpu.topology.enabled requires cluster_agent.kueue.enabled or cluster_agent.kai_scheduler.enabled, GPU topology data won't be collected")
 	}
 }
 
@@ -115,7 +115,7 @@ func gpuTopologyGVRsToCollect(ctx context.Context, discoveryClient discovery.Dis
 // startGPUTopologyKueueStores starts the Kueue ResourceFlavor and Topology
 // stores that can be listed, and registers them with the GPU topology gate. It
 // returns the stores for the readiness check: only the ResourceFlavor one, as
-// without gpu_topology. The Topology store only matters to the gpu_topology
+// without gpu.topology. The Topology store only matters to the gpu_topology
 // check, which waits for the gate, so a Topology that can't be listed (e.g.
 // the Kueue conversion webhook is down) doesn't block the Cluster Agent
 // readiness. probeClient must have a request timeout (see gpuTopologyGVRsToCollect).

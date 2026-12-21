@@ -118,7 +118,7 @@ metrics:
         Number of GPUs of one topology domain (topology_domain, e.g.
         block-a/rack-2), by gpu_state (free or allocated). Sent
         for the levels above the host only, and not for a level with more than
-        gpu_topology.max_domains_per_level domains.
+        gpu.topology.max_domains_per_level domains.
       aggregation: absolute_usage
     tagsets:
       - gpu_topology

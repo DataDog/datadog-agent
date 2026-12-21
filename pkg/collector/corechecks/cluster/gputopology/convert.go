@@ -97,7 +97,7 @@ func flavorNodes(nodes []engine.Node, nodeLabels map[string]string) []engine.Nod
 }
 
 // nodePools groups the nodes by KAI node pool: the value of their label
-// key (gpu_topology.kai.node_pool_label), or defaultNodePool without the
+// key (gpu.topology.kai.node_pool_label), or defaultNodePool without the
 // label, as KAI's default scheduling shard selects nodes where the key does
 // not exist. A node with the key and an empty value is in no shard: skipped.
 func nodePools(nodes []engine.Node, label string) map[string][]engine.Node {

@@ -114,22 +114,22 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return err
 	}
 
-	if !c.cfg.GetBool("gpu_topology.enabled") || (!c.cfg.GetBool("cluster_agent.kueue.enabled") && !c.cfg.GetBool("cluster_agent.kai_scheduler.enabled")) {
+	if !c.cfg.GetBool("gpu.topology.enabled") || (!c.cfg.GetBool("cluster_agent.kueue.enabled") && !c.cfg.GetBool("cluster_agent.kai_scheduler.enabled")) {
 		// The default conf is only scheduled when gpu_topology and a
 		// scheduler are on (see the _gpu_topology identifier), so this is for
 		// a hand-written config.
-		return fmt.Errorf("%w: gpu_topology.enabled is off, or cluster_agent.kueue.enabled and cluster_agent.kai_scheduler.enabled are both off", check.ErrSkipCheckInstance)
+		return fmt.Errorf("%w: gpu.topology.enabled is off, or cluster_agent.kueue.enabled and cluster_agent.kai_scheduler.enabled are both off", check.ErrSkipCheckInstance)
 	}
 	// Without leader_election nothing is sent: the kubeapiserver collector
 	// already warns about it at startup.
 
 	tolerations, err := assumedTolerations(c.cfg)
 	if err != nil {
-		log.Warnf("%s: ignoring gpu_topology.assumed_tolerations: %v", CheckName, err)
+		log.Warnf("%s: ignoring gpu.topology.assumed_tolerations: %v", CheckName, err)
 	}
 	c.assumedTolerations = tolerations
-	c.maxDomainsPerLevel = c.cfg.GetInt("gpu_topology.max_domains_per_level")
-	c.nodePoolLabel = c.cfg.GetString("gpu_topology.kai.node_pool_label")
+	c.maxDomainsPerLevel = c.cfg.GetInt("gpu.topology.max_domains_per_level")
+	c.nodePoolLabel = c.cfg.GetString("gpu.topology.kai.node_pool_label")
 	return nil
 }
 
@@ -248,7 +248,7 @@ func (c *Check) computeKueue(in *inputs) []engine.Result {
 // a GPU node of the pool has the Topology's coarsest level label. A KAI
 // Topology doesn't name its nodes (jobs pick it), so this keeps the pairs that
 // can place a job. KAI has no flavor tolerations: pods carry their own, so
-// only the NoSchedule GPU resource taints and gpu_topology.assumed_tolerations
+// only the NoSchedule GPU resource taints and gpu.topology.assumed_tolerations
 // are tolerated.
 func (c *Check) computeKAI(in *inputs) []engine.Result {
 	topologies := c.wmeta.ListKubernetesKAITopologies()
@@ -296,7 +296,7 @@ func (c *Check) computeKAI(in *inputs) []engine.Result {
 // logTaintedKAIPair logs once, at info, when the GPU nodes of a (KAI
 // Topology, node pool) pair that have its labels are all tainted: KAI has no
 // flavor tolerations, so a pool taint every KAI job tolerates must be in
-// gpu_topology.assumed_tolerations.
+// gpu.topology.assumed_tolerations.
 func (c *Check) logTaintedKAIPair(result engine.Result) {
 	tainted, usable := 0, 0
 	for _, n := range result.Nodes {
@@ -314,7 +314,7 @@ func (c *Check) logTaintedKAIPair(result engine.Result) {
 	}
 	if !c.taintedKAIPairs[key] {
 		c.taintedKAIPairs[key] = true
-		log.Infof("%s: every usable GPU node of KAI node pool %s has a taint that isn't tolerated, so the KAI Topology %s has no capacity there; if the KAI jobs of the pool tolerate it, add it to gpu_topology.assumed_tolerations (taint keys: %v)", CheckName, result.Topology.NodeGroup, result.Topology.Name, result.UntoleratedTaintKeys)
+		log.Infof("%s: every usable GPU node of KAI node pool %s has a taint that isn't tolerated, so the KAI Topology %s has no capacity there; if the KAI jobs of the pool tolerate it, add it to gpu.topology.assumed_tolerations (taint keys: %v)", CheckName, result.Topology.NodeGroup, result.Topology.Name, result.UntoleratedTaintKeys)
 	}
 }
 
@@ -356,7 +356,7 @@ func (c *Check) capLevel(key string, domains int, capped bool) {
 	}
 	if !c.cappedLevels[key] {
 		c.cappedLevels[key] = true
-		log.Warnf("%s: %s has %d domains, more than gpu_topology.max_domains_per_level (%d): no gpu.scheduling.topology.domain.gpus series for it", CheckName, key, domains, c.maxDomainsPerLevel)
+		log.Warnf("%s: %s has %d domains, more than gpu.topology.max_domains_per_level (%d): no gpu.scheduling.topology.domain.gpus series for it", CheckName, key, domains, c.maxDomainsPerLevel)
 	}
 }
 
@@ -372,7 +372,7 @@ func clusterNameAndID() (string, string) {
 	return name, id
 }
 
-// assumedTolerations reads gpu_topology.assumed_tolerations.
+// assumedTolerations reads gpu.topology.assumed_tolerations.
 func assumedTolerations(cfg config.Component) ([]engine.Toleration, error) {
 	var raw []struct {
 		Key      string `mapstructure:"key"`
@@ -380,7 +380,7 @@ func assumedTolerations(cfg config.Component) ([]engine.Toleration, error) {
 		Value    string `mapstructure:"value"`
 		Effect   string `mapstructure:"effect"`
 	}
-	if err := structure.UnmarshalKey(cfg, "gpu_topology.assumed_tolerations", &raw); err != nil {
+	if err := structure.UnmarshalKey(cfg, "gpu.topology.assumed_tolerations", &raw); err != nil {
 		return nil, err
 	}
 	tolerations := make([]engine.Toleration, 0, len(raw))

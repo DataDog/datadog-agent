@@ -52,7 +52,7 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 		{
 			name: "needs Kueue or KAI",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled": true,
+				"gpu.topology.enabled": true,
 			},
 		},
 		{
@@ -65,7 +65,7 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 		{
 			name: "with Kueue",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":        true,
+				"gpu.topology.enabled":        true,
 				"cluster_agent.kueue.enabled": true,
 			},
 			expectedData: true,
@@ -73,7 +73,7 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 		{
 			name: "with KAI",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":                true,
+				"gpu.topology.enabled":                true,
 				"cluster_agent.kai_scheduler.enabled": true,
 			},
 			expectedData: true,
@@ -81,7 +81,7 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 		{
 			name: "with Kueue and KAI",
 			cfg: map[string]interface{}{
-				"gpu_topology.enabled":                true,
+				"gpu.topology.enabled":                true,
 				"cluster_agent.kueue.enabled":         true,
 				"cluster_agent.kai_scheduler.enabled": true,
 			},
@@ -291,7 +291,7 @@ func TestKAITopologyStore(t *testing.T) {
 	assert.Equal(t, map[string][]string{"default": {"block", "rack"}}, levelsByTopology())
 }
 
-// gpu_topology.assumed_tolerations is read by the gpu_topology check, in the
+// gpu.topology.assumed_tolerations is read by the gpu_topology check, in the
 // Kubernetes toleration format
 func TestAssumedTolerationsConfig(t *testing.T) {
 	type toleration struct {
@@ -304,7 +304,7 @@ func TestAssumedTolerationsConfig(t *testing.T) {
 	unmarshal := func(cfg pkgconfigmodel.Reader) []toleration {
 		t.Helper()
 		var tolerations []toleration
-		require.NoError(t, structure.UnmarshalKey(cfg, "gpu_topology.assumed_tolerations", &tolerations, structure.ErrorUnused))
+		require.NoError(t, structure.UnmarshalKey(cfg, "gpu.topology.assumed_tolerations", &tolerations, structure.ErrorUnused))
 		return tolerations
 	}
 
@@ -317,28 +317,29 @@ func TestAssumedTolerationsConfig(t *testing.T) {
 
 	seconds := int64(300)
 	cfg := configmock.NewFromYAML(t, `
-gpu_topology:
-  assumed_tolerations:
-    - key: node.kubernetes.io/unreachable
-      operator: Exists
-      effect: NoExecute
-      tolerationSeconds: 300
+gpu:
+  topology:
+    assumed_tolerations:
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 300
 `)
 	assert.Equal(t, []toleration{{Key: "node.kubernetes.io/unreachable", Operator: "Exists", Effect: "NoExecute", TolerationSeconds: &seconds}}, unmarshal(cfg))
 }
 
-// gpu_topology.kai.node_pool_label is read by the gpu_topology check
+// gpu.topology.kai.node_pool_label is read by the gpu_topology check
 func TestKAINodePoolLabelConfig(t *testing.T) {
-	assert.Equal(t, "kai.scheduler/node-pool", configmock.New(t).GetString("gpu_topology.kai.node_pool_label"))
+	assert.Equal(t, "kai.scheduler/node-pool", configmock.New(t).GetString("gpu.topology.kai.node_pool_label"))
 
 	t.Setenv("DD_GPU_TOPOLOGY_KAI_NODE_POOL_LABEL", "example.com/pool")
-	assert.Equal(t, "example.com/pool", configmock.New(t).GetString("gpu_topology.kai.node_pool_label"))
+	assert.Equal(t, "example.com/pool", configmock.New(t).GetString("gpu.topology.kai.node_pool_label"))
 }
 
 // The GPU requests are only parsed when a leader can report them
 func TestPodParserOptions(t *testing.T) {
 	gpuTopology := map[string]interface{}{
-		"gpu_topology.enabled":        true,
+		"gpu.topology.enabled":        true,
 		"cluster_agent.kueue.enabled": true,
 		"leader_election":             true,
 	}
@@ -351,13 +352,13 @@ func TestPodParserOptions(t *testing.T) {
 
 	// KAI only
 	assert.True(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu_topology.enabled":                true,
+		"gpu.topology.enabled":                true,
 		"cluster_agent.kai_scheduler.enabled": true,
 		"leader_election":                     true,
 	})).GPUTopology)
 	// Schedulers without gpu_topology: unchanged
 	assert.False(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu_topology.enabled":                false,
+		"gpu.topology.enabled":                false,
 		"cluster_agent.kueue.enabled":         true,
 		"cluster_agent.kai_scheduler.enabled": true,
 		"leader_election":                     true,
