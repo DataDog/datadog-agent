@@ -7,11 +7,13 @@ go{X.Y.Z} link used to detect when a newer revision is available.
 """
 
 load("@rules_go//go/private:go_mod.bzl", "version_from_go_work")  # buildifier: disable=bzl-visibility
-load("@rules_go//go/private:sdk.bzl", "detect_host_platform", "go_download_sdk_rule")  # buildifier: disable=bzl-visibility
+load("@rules_go//go/private:sdk.bzl", "detect_host_platform", "go_download_sdk_rule", "parse_version")  # buildifier: disable=bzl-visibility
 
 def _toolchains_impl(rctx):
     goos, goarch = detect_host_platform(rctx)
-    major, minor, patch = rctx.attr.version.split(".")
+    version = parse_version(rctx.attr.version)
+    major, minor, patch = [str(v) for v in version[:3]]
+    prerelease = version[3] if len(version) > 3 else ""
     rctx.file("BUILD.bazel", """load("@rules_go//go/private:bazel_toolchains.bzl", "declare_bazel_toolchains")
 
 declare_bazel_toolchains(
@@ -21,11 +23,11 @@ declare_bazel_toolchains(
     major = "{major}",
     minor = "{minor}",
     patch = "{patch}",
-    prerelease = "",
+    prerelease = "{prerelease}",
     sdk_name = "msgo",
     sdk_type = "remote",
 )
-""".format(goos = goos, goarch = goarch, major = major, minor = minor, patch = patch))
+""".format(goos = goos, goarch = goarch, major = major, minor = minor, patch = patch, prerelease = prerelease))
 
 _msgo_toolchains = repository_rule(
     implementation = _toolchains_impl,
@@ -46,9 +48,9 @@ def _warn_if_outdated(module_ctx, version, revision):
             "consider bumping msgo.from_file's `msgo_revision` attr in deps/go.MODULE.bazel."
         ).format(revision = revision, version = version, latest = latest_revision))
 
-def _fetch_sdks(module_ctx, tag):
+def _fetch_sdks(module_ctx, tag, release_repository):
     module_ctx.download(
-        url = "https://github.com/microsoft/go/releases/download/v{}/assets.json".format(tag),
+        url = "https://github.com/{}/releases/download/v{}/assets.json".format(release_repository, tag),
         output = "assets.json",
     )
     return {
@@ -64,9 +66,12 @@ def _impl(module_ctx):
 
     version = version_from_go_work(module_ctx, from_files[0].go_work)
     revision = from_files[0].msgo_revision
-    _warn_if_outdated(module_ctx, version, revision)
+    release_repository = from_files[0].release_repository
+    if release_repository == "microsoft/go":
+        _warn_if_outdated(module_ctx, version, revision)
     tag = "{}-{}".format(version, revision)
-    sdks = module_ctx.facts.get(tag) or _fetch_sdks(module_ctx, tag)
+    fact_key = tag if release_repository == "microsoft/go" else "{}:{}".format(release_repository, tag)
+    sdks = module_ctx.facts.get(fact_key) or _fetch_sdks(module_ctx, tag, release_repository)
     goos, goarch = detect_host_platform(module_ctx)
     go_download_sdk_rule(
         name = "msgo",
@@ -82,7 +87,7 @@ def _impl(module_ctx):
         name = "msgo_toolchains",
         version = version,
     )
-    return module_ctx.extension_metadata(reproducible = True, facts = {tag: sdks})
+    return module_ctx.extension_metadata(reproducible = True, facts = {fact_key: sdks})
 
 msgo = module_extension(
     arch_dependent = True,
@@ -92,6 +97,7 @@ msgo = module_extension(
         "from_file": tag_class(attrs = {
             "go_work": attr.label(mandatory = True),
             "msgo_revision": attr.int(mandatory = True),
+            "release_repository": attr.string(default = "microsoft/go"),
         }),
     },
 )

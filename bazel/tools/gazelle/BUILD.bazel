@@ -1,0 +1,31 @@
+# Gazelle's launcher is Bazel-only and embeds the external Gazelle command.
+# gazelle:ignore
+
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@rules_go//go:def.bzl", "go_binary")
+
+# Keep the launcher out of the Go workspace's module graph.
+copy_file(
+    name = "langs_src",
+    src = "_langs.go",
+    out = "langs.go",
+)
+
+# Gazelle's gazelle_binary macro inspects compiler-private export data.
+go_binary(
+    name = "binary",
+    srcs = [":langs_src"],
+    embed = ["@gazelle//cmd/gazelle:gazelle_lib"],
+    visibility = ["//:__pkg__"],
+    deps = [
+        "//bazel/rules/cws_codegen:gazelle_extension",
+        "//bazel/rules/go:gazelle_extension",
+        "//bazel/rules/go_msgp:gazelle_extension",
+        "//bazel/rules/go_stringer:gazelle_extension",
+        "//bazel/rules/write_pb_go:gazelle_extension",
+        "@gazelle//language/defaults",
+        "@gazelle//language/proto",
+        "@gazelle//v2/compat",
+        "@gazelle//v2/language",
+    ],
+)

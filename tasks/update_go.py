@@ -30,7 +30,7 @@ GO_VERSION_REFERENCES: list[tuple[str, str, str, bool]] = [
 ]
 
 PATTERN_MAJOR_MINOR = r'1\.\d+'
-PATTERN_MAJOR_MINOR_BUGFIX = r'1\.\d+\.\d+'
+PATTERN_MAJOR_MINOR_BUGFIX = r'1\.\d+(?:\.\d+|rc\d+)'
 
 
 @task
