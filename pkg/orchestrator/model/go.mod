@@ -8,12 +8,12 @@ replace (
 )
 
 require (
-	github.com/DataDog/datadog-agent/pkg/util/log v0.53.2-rc.19.0.20261210162643-15790572aaf9
+	github.com/DataDog/datadog-agent/pkg/util/log v0.53.2-rc.19.0.20261218160253-b372ffe61a1a
 	github.com/patrickmn/go-cache v2.1.0+incompatible
 )
 
 require (
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.53.2-rc.19.0.20261210162643-15790572aaf9 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.53.2-rc.19.0.20261218160253-b372ffe61a1a // indirect
 	github.com/cihub/seelog v0.0.0-20170130134532-f561c5e57575 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
