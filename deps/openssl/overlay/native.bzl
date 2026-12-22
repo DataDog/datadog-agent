@@ -60,6 +60,7 @@ def _codegen_impl(ctx):
             ctx.attr.target,
             ctx.bin_dir.path + "/" + ctx.label.workspace_root + "/" + ctx.attr.prefix,
             cc.compiler_executable,
+            ctx.attr.compiler_flags,
         ],
         inputs = depset([ctx.file.script], transitive = [ctx.attr.srcs.files]),
         tools = depset(transitive = [perl.runtime, cc.all_files]),
@@ -78,6 +79,7 @@ _codegen = rule(
         "srcs": attr.label(),
         "target": attr.string(),
         "prefix": attr.string(),
+        "compiler_flags": attr.string(default = "Bazel"),
         "outs": attr.output_list(),
     },
     toolchains = [_PERL] + use_cc_toolchain(),
@@ -107,6 +109,10 @@ def _generate(platform, target):
         script = "generate.pl",
         target = target,
         prefix = _prefix(platform),
+        compiler_flags = select({
+            ":fips_windows": "Bazel -DOSSL_WINCTX=datadog-fips-agent",
+            _DEFAULT: "Bazel",
+        }),
         outs = [_prefix(platform) + f for f in outputs],
         tags = ["manual"],
     )

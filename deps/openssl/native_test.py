@@ -23,6 +23,8 @@ class OpenSSLTest(unittest.TestCase):
 
         version = subprocess.check_output([cli, "version"], text=True)
         self.assertIn(f"Library: OpenSSL {os.environ['VERSION']} ", version)
+        version_all = subprocess.check_output([cli, "version", "-a"], text=True)
+        self.assertIn(os.environ["EXPECTED_COMPILER"], version_all.splitlines())
         # Loading the provider catches unresolved symbols that a DSO link can miss.
         modules = prefix / "lib" / "ossl-modules"
         output = subprocess.check_output(

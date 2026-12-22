@@ -10,7 +10,8 @@ use File::Spec;
 use File::Temp qw(tempdir);
 use JSON::PP;
 
-my ($source, $platform, $output, $compiler) = @ARGV;
+my ($source, $platform, $output, $compiler, $compiler_flags) = @ARGV;
+$compiler_flags = 'Bazel' unless defined $compiler_flags && length $compiler_flags;
 my $src = abs_path($source);
 my $perl = abs_path($^X);
 my $windows = $platform eq 'mingw64';
@@ -143,7 +144,7 @@ for my $file (sort keys %generated) {
     if ($file =~ /\.[sS]$/) {
         system($perl, $script, $target{perlasm_scheme}, $file) == 0 or die $file;
     } elsif ($file eq 'crypto/buildinf.h') {
-        emit($file, $script, 'Bazel', $platform);
+        emit($file, $script, $compiler_flags, $platform);
     } elsif ($file =~ m{^apps/progs\.([ch])$}) {
         emit($file, $script, '-' . uc($1), native_path('apps/openssl'));
     } else {
