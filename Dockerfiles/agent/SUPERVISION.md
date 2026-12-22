@@ -53,10 +53,9 @@ Agent.
 A container that runs only the core Agent, such as `ENTRYPOINT=agent` or a custom `agent run`
 command, has no DogStatsD unless ADP runs in another container, the same way it has no APM unless
 the trace-agent does. The same applies when the `data-plane` service is stopped with
-`/etc/services.d/data-plane/down`. The core Agent logs a warning and reports an Agent Health issue
-when ADP doesn't register with it within five minutes. To keep DogStatsD in the core Agent in the
-meantime, set `DD_DATA_PLANE_ENABLED=false`. This is a temporary measure: the core Agent's DogStatsD
-pipeline will be removed in a future release.
+`/etc/services.d/data-plane/down`. To keep DogStatsD in the core Agent in the meantime, set
+`DD_DATA_PLANE_ENABLED=false`. This is a temporary measure: the core Agent's DogStatsD pipeline
+will be removed in a future release.
 
 The Windows container image doesn't run ADP, so `data_plane.enabled` defaults to false there.
 

@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	adpAgentFlavor       = remoteagentregistry.AgentDataPlaneFlavor
+	adpAgentFlavor       = "agent_data_plane"
 	remoteExpvarCacheTTL = time.Second
 	// Retire origin-labeled series after this long without appearing in a successful telemetry scrape.
 	remoteExpvarOriginIdleTTL = 10 * time.Minute
