@@ -146,6 +146,12 @@ func TestWorkloadProfile_SecDumpRoundTrip(t *testing.T) {
 	again := &adproto.SecDump{}
 	require.NoError(t, again.UnmarshalVT(reencoded.Bytes()))
 	assert.Equal(t, rendered, wpRenderDump(again, base), "the decoded activity dump encodes the same tree")
+
+	profileEncoded, err := decoded.Encode(config.Profile)
+	require.NoError(t, err)
+	reloadedProfile := wpNewLoadedProfile()
+	require.NoError(t, reloadedProfile.DecodeFromReader(bytes.NewReader(profileEncoded.Bytes()), config.Profile))
+	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, reloadedProfile.GetVersions())
 }
 
 func benchmarkWorkloadProfileEncoding(b *testing.B, encode func(p *profile.Profile) (*bytes.Buffer, error)) {

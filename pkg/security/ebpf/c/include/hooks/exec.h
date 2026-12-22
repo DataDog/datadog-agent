@@ -304,8 +304,7 @@ static __always_inline int sched_process_fork_common(void *ctx, u32 pid, u32 par
     }
 
     u64 ts = bpf_ktime_get_ns();
-    // staged in the shared span_fill slot (equivalent to new_process_event(1):
-    // zeroed, no activity-dump-sample flag); the span context is attached later
+    // staged in the shared span_fill slot; the span context is attached later
     // by the tail-called fill_span_and_send program.
     struct process_event_t *event = SPAN_FILL_EVENT(struct process_event_t, EVENT_FORK);
     if (event == NULL) {
@@ -388,9 +387,6 @@ static __always_inline int sched_process_fork_common(void *ctx, u32 pid, u32 par
 
     // the child inherits the address space the thread-context readers describe
     inherit_span_context(ppid, pid);
-
-    // [activity_dump] inherit tracing state
-    inherit_traced_state(ctx, ppid, pid, &event->cgroup);
 
     // pop_syscall is hoisted before the (non-returning) tail call: the fork event
     // is fully built by now and pop_syscall doesn't touch the staging slot.
@@ -483,7 +479,6 @@ static __always_inline int handle_exit_group_dead(ctx_t *ctx) {
     if (!event) {
         // tear down the process state even if the event can't be staged
         unregister_span_context();
-        cleanup_traced_state(tgid);
         return 0;
     }
 
@@ -496,11 +491,6 @@ static __always_inline int handle_exit_group_dead(ctx_t *ctx) {
         event->exit_code |= 0x80;
         bpf_map_delete_elem(&tasks_in_coredump, &coredump_key);
     }
-
-    // should be sampled for activity dumps
-    event->event.flags |= EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
-
-    cleanup_traced_state(tgid);
 
     span_fill_tail_call_key(ctx, KPROBE_OR_FENTRY_TYPE, SPAN_FILL_KEY_EXIT);
     return 0;
@@ -1037,7 +1027,7 @@ static __always_inline int send_exec_event(ctx_t *ctx) {
         }
     }
 
-    struct process_event_t *event = new_process_event(0);
+    struct process_event_t *event = new_process_event();
     if (event == NULL) {
         goto pop_and_exit;
     }
@@ -1064,9 +1054,6 @@ static __always_inline int send_exec_event(ctx_t *ctx) {
     copy_span_context(&syscall->exec.span_context, &event->span, &syscall->exec.go_labels, &event->go_labels);
 
     fill_args_envs(event, syscall);
-
-    // [activity_dump] check if this process should be traced
-    should_trace_new_process_cgroup(ctx, now, tgid, &event->cgroup);
 
     // add interpreter path info
     event->linux_binprm.interpreter = syscall->exec.linux_binprm.interpreter;

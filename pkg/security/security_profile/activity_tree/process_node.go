@@ -24,7 +24,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	sprocess "github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/security/utils/pathutils"
@@ -131,30 +130,6 @@ func newProcessInfo(p *model.Process, resolver *sprocess.EBPFResolver) ProcessIn
 		ArgsTruncated: pc.ArgsTruncated,
 		Envs:          pc.Envs,
 		EnvsTruncated: pc.EnvsTruncated,
-	}
-}
-
-// ToModelProcess rebuilds a model.Process from the slim ProcessInfo.
-func (pi *ProcessInfo) ToModelProcess(containerID containerutils.ContainerID) model.Process {
-	return model.Process{
-		PIDContext:       model.PIDContext{Pid: pi.Pid, Tid: pi.Tid, PPid: pi.PPid},
-		Cookie:           pi.Cookie,
-		IsThread:         pi.IsThread,
-		IsExecExec:       pi.IsExecExec,
-		FileEvent:        pi.FileEvent,
-		CGroup:           pi.CGroup,
-		ContainerContext: model.ContainerContext{ContainerID: containerID},
-		TTYName:          pi.TTYName,
-		Comm:             pi.Comm,
-		ForkTime:         pi.ForkTime,
-		ExitTime:         pi.ExitTime,
-		ExecTime:         pi.ExecTime,
-		Credentials:      pi.Credentials,
-		Argv0:            pi.Argv0,
-		Argv:             pi.Argv,
-		ArgsTruncated:    pi.ArgsTruncated,
-		Envs:             pi.Envs,
-		EnvsTruncated:    pi.EnvsTruncated,
 	}
 }
 
@@ -377,7 +352,7 @@ func (pi *ProcessInfo) matches(pathnameStr, argv0 string, argv []string, matchAr
 // InsertSyscalls inserts the syscalls of the process in the dump. The returned nodes are the
 // syscall nodes the event matched or created, in event order, including nodes that already
 // existed. A dry run returns no nodes and stops at the first syscall that is not already present.
-func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool) (bool, []*NodeBase) {
+func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, stats *Stats, dryRun bool) (bool, []*NodeBase) {
 	var hasNewSyscalls bool
 	var nodes []*NodeBase
 	for _, newSyscall := range e.Syscalls.Syscalls {
@@ -402,7 +377,6 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 			pn.Syscalls = make(map[int]*SyscallNode)
 		}
 		pn.Syscalls[syscallID] = sn
-		syscallMask[syscallID] = syscallID
 		stats.SyscallNodes++
 		stats.SizeBytes += sn.size()
 		nodes = append(nodes, &sn.NodeBase)
@@ -761,46 +735,6 @@ func (pn *ProcessNode) syncSeenToLineage(stats *Stats) {
 		stats.SizeBytes += delta
 	}
 	parent.syncSeenToLineage(stats)
-}
-
-// TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag
-func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
-	if imageTagID == 0 {
-		return
-	}
-
-	pn.AppendImageTagID(imageTagID, timestamp)
-	for _, file := range pn.Files {
-		file.tagAllNodes(imageTagID, timestamp)
-	}
-	for _, dns := range pn.DNSNames {
-		for _, req := range dns.Requests {
-			req.AppendImageTagID(imageTagID, timestamp)
-		}
-	}
-	for _, sock := range pn.Sockets {
-		for _, bind := range sock.Bind {
-			bind.AppendImageTagID(imageTagID, timestamp)
-		}
-		for _, conn := range sock.Connect {
-			conn.AppendImageTagID(imageTagID, timestamp)
-		}
-	}
-	for _, scall := range pn.Syscalls {
-		scall.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, imds := range pn.IMDSEvents {
-		imds.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, device := range pn.NetworkDevices {
-		device.appendImageTag(imageTagID, timestamp)
-	}
-	for _, capabilityNode := range pn.Capabilities {
-		capabilityNode.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, child := range pn.Children {
-		child.TagAllNodes(imageTagID, timestamp)
-	}
 }
 
 // EvictImageTag removes every trace of this image tag from the process and its subtree. Returns whether the

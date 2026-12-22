@@ -307,13 +307,6 @@ func (fn *FileNode) syncLastSeen() int64 {
 	return delta
 }
 
-func (fn *FileNode) tagAllNodes(imageTagID uint64, timestamp time.Time) {
-	fn.AppendImageTagID(imageTagID, timestamp)
-	for _, child := range fn.Children {
-		child.tagAllNodes(imageTagID, timestamp)
-	}
-}
-
 // evictBefore runs the eviction tick on the file node and its subtree: an image tag whose last seen is before the
 // given timestamp is removed from the node and from its whole subtree, then the children run the tick for the
 // image tags they still hold. Returns whether the node has to be removed, and the bytes freed, including the
