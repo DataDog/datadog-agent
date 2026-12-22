@@ -192,6 +192,16 @@ var (
 		"datadog-agent-procmgrd.service",
 		"datadog-agent-procmgrd-exp.service",
 	}
+
+	// retiredIntegrationConfigPaths are the default config files of integrations removed from the Agent,
+	// relative to /etc/datadog-agent. deb/rpm upgrades delete them with the old package, but the OCI config
+	// layer is extracted on top of /etc/datadog-agent and never deletes files, so the Agent keeps scheduling
+	// them and reports a loading error for a check that no longer exists. Only list *.default files: the
+	// package owns them, while user-written configs next to them must be kept.
+	retiredIntegrationConfigPaths = file.Paths{
+		// service_discovery was removed in 7.71.0 and replaced by the discovery check
+		"conf.d/service_discovery.d/conf.yaml.default",
+	}
 )
 
 // fixRestoredIntegrationOwnership re-applies dd-agent ownership to the embedded/lib subtree
@@ -333,6 +343,15 @@ func retireLegacyProcmgrUnits(ctx HookContext) error {
 	return nil
 }
 
+// removeRetiredIntegrationConfigs deletes the default config files of integrations removed from the Agent.
+// It only runs once the new version is stable (install, upgrade, promote) and never when an experiment
+// starts, so that a rollback still finds the files the stable version shipped.
+func removeRetiredIntegrationConfigs(ctx HookContext) {
+	if err := retiredIntegrationConfigPaths.EnsureAbsent(ctx, "/etc/datadog-agent"); err != nil {
+		log.Warnf("failed to remove default configs of retired integrations: %v", err)
+	}
+}
+
 // uninstallFilesystem cleans the filesystem by removing various temporary files, symlinks and installation metadata
 func uninstallFilesystem(ctx HookContext) (err error) {
 	span, _ := telemetry.StartSpanFromContext(ctx, "remove_filesystem")
@@ -395,6 +414,7 @@ func postInstallDatadogAgent(ctx HookContext) (err error) {
 	if err := installFilesystem(ctx); err != nil {
 		return err
 	}
+	removeRetiredIntegrationConfigs(ctx)
 	if err := integrations.RestoreCustomIntegrations(ctx, ctx.PackagePath); err != nil {
 		log.Errorf("failed to restore custom integrations: %s", err)
 	}
@@ -595,6 +615,7 @@ func postPromoteExperimentDatadogAgent(ctx HookContext) error {
 	if err := installFilesystem(ctx); err != nil {
 		return err
 	}
+	removeRetiredIntegrationConfigs(ctx)
 	detachedCtx := context.WithoutCancel(ctx.Context)
 	ctx.Context = detachedCtx
 	err := agentService.WriteStable(ctx)

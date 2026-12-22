@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	installerFile "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
@@ -316,4 +317,44 @@ func TestSysVAndUpstartServicesStartProcmgr(t *testing.T) {
 	sysvinit := []string{"datadog-agent", "datadog-agent-trace", "datadog-agent-process", "datadog-agent-security", "datadog-agent-data-plane", "datadog-agent-procmgr", "datadog-agent-action"}
 	assert.Equal(t, upstart, agentService.UpstartServices)
 	assert.Equal(t, sysvinit, agentService.SysvinitServices)
+}
+
+func TestRetiredIntegrationConfigPathsAreDefaultConfigs(t *testing.T) {
+	require.NotEmpty(t, retiredIntegrationConfigPaths)
+	for _, p := range retiredIntegrationConfigPaths {
+		path := string(p)
+		assert.True(t, strings.HasPrefix(path, "conf.d/"), "%s must be below conf.d", path)
+		assert.True(t, strings.HasSuffix(path, ".yaml.default"), "%s must be a package-owned default config", path)
+		assert.NotContains(t, path, "*", "%s must name one file, not a pattern", path)
+	}
+}
+
+func TestRetiredIntegrationConfigPathsKeepUserConfigs(t *testing.T) {
+	configDir := t.TempDir()
+	files := map[string]bool{
+		// path relative to configDir: whether it must be removed
+		"conf.d/service_discovery.d/conf.yaml.default": true,
+		"conf.d/service_discovery.d/conf.yaml":         false,
+		"conf.d/discovery.d/conf.yaml.default":         false,
+		"conf.d/disk.d/conf.yaml.default":              false,
+	}
+	for path := range files {
+		fullPath := filepath.Join(configDir, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0755))
+		require.NoError(t, os.WriteFile(fullPath, []byte("instances:\n  - {}\n"), 0644))
+	}
+
+	require.NoError(t, retiredIntegrationConfigPaths.EnsureAbsent(context.Background(), configDir))
+	// A second run, as on the next upgrade, finds nothing to remove.
+	require.NoError(t, retiredIntegrationConfigPaths.EnsureAbsent(context.Background(), configDir))
+
+	for path, removed := range files {
+		_, err := os.Stat(filepath.Join(configDir, path))
+		if removed {
+			assert.ErrorIs(t, err, os.ErrNotExist, "%s should be removed", path)
+		} else {
+			assert.NoError(t, err, "%s should be kept", path)
+		}
+	}
+	assert.DirExists(t, filepath.Join(configDir, "conf.d/service_discovery.d"), "the directory holds a user config and must be kept")
 }
