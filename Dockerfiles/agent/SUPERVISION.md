@@ -42,6 +42,18 @@ normally (for example, the `trace-agent` will disable itself if `DD_APM_ENABLED`
 false). The `data-plane` service self-disables if the `agent-data-plane` binary is
 not bundled in the image.
 
+### Agent Data Plane and DogStatsD
+
+`data_plane.enabled` defaults to true, and when it is true the core Agent hands DogStatsD to ADP
+instead of listening itself. In a container, the default only holds when the entrypoint starts ADP
+next to the core Agent. The entrypoints that do (the default s6 `/init`, `ENTRYPOINT=s6-all-in-one`,
+`ENTRYPOINT=simple-all-in-one` and `ENTRYPOINT=procmgr-all-in-one`) export
+`DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every process they start, unless
+`/etc/services.d/data-plane/down` holds the `data-plane` service stopped. Without that variable, as
+with `ENTRYPOINT=agent` or a custom `agent run` command, `data_plane.enabled` defaults to false and
+the core Agent keeps DogStatsD. An explicit `data_plane.enabled` (for example
+`DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container) always wins.
+
 ## Useful commands
 
 Each agent runs as a separate service. You can use the
