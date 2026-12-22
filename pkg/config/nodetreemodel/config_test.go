@@ -2584,6 +2584,18 @@ func TestDeprecationNoValue(t *testing.T) {
 	}
 }
 
+func TestDeprecationBlankNewSection(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.BindEnvAndSetDefaultWithDeprecation("section.a", 1, []string{"old.a"})
+	cfg.BindEnvAndSetDefault("section.b", 2)
+	cfg.BuildSchema()
+	require.NoError(t, cfg.ReadConfig(strings.NewReader("section:\nold:\n  a: 123")))
+
+	assert.Equal(t, 123, cfg.GetInt("section.a"))
+	assert.Equal(t, model.SourceFile, cfg.GetSource("section.a"))
+	assert.Equal(t, 2, cfg.GetInt("section.b"))
+}
+
 func TestDeprecationNestedMap(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")
