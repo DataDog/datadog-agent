@@ -15,7 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/collector/check/defaults"
-	snmputils "github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 )
 
 const (
@@ -125,13 +125,13 @@ func validateInstanceConfig(instance *InstanceConfig) error {
 
 // ResolveNamespace returns the instance namespace, or the global one when unset, normalized like the SNMP check.
 func ResolveNamespace(instanceNamespace, globalNamespace string) (string, error) {
-	namespace := instanceNamespace
-	if namespace == "" {
-		namespace = globalNamespace
+	ns := instanceNamespace
+	if ns == "" {
+		ns = globalNamespace
 	}
-	normalized, err := snmputils.NormalizeNamespace(namespace)
+	normalized, err := namespace.Normalize(ns)
 	if err != nil {
-		return "", fmt.Errorf("invalid `namespace` %q: %w", namespace, err)
+		return "", fmt.Errorf("invalid `namespace` %q: %w", ns, err)
 	}
 	return normalized, nil
 }

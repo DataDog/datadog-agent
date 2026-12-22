@@ -17,7 +17,7 @@ go_library(
         "//comp/core/autodiscovery/integration",
         "//pkg/collector/check/defaults",
         "//pkg/config/setup",
-        "//pkg/snmp/utils",
+        "//pkg/networkdevice/namespace",
         "@in_yaml_go_yaml_v2//:yaml",
     ],
 )
