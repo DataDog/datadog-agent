@@ -128,11 +128,12 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 		}
 	}
 
-	// assert that openssl uses the paths from the registry
+	// assert that openssl uses the paths from the registry, which it only reads when built with
+	// OSSL_WINCTX=datadog-fips-agent. The "compiler:" line no longer echoes -D flags since OpenSSL is
+	// built natively with Bazel, so the directory values below are what proves the define is in effect.
 	// Example output:
 	// 	OpenSSL 3.3.2 3 Sep 2024 (Library: OpenSSL 3.3.2 3 Sep 2024)
 	//  <snipped>
-	//  compiler: gcc <snipped> -DOSSL_WINCTX=datadog-fips-agent
 	//  OPENSSLDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\ssl"
 	//  ENGINESDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\lib\engines-3"
 	//  MODULESDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\lib\ossl-modules"
@@ -140,7 +141,6 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 	cmd := fmt.Sprintf(`& "%s" version -a`, openssl)
 	out, err := host.Execute(cmd)
 	require.NoError(s.T(), err)
-	assert.Contains(s.T(), out, `-DOSSL_WINCTX=datadog-fips-agent`, "Expected -DOSSL_WINCTX=datadog-fips-agent in openssl.exe output")
 	for name, expected := range expectedOpenSSLPaths {
 		assert.Contains(s.T(), out, fmt.Sprintf(`%s: "%s"`, name, expected), "Expected %s to be %s", name, expected)
 	}
