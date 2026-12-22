@@ -14,7 +14,7 @@ To tell a real change from noise, the test needs several roughly independent mea
 
 Longer blocks would depend even less on one another, but there would be fewer of them to estimate the noise from: blocks of 5 minutes leave 3 per phase, the minimum, and 12 over the 4 phases. A shorter phase gets shorter blocks, down to 1 minute, so that it still holds at least 3.
 
-The run times of the checks are measured per block directly: see [Check run times](how-it-works.md#check-run-times).
+The run times of the checks are cut into blocks the same way, from their points per minute: see [Check run times](how-it-works.md#check-run-times).
 
 ## Cancelling out the machines
 
@@ -115,7 +115,7 @@ The `kubelet` check gets a larger threshold because its run time varies from one
 
 `Δ` is the difference between the **Comparison** and **Baseline** columns of [the report](index.md#read-the-result).
 
-A comparison is an **error** when the test couldn't make it: a block without data for a version, a mean that isn't positive, an Agent status that couldn't be read. Missing data is never taken for a lack of change, as it could hide a regression. Errors and regressions fail the test.
+A comparison is an **error** when the test couldn't make it: a block without data for a version, a mean that isn't positive, a query that dddev couldn't answer. Missing data is never taken for a lack of change, as it could hide a regression. Errors and regressions fail the test.
 
 ## Validation
 

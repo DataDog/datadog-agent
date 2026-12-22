@@ -16,6 +16,7 @@ package benchmarkeks
 import (
 	_ "embed"
 	"maps"
+	"slices"
 
 	awsEks "github.com/pulumi/pulumi-aws/sdk/v7/go/aws/eks"
 	"github.com/pulumi/pulumi-eks/sdk/v4/go/eks"
@@ -139,6 +140,39 @@ var internalProfilingEnv = map[string]string{
 	"DD_INTERNAL_PROFILING_ENABLE_MUTEX_PROFILING":       "true",
 	"DD_INTERNAL_PROFILING_ENABLED":                      "true",
 	"DD_INTERNAL_PROFILING_MUTEX_PROFILE_FRACTION":       "100",
+}
+
+// runnerTelemetryConfigMap is the ConfigMap, in the namespace of each installation, holding
+// runnerTelemetryCheck, and runnerTelemetryConfDir the directory the cluster checks runner
+// mounts it in.
+const (
+	runnerTelemetryConfigMap = "benchmark-runner-telemetry"
+	runnerTelemetryConfDir   = "/etc/datadog-agent/conf.d/openmetrics.d"
+)
+
+// runnerTelemetryCheck returns the configuration of the openmetrics check reporting the run
+// times of the checks of the cluster checks runner of variant, from its check telemetry. The
+// runner serves its telemetry on 127.0.0.1 only, so each runner scrapes itself, with a check
+// of its own conf.d rather than a cluster check: the latter would only run on one runner, and
+// any clusterAgent.confd makes the chart take the KSM configuration for a user-supplied one,
+// leaving out its pod_collection_mode. The check isn't scheduled on a container, so it sets
+// the tags the benchmark selects the runner with, the cluster name from the environment of the
+// runner.
+func runnerTelemetryCheck(variant string) string {
+	return utils.YAMLMustMarshal(map[string]any{
+		"init_config": map[string]any{},
+		"instances": []map[string]any{{
+			"openmetrics_endpoint": "http://localhost:5000/telemetry",
+			"namespace":            "datadog.agent",
+			"metrics":              []string{"checks__execution_time"},
+			"tags": []string{
+				"kube_cluster_name:%%env_DD_CLUSTER_NAME%%",
+				"kube_namespace:" + Namespace(variant),
+				"kube_app_component:clusterchecks-agent",
+				AgentVariantTag + ":" + variant,
+			},
+		}},
+	})
 }
 
 // apmSocketDir is the host directory of the trace Agent socket of the node Agent
@@ -274,6 +308,7 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 			kubernetesagentparams.WithAgentVersion(param.images.AgentVersion),
 			kubernetesagentparams.WithClusterAgentVersion(param.images.ClusterAgentVersion),
 			kubernetesagentparams.WithTimeout(helmTimeoutSeconds),
+			kubernetesagentparams.WithConfigMap(runnerTelemetryConfigMap, map[string]string{"conf.yaml": runnerTelemetryCheck(param.variant)}),
 			kubernetesagentparams.WithHelmValues(utils.YAMLMustMarshal(map[string]any{
 				"datadog": map[string]any{
 					// Single Step Instrumentation requires the admission controller,
@@ -367,10 +402,18 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 					},
 				},
 				"clusterChecksRunner": map[string]any{
-					"replicas":     1,
-					"envDict":      clusterProfilingEnv,
-					"volumes":      apmSocketVolumes,
-					"volumeMounts": apmSocketVolumeMounts,
+					// A single runner, which runs the KSM check.
+					"replicas": 1,
+					"envDict":  clusterProfilingEnv,
+					"volumes": append(slices.Clone(apmSocketVolumes), map[string]any{
+						"name":      "benchmark-telemetry",
+						"configMap": map[string]any{"name": runnerTelemetryConfigMap},
+					}),
+					"volumeMounts": append(slices.Clone(apmSocketVolumeMounts), map[string]any{
+						"name":      "benchmark-telemetry",
+						"mountPath": runnerTelemetryConfDir,
+						"readOnly":  true,
+					}),
 					"nodeSelector": map[string]any{
 						RoleLabel:    RoleClusterChecks,
 						VariantLabel: param.variant,

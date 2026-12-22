@@ -34,9 +34,6 @@ type CheckInstanceStats struct {
 	// never emitted any.
 	MetricSamples int64
 	LastError     string
-	// ExecutionTimes is a ring buffer of the durations of the last runs, in milliseconds:
-	// the run number n (from 0) is at index n % len(ExecutionTimes).
-	ExecutionTimes []int64
 }
 
 // RunnerStats are the stats of the check instances of an Agent, by check name, then by

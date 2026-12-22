@@ -70,10 +70,7 @@ const (
 	defaultBenchmarkWarmup   = 10 * time.Minute
 	defaultBenchmarkDuration = 15 * time.Minute
 	// benchmarkBlock is the duration of the blocks whose means the significance test
-	// compares. It is shortened for a measurement too short to hold benchmark.MinBlocks. The
-	// run times of the checks are read at the end of each block, so a block must hold at
-	// most as many runs of a check as the 32 run times the Agent keeps: 20 for a check every
-	// 15 s.
+	// compares. It is shortened for a measurement too short to hold benchmark.MinBlocks.
 	benchmarkBlock = 5 * time.Minute
 	// benchmarkRollup is the interval of the points of the queried timeseries, on which the
 	// measurement windows and their blocks are aligned.
@@ -95,6 +92,12 @@ const (
 
 	// runTimeMetric is the metric of the run times of the checks in the report.
 	runTimeMetric = "check run time"
+	// checkRunTimeMetric is the check telemetry of the duration of the last run of each check
+	// instance, in milliseconds, tagged with check_name and check_id, which the openmetrics
+	// checks of the Agents scrape from their telemetry endpoint (see the scenario). The
+	// endpoint names it checks__execution_time, and the openmetrics check reports it with a
+	// single underscore.
+	checkRunTimeMetric = "datadog.agent.checks_execution_time"
 	// statusAttempts is the number of attempts to get the runner stats of an Agent.
 	statusAttempts = 3
 )
@@ -132,6 +135,9 @@ type benchmarkComponent struct {
 	// besides those of the cluster and of the namespace of the variant, or of the image of
 	// the version for the profiles.
 	scope []string
+	// checkScope are the tags selecting the check telemetry of the checks of the component in
+	// dddev, besides those of the cluster, of the namespace of the variant and of the check.
+	checkScope []string
 	// image returns the image of the measured container among images.
 	image  func(images scenbenchmarkeks.Images) string
 	checks []benchmark.CheckRequirement
@@ -150,7 +156,9 @@ var benchmarkComponents = []benchmarkComponent{
 		role:      scenbenchmarkeks.RoleNodeAgent,
 		container: "agent",
 		scope:     []string{"kube_container_name:agent", "kube_app_component:agent", scenbenchmarkeks.RoleTag + ":" + scenbenchmarkeks.RoleNodeAgent},
-		image:     agentImage,
+		// Scraped by an openmetrics check scheduled on the Agent container itself.
+		checkScope: []string{"kube_container_name:agent", "kube_app_component:agent", scenbenchmarkeks.RoleTag + ":" + scenbenchmarkeks.RoleNodeAgent},
+		image:      agentImage,
 		checks: []benchmark.CheckRequirement{
 			{Name: "kubelet", MinRuns: 2},
 			{Name: "container", MinRuns: 2},
@@ -175,6 +183,8 @@ var benchmarkComponents = []benchmarkComponent{
 		},
 		container: "agent",
 		scope:     []string{"kube_container_name:agent", "kube_app_component:clusterchecks-agent"},
+		// Scraped by a cluster check, whose metrics carry no container tags but those it sets.
+		checkScope: []string{"kube_app_component:clusterchecks-agent"},
 		// The cluster checks runner runs the image of the node Agent (see the Helm values of
 		// components/datadog/agent/kubernetes_helm.go): the swaps can't set it apart.
 		image: agentImage,
@@ -210,6 +220,21 @@ var benchmarkMetrics = []struct {
 type stableCheck struct {
 	component string
 	check     string
+	// checkScope is the checkScope of the component.
+	checkScope []string
+}
+
+// runTimeScope returns the tags selecting the run times of stable in dddev, besides those of
+// the cluster and of the namespace of the variant.
+func (stable stableCheck) runTimeScope() []string {
+	return append(slices.Clone(stable.checkScope), "check_name:"+stable.check)
+}
+
+// timedChecks returns the stable checks whose run times are compared.
+func timedChecks() []stableCheck {
+	return slices.DeleteFunc(stableChecks(), func(stable stableCheck) bool {
+		return slices.Contains(untimedChecks, stable.check)
+	})
 }
 
 // stableChecks returns the stable checks of benchmarkComponents, whose metric samples and,
@@ -218,7 +243,7 @@ type stableCheck struct {
 func stableChecks() []stableCheck {
 	return lo.FlatMap(benchmarkComponents, func(component benchmarkComponent, _ int) []stableCheck {
 		return lo.FilterMap(component.checks, func(check benchmark.CheckRequirement, _ int) (stableCheck, bool) {
-			return stableCheck{component: component.name, check: check.Name}, !check.AnyInstance
+			return stableCheck{component: component.name, check: check.Name, checkScope: component.checkScope}, !check.AnyInstance
 		})
 	})
 }
@@ -286,10 +311,6 @@ func (s *benchmarkEKSSuite) variants() []benchmarkVariant {
 // installationStats are the runner stats of the components with checks of an installation,
 // by component name, then by pod name.
 type installationStats map[string]map[string]benchmark.RunnerStats
-
-// installationSnapshots are the snapshots of the runner stats of the components with checks
-// of an installation, by component name.
-type installationSnapshots map[string][]benchmark.Snapshot
 
 func (s *benchmarkEKSSuite) SetupSuite() {
 	s.baseSuite.SetupSuite()
@@ -366,7 +387,7 @@ func (s *benchmarkEKSSuite) checksMatchBaseline() bool {
 	var mu sync.Mutex
 	var summary []string
 	matched := s.EventuallyWithTf(func(c *assert.CollectT) {
-		_, stats, err := s.snapshot(ctx)
+		stats, err := s.snapshot(ctx)
 		require.NoError(c, err)
 
 		var lines []string
@@ -421,6 +442,9 @@ func (s *benchmarkEKSSuite) dataInDDDev(variant benchmarkVariant) bool {
 			queries = append(queries, s.benchmarkQuery(metric.name, variant.name, component.scope))
 		}
 	}
+	for _, timed := range timedChecks() {
+		queries = append(queries, s.benchmarkQuery(checkRunTimeMetric, variant.name, timed.runTimeScope()))
+	}
 	return s.EventuallyWithTf(func(c *assert.CollectT) {
 		now := time.Now()
 		for _, query := range queries {
@@ -432,31 +456,40 @@ func (s *benchmarkEKSSuite) dataInDDDev(variant benchmarkVariant) bool {
 }
 
 // measurementIngested waits for dddev to hold the last bucket of each of windows of the
-// timeseries of every container whose average the performance test compares, ingested with a
-// delay, and reports whether it does.
+// timeseries of every container, and of every check instance, whose average the performance
+// test compares, ingested with a delay, and reports whether it does.
 func (s *benchmarkEKSSuite) measurementIngested(windows []benchmark.Window) bool {
 	ctx := s.T().Context()
 	return s.EventuallyWithTf(func(c *assert.CollectT) {
 		// The last window first: until it is ingested, a failing query ends the attempt before
 		// querying the earlier ones, ingested long ago.
 		for _, window := range slices.Backward(windows) {
-			lastBucket := window.To.Add(-benchmarkRollup)
 			for _, variant := range s.variants() {
 				for _, component := range benchmarkComponents {
 					for _, metric := range benchmarkMetrics {
-						query := s.benchmarkQueryBy(metric.name, variant.name, component.scope, "container_id")
-						series, err := s.dddev.querySeries(ctx, query, window.From, window.To)
-						require.NoError(c, err)
-						require.NotEmptyf(c, series, "no data for %s", query)
-						for _, points := range series {
-							require.NotEmptyf(c, points, "no data for %s", query)
-							require.Falsef(c, points[len(points)-1].Timestamp.Before(lastBucket), "no data for a container of %s from %s", query, lastBucket.UTC().Format(time.RFC3339))
-						}
+						s.requireLastBucket(ctx, c, s.benchmarkQueryBy(metric.name, variant.name, component.scope, "container_id"), window)
 					}
+				}
+				// By host too: the instances of a check in the node Agents can share their
+				// configuration, hence their check_id.
+				for _, timed := range timedChecks() {
+					s.requireLastBucket(ctx, c, s.benchmarkQueryBy(checkRunTimeMetric, variant.name, timed.runTimeScope(), "host,check_id"), window)
 				}
 			}
 		}
 	}, benchmarkIngestionTimeout, 30*time.Second, "the last points of the measurement phases don't reach dddev")
+}
+
+// requireLastBucket requires every timeseries of query to hold the last bucket of window.
+func (s *benchmarkEKSSuite) requireLastBucket(ctx context.Context, c *assert.CollectT, query string, window benchmark.Window) {
+	lastBucket := window.To.Add(-benchmarkRollup)
+	series, err := s.dddev.querySeries(ctx, query, window.From, window.To)
+	require.NoError(c, err)
+	require.NotEmptyf(c, series, "no data for %s", query)
+	for _, points := range series {
+		require.NotEmptyf(c, points, "no data for %s", query)
+		require.Falsef(c, points[len(points)-1].Timestamp.Before(lastBucket), "no data for a timeseries of %s from %s", query, lastBucket.UTC().Format(time.RFC3339))
+	}
 }
 
 // Test10Performance compares the CPU and memory usage of the components of the two
@@ -509,8 +542,6 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 	comparisonEventImages := []string{comparisonImages.AgentFullImagePath, comparisonImages.ClusterAgentFullImagePath}
 
 	report := benchmark.Report{ClusterName: s.clusterName, Phases: make([]benchmark.Window, phases)}
-	snapshots := make([]map[string]installationSnapshots, phases)
-	snapshotErrs := make([]error, phases)
 	readyAt, readyRestarts := s.readyAt, s.readyRestarts
 	for phase := range phases {
 		if phase > 0 {
@@ -536,13 +567,12 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 		// future.
 		s.sleepUntil(window.From)
 		s.postPhaseEvent(ctx, &eventPosts, event)
-		snapshots[phase], snapshotErrs[phase] = s.runSnapshots(ctx, window)
+		s.sleepUntil(window.To)
 		event.Boundary = benchmark.PhaseEnd
 		s.postPhaseEvent(ctx, &eventPosts, event)
 		// A restart during the measurement skews it, and hints at a crash or an OOM kill.
 		s.Require().NoErrorf(s.compareRestarts(ctx, readyRestarts), "an Agent restarted during phase %d or the warm-up before it", phase+1)
 		s.Require().NoErrorf(s.waitForWorkload(time.Minute), "the workload stopped during phase %d", phase+1)
-		// After the measurement, not to delay its first snapshot when the window starts right away.
 		if phase == 0 {
 			report.Baseline, err = s.reportVersion(ctx, "baseline", baselineVariant, os.Getenv(benchmarkBaselineCommitEnvVar))
 			s.Require().NoError(err)
@@ -556,12 +586,10 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 	profiles := benchmark.Window{From: first.From, To: last.To}
 	report.DashboardURL = s.dashboardURL(s.readyAt, last.To, profiles)
 	report.ProfileComparisons = s.profileComparisons(baselineImages, comparisonImages, profiles)
-	timedChecks := slices.DeleteFunc(stableChecks(), func(stable stableCheck) bool {
-		return slices.Contains(untimedChecks, stable.check)
-	})
+	checks := timedChecks()
 	// Bonferroni correction: the probability of a false verdict among all the compared metrics
 	// stays below benchmark.SignificanceLevel.
-	significance := benchmark.SignificanceLevel / float64(len(benchmarkComponents)*len(benchmarkMetrics)+len(timedChecks))
+	significance := benchmark.SignificanceLevel / float64(len(benchmarkComponents)*len(benchmarkMetrics)+len(checks))
 	for _, component := range benchmarkComponents {
 		for _, metric := range benchmarkMetrics {
 			thresholds := metric.thresholds
@@ -577,43 +605,29 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 				QueryB:      s.benchmarkQuery(metric.name, scenbenchmarkeks.VariantB, component.scope),
 				ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, metric.name, append([]string{s.clusterTag()}, component.scope...), []string{"image_tag"}, first.From, last.To),
 			}
-			report.Results = append(report.Results, compareResult(result, report.Phases, func(_ int, window benchmark.Window) ([]benchmark.Point, []benchmark.Point, error) {
-				installationA, err := s.dddev.query(ctx, result.QueryA, window.From, window.To)
-				if err != nil {
-					return nil, nil, err
-				}
-				installationB, err := s.dddev.query(ctx, result.QueryB, window.From, window.To)
-				return installationA, installationB, err
-			}))
+			report.Results = append(report.Results, s.compareQueries(ctx, result, report.Phases))
 		}
 	}
-	for _, timed := range timedChecks {
+	for _, timed := range checks {
 		thresholds := runTimeThresholds
 		if relative, found := runTimeRelativeThresholds[timed.check]; found {
 			thresholds.Relative = relative
 		}
 		thresholds.Significance = significance
+		// The average over the instances of the check of the duration of their last run, at
+		// each scrape of the telemetry.
+		scope := timed.runTimeScope()
 		result := benchmark.Result{
-			Component:  timed.component,
-			Metric:     runTimeMetric,
-			Check:      timed.check,
-			Unit:       benchmark.UnitMilliseconds,
-			Thresholds: thresholds,
+			Component:   timed.component,
+			Metric:      runTimeMetric,
+			Check:       timed.check,
+			Unit:        benchmark.UnitMilliseconds,
+			Thresholds:  thresholds,
+			QueryA:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantA, scope),
+			QueryB:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantB, scope),
+			ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, checkRunTimeMetric, append([]string{s.clusterTag()}, scope...), []string{"kube_namespace"}, first.From, last.To),
 		}
-		report.Results = append(report.Results, compareResult(result, report.Phases, func(i int, _ benchmark.Window) ([]benchmark.Point, []benchmark.Point, error) {
-			if snapshotErrs[i] != nil {
-				return nil, nil, snapshotErrs[i]
-			}
-			installationA, err := benchmark.RunTimePoints(timed.check, snapshots[i][scenbenchmarkeks.VariantA][timed.component])
-			if err != nil {
-				return nil, nil, fmt.Errorf("installation %s: %w", scenbenchmarkeks.VariantA, err)
-			}
-			installationB, err := benchmark.RunTimePoints(timed.check, snapshots[i][scenbenchmarkeks.VariantB][timed.component])
-			if err != nil {
-				return nil, nil, fmt.Errorf("installation %s: %w", scenbenchmarkeks.VariantB, err)
-			}
-			return installationA, installationB, nil
-		}))
+		report.Results = append(report.Results, s.compareQueries(ctx, result, report.Phases))
 	}
 
 	reportDir := os.Getenv(benchmarkReportDirEnvVar)
@@ -689,6 +703,19 @@ func compareResult(result benchmark.Result, windows []benchmark.Window, points f
 	return result
 }
 
+// compareQueries returns result compared over the phases of windows, from the points of its
+// queries in dddev.
+func (s *benchmarkEKSSuite) compareQueries(ctx context.Context, result benchmark.Result, windows []benchmark.Window) benchmark.Result {
+	return compareResult(result, windows, func(_ int, window benchmark.Window) ([]benchmark.Point, []benchmark.Point, error) {
+		installationA, err := s.dddev.query(ctx, result.QueryA, window.From, window.To)
+		if err != nil {
+			return nil, nil, err
+		}
+		installationB, err := s.dddev.query(ctx, result.QueryB, window.From, window.To)
+		return installationA, installationB, err
+	})
+}
+
 // reportVersion describes, as version name, the images the installation of variant runs.
 func (s *benchmarkEKSSuite) reportVersion(ctx context.Context, name string, variant benchmarkVariant, commit string) (benchmark.Version, error) {
 	images, err := s.images(ctx, variant)
@@ -728,7 +755,7 @@ func imageTag(image string) string {
 
 // postPhaseEvent posts event to dddev, where the dashboard of the benchmark overlays the
 // boundaries of the phases on its graphs. It posts it in a goroutine of posts, not to delay
-// the snapshots of the measurement while dddev retries. A failure, or a post outlasting
+// the measurement while dddev retries. A failure, or a post outlasting
 // benchmarkEventTimeout, is only logged: the events only help to read the graphs.
 func (s *benchmarkEKSSuite) postPhaseEvent(ctx context.Context, posts *sync.WaitGroup, event benchmark.PhaseEvent) {
 	t := s.T()
@@ -748,44 +775,9 @@ func (s *benchmarkEKSSuite) postPhaseEvent(ctx context.Context, posts *sync.Wait
 	})
 }
 
-// runSnapshots takes snapshots of the runner stats of the components with checks of both
-// installations at the start of window and at the end of each of its blocks, so that the run
-// times of the checks make a point per block (see benchmark.RunTimePoints), and returns them
-// by installation. It returns at the end of window: an error ends the snapshots, not the
-// wait. Getting the status of the Agents costs those of both installations a little CPU
-// alike.
-func (s *benchmarkEKSSuite) runSnapshots(ctx context.Context, window benchmark.Window) (map[string]installationSnapshots, error) {
-	snapshots := make(map[string]installationSnapshots, 2)
-	for at := window.From; ; at = at.Add(window.Block) {
-		if at.After(window.To) {
-			at = window.To
-		}
-		s.sleepUntil(at)
-		taken, stats, err := s.snapshot(ctx)
-		if err != nil {
-			err = fmt.Errorf("snapshot at %s: %w", at.UTC().Format(time.RFC3339), err)
-			s.T().Logf("No more snapshots of the runner stats in this phase: %v", err)
-			s.sleepUntil(window.To)
-			return nil, err
-		}
-		for variant, componentStats := range stats {
-			if snapshots[variant] == nil {
-				snapshots[variant] = make(installationSnapshots, len(componentStats))
-			}
-			for component, podStats := range componentStats {
-				snapshots[variant][component] = append(snapshots[variant][component], benchmark.Snapshot{Time: taken, Stats: podStats})
-			}
-		}
-		if !at.Before(window.To) {
-			return snapshots, nil
-		}
-	}
-}
-
 // snapshot returns the runner stats of the components with checks of both installations,
-// taken concurrently, by installation, and the time it launched them at.
-func (s *benchmarkEKSSuite) snapshot(ctx context.Context) (time.Time, map[string]installationStats, error) {
-	taken := time.Now()
+// taken concurrently, by installation.
+func (s *benchmarkEKSSuite) snapshot(ctx context.Context) (map[string]installationStats, error) {
 	variants := s.variants()
 	stats := make([]installationStats, len(variants))
 	errs := make([]error, len(variants))
@@ -799,14 +791,14 @@ func (s *benchmarkEKSSuite) snapshot(ctx context.Context) (time.Time, map[string
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
-		return taken, nil, err
+		return nil, err
 	}
 
 	byVariant := make(map[string]installationStats, len(variants))
 	for i, variant := range variants {
 		byVariant[variant.name] = stats[i]
 	}
-	return taken, byVariant, nil
+	return byVariant, nil
 }
 
 // installationImages returns the images the installation of variant runs, as set in the

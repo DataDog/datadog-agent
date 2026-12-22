@@ -203,7 +203,20 @@ A check is a small part of the CPU usage of its container: a check twice as slow
 - `kubelet`, on the node Agents;
 - `kubernetes_state_core`, on the cluster checks runners.
 
-The suite runs `agent status collector --json` in the `agent` container of each measured node Agent and cluster checks runner, at the start of each block and at the end of each phase. The Agent keeps the total number of runs of each check instance, and the durations of its last 32 runs, so the difference between two snapshots gives the exact runs of a block. A block of 5 minutes holds 20 runs of a check running every 15 seconds, below the 32 the Agent keeps. Each block then contributes the mean duration of the runs of the check in all the measured Agents of the installation.
+The run times come from the check telemetry of the Agents, queried from dddev like the CPU and memory usage. After each run of a check instance, the Agent sets the `checks.execution_time` gauge of its telemetry endpoint to the duration of that run, in milliseconds, tagged with `check_name`, and with `check_id` since the e2e framework sets `DD_TELEMETRY_CHECKS_INSTANCE_ID`. An openmetrics check scrapes the gauge, which the endpoint names `checks__execution_time`, and reports it as `datadog.agent.checks_execution_time`, with a single underscore:
+
+- On the node Agents, the openmetrics check of the e2e framework defaults, scheduled on the `agent` container through its AD annotations, scrapes the whole telemetry of the Agent, with the tags of the container.
+- The cluster checks runner serves its telemetry on `127.0.0.1` only, so it must scrape itself, as in the production deployments. It runs an openmetrics check of its own `conf.d` (see `runnerTelemetryCheck` in the scenario), from a ConfigMap the scenario creates with the `WithConfigMap` option of the E2E framework, so that every runner scrapes itself. A cluster check of the Cluster Agent would only run on one runner, and any `clusterAgent.confd` makes the chart take the KSM configuration for a user-supplied one, leaving out its `pod_collection_mode`. The check isn't scheduled on a container, so it sets `kube_cluster_name` (from `DD_CLUSTER_NAME`), `kube_namespace`, `kube_app_component:clusterchecks-agent` and `agent_variant` itself.
+
+For example, the run time of the KSM check of installation a comes from:
+
+```text
+avg:datadog.agent.checks_execution_time{kube_cluster_name:<cluster>,
+    kube_namespace:datadog-a,kube_app_component:clusterchecks-agent,
+    check_name:kubernetes_state_core}.rollup(avg, 60)
+```
+
+Each point is the average, over the instances of the check and the scrapes of the minute, of the duration of their last run. A scrape and a run both happen every 15 seconds, so this is close to the mean duration of the runs, without being exactly it: a run can be scraped twice, or not at all. Each block then contributes the mean of its points, like for the other metrics.
 
 The `container` and `containerd` checks aren't timed. They share a 2-second cache of the container stats that whichever runs first fills, and that order changes at each start of the Agent, so their run times swung by up to 97% between the two installations in runs whose profiles showed no change. Their cost still shows in the CPU usage of the node Agents, and their metric samples are still compared.
 
@@ -215,7 +228,7 @@ A broken check costs nothing: it must never pass for a performance improvement. 
 |---|---|
 | `Test00ChecksRun` | On both installations, the `kubelet`, `container` and `containerd` checks of the node Agents and `kubernetes_state_core` on the cluster checks runners each ran at least twice, without errors and emitting metrics. At least one `simple_check` instance ran once that way |
 | `Test01ChecksMatchBaseline` | The checks of the comparison, except `simple_check`, emit as many metric samples per run as those of the baseline, within 25% |
-| `Test02DataInDDDev` | The data of both installations reaches dddev, including that of every query `Test10Performance` compares |
+| `Test02DataInDDDev` | The data of both installations reaches dddev, including that of every query `Test10Performance` compares, the run times of the checks included |
 | `Test10Performance` | From the time the Agents are ready, before the warm-up, to the end of each phase, no measured container restarts and no measured pod is replaced: a restart skews the measurement, and hints at a crash or an OOM kill. The churn orchestrator doesn't restart either: a restart could leave the workload frozen. The checks still run after each swap |
 
 When a functional test fails, `Test10Performance` doesn't run: the performance of a broken Agent is meaningless.
