@@ -418,7 +418,7 @@ func (d *preflightModeComponent) run(ctx context.Context) {
 		o.add(findingOutputDropped)
 	}
 	o.records = records
-	if hasErrors(records) {
+	if hasUnexpectedErrors(records) {
 		o.add(findingErrorsInLog)
 	}
 	if hasUnexpectedWarnings(records) {
