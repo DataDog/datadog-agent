@@ -7078,7 +7078,7 @@ properties:
       api_listen_address:
         node_type: setting
         type: string
-        default: tcp://0.0.0.0:5100
+        default: tcp://127.0.0.1:5100
         comment: Listen addresses must include a URL scheme (e.g. "tcp://").
       dogstatsd:
         node_type: section
@@ -7232,7 +7232,7 @@ properties:
       secure_api_listen_address:
         node_type: setting
         type: string
-        default: tcp://0.0.0.0:5101
+        default: tcp://127.0.0.1:5101
       serializer_zstd_compressor_level:
         node_type: setting
         type: integer

@@ -227,6 +227,10 @@ func defaultLabelJoins() map[string]*JoinsConfigWithoutLabelsMapping {
 			LabelsToMatch: getLabelToMatchForKind("cronjob"),
 			LabelsToGet:   defaultStandardLabels,
 		},
+		"kube_ingress_info": {
+			LabelsToMatch: getLabelToMatchForKind("ingress"),
+			LabelsToGet:   []string{"ingressclass"},
+		},
 		"kube_networkpolicy_labels": {
 			LabelsToMatch: getLabelToMatchForKind("networkpolicy"),
 			LabelsToGet:   defaultStandardLabels,
