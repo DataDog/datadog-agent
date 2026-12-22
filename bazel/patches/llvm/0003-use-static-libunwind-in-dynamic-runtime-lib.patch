@@ -1,7 +1,7 @@
 diff --git a/runtimes/cxxstdlib/BUILD.bazel b/runtimes/cxxstdlib/BUILD.bazel
 --- a/runtimes/cxxstdlib/BUILD.bazel
 +++ b/runtimes/cxxstdlib/BUILD.bazel
-@@ -231,7 +231,7 @@ filegroup(
+@@ -228,7 +228,7 @@
  filegroup(
      name = "dynamic_unwind_runtime_lib",
      srcs = select({
@@ -13,7 +13,7 @@ diff --git a/runtimes/cxxstdlib/BUILD.bazel b/runtimes/cxxstdlib/BUILD.bazel
 diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
 --- a/toolchain/args/linux/BUILD.bazel
 +++ b/toolchain/args/linux/BUILD.bazel
-@@ -200,11 +200,40 @@ cc_args(
+@@ -179,9 +179,41 @@
      target_compatible_with = ["@platforms//os:linux"],
  )
  
@@ -39,19 +39,20 @@ diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
 +)
 +
 +cc_args_list(
-+    name = "default_libs_gnu_all",
++    name = "static_libunwind_gnu_if_libstdcxx",
 +    args = select({
 +        "//runtimes/cxxstdlib:libstdcxx_linux": [":static_libunwind_gnu"],
 +        "//conditions:default": [],
-+    }) + [":default_libs_gnu"],
++    }),
 +)
 +
- alias(
+ cc_args_list(
      name = "default_libs",
-     actual = select({
-         "//platforms/config:musl": ":default_libs_musl",
--        "//platforms/config:gnu": ":default_libs_gnu",
-+        "//platforms/config:gnu": ":default_libs_gnu_all",
+-    args = [":libc_library_search_path"] + select({
++    args = select({
++        "//platforms/config:gnu": [":static_libunwind_gnu_if_libstdcxx"],
++        "//conditions:default": [],
++    }) + [":libc_library_search_path"] + select({
+         "//platforms/config:gnu": [":glibc_additional_library_search_path"],
+         "//conditions:default": [],
      }),
-     target_compatible_with = ["@platforms//os:linux"],
- )

@@ -107,6 +107,11 @@ func resourceRegistry() []Resource {
 		// KubeAI resources
 		resource(orchestrator.K8sCR, KubeAIAPIGroup, "models", "v1", enabledBy(ootbEnabled)),
 
+		// Dynamic Resource Allocation resources
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceclaims", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceslices", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "deviceclasses", "v1", enabledBy(ootbEnabled)),
+
 		// KServe resources
 		resource(orchestrator.K8sCR, KServeAPIGroup, "clusterstoragecontainers", "v1alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, KServeAPIGroup, "llminferenceserviceconfigs", "v1alpha2", enabledBy(ootbEnabled), withExtraVersions("v1alpha1")),

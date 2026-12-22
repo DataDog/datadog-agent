@@ -108,7 +108,7 @@ func detectKubernetes(features FeatureMap, cfg model.Reader) {
 			(cfg.GetBool("gpu.schedulers.kai.enabled") && cfg.GetBool("gpu.schedulers.kai.events.enabled")) {
 			features[JobSchedulerEvents] = struct{}{}
 		}
-		if cfg.GetBool("gpu_topology.enabled") && (cfg.GetBool("gpu.schedulers.kueue.enabled") || cfg.GetBool("gpu.schedulers.kai.enabled")) {
+		if cfg.GetBool("gpu.schedulers.topology.enabled") && (cfg.GetBool("gpu.schedulers.kueue.enabled") || cfg.GetBool("gpu.schedulers.kai.enabled")) {
 			features[GPUTopology] = struct{}{}
 		}
 		if (cfg.GetBool("gpu.schedulers.kueue.enabled") && cfg.GetBool("gpu.schedulers.kueue.goodput.enabled")) ||
