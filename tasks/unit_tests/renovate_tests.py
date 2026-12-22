@@ -144,7 +144,7 @@ class TestParseDepsDir(unittest.TestCase):
                 ')\n'
             )
             (deps_dir / "repos.MODULE.bazel").write_text(
-                'http_archive(\n    name = "zlib",\n)\n' 'http_file(\n    name = "cacert_pem",\n)\n'
+                'http_archive(\n    name = "zlib",\n)\nhttp_file(\n    name = "cacert_pem",\n)\n'
             )
             self.assertEqual(_parse_deps_dir(deps_dir), {"openssl", "zlib", "cacert_pem"})
 
