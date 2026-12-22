@@ -392,14 +392,19 @@ func TestStackManager(t *testing.T) {
 				expectedRetryType: ReCreate,
 			},
 			{
-				name: "azure-aks-create-in-progress",
-				errMessage: aksStackUpError(`error: Status=409 Code="OperationNotAllowed" Message="{
-      "code": "OperationNotAllowed",
-      "details": null,
-      "message": "Operation is not allowed because there's an in-progress create managed cluster operation (operation ID: 42755714-d374-4510-aefb-eada6e96fe89) on the managed cluster started on UTC 2026-12-01T13:29:29Z. Please wait for it to finish before starting a new operation, or check status with 'az aks operation show ...'. You may also use 'az aks operation-abort ...' to abort the ongoing operation.",
-      "subcode": "AnotherOperationInProgress"
-     }"`),
+				name:              "azure-aks-create-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("create")),
 				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-update-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("update")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-upgrade-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("upgrade")),
+				expectedRetryType: ReUp,
 			},
 			{
 				name:              "azure-aks-other-error",
@@ -429,6 +434,17 @@ func aksStackUpError(diagnostic string) string {
 		"    " + diagnostic + "\n\n" +
 		"  pulumi:pulumi:Stack (e2e-ci-2408950187-cspm-aks):\n" +
 		"    error: update failed\n"
+}
+
+// aksOperationInProgressDiagnostic returns the 409 Azure sends when an operation of the given type
+// is already running on the AKS cluster.
+func aksOperationInProgressDiagnostic(operation string) string {
+	return `error: Status=409 Code="OperationNotAllowed" Message="{
+      "code": "OperationNotAllowed",
+      "details": null,
+      "message": "Operation is not allowed because there's an in-progress ` + operation + ` managed cluster operation (operation ID: 42755714-d374-4510-aefb-eada6e96fe89) on the managed cluster started on UTC 2026-12-01T13:29:29Z. Please wait for it to finish before starting a new operation, or check status with 'az aks operation show ...'. You may also use 'az aks operation-abort ...' to abort the ongoing operation.",
+      "subcode": "AnotherOperationInProgress"
+     }"`
 }
 
 func filterRetryOnErrorLogs(logs []string) []string {

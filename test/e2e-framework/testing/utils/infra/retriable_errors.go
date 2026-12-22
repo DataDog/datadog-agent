@@ -109,7 +109,10 @@ func getKnownErrors() []knownError {
 			// An up ran while Azure was still creating the AKS cluster, e.g. after a create
 			// timeout the entry above didn't match. Re-running up keeps failing until the
 			// create finishes; recreating the stack deletes the cluster and starts over.
-			errorMessage: aksManagedClusterErrorPrefix + `Status=409 Code="OperationNotAllowed"`,
+			// Only the in-progress create matches: Azure returns the same 409 for an update or
+			// upgrade in progress on an existing cluster, which re-running up can recover from.
+			// [^}]* keeps the match within the JSON message of this error.
+			errorMessage: aksManagedClusterErrorPrefix + `Status=409 Code="OperationNotAllowed"[^}]*in-progress create managed cluster operation`,
 			retryType:    ReCreate,
 			maxRetry:     stackUpMaxRetry,
 		},
