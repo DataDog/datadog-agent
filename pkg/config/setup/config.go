@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -33,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
 	pkgfips "github.com/DataDog/datadog-agent/pkg/fips"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
-	"github.com/DataDog/datadog-agent/pkg/util/executable"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
@@ -816,12 +814,8 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 	}
 
 	switch {
-	case goos == "linux", goos == "darwin":
+	case goos == "linux", goos == "darwin", goos == "aix":
 		defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
-		return
-	case goos == "aix":
-		// AIX defaulted to true before every other platform and packages ADP outside
-		// this repository, so it keeps that behaviour and skips the binary check.
 		return
 	case goos == "windows":
 		if config.GetBool("process_manager.enabled") {
@@ -880,24 +874,11 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInst
 // dataPlaneBinaryInstalled reports whether the ADP binary exists where the
 // packaging puts it, relative to the running executable, and can be run.
 func dataPlaneBinaryInstalled() bool {
-	if runtime.GOOS == "linux" {
-		exeDir, err := executable.Folder()
-		if err != nil || !pathContains(defaultpaths.GetInstallPath(), exeDir) {
-			return false
-		}
-	}
 	return isRunnableFile(defaultpaths.GetDefaultDataPlaneBin(), runtime.GOOS)
 }
 
-// pathContains reports whether path is root or a directory below it.
-func pathContains(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 // isRunnableFile reports whether path is a regular file that can be executed.
-// Windows has no exec bit, so
-// a regular file is enough there.
+// Windows has no exec bit, so a regular file is enough there.
 func isRunnableFile(path string, goos string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {

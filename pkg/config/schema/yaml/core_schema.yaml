@@ -7165,9 +7165,8 @@ properties:
           container: false
           other: true
         comment: |-
-          Defaults to true, and to false in containers, which must set it explicitly. The Agent still forces this
-          to false where ADP cannot run: unsupported platforms, Windows without process_manager.enabled, and
-          installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
+          The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
+          process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
       experimental:
         node_type: section
         type: object

@@ -2123,10 +2123,10 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			wantSource: pkgconfigmodel.SourceDefault,
 		},
 		{
-			name:       "aix default stays on without the binary check",
+			name:       "aix default turns off when ADP is not installed",
 			goos:       "aix",
 			installed:  false,
-			wantValue:  true,
+			wantValue:  false,
 			wantSource: pkgconfigmodel.SourceDefault,
 		},
 		{
@@ -2213,14 +2213,6 @@ func TestDataPlaneEnabledDefaultsOffInContainers(t *testing.T) {
 		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
 		assert.True(t, cfg.GetBool("data_plane.enabled"))
 	})
-}
-
-func TestPathContains(t *testing.T) {
-	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent/bin/agent"))
-	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent"))
-	assert.False(t, pathContains("/opt/datadog-agent", "/opt/datadog-dogstatsd/bin"), "standalone DogStatsD falling back to the full Agent's root")
-	assert.False(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent-other/bin"))
-	assert.True(t, pathContains("/opt/datadog-agent", "/opt/datadog-agent/..bin"))
 }
 
 func TestIsRunnableFile(t *testing.T) {
