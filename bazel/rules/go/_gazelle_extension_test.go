@@ -901,10 +901,10 @@ func TestApplicableTagSets(t *testing.T) {
 
 	noConstraint := write("plain_test.go", "")
 	linuxBpf := write("bpf_test.go", "//go:build linux && bpf")
-	requireFips := write("fips_test.go", "//go:build requirefips")
+	fips140 := write("fips_test.go", "//go:build fips140")
 	windowsOnly := write("win_test.go", "//go:build windows")
 	platformAlternative := write("platform_alternative_test.go", "//go:build trivy || windows")
-	notRequireFips := write("nofips_test.go", "//go:build !requirefips")
+	notFips140 := write("nofips_test.go", "//go:build !fips140")
 	goVersion := write("ver_test.go", "//go:build go1.22")
 	tagCombined := write("combo_test.go", "//go:build kubeapiserver && linux")
 	twoTags := write("two_tags_test.go", "//go:build trivy && containerd")
@@ -960,9 +960,9 @@ func TestApplicableTagSets(t *testing.T) {
 			wantTagSets: [][]string{tagsList("bpf")},
 		},
 		{
-			name:        "requirefips gets focused variant",
-			srcs:        []string{requireFips},
-			wantTagSets: [][]string{tagsList("requirefips")},
+			name:        "fips140 gets focused variant",
+			srcs:        []string{fips140},
+			wantTagSets: [][]string{tagsList("fips140")},
 		},
 		{
 			name:        "windows-only uses default",
@@ -977,7 +977,7 @@ func TestApplicableTagSets(t *testing.T) {
 		},
 		{
 			name:        "negative feature uses default",
-			srcs:        []string{notRequireFips},
+			srcs:        []string{notFips140},
 			wantDefault: true,
 		},
 		{
@@ -998,8 +998,8 @@ func TestApplicableTagSets(t *testing.T) {
 		},
 		{
 			name:        "independent tagged files get independent variants",
-			srcs:        []string{linuxBpf, requireFips},
-			wantTagSets: [][]string{tagsList("bpf"), tagsList("requirefips")},
+			srcs:        []string{linuxBpf, fips140},
+			wantTagSets: [][]string{tagsList("bpf"), tagsList("fips140")},
 		},
 		{
 			name:        "and expression gets combined variant",

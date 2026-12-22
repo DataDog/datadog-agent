@@ -71,19 +71,20 @@ instances: [{}]
 
 func (v *LinuxFIPSComplianceSuite) TestFIPSDefaultConfig() {
 	status := v.Env().RemoteHost.MustExecute("sudo datadog-agent status")
-	assert.NotContains(v.T(), status, "FIPS mode requested (requirefips tag set) but not available: OpenSSL")
 	assert.Contains(v.T(), status, "Status date")
 	assert.Contains(v.T(), status, "FIPS Mode: enabled")
 }
 
+// The Go FIPS 140-3 module is embedded in the binaries: a non-FIPS embedded
+// OpenSSL configuration no longer prevents the Go processes from starting in
+// FIPS mode (only Python uses the embedded provider).
 func (v *LinuxFIPSComplianceSuite) TestFIPSNoFIPSProvider() {
 	v.Env().RemoteHost.MustExecute("sudo mv /opt/datadog-agent/embedded/ssl/openssl.cnf /opt/datadog-agent/embedded/ssl/openssl.cnf.tmp")
 	v.Env().RemoteHost.MustExecute(fmt.Sprintf(`sudo sh -c "echo '%s' > /opt/datadog-agent/embedded/ssl/openssl.cnf"`, defaultOpenSSLConfig))
 
-	status, err := v.Env().RemoteHost.Execute("sudo datadog-agent status")
-	require.NotNil(v.T(), err)
-	assert.Contains(v.T(), err.Error(), "FIPS mode requested (requirefips tag set) but not available: OpenSSL")
-	assert.NotContains(v.T(), status, "Status date")
+	status := v.Env().RemoteHost.MustExecute("sudo datadog-agent status")
+	assert.Contains(v.T(), status, "Status date")
+	assert.Contains(v.T(), status, "FIPS Mode: enabled")
 
 	v.Env().RemoteHost.MustExecute("sudo mv /opt/datadog-agent/embedded/ssl/openssl.cnf.tmp /opt/datadog-agent/embedded/ssl/openssl.cnf")
 }
@@ -91,10 +92,9 @@ func (v *LinuxFIPSComplianceSuite) TestFIPSNoFIPSProvider() {
 func (v *LinuxFIPSComplianceSuite) TestFIPSEnabledNoOpenSSLConfig() {
 	v.Env().RemoteHost.MustExecute("sudo mv /opt/datadog-agent/embedded/ssl/openssl.cnf /opt/datadog-agent/embedded/ssl/openssl.cnf.tmp")
 
-	status, err := v.Env().RemoteHost.Execute("sudo datadog-agent status")
-	require.NotNil(v.T(), err)
-	assert.Contains(v.T(), err.Error(), "FIPS mode requested (requirefips tag set) but not available: OpenSSL")
-	assert.NotContains(v.T(), status, "Status date")
+	status := v.Env().RemoteHost.MustExecute("sudo datadog-agent status")
+	assert.Contains(v.T(), status, "Status date")
+	assert.Contains(v.T(), status, "FIPS Mode: enabled")
 
 	v.Env().RemoteHost.MustExecute("sudo mv /opt/datadog-agent/embedded/ssl/openssl.cnf.tmp /opt/datadog-agent/embedded/ssl/openssl.cnf")
 }
@@ -117,10 +117,12 @@ func (v *LinuxFIPSComplianceSuite) TestReportsFIPSStatusMetrics() {
 	}, 5*time.Minute, 10*time.Second)
 }
 
-// this test check that the FIPS Agent processes are loaded with the FIPS OpenSSL libraries
+// this test checks that the main Agent process (which embeds Python) still
+// loads the embedded FIPS OpenSSL provider, while the pure-Go processes embed
+// Go's FIPS 140-3 module statically and no longer load any OpenSSL library.
 func (v *LinuxFIPSComplianceSuite) TestFIPSEnabledLoadedOPENSSLLibs() {
-	paths := []string{
-		"/opt/datadog-agent/bin/agent/agent",
+	agentPath := "/opt/datadog-agent/bin/agent/agent"
+	goAgentPaths := []string{
 		"/opt/datadog-agent/embedded/bin/trace-agent",
 		"/opt/datadog-agent/embedded/bin/process-agent",
 		"/opt/datadog-agent/embedded/bin/security-agent",
@@ -133,18 +135,31 @@ func (v *LinuxFIPSComplianceSuite) TestFIPSEnabledLoadedOPENSSLLibs() {
 	// NB: the endpoint is no-op
 	v.Env().RemoteHost.NewHTTPClient().Get("http://localhost:8126/services")
 
-	for _, agentPath := range paths {
+	loadedLibs := func(t *testing.T, agentPath string) string {
+		t.Helper()
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			pid, err = v.Env().RemoteHost.Host.Execute(fmt.Sprintf("pidof %v", agentPath))
+			require.NoError(collect, err)
+			pid = strings.TrimSpace(pid)
+			require.NotEmpty(collect, pid)
+		}, time.Second*10, time.Second)
+		loadedLibs, err := v.Env().RemoteHost.Host.Execute(fmt.Sprintf("sudo cat /proc/%s/maps", pid))
+		require.NoError(t, err)
+		return loadedLibs
+	}
+
+	v.T().Run(agentPath, func(t *testing.T) {
+		t.Logf("Checking loaded libraries for %v", agentPath)
+		assert.Contains(t, loadedLibs(t, agentPath), "/opt/datadog-agent/embedded/lib/ossl-modules/fips.so")
+	})
+
+	for _, agentPath := range goAgentPaths {
 		v.T().Run(agentPath, func(t *testing.T) {
 			t.Logf("Checking loaded libraries for %v", agentPath)
-			require.EventuallyWithT(t, func(collect *assert.CollectT) {
-				pid, err = v.Env().RemoteHost.Host.Execute(fmt.Sprintf("pidof %v", agentPath))
-				require.NoError(collect, err)
-				pid = strings.TrimSpace(pid)
-				require.NotEmpty(collect, pid)
-			}, time.Second*10, time.Second)
-			loadedLibs, err := v.Env().RemoteHost.Host.Execute(fmt.Sprintf("sudo cat /proc/%s/maps", pid))
-			require.NoError(t, err)
-			assert.Contains(t, loadedLibs, "/opt/datadog-agent/embedded/lib/ossl-modules/fips.so")
+			libs := loadedLibs(t, agentPath)
+			assert.NotContains(t, libs, "ossl-modules/fips.so", "pure-Go processes embed the FIPS module statically")
+			assert.NotContains(t, libs, "libcrypto")
+			assert.NotContains(t, libs, "libssl")
 		})
 	}
 }

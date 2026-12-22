@@ -181,17 +181,8 @@ build do
 
             # Edit rpath from a true path to relative path for each binary if install_dir contains /opt/datadog-packages
             if install_dir.include?("/opt/datadog-packages")
-              # FIPS installer children run with different real/effective IDs and need an absolute library path.
-              # Keep this version's libraries; promotion deletes /opt/datadog-agent.
-              installer_bin = "#{install_dir}/embedded/bin/installer"
-              preserve_installer_rpath = fips_mode? && File.exist?(installer_bin)
-              rpath_args = preserve_installer_rpath ? " --preserve-rpath #{installer_bin}" : ""
-              # The healthcheck will fail as the rpath doesn't contain install_dir
-              command "inv omnibus.rpath-edit #{install_dir} #{install_dir}#{rpath_args}", cwd: Dir.pwd
-              if preserve_installer_rpath
-                expected_rpath = "#{install_dir}/embedded/lib:#{File.dirname(install_dir)}/stable/embedded/lib"
-                command "test \"$(patchelf --print-rpath #{installer_bin})\" = '#{expected_rpath}'"
-              end
+                # The healthcheck will fail as the rpath doesn't contain install_dir
+                command "inv omnibus.rpath-edit #{install_dir} #{install_dir}", cwd: Dir.pwd
             end
         end
 

@@ -40,7 +40,7 @@ build do
     env["GOMODCACHE"] = gomodcache.to_path
   end
 
-  fips_args = fips_mode? ? "--fips-backend=msgo" : ""
+  fips_args = fips_mode? ? "--fips-backend=fips140" : ""
 
   if linux_target?
     command "invoke installer.build #{fips_args} --no-cgo --run-path=/opt/datadog-packages/run --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)

@@ -93,27 +93,21 @@ func (s *windowsVMSuite) TestVersionCommands() {
 
 // TestAgentStatusOutput tests that the Agent status command reports the correct FIPS mode status
 func (s *windowsVMSuite) TestAgentStatusOutput() {
-	host := s.Env().RemoteHost
-
-	windowsCommon.EnableFIPSMode(host)
 	s.Run("status command", func() {
+		// The FIPS 140-3 module is embedded in the binaries and enabled by
+		// default, whatever the system FIPS policy the old CNG backend followed.
 		status, err := s.execAgentCommand("agent.exe", "status")
 		require.NoError(s.T(), err)
 		assert.Contains(s.T(), status, "FIPS Mode: enabled")
 	})
 
-	windowsCommon.DisableFIPSMode(host)
-	s.Run("status command", func() {
-		// FIPS Mode is determined on init so have to restart the agent for the System FIPS status to reflect correctly
-		err := windowsCommon.StopService(host, "datadogagent")
-		require.NoError(s.T(), err)
-		err = windowsCommon.StartService(host, "datadogagent")
-		require.NoError(s.T(), err)
-		status, err := s.execAgentCommand("agent.exe", "status")
+	s.Run("status command with fips140 disabled", func() {
+		// GODEBUG=fips140=off is the runtime opt-out; it is evaluated at process
+		// init, so it applies to the status process itself, no restart needed.
+		status, err := s.execAgentCommand("agent.exe", "status", client.WithEnvVariables(client.EnvVar{"GODEBUG": "fips140=off"}))
 		require.NoError(s.T(), err)
 		assert.Contains(s.T(), status, "FIPS Mode: disabled")
 	})
-
 }
 
 // TestReportsFIPSStatusMetrics tests that the custom check from our fixtures
