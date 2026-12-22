@@ -460,6 +460,11 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 		// KubeAI
 		"kubeai.org/v1/models",
 
+		// Dynamic Resource Allocation
+		"resource.k8s.io/v1/resourceclaims",
+		"resource.k8s.io/v1/resourceslices",
+		"resource.k8s.io/v1/deviceclasses",
+
 		// KServe
 		"serving.kserve.io/v1alpha1/clusterstoragecontainers",
 		"serving.kserve.io/v1alpha2/llminferenceserviceconfigs",
