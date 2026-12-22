@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    The private action runner now sends the API error of a failed action to
+    Datadog with the error details.

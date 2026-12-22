@@ -298,6 +298,7 @@ func (c *client) PublishFailure(
 			Payload: &PublishTaskUpdateJSONRequestPayload{
 				ErrorCode:    errorCode,
 				ErrorDetails: errorDetails,
+				APIError:     apiError,
 			},
 			JobId: jobID,
 		},
