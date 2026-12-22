@@ -1,12 +1,16 @@
 # Standard license texts
 
-Snapshot of the license texts that the omnibus build downloads at build time, so that
-Bazel can use them without network access to S3.
+Snapshot of the license texts for the licenses allowed in Agent dependencies, so that Bazel
+can use them without network access to S3.
 
-- `text/<name>`: one file per object in `https://dd-agent-omnibus.s3.amazonaws.com/licenses/`,
-  copied byte for byte on 2026-11-09.
+The allowed licenses are 0BSD, Apache-2.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, ISC,
+LGPL-2.0, LGPL-2.1, LGPL-3.0, MIT, MPL-2.0, Public Domain and UPL-1.0.
+
+- `text/<name>`: one file per license, copied byte for byte on 2026-11-09 from the object of the
+  same name in `https://dd-agent-omnibus.s3.amazonaws.com/licenses/` (except
+  `BSD-2-Clause-Views`, see below). `text/Python-2.0` is used directly by `deps/cpython.BUILD.bazel`.
 - `standard_licenses.bzl`: `STANDARD_LICENSES` (license id -> file), the license-kind mapping and
-  `standard_license(id)`, ported from `STANDARD_LICENSES` in omnibus-ruby
+  `standard_license(id)`, derived from `STANDARD_LICENSES` in omnibus-ruby
   `lib/omnibus/licensing.rb` (last changed in f1254809).
 
 ## Bazel targets
@@ -15,9 +19,9 @@ Bazel can use them without network access to S3.
 text, named after its file. The kind is `@rules_license//licenses/spdx:<file name>`, except:
 
 - `SPDX_KIND_OVERRIDES` (in `standard_licenses.bzl`) maps omnibus names that differ from the SPDX
-  id, e.g. `UPL` -> `UPL-1.0` and `FPL-1.0.0` -> `0BSD`.
-- `NON_SPDX_KINDS` covers texts with no SPDX id (Chef-MLSA, Oracle-Binary, Public-Domain); each gets a
-  local `license_kind` with a `LicenseRef-*` identifier.
+  id: `UPL` -> `UPL-1.0`.
+- `NON_SPDX_KINDS` covers texts with no SPDX id (Public-Domain); it gets a local `license_kind`
+  with a `LicenseRef-*` identifier.
 
 `standard_license(id)` returns the `license` target for a license id.
 
@@ -30,13 +34,9 @@ text, named after its file. The kind is `@rules_license//licenses/spdx:<file nam
 
 ## Known issues (not fixed here)
 
-- 76 of the 85 S3 objects are opensource.org HTML pages rather than license text. Only these
-  are plain text: Apache-2.0, Erlang-Public, GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-3.0, MIT,
-  Python-2.0 and Ruby.
+- Most S3 objects are opensource.org HTML pages rather than license text. Of the files here, only
+  Apache-2.0, LGPL-2.0, LGPL-3.0, MIT, Python-2.0 and BSD-2-Clause-Views are plain text.
 - The MIT text is a template (`<YEAR>, <COPYRIGHT HOLDER>`), and it is not the SPDX wording.
-- `AAL` maps to an object named `AALAAL`.
-- Omnibus never fetches `LiLiQ-R+`, because it does not URL-encode the `+`. Fetching it as
-  `LiLiQ-R%2B` works.
 
 ## Additions not in omnibus
 
