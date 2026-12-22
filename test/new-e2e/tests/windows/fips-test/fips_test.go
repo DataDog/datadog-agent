@@ -9,6 +9,7 @@ package fipstest
 import (
 	"fmt"
 	"path"
+	"regexp"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
@@ -129,8 +130,9 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 	}
 
 	// assert that openssl uses the paths from the registry, which it only reads when built with
-	// OSSL_WINCTX=datadog-fips-agent. The "compiler:" line no longer echoes -D flags since OpenSSL is
-	// built natively with Bazel, so the directory values below are what proves the define is in effect.
+	// OSSL_WINCTX=datadog-fips-agent (the compiled-in ENGINESDIR/MODULESDIR are /invalid/runtime/path/...).
+	// The "compiler:" line no longer echoes -D flags since OpenSSL is built natively with Bazel;
+	// TestOpenSSLUsesFIPSProvider checks that the FIPS provider is actually in effect.
 	// Example output:
 	// 	OpenSSL 3.3.2 3 Sep 2024 (Library: OpenSSL 3.3.2 3 Sep 2024)
 	//  <snipped>
@@ -144,4 +146,34 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 	for name, expected := range expectedOpenSSLPaths {
 		assert.Contains(s.T(), out, fmt.Sprintf(`%s: "%s"`, name, expected), "Expected %s to be %s", name, expected)
 	}
+}
+
+// TestOpenSSLUsesFIPSProvider tests that the shipped OpenSSL runs with the FIPS provider in effect:
+// openssl.cnf is found through OPENSSLDIR (registry, via OSSL_WINCTX), it activates the FIPS provider
+// loaded from MODULESDIR (registry), the provider passes its self-tests, and fips=yes default
+// properties reject a non-approved algorithm.
+func (s *fipsAgentSuite) TestOpenSSLUsesFIPSProvider() {
+	host := s.Env().RemoteHost
+	openssl := path.Join(s.installPath, `embedded3\bin\openssl.exe`)
+
+	// Example output:
+	//  Providers:
+	//    base
+	//      name: OpenSSL Base Provider
+	//      version: 3.5.x
+	//      status: active
+	//    fips
+	//      name: OpenSSL FIPS Provider
+	//      version: 3.x.x
+	//      status: active
+	out, err := host.Execute(fmt.Sprintf(`& "%s" list -providers`, openssl))
+	require.NoError(s.T(), err)
+	assert.Regexp(s.T(), regexp.MustCompile(`(?m)^\s*fips\s*\r?\n\s*name: OpenSSL FIPS Provider\s*\r?\n\s*version: .*\r?\n\s*status: active`), out,
+		"Expected the FIPS provider to be active in openssl list -providers output")
+
+	// An approved digest works, a non-approved one is rejected by the fips=yes default properties
+	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -sha256 "%s"`, openssl, openssl))
+	assert.NoError(s.T(), err, "SHA-256 should be available with the FIPS provider")
+	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -md5 "%s"`, openssl, openssl))
+	assert.Error(s.T(), err, "MD5 should be rejected when the FIPS provider is in effect")
 }
