@@ -405,13 +405,20 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		}
 		s.seriesGen++
 	}
+	res := AddResult{IsNew: !exists, Ref: stats.ref, CapacityEvictedRefs: capacityEvictedRefs}
+	// Enforce append-only history before mutating series metadata or counter state.
+	if n := stats.pointCount(); n > 0 {
+		lastTS := stats.timestampAt(n - 1)
+		if timestamp < lastTS || (logBucketWidth > 0 && timestamp == lastTS) {
+			return res
+		}
+	}
 	// Keep one stable type per series. Missing metadata may be filled in by a
 	// later observation, but conflicting known types do not rewrite history.
 	if stats.MetricType == observer.UnknownType && metricType != observer.UnknownType {
 		stats.MetricType = metricType
 		s.seriesGen++
 	}
-	res := AddResult{IsNew: !exists, Ref: stats.ref, CapacityEvictedRefs: capacityEvictedRefs}
 	if normalizeCounters && (isNormalizedMetricType(metricType) || isNormalizedMetricType(stats.MetricType)) && stats.MetricType != metricType {
 		// A conflicting type cannot share cumulative conversion state.
 		return res
@@ -433,13 +440,6 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		}
 		if !accepted {
 			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, stats.counter.timestamp)
-			return res
-		}
-	}
-	// Enforce append-only history: drop writes older than the newest bucket.
-	if n := stats.pointCount(); n > 0 {
-		lastTS := stats.timestampAt(n - 1)
-		if timestamp < lastTS || (logBucketWidth > 0 && timestamp == lastTS) {
 			return res
 		}
 	}
@@ -483,6 +483,8 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	if !counterMetricType(stats.MetricType) {
 		stats.lastBucketSum = value
 		stats.lastBucketCount = 1
+	} else {
+		stats.lastBucketSum, stats.lastBucketCount = 0, 0
 	}
 
 	retentionSecs := s.cfg.PointRetentionSecs
