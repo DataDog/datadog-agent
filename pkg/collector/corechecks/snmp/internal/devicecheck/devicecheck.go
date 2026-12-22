@@ -611,7 +611,7 @@ func (d *DeviceCheck) writeTagsInCache() {
 func (d *DeviceCheck) readLastKnownMetadataFromCache() {
 	cacheValue, err := persistentcache.Read(d.metadataCacheKey)
 	if err != nil {
-		log.Errorf("couldn't read cache for %s: %s", d.metadataCacheKey, err)
+		log.Warnf("couldn't read cache for %s: %s", d.metadataCacheKey, err)
 		return
 	}
 	if cacheValue == "" {
@@ -619,7 +619,7 @@ func (d *DeviceCheck) readLastKnownMetadataFromCache() {
 	}
 	var lastKnown report.LastKnownDeviceMetadata
 	if err = json.Unmarshal([]byte(cacheValue), &lastKnown); err != nil {
-		log.Errorf("couldn't unmarshal cache for %s: %s", d.metadataCacheKey, err)
+		log.Warnf("couldn't unmarshal cache for %s: %s", d.metadataCacheKey, err)
 		return
 	}
 	d.lastKnownMetadata = &lastKnown
