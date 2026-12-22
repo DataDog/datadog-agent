@@ -127,10 +127,13 @@ func (sp *sourceProvider) handleSet(c *workloadmeta.Container) {
 		sp.mu.Unlock()
 		return // an AD source already owns this container; skip generic source
 	}
+	falseValue := false
 	src := sources.NewLogSource(c.EntityID.ID, &logsconfig.LogsConfig{
-		Type:       string(c.Runtime),
-		Source:     runtimeSource, // enables msg.Origin.Source() for log filter matching
-		Identifier: c.EntityID.ID,
+		Type:                          string(c.Runtime),
+		Source:                        runtimeSource, // enables msg.Origin.Source() for log filter matching
+		Identifier:                    c.EntityID.ID,
+		ExperimentalAdaptiveSampling:  &logsconfig.SourceAdaptiveSamplingOptions{Enabled: &falseValue},
+		ExperimentalNoisyLogDetection: &falseValue,
 	})
 	sp.activeSources[c.EntityID.ID] = src
 	sp.mu.Unlock()

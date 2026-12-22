@@ -17,15 +17,16 @@ import (
 // configuration active in the engine. It is intended for testbench
 // introspection and experiment reproducibility.
 type EffectiveObserverConfig struct {
-	UseMetricPipeline           bool                      `json:"use_metric_pipeline"`
-	MetricPipelineAnomalyCutoff *bool                     `json:"anomaly_cutoff,omitempty"`
-	StablePipeline              *StablePipelineConfig     `json:"stable,omitempty"`
-	LinearPipeline              *LinearPipelineConfig     `json:"linear,omitempty"`
-	Components                  map[string]map[string]any `json:"components"`
-	LogCountBuckets             LogCountBucketConfig      `json:"log_time_buckets"`
-	Baseline                    BaselineConfig            `json:"baseline"`
-	Storage                     StorageConfig             `json:"-"`
-	AllowedMetricTypes          []string                  `json:"allowed_types,omitempty"`
+	UseMetricPipeline           bool                                 `json:"use_metric_pipeline"`
+	MetricPipelineAnomalyCutoff *bool                                `json:"anomaly_cutoff,omitempty"`
+	StablePipeline              *StablePipelineConfig                `json:"stable,omitempty"`
+	LinearPipeline              *LinearPipelineConfig                `json:"linear,omitempty"`
+	KindMatcher                 *observerdef.MetricKindMatcherConfig `json:"kind_matcher,omitempty"`
+	Components                  map[string]map[string]any            `json:"components"`
+	LogCountBuckets             LogCountBucketConfig                 `json:"log_time_buckets"`
+	Baseline                    BaselineConfig                       `json:"baseline"`
+	Storage                     StorageConfig                        `json:"-"`
+	AllowedMetricTypes          []string                             `json:"allowed_types,omitempty"`
 }
 
 // effectiveConfigProvider is implemented by every catalog component with
@@ -85,6 +86,10 @@ func buildEffectiveObserverConfig(
 			eff.MetricPipelineAnomalyCutoff = &cutoff
 			eff.StablePipeline = resolveEffectiveStablePipeline(pipeline)
 			eff.LinearPipeline = resolveEffectiveLinearPipeline(pipeline)
+			if km, ok := pipeline.matcher.(*metricKindMatcher); ok {
+				kmCfg := km.cfg
+				eff.KindMatcher = &kmCfg
+			}
 			break
 		}
 	}
@@ -124,6 +129,7 @@ func resolveEffectiveLinearPipeline(pipeline *MetricPipeline) *LinearPipelineCon
 		}
 	}
 	cfg := DefaultLinearPipelineConfig()
+	cfg.Enabled = false
 	return &cfg
 }
 
