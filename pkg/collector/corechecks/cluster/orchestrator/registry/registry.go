@@ -40,7 +40,7 @@ type Resource struct {
 	Resource string
 	// Kind is the resource kind. Discovery sets the kind of custom resources.
 	Kind string
-	// ClusterScoped reports whether a custom resource is cluster-scoped. Discovery sets it.
+	// ClusterScoped reports whether the watched resource is cluster-scoped. Discovery sets it.
 	ClusterScoped bool
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
 	NodeType pkgorchestratormodel.NodeType
@@ -58,7 +58,7 @@ type Resource struct {
 	// when it is enabled, like the terminated pods with the pods.
 	AddedWith string
 
-	// IgnoreDeletions disables the collection of deleted resources.
+	// IgnoreDeletions disables the collection of deleted resources from the informer.
 	IgnoreDeletions bool
 	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
 	IgnoreManifestBuffer bool
@@ -69,6 +69,9 @@ type Resource struct {
 	ManifestOnly bool
 	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
 	MaxCount *int
+	// DerivedFrom is set for a resource that no API serves, which the check computes from another one, like the
+	// cluster from the nodes. Kind is then the kind of the derived resource.
+	DerivedFrom *schema.GroupVersionResource
 }
 
 // Watch is how a collector receives the resources of a kind: from an informer, which stores them, or from an event
@@ -83,6 +86,10 @@ type Watch struct {
 	// EventSource, when set, replaces the informer for a resource that is not stored: the collector lists nothing, and
 	// the collector bundle handles the events that the source reports.
 	EventSource EventSourceFunc
+	// Deletions, when set, reports the deletions instead of the informer, whose selector also reports the objects that
+	// leave it, like the pods that get scheduled. The existing pipeline then takes them from the event source of another
+	// entry.
+	Deletions EventSourceFunc
 }
 
 // Dependencies are the components that the processors use.
@@ -140,6 +147,16 @@ func (r Resource) GVR(version string) schema.GroupVersionResource {
 	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: r.Resource}
 }
 
+// Lookup returns the entry of a collector name in a group.
+func Lookup(group, name string) (Resource, bool) {
+	for _, r := range resourceRegistry() {
+		if r.Group == group && r.Resource == name {
+			return r, true
+		}
+	}
+	return Resource{}, false
+}
+
 // Stored reports whether the source of the resource stores it: an informer stores it, an event source does not.
 func (r Resource) Stored() bool {
 	return r.Watch.EventSource == nil
@@ -154,24 +171,6 @@ func (r Resource) IsEnabled() bool {
 func Resources() []Resource {
 	return resourceRegistry()
 }
-
-// resource returns a registry entry. The payload type, group, resource name and version identify the kind;
-// orchestrator.K8sCR marks a custom resource. Options add the rest: the watch, the processor, the selection and the
-// payload. An entry without a processor only has a manifest.
-func resource(nodeType pkgorchestratormodel.NodeType, group, name, version string, options ...resourceOption) Resource {
-	r := Resource{Group: group, Versions: []string{version}, Resource: name, NodeType: nodeType}
-	// Discovery sets the kind of custom resources.
-	if nodeType != orchestrator.K8sCR {
-		r.Kind = nodeType.String()
-	}
-	for _, option := range options {
-		option(&r)
-	}
-	return r
-}
-
-// defaultMaximumCRDQuota is the maximum number of resources of a custom resource collector.
-const defaultMaximumCRDQuota = 10000
 
 // CustomResource returns the entry of a custom resource that API discovery selected. Its collector lists at most
 // orchestrator_explorer.custom_resources.max_count resources.
@@ -194,83 +193,4 @@ func maximumCRDQuota() int {
 		return math.MaxInt
 	}
 	return min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota)
-}
-
-// resourceOption sets an optional field of an entry.
-type resourceOption func(*Resource)
-
-// withHandlers processes the resource with handlers that only need the tagger, which most resources use.
-func withHandlers[H processors.Handlers](newHandlers func(tagger.Component) H) resourceOption {
-	return withHandlerFunc(func(d Dependencies, _ string) processors.Handlers { return newHandlers(d.Tagger) })
-}
-
-// withPlainHandlers processes the resource with handlers that need no dependency.
-func withPlainHandlers[H processors.Handlers](newHandlers func() H) resourceOption {
-	return withHandlerFunc(func(Dependencies, string) processors.Handlers { return newHandlers() })
-}
-
-// withHandlerFunc processes the resource with handlers, one resource at a time.
-func withHandlerFunc(newHandlers func(d Dependencies, version string) processors.Handlers) resourceOption {
-	return func(r *Resource) {
-		r.NewProcessor = func(d Dependencies, version string) processors.ListProcessor {
-			return processors.NewHandlerListProcessor(newHandlers(d, version))
-		}
-	}
-}
-
-// withCustomProcessor processes the whole list with a processor that needs no dependency.
-func withCustomProcessor[P processors.ListProcessor](newProcessor func() P) resourceOption {
-	return func(r *Resource) {
-		r.NewProcessor = func(Dependencies, string) processors.ListProcessor { return newProcessor() }
-	}
-}
-
-func withInformer(informer InformerFunc) resourceOption {
-	return func(r *Resource) { r.Watch.Informer = informer }
-}
-
-// withEventSource replaces the informer with a source of events, for a resource that is not stored.
-func withEventSource(source EventSourceFunc) resourceOption {
-	return func(r *Resource) { r.Watch.EventSource = source }
-}
-
-// watching sets the API resource that the collector watches instead of its own.
-func watching(group, version, resource string) resourceOption {
-	return func(r *Resource) {
-		r.Watch.GVR = &schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
-	}
-}
-
-// enabledBy sets the function that reports whether the resource is collected by default.
-func enabledBy(enabled func() bool) resourceOption {
-	return func(r *Resource) { r.Enabled = enabled }
-}
-
-// addedWith sets the collector that brings this one.
-func addedWith(collector string) resourceOption {
-	return func(r *Resource) { r.AddedWith = collector }
-}
-
-// withExtraVersions adds older versions, each collected by its own collector.
-func withExtraVersions(versions ...string) resourceOption {
-	return func(r *Resource) { r.Versions = append(r.Versions, versions...) }
-}
-
-func manifestOnly() resourceOption {
-	return func(r *Resource) { r.ManifestOnly = true }
-}
-
-func withoutDeletions() resourceOption {
-	return func(r *Resource) { r.IgnoreDeletions = true }
-}
-
-func withoutManifestBuffer() resourceOption {
-	return func(r *Resource) { r.IgnoreManifestBuffer = true }
-}
-
-func withMaxMessageBytes(key string) resourceOption {
-	return func(r *Resource) {
-		maxMessageBytes := pkgconfigsetup.Datadog().GetInt(key)
-		r.MaxMessageBytes = &maxMessageBytes
-	}
 }

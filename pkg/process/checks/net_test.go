@@ -12,22 +12,31 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
+	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/hosttags"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
 	"github.com/DataDog/datadog-agent/pkg/network/remoteservice"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 type capturingNPCollector struct {
@@ -1201,4 +1210,50 @@ func TestNetworkPathAbsentWhenEvaluationDeclined(t *testing.T) {
 
 	require.Len(t, collector.conns, 1, "a parseable connection must still be offered")
 	assert.Nil(t, conn.NetworkPath, "a connection the collector declined must carry no metadata")
+}
+
+// TestGetContainersForExplicitTaggingFallbacks verifies that a container
+// qualifies for the explicit tagging window with a start time or only a
+// creation time, and does not with neither.
+func TestGetContainersForExplicitTaggingFallbacks(t *testing.T) {
+	// Push the agent start time outside the tag window so only the
+	// containers' own timestamps can qualify them.
+	pkgconfigsetup.StartTime = time.Now().Add(-2 * time.Hour)
+	t.Cleanup(func() { pkgconfigsetup.StartTime = time.Now() })
+
+	wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "recent"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "creation-only"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "unknown"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+	})
+
+	sysprobeConfig := configmock.NewSystemProbe(t)
+	sysprobeConfig.SetInTest("system_probe_config.expected_tags_duration", "1h")
+
+	c := &ConnectionsCheck{
+		sysprobeYamlConfig: sysprobeConfig,
+		wmeta:              wmeta,
+		clock:              clock.New(),
+	}
+
+	res := c.getContainersForExplicitTagging([]*model.Connection{
+		{Laddr: &model.Addr{ContainerId: "recent"}},
+		{Laddr: &model.Addr{ContainerId: "creation-only"}},
+		{Laddr: &model.Addr{ContainerId: "unknown"}},
+	})
+
+	assert.Contains(t, res, "recent")
+	assert.Contains(t, res, "creation-only", "a container with only a creation time qualifies through the fallback")
+	assert.NotContains(t, res, "unknown", "a container with neither timestamp must not enter the tag window")
 }

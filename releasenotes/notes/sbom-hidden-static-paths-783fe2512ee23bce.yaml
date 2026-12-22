@@ -1,7 +1,12 @@
 ---
 enhancements:
   - |
-    SBOM scans log the directory that hides a static path of the OS
-    analyzers from the Agent, such as a ``/var/lib/rpm`` it cannot search,
-    with the other paths they cannot read. The home directory of root,
-    private on every host, stays out of the log.
+    On Linux, a host SBOM scan that reads the OS packages alone logs the
+    directory that hides a file of the OS analyzers from the Agent, such as
+    a ``/var/lib/rpm`` it cannot search, with the other paths it cannot
+    read. It keeps ``/root`` and the home directories of users out of the
+    log. A container scan of an Agent deployed as a sidecar does the same
+    when it reads the OS packages alone. A scan reads the OS packages alone
+    when ``sbom.host.analyzers`` is ``["os"]``. Once the application scan
+    of the host runs out of time and falls back to the OS packages, the
+    later host scans read them alone too, until the Agent restarts.

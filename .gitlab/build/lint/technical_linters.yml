@@ -199,7 +199,7 @@ lint_config_examples_not_edited:
       each Agent release. The Agent packages don't read them: they render their example config from
       the schema at build time, so editing these files changes nothing that ships.
 
-      To change an example config, edit the schema instead (doc/how-to/agent-schema/settings.md).
+      To change an example config, edit the schema instead (doc/impl/framework/config/setting.md).
       `dda inv schema.template-all` rewrites these files: don't commit what it changes.
 
       security-agent.yaml.example and application_monitoring.yaml.example are maintained by hand
