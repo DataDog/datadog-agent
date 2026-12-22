@@ -94,6 +94,9 @@ type InitConfig struct {
 	CollectTopology       Boolean                           `yaml:"collect_topology"`
 	CollectVPN            Boolean                           `yaml:"collect_vpn"`
 	UseDeviceIDAsHostname Boolean                           `yaml:"use_device_id_as_hostname"`
+	// KeepDeviceMetadataWhenUnreachable resends the last known device identity (name, vendor,
+	// model, serial number...) while the device is unreachable, instead of blank fields.
+	KeepDeviceMetadataWhenUnreachable Boolean `yaml:"keep_device_metadata_when_unreachable"`
 	// DeviceTagsSource controls where the device tags on metrics come from: the backend
 	// enrichment (`resource`, default), the Agent (`agent`), or both.
 	DeviceTagsSource      string                           `yaml:"device_tags_source"`
@@ -126,6 +129,8 @@ type InstanceConfig struct {
 	CollectTopology       *Boolean                            `yaml:"collect_topology"`
 	CollectVPN            *Boolean                            `yaml:"collect_vpn"`
 	UseDeviceIDAsHostname *Boolean                            `yaml:"use_device_id_as_hostname"`
+	// KeepDeviceMetadataWhenUnreachable overrides the init config value for this instance.
+	KeepDeviceMetadataWhenUnreachable *Boolean `yaml:"keep_device_metadata_when_unreachable"`
 	// DeviceTagsSource overrides the init config value for this instance.
 	DeviceTagsSource string                           `yaml:"device_tags_source"`
 	PingConfig       snmpintegration.PackedPingConfig `yaml:"ping"`
@@ -200,6 +205,9 @@ type CheckConfig struct {
 	CollectTopology       bool
 	CollectVPN            bool
 	UseDeviceIDAsHostname bool
+	// KeepDeviceMetadataWhenUnreachable resends the last known device identity while the
+	// device is unreachable.
+	KeepDeviceMetadataWhenUnreachable bool
 	// DeviceTagsSource reports where the device tags on metrics come from. Forced to
 	// `both` when CollectDeviceMetadata is false, since there is no metadata payload to
 	// enrich from and the legacy device tags must be kept on metrics.
@@ -299,6 +307,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 	instance.UseGlobalMetrics = true
 	initConfig.CollectDeviceMetadata = true
 	initConfig.CollectTopology = true
+	initConfig.KeepDeviceMetadataWhenUnreachable = true
 
 	err := yaml.Unmarshal(rawInitConfig, &initConfig)
 	if err != nil {
@@ -355,6 +364,12 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 		c.UseDeviceIDAsHostname = bool(*instance.UseDeviceIDAsHostname)
 	} else {
 		c.UseDeviceIDAsHostname = bool(initConfig.UseDeviceIDAsHostname)
+	}
+
+	if instance.KeepDeviceMetadataWhenUnreachable != nil {
+		c.KeepDeviceMetadataWhenUnreachable = bool(*instance.KeepDeviceMetadataWhenUnreachable)
+	} else {
+		c.KeepDeviceMetadataWhenUnreachable = bool(initConfig.KeepDeviceMetadataWhenUnreachable)
 	}
 
 	rawDeviceTagsSource := instance.DeviceTagsSource
@@ -676,6 +691,7 @@ func (c *CheckConfig) Copy() *CheckConfig {
 	newConfig.CollectTopology = c.CollectTopology
 	newConfig.CollectVPN = c.CollectVPN
 	newConfig.UseDeviceIDAsHostname = c.UseDeviceIDAsHostname
+	newConfig.KeepDeviceMetadataWhenUnreachable = c.KeepDeviceMetadataWhenUnreachable
 	newConfig.DeviceTagsSource = c.DeviceTagsSource
 	newConfig.DeviceID = c.DeviceID
 
