@@ -926,8 +926,18 @@ func (p *RoutedProvider) runRetirements() {
 		p.retireMu.Lock()
 		for key, ack := range p.retirePending {
 			if ack == nil {
-				ack, _ = p.tryRetirementBarrier(key)
+				var err error
+				ack, err = p.tryRetirementBarrier(key)
+				if err != nil {
+					if !errors.Is(err, routing.ErrSourcePending) {
+						delete(p.retirePending, key)
+					}
+					continue
+				}
 				if ack == nil {
+					if err := p.finishRetirement(p.ctx, key); !errors.Is(err, routing.ErrSourcePending) {
+						delete(p.retirePending, key)
+					}
 					continue
 				}
 				p.retirePending[key] = ack

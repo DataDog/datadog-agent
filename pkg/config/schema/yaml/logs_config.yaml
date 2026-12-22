@@ -52,9 +52,18 @@ properties:
     node_type: setting
     type: object
     default: {}
-    description: |-
+    comment: |-
       Set experimental.include_if.ottl to select records for the existing primary Logs endpoint.
       The Agent evaluates this condition after common processing.
+    properties:
+      experimental:
+        type: object
+        properties:
+          include_if:
+            type: object
+            properties:
+              ottl:
+                type: string
   processing_rules:
     node_type: setting
     type: array
