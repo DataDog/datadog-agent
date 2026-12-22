@@ -9,6 +9,7 @@ build_dogstatsd_static-binary_x64:
   variables:
     ARCH: amd64
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version
@@ -27,6 +28,7 @@ build_dogstatsd_static-binary_arm64:
   variables:
     ARCH: arm64
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version
@@ -44,6 +46,7 @@ build_dogstatsd-binary_x64:
   tags: ["arch:amd64", "specific:true"]
   needs: ["setup_agent_version", "go_deps"]
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version
@@ -63,6 +66,7 @@ build_dogstatsd-binary_arm64:
   variables:
     ARCH: arm64
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version
@@ -83,6 +87,7 @@ build_iot_agent-binary_x64:
   variables:
     KUBERNETES_CPU_REQUEST: 4
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version
@@ -103,6 +108,7 @@ build_iot_agent-binary_arm64:
     ARCH: arm64
     KUBERNETES_CPU_REQUEST: 4
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
   script:
     - dda inv -- check-go-version

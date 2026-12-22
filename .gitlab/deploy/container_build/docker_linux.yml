@@ -141,6 +141,7 @@
   variables:
     ARTIFACTS_BUILD_CONTEXT: /tmp/build_artifacts
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - aws s3 sync --only-show-errors $S3_ARTIFACTS_URI $ARTIFACTS_BUILD_CONTEXT
 
 # Base template to move the packaged artifact from gitlab into the build
@@ -149,6 +150,7 @@
   variables:
     ARTIFACTS_BUILD_CONTEXT: /tmp/build_artifacts
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - mkdir -p ${ARTIFACTS_BUILD_CONTEXT}
     - ls $OMNIBUS_PACKAGE_DIR/*.xz | grep -v -- -dbg- | xargs -I '{}' mv '{}' $ARTIFACTS_BUILD_CONTEXT/
 
@@ -388,6 +390,7 @@ docker_build_fips_agent7_arm64_jmx:
     CACHE_TARGET: release
     ARTIFACTS_BUILD_CONTEXT: /tmp/build_artifacts
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - mkdir -p ${ARTIFACTS_BUILD_CONTEXT}
     - mv -vf Dockerfiles/nosys-seccomp/nosys.so $ARTIFACTS_BUILD_CONTEXT/
 
@@ -406,6 +409,7 @@ docker_build_base_image_arm64:
 .docker_build_host_profiler_standalone:
   extends: .docker_build_job_definition
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - cp bin/host-profiler/host-profiler $BUILD_CONTEXT/
     - cp cmd/host-profiler/dist/host-profiler-config.yaml $BUILD_CONTEXT/
     - cp cmd/host-profiler/deploy/seccomp-profile.json $BUILD_CONTEXT/
@@ -441,6 +445,7 @@ docker_build_host_profiler_standalone_arm64:
 .docker_build_ot_agent_standalone:
   extends: .docker_build_job_definition
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - mkdir /tmp/otel
     - ARCHIVE_NAME=$(find . -name "datadog-*agent-ddot-7*.tar.xz" | head -1) # Only 1 match is expected
     - |
@@ -604,6 +609,7 @@ docker_build_agent7_fips_full_arm64:
     ARTIFACTS_BUILD_CONTEXT: /tmp/build_artifacts
     CACHE_TARGET: release-base
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - mkdir -p ${ARTIFACTS_BUILD_CONTEXT}
     - mv -vf $CLUSTER_AGENT_BINARIES_DIR/datadog-cluster-agent $ARTIFACTS_BUILD_CONTEXT/
     - mv -vf $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector $ARTIFACTS_BUILD_CONTEXT/
@@ -685,6 +691,7 @@ docker_build_cluster_agent_fips_arm64:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/cws-instrumentation
     BUILD_CONTEXT: Dockerfiles/cws-instrumentation
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - cp $CWS_INSTRUMENTATION_BINARIES_DIR/cws-instrumentation.${ARCH} $BUILD_CONTEXT/
 
 docker_build_cws_instrumentation_amd64:

@@ -15,6 +15,7 @@
     TEST_OUTPUT_FILE: test_output
     EXTERNAL_LINKS_PATH: external_links_$CI_JOB_ID.json
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     - !reference [.retrieve_linux_go_tools_deps]
   script:
@@ -36,24 +37,8 @@
       annotations:
         - $EXTERNAL_LINKS_PATH
 
-# `build:` so after_script's `bazel info` does not open BES.
-# A failed start must not fail coverage, and must not leave a BES backend with nothing listening.
-.conduit_on_coverage:
-  before_script:
-    - |
-      if $CI_PROJECT_DIR/tools/ci/conduit.sh start; then
-        echo 'build --bes_backend=grpc://127.0.0.1:8080' >> user.bazelrc
-        echo 'build --build_event_publish_all_actions' >> user.bazelrc
-        $CI_PROJECT_DIR/tools/ci/conduit.sh metadata >> user.bazelrc
-      else
-        echo "conduit failed to start; coverage will run without traces"
-      fi
-  after_script:
-    - $CI_PROJECT_DIR/tools/ci/conduit.sh stop || true
-    - !reference [.bazel:coverage:linux, after_script]
-
 tests_linux-x64-py3:
-  extends: [.bazel:runner:linux-amd64, .bazel:coverage:linux, .conduit_on_coverage]
+  extends: [.bazel:runner:linux-amd64, .bazel:coverage:linux]
   artifacts:
     paths:
       - $RESULT_JSON
@@ -77,6 +62,7 @@ tests_serverless-init:
     - !reference [.except_light_pipeline]
     - when: on_success
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     # TODO: remove once Bazel is used to test the Agent
     - dda inv -- -e schema.codegen
@@ -91,6 +77,7 @@ tests_serverless-init-logs:
     - !reference [.except_light_pipeline]
     - when: on_success
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     # TODO: remove once Bazel is used to test the Agent
     - dda inv -- -e schema.codegen
@@ -122,11 +109,13 @@ tests_gpu:
     - !reference [.on_gpu_integration_tests]
   allow_failure: true
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     - !reference [.retrieve_linux_go_tools_deps]
     - dda inv -- -e gpu.download-gpu-burner --output-path "$CI_PROJECT_DIR"
     - export GPU_BURNER_BIN="$CI_PROJECT_DIR/gpu-burner/gpu-burner"
   after_script:
+    - !reference [.bazel:conduit:linux, after_script]
     - !reference [.upload_junit_source]
     - !reference [.manage_coverage_cache]
     - !reference [.upload_coverage_datadog]

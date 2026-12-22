@@ -53,6 +53,7 @@ kmt_setup_env_secagent_x64:
   allow_failure: true
   rules: !reference [.on_security_agent_changes_or_manual]
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.kmt_new_profile]
     - !reference [.write_ssh_key_file]
   script:
@@ -74,6 +75,7 @@ kmt_setup_env_secagent_x64:
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
     - git merge-base HEAD origin/main > "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
   after_script:
+    - !reference [.bazel:conduit:linux, after_script]
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
     - !reference [.tag_kmt_ci_job]
   variables:

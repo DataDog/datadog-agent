@@ -11,6 +11,7 @@
   needs:
     - !reference [.needs_new_e2e_template]
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     # Setup AWS Credentials
     - mkdir -p ~/.aws
     - |
@@ -126,6 +127,7 @@
           datadog-ci coverage upload --format=go-coverprofile "$coverage" || true
         done
       fi
+    - !reference [.bazel:conduit:linux, after_script]
   artifacts:
     expire_in: 2 weeks
     when: always
