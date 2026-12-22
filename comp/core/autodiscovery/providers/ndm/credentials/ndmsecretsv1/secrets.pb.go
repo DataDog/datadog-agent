@@ -37,6 +37,10 @@ type DeliverSnmpCredentialsRequest struct {
 	ConnectionId string `protobuf:"bytes,2,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
 	// Every SNMP credential the client must hold, without its secret part. The
 	// set replaces the one the client held before.
+	//
+	// `secrets` may carry the secrets of only some of them, so a large set can
+	// be delivered over several requests: the client keeps the secret it
+	// already holds for the others, since a credential's secret never changes.
 	Credentials   []*SnmpCredential `protobuf:"bytes,3,rep,name=credentials,proto3" json:"credentials,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -205,7 +209,7 @@ func (x *SnmpCredential) GetContextEngineId() string {
 // Response from `NdmSecretsService/DeliverSnmpCredentials`.
 type DeliverSnmpCredentialsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The IDs of the credentials the client now holds.
+	// The IDs of the credentials the client now holds with their secret.
 	CredentialIds []string `protobuf:"bytes,1,rep,name=credential_ids,json=credentialIds,proto3" json:"credential_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -20,12 +20,17 @@ type refresher interface {
 
 // newSecretsHandler stores the SNMP credentials an RC secrets delivery carries,
 // replacing the Agent's whole set, then renders the NDM configs again so the
-// devices waiting for a credential start polling.
+// devices waiting for a credential start polling. It answers with the IDs of
+// the credentials the Agent holds with their secret.
 func newSecretsHandler(store *credentials.Store, configs refresher, logComp log.Component) rcx509client.SecretsHandler {
 	return rcx509client.SecretsHandler{
 		URI: credentials.DeliveryURI,
 		Handle: func(_ context.Context, correlationID uint64, payload []byte) ([]byte, error) {
-			creds, err := credentials.DecodeDelivery(payload)
+			held, err := store.Load()
+			if err != nil {
+				logComp.Warnf("ndm: ignoring the snmp credentials held before a delivery (correlation_id=%d): %v", correlationID, err)
+			}
+			creds, err := credentials.DecodeDelivery(payload, held)
 			if err != nil {
 				logComp.Warnf("ndm: rejected an snmp credentials delivery (correlation_id=%d): %v", correlationID, err)
 				return nil, err

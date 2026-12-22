@@ -68,3 +68,32 @@ func TestSecretsHandlerRejectsAMalformedDeliveryWithoutTouchingTheFile(t *testin
 	require.NoError(t, err)
 	assert.Empty(t, creds)
 }
+
+func TestSecretsHandlerAssemblesASetSplitOverSeveralDeliveries(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("confd_path", t.TempDir())
+	store := credentials.NewStore(cfg)
+	handler := newSecretsHandler(store, &countingRefresher{}, logmock.New(t))
+
+	both := []*ndmsecretsv1.SnmpCredential{{Id: "a", Name: "a", SnmpVersion: "2c"}, {Id: "b", Name: "b", SnmpVersion: "2c"}}
+	deliver := func(id, community string) []string {
+		payload, err := proto.Marshal(&ndmsecretsv1.DeliverSnmpCredentialsRequest{
+			Secrets:     &rcsecretsv1.SecretsEnvelope{Secrets: []*rcsecretsv1.DeliveredSecret{{SecretId: id, Payload: []byte(`{"community":"` + community + `"}`)}}},
+			Credentials: both,
+		})
+		require.NoError(t, err)
+		body, err := handler.Handle(context.Background(), 1, payload)
+		require.NoError(t, err)
+		var response ndmsecretsv1.DeliverSnmpCredentialsResponse
+		require.NoError(t, proto.Unmarshal(body, &response))
+		return response.GetCredentialIds()
+	}
+
+	assert.Equal(t, []string{"a"}, deliver("a", "community-a"))
+	assert.Equal(t, []string{"a", "b"}, deliver("b", "community-b"))
+
+	creds, err := store.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "community-a", creds["a"].CommunityString)
+	assert.Equal(t, "community-b", creds["b"].CommunityString)
+}

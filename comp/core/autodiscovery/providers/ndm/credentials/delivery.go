@@ -33,9 +33,13 @@ type secretPayload struct {
 	PrivKey   string `json:"privKey"`
 }
 
-// DecodeDelivery returns the credentials an RC Secrets delivery carries, each
-// with its secret part. No secret value reaches the error.
-func DecodeDelivery(payload []byte) ([]Credential, error) {
+// DecodeDelivery returns the credential set an RC Secrets delivery carries: the
+// credentials of the request, each with its delivered secret, or else the one
+// held holds for it. The backend splits a large set over several requests, all
+// listing every credential but each with the secrets of only some, so a
+// credential with neither secret is left out until its secret arrives. No
+// secret value reaches the error.
+func DecodeDelivery(payload []byte, held map[string]Credential) ([]Credential, error) {
 	if len(payload) > maxDeliverySize {
 		return nil, errors.New("snmp credentials delivery request too large")
 	}
@@ -51,14 +55,20 @@ func DecodeDelivery(payload []byte) ([]Credential, error) {
 
 	creds := make([]Credential, 0, len(request.GetCredentials()))
 	for _, c := range request.GetCredentials() {
-		raw, found := secrets[c.GetId()]
-		if c.GetId() == "" || !found {
-			return nil, fmt.Errorf("credential %q of the delivery has no secret", c.GetName())
+		if c.GetId() == "" {
+			return nil, fmt.Errorf("credential %q of the delivery has no id", c.GetName())
 		}
 		var secret secretPayload
-		if err := json.Unmarshal(raw, &secret); err != nil {
-			// The parse error is dropped, not wrapped: it can quote the value.
-			return nil, fmt.Errorf("credential %q of the delivery has a malformed secret", c.GetName())
+		if raw, delivered := secrets[c.GetId()]; delivered {
+			if err := json.Unmarshal(raw, &secret); err != nil {
+				// The parse error is dropped, not wrapped: it can quote the value.
+				return nil, fmt.Errorf("credential %q of the delivery has a malformed secret", c.GetName())
+			}
+		} else if previous, found := held[c.GetId()]; found {
+			// A credential's secret never changes, so the one held is still valid.
+			secret = secretPayload{Community: previous.CommunityString, AuthKey: previous.AuthKey, PrivKey: previous.PrivKey}
+		} else {
+			continue
 		}
 		creds = append(creds, Credential{
 			ID:              c.GetId(),

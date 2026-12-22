@@ -46,7 +46,7 @@ func TestDecodeDeliveryJoinsSettingsAndSecrets(t *testing.T) {
 		},
 	)
 
-	creds, err := DecodeDelivery(payload)
+	creds, err := DecodeDelivery(payload, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []Credential{
 		{ID: "id-v2c", Name: "v2c-public", SNMPVersion: "2c", CommunityString: "public"},
@@ -58,11 +58,25 @@ func TestDecodeDeliveryJoinsSettingsAndSecrets(t *testing.T) {
 	}, creds)
 }
 
-func TestDecodeDeliveryRejectsACredentialWithoutSecret(t *testing.T) {
-	payload := deliveryPayload(t, nil, &ndmsecretsv1.SnmpCredential{Id: "id-v2c", Name: "v2c-public", SnmpVersion: "2c"})
+func TestDecodeDeliveryKeepsTheHeldSecretOfACredentialDeliveredEarlier(t *testing.T) {
+	// The second request of a split delivery: every credential, the secret of one.
+	payload := deliveryPayload(t,
+		map[string]string{"id-new": `{"community":"new-community"}`},
+		&ndmsecretsv1.SnmpCredential{Id: "id-held", Name: "held", SnmpVersion: "2c"},
+		&ndmsecretsv1.SnmpCredential{Id: "id-new", Name: "new", SnmpVersion: "2c"},
+		&ndmsecretsv1.SnmpCredential{Id: "id-pending", Name: "pending", SnmpVersion: "2c"},
+	)
+	held := map[string]Credential{
+		"id-held":    {ID: "id-held", Name: "held", SNMPVersion: "2c", CommunityString: "held-community"},
+		"id-deleted": {ID: "id-deleted", Name: "deleted", SNMPVersion: "2c", CommunityString: "gone"},
+	}
 
-	_, err := DecodeDelivery(payload)
-	assert.ErrorContains(t, err, `credential "v2c-public" of the delivery has no secret`)
+	creds, err := DecodeDelivery(payload, held)
+	require.NoError(t, err)
+	assert.Equal(t, []Credential{
+		{ID: "id-held", Name: "held", SNMPVersion: "2c", CommunityString: "held-community"},
+		{ID: "id-new", Name: "new", SNMPVersion: "2c", CommunityString: "new-community"},
+	}, creds, "a credential the request no longer lists is removed, one without any secret yet waits")
 }
 
 func TestDecodeDeliveryKeepsSecretsOutOfErrors(t *testing.T) {
@@ -71,13 +85,13 @@ func TestDecodeDeliveryKeepsSecretsOutOfErrors(t *testing.T) {
 		&ndmsecretsv1.SnmpCredential{Id: "id-v2c", Name: "v2c-public", SnmpVersion: "2c"},
 	)
 
-	_, err := DecodeDelivery(payload)
+	_, err := DecodeDelivery(payload, nil)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "s3cr3t")
 }
 
 func TestDecodeDeliveryRejectsMalformedPayload(t *testing.T) {
-	_, err := DecodeDelivery([]byte("not protobuf"))
+	_, err := DecodeDelivery([]byte("not protobuf"), nil)
 	assert.Error(t, err)
 }
 
