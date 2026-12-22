@@ -7,6 +7,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -113,28 +114,30 @@ func providerConfigForDirective(directive delaDirective, defaultProviderConfig c
 		if _, ok := directive.params["region"]; ok {
 			return nil, fmt.Errorf("the region parameter is not supported for provider %q", directive.provider)
 		}
-		oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
-		if !ok {
+		if _, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig); !ok {
 			return nil, fmt.Errorf("provider %q requires delegated_auth.provider: oidc", directive.provider)
 		}
-		tokenFile, _ := oidcConfig.TokenFileFor(directive.orgUUID)
-		if tokenFile == "" {
-			return nil, fmt.Errorf("provider %q requires a token file for the directive's org in delegated_auth.oidc.token_files or delegated_auth.oidc.token_file", directive.provider)
-		}
-		return &cloudauthconfig.OIDCProviderConfig{TokenFile: tokenFile}, nil
+		return providerConfigForOrg(defaultProviderConfig, directive.orgUUID)
 	default:
 		return nil, fmt.Errorf("unsupported provider %q in DELA[...] directive", directive.provider)
 	}
 }
 
 // providerConfigForOrg gives an oidc instance its org's token file; other providers share the default.
-func providerConfigForOrg(defaultProviderConfig common.ProviderConfig, orgUUID string) common.ProviderConfig {
+// It rejects token files the oidc provider would refuse, so the instance is never retried for a config error.
+func providerConfigForOrg(defaultProviderConfig common.ProviderConfig, orgUUID string) (common.ProviderConfig, error) {
 	oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
 	if !ok {
-		return defaultProviderConfig
+		return defaultProviderConfig, nil
 	}
 	tokenFile, _ := oidcConfig.TokenFileFor(orgUUID)
-	return &cloudauthconfig.OIDCProviderConfig{TokenFile: tokenFile}
+	if tokenFile == "" {
+		return nil, errors.New("the oidc provider requires a token file for the org in delegated_auth.oidc.token_files or delegated_auth.oidc.token_file")
+	}
+	if !filepath.IsAbs(tokenFile) {
+		return nil, errors.New("the org's oidc token file from delegated_auth.oidc.token_files or delegated_auth.oidc.token_file must be an absolute path")
+	}
+	return &cloudauthconfig.OIDCProviderConfig{TokenFile: tokenFile}, nil
 }
 
 // oidcTokenFileUsers records the settings that resolve to each oidc token file.
@@ -398,7 +401,8 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 	}
 	instanceProviderConfig, err := providerConfigForDirective(directive, defaultProviderConfig)
 	if err != nil {
-		log.Errorf("Failed to configure delegated auth for %s: %v", describe, err)
+		// Fails closed: a rejected directive never gets its delegated_auth.fallback_api_keys entry.
+		log.Errorf("Failed to configure delegated auth for %s: %v; no data will be sent to that endpoint", describe, err)
 		return
 	}
 	if directive.provider == cloudauthconfig.ProviderOIDC {

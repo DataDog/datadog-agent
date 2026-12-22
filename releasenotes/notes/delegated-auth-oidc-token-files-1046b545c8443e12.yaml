@@ -14,4 +14,13 @@ features:
     key (env ``DD_DELEGATED_AUTH_FALLBACK_API_KEYS`` as JSON) so that a
     ``DELA[...]`` additional endpoint for that org keeps shipping data with the
     static key until delegated authentication obtains its first key. Values may
-    use secret handles such as ``ENC[...]``.
+    use secret handles such as ``ENC[...]``. The fallback does not apply to a
+    directive the Agent rejects at startup, such as an ``oidc`` directive whose
+    org has no token file; that endpoint sends no data and the Agent logs an
+    error.
+fixes:
+  - |
+    A delegated authentication setting whose org has no OIDC token file, or whose
+    token file path is not absolute, now logs one error at startup and keeps its
+    statically configured API key, instead of retrying and logging an error
+    indefinitely.

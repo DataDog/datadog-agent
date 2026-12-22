@@ -761,6 +761,7 @@ func TestOIDCDirectiveRejectsMissingOrMismatchedConfig(t *testing.T) {
 		"no default provider":  {"DELA[org-uuid-1, oidc]", nil},
 		"aws default provider": {"DELA[org-uuid-1, oidc]", &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"}},
 		"no token file":        {"DELA[org-uuid-1, oidc]", &cloudauthconfig.OIDCProviderConfig{}},
+		"relative token file":  {"DELA[org-uuid-1, oidc]", &cloudauthconfig.OIDCProviderConfig{TokenFile: "token"}},
 		"aws region parameter": {"DELA[org-uuid-1, oidc, region=us-east-1]", &cloudauthconfig.OIDCProviderConfig{TokenFile: "/token"}},
 	}
 	for name, test := range tests {
@@ -945,9 +946,49 @@ func TestOIDCDirectiveWithoutTokenFileForItsOrg(t *testing.T) {
 	directive, ok := parseDelaDirective("DELA[org-uuid-2, oidc]")
 	require.True(t, ok)
 	_, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-1": "/tokens/org-1"}})
-	assert.ErrorContains(t, err, "requires a token file for the directive's org")
+	assert.ErrorContains(t, err, "requires a token file for the org")
 
 	cfg, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-2": "/tokens/org-2"}})
 	require.NoError(t, err)
 	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/org-2"}, cfg)
+}
+
+func TestOIDCPrimaryWithoutTokenFileForItsOrgIsSkipped(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: org-uuid-1
+  oidc:
+    token_file: ""
+    token_files:
+      org-uuid-2: /tokens/org-2
+logs_config:
+  delegated_auth:
+    org_uuid: org-uuid-2
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	require.Len(t, rec.recorded, 1, "only the org with a token file registers")
+	assert.Equal(t, "org-uuid-2", rec.recorded[0].OrgUUID)
+	assert.Equal(t, 1, strings.Count(output.String(), "\n"), output.String())
+	assert.Contains(t, output.String(), "requires a token file for the org")
+	assert.Contains(t, output.String(), "'api_key' keeps its statically configured value")
+}
+
+func TestOIDCPrimaryWithRelativeTokenFileIsSkipped(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: org-uuid-1
+  oidc:
+    token_file: tokens/default
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	assert.Empty(t, rec.recorded)
+	assert.Contains(t, output.String(), "must be an absolute path")
 }
