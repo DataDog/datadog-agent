@@ -8,6 +8,7 @@ package credentials
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,6 +106,10 @@ func TestSaveReplacesTheCredentialFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]Credential{"id-new": delivered[0]}, creds)
 
+	if runtime.GOOS == "windows" {
+		// Windows has no Unix permission bits; Go reports 0666 for any writable file.
+		return
+	}
 	info, err := os.Stat(store.Path())
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
