@@ -81,6 +81,7 @@ type WorkloadMetaCollector struct {
 	collectEC2ResourceTags            bool
 	collectPersistentVolumeClaimsTags bool
 	promoteProcessTags                bool
+	collectsAutoscalers               bool
 
 	// entityCompleteness tracks raw per-entity completeness from workloadmeta
 	// events. This is the completeness of the entity itself, without
@@ -265,6 +266,7 @@ func NewWorkloadMetaCollector(ctx context.Context, cfg config.Component, store w
 		collectEC2ResourceTags:            cfg.GetBool("ecs_collect_resource_tags_ec2"),
 		collectPersistentVolumeClaimsTags: cfg.GetBool("kubernetes_persistent_volume_claims_as_tags"),
 		promoteProcessTags:                cfg.GetBool("gpu.tracing.enabled"),
+		collectsAutoscalers:               flavor.GetFlavor() == flavor.ClusterAgent && cfg.GetBool("cluster_agent.autoscaler_tags.enabled"),
 		entityCompleteness:                make(map[workloadmeta.EntityID]bool),
 		autoscalers:                       make(map[string]workloadmeta.AutoscalerTarget),
 		autoscalersByTarget:               make(map[workloadmeta.AutoscalerTarget]map[string]workloadmeta.AutoscalerKind),

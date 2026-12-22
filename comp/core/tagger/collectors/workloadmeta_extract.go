@@ -169,9 +169,10 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 			// collector, so this only runs in the Cluster Agent.
 			//
 			// Autoscalers don't have tagger entities of their own. Their tags
-			// are added to the pods of the workloads they target and to the
-			// autoscaled workload entities used by KSM, so the pods and
-			// entities of the previous and the new target need to be updated.
+			// are added to the pods of the workloads they target, which are
+			// re-tagged as their readers, and to the autoscaled workload
+			// entities used by KSM, so the entities of the previous and the
+			// new target need to be updated.
 			autoscaler := ev.Entity.(*workloadmeta.KubernetesAutoscaler)
 			// Set events don't carry the previous target, so it comes from
 			// the index
@@ -220,7 +221,6 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 	}
 
 	if len(autoscalerTargets) > 0 {
-		tagInfos = append(tagInfos, c.retagAutoscalerDependentPods(autoscalerTargets, retagged)...)
 		tagInfos = append(tagInfos, c.handleAutoscaledWorkloads(autoscalerTargets)...)
 	}
 
@@ -243,13 +243,12 @@ func (c *WorkloadMetaCollector) tagEntity(ev workloadmeta.Event) []*types.TagInf
 }
 
 // recordDependencies records what the entity of ev was tagged from: its
-// dependencies, and the event itself for the entities that can be re-tagged
-// without an event of their own, those with dependencies and pods, which
-// autoscaler changes re-tag.
+// dependencies, and the event itself for the entities with dependencies, which
+// can be re-tagged without an event of their own.
 func (c *WorkloadMetaCollector) recordDependencies(ev workloadmeta.Event, dependencies map[dependency]struct{}) {
 	id := ev.Entity.GetID()
 	c.dependencies.replace(id, dependencies)
-	if len(dependencies) > 0 || id.Kind == workloadmeta.KindKubernetesPod {
+	if len(dependencies) > 0 {
 		c.lastEvents[id] = ev
 	} else {
 		delete(c.lastEvents, id)
@@ -337,6 +336,8 @@ func dependencyKeys(entity workloadmeta.Entity) []string {
 		if uid := kueue.JobUID(e); uid != "" {
 			return []string{kueueJobKey(e.Namespace, uid)}
 		}
+	case *workloadmeta.KubernetesAutoscaler:
+		return []string{autoscalerTargetKey(e.Target())}
 	}
 	return nil
 }
@@ -1649,33 +1650,6 @@ func addKueueSchedulerTags(workloadName, clusterQueueName string, tagList *tagli
 	tagList.AddOrchestrator(tags.SchedulerWorkload, workloadName)
 }
 
-// retagPods recomputes the tags of the pods for which affected returns true,
-// from their last event if they have one, skipping the pods already re-tagged.
-// Pod tags are computed from the entities in the store at that time, and
-// changes to those entities don't generate a new event for the pod.
-func (c *WorkloadMetaCollector) retagPods(affected func(*workloadmeta.KubernetesPod) bool, retagged map[workloadmeta.EntityID]struct{}) []*types.TagInfo {
-	var tagInfos []*types.TagInfo
-	for _, pod := range c.store.ListKubernetesPods() {
-		ev, ok := c.lastEvents[pod.EntityID]
-		if !ok {
-			ev = workloadmeta.Event{
-				Type:       workloadmeta.EventTypeSet,
-				Entity:     pod,
-				IsComplete: c.entityCompleteness[pod.EntityID],
-			}
-		}
-		if !affected(ev.Entity.(*workloadmeta.KubernetesPod)) {
-			continue
-		}
-		if _, ok := retagged[pod.EntityID]; ok {
-			continue
-		}
-		retagged[pod.EntityID] = struct{}{}
-		tagInfos = append(tagInfos, c.tagEntity(ev)...)
-	}
-	return tagInfos
-}
-
 func (c *WorkloadMetaCollector) extractTagsFromPodKAIInfo(pod *workloadmeta.KubernetesPod, tagList *taglist.TagList) {
 	// The PodGroup is the main source of information for KAI. If it is not
 	// available, fall back to the queue label of the pod.
@@ -1714,6 +1688,10 @@ func (c *WorkloadMetaCollector) getKAIPodGroupForPod(pod *workloadmeta.Kubernete
 	return podGroup
 }
 
+func autoscalerTargetKey(target workloadmeta.AutoscalerTarget) string {
+	return string(target.Kind) + "/" + target.Namespace + "/" + target.Name
+}
+
 func (c *WorkloadMetaCollector) updateAutoscalerIndex(eventType workloadmeta.EventType, autoscaler *workloadmeta.KubernetesAutoscaler) {
 	id := autoscaler.EntityID.ID
 
@@ -1750,23 +1728,12 @@ func (c *WorkloadMetaCollector) extractTagsFromPodAutoscalers(pod *workloadmeta.
 	}
 
 	// The autoscalersByTarget index is only built in the DCA
+	if c.collectsAutoscalers {
+		c.store.trackKey(workloadmeta.KindKubernetesAutoscaler, autoscalerTargetKey(target))
+	}
 	for _, kind := range c.autoscalersByTarget[target] {
 		tagList.AddLow(tags.KubeAutoscalerKind, string(kind))
 	}
-}
-
-// retagAutoscalerDependentPods recomputes the tags of the pods of the given
-// autoscaler targets. Pod tags depend on the autoscalers, but autoscaler
-// changes don't generate pod events, so the pods need to be re-tagged here.
-func (c *WorkloadMetaCollector) retagAutoscalerDependentPods(targets map[workloadmeta.AutoscalerTarget]struct{}, retagged map[workloadmeta.EntityID]struct{}) []*types.TagInfo {
-	return c.retagPods(func(pod *workloadmeta.KubernetesPod) bool {
-		target, ok := pod.AutoscalerTarget()
-		if !ok {
-			return false
-		}
-		_, affected := targets[target]
-		return affected
-	}, retagged)
 }
 
 func (c *WorkloadMetaCollector) handleAutoscaledWorkloads(targets map[workloadmeta.AutoscalerTarget]struct{}) []*types.TagInfo {
