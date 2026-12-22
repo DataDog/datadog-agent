@@ -5,6 +5,7 @@
 
 pub const DATADOG_AGENT_PROCESS: &str = "datadog-agent-process";
 pub const DATADOG_AGENT_SYSPROBE: &str = "datadog-agent-sysprobe";
+pub const DATADOG_AGENT_ACTION_EXECUTOR: &str = "datadog-agent-action-executor";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnProfile {
@@ -24,7 +25,11 @@ impl std::fmt::Display for SpawnProfile {
 impl SpawnProfile {
     pub fn profile_for(process_name: &str) -> Self {
         match process_name {
-            DATADOG_AGENT_PROCESS | DATADOG_AGENT_SYSPROBE if cfg!(windows) => Self::Privileged,
+            DATADOG_AGENT_PROCESS | DATADOG_AGENT_SYSPROBE | DATADOG_AGENT_ACTION_EXECUTOR
+                if cfg!(windows) =>
+            {
+                Self::Privileged
+            }
             _ => Self::Agent,
         }
     }
@@ -33,6 +38,19 @@ impl SpawnProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_executor_profile_matches_platform() {
+        let expected = if cfg!(windows) {
+            SpawnProfile::Privileged
+        } else {
+            SpawnProfile::Agent
+        };
+        assert_eq!(
+            SpawnProfile::profile_for("datadog-agent-action-executor"),
+            expected
+        );
+    }
 
     #[cfg(windows)]
     #[test]
@@ -74,6 +92,7 @@ mod tests {
     fn other_process_names_use_agent_profile() {
         for name in [
             "datadog-agent-action",
+            "datadog-agent-par-control",
             "datadog-agent-ddot",
             "datadog-agent-trace",
             "datadog-agent-security",

@@ -17,7 +17,9 @@ pub(crate) use identity::{Grant, RunAs};
 pub(crate) use identity::{RequestedIdentity, translate};
 pub(crate) use profile::SpawnProfile;
 #[cfg(windows)]
-pub(crate) use profile::{DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE};
+pub(crate) use profile::{
+    DATADOG_AGENT_ACTION_EXECUTOR, DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE,
+};
 pub(crate) use request::SpawnRequest;
 pub(crate) use stdio::StdioSetting;
 #[cfg(all(test, unix))]

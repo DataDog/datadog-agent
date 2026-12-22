@@ -201,13 +201,13 @@ func (s *windowsPARSplitLifecycleSuite) TestExecutorPipeAdmitsOnlyIntendedAccoun
 
 	s.T().Logf("executor pipe security descriptor: %s", probe.SDDL)
 	s.Require().NotEmpty(probe.AgentSID)
-	s.Require().Equal(probe.AgentSID, probe.ExecutorSID, "the executor must run as the Agent account")
+	s.Require().Equal("S-1-5-18", probe.ExecutorSID, "the executor must run as LocalSystem")
 	s.Require().False(probe.AgentIsAdmin,
 		"the Agent account is an administrator, so this run cannot show the non-admin path works")
 
-	// The OWNER RIGHTS entry applies to the owner, which must be the Agent
-	// account for the executor to create further pipe instances.
-	s.Equal(probe.AgentSID, probe.Owner, "the executor pipe should be owned by the Agent account")
+	// LocalSystem creates the pipe using its token's default owner.
+	s.Contains([]string{"S-1-5-18", "S-1-5-32-544"}, probe.Owner,
+		"the executor pipe should be owned by LocalSystem or Administrators")
 	s.True(probe.Protected, "the pipe DACL must not inherit entries")
 	grants := map[string]int64{}
 	for _, ace := range probe.ACEs {
