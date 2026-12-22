@@ -488,8 +488,8 @@ func (s *upgradeScenarioSuite) TestUpgradeRemovesRetiredIntegrationConfigs() {
 		retiredDefault = retiredDir + "/conf.yaml.default"
 		userConfig     = retiredDir + "/conf.yaml"
 	)
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",

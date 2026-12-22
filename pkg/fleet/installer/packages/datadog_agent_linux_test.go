@@ -321,8 +321,7 @@ func TestSysVAndUpstartServicesStartProcmgr(t *testing.T) {
 
 func TestRetiredIntegrationConfigPathsAreDefaultConfigs(t *testing.T) {
 	require.NotEmpty(t, retiredIntegrationConfigPaths)
-	for _, p := range retiredIntegrationConfigPaths {
-		path := string(p)
+	for _, path := range retiredIntegrationConfigPaths {
 		assert.True(t, strings.HasPrefix(path, "conf.d/"), "%s must be below conf.d", path)
 		assert.True(t, strings.HasSuffix(path, ".yaml.default"), "%s must be a package-owned default config", path)
 		assert.NotContains(t, path, "*", "%s must name one file, not a pattern", path)
@@ -344,9 +343,9 @@ func TestRetiredIntegrationConfigPathsKeepUserConfigs(t *testing.T) {
 		require.NoError(t, os.WriteFile(fullPath, []byte("instances:\n  - {}\n"), 0644))
 	}
 
-	require.NoError(t, retiredIntegrationConfigPaths.EnsureAbsent(context.Background(), configDir))
+	removeRetiredIntegrationConfigs(configDir)
 	// A second run, as on the next upgrade, finds nothing to remove.
-	require.NoError(t, retiredIntegrationConfigPaths.EnsureAbsent(context.Background(), configDir))
+	removeRetiredIntegrationConfigs(configDir)
 
 	for path, removed := range files {
 		_, err := os.Stat(filepath.Join(configDir, path))
@@ -357,4 +356,43 @@ func TestRetiredIntegrationConfigPathsKeepUserConfigs(t *testing.T) {
 		}
 	}
 	assert.DirExists(t, filepath.Join(configDir, "conf.d/service_discovery.d"), "the directory holds a user config and must be kept")
+}
+
+func TestRemoveRetiredIntegrationConfigsKeepsDirectories(t *testing.T) {
+	configDir := t.TempDir()
+	// An unexpected directory at a retired path must not be deleted recursively.
+	userFile := filepath.Join(configDir, "conf.d/service_discovery.d/conf.yaml.default/keep.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(userFile), 0755))
+	require.NoError(t, os.WriteFile(userFile, []byte("instances:\n  - {}\n"), 0644))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, userFile)
+}
+
+func TestRemoveRetiredIntegrationConfigsStaysInConfigDir(t *testing.T) {
+	configDir := t.TempDir()
+	outsideDir := t.TempDir()
+	// A symlinked parent pointing out of the config directory must not be followed.
+	outsideFile := filepath.Join(outsideDir, "conf.yaml.default")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("instances:\n  - {}\n"), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(configDir, "conf.d"), 0755))
+	require.NoError(t, os.Symlink(outsideDir, filepath.Join(configDir, "conf.d/service_discovery.d")))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, outsideFile)
+}
+
+func TestRemoveRetiredIntegrationConfigsSkipsSymlinkedDirectories(t *testing.T) {
+	configDir := t.TempDir()
+	// A retired integration directory symlinked to an active one must not be cleaned up.
+	activeFile := filepath.Join(configDir, "conf.d/discovery.d/conf.yaml.default")
+	require.NoError(t, os.MkdirAll(filepath.Dir(activeFile), 0755))
+	require.NoError(t, os.WriteFile(activeFile, []byte("instances:\n  - {}\n"), 0644))
+	require.NoError(t, os.Symlink("discovery.d", filepath.Join(configDir, "conf.d/service_discovery.d")))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, activeFile)
 }
