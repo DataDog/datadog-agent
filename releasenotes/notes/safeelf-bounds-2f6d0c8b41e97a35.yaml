@@ -1,0 +1,4 @@
+---
+security:
+  - |
+    Improve how the Agent handles malformed ELF files.

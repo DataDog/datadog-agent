@@ -32,11 +32,13 @@ import (
 	"debug/elf" //nolint:depguard
 	"fmt"
 	"io"
+	"os"
 )
 
 // File is a safe wrapper around *elf.File that handles any panics in parsing
 type File struct {
 	*elf.File
+	closer io.Closer // of a file that Open opened
 }
 
 // NewFile reads an ELF safely.
@@ -45,6 +47,9 @@ type File struct {
 // there are a bunch of unfixed bugs in debug/elf.
 //
 // https://github.com/golang/go/issues?q=is%3Aissue+is%3Aopen+debug%2Felf+in%3Atitle
+//
+// It refuses a file whose headers or section names are far larger than those of
+// a linked file, or whose table of section names is compressed.
 func NewFile(r io.ReaderAt) (safe *File, err error) {
 	defer func() {
 		r := recover()
@@ -56,35 +61,45 @@ func NewFile(r io.ReaderAt) (safe *File, err error) {
 		err = fmt.Errorf("reading ELF file panicked: %s", r)
 	}()
 
-	file, err := elf.NewFile(r)
+	checked, err := check(r)
 	if err != nil {
 		return nil, err
 	}
+	file, err := elf.NewFile(checked)
+	if err != nil {
+		return nil, err
+	}
+	checked.parts = nil
 
-	return &File{file}, nil
+	return &File{File: file}, nil
 }
 
 // Open reads an ELF from a file.
 //
-// It works like NewFile, with the exception that safe.Close will
-// close the underlying file.
-func Open(path string) (safe *File, err error) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-
-		safe = nil
-		err = fmt.Errorf("reading ELF file panicked: %s", r)
-	}()
-
-	file, err := elf.Open(path)
+// It works like NewFile, with the exception that Close closes the file.
+func Open(path string) (*File, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
+	file, err := NewFile(f)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	file.closer = f
+	return file, nil
+}
 
-	return &File{file}, nil
+// Close closes the underlying file of a File that Open returned. It leaves the
+// reader of one that NewFile returned to the caller.
+func (se *File) Close() error {
+	if se.closer == nil {
+		return nil
+	}
+	err := se.closer.Close()
+	se.closer = nil
+	return err
 }
 
 // Symbols is the safe version of elf.File.Symbols.
