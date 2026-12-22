@@ -1,8 +1,18 @@
 ---
-fixes:
+upgrade:
   - |
     On Linux, the standalone DogStatsD package (``datadog-dogstatsd``) now ships
     an ``.install_root`` marker, so DogStatsD resolves its install directory
     (``/opt/datadog-dogstatsd``) from its own location instead of falling back
-    to the Agent's ``/opt/datadog-agent``. Its ``run_path`` now defaults to
-    ``/opt/datadog-dogstatsd/run``.
+    to the Agent's ``/opt/datadog-agent``. This matters on hosts that also have
+    the full Agent installed:
+
+    - ``run_path`` now defaults to ``/opt/datadog-dogstatsd/run``, so
+      ``forwarder_storage_path`` defaults to
+      ``/opt/datadog-dogstatsd/run/transactions_to_retry``. Payloads stored for
+      retry under ``/opt/datadog-agent/run/transactions_to_retry`` are not sent.
+    - When ``secret_backend_type`` or ``multi_secret_backends`` is set,
+      DogStatsD looks for ``secret-generic-connector`` under
+      ``/opt/datadog-dogstatsd/embedded/bin``, which the DogStatsD package does
+      not ship. Copy it there from ``/opt/datadog-agent/embedded/bin`` to keep
+      using the embedded secret backends.
