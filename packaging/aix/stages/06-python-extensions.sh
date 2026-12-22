@@ -239,9 +239,12 @@ else
     # (which was compiled with AIX fixes) rather than from a fresh isolated build
     # that would fail with AIX TLS error 0509-187.
     # ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
+    # maturin is pinned: >=1.17 locks rustix 1.1.6, which does not compile on
+    # AIX (XTABS i32/u32 mismatch, fixed in rustix 1.1.7); lift the pin once a
+    # maturin release ships a fixed rustix.
     log "Pre-installing maturin (required for --no-build-isolation cryptography build)"
     ARFLAGS="" \
-        $PIP install "maturin>=1,<2"
+        $PIP install "maturin==1.16.0"
     log "maturin installed"
 
     # Throwaway pip cache: the default one may hold a wheel built by an older
