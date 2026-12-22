@@ -92,6 +92,8 @@ type Server struct {
 
 	par *parServerState
 	rc  *rcServerState
+
+	metadataLimits *metadataLimits
 }
 
 // NewServer creates a new fakeintake server and starts it on localhost:port
@@ -105,6 +107,7 @@ func NewServer(options ...Option) *Server {
 		retention:                 15 * time.Minute,
 		responseOverridesMutex:    sync.RWMutex{},
 		responseOverridesByMethod: newResponseOverrides(),
+		metadataLimits:            newMetadataLimits(),
 		server: http.Server{
 			Addr: "0.0.0.0:0",
 		},
@@ -141,6 +144,8 @@ func NewServer(options ...Option) *Server {
 	mux.HandleFunc("/fakeintake/flushPayloads", fi.handleFlushPayloads)
 
 	mux.HandleFunc("/fakeintake/configure/override", fi.handleConfigureOverride)
+	mux.HandleFunc("/fakeintake/configure/metadatalimit", fi.handleConfigureMetadataLimit)
+	mux.HandleFunc("/fakeintake/metadatalimit/stats", fi.handleGetMetadataLimitStats)
 
 	// PAR (Private Action Runner) enrollment and OPMS simulation.
 	mux.HandleFunc("/api/unstable/on_prem_runners", fi.handlePAREnroll)
@@ -514,17 +519,34 @@ func (fi *Server) handleDatadogPostRequest(w http.ResponseWriter, req *http.Requ
 		writeHTTPResponse(w, response)
 		return nil
 	}
+	encoding := req.Header.Get("Content-Encoding")
+	if req.URL.Path == "/support/flare" || encoding == "" {
+		encoding = req.Header.Get("Content-Type")
+	}
+	contentType := req.Header.Get("Content-Type")
+
+	// A payload over the metadata limit of its endpoint is rejected before it is stored, as the intake does.
+	limitHeader, rejected, err := fi.metadataLimits.check(req.URL.Path, payload, req.Header.Get("Content-Encoding"))
+	if err != nil {
+		writeHTTPResponse(w, withHeader(buildErrorResponse(err), api.MetadataLimitHeader, limitHeader))
+		return nil
+	}
+	if rejected {
+		writeHTTPResponse(w, withHeader(updateResponseFromData(httpResponse{
+			statusCode:  http.StatusRequestEntityTooLarge,
+			contentType: "application/json",
+			data:        errorResponseBody{Errors: []string{"payload too large"}},
+		}), api.MetadataLimitHeader, limitHeader))
+		return nil
+	}
+
+	// Only payloads the intake would accept are forwarded.
 	if fi.dddevForward {
 		err := fi.forwardRequestToDDDev(req, payload)
 		if err != nil {
 			log.Printf("Error forwarding request on endpoint %v to DDDev: %v", req.URL.Path, err)
 		}
 	}
-	encoding := req.Header.Get("Content-Encoding")
-	if req.URL.Path == "/support/flare" || encoding == "" {
-		encoding = req.Header.Get("Content-Type")
-	}
-	contentType := req.Header.Get("Content-Type")
 
 	apiKey := fi.extractDatadogAPIKey(req)
 	err = fi.store.AppendPayload(req.URL.Path, apiKey, payload, encoding, contentType, collectTime)
@@ -536,6 +558,9 @@ func (fi *Server) handleDatadogPostRequest(w http.ResponseWriter, req *http.Requ
 	}
 
 	if response, ok := fi.getResponseFromURLPath(http.MethodPost, req.URL.Path); ok {
+		if limitHeader != "" {
+			response = withHeader(response, api.MetadataLimitHeader, limitHeader)
+		}
 		writeHTTPResponse(w, response)
 		return nil
 	}
@@ -714,6 +739,7 @@ func (fi *Server) handleConfigureOverride(w http.ResponseWriter, req *http.Reque
 		statusCode:  payload.StatusCode,
 		contentType: payload.ContentType,
 		body:        payload.Body,
+		headers:     payload.Headers,
 	})
 
 	writeHTTPResponse(w, httpResponse{

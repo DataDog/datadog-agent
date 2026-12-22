@@ -10,7 +10,7 @@ them via a query API so tests can assert on agent output.
 
 ```
 test/fakeintake/
-├── api/              # Shared types (Payload, ResponseOverride)
+├── api/              # Shared types (Payload, ResponseOverride, MetadataLimit)
 ├── aggregator/       # Payload parsers — one per Datadog endpoint
 ├── client/           # Go client library used by E2E tests
 ├── server/           # HTTP server + in-memory store
@@ -94,6 +94,30 @@ keeps the bubble from becoming idle, so serve and query fakeintake over an in-me
 origin its clients reach it at, and `client.WithHTTPTransport(transport)` sends every client request,
 control requests included, with a transport dialing that listener. See
 `client/in_memory_listener_test.go`.
+
+## Metadata payload size limits
+
+Fakeintake can advertise and apply metadata payload size limits on an endpoint, as the intake does
+with the `DD-Max-Metadata-Payload-Size` response header (`api.MetadataLimitHeader`). Once a limit is
+set, every response to a POST on the endpoint carries the header. In `enforce` mode a payload over a limit is
+rejected with HTTP 413 before it is stored; in `report` mode it is stored and counted as over the
+limit. The uncompressed size is measured after decoding the body per its `Content-Encoding`.
+
+| Route | Purpose |
+|-------|---------|
+| `POST /fakeintake/configure/metadatalimit` | Set (or, without `uncompressed` nor `header`, remove) the limit of an endpoint and reset its stats |
+| `GET  /fakeintake/metadatalimit/stats?endpoint=<path>` | Accepted, rejected and over-limit counts, largest sizes received |
+
+```go
+err := fakeintake.ConfigureMetadataLimit(api.MetadataLimit{
+    Endpoint: "/api/v1/metadata", Uncompressed: 1 << 20, Mode: api.MetadataLimitModeEnforce,
+})
+stats, err := fakeintake.GetMetadataLimitStats("/api/v1/metadata")
+```
+
+`MetadataLimit.Header` sends a raw header value (to test malformed values), and
+`ResponseOverride.Headers` adds headers to an overridden response. CLI:
+`fakeintakectl metadata-limit set|stats`.
 
 ## Private Action Runner
 
