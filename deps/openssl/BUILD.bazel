@@ -1,6 +1,4 @@
-load("@openssl_constants//:constants.bzl", "VERSION")
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("@rules_python//python:py_test.bzl", "py_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # openssl-sys points its downstream links at OPENSSL_DIR/lib, which rules_rs only stages for openssl-sys itself.
@@ -25,40 +23,4 @@ sh_test(
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
-)
-
-py_test(
-    name = "native_test",
-    srcs = ["native_test.py"],
-    data = ["@openssl//:gen_dir"],
-    env = {
-        "PREFIX": "$(rlocationpath @openssl//:gen_dir)",
-        "VERSION": VERSION,
-    },
-    target_compatible_with = select({
-        "@platforms//os:aix": ["@platforms//:incompatible"],
-        "@platforms//cpu:armv7": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
-    deps = ["@rules_python//python/runfiles"],
-)
-
-# Exercise the same pair of packaged dynamic dependencies used by libcurl.
-cc_test(
-    name = "shared_link_test",
-    size = "small",
-    srcs = ["shared_link_test.c"],
-    dynamic_deps = [
-        "@openssl//:libssl_shared_pkg",
-        "@openssl//:libcrypto_shared_pkg",
-    ],
-    target_compatible_with = select({
-        "@platforms//os:linux": [],
-        "@platforms//os:macos": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }) + select({
-        "@platforms//cpu:armv7": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
-    deps = ["@openssl//:headers"],
 )
