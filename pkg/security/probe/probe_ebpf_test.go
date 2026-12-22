@@ -1405,3 +1405,89 @@ func TestSelectTCAttachMode(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveFailedSyscallNullFile(t *testing.T) {
+	newTestFieldHandlers := func(t *testing.T) *EBPFFieldHandlers {
+		t.Helper()
+		mr, err := mount.NewResolver(&statsd.NoOpClient{}, nil, mount.ResolverOpts{})
+		require.NoError(t, err)
+		return &EBPFFieldHandlers{
+			resolvers: &resolvers.EBPFResolvers{
+				MountResolver: mr,
+				PathResolver: &coldBasenamePathResolver{
+					dentryErr: &path.ErrPathResolution{Err: assert.AnError},
+				},
+			},
+		}
+	}
+
+	t.Run("failed mkdir with null path key does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EACCES)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		assert.True(t, ev.Mkdir.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.Mkdir.File))
+		assert.Equal(t, model.UnknownFS, fh.ResolveFileFilesystem(ev, &ev.Mkdir.File))
+		assert.NoError(t, ev.Mkdir.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+
+	t.Run("failed load_module with null path key does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.LoadModuleEventType)
+		ev.LoadModule.Retval = -int64(unix.EPERM)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.LoadModule.File))
+		assert.True(t, ev.LoadModule.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.LoadModule.File))
+		assert.Equal(t, model.UnknownFS, fh.ResolveFileFilesystem(ev, &ev.LoadModule.File))
+		assert.NoError(t, ev.LoadModule.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+
+	t.Run("successful mkdir with null path key still reports path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = 0
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.Mkdir.File.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+
+	t.Run("failed mkdir with non-null path key still reports path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EEXIST)
+		ev.Mkdir.File.PathKey = model.PathKey{Inode: 42, MountID: 25}
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.Mkdir.File.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+
+	t.Run("failed mkdir still reports path resolution error on process file", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EACCES)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.ProcessContext.Process.FileEvent))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.ProcessContext.Process.FileEvent.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+}

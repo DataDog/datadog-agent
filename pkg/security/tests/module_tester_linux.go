@@ -743,6 +743,9 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 		testMod.opts.dynamicOpts = opts.dynamicOpts
 		testMod.opts.staticOpts = opts.staticOpts
 		testMod.proFile = proFile
+		if testMod.cws != nil {
+			testMod.cws.SendStats()
+		}
 		testMod.statsdClient.Flush()
 
 		if opts.staticOpts.preStartCallback != nil {
@@ -762,6 +765,9 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 		testMod.t = t
 		testMod.opts.dynamicOpts = opts.dynamicOpts
 		testMod.proFile = proFile
+		if testMod.cws != nil {
+			testMod.cws.SendStats()
+		}
 		testMod.statsdClient.Flush()
 
 		if !disableTracePipe && !ebpfLessEnabled {
@@ -1075,6 +1081,9 @@ func (tm *testModule) validateSyscallsInFlight() {
 func (tm *testModule) ValidateEndOfTest(zombieCheck bool) {
 	if !tm.opts.staticOpts.disableRuntimeSecurity {
 		tm.eventMonitor.SendStats()
+		if tm.cws != nil {
+			tm.cws.SendStats()
+		}
 	}
 
 	if !tm.opts.dynamicOpts.disableAbnormalPathCheck {

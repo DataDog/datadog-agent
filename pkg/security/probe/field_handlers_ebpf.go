@@ -98,6 +98,10 @@ func (fh *EBPFFieldHandlers) ResolveProcessCacheEntryFromPID(pid uint32) *model.
 // ResolveFilePath resolves the inode to a full path
 func (fh *EBPFFieldHandlers) ResolveFilePath(ev *model.Event, f *model.FileEvent) string {
 	if !f.IsPathnameStrResolved && len(f.PathnameStr) == 0 {
+		if isFailedSyscallNullFile(ev, f) {
+			f.SetPathnameStr("")
+			return f.PathnameStr
+		}
 		path, mountPath, source, origin, err := fh.resolvers.PathResolver.ResolveFullFilePath(&f.FileFields, &ev.PIDContext)
 		if err != nil {
 			ev.SetPathResolutionError(f, err)
@@ -139,6 +143,8 @@ func (fh *EBPFFieldHandlers) ResolveFileFilesystem(ev *model.Event, f *model.Fil
 	if f.Filesystem == "" {
 		if f.IsFileless() {
 			f.Filesystem = model.TmpFS
+		} else if isFailedSyscallNullFile(ev, f) {
+			f.Filesystem = model.UnknownFS
 		} else {
 			fs, err := fh.resolvers.MountResolver.ResolveFilesystem(f.FileFields.MountID, ev.PIDContext.Pid)
 			if err != nil && f.PathResolutionError == nil {
@@ -148,6 +154,45 @@ func (fh *EBPFFieldHandlers) ResolveFileFilesystem(ev *model.Event, f *model.Fil
 		}
 	}
 	return f.Filesystem
+}
+
+func isFailedSyscallNullFile(ev *model.Event, f *model.FileEvent) bool {
+	if ev == nil || !f.PathKey.IsNull() {
+		return false
+	}
+	switch ev.GetEventType() {
+	case model.FileOpenEventType:
+		return ev.Open.Retval < 0 && f == &ev.Open.File
+	case model.FileMkdirEventType:
+		return ev.Mkdir.Retval < 0 && f == &ev.Mkdir.File
+	case model.FileRmdirEventType:
+		return ev.Rmdir.Retval < 0 && f == &ev.Rmdir.File
+	case model.FileUnlinkEventType:
+		return ev.Unlink.Retval < 0 && f == &ev.Unlink.File
+	case model.FileRenameEventType:
+		return ev.Rename.Retval < 0 && (f == &ev.Rename.Old || f == &ev.Rename.New)
+	case model.FileChdirEventType:
+		return ev.Chdir.Retval < 0 && f == &ev.Chdir.File
+	case model.FileChmodEventType:
+		return ev.Chmod.Retval < 0 && f == &ev.Chmod.File
+	case model.FileChownEventType:
+		return ev.Chown.Retval < 0 && f == &ev.Chown.File
+	case model.FileUtimesEventType:
+		return ev.Utimes.Retval < 0 && f == &ev.Utimes.File
+	case model.FileLinkEventType:
+		return ev.Link.Retval < 0 && (f == &ev.Link.Source || f == &ev.Link.Target)
+	case model.FileSetXAttrEventType:
+		return ev.SetXAttr.Retval < 0 && f == &ev.SetXAttr.File
+	case model.FileRemoveXAttrEventType:
+		return ev.RemoveXAttr.Retval < 0 && f == &ev.RemoveXAttr.File
+	case model.MMapEventType:
+		return ev.MMap.Retval < 0 && f == &ev.MMap.File
+	case model.LoadModuleEventType:
+		return ev.LoadModule.Retval < 0 && f == &ev.LoadModule.File
+	case model.SpliceEventType:
+		return ev.Splice.Retval < 0 && f == &ev.Splice.File
+	}
+	return false
 }
 
 // filesystemResolutionError returns the error of a filesystem that couldn't be resolved, not critical on a
