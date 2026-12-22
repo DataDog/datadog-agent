@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -87,11 +88,11 @@ func newResultKey(t *testing.T) (hpke.PrivateKey, encryptioncontext.ResponseKey)
 	}
 }
 
-func openOAuth2Tokens(t *testing.T, privateKey hpke.PrivateKey, sealed []byte) encryptioncontext.OAuth2TokenResponse {
+func openOAuth2Tokens(t *testing.T, privateKey hpke.PrivateKey, sealed []byte) oauth2TokenResponse {
 	t.Helper()
 	plaintext, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-oauth2-token-response"), sealed)
 	require.NoError(t, err)
-	var response encryptioncontext.OAuth2TokenResponse
+	var response oauth2TokenResponse
 	require.NoError(t, json.Unmarshal(plaintext, &response))
 	return response
 }
@@ -105,8 +106,8 @@ func newRefreshTask(apiURL string, withSink bool) *types.Task {
 	task := newRequestTask(map[string]interface{}{"verb": "GET", "url": apiURL + "/resource"})
 	task.Data.ID = "task-1"
 	task.Data.Attributes.SecDatadogHeaderValue = "sec-value"
-	if withSink {
-		task.EnableSystemsOutput()
+	if !withSink {
+		task.DisableSystemsOutput()
 	}
 	return task
 }
@@ -232,7 +233,7 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 				assert.Zero(t, api.calls(), "the user's request must not be sent")
 			}
 			if test.wantSealed {
-				assert.Equal(t, encryptioncontext.OAuth2TokenResponse{
+				assert.Equal(t, oauth2TokenResponse{
 					Version: 1, TaskID: "task-1", Status: test.idpStatus, Body: test.idpBody,
 				}, openOAuth2Tokens(t, privateKey, task.SystemsOutput().GetSealedOAuth2Tokens()))
 			} else {
@@ -368,4 +369,69 @@ func TestOAuth2RefreshValuesAreNotTemplateVariables(t *testing.T) {
 			assert.NotContains(t, value, testClientSecret)
 		}
 	}
+}
+
+func TestSealOAuth2TokenResponse(t *testing.T) {
+	privateKey, err := hpke.DHKEM(ecdh.P256()).GenerateKey()
+	require.NoError(t, err)
+	publicKey, err := encryptioncontext.ParseResponseKey(encryptioncontext.ResponseKey{
+		KeyType:   encryptioncontext.KeyTypeHPKE,
+		PublicKey: base64.StdEncoding.EncodeToString(privateKey.PublicKey().Bytes()),
+	})
+	require.NoError(t, err)
+	plaintext, err := json.Marshal(oauth2TokenResponse{Version: oauth2TokenResponseVersion, TaskID: "task-1", Status: 200, Body: `{"access_token":"at"}`})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"v":1,"task_id":"task-1","status":200,"body":"{\"access_token\":\"at\"}"}`, string(plaintext))
+
+	ciphertext, err := encryptioncontext.Seal(publicKey, oauth2TokenResponseHPKEInfo, plaintext)
+	require.NoError(t, err)
+	opened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-oauth2-token-response"), ciphertext)
+	require.NoError(t, err)
+	require.Equal(t, plaintext, opened)
+
+	for _, info := range [][]byte{[]byte("dd-par-http-request-raw-response"), []byte("dd-par-per-task-secret-input")} {
+		_, err = hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, ciphertext)
+		require.Error(t, err)
+	}
+}
+
+// The same vector is checked by the opening side in wf-actions-server.
+func TestOAuth2TokenResponseGoldenVector(t *testing.T) {
+	raw, err := os.ReadFile("testdata/oauth2_token_response_vector.json")
+	require.NoError(t, err)
+	var vector struct {
+		PrivateKey string `json:"private_key_b64"`
+		PublicKey  string `json:"public_key_b64"`
+		TaskID     string `json:"task_id"`
+		Sealed     string `json:"sealed_b64"`
+		Plaintext  string `json:"plaintext_json"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &vector))
+
+	keyBytes, err := base64.StdEncoding.DecodeString(vector.PrivateKey)
+	require.NoError(t, err)
+	privateKey, err := hpke.DHKEM(ecdh.P256()).NewPrivateKey(keyBytes)
+	require.NoError(t, err)
+	require.Equal(t, vector.PublicKey, base64.StdEncoding.EncodeToString(privateKey.PublicKey().Bytes()))
+	ciphertext, err := base64.StdEncoding.DecodeString(vector.Sealed)
+	require.NoError(t, err)
+	opened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), oauth2TokenResponseHPKEInfo, ciphertext)
+	require.NoError(t, err)
+	require.Equal(t, vector.Plaintext, string(opened))
+
+	var response oauth2TokenResponse
+	require.NoError(t, json.Unmarshal(opened, &response))
+	require.Equal(t, oauth2TokenResponse{
+		Version: 1, TaskID: vector.TaskID, Status: 200,
+		Body: `{"access_token":"at-test","refresh_token":"rt-test","expires_in":300}`,
+	}, response)
+
+	// A fresh seal to the vector's public key opens the same way.
+	publicKey, err := encryptioncontext.ParseResponseKey(encryptioncontext.ResponseKey{KeyType: encryptioncontext.KeyTypeHPKE, PublicKey: vector.PublicKey})
+	require.NoError(t, err)
+	ciphertext, err = encryptioncontext.Seal(publicKey, oauth2TokenResponseHPKEInfo, opened)
+	require.NoError(t, err)
+	reopened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), oauth2TokenResponseHPKEInfo, ciphertext)
+	require.NoError(t, err)
+	require.Equal(t, opened, reopened)
 }

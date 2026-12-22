@@ -23,7 +23,6 @@ dd_agent_go_test(
         "encrypt_test.go",
         "store_test.go",
     ],
-    data = glob(["testdata/**"]),
     embed = [":encryptioncontext"],
     deps = [
         "//pkg/privateactionrunner/libs/runnerkey",

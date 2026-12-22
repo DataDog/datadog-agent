@@ -36,6 +36,7 @@ dd_agent_go_test(
         "raw_request_test.go",
         "request_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":http"],
     deps = [
         "//pkg/config/mock",

@@ -23,7 +23,8 @@ type Task struct {
 	} `json:"data,omitempty"`
 	Raw []byte `json:"-"`
 
-	systemsOutput *SystemsOutput
+	systemsOutput         SystemsOutput
+	systemsOutputDisabled bool
 }
 
 // SystemsOutput is what a task returns to Datadog beside its action's result.
@@ -40,17 +41,17 @@ func (o *SystemsOutput) GetSealedOAuth2Tokens() []byte {
 	return o.SealedOAuth2Tokens
 }
 
-// EnableSystemsOutput is called by runners that send the SystemsOutput with the task result.
-func (task *Task) EnableSystemsOutput() {
-	task.systemsOutput = &SystemsOutput{}
+// DisableSystemsOutput is called by runners that can't send the SystemsOutput with the task result.
+func (task *Task) DisableSystemsOutput() {
+	task.systemsOutputDisabled = true
 }
 
-// SystemsOutput is nil when the task's runner doesn't send one.
+// SystemsOutput is nil when the task's runner can't send one.
 func (task *Task) SystemsOutput() *SystemsOutput {
-	if task == nil {
+	if task == nil || task.systemsOutputDisabled {
 		return nil
 	}
-	return task.systemsOutput
+	return &task.systemsOutput
 }
 
 type Attributes struct {

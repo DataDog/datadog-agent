@@ -17,10 +17,6 @@ import (
 // match the value used by the opening side (partransport) byte-for-byte.
 var responseHPKEInfo = []byte("dd-par-http-request-raw-response")
 
-// oauth2TokenResponseHPKEInfo separates sealed OAuth2 token responses from other
-// sealed responses. It must match the opening side (wf-actions-server) byte-for-byte.
-var oauth2TokenResponseHPKEInfo = []byte("dd-par-oauth2-token-response")
-
 // ResponseKey is a caller-held public key a response is sealed to.
 type ResponseKey struct {
 	KeyType   string `json:"keyType"`
@@ -45,34 +41,18 @@ func ParseResponseKey(key ResponseKey) (hpke.PublicKey, error) {
 
 // SealResponse seals plaintext to publicKey and returns it base64-encoded.
 func SealResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
-	sealed, err := seal(publicKey, responseHPKEInfo, plaintext)
+	sealed, err := Seal(publicKey, responseHPKEInfo, plaintext)
 	if err != nil {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// SealOAuth2TokenResponse seals an OAuth2 token endpoint response to publicKey.
-func SealOAuth2TokenResponse(publicKey hpke.PublicKey, plaintext []byte) ([]byte, error) {
-	return seal(publicKey, oauth2TokenResponseHPKEInfo, plaintext)
-}
-
-func seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) ([]byte, error) {
+// Seal seals plaintext to publicKey. info keeps one kind of sealed payload from opening as another.
+func Seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) ([]byte, error) {
 	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, plaintext)
 	if err != nil {
 		return nil, fmt.Errorf("failed to seal response: %w", err)
 	}
 	return sealed, nil
-}
-
-// OAuth2TokenResponseVersion is the version of OAuth2TokenResponse.
-const OAuth2TokenResponseVersion = 1
-
-// OAuth2TokenResponse is the plaintext of a sealed OAuth2 token endpoint response.
-// TaskID binds it to the task that refreshed the token.
-type OAuth2TokenResponse struct {
-	Version int    `json:"v"`
-	TaskID  string `json:"task_id"`
-	Status  int    `json:"status"`
-	Body    string `json:"body"`
 }

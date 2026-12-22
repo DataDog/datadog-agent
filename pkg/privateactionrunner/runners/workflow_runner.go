@@ -235,8 +235,6 @@ func (n *WorkflowRunner) handleTask(ctx context.Context, preparedTask *PreparedW
 	defer heartbeatCancel()
 	go n.startHeartbeat(heartbeatCtx, task, logger)
 
-	task.EnableSystemsOutput()
-
 	output, err := n.taskExecutor.RunPrepared(taskCtx, preparedTask)
 
 	if err == nil {

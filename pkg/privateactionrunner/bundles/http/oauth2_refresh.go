@@ -36,6 +36,22 @@ const (
 	oauth2RefreshFailedMessage   = "The OAuth2 access token of this connection could not be refreshed. Check that the runner can reach the connection's token URL, then sign in to the connection again."
 )
 
+// oauth2TokenResponseHPKEInfo keeps sealed OAuth2 token responses from opening as
+// other sealed payloads. It must match the opening side (wf-actions-server) byte-for-byte.
+var oauth2TokenResponseHPKEInfo = []byte("dd-par-oauth2-token-response")
+
+// oauth2TokenResponseVersion is the version of oauth2TokenResponse.
+const oauth2TokenResponseVersion = 1
+
+// oauth2TokenResponse is the plaintext of a sealed OAuth2 token endpoint response.
+// TaskID binds it to the task that refreshed the token.
+type oauth2TokenResponse struct {
+	Version int    `json:"v"`
+	TaskID  string `json:"task_id"`
+	Status  int    `json:"status"`
+	Body    string `json:"body"`
+}
+
 // Refresh errors are fixed strings: the token endpoint body and the request carry secrets.
 var (
 	errOAuth2RefreshFailed   = errors.New("OAuth2 token refresh failed")
@@ -113,8 +129,8 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 		return "", unsealableResponseError(resp.StatusCode)
 	}
 
-	plaintext, err := json.Marshal(encryptioncontext.OAuth2TokenResponse{
-		Version: encryptioncontext.OAuth2TokenResponseVersion,
+	plaintext, err := json.Marshal(oauth2TokenResponse{
+		Version: oauth2TokenResponseVersion,
 		TaskID:  task.Data.ID,
 		Status:  resp.StatusCode,
 		Body:    string(body),
@@ -122,7 +138,7 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	if err != nil {
 		return "", errOAuth2RefreshFailed
 	}
-	sealed, err := encryptioncontext.SealOAuth2TokenResponse(resultKey, plaintext)
+	sealed, err := encryptioncontext.Seal(resultKey, oauth2TokenResponseHPKEInfo, plaintext)
 	if err != nil {
 		return "", errOAuth2RefreshFailed
 	}
