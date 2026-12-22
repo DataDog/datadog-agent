@@ -490,8 +490,35 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 		return err
 	}
 
+	if errors.Is(err, context.DeadlineExceeded) {
+		d.writeFallbackForUnattemptedInstance(params)
+	}
 	d.startStartupRecovery(params, err)
 	return nil
+}
+
+// writeFallbackForUnattemptedInstance covers an instance whose turn never came within the startup deadline.
+// It registers the instance so that the retry can find the fallback key it has to replace.
+func (d *delegatedAuthComponent) writeFallbackForUnattemptedInstance(params delegatedauth.InstanceParams) {
+	if params.FallbackAPIKey == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.instances[params.APIKeyConfigKey] != nil {
+		d.mu.Unlock()
+		return
+	}
+	if d.config == nil {
+		d.config = params.Config
+	}
+	instance := newAuthInstance(params, params.ProviderConfig)
+	instance.refreshInterval = time.Duration(params.RefreshInterval) * time.Minute
+	d.instances[params.APIKeyConfigKey] = instance
+	d.mu.Unlock()
+
+	if err := d.writeAPIKeyToTarget(instance, params.FallbackAPIKey, true); err != nil {
+		log.Errorf("Failed to write fallback API key for '%s': %v", params.APIKeyConfigKey, err)
+	}
 }
 
 // hasEquivalentEndpointRegistration reports whether an instance or startup recovery is already

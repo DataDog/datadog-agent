@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
@@ -270,7 +271,7 @@ func configureListShapeAdditionalEndpointsDelegatedAuth(ctx context.Context, con
 				continue
 			}
 
-			addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, directive,
+			addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, listEntryKeysForHost(entries, host), directive,
 				fmt.Sprintf("additional endpoint entry %d (%q) at %q", index, host, configKey),
 				delegatedauth.InstanceParams{
 					APIKeyConfigKey:                  fmt.Sprintf("%s[%d]", configKey, index),
@@ -301,7 +302,7 @@ func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgco
 				if !strings.HasPrefix(strings.TrimSpace(key), pkgconfigmodel.DelaDirectivePrefix) {
 					continue
 				}
-				addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, key,
+				addDelegatedAuthEndpointInstance(ctx, config, delegatedAuthComp, defaultProviderConfig, nil, key,
 					fmt.Sprintf("additional endpoint %q at %q", domain, configKey),
 					delegatedauth.InstanceParams{
 						APIKeyConfigKey:              fmt.Sprintf("%s[%s][%d]", configKey, domain, index),
@@ -315,8 +316,25 @@ func configureAdditionalEndpointsDelegatedAuth(ctx context.Context, config pkgco
 	}
 }
 
+// listEntryKeysForHost returns the api_key of every list-shape entry that sends to host.
+func listEntryKeysForHost(entries []any, host string) []string {
+	var keys []string
+	for _, rawEntry := range entries {
+		entry, ok := rawEntry.(map[string]any)
+		if !ok {
+			continue
+		}
+		entryHost, _ := common.CaseInsensitiveStringField(entry, "host")
+		if key, ok := common.CaseInsensitiveStringField(entry, "api_key"); ok && strings.EqualFold(strings.TrimSpace(entryHost), strings.TrimSpace(host)) {
+			keys = append(keys, strings.TrimSpace(key))
+		}
+	}
+	return keys
+}
+
 // addDelegatedAuthEndpointInstance parses a directive and registers its write-back target.
-func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, directiveText, describe string, params delegatedauth.InstanceParams) {
+// hostKeys are the keys other list-shape entries already send with to the same host.
+func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel.Config, delegatedAuthComp delegatedauth.Component, defaultProviderConfig common.ProviderConfig, hostKeys []string, directiveText, describe string, params delegatedauth.InstanceParams) {
 	directive, ok := parseDelaDirective(directiveText)
 	if !ok {
 		log.Warnf("Could not parse the delegated auth directive for %s; it will be ignored and no data will be sent to that endpoint", describe)
@@ -333,6 +351,11 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 		log.Warnf("The fallback parameter in the delegated auth directive for %s is not supported and will be ignored; use delegated_auth.fallback_api_keys instead", describe)
 	}
 	params.FallbackAPIKey = fallbackAPIKeyFor(config, directive.orgUUID, describe)
+	if params.FallbackAPIKey != "" && slices.Contains(hostKeys, params.FallbackAPIKey) {
+		// The logs pipeline disables an endpoint when a sibling holds its key, and the sibling already ships this data.
+		log.Warnf("Not using the delegated_auth.fallback_api_keys entry for %s: another entry already sends to the same host with that key", describe)
+		params.FallbackAPIKey = ""
+	}
 
 	params.Config = config
 	params.OrgUUID = directive.orgUUID
@@ -368,7 +391,6 @@ func fallbackAPIKeyFor(config pkgconfigmodel.Reader, orgUUID, describe string) s
 		log.Warnf("Ignoring the delegated_auth.fallback_api_keys entry for %s: it must be a resolved API key, not a directive or unresolved secret", describe)
 		return ""
 	}
-	log.Infof("Using the delegated_auth.fallback_api_keys entry for %s until delegated auth obtains a key", describe)
 	return key
 }
 

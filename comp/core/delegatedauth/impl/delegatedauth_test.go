@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -2130,6 +2131,89 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 	require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey))
 	require.NoError(t, comp.AddInstance(context.Background(), params))
 	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
+}
+
+// Endpoints share one startup deadline, so earlier hung exchanges can use it up before an instance's turn.
+func TestAddInstanceWritesFallbackWhenStartupDeadlineAlreadyPassed(t *testing.T) {
+	const directive = "DELA[second-org-uuid, oidc]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			exchanges := 0
+			comp := &delegatedAuthComponent{
+				instances: make(map[string]*authInstance),
+				clock:     clock.NewMock(),
+				exchangeAPIKey: func(context.Context, *authInstance) (*string, error) {
+					exchanges++
+					key := "delegated-key"
+					return &key, nil
+				},
+			}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+			params.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: filepath.Join(t.TempDir(), "token")}
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+				require.NoError(t, comp.replaceInstance(context.Background(), params.APIKeyConfigKey, nil))
+			})
+
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+			assert.Zero(t, exchanges, "the exchange is left to the background recovery")
+			comp.mu.RLock()
+			recovery := comp.startupRecoveries[params.APIKeyConfigKey]
+			comp.mu.RUnlock()
+			require.NotNil(t, recovery)
+
+			require.NoError(t, comp.addInstanceOnce(context.Background(), params), "the recovery's attempt")
+			assert.Equal(t, 1, exchanges)
+			assert.Equal(t, "delegated-key", test.currentKey(mockConfig), "the delegated key replaces the fallback")
+		})
+	}
 }
 
 func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testing.T) {

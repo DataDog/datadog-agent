@@ -353,6 +353,38 @@ additional_endpoints:
 	assert.Equal(t, "static-key-1", rec.recorded[0].FallbackAPIKey)
 }
 
+func TestFallbackAPIKeySkippedWhenSiblingEntryAlreadyUsesIt(t *testing.T) {
+	const directive = "DELA[org-uuid-1, aws]"
+	for name, test := range map[string]struct {
+		sibling map[string]any
+		want    string
+	}{
+		"same host and key":           {map[string]any{"host": "logs.datadoghq.eu", "api_key": "static-key"}, ""},
+		"same host in different case": {map[string]any{"Host": "LOGS.datadoghq.eu", "API_KEY": " static-key "}, ""},
+		"different key":               {map[string]any{"host": "logs.datadoghq.eu", "api_key": "other-key"}, "static-key"},
+		"different host":              {map[string]any{"host": "logs.datadoghq.com", "api_key": "static-key"}, "static-key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := confFromYAML(t, `
+delegated_auth:
+  fallback_api_keys:
+    org-uuid-1: static-key
+logs_config:
+  force_use_http: true
+`)
+			config.SetInTest("logs_config.additional_endpoints", []any{
+				test.sibling,
+				map[string]any{"host": "logs.datadoghq.eu", "api_key": directive},
+			})
+			rec := newRecordingComponent()
+			configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+
+			require.Len(t, rec.recorded, 1, "the directive still registers")
+			assert.Equal(t, test.want, rec.recorded[0].FallbackAPIKey)
+		})
+	}
+}
+
 func TestFallbackAPIKeysRejectUnresolvedValues(t *testing.T) {
 	for _, value := range []string{"DELA[org-uuid-9, aws]", "dela[org-uuid-9, aws]", "ENC[vault://agent/key]", "  "} {
 		t.Run(value, func(t *testing.T) {
