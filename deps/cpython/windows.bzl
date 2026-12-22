@@ -4,9 +4,7 @@ load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//deps/cpython:srcs.bzl", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS")
 
 _PLATFORMS = "//command_line_option:platforms"
-_WINDOWS_GNU_FIPS = Label("//bazel/platforms:windows_x86_64_fips")
 _WINDOWS_MSVC = Label("//bazel/platforms:windows_x86_64_msvc")
-_WINDOWS_MSVC_FIPS = Label("//bazel/platforms:windows_x86_64_msvc_fips")
 
 _FDO_CLEAR = {
     "//command_line_option:cs_fdo_absolute_path": None,
@@ -18,62 +16,11 @@ _FDO_CLEAR = {
     "//command_line_option:xbinary_fdo": None,
 }
 
-def _to_windows_msvc_impl(settings, attr):
-    if getattr(attr, "preserve_fips", True):
-        cur = settings[_PLATFORMS]
-        if cur and Label(str(cur[0])) in (_WINDOWS_GNU_FIPS, _WINDOWS_MSVC_FIPS):
-            return {_PLATFORMS: [str(_WINDOWS_MSVC_FIPS)]}
-    return {_PLATFORMS: [str(_WINDOWS_MSVC)]}
-
-_to_windows_msvc = transition(
-    implementation = _to_windows_msvc_impl,
-    inputs = [_PLATFORMS],
-    outputs = [_PLATFORMS],
-)
-
 # Used for exec tools (e.g. _freeze_module) and PGO-shared targets that do not depend on FIPS.
 _to_windows_msvc_plain = transition(
     implementation = lambda _settings, _attr: _FDO_CLEAR | {_PLATFORMS: [str(_WINDOWS_MSVC)]},
     inputs = [],
     outputs = [_PLATFORMS] + _FDO_CLEAR.keys(),
-)
-
-def _windows_msvc_filegroup_impl(ctx):
-    files = depset(transitive = [src[DefaultInfo].files for src in ctx.attr.srcs])
-    return [DefaultInfo(files = files)]
-
-windows_msvc_filegroup = rule(
-    implementation = _windows_msvc_filegroup_impl,
-    doc = "Builds Windows MSVC targets from a default Windows (MinGW) configuration, preserving FIPS by default.",
-    attrs = {
-        "preserve_fips": attr.bool(default = True),
-        "srcs": attr.label_list(
-            cfg = _to_windows_msvc,
-            mandatory = True,
-        ),
-    },
-)
-
-def _windows_msvc_single_file_impl(ctx):
-    dep = ctx.attr.src[0]
-    files = dep[DefaultInfo].files.to_list()
-    if len(files) != 1:
-        fail("Expected exactly 1 file from %s, got %d" % (dep.label, len(files)))
-    src = files[0]
-    out = ctx.actions.declare_file(ctx.attr.out)
-    ctx.actions.symlink(output = out, target_file = src)
-    return [DefaultInfo(files = depset([out]))]
-
-windows_msvc_single_file = rule(
-    implementation = _windows_msvc_single_file_impl,
-    doc = "Exposes a single file from a Windows MSVC target to a default Windows consumer.",
-    attrs = {
-        "out": attr.string(mandatory = True),
-        "src": attr.label(
-            cfg = _to_windows_msvc,
-            mandatory = True,
-        ),
-    },
 )
 
 def _windows_msvc_exec_tool_impl(ctx):
@@ -111,7 +58,18 @@ windows_msvc_exec_tool = rule(
 
 def _windows_msvc_plain_shared_library_impl(ctx):
     dep = ctx.attr.target[0]
-    return [dep[DefaultInfo], dep[CcSharedLibraryInfo]]
+    if_libs = [
+        lib.interface_library
+        for lib in dep[CcSharedLibraryInfo].linker_input.libraries
+        if lib.interface_library != None
+    ]
+    return [
+        dep[DefaultInfo],
+        dep[CcSharedLibraryInfo],
+        # Re-expose interface_library so consumers can use filegroup(output_group = "interface_library")
+        # on llvm_fdo_shared_library, which does not forward cc_shared_library's OutputGroupInfo.
+        OutputGroupInfo(interface_library = depset(if_libs)),
+    ]
 
 windows_msvc_plain_shared_library = rule(
     implementation = _windows_msvc_plain_shared_library_impl,
@@ -124,56 +82,6 @@ windows_msvc_plain_shared_library = rule(
         ),
     },
     provides = [CcSharedLibraryInfo],
-)
-
-def _cc_shared_library_files_impl(ctx):
-    info = ctx.attr.dep[CcSharedLibraryInfo]
-    kind = ctx.attr.kind
-    files = []
-    for lib in info.linker_input.libraries:
-        f = getattr(lib, kind, None)
-        if f != None:
-            files.append(f)
-    if not files:
-        fail("No %s found in CcSharedLibraryInfo of %s" % (kind, ctx.attr.dep.label))
-    return [DefaultInfo(files = depset(files))]
-
-cc_shared_library_files = rule(
-    implementation = _cc_shared_library_files_impl,
-    doc = "Exposes dynamic_library or interface_library files from a CcSharedLibraryInfo target (including llvm_fdo_shared_library).",
-    attrs = {
-        "dep": attr.label(
-            mandatory = True,
-            providers = [CcSharedLibraryInfo],
-        ),
-        "kind": attr.string(
-            mandatory = True,
-            values = ["dynamic_library", "interface_library"],
-        ),
-    },
-)
-
-def _select_files_by_suffix_impl(ctx):
-    outputs = []
-    for suffix, out_name in ctx.attr.mapping.items():
-        matches = [f for f in ctx.files.srcs if f.path.endswith(suffix)]
-        if len(matches) != 1:
-            fail("Expected exactly 1 file ending with %r in %s, got %d" % (suffix, ctx.label, len(matches)))
-        out = ctx.actions.declare_file(out_name)
-        ctx.actions.symlink(output = out, target_file = matches[0])
-        outputs.append(out)
-    return [DefaultInfo(files = depset(outputs))]
-
-select_files_by_suffix = rule(
-    implementation = _select_files_by_suffix_impl,
-    doc = "Symlinks individual files matched by path suffix without invoking a shell.",
-    attrs = {
-        "mapping": attr.string_dict(mandatory = True),
-        "srcs": attr.label_list(
-            allow_files = True,
-            mandatory = True,
-        ),
-    },
 )
 
 WINDOWS_MSVC_COMPATIBLE = [

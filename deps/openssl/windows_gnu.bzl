@@ -1,21 +1,12 @@
-"""Transitions Windows MSVC consumers back to Windows GNU (MinGW) for @openssl, preserving FIPS."""
+"""Forwards CcInfo across a platform transition (platform_transition_filegroup only forwards DefaultInfo)."""
 
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 _PLATFORMS = "//command_line_option:platforms"
-_WINDOWS_GNU = Label("//bazel/platforms:windows_x86_64")
-_WINDOWS_GNU_FIPS = Label("//bazel/platforms:windows_x86_64_fips")
-_WINDOWS_MSVC_FIPS = Label("//bazel/platforms:windows_x86_64_msvc_fips")
 
-def _to_windows_gnu_impl(settings, _attr):
-    cur = settings[_PLATFORMS]
-    if cur and Label(str(cur[0])) in (_WINDOWS_GNU_FIPS, _WINDOWS_MSVC_FIPS):
-        return {_PLATFORMS: [str(_WINDOWS_GNU_FIPS)]}
-    return {_PLATFORMS: [str(_WINDOWS_GNU)]}
-
-_to_windows_gnu = transition(
-    implementation = _to_windows_gnu_impl,
-    inputs = [_PLATFORMS],
+_to_target_platform = transition(
+    implementation = lambda _settings, attr: {_PLATFORMS: [str(attr.target_platform)]},
+    inputs = [],
     outputs = [_PLATFORMS],
 )
 
@@ -25,28 +16,14 @@ def _windows_gnu_cc_library_impl(ctx):
 
 windows_gnu_cc_library = rule(
     implementation = _windows_gnu_cc_library_impl,
-    doc = "Forwards CcInfo (headers and COFF import libraries) of a Windows GNU target to MSVC consumers, preserving FIPS.",
+    doc = "Forwards CcInfo (headers and COFF import libraries) of a target built on target_platform.",
     attrs = {
         "dep": attr.label(
-            cfg = _to_windows_gnu,
+            cfg = _to_target_platform,
             mandatory = True,
             providers = [CcInfo],
         ),
+        "target_platform": attr.label(mandatory = True),
     },
     provides = [CcInfo],
-)
-
-def _windows_gnu_filegroup_impl(ctx):
-    files = depset(transitive = [src[DefaultInfo].files for src in ctx.attr.srcs])
-    return [DefaultInfo(files = files)]
-
-windows_gnu_filegroup = rule(
-    implementation = _windows_gnu_filegroup_impl,
-    doc = "Exposes files of Windows GNU targets to MSVC consumers, preserving FIPS.",
-    attrs = {
-        "srcs": attr.label_list(
-            cfg = _to_windows_gnu,
-            mandatory = True,
-        ),
-    },
 )

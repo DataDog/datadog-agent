@@ -3,11 +3,13 @@ load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dep
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//deps/cpython:macros.bzl", "cpython_frozen_modules", "cpython_shared_modules")
 load("@@//deps/cpython:srcs.bzl", "BUILTIN_MODULES", "FROZEN_MODULES", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS", "MACOS_SHARED_MODULES", "MODULE_SRCS", "OBJECT_SRCS", "PARSER_SRCS", "PLATFORMS", "PYTHON_SRCS", "SHARED_MODULES", "sysconfig_vars")
-load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "cc_shared_library_files", "select_files_by_suffix", "windows_msvc_exec_tool", "windows_msvc_filegroup", "windows_msvc_plain_shared_library", "windows_msvc_single_file")
+load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "windows_msvc_exec_tool", "windows_msvc_plain_shared_library")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR", "PYTHON_MAJOR_MINOR_FLAT", "PYTHON_SOURCE_URL", "PYTHON_VERSION")
 load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
@@ -81,11 +83,11 @@ EXT_SUFFIX = select({
 
 UNIX_SHARED_MODULES = SHARED_MODULES | MACOS_SHARED_MODULES
 
-windows_msvc_single_file(
+platform_transition_filegroup(
     name = "python_win_lib",
-    src = ":win_libpython_pgo_dll",
-    out = "build/python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
+    srcs = [":win_libpython_pgo_shared"],
     target_compatible_with = ["@platforms//os:windows"],
+    target_platform = "@@//bazel/platforms:windows_x86_64_msvc",
     visibility = ["//visibility:public"],
 )
 
@@ -884,10 +886,17 @@ cc_library(
 )
 
 # PC/msvcrtmodule.c includes <crtversion.h>, which hermetic-llvm's trimmed VCRuntime header set omits.
-select_files_by_suffix(
+select_file(
+    name = "win_msvc_crtversion_raw",
+    srcs = "@llvm//runtimes/msvc:msvc_include",
+    subpath = "/crtversion.h",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+copy_file(
     name = "win_msvc_crtversion_h",
-    srcs = ["@llvm//runtimes/msvc:msvc_include"],
-    mapping = {"/crtversion.h": "win_msvc_include/crtversion.h"},
+    src = ":win_msvc_crtversion_raw",
+    out = "win_msvc_include/crtversion.h",
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
@@ -1086,10 +1095,10 @@ cc_binary(
     deps = [":win_headers"],
 )
 
-cc_shared_library_files(
+filegroup(
     name = "win_libpython_import_library",
-    dep = ":win_libpython",
-    kind = "interface_library",
+    srcs = [":win_libpython"],
+    output_group = "interface_library",
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
@@ -1124,11 +1133,11 @@ filegroup(
 copy_to_directory(
     name = "win_pgo_home",
     srcs = [
-        ":win_libffi_dll",
         ":win_pgo_shared_modules",
-        ":win_sqlite3_dll",
         ":win_vcruntime",
+        "@libffi//:libffi-8",
         "@openssl//:windows_dlls",
+        "@sqlite3",
     ] + glob(
         ["Lib/**"],
         exclude = [
@@ -1190,17 +1199,10 @@ windows_msvc_plain_shared_library(
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
-cc_shared_library_files(
-    name = "win_libpython_pgo_dll",
-    dep = ":win_libpython_pgo_shared",
-    kind = "dynamic_library",
-    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-)
-
-cc_shared_library_files(
+filegroup(
     name = "win_libpython_pgo_import_library",
-    dep = ":win_libpython_pgo_shared",
-    kind = "interface_library",
+    srcs = [":win_libpython_pgo_shared"],
+    output_group = "interface_library",
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
@@ -1334,33 +1336,40 @@ filegroup(
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
-cc_shared_library_files(
+filegroup(
     name = "win_python3dll_import_library",
-    dep = ":win_python3dll",
-    kind = "interface_library",
+    srcs = [":win_python3dll"],
+    output_group = "interface_library",
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
 [
-    filegroup(
-        name = "win_" + name + "_dll",
-        srcs = [label],
-        output_group = "main_shared_library_output",
-        target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    (
+        select_file(
+            name = "win_" + dll + "_raw",
+            srcs = "@msvc_runtime//:vc_redist_x64",
+            subpath = "/" + dll,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        copy_file(
+            name = "win_" + dll,
+            src = ":win_" + dll + "_raw",
+            out = dll,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
     )
-    for name, label in [
-        ("libffi", "@libffi//:libffi-8"),
-        ("sqlite3", "@sqlite3"),
+    for dll in [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
     ]
 ]
 
-select_files_by_suffix(
+filegroup(
     name = "win_vcruntime",
-    srcs = ["@msvc_runtime//:vc_redist_x64"],
-    mapping = {
-        "/vcruntime140.dll": "vcruntime140.dll",
-        "/vcruntime140_1.dll": "vcruntime140_1.dll",
-    },
+    srcs = [
+        ":win_vcruntime140.dll",
+        ":win_vcruntime140_1.dll",
+    ],
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
@@ -1383,9 +1392,8 @@ run_binary(
 copy_to_directory(
     name = "win_install",
     srcs = [
-        ":win_libffi_dll",
-        ":win_libpython_pgo_dll",
         ":win_libpython_pgo_import_library",
+        ":win_libpython_pgo_shared",
         ":win_license",
         ":win_pyconfig_h",
         ":win_python",
@@ -1393,11 +1401,12 @@ copy_to_directory(
         ":win_python3dll_import_library",
         ":win_pythonw",
         ":win_shared_modules",
-        ":win_sqlite3_dll",
         ":win_vcruntime",
         ":win_venvlauncher",
         ":win_venvwlauncher",
+        "@libffi//:libffi-8",
         "@openssl//:windows_dlls",
+        "@sqlite3",
     ] + glob(["Include/**/*.h"]) + glob(
         # Pinned upstream CPython tarball has no nested BUILD files, matching Unix Lib/** staging above.
         ["Lib/**"],
@@ -1440,9 +1449,13 @@ copy_to_directory(
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
-windows_msvc_filegroup(
+platform_transition_filegroup(
     name = "python_win",
     srcs = [":win_install"],
     target_compatible_with = ["@platforms//os:windows"],
+    target_platform = select({
+        "@@//bazel/platforms:fips": "@@//bazel/platforms:windows_x86_64_msvc_fips",
+        "//conditions:default": "@@//bazel/platforms:windows_x86_64_msvc",
+    }),
     visibility = ["//visibility:public"],
 )

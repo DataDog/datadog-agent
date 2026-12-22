@@ -1,24 +1,48 @@
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
 load("@llvm//rules/experimental:llvm_workload.bzl", "llvm_workload")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_python//python:py_test.bzl", "py_test")
-load("//deps/cpython:windows.bzl", "select_files_by_suffix", "windows_msvc_filegroup")
 
 _MSVC = [
     "@llvm//constraints/windows/abi:msvc",
     "@platforms//os:windows",
 ]
 
-select_files_by_suffix(
+[
+    (
+        select_file(
+            name = dll + "_raw",
+            srcs = "@msvc_runtime//:vc_redist_x64",
+            subpath = "/" + dll,
+            tags = ["manual"],
+            target_compatible_with = _MSVC,
+        ),
+        copy_file(
+            name = dll + "_copy",
+            src = ":" + dll + "_raw",
+            out = dll,
+            tags = ["manual"],
+            target_compatible_with = _MSVC,
+        ),
+    )
+    for dll in [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    ]
+]
+
+filegroup(
     name = "vcruntime",
-    srcs = ["@msvc_runtime//:vc_redist_x64"],
-    mapping = {
-        "/vcruntime140.dll": "vcruntime140.dll",
-        "/vcruntime140_1.dll": "vcruntime140_1.dll",
-    },
+    srcs = [
+        ":vcruntime140.dll_copy",
+        ":vcruntime140_1.dll_copy",
+    ],
     tags = ["manual"],
     target_compatible_with = _MSVC,
 )
@@ -83,11 +107,11 @@ copy_to_directory(
     target_compatible_with = _MSVC,
 )
 
-windows_msvc_filegroup(
+platform_transition_filegroup(
     name = "driver_pgo_bundle_win",
     srcs = [":driver_pgo_bundle"],
-    preserve_fips = False,
     target_compatible_with = ["@platforms//os:windows"],
+    target_platform = "//bazel/platforms:windows_x86_64_msvc",
 )
 
 py_test(
