@@ -176,6 +176,7 @@ const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
 const DATA_PLANE_ENABLED_KEY: &str = "data_plane.enabled";
 const CONTAINERIZED_ENV: &str = "DOCKER_DD_AGENT";
+const DATA_PLANE_SUPERVISED_ENV: &str = "DOCKER_DD_DATA_PLANE_SUPERVISED";
 const COMPLIANCE_CONFIG_KEY: &str = "compliance_config.enabled";
 const OTELCOLLECTOR_ENABLED_KEY: &str = "otelcollector.enabled";
 const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
@@ -516,10 +517,11 @@ impl GatedKeySpec {
         {
             return true;
         }
-        // Mirrors `platform_default` for `data_plane.enabled` in core_schema.yaml, which keeps
-        // the default off in containers
+        // Mirrors defaultDataPlaneWhenNotRunnable in pkg/config/setup: in a container, the
+        // default stays on only when the entrypoint starts ADP next to the core Agent
         if self.kind == GatedKey::DataPlaneEnabled
             && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
+            && env_bindings::env_var_value(DATA_PLANE_SUPERVISED_ENV).as_deref() != Some("true")
         {
             return false;
         }
@@ -2947,6 +2949,24 @@ process_config:
         let fx = Gate::new();
         fx.env(CONTAINERIZED_ENV, "true");
         let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+    }
+
+    #[test]
+    fn data_plane_enabled_defaults_on_in_supervised_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
+        let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    #[test]
+    fn data_plane_enabled_explicit_false_wins_in_supervised_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
+        let agent = fx.agent("data_plane:\n  enabled: false\n");
         fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
     }
 
