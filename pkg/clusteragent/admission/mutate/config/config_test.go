@@ -151,6 +151,13 @@ func TestInjectService(t *testing.T) {
 			expectedHost:  "datadog." + ns + ".svc.cluster.local.",
 		},
 		{
+			name: "cluster domain exceeding composed 253-byte hostname limit falls back to default",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.cluster_domain": strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 50),
+			},
+			expectedHost: "datadog." + ns + ".svc.cluster.local.",
+		},
+		{
 			name: "preserves user-provided DD_AGENT_HOST without trailing dot",
 			existingEnv: []corev1.EnvVar{
 				mutatecommon.FakeEnvWithValue("DD_AGENT_HOST", "datadog."+ns+".svc.cluster.local"),
@@ -204,6 +211,12 @@ func TestServiceHostZeroValueClusterDomain(t *testing.T) {
 }
 
 func TestNormalizeClusterDomain(t *testing.T) {
+	prefixLen := len("datadog.default.svc.") // 20 bytes -> max cluster_domain length without trailing dot is 233
+	exactMaxDomain := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 41)
+	require.Equal(t, maxDNSHostnameLength-prefixLen, len(exactMaxDomain))
+	overMaxDomain := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 42)
+	require.Equal(t, maxDNSHostnameLength-prefixLen+1, len(overMaxDomain))
+
 	tests := []struct {
 		name string
 		raw  string
@@ -220,6 +233,10 @@ func TestNormalizeClusterDomain(t *testing.T) {
 		{name: "uppercase preserved", raw: "Cluster.Local.", want: "Cluster.Local."},
 		{name: "max label length 63", raw: strings.Repeat("a", 63) + ".local", want: strings.Repeat("a", 63) + ".local"},
 		{name: "label length 64 invalid", raw: strings.Repeat("a", 64) + ".local", want: defaultClusterDomain},
+		{name: "composed hostname exact max length 253", raw: exactMaxDomain, want: exactMaxDomain},
+		{name: "composed hostname exact max length 253 with trailing dot", raw: exactMaxDomain + ".", want: exactMaxDomain + "."},
+		{name: "composed hostname exceeds max length 253", raw: overMaxDomain, want: defaultClusterDomain},
+		{name: "composed hostname exceeds max length 253 with trailing dot", raw: overMaxDomain + ".", want: defaultClusterDomain},
 		{name: "empty", raw: "", want: defaultClusterDomain},
 		{name: "whitespace only", raw: "   ", want: defaultClusterDomain},
 		{name: "single dot", raw: ".", want: defaultClusterDomain},
@@ -238,7 +255,7 @@ func TestNormalizeClusterDomain(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, normalizeClusterDomain(tt.raw))
+			assert.Equal(t, tt.want, normalizeClusterDomain(tt.raw, prefixLen))
 		})
 	}
 }

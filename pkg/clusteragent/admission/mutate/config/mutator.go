@@ -44,15 +44,18 @@ const (
 	apmSubdir            = "apm"
 	dsdSubdir            = "dsd"
 	defaultClusterDomain = "cluster.local."
+	maxDNSHostnameLength = 253
 )
 
 // NewMutatorConfig instantiates the required settings for the mutator from the datadog config.
 func NewMutatorConfig(datadogConfig config.Component) *MutatorConfig {
+	localServiceName := datadogConfig.GetString("admission_controller.inject_config.local_service_name")
+	servicePrefixLen := len(localServiceName) + 1 + len(namespace.GetMyNamespace()) + len(".svc.")
 	return &MutatorConfig{
 		csiEnabled:               datadogConfig.GetBool("csi.enabled"),
 		mode:                     datadogConfig.GetString("admission_controller.inject_config.mode"),
-		localServiceName:         datadogConfig.GetString("admission_controller.inject_config.local_service_name"),
-		clusterDomain:            normalizeClusterDomain(datadogConfig.GetString("admission_controller.inject_config.cluster_domain")),
+		localServiceName:         localServiceName,
+		clusterDomain:            normalizeClusterDomain(datadogConfig.GetString("admission_controller.inject_config.cluster_domain"), servicePrefixLen),
 		traceAgentHostSocket:     datadogConfig.GetString("trace_agent_host_socket_path"),
 		dogStatsDAgentHostSocket: datadogConfig.GetString("dogstatsd_host_socket_path"),
 		apmSocketFile:            filepath.Base(datadogConfig.GetString("apm_config.receiver_socket")),
@@ -321,20 +324,22 @@ func (i *Mutator) injectSocketVolumes(pod *corev1.Pod, withCSI bool) bool {
 
 // serviceHost returns the Kubernetes service hostname used for DD_AGENT_HOST in service mode.
 func (i *Mutator) serviceHost() string {
+	prefix := i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc."
 	clusterDomain := i.config.clusterDomain
-	if clusterDomain == "" {
+	if clusterDomain == "" || len(prefix)+len(strings.TrimSuffix(clusterDomain, ".")) > maxDNSHostnameLength {
 		clusterDomain = defaultClusterDomain
 	}
-	return i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc." + clusterDomain
+	return prefix + clusterDomain
 }
 
-// normalizeClusterDomain trims whitespace and an optional leading dot, validates the domain labels,
+// normalizeClusterDomain trims whitespace and an optional leading dot, validates the domain labels
+// and composed hostname length (prefixLen + domain <= 253, excluding optional trailing dot),
 // preserves a single trailing dot for absolute FQDNs, and falls back to defaultClusterDomain if invalid.
-func normalizeClusterDomain(raw string) string {
+func normalizeClusterDomain(raw string, prefixLen int) string {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), ".")
 	hasTrailingDot := strings.HasSuffix(trimmed, ".")
 	domain := strings.TrimSuffix(trimmed, ".")
-	if !isValidDNSDomain(domain) {
+	if !isValidDNSDomain(domain) || prefixLen+len(domain) > maxDNSHostnameLength {
 		log.Warnf("Invalid admission_controller.inject_config.cluster_domain %q, falling back to %q", raw, defaultClusterDomain)
 		return defaultClusterDomain
 	}
@@ -345,7 +350,7 @@ func normalizeClusterDomain(raw string) string {
 }
 
 func isValidDNSDomain(domain string) bool {
-	if len(domain) == 0 || len(domain) > 253 {
+	if len(domain) == 0 || len(domain) > maxDNSHostnameLength {
 		return false
 	}
 	for _, label := range strings.Split(domain, ".") {
