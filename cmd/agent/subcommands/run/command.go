@@ -14,6 +14,7 @@ import (
 	_ "net/http/pprof" // Blank import used because this isn't directly used in this file
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
@@ -685,6 +686,8 @@ func startAgent(
 		log.Warnf("Can't setup core dumps: %v, core dumps might not be available after a crash", err)
 	}
 
+	removeStalePreflightDir(log, cfg.GetString("run_path"))
+
 	if v := cfg.GetBool("internal_profiling.capture_all_allocations"); v {
 		runtime.MemProfileRate = 1
 		log.Infof("MemProfileRate set to 1, capturing every single memory allocation!")
@@ -839,4 +842,17 @@ func stopAgent(cfg config.Component, sysprobeConf sysprobeconfig.Component) {
 
 	pkglog.Info("See ya!")
 	pkglog.Flush()
+}
+
+// removeStalePreflightDir deletes the working directory of the removed ADP preflight mode. An Agent
+// killed during a preflight run left it behind with a plaintext copy of its resolved config,
+// including the API key, and only the next preflight run cleaned it up.
+func removeStalePreflightDir(log log.Component, runPath string) {
+	if runPath == "" {
+		return
+	}
+	dir := filepath.Join(runPath, "adp-preflight")
+	if err := os.RemoveAll(dir); err != nil {
+		log.Warnf("Could not remove %s left by an earlier Agent version: %v", dir, err)
+	}
 }

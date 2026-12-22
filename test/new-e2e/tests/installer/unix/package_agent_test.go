@@ -546,9 +546,10 @@ func (s *packageAgentSuite) TestNoWorldWritableFiles() {
 
 		// Skip files that are world writable but not _accessible_ to the world transitively.
 		//
-		// Some files -- like unix sockets created at runtime -- are made world writable outside of our
-		// control _but_ they're located in non-world-writable/readable directories, preserving the
-		// intended permissioning scheme that we're enforcing here.
+		// Some files are made world writable outside of our control _but_ they're located in
+		// non-world-writable/readable directories, preserving the intended permissioning scheme that
+		// we're enforcing here. This was added for ADP's removed preflight mode, whose files lived
+		// under a 0700 directory.
 		if dir, unreachable := unreachableAncestor(state.FS, path); unreachable {
 			s.T().Logf("file %v is world writable but unreachable: %v denies traversal to other users", path, dir)
 			continue

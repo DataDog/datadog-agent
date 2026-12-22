@@ -2,7 +2,8 @@
 
 ## Flare artifacts
 
-When `data_plane.enabled: true` is set in `datadog.yaml`, running `agent flare`
+When ADP is enabled (the default on host installs and in containers whose entrypoint starts it,
+or with an explicit `data_plane.enabled: true`), running `agent flare`
 collects diagnostics from the Agent Data Plane (ADP) process and bundles them
 under a `<adp-display-name>/` subdirectory inside the flare archive
 (e.g. `agent-data-plane/`).
@@ -116,8 +117,9 @@ at the top level of the flare archive:
 
 When a customer submits a flare and ADP is involved:
 
-1. **Is `data_plane.enabled` set?**
-   Check the top-level `runtime_config_dump.yaml`. If absent, ADP was not active.
+1. **Is `data_plane.enabled` true?**
+   Check its value in the top-level `runtime_config_dump.yaml`, which includes defaults. If it is
+   false, ADP was not active.
 
 2. **Is there an `UNREACHABLE.txt`?**
    ADP was configured but could not be contacted at flare time. Check
