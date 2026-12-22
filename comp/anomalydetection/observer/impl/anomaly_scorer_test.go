@@ -455,7 +455,7 @@ func TestTopAnomalyBuffer_ContributorsAggregateSharesAndLimitResults(t *testing.
 		{handle: total, weight: 2},
 	}
 
-	contributors := buffer.contributors(2)
+	contributors, _ := buffer.contributors(2)
 	if len(contributors) != 2 {
 		t.Fatalf("expected two contributors, got %+v", contributors)
 	}
@@ -2461,20 +2461,37 @@ func TestPendingEvents_EpisodeStartedIncludesContributors(t *testing.T) {
 		DetectorName: "holt_residual",
 		Timestamp:    1001,
 		Score:        scorePtr(40),
+		DebugInfo: &observer.AnomalyDebugInfo{
+			BaselineMedian: 0.05, // residual median, must not be used as series baseline
+			Forecast:       12,
+			Residual:       36,
+			CurrentValue:   48,
+		},
 	})
 	s.Advance(1001)
 
 	events := s.PendingEvents()
-	if len(events) != 1 {
-		t.Fatalf("expected one episode-start event, got %+v", events)
-	}
+	require.Len(t, events, 1)
+	require.Greater(t, events[0].EWMA, 0.0)
+	require.Equal(t, cfg.HighThreshold, events[0].Threshold)
+	require.Equal(t, 1, events[0].ActiveSeriesCount)
+
 	contributors := events[0].Contributors
-	if len(contributors) != 1 {
-		t.Fatalf("expected one contributor, got %+v", contributors)
-	}
-	if contributors[0].Handle != handle || contributors[0].Weight != 3 || contributors[0].Share != 1 {
-		t.Errorf("unexpected contributor: %+v", contributors[0])
-	}
+	require.Len(t, contributors, 1)
+	require.Equal(t, handle, contributors[0].Handle)
+	require.Equal(t, float64(3), contributors[0].Weight)
+	require.Equal(t, float64(1), contributors[0].Share)
+	require.Equal(t, "holt_residual", contributors[0].DetectorName)
+	require.True(t, contributors[0].HasValues)
+	require.Equal(t, float64(12), contributors[0].Baseline)
+	require.Equal(t, float64(48), contributors[0].Current)
+
+	startEWMA := events[0].EWMA
+	s.Advance(1002)
+	endEvents := s.PendingEvents()
+	require.Len(t, endEvents, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeEnded, endEvents[0].Kind)
+	require.GreaterOrEqual(t, endEvents[0].EWMA, startEWMA)
 }
 
 func TestPendingEventsHistoricalMediumThreshold(t *testing.T) {
