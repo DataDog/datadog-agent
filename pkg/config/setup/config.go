@@ -365,6 +365,7 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 		instanceProviderConfig, err := providerConfigForOrg(providerConfig, orgUUID)
 		if err != nil {
 			log.Errorf("Failed to configure delegated auth for '%s': %v; '%s' keeps its statically configured value", section.Description, err, section.APIKeyPath)
+			delegatedAuthComp.RejectInstance(section.APIKeyPath, err)
 			continue
 		}
 		err = delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{

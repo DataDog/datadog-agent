@@ -2452,6 +2452,47 @@ func TestStatusPopulateInfo_StartupRecoveryIsReported(t *testing.T) {
 	assert.NotContains(t, buffer.String(), "<no value>")
 }
 
+func TestRejectedInstanceIsReported(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	var text, html bytes.Buffer
+	require.NoError(t, comp.Text(false, &text))
+	require.NoError(t, comp.HTML(false, &html))
+	for _, output := range []string{text.String(), html.String()} {
+		assert.Contains(t, output, "Status: Invalid configuration")
+		assert.Contains(t, output, "Error: token_file is missing")
+		assert.NotContains(t, output, "ot enabled")
+		assert.NotContains(t, output, "<no value>")
+	}
+
+	_, err := comp.GetWorkloadToken(context.Background(), "api_key", common.WorkloadTokenRequest{})
+	require.EqualError(t, err, `delegated auth instance "api_key" is unavailable: invalid configuration: token_file is missing`)
+}
+
+func TestRejectionDoesNotHideRegisteredInstance(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.instances["api_key"] = &authInstance{}
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, "Pending", stats["instances"].(map[string]map[string]interface{})["api_key"]["Status"])
+}
+
+func TestAddInstanceClearsRejection(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.addInstanceAttempt = func(context.Context, delegatedauth.InstanceParams) error { return nil }
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+	require.NoError(t, comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+		Config: mock.New(t), OrgUUID: "org-uuid", APIKeyConfigKey: "api_key",
+	}))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, false, stats["enabled"])
+}
+
 func TestStatusPopulateInfo_NoCredentialSourceBeforeFirstAttempt(t *testing.T) {
 	// LastCredentialSource is empty until a provider has been selected; the field should be omitted
 	// rather than rendered blank.

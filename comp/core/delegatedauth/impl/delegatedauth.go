@@ -301,6 +301,7 @@ type delegatedAuthComponent struct {
 	config            pkgconfigmodel.ReaderWriter
 	instances         map[string]*authInstance // Map of APIKeyConfigKey -> authInstance
 	startupRecoveries map[string]*startupRecovery
+	rejected          map[string]error      // Unusable configurations by APIKeyConfigKey, for status display
 	initialized       bool                  // Whether Initialize() has been called
 	providerConfig    common.ProviderConfig // Resolved provider configuration
 	resolvedProvider  string                // Resolved provider name (e.g., "aws") - for status display
@@ -471,6 +472,10 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 	d.startupMu.Lock()
 	defer d.startupMu.Unlock()
 
+	d.mu.Lock()
+	delete(d.rejected, params.APIKeyConfigKey)
+	d.mu.Unlock()
+
 	// Re-registering the same endpoint directive (e.g. the endpoint scan re-running after a
 	// config merge) is a no-op: the existing instance or its background recovery stays as it
 	// is, so a late scan cannot restart a fetch or extend startup during an auth outage.
@@ -495,6 +500,16 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 	}
 	d.startStartupRecovery(params, err)
 	return nil
+}
+
+// RejectInstance records why a configuration can't be used, for the status page.
+func (d *delegatedAuthComponent) RejectInstance(apiKeyConfigKey string, reason error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rejected == nil {
+		d.rejected = make(map[string]error)
+	}
+	d.rejected[apiKeyConfigKey] = reason
 }
 
 // writeFallbackForUnattemptedInstance covers an instance whose turn never came within the startup deadline.
@@ -1165,6 +1180,8 @@ func (d *delegatedAuthComponent) GetWorkloadToken(ctx context.Context, apiKeyCon
 			if recovery.lastError != nil {
 				unavailableReason += fmt.Sprintf(": %v", recovery.lastError)
 			}
+		} else if rejection := d.rejected[apiKeyConfigKey]; rejection != nil {
+			unavailableReason = "invalid configuration: " + rejection.Error()
 		} else if d.disabledReason != "" {
 			unavailableReason = "provider detection: " + d.disabledReason
 		} else {
@@ -1478,10 +1495,11 @@ func (d *delegatedAuthComponent) populateStatusInfo(stats map[string]interface{}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	// Check if delegated auth is enabled or recovering from startup failure.
-	stats["enabled"] = len(d.instances) > 0 || len(d.startupRecoveries) > 0
+	// Check if delegated auth is enabled, recovering from startup failure, or misconfigured.
+	enabled := len(d.instances) > 0 || len(d.startupRecoveries) > 0 || len(d.rejected) > 0
+	stats["enabled"] = enabled
 
-	if len(d.instances) == 0 && len(d.startupRecoveries) == 0 {
+	if !enabled {
 		// Distinguish "configured but could not start" from "never configured".
 		if d.disabledReason != "" {
 			stats["disabledReason"] = d.disabledReason
@@ -1564,6 +1582,12 @@ func (d *delegatedAuthComponent) populateStatusInfo(stats map[string]interface{}
 				recovery.consecutiveFailures, recovery.lastError)
 		}
 		instances[key] = instanceInfo
+	}
+	for key, reason := range d.rejected {
+		// An instance registered before a config merge broke its settings is still the one running.
+		if instances[key] == nil {
+			instances[key] = map[string]interface{}{"Status": "Invalid configuration", "Error": reason.Error()}
+		}
 	}
 	stats["instances"] = instances
 }

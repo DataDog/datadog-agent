@@ -340,10 +340,12 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 		log.Warnf("Could not parse the delegated auth directive for %s; it will be ignored and no data will be sent to that endpoint", describe)
 		return
 	}
+	params.APIKeyConfigKey += "[" + directive.orgUUID + "]"
 	instanceProviderConfig, err := providerConfigForDirective(directive, defaultProviderConfig)
 	if err != nil {
 		// Fails closed: a rejected directive never gets its delegated_auth.fallback_api_keys entry.
 		log.Errorf("Failed to configure delegated auth for %s: %v; no data will be sent to that endpoint", describe, err)
+		delegatedAuthComp.RejectInstance(params.APIKeyConfigKey, err)
 		return
 	}
 	log.Infof("Configuring delegated authentication for %s", describe)
@@ -361,7 +363,6 @@ func addDelegatedAuthEndpointInstance(ctx context.Context, config pkgconfigmodel
 	params.OrgUUID = directive.orgUUID
 	params.RefreshInterval = config.GetInt("delegated_auth.refresh_interval_mins")
 	params.AllowAsyncStartup = true
-	params.APIKeyConfigKey += "[" + directive.orgUUID + "]"
 	params.ProviderConfig = instanceProviderConfig
 	params.AdditionalEndpointDirective = directiveText
 

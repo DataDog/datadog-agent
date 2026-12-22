@@ -30,11 +30,13 @@ import (
 type recordingComponent struct {
 	*delegatedauthmock.Mock
 	recorded []delegatedauth.InstanceParams
+	rejected map[string]string
 }
 
 func newRecordingComponent() *recordingComponent {
-	rec := &recordingComponent{}
+	rec := &recordingComponent{rejected: map[string]string{}}
 	rec.Mock = &delegatedauthmock.Mock{
+		RejectInstanceFunc: func(key string, reason error) { rec.rejected[key] = reason.Error() },
 		AddInstanceFunc: func(_ context.Context, params delegatedauth.InstanceParams) error {
 			rec.recorded = append(rec.recorded, params)
 			return nil
@@ -922,6 +924,8 @@ additional_endpoints:
 	assert.Equal(t, 1, strings.Count(output.String(), "\n"), output.String())
 	assert.Contains(t, output.String(), "'api_key' keeps its statically configured value")
 	assert.NotContains(t, output.String(), "../../etc")
+	assert.Contains(t, rec.rejected["api_key"], "the org UUID must contain only")
+	assert.Len(t, rec.rejected, 1)
 }
 
 func TestOIDCPrimaryWithoutTokenFileIsSkipped(t *testing.T) {
@@ -938,6 +942,31 @@ delegated_auth:
 	assert.Equal(t, 1, strings.Count(output.String(), "\n"), output.String())
 	assert.Contains(t, output.String(), "requires delegated_auth.oidc.token_file")
 	assert.Contains(t, output.String(), "'api_key' keeps its statically configured value")
+	assert.Equal(t, map[string]string{"api_key": "the oidc provider requires delegated_auth.oidc.token_file"}, rec.rejected)
+}
+
+func TestOIDCDirectivesWithoutTokenFileAreRejected(t *testing.T) {
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, oidc]"
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: agent-http-intake.logs.datadoghq.eu
+      api_key: "DELA[org-uuid-2, oidc]"
+`)
+	rec := newRecordingComponent()
+	ConfigureDelegatedAuthEndpoints(context.Background(), config, rec)
+
+	assert.Empty(t, rec.recorded)
+	const reason = "the oidc provider requires delegated_auth.oidc.token_file"
+	assert.Equal(t, map[string]string{
+		"additional_endpoints[https://app.datadoghq.eu][0][org-uuid-1]": reason,
+		"logs_config.additional_endpoints[0][org-uuid-2]":               reason,
+	}, rec.rejected)
 }
 
 func TestOIDCPrimaryWithRelativeTokenFileIsSkipped(t *testing.T) {
@@ -954,4 +983,5 @@ delegated_auth:
 
 	assert.Empty(t, rec.recorded)
 	assert.Contains(t, output.String(), "must be an absolute path")
+	assert.Equal(t, map[string]string{"api_key": "delegated_auth.oidc.token_file must be an absolute path"}, rec.rejected)
 }

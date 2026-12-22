@@ -16,5 +16,5 @@ features:
     static key until delegated authentication obtains its first key. Values may
     use secret handles such as ``ENC[...]``. The fallback does not apply to a
     directive the Agent rejects at startup, such as an ``oidc`` directive when
-    ``delegated_auth.oidc.token_file`` is not set; that endpoint sends no data and
-    the Agent logs an error.
+    ``delegated_auth.oidc.token_file`` is not set; that endpoint sends no data, and
+    the Agent logs the error and shows it on the status page.

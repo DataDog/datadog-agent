@@ -103,6 +103,10 @@ type Component interface {
 	// auto-detected provider leaves the static key in place and returns nil.
 	AddInstance(ctx context.Context, params InstanceParams) error
 
+	// RejectInstance reports on the status page why the configuration for apiKeyConfigKey
+	// can't be used. Nothing is started or retried; a later AddInstance for the key clears it.
+	RejectInstance(apiKeyConfigKey string, reason error)
+
 	// GetWorkloadToken requests a fresh token using the provider, organization, and
 	// site of the instance registered under apiKeyConfigKey (e.g. "api_key").
 	// It returns an error if that instance is unavailable or its provider does not
