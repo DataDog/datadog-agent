@@ -216,6 +216,8 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
+    // Marks a containerized Agent.
+    "DOCKER_DD_AGENT",
 ];
 
 /// Environment variables that influence gate or logging resolution, for harnesses that
