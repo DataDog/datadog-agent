@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -18,19 +19,41 @@ import (
 )
 
 const (
-	contextKeyBytes     = "bytes_missed_24h"
-	contextKeyRotations = "rotation_count_24h"
+	contextKeyBytes     = "bytes_missed"
+	contextKeyRotations = "rotation_count"
 
 	// Distinct source names, not tuples: this is the count that reaches the prose.
 	contextKeySourceCount = "source_count"
 
 	contextKeyPairsOmitted = "source_service_pairs_omitted"
 
+	// When the earliest ongoing incident on this host started, and its most recent
+	// loss across every source. They drive the "Since" text, not severity.
+	contextKeyStartedAt  = "started_at"
 	contextKeyLastLossAt = "last_loss_at"
+
+	// The most losses in one ongoing incident (one source and service), with
+	// rotations close together counted once. It rates severity only.
+	contextKeyMaxIncidentRotations = "max_incident_rotations"
+
+	// The earliest time the counts can cover: equal to started_at, or later once an
+	// incident outlasted a day and its totals restarted (then the counts cover the
+	// time since counts_since, as a lower bound, while started_at keeps the real
+	// start).
+	contextKeyCountsSince = "counts_since"
 
 	// Context is map[string]string, so the breakdown travels as encoded sourceLoss.
 	contextKeySources = "sources"
 )
+
+// brokenAfterLosses is how many losses one incident (one source and service) needs
+// before the issue reads Broken: one or two rotations that outran the tailer are a
+// Warning, a source that keeps losing data at every rotation is not. Losses within
+// logsmetrics.RotationMergeWindow of each other count once, so several files or
+// replicas rotating together are one loss. Each loss in an incident came less than
+// logsmetrics.RotationQuietPeriod after the one before, so an hourly file turns
+// Broken at its third loss, about two hours after the first.
+const brokenAfterLosses = 3
 
 // sourceLoss is one tuple's share of the host total. Its JSON tags are the wire
 // contract with the check.
@@ -52,7 +75,24 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	sourceCount, _ := strconv.ParseInt(ctx[contextKeySourceCount], 10, 64)
 	omitted, _ := strconv.ParseInt(ctx[contextKeyPairsOmitted], 10, 64)
 
-	lastLossAt := ctx[contextKeyLastLossAt]
+	startedAt, lastLossAt, countsSince := ctx[contextKeyStartedAt], ctx[contextKeyLastLossAt], ctx[contextKeyCountsSince]
+	// Once the totals restarted, the counts cover only the time since countsSince,
+	// not a trailing 24 hours. Incidents restart at different times, so a later
+	// restart dropped some of the losses after countsSince: the counts are a lower
+	// bound.
+	window, atLeast := "", ""
+	if start, err := time.Parse(time.RFC3339, startedAt); err == nil {
+		if since, err := time.Parse(time.RFC3339, countsSince); err == nil && since.After(start) {
+			window = " since " + since.UTC().Format("2006-01-02 15:04 UTC")
+			atLeast = "at least "
+		}
+	}
+	if countsSince == "" {
+		countsSince = logshared.Unknown
+	}
+	if startedAt == "" {
+		startedAt = logshared.Unknown
+	}
 	if lastLossAt == "" {
 		lastLossAt = logshared.Unknown
 	}
@@ -63,19 +103,23 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	named := sourceCount == 1 && len(sources) == 1 && omitted == 0
 
 	scope := fmt.Sprintf("%d %s", sourceCount, logshared.Pluralize(sourceCount, "source"))
-	subject := "Logs from " + scope
+	origin := scope
 	file := "a file"
 	breakdown := describeSources(sources, omitted)
 	if named {
 		scope = "source " + sources[0].Source
-		subject = fmt.Sprintf("Logs from source %q (service %q)", sources[0].Source, sources[0].Service)
+		origin = fmt.Sprintf("source %q (service %q)", sources[0].Source, sources[0].Service)
 		file = "the file"
 		breakdown = ""
 	}
+	subject := "Logs from " + origin
+	if t, err := time.Parse(time.RFC3339, startedAt); err == nil {
+		subject = "Since " + t.UTC().Format("2006-01-02 15:04 UTC") + ", logs from " + origin
+	}
 
 	sentences := []string{
-		fmt.Sprintf("%s never reached Datadog: %d log %s closed %s before the Agent finished reading it.",
-			subject, rotations, logshared.Pluralize(rotations, "rotation"), file),
+		fmt.Sprintf("%s never reached Datadog: %s%d log %s%s closed %s before the Agent finished reading it.",
+			subject, atLeast, rotations, logshared.Pluralize(rotations, "rotation"), window, file),
 	}
 	if breakdown != "" {
 		sentences = append(sentences, breakdown)
@@ -86,7 +130,9 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 		contextKeyRotations:    rotations,
 		contextKeySourceCount:  sourceCount,
 		contextKeyPairsOmitted: omitted,
+		contextKeyStartedAt:    startedAt,
 		contextKeyLastLossAt:   lastLossAt,
+		contextKeyCountsSince:  countsSince,
 		contextKeySources:      sourcesAsExtra(sources),
 	})
 	if err != nil {
@@ -96,23 +142,33 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	return &healthplatform.Issue{
 		IssueName: IssueName,
 		IssueType: IssueType,
-		Title: fmt.Sprintf("Lost %s of logs from %s in the last 24 hours",
-			logshared.HumanizeBytes(bytesLost), scope),
+		Title: fmt.Sprintf("Lost %s%s of logs from %s%s",
+			atLeast, logshared.HumanizeBytes(bytesLost), scope, window),
 		// One block, no newlines or markdown: `agent diagnose` prints this verbatim
 		// behind a fixed prefix (comp/core/diagnose/format/format.go).
 		Description: strings.Join(sentences, " "),
 		Category:    logshared.Category,
 		Location:    logshared.Location,
-		// HIGH lands in the Fleet UI's "Agent Health: Broken" bucket.
-		Severity: healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH,
-		Source:   logshared.Source,
-		Extra:    extra,
-		Tags:     []string{"logs", "file-tailing", "rotation", "data-loss"},
+		Severity:    severity(ctx[contextKeyMaxIncidentRotations]),
+		Source:      logshared.Source,
+		Extra:       extra,
+		Tags:        []string{"logs", "file-tailing", "rotation", "data-loss"},
 		Remediation: &healthplatform.Remediation{
 			Summary: remediationSummary,
 			Steps:   logshared.Steps(remediationSteps...),
 		},
 	}, nil
+}
+
+// severity is HIGH (the Fleet UI's "Agent Health: Broken") once one incident (one
+// source and service) has brokenAfterLosses losses, and MEDIUM
+// (Warning) before that or when the count is unknown.
+func severity(maxIncidentRotations string) healthplatform.IssueSeverity {
+	n, err := strconv.ParseInt(maxIncidentRotations, 10, 64)
+	if err == nil && n >= brokenAfterLosses {
+		return healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
+	}
+	return healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM
 }
 
 // decodeSources tolerates a malformed value: totals stay usable, so a failure only
