@@ -1227,9 +1227,9 @@ func (o *observerImpl) publishSeriesFreshness() {
 const defaultDetectorWindowSec = 300
 
 // seriesDetectorAdapter wraps a stateless SeriesDetector to implement Detector.
-// It runs the wrapped detector on eligible series/aggregations.
+// It runs the wrapped detector on eligible series.
 //
-// The adapter tracks the visible point count per series/aggregation so it can skip
+// The adapter tracks the visible point count per series so it can skip
 // re-running the detector when no new data has arrived. This keeps the
 // stateless detector path simple and correct even as storage internals evolve.
 type seriesDetectorAdapter struct {
@@ -1243,15 +1243,14 @@ type seriesDetectorAdapter struct {
 	// Refresh on catalog or filterable metadata changes.
 	selection detectorSeriesSelection
 
-	// Freshness is independent for each aggregation.
-	lastVisibleCount map[observerdef.QueryHandle]int
+	lastVisibleCount map[observerdef.SeriesRef]int
 }
 
 func newSeriesDetectorAdapter(detector observerdef.SeriesDetector) *seriesDetectorAdapter {
 	return &seriesDetectorAdapter{
 		detector:         detector,
 		windowSec:        defaultDetectorWindowSec,
-		lastVisibleCount: make(map[observerdef.QueryHandle]int),
+		lastVisibleCount: make(map[observerdef.SeriesRef]int),
 	}
 }
 
@@ -1265,7 +1264,7 @@ func (a *seriesDetectorAdapter) Ready() bool {
 
 // Reset clears adapter-local caches and resets the wrapped detector when supported.
 func (a *seriesDetectorAdapter) Reset() {
-	a.lastVisibleCount = make(map[observerdef.QueryHandle]int)
+	a.lastVisibleCount = make(map[observerdef.SeriesRef]int)
 	a.selection = detectorSeriesSelection{}
 	if resetter, ok := a.detector.(interface{ Reset() }); ok {
 		resetter.Reset()
@@ -1287,9 +1286,7 @@ func (a *seriesDetectorAdapter) RemoveSeries(refs []observerdef.SeriesRef) {
 	}
 	if len(a.lastVisibleCount) > 0 {
 		for _, ref := range refs {
-			for _, agg := range [...]observerdef.Aggregate{observerdef.AggregateAverage, observerdef.AggregateSum, observerdef.AggregateCount} {
-				delete(a.lastVisibleCount, observerdef.QueryHandle{Ref: ref, Aggregate: agg})
-			}
+			delete(a.lastVisibleCount, ref)
 		}
 	}
 	a.selection = detectorSeriesSelection{}
@@ -1299,60 +1296,42 @@ func (a *seriesDetectorAdapter) RemoveSeries(refs []observerdef.SeriesRef) {
 }
 
 func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTime int64, filter observerdef.DetectionFilter) observerdef.DetectionResult {
-	aggregations, numAggregations := detectorAggregationCandidates(filter)
 	a.selection.refresh(storage, filter)
 
 	var allAnomalies []observerdef.Anomaly
 
-	for i, ref := range a.selection.refs {
+	for _, ref := range a.selection.refs {
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
-		for _, agg := range aggregations[:numAggregations] {
-			if !a.selection.allows(i, agg) {
-				continue
-			}
-			key := observerdef.QueryHandle{Ref: ref, Aggregate: agg}
-			if prev, ok := a.lastVisibleCount[key]; ok && prev == visibleCount {
-				continue
-			}
-			a.lastVisibleCount[key] = visibleCount
-			start := int64(0)
-			if a.windowSec > 0 {
-				start = dataTime - a.windowSec
-			}
-			series := storage.GetSeriesRange(ref, start, dataTime)
-			if series == nil || len(series.Points) == 0 {
-				continue
-			}
-
-			seriesWithAgg := *series
-			seriesWithAgg.Name = series.Name + ":" + aggSuffix(agg)
-
-			result := a.detector.Detect(seriesWithAgg)
-			for j := range result.Anomalies {
-				result.Anomalies[j].Type = observerdef.AnomalyTypeMetric
-				result.Anomalies[j].DetectorName = a.detector.Name()
-				result.Anomalies[j].Source = observerdef.SeriesDescriptor{
-					Namespace: series.Namespace,
-					Name:      series.Name,
-					Host:      series.Host,
-					Tags:      series.Tags,
-					Aggregate: agg,
-				}
-				result.Anomalies[j].SourceRef = &observerdef.QueryHandle{
-					Ref:       ref,
-					Aggregate: agg,
-				}
-			}
-			allAnomalies = append(allAnomalies, result.Anomalies...)
+		if prev, ok := a.lastVisibleCount[ref]; ok && prev == visibleCount {
+			continue
 		}
+		a.lastVisibleCount[ref] = visibleCount
+		start := int64(0)
+		if a.windowSec > 0 {
+			start = dataTime - a.windowSec
+		}
+		series := storage.GetSeriesRange(ref, start, dataTime)
+		if series == nil || len(series.Points) == 0 {
+			continue
+		}
+
+		result := a.detector.Detect(*series)
+		for j := range result.Anomalies {
+			seriesRef := ref
+			result.Anomalies[j].Type = observerdef.AnomalyTypeMetric
+			result.Anomalies[j].DetectorName = a.detector.Name()
+			result.Anomalies[j].Source = observerdef.SeriesDescriptor{
+				Namespace: series.Namespace,
+				Name:      series.Name,
+				Host:      series.Host,
+				Tags:      series.Tags,
+			}
+			result.Anomalies[j].SourceRef = &seriesRef
+		}
+		allAnomalies = append(allAnomalies, result.Anomalies...)
 	}
 
 	return observerdef.DetectionResult{Anomalies: allAnomalies}
-}
-
-// aggSuffix returns a short suffix for the given aggregation type.
-func aggSuffix(agg observerdef.Aggregate) string {
-	return observerdef.AggregateString(agg)
 }
 
 // RawAnomalies returns replay/debug history when anomaly history is enabled.

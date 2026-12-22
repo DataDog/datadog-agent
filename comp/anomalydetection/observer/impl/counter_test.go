@@ -192,14 +192,9 @@ func TestCounterPipelineStableDetection(t *testing.T) {
 				require.GreaterOrEqual(t, anomaly.Timestamp, int64(120), "steady activity must remain quiet")
 				require.Equal(t, observer.STABLE, anomaly.MetricKind)
 				require.NotNil(t, anomaly.SourceRef)
-				meta := e.storage.GetSeriesMeta(anomaly.SourceRef.Ref)
+				meta := e.storage.GetSeriesMeta(*anomaly.SourceRef)
 				require.NotNil(t, meta)
 				metricType := meta.MetricType
-				aggregate := observer.AggregateSum
-				if metricType == metrics.GaugeType {
-					aggregate = observer.AggregateAverage
-				}
-				require.Equal(t, aggregate, anomaly.SourceRef.Aggregate)
 				require.NotNil(t, anomaly.LevelChange)
 				require.InDelta(t, 101, anomaly.LevelChange.BeforeMedian, 2)
 				require.InDelta(t, 201, anomaly.LevelChange.AfterMedian, 2)
@@ -434,7 +429,7 @@ func TestCounterPipelineMaterializedLogCounts(t *testing.T) {
 	anomalies = append(anomalies, e.Advance(240).anomalies...)
 	require.NotEmpty(t, anomalies)
 	for _, anomaly := range anomalies {
-		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+		require.NotNil(t, anomaly.SourceRef)
 		require.InDelta(t, 100, anomaly.LevelChange.BeforeMedian, 1)
 		require.InDelta(t, 200, anomaly.LevelChange.AfterMedian, 1)
 	}

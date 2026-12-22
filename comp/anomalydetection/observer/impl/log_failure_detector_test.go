@@ -12,6 +12,7 @@ import (
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,7 +90,7 @@ func TestLogFailureColdStartRepetitionFreshnessAndRearm(t *testing.T) {
 	require.Empty(t, e.Advance(159).anomalies, "old episode cannot qualify new isolated batch")
 	ingest(160, 1)
 	require.Len(t, e.Advance(164).anomalies, 1, "a later repeated failure rearms")
-	refs := []observer.SeriesRef{a[0].SourceRef.Ref}
+	refs := []observer.SeriesRef{*a[0].SourceRef}
 	d.RemoveSeries(refs)
 	require.NotContains(t, d.lastRead, refs[0])
 	d.Reset()
@@ -263,12 +264,13 @@ func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
 	require.NotEmpty(t, want)
 	require.Equal(t, want, got, "preloaded future buckets cannot affect an earlier decision")
 	for _, anomaly := range want {
-		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+		require.NotNil(t, anomaly.SourceRef)
 	}
-	countOnly := NewLogFailureDetector()
-	require.Empty(t, countOnly.Detect(retained.storage, 129, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateCount}}).Anomalies)
-	require.False(t, countOnly.Ready())
-	require.Empty(t, countOnly.Detect(retained.storage, 129, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}).Anomalies)
+	gaugeOnly := NewLogFailureDetector()
+	gaugeType := metrics.GaugeType
+	require.Empty(t, gaugeOnly.Detect(retained.storage, 129, observer.DetectionFilter{MetricType: &gaugeType}).Anomalies)
+	require.False(t, gaugeOnly.Ready())
+	require.Empty(t, gaugeOnly.Detect(retained.storage, 129, observer.DetectionFilter{MetricTypes: []metrics.MetricType{metrics.GaugeType}}).Anomalies)
 	other := newTimeSeriesStorage()
 	other.Add("application", logErrorCountMetric, 3, 104, nil)
 	other.Add("application", logErrorCountMetric, 3, 109, nil)
@@ -335,8 +337,8 @@ func TestLogFailureDoesNotAllocateStatisticalErrorModels(t *testing.T) {
 		e.Advance(sec + 4)
 	}
 	require.NotEmpty(t, b.series, "ordinary metrics must still be modeled")
-	for key := range b.series {
-		require.Equal(t, "check", e.storage.GetSeriesMeta(key.ref).Namespace)
+	for ref := range b.series {
+		require.Equal(t, "check", e.storage.GetSeriesMeta(ref).Namespace)
 	}
 	require.Len(t, b.selection.refs, 1)
 }

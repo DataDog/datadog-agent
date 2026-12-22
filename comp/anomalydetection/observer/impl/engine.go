@@ -27,10 +27,9 @@ import (
 
 // anomalyDedupKey is a map key for O(1) anomaly deduplication.
 type anomalyDedupKey struct {
-	sourceRef       observerdef.SeriesRef
-	sourceAggregate observerdef.Aggregate
-	detectorName    string
-	timestamp       int64
+	sourceRef    observerdef.SeriesRef
+	detectorName string
+	timestamp    int64
 }
 
 const (
@@ -76,10 +75,9 @@ func anomalyDedupCapacity(trackHistory bool) int {
 // Detector outputs always carry a storage series reference.
 func anomalyDedupKeyFor(anomaly observerdef.Anomaly) anomalyDedupKey {
 	return anomalyDedupKey{
-		sourceRef:       anomaly.SourceRef.Ref,
-		sourceAggregate: anomaly.SourceRef.Aggregate,
-		detectorName:    anomaly.DetectorName,
-		timestamp:       anomaly.Timestamp,
+		sourceRef:    *anomaly.SourceRef,
+		detectorName: anomaly.DetectorName,
+		timestamp:    anomaly.Timestamp,
 	}
 }
 
@@ -1048,7 +1046,7 @@ func (e *engine) resetPipelineKinds() {
 
 func (e *engine) anomalyStorageKey(anomaly observerdef.Anomaly) uint64 {
 	if anomaly.SourceRef != nil {
-		if key, ok := e.storage.StorageKey(anomaly.SourceRef.Ref); ok {
+		if key, ok := e.storage.StorageKey(*anomaly.SourceRef); ok {
 			return key
 		}
 	}
@@ -1059,7 +1057,7 @@ func (e *engine) anomalyStorageKey(anomaly observerdef.Anomaly) uint64 {
 // Context is written at ingest time via storage.SetContext when an extractor
 // emits a MetricOutput.Context; here we read it back in O(1).
 func (e *engine) enrichAnomaly(a *observerdef.Anomaly) {
-	if ctx, ok := e.storage.GetContext(a.SourceRef.Ref); ok {
+	if ctx, ok := e.storage.GetContext(*a.SourceRef); ok {
 		a.Context = &ctx
 	}
 }
@@ -1071,7 +1069,7 @@ func (e *engine) processAnomaly(anomaly observerdef.Anomaly) {
 	}
 }
 
-// acceptAnomaly deduplicates by SourceRef+Aggregate+DetectorName+Timestamp.
+// acceptAnomaly deduplicates by SourceRef+DetectorName+Timestamp.
 // When testbench history is enabled, it stores the accepted anomaly for display.
 // The anomaly must have a SourceRef. Returns true if new, false if a duplicate.
 func (e *engine) acceptAnomaly(anomaly observerdef.Anomaly) bool {
@@ -1097,7 +1095,7 @@ func (e *engine) acceptAnomaly(anomaly observerdef.Anomaly) bool {
 }
 
 func (e *engine) anomalyDedupExpiry(anomaly observerdef.Anomaly) int64 {
-	retentionSecs := e.storage.pointRetentionForSeries(anomaly.SourceRef.Ref)
+	retentionSecs := e.storage.pointRetentionForSeries(*anomaly.SourceRef)
 	if retentionSecs <= 0 {
 		return 0
 	}

@@ -117,9 +117,10 @@ func TestScoresSnapshotPreventsStorageReplacement(t *testing.T) {
 }
 
 func TestScoresAPIUsesOriginalScorerHistory(t *testing.T) {
+	ref42 := observerdef.SeriesRef(42)
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "cpu.user"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref42,
 		DetectorName: "scanmw",
 		Timestamp:    900,
 	}
@@ -180,9 +181,10 @@ func TestScoresAPIUsesOriginalScorerHistory(t *testing.T) {
 }
 
 func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
-	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"}), Aggregate: observerdef.AggregateAverage}
+	ref42 := observerdef.SeriesRef(42)
+	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}
 	anomaly := observerdef.Anomaly{
-		Source: source, SourceRef: &observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage},
+		Source: source, SourceRef: &ref42,
 		DetectorName: "scanmw", Timestamp: 50,
 		DebugInfo: &observerdef.AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 25, PValue: 1e-8, EffectSize: 0.85, DeviationSigma: 5},
 	}
@@ -194,8 +196,8 @@ func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
 	}
 	tb := &Bench{debug: anomalyAPIDebugView{state: state}}
 	api := NewBenchAPI(tb)
-	wantTitle := "ScanMW changepoint: cpu.user:avg"
-	wantDescription := "cpu.user:avg increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)"
+	wantTitle := "ScanMW changepoint: cpu.user"
+	wantDescription := "cpu.user increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)"
 
 	read := func(call func(http.ResponseWriter)) map[string]any {
 		t.Helper()
@@ -208,16 +210,16 @@ func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
 	}
 
 	for name, call := range map[string]func(http.ResponseWriter){
-		"numeric marker": func(w http.ResponseWriter) { api.handleNumericSeriesData(w, 42, "avg", "42:avg") },
+		"numeric marker": func(w http.ResponseWriter) { api.handleNumericSeriesData(w, 42, "42") },
 		"named marker": func(w http.ResponseWriter) {
-			api.handleSeriesDataForSeries(w, "ns", "cpu.user:avg", "web-1", source.Tags.UnsafeToReadOnlySliceString(), "42:avg")
+			api.handleSeriesDataForSeries(w, "ns", "cpu.user", "web-1", source.Tags.UnsafeToReadOnlySliceString(), "42")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := read(call)
 			marker := response["anomalies"].([]any)[0].(map[string]any)
 			require.Equal(t, wantTitle, marker["title"])
-			require.Equal(t, "42:avg", marker["sourceSeriesId"])
+			require.Equal(t, "42", marker["sourceSeriesId"])
 			require.Equal(t, "web-1", response["host"])
 			require.Equal(t, []any{"env:prod"}, response["tags"])
 		})
@@ -279,24 +281,13 @@ func TestSeriesAPIUsesStoredMetricTypeForEverySource(t *testing.T) {
 					MetricTypes []string `json:"metricTypes"`
 				}
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &series))
-				isCounter := metricType == metrics.CountType || metricType == metrics.CounterType || metricType == metrics.MonotonicCountType
-				wantViews := 2
-				if isCounter {
-					wantViews++
-				}
-				require.Len(t, series, wantViews)
-				ids := make([]string, 0, len(series))
+				require.Len(t, series, 1)
 				want := metricType.String()
 				if metricType == observerdef.UnknownType {
 					want = "Unknown"
 				}
-				for _, entry := range series {
-					require.Equal(t, []string{want}, entry.MetricTypes)
-					ids = append(ids, entry.ID)
-				}
-				if isCounter {
-					require.Contains(t, ids, "42:sum", "counter anomalies must resolve to a catalog series")
-				}
+				require.Equal(t, []string{want}, series[0].MetricTypes)
+				require.Equal(t, "42", series[0].ID)
 			})
 		}
 	}

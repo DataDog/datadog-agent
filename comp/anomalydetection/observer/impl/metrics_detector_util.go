@@ -11,7 +11,6 @@ import (
 	"sort"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
-	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 const scanMaxPoints = 120
@@ -144,11 +143,8 @@ func appendPointWindow(buf []observer.Point, maxPoints int, point observer.Point
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
-	if len(filter.MetricAggregations) > 0 {
-		selection.MetricTypes = make([]metrics.MetricType, 0, len(filter.MetricAggregations))
-		for metricType := range filter.MetricAggregations {
-			selection.MetricTypes = append(selection.MetricTypes, metricType)
-		}
+	if len(filter.MetricTypes) > 0 {
+		selection.MetricTypes = slices.Clone(filter.MetricTypes)
 		slices.Sort(selection.MetricTypes)
 	}
 	if len(filter.ExcludeNamespaces) > 0 {
@@ -157,11 +153,9 @@ func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter
 	return selection
 }
 
-// detectorSeriesSelection caches identities and their preferred aggregates together.
-// Input types change only with SeriesGeneration; point writes reuse both slices.
+// detectorSeriesSelection caches filtered series refs by SeriesGeneration.
 type detectorSeriesSelection struct {
 	refs       []observer.SeriesRef
-	aggregates []observer.Aggregate
 	generation uint64
 }
 
@@ -172,107 +166,6 @@ func (c *detectorSeriesSelection) refresh(storage observer.StorageReader, filter
 	}
 	c.refs = listSeriesRefs(storage, detectorSeriesFilter(filter), c.refs)
 	c.generation = generation
-	if len(filter.MetricAggregations) == 0 {
-		c.aggregates = nil
-		return
-	}
-	if cap(c.aggregates) < len(c.refs) {
-		c.aggregates = make([]observer.Aggregate, len(c.refs))
-	}
-	c.aggregates = c.aggregates[:len(c.refs)]
-	typed, fast := storage.(interface {
-		SeriesKindAndType(observer.SeriesRef) (observer.MetricKind, metrics.MetricType, bool)
-	})
-	for i, ref := range c.refs {
-		metricType, exists := observer.UnknownType, false
-		if fast {
-			_, metricType, exists = typed.SeriesKindAndType(ref)
-		} else if meta := storage.GetSeriesMeta(ref); meta != nil {
-			metricType, exists = meta.MetricType, true
-		}
-		aggregate, supported := filter.MetricAggregations[metricType]
-		c.aggregates[i] = observer.AggregateNone
-		if exists && supported {
-			c.aggregates[i] = aggregate
-		}
-	}
-}
-
-func (c *detectorSeriesSelection) allows(index int, aggregate observer.Aggregate) bool {
-	return c.aggregates == nil || c.aggregates[index] == aggregate
-}
-
-func detectorAggregationCandidates(filter observer.DetectionFilter) ([3]observer.Aggregate, int) {
-	if len(filter.MetricAggregations) == 0 || len(filter.Aggregations) > 0 {
-		return detectorAggregations(filter.Aggregations)
-	}
-	var mask uint8
-	for _, aggregate := range filter.MetricAggregations {
-		switch aggregate {
-		case observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount:
-			mask |= aggregateMask(aggregate)
-		}
-	}
-	var values [3]observer.Aggregate
-	count := 0
-	for _, aggregate := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-		if mask&aggregateMask(aggregate) != 0 {
-			values[count] = aggregate
-			count++
-		}
-	}
-	return values, count
-}
-
-func detectorTypeAggregations(metricType metrics.MetricType, filter observer.DetectionFilter, defaults [3]observer.Aggregate, count int) ([3]observer.Aggregate, int) {
-	if len(filter.MetricAggregations) == 0 {
-		return defaults, count
-	}
-	aggregate, supported := filter.MetricAggregations[metricType]
-	if !supported {
-		return [3]observer.Aggregate{}, 0
-	}
-	return detectorSelectedAggregate(aggregate, filter.Aggregations)
-}
-
-func detectorSelectedAggregate(aggregate observer.Aggregate, requested []observer.Aggregate) ([3]observer.Aggregate, int) {
-	if len(requested) > 0 {
-		selected := false
-		for _, value := range requested {
-			selected = selected || aggregate == value
-		}
-		if !selected {
-			return [3]observer.Aggregate{}, 0
-		}
-	}
-	return detectorAggregations([]observer.Aggregate{aggregate})
-}
-
-func aggregateMask(agg observer.Aggregate) uint8 {
-	return 1 << uint8(agg)
-}
-
-// detectorAggregations returns valid, unique selections in invocation order.
-func detectorAggregations(requested []observer.Aggregate) (values [3]observer.Aggregate, count int) {
-	if len(requested) == 0 {
-		return [3]observer.Aggregate{observer.AggregateAverage}, 1
-	}
-	var seen uint8
-	for _, agg := range requested {
-		switch agg {
-		case observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount:
-		default:
-			continue
-		}
-		mask := aggregateMask(agg)
-		if seen&mask != 0 {
-			continue
-		}
-		seen |= mask
-		values[count] = agg
-		count++
-	}
-	return values, count
 }
 
 // seriesStatus holds point count and write generation for a single series.

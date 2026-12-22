@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1802,7 +1801,7 @@ func (tb *Bench) GetLogPatterns() []LogPatternInfo {
 			}
 			patterns[hash] = info
 		}
-		info.SeriesIDs = append(info.SeriesIDs, strconv.Itoa(int(m.Ref))+":count")
+		info.SeriesIDs = append(info.SeriesIDs, m.Ref.CompactID())
 	}
 
 	result := make([]LogPatternInfo, 0, len(patterns))

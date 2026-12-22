@@ -103,7 +103,7 @@ func logPatternRate(a observerdef.Anomaly, storage observerdef.StorageReader) (r
 	if a.SourceRef == nil || storage == nil {
 		return 0, false
 	}
-	total := storage.SumRange(a.SourceRef.Ref, a.Timestamp-logPatternRateWindowSec, a.Timestamp)
+	total := storage.SumRange(*a.SourceRef, a.Timestamp-logPatternRateWindowSec, a.Timestamp)
 	return total / logPatternRateWindowSec, true
 }
 
@@ -112,7 +112,7 @@ func logPatternRate(a observerdef.Anomaly, storage observerdef.StorageReader) (r
 func logPatternPrevRate(a observerdef.Anomaly, storage observerdef.StorageReader) (rate float64, ok bool) {
 	if a.SourceRef != nil && storage != nil {
 		start := a.Timestamp - logPatternPrevRateWindowSec - logPatternRateWindowSec
-		total := storage.SumRange(a.SourceRef.Ref, start, a.Timestamp-logPatternRateWindowSec)
+		total := storage.SumRange(*a.SourceRef, start, a.Timestamp-logPatternRateWindowSec)
 		if total == 0 {
 			return 0, false
 		}
@@ -156,21 +156,21 @@ func formatScorerContributorMessage(contributors []observerdef.ScorerContributor
 	fullLines := make([]string, 0, len(contributors))
 	compactLines := make([]string, 0, len(contributors))
 	for _, contributor := range contributors {
-		meta := storage.GetSeriesMeta(contributor.Handle.Ref)
+		meta := storage.GetSeriesMeta(contributor.Ref)
 		if meta == nil {
 			continue
 		}
-		contextValue, hasContext := storage.GetContext(contributor.Handle.Ref)
+		contextValue, hasContext := storage.GetContext(contributor.Ref)
 		var context *observerdef.MetricContext
 		if hasContext {
 			context = &contextValue
 		}
-		fullDisplay := scorerContributorDisplayName(meta, context, contributor.Handle.Aggregate)
+		fullDisplay := scorerContributorDisplayName(meta, context)
 		compactDisplay := fullDisplay
 		if meta.Tags.Len() > 0 {
 			compactMeta := *meta
 			compactMeta.Tags = tagset.CompositeTags{}
-			compactDisplay = scorerContributorDisplayName(&compactMeta, context, contributor.Handle.Aggregate)
+			compactDisplay = scorerContributorDisplayName(&compactMeta, context)
 			if logDerivedContributorName(meta.Namespace, context) != "" {
 				compactDisplay += " — {...}"
 			} else {
@@ -198,7 +198,7 @@ func formatScorerContributorMessage(contributors []observerdef.ScorerContributor
 // scorerContributorDisplayName uses the same human-readable identifier as the
 // regular reporter for log-derived metrics: a log-frequency example, or a log
 // pattern when no example is available. Other metrics retain their series name.
-func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, aggregate observerdef.Aggregate) string {
+func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext) string {
 	if name := logDerivedContributorName(meta.Namespace, context); name != "" {
 		if meta.Tags.Len() == 0 && meta.Host == "" {
 			return name
@@ -222,7 +222,6 @@ func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observe
 		Name:      meta.Name,
 		Host:      meta.Host,
 		Tags:      meta.Tags,
-		Aggregate: aggregate,
 	}.DisplayName()
 }
 

@@ -23,7 +23,6 @@ import (
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
-	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -439,16 +438,6 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 		metas := storage.listSeriesForNamespace(ns)
 		for _, m := range metas {
 			pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
-			var aggs []observerdef.Aggregate
-			if m.Namespace == "telemetry" {
-				aggs = []observerdef.Aggregate{observerdef.AggregateSum}
-			} else {
-				aggs = []observerdef.Aggregate{observerdef.AggregateAverage, observerdef.AggregateCount}
-				switch m.MetricType {
-				case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
-					aggs = append(aggs, observerdef.AggregateSum)
-				}
-			}
 			metricTypeName := m.MetricType.String()
 			if metricTypeName == "" {
 				metricTypeName = "Unknown"
@@ -457,24 +446,19 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 			if m.Namespace == "telemetry" {
 				metricKind = "gauge"
 			}
-			for _, agg := range aggs {
-				aggStr := aggSuffix(agg)
-				nameWithAgg := m.Name + ":" + aggStr
-				compactID := strconv.Itoa(int(m.Ref)) + ":" + aggStr
-				_, virtual := extractorNs[m.Namespace]
+			_, virtual := extractorNs[m.Namespace]
 
-				allSeries = append(allSeries, seriesInfo{
-					ID:          compactID,
-					Namespace:   m.Namespace,
-					Name:        nameWithAgg,
-					Host:        m.Host,
-					Tags:        m.Tags.UnsafeToReadOnlySliceString(),
-					PointCount:  pointCount,
-					Virtual:     virtual,
-					MetricKind:  metricKind,
-					MetricTypes: []string{metricTypeName},
-				})
-			}
+			allSeries = append(allSeries, seriesInfo{
+				ID:          m.Ref.CompactID(),
+				Namespace:   m.Namespace,
+				Name:        m.Name,
+				Host:        m.Host,
+				Tags:        m.Tags.UnsafeToReadOnlySliceString(),
+				PointCount:  pointCount,
+				Virtual:     virtual,
+				MetricKind:  metricKind,
+				MetricTypes: []string{metricTypeName},
+			})
 		}
 	}
 
@@ -494,38 +478,21 @@ func (api *BenchAPI) handleSeriesDataByID(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if colonIdx := strings.LastIndex(seriesID, ":"); colonIdx > 0 {
-		prefix := seriesID[:colonIdx]
-		if numericID, parseErr := strconv.Atoi(prefix); parseErr == nil {
-			aggStr := seriesID[colonIdx+1:]
-			api.handleNumericSeriesData(w, observerdef.SeriesRef(numericID), aggStr, seriesID)
-			return
-		}
+	if numericID, parseErr := strconv.Atoi(seriesID); parseErr == nil {
+		api.handleNumericSeriesData(w, observerdef.SeriesRef(numericID), seriesID)
+		return
 	}
 
-	namespace, nameWithAgg, host, tags, ok := parseSeriesKey(seriesID)
+	namespace, name, host, tags, ok := parseSeriesKey(seriesID)
 	if !ok {
 		api.writeError(w, http.StatusBadRequest, "invalid series id")
 		return
 	}
-	api.handleSeriesDataForSeries(w, namespace, nameWithAgg, host, tags, seriesID)
+	api.handleSeriesDataForSeries(w, namespace, name, host, tags, seriesID)
 }
 
 // handleNumericSeriesData resolves a compact numeric ID to series data.
-func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID observerdef.SeriesRef, aggStr string, originalID string) {
-	var agg observerdef.Aggregate
-	switch aggStr {
-	case "avg":
-		agg = observerdef.AggregateAverage
-	case "count":
-		agg = observerdef.AggregateCount
-	case "sum":
-		agg = observerdef.AggregateSum
-	default:
-		api.writeError(w, http.StatusBadRequest, "invalid aggregation suffix")
-		return
-	}
-
+func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID observerdef.SeriesRef, originalID string) {
 	sv := api.tb.getStateView()
 	if sv == nil {
 		api.writeError(w, http.StatusServiceUnavailable, "no data loaded")
@@ -545,14 +512,11 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 		return
 	}
 
-	nameWithAgg := series.Name + ":" + aggStr
-
 	sd := observerdef.SeriesDescriptor{
 		Namespace: meta.Namespace,
 		Name:      series.Name,
 		Host:      meta.Host,
 		Tags:      series.Tags,
-		Aggregate: agg,
 	}
 	anomalies := api.tb.GetMetricsAnomaliesForSource(sd)
 
@@ -598,7 +562,7 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 	resp := seriesResponse{
 		ID:        originalID,
 		Namespace: meta.Namespace,
-		Name:      nameWithAgg,
+		Name:      series.Name,
 		Host:      meta.Host,
 		Tags:      series.Tags.UnsafeToReadOnlySliceString(),
 		Points:    make([]pointOutput, len(series.Points)),
@@ -627,33 +591,12 @@ func (api *BenchAPI) handleSeriesData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	namespace := parts[0]
-	nameWithAgg := parts[1]
-	api.handleSeriesDataForSeries(w, namespace, nameWithAgg, "", nil, "")
+	name := parts[1]
+	api.handleSeriesDataForSeries(w, namespace, name, "", nil, "")
 }
 
-func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace, nameWithAgg, host string, tags []string, requestedID string) {
+func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace, name, host string, tags []string, requestedID string) {
 	seriesID := requestedID
-
-	name := nameWithAgg
-	agg := observerdef.AggregateAverage
-	if idx := strings.LastIndex(nameWithAgg, ":"); idx != -1 {
-		suffix := nameWithAgg[idx+1:]
-		switch suffix {
-		case "avg":
-			agg = observerdef.AggregateAverage
-		case "count":
-			agg = observerdef.AggregateCount
-		case "sum":
-			agg = observerdef.AggregateSum
-		default:
-			// The colon may be part of the metric name rather than an aggregate
-			// suffix. Keep the full name and the default Average aggregate.
-			idx = -1
-		}
-		if idx != -1 {
-			name = nameWithAgg[:idx]
-		}
-	}
 
 	sv := api.tb.getStateView()
 	if sv == nil {
@@ -688,7 +631,7 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 	}
 
 	if seriesID == "" {
-		seriesID = strconv.Itoa(int(foundMeta.Ref)) + ":" + aggSuffix(agg)
+		seriesID = foundMeta.Ref.CompactID()
 	}
 
 	type anomalyMarker struct {
@@ -705,7 +648,6 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 		Name:      name,
 		Host:      foundMeta.Host,
 		Tags:      foundMeta.Tags,
-		Aggregate: agg,
 	}
 	anomalies := api.tb.GetMetricsAnomaliesForSource(sd)
 	detectorComponentMap := api.tb.GetDetectorComponentMap()
@@ -743,7 +685,7 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 	resp := seriesResponse{
 		ID:        seriesID,
 		Namespace: namespace,
-		Name:      nameWithAgg,
+		Name:      name,
 		Host:      foundMeta.Host,
 		Tags:      foundMeta.Tags.UnsafeToReadOnlySliceString(),
 		Points:    make([]pointOutput, len(series.Points)),
@@ -1728,17 +1670,17 @@ func buildScorerReport(
 		return report
 	}
 	for _, contributor := range contributors {
-		meta := storage.GetSeriesMeta(contributor.Handle.Ref)
+		meta := storage.GetSeriesMeta(contributor.Ref)
 		if meta == nil {
 			continue
 		}
-		contextValue, hasContext := storage.GetContext(contributor.Handle.Ref)
+		contextValue, hasContext := storage.GetContext(contributor.Ref)
 		var context *observerdef.MetricContext
 		if hasContext {
 			context = &contextValue
 		}
 		report.Contributors = append(report.Contributors, scorerReportContributor{
-			Name:  scorerReportContributorName(meta, context, contributor.Handle.Aggregate),
+			Name:  scorerReportContributorName(meta, context),
 			Share: contributor.Share,
 		})
 	}
@@ -1748,7 +1690,7 @@ func buildScorerReport(
 // scorerReportContributorName presents log-derived metrics with the same
 // readable example/pattern used by reporter events. The scorer UI otherwise
 // displays the regular metric descriptor.
-func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, aggregate observerdef.Aggregate) string {
+func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext) string {
 	if context != nil {
 		switch meta.Namespace {
 		case "log_metrics_extractor":
@@ -1769,7 +1711,6 @@ func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observer
 		Name:      meta.Name,
 		Host:      meta.Host,
 		Tags:      meta.Tags,
-		Aggregate: aggregate,
 	}.DisplayName()
 }
 

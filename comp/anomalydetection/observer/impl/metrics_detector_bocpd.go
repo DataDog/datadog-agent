@@ -17,12 +17,6 @@ const (
 	defaultBOCPDMaxRunLength = 120
 )
 
-// bocpdStateKey uniquely identifies a (series, aggregation) pair for BOCPD state.
-type bocpdStateKey struct {
-	ref observer.SeriesRef
-	agg observer.Aggregate
-}
-
 // bocpdSeriesState holds per-series streaming BOCPD state.
 type bocpdSeriesState struct {
 
@@ -118,8 +112,8 @@ type BOCPDDetector struct {
 	stableScratch         []observer.Point
 	stableWorkspace       stableDetectorWorkspace
 
-	// per-(series, aggregation) state.
-	series map[bocpdStateKey]*bocpdSeriesState
+	// per-series state.
+	series map[observer.SeriesRef]*bocpdSeriesState
 
 	// Refresh refs on series generation changes.
 	// Holding []SeriesRef instead of []SeriesMeta avoids retaining the Tags []string
@@ -173,7 +167,7 @@ func newBOCPDDetector(config BOCPDConfig, stablePipelineEnabled bool) *BOCPDDete
 	return &BOCPDDetector{
 		config:                config,
 		stablePipelineEnabled: stablePipelineEnabled,
-		series:                make(map[bocpdStateKey]*bocpdSeriesState),
+		series:                make(map[observer.SeriesRef]*bocpdSeriesState),
 	}
 }
 
@@ -196,58 +190,52 @@ func (b *BOCPDDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // points into existing history, so this detector gates incremental work on
 // visible point counts rather than raw slice positions.
 func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregationCandidates(filter)
 	b.selection.refresh(storage, filter)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range b.selection.refs {
+	for _, ref := range b.selection.refs {
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
-		for _, agg := range aggregations[:numAggregations] {
-			if !b.selection.allows(i, agg) {
-				continue
-			}
-			sk := bocpdStateKey{ref: ref, agg: agg}
 
-			state, exists := b.series[sk]
-			if !exists && visibleCount < b.config.WarmupPoints {
-				continue
-			}
-			if !exists {
-				state = &bocpdSeriesState{}
-				b.initializeFromStorage(storage, ref, dataTime, agg, state)
-				b.series[sk] = state
-			}
-
-			// Skip if no new data is visible at the current dataTime.
-			// PointCountUpTo handles replay (data becomes visible as dataTime
-			// advances) and the common live case. WriteGeneration catches
-			// same-bucket merges and retention-churn scenarios where point
-			// count stays constant but stored values changed.
-			writeGen := storage.WriteGeneration(ref)
-			if visibleCount <= state.lastProcessedCount && writeGen == state.lastWriteGen {
-				continue
-			}
-
-			prevLen := len(allAnomalies)
-			storage.ForEachPoint(ref, state.lastProcessedTime, dataTime, func(series *observer.Series, p observer.Point) {
-				anomaly := b.processPoint(state, p, series, agg, visibleCount >= b.config.WarmupPoints)
-				if anomaly != nil {
-					if b.stablePipelineEnabled {
-						b.attachMedianEvidence(storage, state, anomaly, ref, agg)
-					}
-					allAnomalies = append(allAnomalies, *anomaly)
-				}
-				state.lastProcessedTime = p.Timestamp
-			})
-			// Set SourceRef on any anomalies produced in this iteration.
-			for k := prevLen; k < len(allAnomalies); k++ {
-				allAnomalies[k].SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: agg}
-			}
-			// Always advance cursors regardless of whether ForEachPoint found points.
-			state.lastProcessedCount = visibleCount
-			state.lastWriteGen = writeGen
+		state, exists := b.series[ref]
+		if !exists && visibleCount < b.config.WarmupPoints {
+			continue
 		}
+		if !exists {
+			state = &bocpdSeriesState{}
+			b.initializeFromStorage(storage, ref, dataTime, state)
+			b.series[ref] = state
+		}
+
+		// Skip if no new data is visible at the current dataTime.
+		// PointCountUpTo handles replay (data becomes visible as dataTime
+		// advances) and the common live case. WriteGeneration catches
+		// same-bucket merges and retention-churn scenarios where point
+		// count stays constant but stored values changed.
+		writeGen := storage.WriteGeneration(ref)
+		if visibleCount <= state.lastProcessedCount && writeGen == state.lastWriteGen {
+			continue
+		}
+
+		prevLen := len(allAnomalies)
+		storage.ForEachPoint(ref, state.lastProcessedTime, dataTime, func(series *observer.Series, p observer.Point) {
+			anomaly := b.processPoint(state, p, series, visibleCount >= b.config.WarmupPoints)
+			if anomaly != nil {
+				if b.stablePipelineEnabled {
+					b.attachMedianEvidence(storage, state, anomaly, ref)
+				}
+				allAnomalies = append(allAnomalies, *anomaly)
+			}
+			state.lastProcessedTime = p.Timestamp
+		})
+		// Set SourceRef on any anomalies produced in this iteration.
+		for k := prevLen; k < len(allAnomalies); k++ {
+			seriesRef := ref
+			allAnomalies[k].SourceRef = &seriesRef
+		}
+		// Always advance cursors regardless of whether ForEachPoint found points.
+		state.lastProcessedCount = visibleCount
+		state.lastWriteGen = writeGen
 	}
 
 	return observer.DetectionResult{Anomalies: allAnomalies}
@@ -259,7 +247,6 @@ func (b *BOCPDDetector) attachMedianEvidence(
 	state *bocpdSeriesState,
 	anomaly *observer.Anomaly,
 	ref observer.SeriesRef,
-	agg observer.Aggregate,
 ) {
 	debug := anomaly.DebugInfo
 	if debug == nil || state == nil {
@@ -312,7 +299,7 @@ func (b *BOCPDDetector) shortRunPostCount(state *bocpdSeriesState) int {
 
 // Reset clears all per-series state for replay/reanalysis.
 func (b *BOCPDDetector) Reset() {
-	b.series = make(map[bocpdStateKey]*bocpdSeriesState)
+	b.series = make(map[observer.SeriesRef]*bocpdSeriesState)
 	b.selection = detectorSeriesSelection{}
 	b.ready = false
 }
@@ -328,9 +315,7 @@ func (b *BOCPDDetector) RemoveSeries(refs []observer.SeriesRef) {
 		return
 	}
 	for _, ref := range refs {
-		for _, agg := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-			delete(b.series, bocpdStateKey{ref: ref, agg: agg})
-		}
+		delete(b.series, ref)
 	}
 	// Drop the cached series snapshot so the next Detect re-lists from
 	// storage and we don't iterate over removed refs.
@@ -339,7 +324,7 @@ func (b *BOCPDDetector) RemoveSeries(refs []observer.SeriesRef) {
 
 // processPoint handles a single new observation for a series.
 // Returns an anomaly pointer if this point triggers a new alert onset.
-func (b *BOCPDDetector) processPoint(state *bocpdSeriesState, p observer.Point, series *observer.Series, agg observer.Aggregate, allowAlert bool) *observer.Anomaly {
+func (b *BOCPDDetector) processPoint(state *bocpdSeriesState, p observer.Point, series *observer.Series, allowAlert bool) *observer.Anomaly {
 	x := p.Value
 
 	if !state.initialized {
@@ -357,7 +342,7 @@ func (b *BOCPDDetector) processPoint(state *bocpdSeriesState, p observer.Point, 
 		if !state.inAlert {
 			state.inAlert = true
 			state.alertStart = p.Timestamp
-			return b.makeAnomaly(state, p, series, agg, cpProb, shortRunMass)
+			return b.makeAnomaly(state, p, series, cpProb, shortRunMass)
 		}
 		return nil
 	}
@@ -374,7 +359,7 @@ func (b *BOCPDDetector) processPoint(state *bocpdSeriesState, p observer.Point, 
 
 // initializeFromStorage initializes the baseline and replays its samples from
 // storage. The two passes avoid retaining raw warmup values in detector state.
-func (b *BOCPDDetector) initializeFromStorage(storage observer.StorageReader, ref observer.SeriesRef, dataTime int64, agg observer.Aggregate, state *bocpdSeriesState) {
+func (b *BOCPDDetector) initializeFromStorage(storage observer.StorageReader, ref observer.SeriesRef, dataTime int64, state *bocpdSeriesState) {
 	count := 0
 	mean, m2 := 0.0, 0.0
 	storage.ForEachPoint(ref, 0, dataTime, func(_ *observer.Series, p observer.Point) {
@@ -505,13 +490,12 @@ func (b *BOCPDDetector) updatePosterior(state *bocpdSeriesState, x float64) (boo
 }
 
 // makeAnomaly constructs an Anomaly for a new alert onset.
-func (b *BOCPDDetector) makeAnomaly(state *bocpdSeriesState, p observer.Point, series *observer.Series, agg observer.Aggregate, cpProb, shortRunMass float64) *observer.Anomaly {
+func (b *BOCPDDetector) makeAnomaly(state *bocpdSeriesState, p observer.Point, series *observer.Series, cpProb, shortRunMass float64) *observer.Anomaly {
 	source := observer.SeriesDescriptor{
 		Namespace: series.Namespace,
 		Name:      series.Name,
 		Host:      series.Host,
 		Tags:      series.Tags,
-		Aggregate: agg,
 	}
 	deviation := (p.Value - state.baselineMean) / state.baselineStddev
 

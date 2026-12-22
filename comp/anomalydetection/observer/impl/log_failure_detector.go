@@ -116,12 +116,10 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	if slices.Contains(filter.ExcludeNamespaces, LogErrorCountExtractorName) {
 		return out
 	}
-	if len(filter.MetricAggregations) > 0 {
-		aggs, n := detectorTypeAggregations(metrics.CountType, filter, [3]observer.Aggregate{}, 0)
-		if !slices.Contains(aggs[:n], observer.AggregateSum) {
-			return out
-		}
-	} else if len(filter.Aggregations) > 0 && !slices.Contains(filter.Aggregations, observer.AggregateSum) {
+	if filter.MetricType != nil && *filter.MetricType != metrics.CountType {
+		return out
+	}
+	if len(filter.MetricTypes) > 0 && !slices.Contains(filter.MetricTypes, metrics.CountType) {
 		return out
 	}
 	// No model warmup: ready from the first check, so the baseline window
@@ -158,10 +156,10 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		if !ok {
 			continue
 		}
-		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateSum}
+		ref := meta.Ref
 		out.Anomalies = append(out.Anomalies, observer.Anomaly{
 			Type:      observer.AnomalyTypeLog,
-			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateSum},
+			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags},
 			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
 			Evidence: observer.EvidenceFailure, FailureWeight: d.config.FailureWeight,
 			DebugInfo: &observer.AnomalyDebugInfo{

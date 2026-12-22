@@ -120,7 +120,7 @@ type LogMetricsExtractorOutput struct {
 }
 
 // SeriesDescriptor is the fully resolved identity of a time series.
-// It carries namespace, metric name, tags, and aggregation — everything
+// It carries namespace, metric name, host, and tags — everything
 // needed to display, key, and compare series across correlators and API.
 type SeriesDescriptor struct {
 	// Namespace identifies the component that produced this metric
@@ -132,23 +132,15 @@ type SeriesDescriptor struct {
 	Host string
 	// Tags are immutable, unordered series-level tags.
 	Tags tagset.CompositeTags
-	// Aggregate is the aggregation applied when reading the series.
-	Aggregate Aggregate
 }
 
-// String returns a human-readable representation (e.g. "cpu.user:avg").
+// String returns a human-readable representation (e.g. "cpu.user").
 // Namespace and tags are not included — use DisplayName() for that.
 func (sd SeriesDescriptor) String() string {
-	if sd.Name == "" {
-		return ""
-	}
-	if sd.Aggregate == AggregateNone {
-		return sd.Name
-	}
-	return sd.Name + ":" + AggregateString(sd.Aggregate)
+	return sd.Name
 }
 
-// DisplayName returns a display string with tags (e.g. "cpu.user:avg{host:web-1}").
+// DisplayName returns a display string with tags (e.g. "cpu.user{host:web-1}").
 func (sd SeriesDescriptor) DisplayName() string {
 	base := sd.String()
 	if sd.Tags.Len() == 0 && sd.Host == "" {
@@ -172,14 +164,12 @@ func (sd SeriesDescriptor) DisplayName() string {
 // Key returns a stable string suitable for use as a map key. Tags are
 // unordered, so visit them in lexical order without flattening or copying the
 // read-only CompositeTags view. Duplicate tags do not change identity.
-// Format: "namespace|name:agg|host|tag1,tag2,...".
+// Format: "namespace|name|host|tag1,tag2,...".
 func (sd SeriesDescriptor) Key() string {
 	var b strings.Builder
 	b.WriteString(sd.Namespace)
 	b.WriteByte('|')
 	b.WriteString(sd.Name)
-	b.WriteByte(':')
-	b.WriteString(AggregateString(sd.Aggregate))
 	b.WriteByte('|')
 	b.WriteString(sd.Host)
 	b.WriteByte('|')
@@ -213,24 +203,16 @@ func (sd SeriesDescriptor) Key() string {
 // eviction it is invalid for the remainder of the storage instance lifetime.
 type SeriesRef int
 
-// QueryHandle pairs a storage series ref with its aggregate, providing
-// enough information to produce the compact ID ("42:avg") that the API
-// uses as a join key across endpoints.
-type QueryHandle struct {
-	Ref       SeriesRef
-	Aggregate Aggregate
-}
-
-// CompactID returns the compact series identifier (e.g. "42:avg").
-func (q QueryHandle) CompactID() string {
-	return strconv.Itoa(int(q.Ref)) + ":" + AggregateString(q.Aggregate)
+// CompactID returns the compact series identifier (e.g. "42").
+func (r SeriesRef) CompactID() string {
+	return strconv.Itoa(int(r))
 }
 
 // ScorerContributor is one storage-backed metric contributing to a scorer
-// episode. The reporter resolves Handle to a display name only when the event
+// episode. The reporter resolves Ref to a display name only when the event
 // is rendered.
 type ScorerContributor struct {
-	Handle QueryHandle
+	Ref    SeriesRef
 	Weight float64
 	Share  float64
 }
@@ -259,12 +241,12 @@ type Anomaly struct {
 	// Type distinguishes log-based anomalies from metric-based ones.
 	// Defaults to AnomalyTypeMetric if not set.
 	Type AnomalyType
-	// Source is the fully resolved series identity (namespace, name, tags, aggregate).
+	// Source is the fully resolved series identity (namespace, name, host, tags).
 	Source SeriesDescriptor
 	// SourceRef is the storage handle for this anomaly's series, enabling
 	// direct compact ID lookups without string-key reconstruction. Nil for
 	// standalone scorer inputs without storage. Detector outputs must set it.
-	SourceRef *QueryHandle
+	SourceRef *SeriesRef
 	// DetectorName identifies which detector produced this anomaly.
 	DetectorName string
 	MetricKind   MetricKind // Registration kind; legacy detectors leave UNSET.
@@ -677,32 +659,6 @@ type MetricKindMatcher interface {
 	Reset()
 }
 
-// Aggregate specifies which statistic to extract from summary stats.
-type Aggregate int
-
-const (
-	AggregateNone Aggregate = iota
-	AggregateAverage
-	AggregateSum
-	AggregateCount
-)
-
-// AggregateString returns a short string label for the aggregation type.
-func AggregateString(agg Aggregate) string {
-	switch agg {
-	case AggregateNone:
-		return "none"
-	case AggregateAverage:
-		return "avg"
-	case AggregateSum:
-		return "sum"
-	case AggregateCount:
-		return "count"
-	default:
-		return "unknown"
-	}
-}
-
 // MetricContext describes the origin of a synthesized metric.
 type MetricContext struct {
 	// Pattern is the normalized pattern that generated this metric (e.g. a log signature).
@@ -789,13 +745,10 @@ type StorageReader interface {
 
 // DetectionFilter is borrowed: never mutate or retain it; telemetry is excluded.
 type DetectionFilter struct {
-	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
-	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
-	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
-	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average.
-	// MetricAggregations optionally selects one aggregate per supported input type.
-	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
-	MetricAggregations map[metrics.MetricType]Aggregate
+	ExcludeNamespaces []string             // immutable exclusions; fixed across calls and resets
+	MetricKind        *MetricKind          // nil: any kind; value/nil fixed across calls and resets
+	MetricType        *metrics.MetricType  // nil: any type; value/nil fixed across calls and resets
+	MetricTypes       []metrics.MetricType // empty: any type; intersects MetricType
 }
 
 // Detector analyzes stored series for anomalies.
@@ -808,7 +761,7 @@ type Detector interface {
 
 	// Detect is called periodically by the scheduler.
 	// The detector queries storage for whatever data it needs. Each returned
-	// anomaly must identify its source series and aggregate with SourceRef.
+	// anomaly must identify its source series with SourceRef.
 	// dataTime is the current data timestamp (for determinism - only read data <= dataTime).
 	// Excluded state is neither advanced nor removed; empty filters preserve defaults.
 	Detect(storage StorageReader, dataTime int64, filter DetectionFilter) DetectionResult

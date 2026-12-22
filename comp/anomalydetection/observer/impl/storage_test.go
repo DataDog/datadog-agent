@@ -204,18 +204,18 @@ func TestTimeSeriesStorage_AddWithKeyAndHostSeparatesIdenticalMetricAndTags(t *t
 	ranged := s.GetSeriesRange(first.Ref, 0, 1000)
 	require.NotNil(t, ranged)
 	assert.Equal(t, "host-a", ranged.Host)
-	assert.Equal(t, "test|my.metric:avg|host-a|env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Host: "host-a", Tags: testCompositeTags([]string{"env:prod"}), Aggregate: observer.AggregateAverage}).Key())
-	assert.Equal(t, "test|my.metric:avg||env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Tags: testCompositeTags([]string{"env:prod"}), Aggregate: observer.AggregateAverage}).Key())
+	assert.Equal(t, "test|my.metric|host-a|env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Host: "host-a", Tags: testCompositeTags([]string{"env:prod"})}).Key())
+	assert.Equal(t, "test|my.metric||env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Tags: testCompositeTags([]string{"env:prod"})}).Key())
 }
 
 func TestSeriesDescriptorKeyIgnoresTagOrderAndDuplicates(t *testing.T) {
 	base := observer.SeriesDescriptor{
-		Namespace: "test", Name: "my.metric", Host: "host-a", Aggregate: observer.AggregateAverage,
+		Namespace: "test", Name: "my.metric", Host: "host-a",
 		Tags: tagset.NewCompositeTags([]string{"region:us", "env:prod"}, []string{"service:web"}),
 	}
 	permuted := base
 	permuted.Tags = tagset.NewCompositeTags([]string{"service:web", "env:prod"}, []string{"region:us", "env:prod"})
-	assert.Equal(t, "test|my.metric:avg|host-a|env:prod,region:us,service:web", base.Key())
+	assert.Equal(t, "test|my.metric|host-a|env:prod,region:us,service:web", base.Key())
 	assert.Equal(t, base.Key(), permuted.Key())
 	permuted.Host = "host-b"
 	assert.NotEqual(t, base.Key(), permuted.Key())
@@ -561,16 +561,6 @@ func TestTimeSeriesStorage_AllSeries(t *testing.T) {
 
 	assert.Len(t, ns1Series, 2)
 	assert.Len(t, ns2Series, 1)
-}
-
-func TestAggSuffix(t *testing.T) {
-	// Test all aggregation types return correct suffixes.
-	assert.Equal(t, "avg", aggSuffix(observer.AggregateAverage))
-	assert.Equal(t, "sum", aggSuffix(observer.AggregateSum))
-	assert.Equal(t, "count", aggSuffix(observer.AggregateCount))
-
-	// Unknown aggregation type
-	assert.Equal(t, "unknown", aggSuffix(observer.Aggregate(999)))
 }
 
 func TestTimeSeriesStorage_DropsNonFiniteValues(t *testing.T) {
