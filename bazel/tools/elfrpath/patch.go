@@ -146,6 +146,17 @@ func canOverwriteDynstr(f *elf.File, dynstr []byte, entries []dynEntry, off uint
 }
 
 func patchELF(data []byte, opts patchOptions) ([]byte, error) {
+	out, err := patchELFInner(data, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyPatchedELF(data, out, opts); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func patchELFInner(data []byte, opts patchOptions) ([]byte, error) {
 	f, err := elf.NewFile(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

@@ -8,6 +8,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"debug/elf"
 	"fmt"
@@ -295,4 +296,120 @@ func TestRepeatedUpdatesDoNotLeakSegments(t *testing.T) {
 			t.Errorf("execution after repeated updates failed: err=%v out=%q", err, string(out))
 		}
 	})
+}
+
+// Differential check against independent ELF tooling: llvm-readelf -aW must
+// parse every patched and dd_strip_symbols-stripped binary cleanly with zero
+// warnings, agree with elfrpath's --print-rpath / --print-needed output, and
+// stripped binaries must still execute and preserve Go buildinfo.
+func TestDifferentialReadelfAndStrip(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //bazel/tools/elfrpath/integration:integration_test)")
+	}
+	readelf := runfilePath(t, "READELF_BIN")
+	elfrpath := runfilePath(t, "PATCHELF_BIN")
+
+	bins := []struct {
+		name      string
+		path      string
+		wantRpath string
+		checkGo   bool
+	}{
+		{"low_vaddr_patched", runfilePath(t, "PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), false},
+		{"low_vaddr_repatched", runfilePath(t, "REPATCHED_BIN"), os.Getenv("EXPECTED_LONG_RPATH"), false},
+		{"low_vaddr_stripped", runfilePath(t, "PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), false},
+		{"pure_go_patched", runfilePath(t, "PURE_GO_PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), true},
+		{"pure_go_stripped", runfilePath(t, "PURE_GO_PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), true},
+	}
+
+	for _, tc := range bins {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(readelf, "-aW", tc.path)
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("llvm-readelf -aW failed: %v\nstderr:\n%s", err, stderr.String())
+			}
+			if s := strings.TrimSpace(stderr.String()); s != "" {
+				t.Errorf("llvm-readelf -aW emitted warnings:\n%s", s)
+			}
+
+			// Differential check: elfrpath --print-rpath must match llvm-readelf's RPATH entry.
+			gotRpath, err := exec.Command(elfrpath, "--print-rpath", tc.path).Output()
+			if err != nil {
+				t.Fatalf("elfrpath --print-rpath failed: %v", err)
+			}
+			rpathStr := strings.TrimSpace(string(gotRpath))
+			if rpathStr != tc.wantRpath {
+				t.Errorf("--print-rpath = %q, want %q", rpathStr, tc.wantRpath)
+			}
+			if !strings.Contains(stdout.String(), "["+tc.wantRpath+"]") {
+				t.Errorf("llvm-readelf -aW output missing expected RPATH [%s]", tc.wantRpath)
+			}
+
+			// Differential check: every DT_NEEDED printed by elfrpath must appear in llvm-readelf.
+			gotNeeded, err := exec.Command(elfrpath, "--print-needed", tc.path).Output()
+			if err != nil {
+				t.Fatalf("elfrpath --print-needed failed: %v", err)
+			}
+			for _, lib := range strings.Fields(string(gotNeeded)) {
+				if !strings.Contains(stdout.String(), "["+lib+"]") {
+					t.Errorf("llvm-readelf -aW output missing DT_NEEDED [%s]", lib)
+				}
+			}
+
+			// Execution and (for Go) buildinfo check.
+			out, err := exec.Command(tc.path).CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "ok" {
+				t.Errorf("execution failed: err=%v out=%q", err, string(out))
+			}
+			if tc.checkGo {
+				if _, err := buildinfo.ReadFile(tc.path); err != nil {
+					t.Errorf("buildinfo.ReadFile failed: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// End-to-end ld.so resolution check: verifies that rewrite-file's $ORIGIN
+// relative rpath actually resolves a dlopen'd shared library at runtime.
+func TestOriginRuntimeLoading(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //bazel/tools/elfrpath/integration:integration_test)")
+	}
+	elfrpath := runfilePath(t, "PATCHELF_BIN")
+	runnerSrc := runfilePath(t, "ORIGIN_RUNNER_BIN")
+	depSrc := runfilePath(t, "ORIGIN_DEP_LIB")
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	libDir := filepath.Join(root, "embedded", "lib")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, depSrc, filepath.Join(libDir, "liborigin_dep.so"), 0o755)
+
+	// Negative control: unpatched runner cannot locate liborigin_dep.so.
+	unpatched := filepath.Join(binDir, "origin_runner_unpatched")
+	copyFile(t, runnerSrc, unpatched, 0o755)
+	if out, err := exec.Command(unpatched).CombinedOutput(); err == nil {
+		t.Fatalf("expected unpatched runner to fail dlopen, but it succeeded with: %q", string(out))
+	}
+
+	// Patch with relative rpath "./../embedded/lib" -> "$ORIGIN/../embedded/lib".
+	patched := filepath.Join(binDir, "origin_runner")
+	if out, err := exec.Command(elfrpath, "rewrite-file", unpatched, "./../embedded/lib", patched).CombinedOutput(); err != nil {
+		t.Fatalf("elfrpath rewrite-file failed: %v\n%s", err, string(out))
+	}
+	out, err := exec.Command(patched).CombinedOutput()
+	if err != nil {
+		t.Fatalf("patched runner failed to dlopen via $ORIGIN rpath: %v\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "42" {
+		t.Errorf("runner output = %q, want %q", strings.TrimSpace(string(out)), "42")
+	}
 }

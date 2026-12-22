@@ -1,6 +1,7 @@
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_go//go:def.bzl", "go_binary")
+load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 _RPATH = "/opt/datadog-agent/embedded/lib"
@@ -94,26 +95,66 @@ cc_binary(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+cc_binary(
+    name = "liborigin_dep.so",
+    testonly = True,
+    srcs = ["testdata/origin_dep.c"],
+    linkshared = True,
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+cc_binary(
+    name = "origin_runner",
+    testonly = True,
+    srcs = ["testdata/origin_runner.c"],
+    linkopts = ["-ldl"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_strip_symbols(
+    name = "low_vaddr_exec_patched_stripped",
+    testonly = True,
+    src = ":low_vaddr_exec_patched",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_strip_symbols(
+    name = "pure_go_dyn_patched_stripped",
+    testonly = True,
+    src = ":pure_go_dyn_patched",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 dd_agent_go_test(
     name = "integration_test",
     size = "small",
     srcs = ["integration_test.go"],
     data = [
+        ":liborigin_dep.so",
         ":librepeated_updates.so",
         ":low_vaddr_exec",
         ":low_vaddr_exec_patched",
+        ":low_vaddr_exec_patched_stripped",
         ":low_vaddr_exec_repatched",
+        ":origin_runner",
         ":pure_go_dyn",
         ":pure_go_dyn_patched",
+        ":pure_go_dyn_patched_stripped",
+        "//bazel/tools:readelf",
         "//bazel/tools/elfrpath",
     ],
     env = {
         "ORIG_BIN": "$(rootpath :low_vaddr_exec)",
         "PATCHED_BIN": "$(rootpath :low_vaddr_exec_patched)",
+        "PATCHED_STRIPPED_BIN": "$(rootpath :low_vaddr_exec_patched_stripped)",
         "REPATCHED_BIN": "$(rootpath :low_vaddr_exec_repatched)",
         "PURE_GO_ORIG_BIN": "$(rootpath :pure_go_dyn)",
         "PURE_GO_PATCHED_BIN": "$(rootpath :pure_go_dyn_patched)",
+        "PURE_GO_PATCHED_STRIPPED_BIN": "$(rootpath :pure_go_dyn_patched_stripped)",
         "SHARED_LIB": "$(rootpath :librepeated_updates.so)",
+        "ORIGIN_DEP_LIB": "$(rootpath :liborigin_dep.so)",
+        "ORIGIN_RUNNER_BIN": "$(rootpath :origin_runner)",
+        "READELF_BIN": "$(rootpath //bazel/tools:readelf)",
         "PATCHELF_BIN": "$(rootpath //bazel/tools/elfrpath)",
         "EXPECTED_RPATH": _RPATH,
         "EXPECTED_LONG_RPATH": _RPATH_LONG,

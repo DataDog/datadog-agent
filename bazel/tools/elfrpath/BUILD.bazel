@@ -8,6 +8,7 @@ go_library(
         "main.go",
         "patch.go",
         "rewrite.go",
+        "verify.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/bazel/tools/elfrpath",
     visibility = ["//visibility:private"],
