@@ -130,9 +130,10 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 	}
 
 	// assert that openssl uses the paths from the registry, which it only reads when built with
-	// OSSL_WINCTX=datadog-fips-agent (the compiled-in ENGINESDIR/MODULESDIR are /invalid/runtime/path/...).
-	// The "compiler:" line no longer echoes -D flags since OpenSSL is built natively with Bazel;
-	// TestOpenSSLUsesFIPSProvider checks that the FIPS provider is actually in effect.
+	// OSSL_WINCTX=datadog-fips-agent (the AltDir suite installs outside the compiled-in paths).
+	// The "compiler:" line isn't checked: whether it echoes the -D flags depends on how OpenSSL is
+	// built (a native Bazel build doesn't). TestOpenSSLUsesFIPSProvider checks that the FIPS provider
+	// is actually in effect.
 	// Example output:
 	// 	OpenSSL 3.3.2 3 Sep 2024 (Library: OpenSSL 3.3.2 3 Sep 2024)
 	//  <snipped>
