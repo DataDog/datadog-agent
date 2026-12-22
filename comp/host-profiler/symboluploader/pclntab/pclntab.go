@@ -297,12 +297,17 @@ func findGoFuncEnd(data []byte, version HeaderVersion) int {
 	return findGoFuncEnd120(data)
 }
 
-// findGoFuncInModuleData returns moduledata.gofunc, which sits immediately before
-// moduledata.epclntab (the end of the gopclntab).
-func findGoFuncInModuleData(moduleData []byte, epclntab uint64) (uint64, bool) {
+// findGoFuncInModuleData recovers the gofunc pointer immediately before epclntab.
+// Other section boundaries can equal epclntab. Since Go 1.26 packs gofunc into
+// pclntab, only accept a preceding pointer inside that section.
+func findGoFuncInModuleData(moduleData []byte, pclntab, epclntab uint64) (uint64, bool) {
 	for off := ptrSize; off+ptrSize <= len(moduleData); off += ptrSize {
-		if binary.NativeEndian.Uint64(moduleData[off:]) == epclntab {
-			return binary.NativeEndian.Uint64(moduleData[off-ptrSize:]), true
+		if binary.NativeEndian.Uint64(moduleData[off:]) != epclntab {
+			continue
+		}
+		gofunc := binary.NativeEndian.Uint64(moduleData[off-ptrSize:])
+		if pclntab < gofunc && gofunc < epclntab {
+			return gofunc, true
 		}
 	}
 	return 0, false
@@ -321,7 +326,7 @@ func findGoFuncVal(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstMod
 
 	if ef.Section(".go.module") != nil {
 		epclntab := goPCLnTabInfo.Address + uint64(len(goPCLnTabInfo.Data))
-		if goFuncVal, ok := findGoFuncInModuleData(moduleData, epclntab); ok {
+		if goFuncVal, ok := findGoFuncInModuleData(moduleData, goPCLnTabInfo.Address, epclntab); ok {
 			return goFuncVal, nil
 		}
 		return 0, errors.New("could not locate gofunc in moduledata")

@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Fix missing Go function metadata in symbol uploads from the Host Profiler for some stripped Go executables.

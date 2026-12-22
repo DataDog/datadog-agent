@@ -24,6 +24,7 @@ func moduleDataOf(words ...uint64) []byte {
 
 func TestFindGoFuncInModuleData(t *testing.T) {
 	const (
+		pclntab  = uint64(0x410000) // gopclntab start
 		gofunc   = uint64(0x480000) // moduledata.gofunc value
 		epclntab = uint64(0x4a0000) // gopclntab end (Address + len(Data))
 	)
@@ -39,6 +40,17 @@ func TestFindGoFuncInModuleData(t *testing.T) {
 			module: moduleDataOf(0x400000, 0x401000, gofunc, epclntab, 0x111111),
 			want:   gofunc,
 			wantOK: true,
+		},
+		{
+			name:   "reject an earlier end address paired with a pointer outside pclntab",
+			module: moduleDataOf(0x400000, epclntab, gofunc, epclntab),
+			want:   gofunc,
+			wantOK: true,
+		},
+		{
+			name:   "no in-range gofunc pointer",
+			module: moduleDataOf(pclntab-1, epclntab, epclntab, epclntab),
+			wantOK: false,
 		},
 		{
 			name:   "no epclntab present",
@@ -59,7 +71,7 @@ func TestFindGoFuncInModuleData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := findGoFuncInModuleData(tt.module, epclntab)
+			got, ok := findGoFuncInModuleData(tt.module, pclntab, epclntab)
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v (got %#x)", ok, tt.wantOK, got)
 			}
