@@ -1143,10 +1143,7 @@ def read_includes(
     if _include_stack is None:
         _include_stack = set()
 
-    if isinstance(yaml_files, str):
-        include_files = extract_includes([yaml_files], origin=origin) if origin is not None else [yaml_files]
-    else:
-        include_files = extract_includes(yaml_files, origin=origin)
+    include_files = extract_includes(yaml_files, origin=origin)
 
     for yaml_file in include_files:
         file_origin = yaml_file if isinstance(yaml_file, ProjectInclude) else None
@@ -1196,17 +1193,16 @@ def read_includes(
 def extract_includes(include_list, origin: ProjectInclude | None = None):
     """Extracts the files to include from an include list.
 
+    A single include entry (string or dict) is normalized to a one-entry list.
+
     Args:
         origin: When set, the include list comes from a file fetched from another project:
             local includes resolve against that project and ref, and nested project includes
             are disallowed.
     """
 
-    if isinstance(include_list, dict):
-        if origin is not None:
-            include_list = [include_list]
-        else:
-            raise ValueError(f"Invalid include list: {include_list}. We only support lists for now.")
+    if isinstance(include_list, (str, dict)):
+        include_list = [include_list]
     for include in include_list:
         if isinstance(include, str):
             if origin is not None:

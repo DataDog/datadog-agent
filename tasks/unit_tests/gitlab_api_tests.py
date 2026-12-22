@@ -18,6 +18,7 @@ from tasks.libs.ciproviders.gitlab_api import (
     _fetch_project_include_raw,
     clean_gitlab_ci_configuration,
     expand_matrix_jobs,
+    extract_includes,
     filter_gitlab_ci_configuration,
     find_buildimages,
     get_all_gitlab_ci_configurations,
@@ -170,6 +171,18 @@ class TestReadIncludes(unittest.TestCase):
         includes = []
         read_includes(MockContext(), "tasks/unit_tests/testdata/b.yml", includes)
         self.assertEqual(len(includes), 1)
+
+    def test_single_dict_include_entry(self):
+        includes = []
+        read_includes(MockContext(), {'local': 'tasks/unit_tests/testdata/b.yml'}, includes)
+        self.assertEqual(len(includes), 1)
+
+
+class TestExtractIncludes(unittest.TestCase):
+    def test_normalizes_single_string_and_dict_entries(self):
+        path = 'tasks/unit_tests/testdata/b.yml'
+        self.assertEqual(list(extract_includes(path)), [path])
+        self.assertEqual(list(extract_includes({'local': path})), [path])
 
 
 class TestProjectIncludes(unittest.TestCase):
