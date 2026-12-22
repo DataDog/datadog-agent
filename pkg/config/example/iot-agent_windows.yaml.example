@@ -641,6 +641,25 @@ api_key:
 #
 # gpu:
 
+#   # @param resources - custom object - optional
+#   # GPU inventory publication settings.
+#
+#   resources:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_RESOURCES_ENABLED - boolean - optional - default: false
+#     # Publish physical NVIDIA GPU inventory.
+#
+#     enabled: false
+
+#     # @param ttl - string - optional - default: "15m"
+#     # @env DD_GPU_RESOURCES_TTL - string - optional - default: "15m"
+#     # How long GPU inventory remains available without an update.
+#     # TTL cannot be shorter than three collection intervals. If it is,
+#     # it is automatically modified to satisfy that restriction.
+#
+#     ttl: "15m"
+
 #   # @param enabled - boolean - optional - default: false
 #   # @env DD_GPU_ENABLED - boolean - optional - default: false
 #   # Set to true to enable the GPU check in the core Agent.
@@ -651,6 +670,13 @@ api_key:
 #   # until NVML initializes or gpu.readiness_timeout expires (one minute by default).
 #
 #   enabled: false
+
+#   # @param legacy_host_metadata - boolean - optional - default: false
+#   # @env DD_GPU_LEGACY_HOST_METADATA - boolean - optional - default: false
+#   # Set to true to enable the deprecated legacy GPU host metadata payload.
+#   # Inventory metadata collection must also be enabled.
+#
+#   legacy_host_metadata: false
 
 #   # @param readiness_timeout - duration - optional - default: "1m"
 #   # @env DD_GPU_READINESS_TIMEOUT - duration - optional - default: "1m"
@@ -1778,6 +1804,12 @@ api_key:
 ## Disable enriching Dogstatsd metrics with tags from "origin detection" when Entity-ID is set.
 #
 # dogstatsd_entity_id_precedence: false
+
+## @param dogstatsd_set_timing_unit - boolean - optional - default: false
+## @env DD_DOGSTATSD_SET_TIMING_UNIT - boolean - optional - default: false
+## Attach the "millisecond" unit to DogStatsD timing (ms) metrics. By default, timing metrics are sent without a unit.
+#
+# dogstatsd_set_timing_unit: false
 
 ## @param dogstatsd_no_aggregation_pipeline - boolean - optional - default: true
 ## @env DD_DOGSTATSD_NO_AGGREGATION_PIPELINE - boolean - optional - default: true
