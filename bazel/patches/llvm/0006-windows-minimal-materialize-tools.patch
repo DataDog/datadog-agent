@@ -1,0 +1,29 @@
+diff --git a/extensions/llvm_toolchain_minimal.bzl b/extensions/llvm_toolchain_minimal.bzl
+index 40402a6..1b5e987 100644
+--- a/extensions/llvm_toolchain_minimal.bzl
++++ b/extensions/llvm_toolchain_minimal.bzl
+@@ -91,6 +91,17 @@ def _release_repo_specs(archives):
+ _RESOURCE_DIR_KEY = "resource-dir"
+ _RESOURCE_DIR_REPO_NAME = "llvm-toolchain-minimal-resource-dir"
+ 
++# On Windows containers where output_base and repo_contents_cache live on
++# separate bind mounts, LocalRepoContentsCache.moveToCache falls back to
++# moveTreesBelow -> WindowsFileSystem.createSymbolicLink, rewriting bin/*.exe
++# symlinks into absolute \\?\... targets that fail CreateProcessW with
++# ERROR_PATH_NOT_FOUND. Materialize the invoked multicall tools as regular
++# files so they remain plain PE binaries across cross-mount cache moves.
++_WINDOWS_MATERIALIZE_TOOLS_CMDS = [
++    "$ErrorActionPreference = 'Stop'; Push-Location bin; try { $d = (Get-Location).Path; $src = Join-Path $d 'llvm.exe'; foreach ($n in @('clang-cl.exe','lld-link.exe','llvm-lib.exe','llvm-profdata.exe','llvm-nm.exe','llvm-strip.exe','llvm-ml.exe','c++filt.exe','llvm-ar.exe','clang.exe','clang++.exe')) { $dst = Join-Path $d $n; try { [IO.File]::Delete($dst) } catch { if ([IO.Directory]::Exists($dst)) { [IO.Directory]::Delete($dst) } else { throw } }; [IO.File]::Copy($src, $dst, $true) } } finally { Pop-Location }",
++]
++
+ def _llvm_toolchain_minimal_impl(module_ctx):
+     index = _get_index(module_ctx)
+     release = index["releases"][_release_key(index)]
+@@ -119,6 +130,7 @@ def _llvm_toolchain_minimal_impl(module_ctx):
+                 exec_cpu = spec.exec_cpu,
+                 resource_dir_repo = resource_dir_repo,
+             ),
++            patch_cmds_win = _WINDOWS_MATERIALIZE_TOOLS_CMDS if spec.exec_os == "windows" else [],
+             sha256 = spec.sha256,
+             urls = spec.urls,
+         )
