@@ -1,0 +1,29 @@
+---
+upgrade:
+  - |
+    On Linux, host and container image SBOM scans read application packages
+    by default: ``sbom.host.analyzers`` and
+    ``sbom.container_image.analyzers`` now default to
+    ``["os", "languages"]``, in place of ``["os"]``. This affects Agents
+    with ``sbom.host.enabled`` or ``sbom.container_image.enabled`` that left
+    the analyzers unset, and the container scans of the Agent deployed as a
+    sidecar (ECS Fargate, EKS Fargate, ECS sidecar mode), which take
+    ``sbom.host.analyzers``. Their SBOMs also list the packages the
+    ``languages`` analyzer detects, such as JAR files, Go and Rust binaries,
+    and Python, Node.js and Ruby packages, so Cloud Security Vulnerabilities
+    reports their vulnerabilities. The host SBOM lists the Agent's own
+    components too, under ``/opt/datadog-agent`` and
+    ``/opt/datadog-packages``, such as its embedded Python packages and the
+    APM injector. A scan reads more files, takes longer, and sends a larger
+    SBOM. The Agent runs one scan at a time, so new container images can
+    wait up to 12 minutes for a host scan to end. When a scan fails or runs
+    out of time, the Agent rescans the OS packages alone. A host scan reads
+    the files that the Agent's user can read, ``dd-agent`` in a Linux
+    package install, and passes over directories such as ``/tmp``,
+    ``/var/log`` and ``/mnt`` and the storage of container runtimes. Host
+    and sidecar scans pass over network and FUSE mounts. Datadog Helm chart
+    versions that set ``datadog.sbom.host.analyzers`` and
+    ``datadog.sbom.containerImage.analyzers`` to ``["os"]`` by default keep
+    the node Agents they deploy on OS packages. To scan OS packages alone,
+    set the analyzers to ``["os"]``, or ``DD_SBOM_HOST_ANALYZERS`` and
+    ``DD_SBOM_CONTAINER_IMAGE_ANALYZERS`` to ``os``.

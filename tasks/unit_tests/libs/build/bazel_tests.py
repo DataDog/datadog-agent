@@ -171,6 +171,20 @@ class TestBazel(unittest.TestCase):
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    def test_release_flag(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
+        for env in ({"DEPLOY_AGENT": "true"}, {"DDR_WORKFLOW_ID": "wf-123"}):
+            with patch.dict(os.environ, env, clear=True):
+                for cmd in ("build", "cquery", "run", "query", "info"):
+                    bazel(cmd, "//:go")
+                    self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "--config=release", "//:go"))
+        for env in ({}, {"DEPLOY_AGENT": "false"}, {"DDR_WORKFLOW_ID": ""}):
+            with patch.dict(os.environ, env, clear=True):
+                bazel("build", "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", "build", "//:go"))
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
     @patch.dict(os.environ, {}, clear=True)
     def test_boringcrypto_fips_backend(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess("", 0, "", "")

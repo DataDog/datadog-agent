@@ -115,6 +115,39 @@ tags:
     # matching gpu.unschedulable_nodes rule, lowercased.
     regex: "^(cordoned|not_ready|[a-z0-9._/-]+:[a-z0-9._-]+)$"
     optional: true
+  # Tags of the gpu_topology Cluster Agent check (cluster_metrics.yaml).
+  kube_cluster_name:
+    optional: true
+  orch_cluster_id:
+    optional: true
+  cluster_name:
+    optional: true
+  job_scheduler:
+    regex: "^(kueue|kai)$"
+  topology_name: {}
+  # Every gpu_topology series has exactly one of kueue_resource_flavor
+  # (job_scheduler:kueue) and kai_node_pool (job_scheduler:kai).
+  kueue_resource_flavor:
+    optional: true
+  kai_node_pool:
+    optional: true
+  gpu_resource:
+    # A Kubernetes extended resource name, or none when no node of the flavor has a GPU
+    regex: "^(none|[a-z0-9.-]+/[a-z0-9._-]+)$"
+  topology_level: {}
+  topology_level_depth:
+    regex: "^\\d+$"
+  topology_level_implicit:
+    regex: "^(true|false)$"
+  topology_domain: {}
+  domain_state:
+    regex: "^(free|partially_occupied|fully_occupied|unusable)$"
+  gpu_state:
+    regex: "^(free|allocated)$"
+  node_state:
+    regex: "^(in_topology|unavailable|tainted|no_gpu_allocatable|missing_labels|unsupported)$"
+  pod_gpus:
+    regex: "^(1|2|4|8)$"
 
   # GPUDirect Storage (gds.*) tags.
   gds_error_type:
@@ -178,6 +211,23 @@ tagsets:
   xgmi:
     tags:
       - xgmi_link
+  gpu_topology:
+    tags:
+      - kube_cluster_name
+      - orch_cluster_id
+      - cluster_name
+      - job_scheduler
+      - topology_name
+      - kueue_resource_flavor
+      - kai_node_pool
+      - gpu_resource
+      - gpu_vendor
+      - gpu_type
+  gpu_topology_level:
+    tags:
+      - topology_level
+      - topology_level_depth
+      - topology_level_implicit
   process:
     workload_only: true
     tags:

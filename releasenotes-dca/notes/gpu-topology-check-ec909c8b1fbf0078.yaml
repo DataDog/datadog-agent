@@ -1,0 +1,23 @@
+---
+features:
+  - |
+    Add the ``gpu_topology`` check to the Cluster Agent. For each Kueue
+    ResourceFlavor with a ``topologyName``, and for each KAI Scheduler node
+    pool with each KAI ``Topology``, it sends the ``gpu.scheduling.topology.*``
+    metrics: how many topology domains (blocks, racks, hosts...) of each level
+    are free, partially occupied, fully occupied or unusable, the free and
+    allocated GPUs by the state of their domain, the largest number of free
+    GPUs and of pods of 1, 2, 4 or 8 GPUs that fit in one domain, per-domain
+    GPU counts, and the GPU nodes by state. A ResourceFlavor with a
+    ``topologyName`` but no GPU nodes still sends
+    ``gpu.scheduling.topology.nodes`` at 0, tagged ``gpu_resource:none``.
+
+    Enable it with ``gpu_topology.enabled``, which requires
+    ``cluster_agent.kueue.enabled`` or ``cluster_agent.kai_scheduler.enabled``,
+    and ``leader_election``: only the leader sends the metrics, once its pods,
+    nodes, ResourceFlavors and Topologies are listed. KAI node pools are read
+    from the ``gpu_topology.kai.node_pool_label`` node label. KAI has no flavor
+    tolerations: list the taints that the KAI jobs of a node pool tolerate in
+    ``gpu_topology.assumed_tolerations``, or those nodes are reported as
+    tainted. ``gpu_topology.max_domains_per_level`` (default 500) limits the
+    per-domain series.
