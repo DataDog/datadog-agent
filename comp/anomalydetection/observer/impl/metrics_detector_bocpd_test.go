@@ -349,14 +349,14 @@ func TestBOCPDDetector_RecoveryAndReAlert(t *testing.T) {
 	addN(10, 300)
 	r4 := d.Detect(storage, ts, observer.DetectionFilter{})
 
-	// Count total anomalies for m:avg across r3 and r4.
-	avgAnomalies := 0
+	// Count total anomalies for m across r3 and r4.
+	mAnomalies := 0
 	for _, a := range append(r3.Anomalies, r4.Anomalies...) {
 		if a.Source.String() == "m" {
-			avgAnomalies++
+			mAnomalies++
 		}
 	}
-	assert.GreaterOrEqual(t, avgAnomalies, 1, "should detect second incident after recovery")
+	assert.GreaterOrEqual(t, mAnomalies, 1, "should detect second incident after recovery")
 }
 
 func TestBOCPDDetector_Reset(t *testing.T) {

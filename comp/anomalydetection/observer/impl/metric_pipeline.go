@@ -188,7 +188,7 @@ func (p *MetricPipeline) Ready() bool {
 // matcher keeps its own bounded classification window.
 func (p *MetricPipeline) DetectorPointWindow() observer.DetectorPointWindow { return p.window }
 
-// Detect runs each detector under its constructor-bound kind and aggregation policy.
+// Detect runs each detector under its constructor-bound kind and metric-type policy.
 func (p *MetricPipeline) Detect(
 	storage observer.StorageReader,
 	dataTime int64,
@@ -323,7 +323,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 // classification is enabled by a registration for that input type.
 func (p *MetricPipeline) supportsMetricType(metricType metrics.MetricType) bool {
 	for _, registration := range p.registrations {
-		if slices.Contains(registration.metricTypes, metricType) {
+		if len(registration.metricTypes) == 0 || slices.Contains(registration.metricTypes, metricType) {
 			return true
 		}
 	}

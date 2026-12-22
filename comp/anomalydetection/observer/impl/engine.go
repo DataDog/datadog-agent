@@ -946,7 +946,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 				}
 			}
 			// Baseline gate must precede acceptAnomaly: scan detectors re-emit
-			// the same anomaly (same {source ref,aggregate,detector,ts}) on consecutive advances,
+			// the same anomaly (same {source ref,detector,ts}) on consecutive advances,
 			// so acceptAnomaly would return false (duplicate) before we could mark it.
 			baselineName := detector.Name()
 			if isPipeline {

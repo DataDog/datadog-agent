@@ -305,7 +305,7 @@ func (b *BOCPDDetector) Reset() {
 }
 
 // RemoveSeries drops posterior state for refs that storage has freed.
-// Each (ref, agg) entry in the per-series map carries three float64 arrays
+// Each entry in the per-series map carries three float64 arrays
 // of size MaxRunLength+1 (~2.9 KB at default config), so without this
 // teardown the map grows with the cumulative number of series ever seen
 // even after their storage payload is gone. Called by the engine right

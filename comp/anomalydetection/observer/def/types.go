@@ -98,8 +98,7 @@ type LogObserver interface {
 }
 
 // MetricOutput is a timeseries value derived from log analysis.
-// The storage keeps sum/count summaries so aggregation is specified at read
-// time, not write time.
+// Storage retains a single folded value per bucket selected by MetricType.
 type MetricOutput struct {
 	MetricType metrics.MetricType
 	Name       string

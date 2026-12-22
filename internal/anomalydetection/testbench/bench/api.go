@@ -23,6 +23,7 @@ import (
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -444,7 +445,12 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 			}
 			var metricKind string
 			if m.Namespace == "telemetry" {
-				metricKind = "gauge"
+				switch m.MetricType {
+				case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+					metricKind = "counter"
+				default:
+					metricKind = "gauge"
+				}
 			}
 			_, virtual := extractorNs[m.Namespace]
 

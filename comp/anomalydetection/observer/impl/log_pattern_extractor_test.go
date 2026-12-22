@@ -621,11 +621,11 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	})
 
 	// Storage shrunk to two series (LRU cap), so detector maps must now
-	// have at most two entries per agg too. Without the fan-out, they
+	// have at most two entries too. Without the fan-out, they
 	// would still hold three entries (one per series ever observed).
 	require.Equal(t, 2, storage.TotalSeriesCount(), "LRU should keep storage bounded")
 
-	// Each detector defaults to 2 aggregations (Average, Count). Before the
+	// Before the
 	// fan-out fix, the maps held 3 series × 2 aggs = 6 entries even though
 	// only 2 series remained live. After the fix the engine drops the evicted
 	// ref's entries, so we expect at most 2 × 2 = 4 (and certainly fewer than

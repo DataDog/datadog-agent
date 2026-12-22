@@ -1362,3 +1362,18 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestMetricPipeline_EmptyMetricTypesSupportsAllTypes(t *testing.T) {
+	det := &pipelineStubDetector{name: "stub", ready: true}
+	p, err := newMetricPipeline([]pipelineRegistration{
+		{
+			kind:     observer.STABLE,
+			detector: det,
+		},
+	}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+
+	require.True(t, p.supportsMetricType(metrics.GaugeType))
+	require.True(t, p.supportsMetricType(metrics.CountType))
+	require.True(t, p.supportsMetricType(metrics.RateType))
+}

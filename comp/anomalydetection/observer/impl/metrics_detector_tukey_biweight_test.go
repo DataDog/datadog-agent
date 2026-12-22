@@ -391,7 +391,7 @@ func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 }
 
 // TestTukeyBiweight_RemoveSeries verifies the SeriesRemover hook frees the
-// per-(ref, agg) state, matching the contract validated by
+// per-series state, matching the contract validated by
 // validateDetectorTeardownContract. Without this the per-series map would
 // grow unbounded as storage evicts series.
 func TestTukeyBiweight_RemoveSeries(t *testing.T) {

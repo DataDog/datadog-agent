@@ -371,7 +371,7 @@ func TestTimeSeriesStorage_AddSameBucket_UnknownUpgradeToCounter(t *testing.T) {
 	s.AddWithKeyAndHostComposite("test", "my.metric", "", 20.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
 	s.AddWithKeyAndHostComposite("test", "my.metric", "", 5.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
 
-	series := s.GetSeries("test", "my.metric", nil, AggregateSum)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, 35.0, series.Points[0].Value)
@@ -389,7 +389,7 @@ func TestTimeSeriesStorage_AddNewBucket_UnknownUpgradeToCounterResetsLastBucket(
 	s.AddWithKeyAndHostComposite("test", "my.metric", "", 2.0, 1001, tagset.CompositeTags{}, key, metrics.CountType)
 	s.AddWithKeyAndHostComposite("test", "my.metric", "", 3.0, 1001, tagset.CompositeTags{}, key, metrics.CountType)
 
-	series := s.GetSeries("test", "my.metric", nil, AggregateSum)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observer.Point{
 		{Timestamp: 1000, Value: 10.0},
@@ -406,7 +406,7 @@ func TestTimeSeriesStorage_StaleWriteDoesNotPromoteMetricTypeOrResetBuckets(t *t
 	s.addWithKeyAndHost("test", "my.metric", "", 50.0, 999, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true)
 	assert.Equal(t, genBefore, s.SeriesGeneration())
 	assert.Equal(t, observer.UnknownType, s.GetSeriesMeta(res.Ref).MetricType)
-	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observer.Point{{Timestamp: 1000, Value: 10.0}}, series.Points)
 }

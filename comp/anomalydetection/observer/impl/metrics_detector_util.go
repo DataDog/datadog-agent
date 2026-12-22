@@ -17,7 +17,7 @@ const scanMaxPoints = 120
 
 // stableDetectorWorkspace is bounded detector-local scratch space for
 // stable-series statistics. Detectors are single-writer, so a workspace can be
-// reused across series and aggregations instead of allocating per scan.
+// reused across series instead of allocating per scan.
 type stableDetectorWorkspace struct {
 	values      []float64
 	ranks       []float64

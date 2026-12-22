@@ -92,8 +92,8 @@ func computeDetectorProcessingStatsFromStateView(sv observerimpl.StateView) map[
 			continue
 		}
 
-		avgSeries := sv.GetSeriesRange(m.Ref, 0, maxTs)
-		if avgSeries == nil {
+		series := sv.GetSeriesRange(m.Ref, 0, maxTs)
+		if series == nil {
 			continue
 		}
 
@@ -102,7 +102,7 @@ func computeDetectorProcessingStatsFromStateView(sv observerimpl.StateView) map[
 			continue
 		}
 
-		for _, p := range avgSeries.Points {
+		for _, p := range series.Points {
 			byDetector[name] = append(byDetector[name], p.Value)
 		}
 	}
