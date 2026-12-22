@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Private Action Runner ``com.datadoghq.http.request`` action, in the
+    Agent and the Cluster Agent, now sends header values set on the action
+    as given. Only headers configured on the connection are rendered with
+    the connection's ``{{ token }}`` variables. Workflows that referenced
+    connection tokens in action headers must move those headers to the
+    connection.

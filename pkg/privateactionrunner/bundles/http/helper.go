@@ -62,9 +62,14 @@ func buildHeaders(
 	}
 
 	// Headers configured in the connection override headers in the action.
+	// Only connection headers are rendered; action header values are sent as given.
 	if credentials != nil {
 		for _, header := range credentials.HttpDetails.Headers {
-			headers[header.Name] = header.Value
+			value, err := EvaluateVariable(credentials, header.Value)
+			if err != nil {
+				return nil, errors.New("cannot evaluate variables in header")
+			}
+			headers[header.Name] = value
 		}
 	}
 
@@ -83,12 +88,6 @@ func buildHeaders(
 			encodedCreds := base64.StdEncoding.EncodeToString([]byte(creds))
 			headers["Authorization"] = fmt.Sprintf("%s %s", "Basic", encodedCreds)
 		}
-	}
-
-	// evaluate header variables
-	headers, err := evaluateHeaders(headers, credentials)
-	if err != nil {
-		return nil, errors.New("cannot evaluate variables in header")
 	}
 	return headers, nil
 }
