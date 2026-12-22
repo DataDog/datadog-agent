@@ -79,12 +79,10 @@ Construct detectors with statistical config values; normalize once and reset onl
 runtime state.
 
 `Detector.Detect` takes a per-call `DetectionFilter`: independent kind/type
-restrictions and authoritative aggregation selection. Empty aggregations select
-average then count; explicit selections keep order, skipping duplicates and invalid
-values. Kind/type values and nil presence must stay constant per instance,
+restrictions. Kind/type values and nil presence must stay constant per instance,
 including resets; namespace exclusions are also fixed across calls. Equal-valued
-replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
-types and their per-series aggregate; the policy stays fixed per instance. Empty means
+replacement pointers are allowed. An optional `MetricTypes` slice selects input
+metric types; the policy stays fixed per instance. Empty means
 unrestricted workload detection; telemetry is always excluded. Filtering neither
 advances excluded state nor removes it; callers own reset/transition cleanup.
 Catalog registrations bind one filter per detector instance; no configuration
@@ -286,8 +284,8 @@ overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
 (`warmup_points`, `residual_window`) selects `HoltResidualDetector`
 (`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
-`CountType`, `CounterType`, and `MonotonicCountType` (sum). Other types remain unrouted.
+the same metric-type policy: `GaugeType` and `RateType` store average, and
+`CountType`, `CounterType`, and `MonotonicCountType` store sum. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
 When `MetricPipeline` is active without legacy or custom metric detectors,
@@ -392,8 +390,8 @@ not embed a `correlationEmitter`.
 
 ### Detector-output deduplication vs replay history
 
-Every detector output must set `Anomaly.SourceRef` to its storage series and
-aggregate, including anomalies from log-derived metrics. The engine discards
+Every detector output must set `Anomaly.SourceRef` to its storage `SeriesRef`,
+including anomalies from log-derived metrics. The engine discards
 outputs without a reference. Display names are not deduplication identities.
 The standalone scorer can also accept inputs without storage references.
 
@@ -411,7 +409,7 @@ reported by `observer.anomaly_dedup.evicted{reason}`.
 Metric anomalies retain their `SeriesDescriptor` for source identity and output
 metadata, but carry no title or description. Detectors capture scalar evidence
 in `AnomalyDebugInfo`; output consumers call `observer/def.FormatAnomaly` only
-after deciding to render text. The dedup key uses the source ref, aggregate,
+after deciding to render text. The dedup key uses the source ref,
 detector name, and timestamp. Do not format text in detection,
 scoring, or deduplication.
 
