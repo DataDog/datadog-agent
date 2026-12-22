@@ -8,11 +8,18 @@
 package collectorv2
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/binary"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,7 +112,7 @@ func TestCopyRpmdbFoldsWAL(t *testing.T) {
 			root, err := os.OpenRoot(dir)
 			require.NoError(t, err)
 			defer root.Close()
-			tempDir, db, err := copyRpmdb(root, "var/lib/rpm/rpmdb.sqlite")
+			tempDir, db, err := copyRpmdb(t.Context(), root, "var/lib/rpm/rpmdb.sqlite")
 			require.NoError(t, err)
 			defer os.RemoveAll(tempDir)
 
@@ -128,6 +135,127 @@ func TestCopyRpmdbFoldsWAL(t *testing.T) {
 			assert.NoError(t, err, "the copy changed the source database")
 		})
 	}
+}
+
+// A walReader generates a write-ahead log of 512-byte pages: a transaction of
+// pages pages, then as many of one page. It is read in sequence. The database has
+// npage pages, or pages for 0.
+type walReader struct {
+	pages  uint32
+	npage  uint32
+	frame  uint32
+	s0, s1 uint32
+}
+
+func (r *walReader) ReadAt(p []byte, off int64) (int, error) {
+	be := binary.BigEndian
+	if off == 0 {
+		copy(p, make([]byte, walHeaderSize))
+		be.PutUint32(p, walMagic|1)
+		be.PutUint32(p[4:], walVersion)
+		be.PutUint32(p[8:], 512)
+		r.s0, r.s1 = walChecksum(be, 0, 0, p[:24])
+		be.PutUint32(p[24:], r.s0)
+		be.PutUint32(p[28:], r.s1)
+		return len(p), nil
+	}
+	if r.frame == 2*r.pages {
+		return 0, io.EOF
+	}
+	clear(p)
+	be.PutUint32(p, r.frame%r.pages+1)
+	r.frame++
+	if r.frame >= r.pages {
+		be.PutUint32(p[4:], cmp.Or(r.npage, r.pages))
+	}
+	r.s0, r.s1 = walChecksum(be, r.s0, r.s1, p[:8])
+	r.s0, r.s1 = walChecksum(be, r.s0, r.s1, p[walFrameHeaderSize:])
+	be.PutUint32(p[16:], r.s0)
+	be.PutUint32(p[20:], r.s1)
+	return len(p), nil
+}
+
+// TestReadWALIndex checks that the index of a log holds the last version of each
+// page of the database, and that a read stops once its context is done.
+func TestReadWALIndex(t *testing.T) {
+	const pages = 100_000
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	idx, err := readWALIndex(ctx, &walReader{pages: pages})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(pages), idx.npage)
+	assert.Len(t, idx.frames, pages)
+	const frame = walFrameHeaderSize + 512
+	assert.Equal(t, int64(walHeaderSize+pages*frame+walFrameHeaderSize), idx.frames[1])
+	assert.Equal(t, int64(walHeaderSize+(2*pages-2)*frame+walFrameHeaderSize), idx.frames[pages-1])
+
+	cancel()
+	_, err = readWALIndex(ctx, &walReader{pages: pages})
+	assert.ErrorIs(t, err, context.Canceled)
+
+	idx, err = readWALIndex(t.Context(), &walReader{pages: 3, npage: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{1, 2}, slices.Sorted(maps.Keys(idx.frames)), "the index holds a page past the end of the database")
+}
+
+// TestReadWALIndexTime checks that a log of one long transaction and many short
+// ones takes the CPU time of 100 logs with as many frames in all.
+func TestReadWALIndexTime(t *testing.T) {
+	read := func(logs int, pages uint32) time.Duration {
+		cpu := func() time.Duration {
+			var u syscall.Rusage
+			require.NoError(t, syscall.Getrusage(syscall.RUSAGE_SELF, &u))
+			return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+		}
+		start := cpu()
+		for range logs {
+			_, err := readWALIndex(t.Context(), &walReader{pages: pages})
+			require.NoError(t, err)
+		}
+		return cpu() - start
+	}
+	short, long := read(100, 1000), read(1, 100_000)
+	assert.Less(t, long, 8*short)
+}
+
+// writeWAL writes the write-ahead log that r generates to the file at path.
+func writeWAL(t *testing.T, path string, r *walReader) {
+	t.Helper()
+	log := make([]byte, walHeaderSize+2*int(r.pages)*(walFrameHeaderSize+512))
+	_, err := r.ReadAt(log[:walHeaderSize], 0)
+	require.NoError(t, err)
+	for frame := range slices.Chunk(log[walHeaderSize:], walFrameHeaderSize+512) {
+		_, err := r.ReadAt(frame, 1)
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.WriteFile(path, log, 0o644))
+}
+
+// TestFoldWALSize checks that a log leaves a database of maxRpmdbSize at most.
+func TestFoldWALSize(t *testing.T) {
+	dir := t.TempDir()
+	db, wal := filepath.Join(dir, "db"), filepath.Join(dir, "db-wal")
+	require.NoError(t, os.WriteFile(db, nil, 0o644))
+	for npage, want := range map[uint32]error{maxRpmdbSize / 512: nil, maxRpmdbSize/512 + 1: errFileSize} {
+		writeWAL(t, wal, &walReader{pages: 1, npage: npage})
+		assert.ErrorIs(t, foldWAL(t.Context(), db, wal), want)
+	}
+}
+
+// TestFoldWALPastDeadline checks that the fold of a log stops at the deadline.
+func TestFoldWALPastDeadline(t *testing.T) {
+	const pages = 3
+	const reads = 2*pages + 1 // of the context, by readWALIndex
+	dir := t.TempDir()
+	db, wal := filepath.Join(dir, "db"), filepath.Join(dir, "db-wal")
+	require.NoError(t, os.WriteFile(db, nil, 0o644))
+	writeWAL(t, wal, &walReader{pages: pages})
+
+	assert.ErrorIs(t, foldWAL(&countdown{t.Context(), reads + pages - 1}, db, wal), context.DeadlineExceeded)
+	require.NoError(t, foldWAL(&countdown{t.Context(), reads + pages}, db, wal))
+	info, err := os.Stat(db)
+	require.NoError(t, err)
+	assert.Equal(t, int64(pages*512), info.Size())
 }
 
 // TestCopyRpmdbCopiesAgainWhileWritten checks that an rpm database written
@@ -161,7 +289,7 @@ func TestCopyRpmdbCopiesAgainWhileWritten(t *testing.T) {
 			root, err := os.OpenRoot(dir)
 			require.NoError(t, err)
 			defer root.Close()
-			tempDir, db, err := copyRpmdb(root, "var/lib/rpm/Packages")
+			tempDir, db, err := copyRpmdb(t.Context(), root, "var/lib/rpm/Packages")
 			if !tc.copied {
 				assert.Error(t, err)
 				return

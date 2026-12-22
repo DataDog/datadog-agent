@@ -58,6 +58,11 @@ const maxRpmdbCopies = 3
 // maxRpmdbSize bounds the size of an rpm database, and of its log, in bytes.
 const maxRpmdbSize = 1 << 30
 
+// maxRpmHeader bounds the header of a package in an rpm database, in bytes, as
+// reading one takes about four times its size. The longest one of 17 real databases
+// takes 9 MB.
+const maxRpmHeader = 32 << 20
+
 // testHookRpmdbCopied runs after each copy of an rpm database, for tests.
 var testHookRpmdbCopied = func() {}
 
@@ -70,14 +75,14 @@ func (s *rpmScanner) Name() string {
 	return "rpm"
 }
 
-func (s *rpmScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+func (s *rpmScanner) ListPackages(ctx context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	for _, rpmdbPath := range rpmdbPaths {
 		if _, err := root.Stat(rpmdbPath); err != nil {
 			continue
 		}
 
 		// rpmdb.Open requires a file path, so it reads a copy
-		tempDir, tempFilePath, err := copyRpmdb(root, rpmdbPath)
+		tempDir, tempFilePath, err := copyRpmdb(ctx, root, rpmdbPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to copy rpmdb: %w", err)
 		}
@@ -89,27 +94,33 @@ func (s *rpmScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes
 		}
 		defer db.Close()
 
-		pkgs, err := db.ListPackages()
-		if err != nil {
-			return nil, fmt.Errorf("failed to list packages in rpmdb at path %s: %w", rpmdbPath, err)
-		}
+		b := newBudget()
+		defer b.logRest(s.Name())
 
 		sized := !prelinked(root)
-		packages := make([]sbomtypes.PackageWithInstalledFiles, 0, len(pkgs))
-		for _, pkg := range pkgs {
-			installed, err := pkg.InstalledFiles()
+		var packages []sbomtypes.PackageWithInstalledFiles
+		for pkg, err := range db.Packages(maxRpmHeader) {
+			if err != nil {
+				return nil, fmt.Errorf("failed to list packages in rpmdb at path %s: %w", rpmdbPath, err)
+			}
+			if err := ctx.Err(); err != nil {
+				b.warnf("stopped reading %s past %d packages: %v", rpmdbPath, len(packages), err)
+				break
+			}
+			if !b.take(pkgCost + len(pkg.Name) + len(pkg.Version) + len(pkg.Release) + len(pkg.SourceRpm)) {
+				continue
+			}
+			files, err := indexedRPMFiles(ctx, root, pkg, sized, b)
 			if err != nil {
 				return nil, fmt.Errorf("unable to get installed files: %w", err)
 			}
-			// go-rpmdb leaves FileSizes nil for packages with files of 4 GiB or more
-			files := indexedRPMFiles(root, installed, sized && pkg.FileSizes != nil)
 
 			var srcVer, srcRel string
 			if pkg.SourceRpm != "(none)" && pkg.SourceRpm != "" {
 				// source epoch is not included in SOURCERPM
 				_, srcVer, srcRel, err = splitFileName(pkg.SourceRpm)
 				if err != nil {
-					seclog.Warnf("failed to parse source rpm %s: %v", pkg.SourceRpm, err)
+					b.warnf("failed to parse source rpm %.80s: %v", pkg.SourceRpm, err)
 				}
 			}
 
@@ -145,21 +156,46 @@ func prelinked(root *os.Root) bool {
 	return err == nil
 }
 
-// indexedRPMFiles returns the installed files the index of a package holds. With
-// sized, it drops the regular files missing from root or of another size.
-func indexedRPMFiles(root *os.Root, installed []rpmdb.FileInfo, sized bool) []string {
-	files := make([]string, 0, len(installed))
+// indexedRPMFiles returns the installed files of pkg that the index holds. With
+// sized, it drops the regular files missing from root or of another size, until
+// ctx is done.
+func indexedRPMFiles(ctx context.Context, root *os.Root, pkg *rpmdb.PackageInfo, sized bool, b *budget) ([]string, error) {
+	if len(pkg.BaseNames) == 0 || len(pkg.DirNames) == 0 || len(pkg.DirIndexes) == 0 {
+		return nil, nil
+	}
+	if len(pkg.DirIndexes) != len(pkg.BaseNames) || len(pkg.DirNames) > len(pkg.BaseNames) {
+		return nil, fmt.Errorf("%.80s has %d files, %d directories and %d directory indexes",
+			pkg.Name, len(pkg.BaseNames), len(pkg.DirNames), len(pkg.DirIndexes))
+	}
+
+	var files []string
 	var dir rpmFileDir
 	defer dir.close()
-	for _, file := range installed {
-		p := filepath.ToSlash(file.Path)
-		if sized && path.IsAbs(p) && file.Mode&syscall.S_IFMT == syscall.S_IFREG && int32(file.Flags)&unsizedRPMFlags == 0 &&
-			dir.replaced(root, p, int64(uint32(file.Size))) {
+	for i, name := range pkg.BaseNames {
+		idx := int(pkg.DirIndexes[i])
+		if idx < 0 || idx >= len(pkg.DirNames) {
+			return nil, fmt.Errorf("%.80s has directory index %d, and %d directories", pkg.Name, idx, len(pkg.DirNames))
+		}
+		dirName := pkg.DirNames[idx]
+		if isDoc(dirName) || !b.take(fileCost+len(dirName)+len(name)) {
+			continue
+		}
+		p := path.Join(dirName, name)
+		if sized && path.IsAbs(p) && sizedRPMFile(pkg, i) && ctx.Err() == nil && dir.replaced(root, p, int64(uint32(pkg.FileSizes[i]))) {
 			continue
 		}
 		files = append(files, p)
 	}
-	return files
+	return files, nil
+}
+
+// sizedRPMFile reports whether the index checks the size of file i of pkg: a
+// regular file other than a doc or a license. go-rpmdb leaves FileSizes nil for
+// packages with files of 4 GiB or more.
+func sizedRPMFile(pkg *rpmdb.PackageInfo, i int) bool {
+	return i < len(pkg.FileSizes) &&
+		i < len(pkg.FileModes) && pkg.FileModes[i]&syscall.S_IFMT == syscall.S_IFREG &&
+		(i >= len(pkg.FileFlags) || pkg.FileFlags[i]&unsizedRPMFlags == 0)
 }
 
 // rpmFileDir keeps open the directory of the last file it checked, as a package
@@ -231,7 +267,7 @@ func splitFileName(filename string) (name, ver, rel string, err error) {
 // copyRpmdb copies the rpm database at path in root into a new directory, and
 // returns the directory and the copy. go-rpmdb reads a SQLite database without
 // its write-ahead log, so the copy has the log folded in.
-func copyRpmdb(root *os.Root, path string) (dir, db string, err error) {
+func copyRpmdb(ctx context.Context, root *os.Root, path string) (dir, db string, err error) {
 	tmp, err := os.MkdirTemp("", "rpmdb-")
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create temp dir: %w", err)
@@ -265,7 +301,7 @@ func copyRpmdb(root *os.Root, path string) (dir, db string, err error) {
 			continue
 		}
 		if logged {
-			if err := foldWAL(db, db+"-wal"); err != nil {
+			if err := foldWAL(ctx, db, db+"-wal"); err != nil {
 				return "", "", fmt.Errorf("failed to fold the write-ahead log of %s: %w", path, err)
 			}
 		}
@@ -322,12 +358,18 @@ const (
 type walIndex struct {
 	pageSize int64
 	npage    uint32           // database size in pages after the last commit
-	frames   map[uint32]int64 // offset in the log of the last version of each page
+	frames   map[uint32]int64 // offset in the log of the last version of each page of the database
+}
+
+// A walPage is the version of a page that a frame of the log holds.
+type walPage struct {
+	pgno uint32
+	off  int64
 }
 
 // readWALIndex reads the SQLite write-ahead log r up to its first invalid frame,
 // as SQLite recovers a log. A log without a valid commit gives npage 0.
-func readWALIndex(r io.ReaderAt) (walIndex, error) {
+func readWALIndex(ctx context.Context, r io.ReaderAt) (walIndex, error) {
 	be := binary.BigEndian
 	hdr := make([]byte, walHeaderSize)
 	if n, err := r.ReadAt(hdr, 0); n < len(hdr) {
@@ -351,9 +393,12 @@ func readWALIndex(r io.ReaderAt) (walIndex, error) {
 	}
 
 	idx := walIndex{pageSize: int64(pageSize), frames: make(map[uint32]int64)}
-	pending := make(map[uint32]int64)
+	var pending []walPage
 	frame := make([]byte, walFrameHeaderSize+pageSize)
 	for off := int64(walHeaderSize); ; off += int64(len(frame)) {
+		if err := ctx.Err(); err != nil {
+			return walIndex{}, err
+		}
 		if n, err := r.ReadAt(frame, off); n < len(frame) {
 			if errors.Is(err, io.EOF) {
 				break
@@ -369,13 +414,16 @@ func readWALIndex(r io.ReaderAt) (walIndex, error) {
 		if s0 != be.Uint32(frame[16:]) || s1 != be.Uint32(frame[20:]) {
 			break
 		}
-		pending[pgno] = off + walFrameHeaderSize
+		pending = append(pending, walPage{pgno, off + walFrameHeaderSize})
 		if npage := be.Uint32(frame[4:]); npage != 0 {
-			maps.Copy(idx.frames, pending)
-			clear(pending)
+			for _, p := range pending {
+				idx.frames[p.pgno] = p.off
+			}
+			pending = pending[:0]
 			idx.npage = npage
 		}
 	}
+	maps.DeleteFunc(idx.frames, func(pgno uint32, _ int64) bool { return pgno > idx.npage })
 	return idx, nil
 }
 
@@ -391,15 +439,19 @@ func walChecksum(order binary.ByteOrder, s0, s1 uint32, b []byte) (uint32, uint3
 
 // foldWAL writes into the SQLite database file at dbPath the pages of the
 // transactions committed to its write-ahead log at walPath, as a checkpoint does.
-func foldWAL(dbPath, walPath string) error {
+func foldWAL(ctx context.Context, dbPath, walPath string) error {
 	wal, err := os.Open(walPath)
 	if err != nil {
 		return err
 	}
 	defer wal.Close()
-	idx, err := readWALIndex(wal)
+	idx, err := readWALIndex(ctx, wal)
 	if err != nil || idx.npage == 0 {
 		return err
+	}
+	size := int64(idx.npage) * idx.pageSize
+	if size > maxRpmdbSize {
+		return errFileSize
 	}
 
 	db, err := os.OpenFile(dbPath, os.O_WRONLY, 0)
@@ -412,6 +464,9 @@ func foldWAL(dbPath, walPath string) error {
 	// which WriteAt calls, so the pages go out with Seek and Write.
 	page := make([]byte, idx.pageSize)
 	for pgno, off := range idx.frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, err := wal.ReadAt(page, off); err != nil {
 			return err
 		}
@@ -422,7 +477,7 @@ func foldWAL(dbPath, walPath string) error {
 			return err
 		}
 	}
-	if err := db.Truncate(int64(idx.npage) * idx.pageSize); err != nil {
+	if err := db.Truncate(size); err != nil {
 		return err
 	}
 	return db.Close()

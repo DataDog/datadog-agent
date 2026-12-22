@@ -55,6 +55,9 @@ const (
 	// doubling at each failure in a row up to maxFailedScanRetryDelay.
 	failedScanRetryDelay    = time.Minute
 	maxFailedScanRetryDelay = time.Hour
+	// scanCheckInterval is the period at which the refresh of a container checks
+	// whether the scan of the container is over.
+	scanCheckInterval = 100 * time.Millisecond
 	// hostRescanInterval is the longest time between two scans of the host
 	// packages, the default period of the host scans of the core agent.
 	hostRescanInterval = time.Hour
@@ -100,6 +103,7 @@ type SBOM struct {
 	ContainerID containerutils.ContainerID
 
 	data        *Data
+	partial     bool   // data comes from a scan cut by its deadline
 	cached      bool   // data counts as a use of its key in the data cache
 	fingerprint string // fingerprint of the package databases data was scanned from
 
@@ -134,6 +138,22 @@ func (s *SBOM) IsComputed() bool {
 func (s *SBOM) setReport(pkgs []sbomtypes.PackageWithInstalledFiles) {
 	// build the compact file cache and package metadata, dropping installed-file lists
 	s.data = newData(pkgs, s.usrMerged)
+}
+
+// keeps reports whether s keeps its packages over those that a scan cut by its
+// deadline listed: s has those of a whole scan, or more packages and files.
+func (s *SBOM) keeps(report []sbomtypes.PackageWithInstalledFiles) bool {
+	if len(s.data.packages) == 0 {
+		return false
+	}
+	if !s.partial {
+		return true
+	}
+	listed := len(report)
+	for _, pkg := range report {
+		listed += len(pkg.InstalledFiles)
+	}
+	return len(s.data.packages)+s.data.files.len() > listed
 }
 
 func (s *SBOM) stop() {
@@ -190,6 +210,9 @@ type Resolver struct {
 	hostScanLock    sync.Mutex
 	hostFingerprint string
 	hostScanned     time.Time
+	// findCGroup returns the container and the cgroup of a process.
+	findCGroup func(tgid, pid uint32) (containerutils.ContainerID, utils.CGroupContext, string, error)
+
 	// scanWorkload reads the packages installed in the root of a workload.
 	scanWorkload func(*SBOM) ([]sbomtypes.PackageWithInstalledFiles, error)
 
@@ -244,6 +267,7 @@ func NewSBOMResolver(c *config.RuntimeSecurityConfig, statsdClient statsd.Client
 		return nil, fmt.Errorf("couldn't create new SBOM resolver: %w", err)
 	}
 	resolver.sboms = sboms
+	resolver.findCGroup = utils.DefaultCGroupFS().FindCGroupContext
 	resolver.scanWorkload = resolver.doScan
 
 	if !c.SBOMResolverEnabled {
@@ -381,11 +405,18 @@ func (r *Resolver) refreshScan(sbom *SBOM) {
 // scan stays cached for the image's other containers when the databases changed.
 func (r *Resolver) rescan(sbom *SBOM, fingerprint string) {
 	r.sbomsLock.Lock()
+	// A scan holds the lock of its SBOM for long. sbomsLock stays free for the
+	// other containers meanwhile.
+	for !sbom.TryLock() {
+		r.sbomsLock.Unlock()
+		time.Sleep(scanCheckInterval)
+		r.sbomsLock.Lock()
+	}
 	defer r.sbomsLock.Unlock()
-	sbom.Lock()
 	defer sbom.Unlock()
 
-	if sbom.state.Load() == stoppedState {
+	// onSBOMEvicted stops a deleted SBOM later, once it has the lock.
+	if current, ok := r.sboms.Peek(sbom.ContainerID); !ok || current != sbom {
 		return
 	}
 
@@ -442,24 +473,33 @@ func (r *Resolver) scanHost() error {
 	// fails waits for the next write, or for hostRescanInterval.
 	r.hostFingerprint, r.hostScanned = r.sbomCollector.Fingerprint(hostRoot), time.Now()
 	report, err := r.generateSBOM(hostRoot)
-	if err != nil {
+	cut := errors.Is(err, context.DeadlineExceeded)
+	if err != nil && !cut {
 		return err
 	}
 
 	r.hostSBOM.Lock()
 	defer r.hostSBOM.Unlock()
-	// A package scanner that fails finds no package, and the index then
-	// still holds the packages of the host.
-	if len(report) == 0 && len(r.hostSBOM.data.packages) > 0 {
+	// A package scanner that fails finds no package, and one cut by the
+	// deadline finds a part of them. The index then keeps its packages, except
+	// those of a cut scan that listed as much or less.
+	switch {
+	case cut && r.hostSBOM.keeps(report):
+		return err
+	case cut:
+		seclog.Warnf("the sbom of the host holds what its cut scan listed: %v", err)
+	case len(report) == 0 && len(r.hostSBOM.data.packages) > 0:
 		return errors.New("no package found on the host")
 	}
+	r.hostSBOM.partial = cut
 	r.hostSBOM.usrMerged = isUsrMerged(hostRoot)
 	r.hostSBOM.setReport(report)
 	r.hostSBOM.state.Store(computedState)
 	return nil
 }
 
-// generateSBOM calls the collector to generate the SBOM of a sbom
+// generateSBOM returns the packages installed in root. A scan cut by its
+// deadline returns those it listed, with context.DeadlineExceeded.
 func (r *Resolver) generateSBOM(root string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	seclog.Infof("Generating SBOM for %s", root)
 	r.sbomGenerations.Inc()
@@ -467,7 +507,7 @@ func (r *Resolver) generateSBOM(root string) ([]sbomtypes.PackageWithInstalledFi
 	report, err := r.sbomCollector.ScanInstalledPackages(context.Background(), root)
 	if err != nil {
 		r.failedSBOMGenerations.Inc()
-		return nil, fmt.Errorf("failed to generate SBOM for %s: %w", root, err)
+		return report, fmt.Errorf("failed to generate SBOM for %s: %w", root, err)
 	}
 
 	seclog.Infof("SBOM successfully generated from %s with %d packages", root, len(report))
@@ -578,21 +618,17 @@ func (r *Resolver) onHostRoot(pid uint32) bool {
 	return stat.Dev == r.hostRootDevice && stat.Ino == r.hostRootInode
 }
 
+// doScan returns the packages installed in the root of the workload of sbom. A
+// scan cut by its deadline returns those it listed, with context.DeadlineExceeded.
 func (r *Resolver) doScan(sbom *SBOM) ([]sbomtypes.PackageWithInstalledFiles, error) {
-	var (
-		lastErr error
-		scanned bool
-		report  []sbomtypes.PackageWithInstalledFiles
-	)
-
-	cfs := utils.DefaultCGroupFS()
+	var lastErr error
 
 	onHostRoot := false
 	for _, rootCandidatePID := range sortedPIDs(sbom.cgroup) {
 		// check if this pid still exists and is in the expected container ID (if we loose an exit and need to wait for
 		// the flush to remove a pid, there might be a significant delay before a PID is removed from this list. Checking
 		// the container ID reduces drastically the likelihood of this race)
-		computedID, _, _, err := cfs.FindCGroupContext(rootCandidatePID, rootCandidatePID)
+		computedID, _, _, err := r.findCGroup(rootCandidatePID, rootCandidatePID)
 		if err != nil {
 			continue
 		}
@@ -617,12 +653,10 @@ func (r *Resolver) doScan(sbom *SBOM) ([]sbomtypes.PackageWithInstalledFiles, er
 			}
 		}
 
-		rootReport, err := r.generateSBOM(containerProcRootPath)
-		if err == nil {
-			report = rootReport
+		report, err := r.generateSBOM(containerProcRootPath)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
 			sbom.usrMerged = isUsrMerged(containerProcRootPath)
-			scanned = true
-			break
+			return report, err
 		}
 		// a process gone meanwhile leaves the error of an earlier one standing
 		if !isProcRootGone(err) {
@@ -631,7 +665,6 @@ func (r *Resolver) doScan(sbom *SBOM) ([]sbomtypes.PackageWithInstalledFiles, er
 		}
 	}
 	switch {
-	case scanned:
 	case lastErr != nil:
 		return nil, lastErr
 	case onHostRoot:
@@ -639,7 +672,6 @@ func (r *Resolver) doScan(sbom *SBOM) ([]sbomtypes.PackageWithInstalledFiles, er
 	default:
 		return nil, errNoProcessForContainerID
 	}
-	return report, nil
 }
 
 func (r *Resolver) removeSBOMData(key workloadKey) {
@@ -709,11 +741,18 @@ func (r *Resolver) analyzeWorkload(sb *SBOM) error {
 	r.sbomsCacheMiss.Inc()
 
 	report, scanErr := r.scanWorkload(sb)
-	if scanErr != nil {
+	cut := errors.Is(scanErr, context.DeadlineExceeded)
+	switch {
+	case scanErr != nil && !cut:
 		return scanErr
+	case cut && sb.keeps(report):
+		seclog.Warnf("the sbom of '%s' keeps the packages of its last scan: %v", sb.ContainerID, scanErr)
+	case cut:
+		seclog.Warnf("the sbom of '%s' holds what its cut scan listed: %v", sb.ContainerID, scanErr)
+		r.setScan(sb, report, fingerprint, false)
+	default:
+		r.setScan(sb, report, fingerprint, true)
 	}
-
-	data := r.setScan(sb, report, fingerprint)
 
 	// mark the SBOM as successful
 	sb.state.Store(computedState)
@@ -721,7 +760,10 @@ func (r *Resolver) analyzeWorkload(sb *SBOM) error {
 
 	r.removePendingScan(sb.ContainerID)
 
-	seclog.Infof("new sbom generated for '%s': %d files added", sb.ContainerID, data.files.len())
+	if cut {
+		return nil
+	}
+	seclog.Infof("new sbom generated for '%s': %d files added", sb.ContainerID, sb.data.files.len())
 
 	// Notify policy generator if callback is set
 	r.policyGenLock.RLock()
@@ -917,7 +959,12 @@ func (r *Resolver) Delete(id containerutils.ContainerID) {
 	if !ok {
 		return
 	}
-	sbom.Lock()
+	// A scan holds the lock of its SBOM for long. onSBOMEvicted stops the SBOM
+	// once the scan is over, and sbomsLock stays free for the other containers.
+	if !sbom.TryLock() {
+		r.sboms.Remove(id)
+		return
+	}
 	defer sbom.Unlock()
 
 	// Remove this SBOM
@@ -948,19 +995,22 @@ func (r *Resolver) acquireData(sbom *SBOM, fingerprint string) bool {
 	data, ok := r.dataCache.acquire(dataKey(sbom.workloadKey, fingerprint))
 	if ok {
 		r.setData(sbom, data, true, fingerprint)
+		sbom.partial = false
 	}
 	return ok
 }
 
-// setScan gives sbom the data of its fresh scan report, cached unless empty, as
-// a failing scanner returns. Must be called with sbom.Lock() already held.
-func (r *Resolver) setScan(sbom *SBOM, report []sbomtypes.PackageWithInstalledFiles, fingerprint string) *Data {
+// setScan gives sbom the data of its fresh scan report, cached when the scan is
+// whole and report holds packages, as a failing scanner returns none. Must be
+// called with sbom.Lock() already held.
+func (r *Resolver) setScan(sbom *SBOM, report []sbomtypes.PackageWithInstalledFiles, fingerprint string, whole bool) {
 	data := newData(report, sbom.usrMerged)
-	if len(report) > 0 {
+	cached := whole && len(report) > 0
+	if cached {
 		r.dataCache.add(dataKey(sbom.workloadKey, fingerprint), data)
 	}
-	r.setData(sbom, data, len(report) > 0, fingerprint)
-	return data
+	r.setData(sbom, data, cached, fingerprint)
+	sbom.partial = !whole
 }
 
 // setData gives sbom data scanned from databases of fingerprint, a cache use when cached
@@ -980,9 +1030,8 @@ func (r *Resolver) rootFingerprint(sbom *SBOM) string {
 	if sbom.ContainerID == "" || sbom.cgroup == nil {
 		return ""
 	}
-	cfs := utils.DefaultCGroupFS()
 	for _, pid := range sortedPIDs(sbom.cgroup) {
-		if id, _, _, err := cfs.FindCGroupContext(pid, pid); err != nil || id != sbom.ContainerID || r.onHostRoot(pid) {
+		if id, _, _, err := r.findCGroup(pid, pid); err != nil || id != sbom.ContainerID || r.onHostRoot(pid) {
 			continue
 		}
 		if fingerprint := r.sbomCollector.Fingerprint(utils.ProcRootPath(pid)); fingerprint != "" {
@@ -993,12 +1042,12 @@ func (r *Resolver) rootFingerprint(sbom *SBOM) string {
 }
 
 // onSBOMEvicted releases everything indexed by the container ID of an SBOM leaving
-// the cache, removed by deleteSBOM or evicted as the least recently used.
+// the cache, removed by Delete or deleteSBOM or evicted as the least recently used.
 func (r *Resolver) onSBOMEvicted(_ containerutils.ContainerID, sbom *SBOM) {
 	r.removePendingScan(sbom.ContainerID)
 
-	// Add evicts an SBOM without its lock, which a scan may hold for long, so
-	// it is stopped once that lock is free.
+	// Add evicts an SBOM without its lock, and Delete removes one that a scan
+	// holds, so it is stopped once that lock is free.
 	if sbom.state.Load() != stoppedState {
 		go func() {
 			sbom.Lock()
