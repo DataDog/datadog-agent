@@ -91,6 +91,9 @@ WINDOWS_MSVC_COMPATIBLE = [
 
 WINDOWS_COPTS = [
     "/utf-8",
+    # Dynamic value-profile allocation avoids static vnode exhaustion and stderr warnings during PGO training.
+    "/clang:-mllvm",
+    "/clang:-vp-static-alloc=false",
     "-Wno-deprecated-non-prototype",
     "-Wno-unused-label",
     "-Wno-pointer-sign",

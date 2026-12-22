@@ -21,6 +21,18 @@ wmain(int argc, wchar_t **argv)
             return 3;
         }
 
+        /* Resolve relative LLVM_PROFILE_FILE against the execroot so child
+         * processes spawned inside temporary working directories still write
+         * to the training profile path without polluting stderr or temp dirs. */
+        const wchar_t *prof = _wgetenv(L"LLVM_PROFILE_FILE");
+        if (prof && prof[0] != L'\0') {
+            wchar_t *abs_prof = _wfullpath(NULL, prof, 0);
+            if (abs_prof) {
+                _wputenv_s(L"LLVM_PROFILE_FILE", abs_prof);
+                free(abs_prof);
+            }
+        }
+
         size_t dlls_len = wcslen(home) + 6;
         wchar_t *dlls = (wchar_t *)malloc(dlls_len * sizeof(wchar_t));
         if (!dlls) {
