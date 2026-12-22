@@ -805,56 +805,6 @@ profiles:
     start_after: 300 # 5 minutes
     iterations: 1
     period: 900
-- name: data-plane-preflight-mode
-  metric:
-    exclude:
-      zero_metric: true
-    metrics:
-      - name: data_plane.preflight_mode_result
-        preserve_tags:
-          - result
-      # See `TestFindingsAreAllowlisted` in `comp/dataplane/preflightmode/impl/report_test.go` for the fixed set
-      # of values that we expect to have for the `finding` tag.
-      #
-      # `source_file` and `source_line` are the Agent Data Plane source location that logged the problem, and are
-      # only populated for the `errors_in_log`, `warnings_in_log`, and `config_advisory` findings; every other
-      # finding carries them empty. They are bounded on the producing side: the values come from ADP's
-      # `file!()`/`line!()` rather than from any log message, and the number of distinct locations reported per
-      # finding is capped.
-      #
-      # `config_key` and `worker_name` say what the problem is about, for the few log sites where the location alone
-      # cannot: the configuration key ADP's compatibility check warned about or rejected, and the name of the child
-      # that the supervisor reported as failed. Every other point carries them empty. They are bounded on the
-      # producing side too: each is only read from records logged by specific ADP modules, and those modules fill it
-      # from a closed set. Config keys come from ADP's generated configuration classifier and are never values.
-      # Worker names are string constants in ADP's source. See `subjectTargets` in
-      # `comp/dataplane/preflightmode/impl/capture.go`.
-      #
-      # `spawn_stage` and `spawn_error` are the step a `spawn_failed` run failed at and the class of its error, and
-      # are only populated for that finding. Both come from closed sets of constants, never from error text.
-      - name: data_plane.preflight_mode_finding
-        preserve_tags:
-          - finding
-          - source_file
-          - source_line
-          - config_key
-          - worker_name
-          - spawn_stage
-          - spawn_error
-      - name: data_plane.preflight_mode_duration_seconds
-  schedule:
-    # Preflight mode runs once at startup, for at least minPreflightModeDuration (90s, see
-    # comp/dataplane/preflightmode/impl), so the first flush is delayed past that window;
-    # otherwise it would report an empty run.
-    #
-    # The schedule stays recurring (iterations: 0) so that a window extended past this via
-    # data_plane.preflight_mode_duration cannot strand the outcome: a flush landing mid-run finds
-    # nothing, and with iterations: 1 there would be no later collection. Recurring costs
-    # nothing — the counters are delta-converted, so the increment ships on whichever flush first
-    # observes it and later flushes send zero, which zero_metric drops.
-    start_after: 120 # 2 minutes
-    iterations: 0
-    period: 900
 - name: config-schema
   metric:
     exclude:

@@ -695,9 +695,9 @@ func TestRun(t *testing.T) {
 
 	a.start()
 
-	// Default configuration has 8 jobs with different schedules:
+	// Default configuration has 7 jobs with different schedules:
 	fmt.Println(r.(*runnerMock).jobs)
-	assert.Equal(t, 8, len(r.(*runnerMock).jobs))
+	assert.Equal(t, 7, len(r.(*runnerMock).jobs))
 
 	// Verify we have the expected number of profiles across all jobs
 	totalProfiles := 0
@@ -705,10 +705,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
+	// Default config has 24 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, config-schema, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 25, totalProfiles)
+	assert.Equal(t, 24, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -3240,124 +3240,6 @@ func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {
 		return
 	}
 	t.Fatal("agent-performance profile is missing")
-}
-
-// TestDataPlanePreflightModeProfile guards the Agent Data Plane preflight mode metrics.
-//
-// The pre-flight in comp/dataplane/preflightmode reports its outcome purely through these
-// three metrics, and a metric missing from this allowlist is dropped rather than shipped.
-// The label allowlists matter just as much: an unlisted label is stripped and its
-// timeseries summed into the others, which would collapse every distinct finding into one
-// meaningless number — and for source_file/source_line, every log site a finding was
-// reported from into one, and for config_key/worker_name, every key or worker a log site
-// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one. The
-// matching tripwires on the producing side are TestFindingsAreAllowlisted and
-// TestTelemetryNamesAreStable in comp/dataplane/preflightmode/impl.
-func TestDataPlanePreflightModeProfile(t *testing.T) {
-	cfg := configmock.NewFromYAML(t, defaultProfiles)
-	atCfg, err := parseConfig(cfg)
-	require.NoError(t, err)
-
-	var profile *Profile
-	for _, p := range atCfg.Profiles {
-		if p.Name == "data-plane-preflight-mode" {
-			profile = p
-			break
-		}
-	}
-	require.NotNil(t, profile, "the data-plane-preflight-mode profile is missing")
-	require.NotNil(t, profile.Metric)
-
-	wantTags := map[string][]string{
-		"data_plane.preflight_mode_result":           {"result"},
-		"data_plane.preflight_mode_finding":          {"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"},
-		"data_plane.preflight_mode_duration_seconds": nil,
-	}
-
-	got := make(map[string][]string, len(profile.Metric.Metrics))
-	for _, m := range profile.Metric.Metrics {
-		got[m.Name] = m.PreserveTags
-	}
-
-	for name, tags := range wantTags {
-		preserved, ok := got[name]
-		require.Truef(t, ok, "%s is not allowlisted, so it would never be sent", name)
-		assert.ElementsMatchf(t, tags, preserved, "preserve_tags for %s", name)
-	}
-
-	require.NotNil(t, profile.Schedule)
-
-	// The first flush must land after the run finishes, or it would report an empty run. The
-	// shortest possible window is minPreflightModeDuration in comp/dataplane/preflightmode/impl
-	// (90s; data_plane.preflight_mode_duration can only extend it, which the recurring schedule
-	// below covers). This asserts the schedule keeps clear of the floor with margin. Raising that
-	// constant past this bound should fail here.
-	const preflightModeWindowSeconds = 90
-	assert.Greater(t, int(profile.Schedule.StartAfter), preflightModeWindowSeconds,
-		"the first flush must land after the preflight mode window closes")
-
-	// The schedule also stays recurring, so a future change to the window cannot silently
-	// strand the outcome. Safe because counters are delta-converted: the increment ships on
-	// whichever flush first observes it, and later flushes send zero, which zero_metric drops.
-	assert.Zero(t, int(profile.Schedule.Iterations),
-		"the schedule must be recurring so a longer preflight mode window still reports")
-	require.NotNil(t, profile.Metric.Exclude)
-	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
-	assert.True(t, *profile.Metric.Exclude.ZeroMetric,
-		"zero_metric exclusion is what keeps the recurring schedule from re-shipping the same run")
-}
-
-// TestDataPlanePreflightModeFindingExport runs the preflight finding metric through the real
-// default profile and the exporter, rather than only reading the allowlist. Two config keys
-// logged from the same site, and a supervisor finding, must reach the payload as separate
-// timeseries with their tags intact, alongside a spawn_failed finding carrying its spawn labels.
-// The tags a finding leaves empty are not sent.
-func TestDataPlanePreflightModeFindingExport(t *testing.T) {
-	tel := makeTelMock(t)
-	finding := tel.NewCounter("data_plane", "preflight_mode_finding",
-		[]string{"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"}, "")
-
-	const compat = "lib/agent-data-plane-config-system/src/compatibility.rs"
-	const supervisor = "lib/saluki-core/src/runtime/supervisor.rs"
-	finding.Inc("errors_in_log", compat, "59", "heroku_dyno", "", "", "")
-	finding.Inc("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", "")
-	finding.Inc("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", "")
-	finding.Inc("spawn_failed", "", "", "", "", "workdir", "read_only")
-
-	// No profiles are configured, so the default profiles apply.
-	s := &senderMock{}
-	r := newRunnerMock()
-	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
-	require.True(t, a.enabled)
-	a.start()
-	r.(*runnerMock).run()
-
-	var sent []*dto.Metric
-	for _, m := range s.sentMetrics {
-		if m.name == "data_plane.preflight_mode_finding" {
-			sent = append(sent, m.metrics...)
-		}
-	}
-	metrics := makeStableMetricMap(sent)
-	require.Len(t, metrics, 4, "each config key, worker and spawn failure must be its own timeseries")
-
-	// Tags with an empty value are unset, and are not sent.
-	key := func(f, file, line, configKey, workerName, stage, class string) string {
-		var k strings.Builder
-		for _, tag := range [][2]string{
-			{"config_key", configKey}, {"finding", f}, {"source_file", file}, {"source_line", line},
-			{"spawn_error", class}, {"spawn_stage", stage}, {"worker_name", workerName},
-		} {
-			if tag[1] != "" {
-				k.WriteString(tag[0] + ":" + tag[1] + ":")
-			}
-		}
-		return k.String()
-	}
-	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "heroku_dyno", "", "", ""))
-	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))
-	assert.Contains(t, metrics, key("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", ""))
-	assert.Contains(t, metrics, key("spawn_failed", "", "", "", "", "workdir", "read_only"))
 }
 
 func TestAgentTelemetryParseDefaultConfiguration(t *testing.T) {

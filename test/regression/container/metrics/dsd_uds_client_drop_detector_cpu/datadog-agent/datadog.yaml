@@ -21,8 +21,3 @@ dogstatsd_client_drop_detection:
 dogstatsd_tags:
   - client:go
   - client_transport:uds
-
-# Keep the Agent Data Plane pre-flight process resident for the entire SMP run.
-# Its default 90-second shutdown otherwise creates a step change during a
-# replicate and adds noise to CPU measurements.
-data_plane.preflight_mode_duration: 30m

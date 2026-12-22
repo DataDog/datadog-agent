@@ -1,0 +1,9 @@
+---
+upgrade:
+  - |
+    Removes the Agent Data Plane (ADP) preflight mode. The Agent no longer starts
+    ADP briefly at startup to check for startup problems when ``data_plane.enabled``
+    is left unset. The ``data_plane.preflight_mode`` and
+    ``data_plane.preflight_mode_duration`` settings are removed and no longer have
+    any effect; remove them from your configuration to avoid unknown configuration
+    warnings.
