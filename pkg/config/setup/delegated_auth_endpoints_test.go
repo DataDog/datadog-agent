@@ -924,7 +924,7 @@ additional_endpoints:
 
 func TestOIDCTokenFilesEntrySharedByTwoOrgsLogsError(t *testing.T) {
 	output := captureErrorLogs(t)
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   oidc:
