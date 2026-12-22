@@ -162,6 +162,8 @@ single_version_override(
         "//bazel/patches:llvm/0004-link-linux-as-needed.patch",
         # Enable IR PGO (fdo_instrument / fdo_optimize + clang_rt.profile.lib) for Windows MSVC clang-cl
         "//bazel/patches:llvm/0005-windows-msvc-fdo.patch",
+        # Keep Windows llvm-toolchain-minimal bin/ symlinks relative before repo_contents_cache moves the repo
+        "//bazel/patches:llvm/0006-windows-minimal-relative-symlinks.patch",
     ],
     version = "0.8.28",
 )

@@ -1,0 +1,27 @@
+diff --git a/extensions/llvm_toolchain_minimal.bzl b/extensions/llvm_toolchain_minimal.bzl
+index 40402a6..aeacac2 100644
+--- a/extensions/llvm_toolchain_minimal.bzl
++++ b/extensions/llvm_toolchain_minimal.bzl
+@@ -91,6 +91,14 @@ def _release_repo_specs(archives):
+ _RESOURCE_DIR_KEY = "resource-dir"
+ _RESOURCE_DIR_REPO_NAME = "llvm-toolchain-minimal-resource-dir"
+ 
++# Bazel's Windows tar extractor turns relative archive symlinks (bin/*.exe ->
++# llvm.exe) into absolute NTFS symlinks under output_base/external/..., which
++# dangle once repo_contents_cache moves the repo into its cache directory.
++# Re-create bin/ symlinks as true relative NTFS symlinks before caching.
++_WINDOWS_RELATIVE_SYMLINK_CMDS = [
++    "$ErrorActionPreference = 'Stop'; Push-Location bin; try { Get-ChildItem -File | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $n = $_.Name; $t = Split-Path -Leaf ($_.Target | Select-Object -First 1); if (-not $t) { $t = 'llvm.exe' }; [IO.File]::Delete($_.FullName); & cmd.exe /c mklink $n $t | Out-Null; if ($LASTEXITCODE -ne 0) { throw ('mklink failed for ' + $n + ' -> ' + $t) } } } finally { Pop-Location }",
++]
++
+ def _llvm_toolchain_minimal_impl(module_ctx):
+     index = _get_index(module_ctx)
+     release = index["releases"][_release_key(index)]
+@@ -119,6 +127,7 @@ def _llvm_toolchain_minimal_impl(module_ctx):
+                 exec_cpu = spec.exec_cpu,
+                 resource_dir_repo = resource_dir_repo,
+             ),
++            patch_cmds_win = _WINDOWS_RELATIVE_SYMLINK_CMDS if spec.exec_os == "windows" else [],
+             sha256 = spec.sha256,
+             urls = spec.urls,
+         )
