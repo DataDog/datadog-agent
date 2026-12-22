@@ -572,6 +572,18 @@ func getScrubCases() map[string]struct {
 				Args:    []string{},
 			},
 		},
+		"command that grows when lowercased": {
+			input:    v1.Container{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword"}, Args: []string{"hunter2"}},
+			expected: v1.Container{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword"}, Args: []string{"********"}},
+		},
+		"probe command that grows when lowercased": {
+			input: v1.Container{
+				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}}},
+			},
+			expected: v1.Container{
+				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}}},
+			},
+		},
 		"non sensitive CLI": {
 			input: v1.Container{
 				Command: []string{"mysql", "--arg", "afztyerbzio1234"},
