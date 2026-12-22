@@ -5106,7 +5106,7 @@
         {
           "importpath": "github.com/itchyny/gojq",
           "sha256": "faf173abf8c2ca0481fe7ffbe38927fefcdd428b3f5b676b838d2b7d37b0d0b9",
-          "version": "v0.12.20"
+          "version": "v0.12.21"
         },
         {
           "importpath": "github.com/itchyny/timefmt-go",
