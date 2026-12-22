@@ -36,6 +36,7 @@ func NewKubernetesAgent(e config.Env, resourceName string, kubeProvider *kuberne
 			ChartPath:                       params.HelmChartPath,
 			RepoURL:                         params.HelmRepoURL,
 			ValuesYAML:                      params.HelmValues,
+			ConfigMaps:                      params.ConfigMaps,
 			Fakeintake:                      params.FakeIntake,
 			AgentFullImagePath:              params.AgentFullImagePath,
 			ClusterAgentFullImagePath:       params.ClusterAgentFullImagePath,

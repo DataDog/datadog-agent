@@ -62,6 +62,7 @@ dd_agent_go_test(
     name = "agent_test",
     srcs = [
         "docker_image_test.go",
+        "kubernetes_helm_test.go",
         "package_test.go",
     ],
     embed = [":agent"],
@@ -69,6 +70,7 @@ dd_agent_go_test(
     deps = [
         "//test/e2e-framework/common/config",
         "//test/e2e-framework/components/os",
+        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",
         "@com_github_pulumi_pulumi_sdk_v3//go/common/resource",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",

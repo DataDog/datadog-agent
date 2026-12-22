@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,9 @@ type HelmInstallationArgs struct {
 	RepoURL string
 	// ValuesYAML is used to provide installation-specific values
 	ValuesYAML pulumi.AssetOrArchiveArray
+	// ConfigMaps are created in Namespace before the release, by name, for the values to
+	// mount them.
+	ConfigMaps map[string]map[string]string
 	// Fakeintake is used to configure the agent to send data to a fake intake
 	Fakeintake *fakeintake.Fakeintake
 	// DeployWindows is used to deploy the Windows agent
@@ -158,6 +162,25 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 		return nil, err
 	}
 	opts = append(opts, utils.PulumiDependsOn(ns))
+
+	// Before the release, whose pods would otherwise wait for the ConfigMaps they mount.
+	var configMaps []pulumi.Resource
+	for _, name := range slices.Sorted(maps.Keys(args.ConfigMaps)) {
+		configMap, err := corev1.NewConfigMap(e.Ctx(), baseName+"-configmap-"+name, &corev1.ConfigMapArgs{
+			Metadata: &metav1.ObjectMetaArgs{
+				Name:      pulumi.String(name),
+				Namespace: pulumi.String(args.Namespace),
+			},
+			Data: pulumi.ToStringMap(args.ConfigMaps[name]),
+		}, opts...)
+		if err != nil {
+			return nil, err
+		}
+		configMaps = append(configMaps, configMap)
+	}
+	if len(configMaps) > 0 {
+		opts = append(opts, utils.PulumiDependsOn(configMaps...))
+	}
 
 	if args.OpenShiftControlPlaneMonitoring {
 		etcdMetricClientSecret, err := corev1.GetSecret(

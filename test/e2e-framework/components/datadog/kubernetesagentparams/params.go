@@ -71,6 +71,10 @@ type Params struct {
 	HelmChartPath string
 	// HelmValues is the Helm values to use for the agent installation.
 	HelmValues pulumi.AssetOrArchiveArray
+	// ConfigMaps are ConfigMaps to create in Namespace before the Helm release, by name, so
+	// that the Helm values can mount them, e.g. in a component the chart gives no confd. See
+	// WithConfigMap.
+	ConfigMaps map[string]map[string]string
 	// PulumiDependsOn is a list of resources to depend on.
 	PulumiResourceOptions []pulumi.ResourceOption
 	// FakeIntake is the fake intake to use for the agent installation.
@@ -417,6 +421,19 @@ datadog:
 }
 
 // WithTimeout sets the timeout for Helm operations in seconds
+// WithConfigMap creates the ConfigMap name, holding data, in the namespace of the Agent before
+// its Helm release, so that the Helm values can mount it, e.g. through the volumes of a
+// component. It replaces a previous ConfigMap of the same name.
+func WithConfigMap(name string, data map[string]string) func(*Params) error {
+	return func(p *Params) error {
+		if p.ConfigMaps == nil {
+			p.ConfigMaps = map[string]map[string]string{}
+		}
+		p.ConfigMaps[name] = data
+		return nil
+	}
+}
+
 func WithTimeout(timeoutSeconds int) func(*Params) error {
 	return func(p *Params) error {
 		p.TimeoutSeconds = timeoutSeconds
