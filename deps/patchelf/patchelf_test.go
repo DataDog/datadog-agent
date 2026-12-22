@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bazelbuild/rules_go/go/runfiles"
 )
 
 func isBazelTest() bool {
@@ -23,14 +25,18 @@ func isBazelTest() bool {
 
 func runfilePath(t *testing.T, envVar string) string {
 	t.Helper()
-	rel := os.Getenv(envVar)
-	if rel == "" {
+	rloc := os.Getenv(envVar)
+	if rloc == "" {
 		t.Fatalf("missing required env var %s", envVar)
 	}
-	if filepath.IsAbs(rel) {
-		return rel
+	if filepath.IsAbs(rloc) {
+		return rloc
 	}
-	return filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), rel)
+	p, err := runfiles.Rlocation(rloc)
+	if err != nil {
+		t.Fatalf("runfiles.Rlocation(%q): %v", rloc, err)
+	}
+	return p
 }
 
 func minLoadVaddr(t *testing.T, path string) uint64 {
