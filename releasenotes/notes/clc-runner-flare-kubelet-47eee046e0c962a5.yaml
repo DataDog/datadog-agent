@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Generating a flare on a Cluster Checks Runner no longer tries to reach a local
+    Kubelet, which logged ``Impossible to reach Kubelet through HTTPS`` warnings.
+    The ``Kubelet availability`` diagnosis now reports that a Cluster Checks Runner
+    has no local Kubelet, and its host metadata no longer queries the Kubelet version.

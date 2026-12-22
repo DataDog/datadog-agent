@@ -13,14 +13,28 @@ import (
 	"regexp"
 
 	"github.com/DataDog/datadog-agent/pkg/config/env"
+	"github.com/DataDog/datadog-agent/pkg/config/helper"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 )
 
 var kubeletVersionRe = regexp.MustCompile("(?:gitVersion|git_version)=\"(.*?)\"")
+
+// errCLCRunner is returned instead of reaching the Kubelet when the Agent runs as a
+// Cluster Checks Runner: it is a Deployment replica, so it never has a local Kubelet.
+var errCLCRunner = errors.New("the Agent is a Cluster Checks Runner and has no reachable local Kubelet")
+
+func isCLCRunner() bool {
+	return helper.IsCLCRunner(pkgconfigsetup.Datadog())
+}
 
 // GetMetadata returns metadata about the kubelet runtime such as the kubelet_version.
 func GetMetadata() (map[string]string, error) {
 	if !env.IsFeaturePresent(env.Kubernetes) {
 		return nil, errors.New("kubelet feature deactivated")
+	}
+
+	if isCLCRunner() {
+		return nil, errCLCRunner
 	}
 
 	ku, err := GetKubeUtil()
