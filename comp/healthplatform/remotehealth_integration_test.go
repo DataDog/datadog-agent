@@ -5,12 +5,14 @@
 
 //go:build test
 
-package fx_test
+package healthplatform
 
 import (
 	"context"
 	"crypto/tls"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,19 +37,16 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/remoteagent/helper"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	registryfx "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/fx"
+	schemanoopfx "github.com/DataDog/datadog-agent/comp/core/schema/fx-noop"
 	secretsfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx-noop"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
-	issueregistryfx "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/fx"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment/sysprobedata"
 	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
-	remotehealthfx "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/fx"
 	healthstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
-	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
-	remotestorefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/fx-noop"
 	configenv "github.com/DataDog/datadog-agent/pkg/config/env"
 	pbcore "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
@@ -111,8 +110,13 @@ func TestRemoteHealthRegistryIntegration(t *testing.T) {
 	const timeout = 10 * time.Second
 	const tick = 10 * time.Millisecond
 	configenv.SetFeatures(t)
+	intake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(intake.Close)
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"health_platform.enabled":                            true,
+		"health_platform.forwarder.dd_url":                   intake.URL,
 		"health_platform.remote_poll_interval":               100 * time.Millisecond,
 		"remote_agent.registry.enabled":                      true,
 		"remote_agent.registry.query_timeout":                200 * time.Millisecond,
@@ -129,20 +133,17 @@ func TestRemoteHealthRegistryIntegration(t *testing.T) {
 		Registry     remoteagentregistry.Component
 		Store        healthstore.Component
 	}](t,
+		Bundle(),
 		registryfx.Module(),
-		remotehealthfx.Module(),
-		storefx.Module(),
-		issueregistryfx.Module(),
-		sysprobedata.Module(),
-		remotestorefx.Module(),
 		secretsfx.Module(),
 		telemetrymock.Module(),
+		schemanoopfx.Module(),
 		hostnamemock.MockModule(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		fx.Replace(hostnamemock.MockHostname(hostname)),
 		fx.Provide(func() config.Component { return cfg }),
 		fx.Provide(func() ipc.Component { return ipcComp }),
 		fx.Provide(func() log.Component { return logger }),
-		fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 		fx.Provide(fx.Annotate(func() remotehealth.Provider { return remotehealth.Provider{Collect: counter.collect} },
 			fx.ResultTags(`group:"healthplatform_remote_provider"`))),
 	)
