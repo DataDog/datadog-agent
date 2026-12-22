@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    DogStatsD can now use a UDP socket inherited from its parent process, given by its file
+    descriptor number in the ``DD_DOGSTATSD_UDP_RECEIVER_FD`` environment variable. A parent
+    process that keeps the socket open lets the kernel queue packets while the Agent restarts,
+    instead of losing them.

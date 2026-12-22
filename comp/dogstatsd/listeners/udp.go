@@ -6,9 +6,12 @@
 package listeners
 
 import (
+	"errors"
 	"expvar"
 	"fmt"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +32,10 @@ var (
 
 // RandomPortName is the value for dogstatsd_port setting that indicates that the server should allocate a random unique port.
 const RandomPortName = "__random__" // this would be zero if zero wasn't used already to disable udp support.
+
+// udpReceiverFDEnvVar is the environment variable holding the file descriptor of an already bound UDP socket,
+// inherited from the parent process. It is the equivalent of DD_APM_NET_RECEIVER_FD in the trace-agent.
+const udpReceiverFDEnvVar = "DD_DOGSTATSD_UDP_RECEIVER_FD"
 
 func init() {
 	udpExpvars.Set("PacketReadingErrors", &udpPacketReadingErrors)
@@ -77,9 +84,22 @@ func NewUDPListener(packetOut chan packets.Packets, sharedPacketPoolManager *pac
 	if err != nil {
 		return nil, fmt.Errorf("could not resolve udp addr: %s", err)
 	}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("can't listen: %s", err)
+	// A supervisor can hand over an already bound socket, so that the kernel keeps queueing packets
+	// while the Agent restarts. Fall back to binding the configured address if it can't be used.
+	var conn *net.UDPConn
+	if fdStr, ok := os.LookupEnv(udpReceiverFDEnvVar); ok {
+		conn, err = getUDPConnFromFD(fdStr)
+		if err != nil {
+			log.Errorf("dogstatsd-udp: error using the socket from file descriptor %q: %v", fdStr, err)
+		} else {
+			log.Infof("dogstatsd-udp: using the socket from file descriptor %s", fdStr)
+		}
+	}
+	if conn == nil {
+		conn, err = net.ListenUDP("udp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("can't listen: %s", err)
+		}
 	}
 
 	if rcvbuf := cfg.GetInt("dogstatsd_so_rcvbuf"); rcvbuf != 0 {
@@ -106,6 +126,32 @@ func NewUDPListener(packetOut chan packets.Packets, sharedPacketPoolManager *pac
 	}
 	log.Debugf("dogstatsd-udp: %s successfully initialized", conn.LocalAddr())
 	return listener, nil
+}
+
+// getUDPConnFromFD creates a UDP connection from an inherited file descriptor.
+//
+// The descriptor is duplicated for the Go runtime, and the original is closed if it is valid.
+func getUDPConnFromFD(fdStr string) (*net.UDPConn, error) {
+	fd, err := strconv.ParseUint(fdStr, 10, 31)
+	if err != nil {
+		return nil, fmt.Errorf("could not parse file descriptor: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), "dogstatsd_udp")
+	if f == nil {
+		return nil, errors.New("invalid file descriptor")
+	}
+	defer f.Close()
+
+	packetConn, err := net.FilePacketConn(f)
+	if err != nil {
+		return nil, fmt.Errorf("could not create packet connection: %w", err)
+	}
+	conn, ok := packetConn.(*net.UDPConn)
+	if !ok {
+		packetConn.Close()
+		return nil, fmt.Errorf("not a UDP socket: %T", packetConn)
+	}
+	return conn, nil
 }
 
 // LocalAddr returns the local network address of the listener.
