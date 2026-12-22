@@ -38,7 +38,8 @@ func OperationAndResourceNameV2Enabled(conf *config.AgentConfig) bool {
 }
 
 // otelSpanToDDSpanMinimal is the internal implementation shared by OtelSpanToDDSpanMinimalWithTagKeys and
-// OtelSpanToDDSpan, accepting a pre-created accessor to avoid repeated allocation.
+// OtelSpanToDDSpan, accepting a pre-created accessor to avoid repeated allocation. metaSize is the
+// expected number of Meta entries.
 func otelSpanToDDSpanMinimal(
 	otelspan ptrace.Span,
 	otelres pcommon.Resource,
@@ -47,15 +48,13 @@ func otelSpanToDDSpanMinimal(
 	conf *config.AgentConfig,
 	spanAccessor semantics.Accessor,
 	tagKeys OTelSpanTagKeys,
+	metaSize int,
 ) *pb.Span {
-	sattr := otelspan.Attributes()
-	rattr := otelres.Attributes()
-
 	ddspan := &pb.Span{
 		TraceID:  OTelTraceIDToUint64(otelspan.TraceID()),
 		SpanID:   OTelSpanIDToUint64(otelspan.SpanID()),
 		ParentID: OTelSpanIDToUint64(otelspan.ParentSpanID()),
-		Meta:     make(map[string]string, sattr.Len()+rattr.Len()),
+		Meta:     make(map[string]string, metaSize),
 		Metrics:  make(map[string]float64),
 	}
 	ddspan.Start, ddspan.Duration = convertOTelSpanMinimal((*pbSpanSink)(ddspan), otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, tagKeys)
@@ -222,7 +221,8 @@ func OtelSpanToDDSpanMinimalWithTagKeys(
 	tagKeys OTelSpanTagKeys,
 ) *pb.Span {
 	spanAccessor := semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
-	return otelSpanToDDSpanMinimal(otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, tagKeys)
+	// Only the selected tags are copied, so the attribute counts would overstate the Meta size.
+	return otelSpanToDDSpanMinimal(otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, tagKeys, 0)
 }
 
 func copyOTelAttributeTags(sattr, rattr pcommon.Map, keys map[string]struct{}, meta metaSink) {
@@ -453,7 +453,7 @@ func OtelSpanToDDSpan(
 	var spanAccessor semantics.Accessor = semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
 	// No tag selections here: the full conversion below copies all span and
 	// resource attributes into Meta, so peer and primary tags are already present.
-	ddspan := otelSpanToDDSpanMinimal(otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, OTelSpanTagKeys{})
+	ddspan := otelSpanToDDSpanMinimal(otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, OTelSpanTagKeys{}, otelspan.Attributes().Len()+otelres.Attributes().Len())
 	convertOTelSpanFull((*pbSpanSink)(ddspan), otelspan, otelres, lib, conf, spanAccessor, "")
 	return ddspan
 }

@@ -8,6 +8,8 @@ package transform
 import (
 	"encoding/base64"
 	"math"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2319,4 +2321,29 @@ func TestSetOTLPIfEmptyNilMaps(t *testing.T) {
 	span = &pb.Span{}
 	SetMetricOTLPIfEmpty(span, "sampling.priority", 2)
 	assert.Equal(t, map[string]float64{"_sampling_priority_v1": 2}, span.Metrics)
+}
+
+func TestOtelSpanToDDSpanMinimalMetaSizeIgnoresResourceAttributes(t *testing.T) {
+	cfg := &config.AgentConfig{Features: map[string]struct{}{}, OTLPReceiver: &config.OTLP{}}
+	tagKeys := NewOTelSpanTagKeys([]string{"peer.service"}, nil)
+	span := ptrace.NewSpan()
+	span.SetName("span")
+	scope := pcommon.NewInstrumentationScope()
+	allocatedBytes := func(resourceAttrs int) uint64 {
+		res := pcommon.NewResource()
+		for i := range resourceAttrs {
+			res.Attributes().PutStr("resource."+strconv.Itoa(i), "value")
+		}
+		const runs = 100
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range runs {
+			OtelSpanToDDSpanMinimalWithTagKeys(span, res, scope, false, false, cfg, tagKeys)
+		}
+		runtime.ReadMemStats(&after)
+		return (after.TotalAlloc - before.TotalAlloc) / runs
+	}
+	small, large := allocatedBytes(1), allocatedBytes(2000)
+	assert.Less(t, large, small+1024, "bytes allocated per span with 1 and 2000 resource attributes: %d, %d", small, large)
 }
