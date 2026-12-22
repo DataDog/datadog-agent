@@ -122,8 +122,8 @@ func TestRunForgetsUnsetWorkloads(t *testing.T) {
 func TestConfigureSkipsTheInstanceWhenBothSchedulersAreOff(t *testing.T) {
 	sender := mocksender.NewMockSender(t, CheckName)
 	cfg := configmock.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu.schedulers.kueue.goodput.enabled":         true,
-		"gpu.schedulers.kai.goodput.enabled": true,
+		"gpu.schedulers.kueue.goodput.enabled": true,
+		"gpu.schedulers.kai.goodput.enabled":   true,
 	})
 	option := Factory(nil, nil, cfg)
 	factory, ok := option.Get()

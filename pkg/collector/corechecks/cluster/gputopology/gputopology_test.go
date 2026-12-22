@@ -60,7 +60,7 @@ func newEnv(t *testing.T, overrides map[string]interface{}) *env {
 
 	cfgValues := map[string]interface{}{
 		"gpu_topology.enabled":               true,
-		"gpu.schedulers.kueue.enabled":        true,
+		"gpu.schedulers.kueue.enabled":       true,
 		"leader_election":                    true,
 		"gpu_topology.max_domains_per_level": 500,
 	}
@@ -359,8 +359,8 @@ func TestKAIExampleA(t *testing.T) {
 
 func TestKAINodePools(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"gpu.schedulers.kai.enabled": true,
-		"gpu_topology.kai.node_pool_label":    "example.com/pool",
+		"gpu.schedulers.kai.enabled":       true,
+		"gpu_topology.kai.node_pool_label": "example.com/pool",
 	})
 	e.setKAITopology("racks", rackLabel, hostLabel)
 	e.setKAITopology("hosts", hostLabel)
