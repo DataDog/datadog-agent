@@ -521,6 +521,71 @@ func TestResolveFromProcfs(t *testing.T) {
 		assert.Equal(t, liveParentPID, got.PPid)
 		assertChildrenConsistency(t, r)
 	})
+
+	t.Run("mismatch-same-cached-binary-reparent-syncs-cached-exec-chain-head", func(t *testing.T) {
+		r, err := newResolver()
+		require.NoError(t, err)
+		r.procCacheMap = newFakeEBPMap()
+		r.pidCacheMap = newFakeEBPMap()
+		r.inodeFileMap = newFakeEBPMap()
+
+		stat, err := utils.UnixStat(utils.ProcExePath(uint32(pid)))
+		require.NoError(t, err)
+
+		liveParentPID := uint32(os.Getpid())
+		liveParent := r.NewProcessCacheEntry(model.PIDContext{Pid: liveParentPID, Tid: liveParentPID})
+		liveParent.FileEvent.PathnameStr = "/usr/bin/live-parent"
+		liveParent.FileEvent.Inode = stat.Ino + 100
+		liveParent.SetAsExec()
+		r.entryCache[liveParentPID] = liveParent
+
+		staleParentPID := liveParentPID + 1000
+		staleParent := r.NewProcessCacheEntry(model.PIDContext{Pid: staleParentPID, Tid: staleParentPID})
+		staleParent.FileEvent.PathnameStr = "/usr/bin/stale-parent"
+		staleParent.FileEvent.Inode = stat.Ino + 200
+		staleParent.SetAsExec()
+		r.entryCache[staleParentPID] = staleParent
+
+		// Build a same-PID exec-exec chain: staleParent -> sh (pid) -> cached (pid, entryCache[pid]).
+		shEntry := r.NewProcessCacheEntry(model.PIDContext{Pid: uint32(pid), Tid: uint32(pid)})
+		shEntry.PPid = staleParentPID
+		shEntry.FileEvent.PathnameStr = "/bin/sh"
+		shEntry.FileEvent.Inode = stat.Ino + 300
+		shEntry.SetExecParent(staleParent)
+		shEntry.IsExecExec = false
+
+		cached := r.resolveFromProcfs(uint32(pid), stat.Ino, 1, nil)
+		require.NotNil(t, cached)
+		cached.Source = model.ProcessCacheEntryFromEvent
+		cached.PPid = staleParentPID
+		shEntry.Exec(cached)
+		require.Same(t, shEntry, cached.Ancestor)
+		require.Same(t, cached, r.entryCache[uint32(pid)])
+
+		// Stale-inode lookup returns a transient entry sharing shEntry as its Ancestor.
+		got := r.resolveFromProcfs(uint32(pid), stat.Ino+1, 1, nil)
+		require.NotNil(t, got)
+		require.Same(t, shEntry, got.Ancestor)
+		require.Same(t, cached, r.entryCache[uint32(pid)])
+		assert.Equal(t, staleParentPID, got.PPid)
+
+		var preReparentSeen []*model.ProcessCacheEntry
+		r.SetPreReparentCb(func(e *model.ProcessCacheEntry) {
+			// Must fire before shEntry is detached from staleParent.
+			assert.Same(t, staleParent, shEntry.Ancestor)
+			preReparentSeen = append(preReparentSeen, e)
+		})
+
+		r.TryReparentFromKernelPPid(got, liveParentPID, nil)
+
+		assert.Same(t, liveParent, shEntry.Ancestor)
+		assert.Equal(t, liveParentPID, shEntry.PPid)
+		assert.Equal(t, liveParentPID, got.PPid)
+		assert.Equal(t, liveParentPID, cached.PPid)
+		assert.Contains(t, preReparentSeen, got)
+		assert.Contains(t, preReparentSeen, cached)
+		assertChildrenConsistency(t, r)
+	})
 }
 
 func TestResolveFromKernelMapsUsesEventPPid(t *testing.T) {
@@ -2725,6 +2790,52 @@ func TestExecSkipsMismatchedProcfsFallback(t *testing.T) {
 			assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
 			assert.True(t, npxExec.ProcessCacheEntry.IsParentMissing)
 			assert.True(t, parentFork.ProcessCacheEntry.StopExecutionTime.IsZero())
+			assert.False(t, procfsNode.StopExecutionTime.IsZero())
+			assertChildrenConsistency(t, resolver)
+		})
+
+		t.Run("later-exec-after-mismatched-procfs-read-keeps-ancestor", func(t *testing.T) {
+			resolver, err := newResolver()
+			require.NoError(t, err)
+
+			initEv := newFakeForkEvent(0, 1, 100, resolver)
+			initEv.ProcessCacheEntry.SetAsExec()
+			require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+			parentFork := newFakeForkEvent(1, 3, 100, resolver)
+			require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+			procfsReadTime := time.Now()
+
+			// Mismatched /proc fallback that observed /usr/local/bin/node at procfsReadTime
+			// (e.g. node's own exec event was dropped, so node stayed in entryCache[4]).
+			procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+			procfsNode.PPid = 3
+			procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+			procfsNode.FileEvent.BasenameStr = "node"
+			procfsNode.FileEvent.Inode = 300
+			procfsNode.IsParentMissing = true
+			procfsNode.IsProcfsInodeMismatched = true
+			procfsNode.ProcfsReadTime = procfsReadTime
+			procfsNode.SetExecParent(parentFork.ProcessCacheEntry)
+			resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+			// Later in-place execve("/bin/sh") by node strictly after procfsReadTime.
+			shellExec := newFakeExecEvent(3, 4, 600, resolver)
+			shellExec.PIDContext.ExecInode = 500
+			shellExec.ProcessCacheEntry.ExecTime = time.Unix(0, resolver.timeResolver.ComputeMonotonicTimestamp(procfsReadTime.Add(5*time.Second)))
+			shellExec.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+			shellExec.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+			require.NoError(t, resolver.AddExecEntry(shellExec, model.CGroupContext{}))
+
+			// node must be preserved as sh's parent so node -> sh detections still fire.
+			assert.Same(t, procfsNode, shellExec.ProcessCacheEntry.Ancestor)
+			require.NotNil(t, shellExec.ProcessCacheEntry.Parent)
+			assert.Equal(t, uint32(4), shellExec.ProcessCacheEntry.Parent.Pid)
+			assert.Equal(t, "node", shellExec.ProcessCacheEntry.Parent.FileEvent.BasenameStr)
+			assert.True(t, shellExec.ProcessCacheEntry.IsExec)
+			assert.True(t, shellExec.ProcessCacheEntry.IsExecExec)
+			assert.True(t, shellExec.ProcessCacheEntry.IsParentMissing)
 			assert.False(t, procfsNode.StopExecutionTime.IsZero())
 			assertChildrenConsistency(t, resolver)
 		})

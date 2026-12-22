@@ -214,6 +214,27 @@ func markExecChainExited(entry *model.ProcessCacheEntry, exitTime time.Time) {
 	}
 }
 
+// applyReparent snapshots inherited SECL variables, moves target's parent edge
+// to newParent, and updates cached PPid along entry's exec chain. If entryCache
+// holds a distinct head sharing the same exec-chain root (for example, when
+// reparenting a transient procfs entry or an ancestor's fork-root), that cached
+// head is synchronized as well. Must be called with the lock held.
+func (p *EBPFResolver) applyReparent(entry, target, newParent *model.ProcessCacheEntry) {
+	head := p.entryCache[entry.Pid]
+	syncHead := head != nil && head != entry && execChainRoot(head) == target
+	if p.preReparentCb != nil {
+		p.preReparentCb(entry)
+		if syncHead {
+			p.preReparentCb(head)
+		}
+	}
+	target.Reparent(newParent)
+	updateExecChainPPid(entry, newParent.Pid)
+	if syncHead {
+		updateExecChainPPid(head, newParent.Pid)
+	}
+}
+
 // reparentTo looks up newPPid in the cache (falling back to procfs) and
 // reparents entry's exec-chain root to the resolved parent. Metrics are tracked
 // via callpathTag. Must be called with the lock held.
@@ -238,11 +259,7 @@ func (p *EBPFResolver) reparentTo(entry *model.ProcessCacheEntry, newPPid uint32
 			p.reparentFailedStats[callpathTag].Inc()
 			return nil
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newParent.Pid)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -279,11 +296,7 @@ func (p *EBPFResolver) resolveParentFromProcfs(entry *model.ProcessCacheEntry, c
 			p.reparentFailedStats[callpathTag].Inc()
 			return
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newPPidU32)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -1038,21 +1051,22 @@ func (p *EBPFResolver) insertForkEntry(entry *model.ProcessCacheEntry, inode uin
 
 // isMismatchedProcfsFallback reports whether entry comes from a /proc fallback
 // whose executable image does not match expectedInode for an exec occurring at
-// execTime: either /proc already disagreed with the event inode when entry was
-// created, or entry's resolved inode disagrees with expectedInode and the exec
-// did not occur after /proc was read (distinguishing an out-of-order earlier
-// exec from a later exec following a lost intermediate exec).
+// execTime: if the exec happened strictly after /proc was observed, entry
+// represents a legitimate earlier image (even if its creation hit a mismatch or
+// an intermediate exec was lost); otherwise it is mismatched when /proc already
+// disagreed with the event inode when entry was created, or when entry's
+// resolved inode disagrees with expectedInode.
 func isMismatchedProcfsFallback(entry *model.ProcessCacheEntry, expectedInode uint64, execTime time.Time) bool {
 	if entry.Source != model.ProcessCacheEntryFromProcFS {
+		return false
+	}
+	if !entry.ProcfsReadTime.IsZero() && !execTime.IsZero() && execTime.After(entry.ProcfsReadTime) {
 		return false
 	}
 	if entry.IsProcfsInodeMismatched {
 		return true
 	}
 	if expectedInode == 0 || entry.FileEvent.Inode == 0 || entry.FileEvent.Inode == expectedInode {
-		return false
-	}
-	if !entry.ProcfsReadTime.IsZero() && !execTime.IsZero() && execTime.After(entry.ProcfsReadTime) {
 		return false
 	}
 	return true
