@@ -80,7 +80,9 @@ func (s *packageBaseSuite) testInstall() {
 	defer s.Purge()
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	s.waitForCoreUnitsActive()
-	s.host.WaitForUnitExited(s.T(), 0, processUnit, dataPlaneUnit)
+	s.host.WaitForUnitExited(s.T(), 0, processUnit)
+	// data_plane.enabled defaults to true, so ADP keeps running.
+	s.host.WaitForUnitActive(s.T(), dataPlaneUnit)
 
 	state := s.host.State()
 	s.assertUnits(state, true)
@@ -727,7 +729,9 @@ func (s *packageAgentSuite) TestInstallFips() {
 	defer s.Purge()
 	s.host.AssertPackageInstalledByPackageManager("datadog-fips-agent")
 	s.waitForCoreUnitsActive()
-	s.host.WaitForUnitExited(s.T(), 0, processUnit, dataPlaneUnit)
+	s.host.WaitForUnitExited(s.T(), 0, processUnit)
+	// data_plane.enabled defaults to true, so ADP keeps running.
+	s.host.WaitForUnitActive(s.T(), dataPlaneUnit)
 
 	s.host.WaitForUnitExited(s.T(), 0, installerUnit)
 
