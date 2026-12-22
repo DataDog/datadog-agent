@@ -7,6 +7,9 @@
 
 package registry
 
+// ClusterKind is the kind of the cluster, which no API serves.
+const ClusterKind = "Cluster"
+
 // API groups of the custom resources that the check collects by default.
 const (
 	DatadogAPIGroup        = "datadoghq.com"
@@ -22,6 +25,7 @@ const (
 	KubeAIAPIGroup         = "kubeai.org"
 	KServeAPIGroup         = "serving.kserve.io"
 	GAIEAPIGroup           = "inference.networking.k8s.io"
+	DRAAPIGroup            = "resource.k8s.io"
 
 	// Gateway API
 	GatewayAPIGroup = "gateway.networking.k8s.io"

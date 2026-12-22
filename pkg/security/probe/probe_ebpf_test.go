@@ -42,7 +42,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tc"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usergroup"
@@ -82,31 +81,6 @@ func newTestEBPFProbe() *EBPFProbe {
 		return &model.Event{}
 	})
 	return p
-}
-
-// TestPlaySnapshot checks that the SBOM resolver sends its reports only once
-// the processes of the snapshot are recorded, which their usage needs.
-func TestPlaySnapshot(t *testing.T) {
-	r := &sbom.Resolver{}
-	r.AwaitSnapshot()
-	ready := func() bool {
-		select {
-		case <-r.Ready():
-			return true
-		default:
-			return false
-		}
-	}
-
-	replayed := false
-	playSnapshot(func() {
-		assert.False(t, ready(), "the SBOM resolver is ready during the replay")
-		replayed = true
-	}, r)
-	assert.True(t, replayed, "the snapshot was not replayed")
-	assert.True(t, ready(), "the SBOM resolver is not ready after the replay")
-
-	playSnapshot(func() {}, nil)
 }
 
 func TestDNSAnswerIPNet(t *testing.T) {

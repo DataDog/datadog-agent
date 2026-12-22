@@ -6,6 +6,8 @@ go_library(
     srcs = [
         "collector_discovery.go",
         "collector_discovery_crd.go",
+        "discovery.go",
+        "targets.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery",
     visibility = ["//visibility:public"],
@@ -28,6 +30,7 @@ dd_agent_go_test(
     srcs = [
         "collector_discovery_crd_test.go",
         "collector_discovery_test.go",
+        "discovery_test.go",
     ],
     embed = [":discovery"],
     gotags_sets = [[
@@ -47,6 +50,7 @@ dd_agent_go_test(
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/inventory",
         "//pkg/collector/corechecks/cluster/orchestrator/processorstest",
+        "//pkg/collector/corechecks/cluster/orchestrator/registry",
         "//pkg/config/mock",
         "//pkg/orchestrator",
         "//pkg/orchestrator/config",
@@ -58,6 +62,8 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//require",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
+        "@io_k8s_apimachinery//pkg/runtime/schema",
+        "@io_k8s_client_go//discovery",
         "@org_uber_go_atomic//:atomic",
         "@org_uber_go_fx//:fx",
     ],

@@ -2,6 +2,182 @@
 Release Notes
 =============
 
+.. _Release Notes_7.87.0:
+
+7.87.0
+======
+
+.. _Release Notes_7.87.0_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-22
+Pinned to datadog-agent v7.87.0: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7870>`_.
+
+
+.. _Release Notes_7.87.0_Upgrade Notes:
+
+Upgrade Notes
+-------------
+
+- The Private Action Runner in the Cluster Agent now re-enrolls when the configured ``api_key``
+  differs from the one used to enroll its stored identity, as the node Agent already does.
+  Changing the ``api_key`` therefore creates a new runner. This includes a stored identity that was
+  enrolled with an ``api_key`` other than the one now configured: it is replaced on the first start
+  after upgrading. Only the leader replica re-enrolls; the other replicas wait for the updated identity.
+
+
+.. _Release Notes_7.87.0_New Features:
+
+New Features
+------------
+
+- Add the ``job_scheduler_events`` check to the Cluster Agent. It sends the
+  events of Kueue Workloads and KAI Scheduler PodGroups from the Cluster Agent
+  leader, using the Workloads and PodGroups the Cluster Agent already has in its
+  workloadmeta. Enable it with ``cluster_agent.kueue.events.enabled`` and
+  ``cluster_agent.kai_scheduler.events.enabled``, both ``false`` by default, and
+  turn off the events of the ``kueue`` and ``kai_scheduler`` integration checks
+  when you do, or each event is sent twice. Requires ``leader_election``.
+
+- The pod, container and KSM metrics of Deployments, StatefulSets and Argo
+  Rollouts targeted by an autoscaler can now get the ``kube_autoscaler_kind``
+  tag, with the kind of the autoscaler as its value:
+  ``horizontalpodautoscaler``, ``verticalpodautoscaler``,
+  ``watermarkpodautoscaler``, ``datadogpodautoscaler`` or ``keda``. Until
+  now, only pods managed by a DatadogPodAutoscaler got this tag. It's
+  disabled by default. To enable it, set
+  ``cluster_agent.autoscaler_tags.enabled`` to ``true`` in the Cluster
+  Agent, which needs permissions to list and watch these autoscalers. The
+  Cluster Agent then also collects pods, which uses more memory on large
+  clusters.
+
+- Single Step Instrumentation no longer injects pods that request instrumentation from the
+  OpenTelemetry Operator with an ``instrumentation.opentelemetry.io/inject-*`` annotation whose
+  value is neither empty nor ``false``, to avoid instrumenting them twice. Remote Configuration
+  rules, targets and cluster-wide injection skip these pods, which get the
+  ``internal.apm.datadoghq.com/injection-status: skipped`` annotation with the reason in
+  ``internal.apm.datadoghq.com/injection-error``. Datadog library annotations and
+  ``DatadogInstrumentation`` resources still inject them. Annotations set on the namespace are
+  not considered yet, so pods that only inherit them are still instrumented twice.
+
+
+.. _Release Notes_7.87.0_Enhancement Notes:
+
+Enhancement Notes
+-----------------
+
+- The ``datadog-cluster-agent clusterchecks`` command now prints one line per
+  check instance with its average execution time, last run and status, and
+  one line per unassigned configuration. Use ``--verbose`` to print the full
+  check configurations as before, or ``--json`` to print the dispatching
+  state as JSON. The command no longer prints the Cluster Agent's internal
+  logs when ``DD_LOG_LEVEL`` is set in its environment; use ``--log_level``
+  to show them for debugging.
+
+- Reduce the Helm check's memory usage by retaining compact release summaries
+  instead of full Kubernetes ConfigMap and Secret payloads in its informer caches.
+
+- The Kubernetes State Metrics Core check now collects NetworkPolicy metrics:
+  ``kubernetes_state.networkpolicy.count``,
+  ``kubernetes_state.networkpolicy.spec_ingress_rules``, and
+  ``kubernetes_state.networkpolicy.spec_egress_rules``.
+
+
+.. _Release Notes_7.87.0_Bug Fixes:
+
+Bug Fixes
+---------
+
+- The admission controller webhook server now returns the connectivity probe
+  response only for a ConfigMap creation in the Cluster Agent resources
+  namespace, on a mutating webhook, when
+  ``admission_controller.probe.enabled`` is set. Other objects labelled
+  ``admission.datadoghq.com/probe: "true"`` are now handled by the regular
+  webhook logic, and the probe annotation is added without removing the
+  object's existing annotations.
+
+- The admission controller webhook server now replies with HTTP 400 to an
+  ``AdmissionReview`` that has no ``request``, and with HTTP 500 when a
+  webhook produces no response, instead of dropping the connection.
+
+- The APM Basic Single Step Instrumentation target now adds the C tracer
+  (dd-trace-c) to the libraries a pod already gets from Single Step
+  Instrumentation targets, inject-all, remote configuration, or library
+  annotations, instead of replacing them. A pod labeled
+  ``admission.datadoghq.com/apm-basic.enabled: "true"`` that also matches a
+  Python target keeps its Python tracer and gets RED metrics from dd-trace-c.
+  Pods whose libraries already include dd-trace-c, such as GPU tracing
+  workloads, are left unchanged.
+
+- Fix App and API Protection injection for Envoy Gateway in external mode, with the
+  processor Service in a different namespace than the Gateways, failing on Gateways
+  once more than 16 namespaces needed access to the processor Service. The Cluster
+  Agent now creates one ``ReferenceGrant`` per Gateway namespace, named
+  ``datadog-appsec-extproc-<namespace>``, instead of a single shared grant limited
+  to 16 namespaces. The shared ``datadog-appsec-extproc`` grant created by previous
+  versions is removed as its namespaces lose their last Gateway.
+
+- The App and API Protection proxy injector no longer retries Forbidden and invalid
+  requests for hours, for every proxy type. Forbidden errors from a ``ResourceQuota``
+  (exhausted, or with its usage not computed yet) or from admission plugins still
+  starting up are still retried. After fixing the Cluster Agent RBAC or an admission
+  policy that rejected the injector, restart the Cluster Agent to apply the injection.
+
+- Workload autoscaling no longer counts pods in a terminal phase (``Failed``
+  or ``Succeeded``, for example pods evicted under node pressure) as replicas
+  of their workload. Such pods inflated ``DatadogPodAutoscaler``
+  ``status.currentReplicas`` and the current replica count sent to external
+  recommenders until they were deleted, which could keep the workload
+  scaled to its maximum.
+
+- Fixed in-place vertical scaling of ``DatadogPodAutoscaler`` containers
+  whose ``controlledValues`` is ``CPURequestsRemoveLimitsMemoryRequestsAndLimits``.
+  The resize patch carried an invalid CPU limit of ``-1``, which Kubernetes
+  rejected, so every vertical change evicted the pods. The CPU limit is now
+  removed from the patch, and pods without a CPU limit are resized in place.
+
+- The Cluster Agent API no longer runs internal endpoints, such as ``/stop``,
+  ``/flare`` or ``/config``, for requests authenticated with the cluster agent
+  token (``cluster_agent.auth_token``). These requests were already answered
+  with a ``403`` status, but the endpoint still ran. Internal endpoints now
+  accept only the Cluster Agent's local IPC token.
+
+- The ``kubernetes_state_core`` check no longer drops the ``kube_argo_rollout``
+  tag from ``kubernetes_state.pod.*`` and ``kubernetes_state.container.*``
+  metrics when the ``rollouts-pod-template-hash`` label is mapped in
+  labels-as-tags (for example ``DD_KUBERNETES_RESOURCES_LABELS_AS_TAGS``).
+  Both the ``kube_argo_rollout`` tag and the mapped label tag are now reported.
+
+- Include ``kube_autoscaler_kind`` on autoscaled Deployments, StatefulSets,
+  their ReplicaSets, and collected Argo Rollout resources in Kubernetes
+  Explorer when ``cluster_agent.autoscaler_tags.enabled`` is enabled.
+  Also include these tags on pods collected by cluster check runners
+  using the remote tagger.
+
+- Single Step Instrumentation no longer breaks pod creation when another
+  mutating webhook, such as another APM vendor's injector, also mounts
+  ``/etc/ld.so.preload`` in the same container. The Datadog mount is removed
+  from that container, and the Datadog injector is still loaded through
+  ``LD_PRELOAD``. Previously, the API server rejected the pod because two
+  volume mounts used the same path.
+
+
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+Pinned to datadog-agent v7.86.3: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7863>`_.
+
+
 .. _Release Notes_7.86.2:
 
 7.86.2

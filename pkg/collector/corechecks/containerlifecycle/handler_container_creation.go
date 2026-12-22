@@ -70,9 +70,10 @@ func (h *ContainerCreationHandler) Handle(ev workloadmeta.Event) ([]LifecycleEve
 		ContainerName: &name,
 	}
 
-	if !container.State.CreatedAt.IsZero() {
-		ts := container.State.CreatedAt.Unix()
-		ctr.OptionalCreationTimestamp = &contlcycle.ContainerEvent_CreationTimestamp{CreationTimestamp: ts}
+	// Orchestrator collectors report no creation time; use the start time.
+	ts := container.State.CreatedAtOrStartedAt()
+	if !ts.IsZero() {
+		ctr.OptionalCreationTimestamp = &contlcycle.ContainerEvent_CreationTimestamp{CreationTimestamp: ts.Unix()}
 	}
 
 	// We need to query the store to get the container owner.

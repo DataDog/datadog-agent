@@ -20,10 +20,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// DeletedSuffix ends the path that procfs gives a file replaced under a
-// running process.
-const DeletedSuffix = " (deleted)"
-
 // codeSuffixes are the suffixes of the files that loaders and interpreters
 // run, beside executables and shared libraries.
 var codeSuffixes = []string{

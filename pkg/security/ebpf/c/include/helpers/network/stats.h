@@ -99,8 +99,14 @@ static __always_inline int flush_network_stats(u32 pid, struct active_flows_t *e
         evt->flows_count += 1;
     }
 
+    // flows_count can reach ACTIVE_FLOWS_MAX_SIZE, so bound the size against the event instead of masking the count
+    u64 size = offsetof(struct network_flow_monitor_event_t, flows) + evt->flows_count * sizeof(struct flow_stats_t);
+    if (size > sizeof(*evt)) {
+        size = sizeof(*evt);
+    }
+
     // send event
-    send_event_with_size_ptr(ctx, EVENT_NETWORK_FLOW_MONITOR, evt, offsetof(struct network_flow_monitor_event_t, flows) + (evt->flows_count & (ACTIVE_FLOWS_MAX_SIZE - 1)) * sizeof(struct flow_stats_t));
+    send_event_with_size_ptr(ctx, EVENT_NETWORK_FLOW_MONITOR, evt, size);
 
 #if defined(DEBUG_NETWORK_FLOW)
     bpf_printk("sent %d (out of %d) flows for pid %d!", evt->flows_count, entry->cursor, pid);

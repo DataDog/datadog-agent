@@ -4,6 +4,7 @@ This directory contains the GPU corecheck specification files:
 
 - `gpu_metrics.yaml`: metric catalog (metric names, required tagsets/custom tags, and support matrix by architecture/device mode/capability).
 - `architectures.yaml`: architecture capabilities (GPM, NVLink version from NVML `GetNvLinkVersion`, C2C support, unsupported NVML fields by mode, and unsupported device modes such as `mig`/`mig_parent`/`vgpu`).
+- `cluster_metrics.yaml`: cluster-scope metrics sent without a host by the Cluster Agent `gpu_topology` check (`gpu.scheduling.topology.*`). The metadata.csv and billing allowlist generators read them with the device metrics (with no metadata interval); the per-device validation (`KnownGPUConfigs`, `ExpectedMetricsForConfig`) and `metrics-validator/` ignore them. The check's tests compare its emitted series with this file.
 - `tags.yaml`: reusable tag definitions (`tags`) and reusable tag groups (`tagsets`), including workload-only tagsets and regex validation for tag values.
 
 Each YAML file has headers describing the schema.
