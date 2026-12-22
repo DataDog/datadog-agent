@@ -11,6 +11,7 @@ import (
 	"net"
 	"testing"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/stretchr/testify/assert"
 	"github.com/vishvananda/netlink"
 )
@@ -82,4 +83,35 @@ func TestIsActiveDevice(t *testing.T) {
 	assert.False(t, IsActiveDevice(&gre), "fallback gre device")
 
 	assert.False(t, IsActiveDevice(nil), "nil attributes")
+}
+
+func TestLinkLayout(t *testing.T) {
+	attrs := func(encapType string) netlink.LinkAttrs {
+		a := netlink.NewLinkAttrs()
+		a.EncapType = encapType
+		return a
+	}
+
+	for _, test := range []struct {
+		name      string
+		link      netlink.Link
+		l3Ingress bool
+		l3Egress  bool
+	}{
+		{name: "veth", link: &netlink.Veth{LinkAttrs: attrs("ether")}},
+		{name: "wireguard", link: &netlink.Wireguard{LinkAttrs: attrs("none")}, l3Ingress: true, l3Egress: true},
+		{name: "tun", link: &netlink.Tuntap{LinkAttrs: attrs("none"), Mode: netlink.TUNTAP_MODE_TUN}, l3Ingress: true, l3Egress: true},
+		{name: "ipip", link: &netlink.Iptun{LinkAttrs: attrs("ipip")}, l3Ingress: true, l3Egress: true},
+		{name: "ip6tnl", link: &netlink.Ip6tnl{LinkAttrs: attrs("tunnel6")}, l3Ingress: true, l3Egress: true},
+		{name: "sit", link: &netlink.Sittun{LinkAttrs: attrs("sit")}, l3Ingress: true, l3Egress: true},
+		{name: "xfrm", link: &netlink.Xfrmi{LinkAttrs: attrs("none")}, l3Egress: true},
+		{name: "vti", link: &netlink.Vti{LinkAttrs: attrs("ipip"), Local: net.ParseIP("192.0.2.1")}, l3Egress: true},
+		{name: "vti6", link: &netlink.Vti{LinkAttrs: attrs("tunnel6"), Local: net.ParseIP("2001:db8::1")}, l3Egress: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			layout := newLinkLayout(test.link)
+			assert.Equal(t, test.l3Ingress, layout.isL3(manager.Ingress), "ingress")
+			assert.Equal(t, test.l3Egress, layout.isL3(manager.Egress), "egress")
+		})
+	}
 }

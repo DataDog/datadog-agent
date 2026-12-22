@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 
@@ -38,33 +39,68 @@ func isL3EncapType(encapType string) bool {
 	return l3EncapTypes[encapType]
 }
 
+// ethernetOnIngressKinds lists the kinds of the devices without link layer header whose incoming packets still start
+// with an Ethernet header. These are the route-based IPsec devices: once a packet is decrypted, the kernel puts the
+// link layer header of the device that received the encrypted packet back in front of the decrypted one, before
+// handing it to the IPsec device. Their outgoing packets start with the IP header.
+var ethernetOnIngressKinds = map[string]bool{
+	"xfrm": true, // ARPHRD_NONE
+	"vti":  true, // ARPHRD_TUNNEL
+	"vti6": true, // ARPHRD_TUNNEL6
+}
+
+// linkLayout tells, for each direction, whether the packets of a device start directly with the IP header
+type linkLayout struct {
+	l3Ingress bool
+	l3Egress  bool
+}
+
+// isL3 returns true if the packets of the provided direction start directly with the IP header
+func (l linkLayout) isL3(direction manager.TrafficType) bool {
+	if direction == manager.Ingress {
+		return l.l3Ingress
+	}
+	return l.l3Egress
+}
+
+// newLinkLayout returns the layout of the packets of the provided device
+func newLinkLayout(link netlink.Link) linkLayout {
+	attrs := link.Attrs()
+	if attrs == nil || !isL3EncapType(attrs.EncapType) {
+		return linkLayout{}
+	}
+	return linkLayout{
+		l3Ingress: !ethernetOnIngressKinds[link.Type()],
+		l3Egress:  true,
+	}
+}
+
 // ErrLinkType is returned when the link type of a device can't be resolved
 var ErrLinkType = errors.New("couldn't resolve the link type")
 
-// isL3Device returns true if the provided device doesn't have a link layer header. A netlink.LinkNotFoundError is
-// returned if the device doesn't exist anymore, and an error wrapping ErrLinkType if its link type can't be resolved.
-func isL3Device(device model.NetDevice, netnsHandle *os.File) (bool, error) {
+// resolveLinkLayout returns the layout of the packets of the provided device. A netlink.LinkNotFoundError is returned if
+// the device doesn't exist anymore, and an error wrapping ErrLinkType if its link type can't be resolved.
+func resolveLinkLayout(device model.NetDevice, netnsHandle *os.File) (linkLayout, error) {
 	// the netlink socket cached by the eBPF manager isn't used since it can't be safely retrieved from a manager that
 	// isn't initialized. This only runs once per new device, before the TC resolver is locked.
 	handle, err := netlink.NewHandleAt(netns.NsHandle(netnsHandle.Fd()))
 	if err != nil {
-		return false, fmt.Errorf("%w of %+v: couldn't open a netlink socket: %w", ErrLinkType, device, err)
+		return linkLayout{}, fmt.Errorf("%w of %+v: couldn't open a netlink socket: %w", ErrLinkType, device, err)
 	}
 	defer handle.Close()
 
 	link, err := handle.LinkByIndex(int(device.IfIndex))
 	if err != nil {
 		if errors.As(err, &netlink.LinkNotFoundError{}) {
-			return false, err
+			return linkLayout{}, err
 		}
-		return false, fmt.Errorf("%w of %+v: %w", ErrLinkType, device, err)
+		return linkLayout{}, fmt.Errorf("%w of %+v: %w", ErrLinkType, device, err)
 	}
 
-	attrs := link.Attrs()
-	if attrs == nil {
-		return false, fmt.Errorf("%w of %+v: no link attributes", ErrLinkType, device)
+	if link.Attrs() == nil {
+		return linkLayout{}, fmt.Errorf("%w of %+v: no link attributes", ErrLinkType, device)
 	}
-	return isL3EncapType(attrs.EncapType), nil
+	return newLinkLayout(link), nil
 }
 
 // fallbackTunnelDevices lists the L3 tunnel devices that the kernel creates in each network namespace when the

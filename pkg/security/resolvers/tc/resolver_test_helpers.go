@@ -33,5 +33,8 @@ func (tcr *Resolver) AddTestProgram(key ProgramKey, programID uint32) {
 // SetTestL3DeviceLookup replaces how the link type of a device is resolved, for tests whose network namespace handles
 // can't be used with netlink. It must be called before the resolver is used.
 func (tcr *Resolver) SetTestL3DeviceLookup(lookup func(device model.NetDevice, netnsHandle *os.File) (bool, error)) {
-	tcr.isL3Device = lookup
+	tcr.resolveLinkLayout = func(device model.NetDevice, netnsHandle *os.File) (linkLayout, error) {
+		l3Device, err := lookup(device, netnsHandle)
+		return linkLayout{l3Ingress: l3Device, l3Egress: l3Device}, err
+	}
 }

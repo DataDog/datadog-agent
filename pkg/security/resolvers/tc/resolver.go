@@ -69,8 +69,8 @@ type Resolver struct {
 	attachMode manager.TCAttachMode
 	programs   map[ProgramKey]programEntry
 	staleLinks atomic.Int64
-	// isL3Device resolves the link type of a device, and is only replaced by tests
-	isL3Device func(device model.NetDevice, netnsHandle *os.File) (bool, error)
+	// resolveLinkLayout resolves the layout of the packets of a device, and is only replaced by tests
+	resolveLinkLayout func(device model.NetDevice, netnsHandle *os.File) (linkLayout, error)
 }
 
 // NewResolver returns a TC resolver, whose attach mode is read once from a config already checked against the kernel
@@ -81,10 +81,10 @@ func NewResolver(config *config.Config) *Resolver {
 	}
 
 	return &Resolver{
-		config:     config,
-		attachMode: attachMode,
-		programs:   make(map[ProgramKey]programEntry),
-		isL3Device: isL3Device,
+		config:            config,
+		attachMode:        attachMode,
+		programs:          make(map[ProgramKey]programEntry),
+		resolveLinkLayout: resolveLinkLayout,
 	}
 }
 
@@ -196,18 +196,18 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 	tcProbes := probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled)
 
 	var (
-		l3Device         bool
-		l3DeviceResolved bool
+		layout         linkLayout
+		layoutResolved bool
 	)
 	// the link type requires a netlink request in the network namespace of the device, so it is resolved before
 	// locking the resolver, and only when at least one program has to be cloned
 	if tcr.hasMissingProgram(device, tcProbes) {
 		var err error
-		if l3Device, err = tcr.isL3Device(device, netnsHandle); err != nil {
+		if layout, err = tcr.resolveLinkLayout(device, netnsHandle); err != nil {
 			// return now since we won't be able to attach anything at all
 			return err
 		}
-		l3DeviceResolved = true
+		layoutResolved = true
 	}
 
 	tcr.probesLock.Lock()
@@ -241,14 +241,14 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		newProbe.KeepProgramSpec = false
 		tcr.setAttachPoint(newProbe)
 
-		if !l3DeviceResolved {
+		if !layoutResolved {
 			// the programs of the device were removed since they were checked: resolve the link type now
 			var err error
-			if l3Device, err = tcr.isL3Device(device, netnsHandle); err != nil {
+			if layout, err = tcr.resolveLinkLayout(device, netnsHandle); err != nil {
 				// return now since we won't be able to attach anything at all
 				return err
 			}
-			l3DeviceResolved = true
+			layoutResolved = true
 		}
 
 		constantEditors := []manager.ConstantEditor{
@@ -258,7 +258,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 			},
 			{
 				Name:  "tc_l3_device",
-				Value: utils.BoolTouint64(l3Device),
+				Value: utils.BoolTouint64(layout.isL3(tcProbe.NetworkDirection)),
 			},
 		}
 
