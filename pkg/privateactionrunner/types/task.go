@@ -30,7 +30,7 @@ type Task struct {
 // oauth2TokenSink holds the sealed OAuth2 token response a task produced.
 type oauth2TokenSink struct {
 	mu     sync.Mutex
-	sealed string
+	sealed []byte
 
 	refreshOnce  sync.Once
 	refreshToken string
@@ -53,13 +53,13 @@ func (task *Task) CanReturnOAuth2Tokens() bool {
 
 // SetSealedOAuth2Tokens records the sealed token response. The first one wins:
 // a later refresh in the same task reuses the refresh token the first consumed.
-func (task *Task) SetSealedOAuth2Tokens(sealed string) {
+func (task *Task) SetSealedOAuth2Tokens(sealed []byte) {
 	if task.oauth2Tokens == nil {
 		return
 	}
 	task.oauth2Tokens.mu.Lock()
 	defer task.oauth2Tokens.mu.Unlock()
-	if task.oauth2Tokens.sealed == "" {
+	if task.oauth2Tokens.sealed == nil {
 		task.oauth2Tokens.sealed = sealed
 	}
 }
@@ -75,10 +75,10 @@ func (task *Task) RefreshOAuth2Once(refresh func() (string, error)) (string, err
 	return sink.refreshToken, sink.refreshErr
 }
 
-// SealedOAuth2Tokens returns the sealed token response, or "" if there is none.
-func (task *Task) SealedOAuth2Tokens() string {
+// SealedOAuth2Tokens returns the sealed token response, or nil if there is none.
+func (task *Task) SealedOAuth2Tokens() []byte {
 	if task == nil || task.oauth2Tokens == nil {
-		return ""
+		return nil
 	}
 	task.oauth2Tokens.mu.Lock()
 	defer task.oauth2Tokens.mu.Unlock()

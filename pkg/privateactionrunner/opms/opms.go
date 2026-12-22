@@ -79,9 +79,21 @@ type PublishTaskUpdateJSONRequestPayload struct {
 	ErrorCode    aperrorpb.ActionPlatformErrorCode `json:"error_code,omitempty"`
 	ErrorDetails string                            `json:"error_details,omitempty"`
 	APIError     string                            `json:"api_error,omitempty"`
-	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog. It is
-	// sent on success and on failure, so a rotated refresh token is never lost.
-	SealedOAuth2Tokens string `json:"sealed_oauth2_tokens,omitempty"`
+	// SystemsOutput is sent on success and on failure, so a rotated refresh token is never lost.
+	SystemsOutput *SystemsOutput `json:"systems_output,omitempty"`
+}
+
+// SystemsOutput is what the runner returns to Datadog beside a task's result.
+type SystemsOutput struct {
+	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog.
+	SealedOAuth2Tokens []byte `json:"sealed_oauth2_tokens"`
+}
+
+func newSystemsOutput(sealedOAuth2Tokens []byte) *SystemsOutput {
+	if len(sealedOAuth2Tokens) == 0 {
+		return nil
+	}
+	return &SystemsOutput{SealedOAuth2Tokens: sealedOAuth2Tokens}
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -141,7 +153,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
-		sealedOAuth2Tokens string,
+		sealedOAuth2Tokens []byte,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -152,7 +164,7 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
-		sealedOAuth2Tokens string,
+		sealedOAuth2Tokens []byte,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
@@ -242,7 +254,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
-	sealedOAuth2Tokens string,
+	sealedOAuth2Tokens []byte,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -266,9 +278,9 @@ func (c *client) PublishSuccess(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				Branch:             branch,
-				Outputs:            asMap,
-				SealedOAuth2Tokens: sealedOAuth2Tokens,
+				Branch:        branch,
+				Outputs:       asMap,
+				SystemsOutput: newSystemsOutput(sealedOAuth2Tokens),
 			},
 			JobId: jobID,
 		},
@@ -294,7 +306,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
-	sealedOAuth2Tokens string,
+	sealedOAuth2Tokens []byte,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -304,10 +316,10 @@ func (c *client) PublishFailure(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				ErrorCode:          errorCode,
-				ErrorDetails:       errorDetails,
-				APIError:           apiError,
-				SealedOAuth2Tokens: sealedOAuth2Tokens,
+				ErrorCode:     errorCode,
+				ErrorDetails:  errorDetails,
+				APIError:      apiError,
+				SystemsOutput: newSystemsOutput(sealedOAuth2Tokens),
 			},
 			JobId: jobID,
 		},

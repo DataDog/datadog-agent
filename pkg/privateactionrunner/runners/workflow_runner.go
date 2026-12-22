@@ -340,7 +340,7 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 
 // publish sends a task update once, or with retries when it returns refreshed OAuth2 tokens.
 func (n *WorkflowRunner) publish(ctx context.Context, task *types.Task, update func() error) error {
-	if task.SealedOAuth2Tokens() == "" {
+	if len(task.SealedOAuth2Tokens()) == 0 {
 		return update()
 	}
 	_, err := util.RetryHTTPRequest(ctx, func() (struct{}, int, error) {

@@ -374,7 +374,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 		DequeueTaskFn: func(_ context.Context) (*types.Task, time.Duration, error) {
 			return dequeuedTask, 0, nil
 		},
-		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _, _ string) error {
+		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string, _ []byte) error {
 			assert.Equal(t, "wrapper-task", taskID)
 			assert.Equal(t, "job-id", jobID)
 			assert.Equal(t, "wrapper-bundle.wrapper-action", actionFQN)
@@ -755,7 +755,7 @@ func (a *oauth2SinkAction) Run(_ context.Context, task *types.Task, _ *privateco
 	if !task.CanReturnOAuth2Tokens() {
 		return nil, errors.New("the runner must return OAuth2 tokens")
 	}
-	task.SetSealedOAuth2Tokens("sealed-tokens")
+	task.SetSealedOAuth2Tokens([]byte("sealed-tokens"))
 	return "executed", a.err
 }
 
@@ -772,7 +772,7 @@ func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
 		{name: "failure after a failed publish", actionErr: errors.New("request failed"), failedPublish: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var successTokens, failureTokens string
+			var successTokens, failureTokens []byte
 			publishes := 0
 			publishErr := func() error {
 				publishes++
@@ -785,11 +785,11 @@ func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
 				heartbeatInterval: time.Hour,
 				publishRetry:      util.RetryHTTPOptions{InitialInterval: time.Millisecond, MaxInterval: time.Millisecond, MaxElapsedTime: time.Second},
 				opmsClient: &testopms.FakeOpmsClient{
-					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _, sealed string) error {
+					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _ string, sealed []byte) error {
 						successTokens = sealed
 						return publishErr()
 					},
-					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _, sealed string) error {
+					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _ string, sealed []byte) error {
 						failureTokens = sealed
 						return publishErr()
 					},
@@ -807,11 +807,11 @@ func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
 
 			assert.Equal(t, test.failedPublish+1, publishes, "a task update with refreshed tokens is retried until it is published")
 			if test.actionErr == nil {
-				assert.Equal(t, "sealed-tokens", successTokens)
+				assert.Equal(t, []byte("sealed-tokens"), successTokens)
 				assert.Empty(t, failureTokens)
 			} else {
 				assert.Empty(t, successTokens)
-				assert.Equal(t, "sealed-tokens", failureTokens)
+				assert.Equal(t, []byte("sealed-tokens"), failureTokens)
 			}
 		})
 	}

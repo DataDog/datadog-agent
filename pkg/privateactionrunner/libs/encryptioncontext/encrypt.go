@@ -45,21 +45,24 @@ func ParseResponseKey(key ResponseKey) (hpke.PublicKey, error) {
 
 // SealResponse seals plaintext to publicKey and returns it base64-encoded.
 func SealResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
-	return seal(publicKey, responseHPKEInfo, plaintext)
+	sealed, err := seal(publicKey, responseHPKEInfo, plaintext)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// SealOAuth2TokenResponse seals an OAuth2 token endpoint response to publicKey
-// and returns it base64-encoded.
-func SealOAuth2TokenResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
+// SealOAuth2TokenResponse seals an OAuth2 token endpoint response to publicKey.
+func SealOAuth2TokenResponse(publicKey hpke.PublicKey, plaintext []byte) ([]byte, error) {
 	return seal(publicKey, oauth2TokenResponseHPKEInfo, plaintext)
 }
 
-func seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) (string, error) {
+func seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) ([]byte, error) {
 	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, plaintext)
 	if err != nil {
-		return "", fmt.Errorf("failed to seal response: %w", err)
+		return nil, fmt.Errorf("failed to seal response: %w", err)
 	}
-	return base64.StdEncoding.EncodeToString(sealed), nil
+	return sealed, nil
 }
 
 // OAuth2TokenResponseVersion is the version of OAuth2TokenResponse.

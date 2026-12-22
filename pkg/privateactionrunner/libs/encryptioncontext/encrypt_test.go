@@ -63,9 +63,7 @@ func TestSealOAuth2TokenResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"v":1,"task_id":"task-1","status":200,"body":"{\"access_token\":\"at\"}"}`, string(plaintext))
 
-	sealed, err := SealOAuth2TokenResponse(publicKey, plaintext)
-	require.NoError(t, err)
-	ciphertext, err := base64.StdEncoding.DecodeString(sealed)
+	ciphertext, err := SealOAuth2TokenResponse(publicKey, plaintext)
 	require.NoError(t, err)
 	opened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-oauth2-token-response"), ciphertext)
 	require.NoError(t, err)
@@ -111,9 +109,7 @@ func TestOAuth2TokenResponseGoldenVector(t *testing.T) {
 	// A fresh seal to the vector's public key opens the same way.
 	publicKey, err := ParseResponseKey(ResponseKey{KeyType: KeyTypeHPKE, PublicKey: vector.PublicKey})
 	require.NoError(t, err)
-	resealed, err := SealOAuth2TokenResponse(publicKey, opened)
-	require.NoError(t, err)
-	ciphertext, err = base64.StdEncoding.DecodeString(resealed)
+	ciphertext, err = SealOAuth2TokenResponse(publicKey, opened)
 	require.NoError(t, err)
 	reopened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), oauth2TokenResponseHPKEInfo, ciphertext)
 	require.NoError(t, err)

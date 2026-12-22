@@ -92,7 +92,7 @@ func (t *signedEnvelopeTaskVerifier) UnwrapTask(task *types.Task) (*types.Task, 
 		return nil, util.NewPARError(aperrorpb.ActionPlatformErrorCode_MISMATCHED_ORG_ID, errors.New("task orgId doesn't match the orgId of the runner"))
 	}
 
-	connectionInfo := taskConnectionInfo(&pbTask)
+	connectionInfo := pbTask.GetConnectionInfo()
 	if connectionInfo == nil {
 		return nil, util.NewPARError(aperrorpb.ActionPlatformErrorCode_MISMATCHED_RUNNER_ID, errors.New("connection info is missing"))
 	}
@@ -119,14 +119,6 @@ func (t *signedEnvelopeTaskVerifier) getCandidateSignatureWithKey(envelope *priv
 	return nil, nil, nil
 }
 
-// taskConnectionInfo returns the connection the backend set in the system inputs, else the task's connection info.
-func taskConnectionInfo(task *privateactionspb.PrivateActionTask) *privateactionspb.ConnectionInfo {
-	if connection := task.GetSystemInputs().GetConnection(); connection != nil {
-		return connection
-	}
-	return task.GetConnectionInfo()
-}
-
 func mapPbTaskToStruct(task *privateactionspb.PrivateActionTask) *types.Task {
 	return &types.Task{
 		Data: struct {
@@ -144,7 +136,7 @@ func mapPbTaskToStruct(task *privateactionspb.PrivateActionTask) *types.Task {
 				SecDatadogHeaderValue: task.SecDatadogHeaderValue,
 				Inputs:                task.Inputs.AsMap(),
 				OrgId:                 task.OrgId,
-				ConnectionInfo:        taskConnectionInfo(task),
+				ConnectionInfo:        task.ConnectionInfo,
 				SystemInputs:          task.GetSystemInputs(),
 				ExpirationTime:        task.GetExpirationTime().AsTime(),
 			},

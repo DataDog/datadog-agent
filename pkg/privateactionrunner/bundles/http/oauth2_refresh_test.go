@@ -87,11 +87,9 @@ func newResultKey(t *testing.T) (hpke.PrivateKey, encryptioncontext.ResponseKey)
 	}
 }
 
-func openOAuth2Tokens(t *testing.T, privateKey hpke.PrivateKey, sealed string) encryptioncontext.OAuth2TokenResponse {
+func openOAuth2Tokens(t *testing.T, privateKey hpke.PrivateKey, sealed []byte) encryptioncontext.OAuth2TokenResponse {
 	t.Helper()
-	ciphertext, err := base64.StdEncoding.DecodeString(sealed)
-	require.NoError(t, err)
-	plaintext, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-oauth2-token-response"), ciphertext)
+	plaintext, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-oauth2-token-response"), sealed)
 	require.NoError(t, err)
 	var response encryptioncontext.OAuth2TokenResponse
 	require.NoError(t, json.Unmarshal(plaintext, &response))

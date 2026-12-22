@@ -59,9 +59,6 @@ message PrivateActionTask {
 message SystemInputs {
   oneof input {
     RemoteAction remote_action = 1;
-    // The connection the runner sends the task with, in place of connection_info. Set by the backend for
-    // tasks whose connection it builds itself, such as an HTTP_PAR_OAUTH2 sign-in.
-    ConnectionInfo connection = 2;
   }
 }
 

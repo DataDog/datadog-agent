@@ -469,13 +469,13 @@ func TestHeartbeat_OtherErrorIsNotJobNotFound(t *testing.T) {
 func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 	for _, test := range []struct {
 		name        string
-		publish     func(c *client, sealed string) error
+		publish     func(c *client, sealed []byte) error
 		wantID      string
 		wantPayload map[string]any
 	}{
 		{
 			name: "success",
-			publish: func(c *client, sealed string) error {
+			publish: func(c *client, sealed []byte) error {
 				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", sealed)
 			},
 			wantID:      "succeed_task",
@@ -483,7 +483,7 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 		},
 		{
 			name: "failure",
-			publish: func(c *client, sealed string) error {
+			publish: func(c *client, sealed []byte) error {
 				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", sealed)
 			},
 			wantID: "fail_task",
@@ -494,8 +494,11 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 			},
 		},
 	} {
-		for _, sealed := range []string{"", "c2VhbGVk"} {
-			t.Run(test.name+"/sealed="+sealed, func(t *testing.T) {
+		for _, sealed := range []struct {
+			name  string
+			value []byte
+		}{{name: "none"}, {name: "sealed", value: []byte("sealed")}} {
+			t.Run(test.name+"/"+sealed.name, func(t *testing.T) {
 				bodies := make(chan []byte, 1)
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					raw, err := io.ReadAll(r.Body)
@@ -505,7 +508,7 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 				}))
 				defer srv.Close()
 
-				require.NoError(t, test.publish(newTestClient(t, srv), sealed))
+				require.NoError(t, test.publish(newTestClient(t, srv), sealed.value))
 
 				var request struct {
 					Data struct {
@@ -521,8 +524,8 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 				for k, v := range test.wantPayload {
 					want[k] = v
 				}
-				if sealed != "" {
-					want["sealed_oauth2_tokens"] = sealed
+				if sealed.value != nil {
+					want["systems_output"] = map[string]any{"sealed_oauth2_tokens": "c2VhbGVk"}
 				}
 				assert.Equal(t, want, request.Data.Attributes.Payload)
 			})
