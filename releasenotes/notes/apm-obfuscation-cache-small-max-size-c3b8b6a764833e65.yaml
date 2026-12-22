@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix a panic at startup when the obfuscation query cache is enabled
+    with an ``apm_config.obfuscation.cache.max_size`` below 330 bytes. A
+    ``max_size`` of 0 or less now disables the cache instead. A warning is
+    now logged when ``max_size`` is adjusted or the cache is disabled.
