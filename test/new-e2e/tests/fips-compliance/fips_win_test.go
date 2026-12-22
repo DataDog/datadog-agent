@@ -93,6 +93,8 @@ func (s *windowsVMSuite) TestVersionCommands() {
 
 // TestAgentStatusOutput tests that the Agent status command reports the correct FIPS mode status
 func (s *windowsVMSuite) TestAgentStatusOutput() {
+	host := s.Env().RemoteHost
+
 	s.Run("status command", func() {
 		// The FIPS 140-3 module is embedded in the binaries and enabled by
 		// default, whatever the system FIPS policy the old CNG backend followed.
@@ -102,11 +104,28 @@ func (s *windowsVMSuite) TestAgentStatusOutput() {
 	})
 
 	s.Run("status command with fips140 disabled", func() {
-		// GODEBUG=fips140=off is the runtime opt-out; it is evaluated at process
-		// init, so it applies to the status process itself, no restart needed.
-		status, err := s.execAgentCommand("agent.exe", "status", client.WithEnvVariables(client.EnvVar{"GODEBUG": "fips140=off"}))
-		require.NoError(s.T(), err)
-		assert.Contains(s.T(), status, "FIPS Mode: disabled")
+		t := s.T()
+		// GODEBUG=fips140=off is the runtime opt-out, evaluated at process init.
+		// The status command reads the mode from the running agent over IPC, so
+		// the variable must be set on the service and the service restarted.
+		svcKey := `HKLM:\SYSTEM\CurrentControlSet\Services\datadogagent`
+		err := windowsCommon.SetServiceEnvironment(host, "datadogagent", map[string]string{"GODEBUG": "fips140=off"})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			// Restore the default service environment and FIPS-enabled state for
+			// the later tests; suite.Run has restored the parent T by cleanup time.
+			_ = windowsCommon.DeleteRegistryValue(host, svcKey, "Environment")
+			_ = windowsCommon.StopService(host, "datadogagent")
+			_ = windowsCommon.StartService(host, "datadogagent")
+		})
+
+		err = windowsCommon.StopService(host, "datadogagent")
+		require.NoError(t, err)
+		err = windowsCommon.StartService(host, "datadogagent")
+		require.NoError(t, err)
+		status, err := s.execAgentCommand("agent.exe", "status")
+		require.NoError(t, err)
+		assert.Contains(t, status, "FIPS Mode: disabled")
 	})
 }
 
