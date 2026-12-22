@@ -2514,8 +2514,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/models",
-          "sha256": "519209efbc44ec5cc2b52a9974399ad9c2382005264be407ca2581174514e353",
-          "version": "v1.37.0"
+          "sha256": "5a05313f013fb4bdd7c892c447026f7e39314edb007ae6b2039d826e9d9c0204",
+          "version": "v1.39.0"
         },
         {
           "importpath": "code.cloudfoundry.org/garden",
@@ -4164,13 +4164,13 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/encryption",
-          "sha256": "d1ebbb497692aa3e9d427e219fbacf69bfa3393a42c40c05b8e0cd4b8ebb8b68",
-          "version": "v1.35.0"
+          "sha256": "7672353ada2d60d0a49c068e6eca29cf21f09e79085318c732e6ef9185a7a862",
+          "version": "v1.37.0"
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/format",
-          "sha256": "31df9a46b27e42d9290cc80535361280564b66ff1d2a92d3ad3b130d33a75b8c",
-          "version": "v1.24.0"
+          "sha256": "31d08939ead4475ba9a689f836c08985ccde53b8d74356d044c0c02aeb521ec3",
+          "version": "v1.25.0"
         },
         {
           "importpath": "code.cloudfoundry.org/cfhttp/v2",
@@ -4980,7 +4980,7 @@
         {
           "importpath": "github.com/google/pprof",
           "sha256": "fd2f90bd81ea77110fb737e57bf73a6bb0d1a6d53bcdd90fdea9d26272c46ac3",
-          "version": "v0.0.0-20261207092506-5fc685c84086"
+          "version": "v0.0.0-20261213200306-ca7c90aa472b"
         },
         {
           "importpath": "github.com/google/s2a-go",
@@ -5505,7 +5505,7 @@
         {
           "importpath": "github.com/onsi/ginkgo/v2",
           "sha256": "5b6cc006bd5d4e40a652d655d6e8b24f76809f0f87943e23f6071dfdc3e9a809",
-          "version": "v2.36.0"
+          "version": "v2.37.0"
         },
         {
           "importpath": "github.com/open-telemetry/opamp-go",
@@ -9640,7 +9640,7 @@
         {
           "importpath": "github.com/go-test/deep",
           "sha256": "311037719d404cfba918be41fc9ca4b337b0610447ce5712e2187490ccaf6c7f",
-          "version": "v1.1.2"
+          "version": "v1.2.0"
         },
         {
           "importpath": "github.com/go-toolsmith/pkgload",
