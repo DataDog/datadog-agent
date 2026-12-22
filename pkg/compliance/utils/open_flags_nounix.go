@@ -7,4 +7,4 @@
 
 package utils
 
-const openNonblock = 0
+const openFlags = 0

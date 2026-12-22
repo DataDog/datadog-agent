@@ -8,6 +8,7 @@
 package utils
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -424,19 +425,20 @@ func TestReadProcessFileLimit_PathHandling(t *testing.T) {
 	}
 }
 
-// within fails the test when f does not return within 10 seconds.
-func within(t *testing.T, f func()) {
+// within returns f's result, failing the test if f does not return within 10
+// seconds. Assertions stay on the test goroutine.
+func within[T any](t *testing.T, f func() T) T {
 	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f()
-	}()
+	done := make(chan T, 1)
+	go func() { done <- f() }()
 	select {
-	case <-done:
+	case v := <-done:
+		return v
 	case <-time.After(10 * time.Second):
-		t.Fatal("call did not return")
 	}
+	t.Fatal("call did not return")
+	var zero T
+	return zero
 }
 
 func TestOpenRegularFile(t *testing.T) {
@@ -445,6 +447,10 @@ func TestOpenRegularFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(regular, []byte("content"), 0o644))
 	fifo := filepath.Join(dir, "fifo")
 	require.NoError(t, unix.Mkfifo(fifo, 0o644))
+	sock := filepath.Join(dir, "sock")
+	l, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	defer l.Close()
 
 	f, fi, err := OpenRegularFile(regular)
 	require.NoError(t, err)
@@ -455,27 +461,53 @@ func TestOpenRegularFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "content", string(b[:n]))
 
-	for _, name := range []string{fifo, dir} {
-		within(t, func() {
+	type result struct {
+		f   *os.File
+		fi  os.FileInfo
+		err error
+	}
+	// open(2) fails on a socket with a different error, so only the check
+	// before opening reports it as not a regular file.
+	for name, want := range map[string]string{
+		fifo: "fifo is not a regular file",
+		sock: "sock is not a regular file",
+		dir:  "is a directory",
+	} {
+		r := within(t, func() result {
 			f, fi, err := OpenRegularFile(name)
-			assert.ErrorContains(t, err, "is not a regular file")
-			assert.Nil(t, f)
-			assert.Nil(t, fi)
+			return result{f, fi, err}
 		})
+		if r.f != nil {
+			r.f.Close()
+		}
+		assert.ErrorContains(t, r.err, want)
+		assert.Nil(t, r.f)
+		assert.Nil(t, r.fi)
 	}
 }
 
-func TestReadProcessFileLimitFIFO(t *testing.T) {
+func TestReadProcessFileLimitNonRegular(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, unix.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
+	l, err := net.Listen("unix", filepath.Join(dir, "sock"))
+	require.NoError(t, err)
+	defer l.Close()
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	defer root.Close()
 
-	within(t, func() {
-		b, fi, err := ReadProcessFileLimit(newMockProcess(1000, 1000), root, "fifo", 1024)
-		assert.ErrorContains(t, err, "is not a regular file")
-		assert.Nil(t, b)
-		assert.Nil(t, fi)
-	})
+	type result struct {
+		b   []byte
+		fi  os.FileInfo
+		err error
+	}
+	for _, name := range []string{"fifo", "sock"} {
+		r := within(t, func() result {
+			b, fi, err := ReadProcessFileLimit(newMockProcess(1000, 1000), root, name, 1024)
+			return result{b, fi, err}
+		})
+		assert.ErrorContains(t, r.err, name+" is not a regular file")
+		assert.Nil(t, r.b)
+		assert.Nil(t, r.fi)
+	}
 }

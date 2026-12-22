@@ -9,5 +9,6 @@ package utils
 
 import "syscall"
 
-// openNonblock keeps opening a FIFO from waiting for a writer.
-const openNonblock = syscall.O_NONBLOCK
+// openFlags keeps opening a FIFO from waiting for a writer and a terminal from
+// becoming the controlling terminal.
+const openFlags = syscall.O_NONBLOCK | syscall.O_NOCTTY

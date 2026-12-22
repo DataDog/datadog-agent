@@ -2495,7 +2495,11 @@ kube-apiserver --client-ca-file=/etc/kubernetes/pki/ca.crt
 kubelet --config=/var/lib/kubelet/config.yaml
 `
 	done := make(chan *K8sNodeConfig, 1)
-	go func() { done <- loadTestConfiguration(t, tmpDir, table) }()
+	go func() {
+		l := &loader{hostroot: tmpDir}
+		_, conf := l.load(context.Background(), func(context.Context) []proc { return procTable(table) })
+		done <- conf
+	}()
 	var conf *K8sNodeConfig
 	select {
 	case conf = <-done:

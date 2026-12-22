@@ -39,20 +39,23 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 	if len(uids) < 2 || len(gids) < 2 {
 		return nil, nil, errors.New("invalid process IDs")
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	fi, err := root.Stat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkRegular(name, fi); err != nil {
+		return nil, nil, err
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|openFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
+	if fi, err = f.Stat(); err != nil {
 		return nil, nil, err
 	}
-	if fi.IsDir() {
-		return nil, nil, fmt.Errorf("file %s is a directory", f.Name())
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("file %s is not a regular file", f.Name())
+	if err := checkRegular(name, fi); err != nil {
+		return nil, nil, err
 	}
 	isExecutable := fi.Mode().Perm()&0111 > 0
 	if isExecutable {
@@ -70,22 +73,38 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 }
 
 // OpenRegularFile opens name for reading and fails unless it is a regular
-// file. Opening a FIFO returns at once instead of waiting for a writer.
+// file. A path that is not a regular file is not opened; one swapped in after
+// the check is opened without waiting and rejected.
 func OpenRegularFile(name string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	fi, err := os.Stat(name)
 	if err != nil {
 		return nil, nil, err
 	}
-	fi, err := f.Stat()
+	if err := checkRegular(name, fi); err != nil {
+		return nil, nil, err
+	}
+	f, err := os.OpenFile(name, os.O_RDONLY|openFlags, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fi, err = f.Stat(); err == nil {
+		err = checkRegular(name, fi)
+	}
 	if err != nil {
 		f.Close()
 		return nil, nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		f.Close()
-		return nil, nil, fmt.Errorf("file %s is not a regular file", name)
 	}
 	return f, fi, nil
+}
+
+func checkRegular(name string, fi os.FileInfo) error {
+	if fi.IsDir() {
+		return fmt.Errorf("file %s is a directory", name)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("file %s is not a regular file", name)
+	}
+	return nil
 }
 
 func RootedGlob(hostroot string, glob string) []string {
