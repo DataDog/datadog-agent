@@ -20,13 +20,7 @@ STANDARD_LICENSES = {
     "MIT": "MIT",  # MIT license
     "MPL-2.0": "MPL-2.0",  # Mozilla Public License 2.0
     "Public Domain": "Public-Domain",
-    "UPL-1.0": "UPL",  # Universal Permissive License
-}
-
-# File name under text/ -> SPDX id, where the omnibus name is not the SPDX id. Names not listed
-# here or in NON_SPDX_KINDS are already SPDX ids.
-SPDX_KIND_OVERRIDES = {
-    "UPL": "UPL-1.0",
+    "UPL-1.0": "UPL-1.0",  # Universal Permissive License
 }
 
 # File name under text/ -> (identifier, full name) for licenses that have no SPDX id. BUILD.bazel
@@ -39,7 +33,7 @@ def license_kind_label(name):
     """Returns the license_kind label for the text file `name` under text/."""
     if name in NON_SPDX_KINDS:
         return ":kind_" + name
-    return "@rules_license//licenses/spdx:" + SPDX_KIND_OVERRIDES.get(name, name)
+    return "@rules_license//licenses/spdx:" + name
 
 def standard_license(license_id):
     """Returns the label of the `license` target for `license_id`.
