@@ -28,7 +28,7 @@ func testStorageKeyForIdentity(namespace, name, host string, tags []string) uint
 
 // GetSeries is a test-only convenience query. A nil tag slice matches the
 // first series with the namespace and name regardless of tags.
-func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string, agg Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string, _ Aggregate) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -37,13 +37,13 @@ func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string, agg
 		if stats == nil || stats.Namespace != namespace || stats.Name != name || stats.Host != "" {
 			return nil
 		}
-		series := stats.toSeries(agg)
+		series := stats.toSeries()
 		return &series
 	}
 
 	for _, stats := range s.seriesIDStats {
 		if stats != nil && stats.Namespace == namespace && stats.Name == name {
-			series := stats.toSeries(agg)
+			series := stats.toSeries()
 			return &series
 		}
 	}
@@ -259,8 +259,10 @@ func TestTimeSeriesStorage_SnapshotFirstPointsFrom(t *testing.T) {
 	var ref observer.SeriesRef
 	for _, timestamp := range []int64{10, 20, 40, 70, 90} {
 		ref = s.Add("test", "metric", float64(timestamp), timestamp, nil).Ref
+		if timestamp == 20 {
+			s.Add("test", "metric", 60, 20, nil)
+		}
 	}
-	s.Add("test", "metric", 60, 20, nil)
 
 	for _, tc := range []struct {
 		name string
@@ -274,8 +276,6 @@ func TestTimeSeriesStorage_SnapshotFirstPointsFrom(t *testing.T) {
 		{name: "inclusive bounds", end: 40, n: 2, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}}},
 		{name: "first not latest", end: 90, n: 2, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}}},
 		{name: "sparse points", end: 70, n: 3, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}, {Timestamp: 70, Value: 70}}},
-		{name: "sum", end: 90, n: 2, agg: AggregateSum, want: []observer.Point{{Timestamp: 20, Value: 80}, {Timestamp: 40, Value: 40}}},
-		{name: "count", end: 90, n: 2, agg: AggregateCount, want: []observer.Point{{Timestamp: 20, Value: 2}, {Timestamp: 40, Value: 1}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := make([]observer.Point, 3)
@@ -354,12 +354,13 @@ func TestTimeSeriesStorage_AddSameBucket_Average(t *testing.T) {
 	assert.InDelta(t, 11.67, series.Points[0].Value, 0.01)
 }
 
-func TestTimeSeriesStorage_AddSameBucket_Sum(t *testing.T) {
+func TestTimeSeriesStorage_AddSameBucket_CounterSum(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	s.Add("test", "my.metric", 10.0, 1000, nil)
-	s.Add("test", "my.metric", 20.0, 1000, nil)
-	s.Add("test", "my.metric", 5.0, 1000, nil)
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 20.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 5.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
 	series := s.GetSeries("test", "my.metric", nil, AggregateSum)
 
 	require.NotNil(t, series)
@@ -367,42 +368,26 @@ func TestTimeSeriesStorage_AddSameBucket_Sum(t *testing.T) {
 	assert.Equal(t, 35.0, series.Points[0].Value)
 }
 
-func TestTimeSeriesStorage_AddSameBucket_Count(t *testing.T) {
-	s := newTimeSeriesStorage()
-
-	s.Add("test", "my.metric", 10.0, 1000, nil)
-	s.Add("test", "my.metric", 20.0, 1000, nil)
-	s.Add("test", "my.metric", 5.0, 1000, nil)
-	series := s.GetSeries("test", "my.metric", nil, AggregateCount)
-
-	require.NotNil(t, series)
-	require.Len(t, series.Points, 1)
-	assert.Equal(t, 3.0, series.Points[0].Value)
-}
-
-func TestTimeSeriesStorage_LeavesUnitCountsImplicit(t *testing.T) {
+func TestTimeSeriesStorage_LatestBucketAverageResetsOnNewBucket(t *testing.T) {
 	s := newTimeSeriesStorage()
 	res := s.Add("test", "my.metric", 10, 1000, nil)
 	s.Add("test", "my.metric", 20, 1001, nil)
+	s.Add("test", "my.metric", 40, 1001, nil)
 
 	stats := s.resolveByID(res.Ref)
 	require.NotNil(t, stats)
-	assert.Nil(t, stats.counts)
-	assert.Equal(t, int64(2), stats.sampleCount())
+	assert.Equal(t, uint32(2), stats.lastBucketCount)
+	assert.Equal(t, 60.0, stats.lastBucketSum)
+	assert.Equal(t, int64(2), s.TotalSampleCount(""))
 }
 
-func TestTimeSeriesStorage_ExplicitCountsStayAlignedThroughInsertAndTrim(t *testing.T) {
+func TestTimeSeriesStorage_AppendOnlyTrimKeepsLatestBucketAverage(t *testing.T) {
 	s := newTimeSeriesStorageWith(StorageConfig{MaxPointsPerSeries: 2})
-	res := s.Add("test", "my.metric", 30, 1002, nil)
 	s.Add("test", "my.metric", 10, 1000, nil)
 	s.Add("test", "my.metric", 20, 1001, nil)
+	s.Add("test", "my.metric", 30, 1002, nil)
 	s.Add("test", "my.metric", 40, 1002, nil)
 	s.Add("test", "my.metric", 50, 1003, nil)
-
-	stats := s.resolveByID(res.Ref)
-	require.NotNil(t, stats)
-	require.NotNil(t, stats.counts)
-	assert.Equal(t, []int64{1, 2, 1}, stats.counts.values)
 
 	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
 	require.NotNil(t, series)
@@ -465,22 +450,23 @@ func TestTimeSeriesStorage_CombinesDurationAndPointRetention(t *testing.T) {
 	}, series.Points)
 }
 
-func TestTimeSeriesStorage_PreservesOutOfOrderBuckets(t *testing.T) {
+func TestTimeSeriesStorage_DropsOutOfOrderPastWrites(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	s.Add("test", "my.metric", 10.0, 1000, nil)
+	res := s.Add("test", "my.metric", 10.0, 1000, nil)
 	s.Add("test", "my.metric", 20.0, 1002, nil)
-	s.Add("test", "my.metric", 30.0, 1001, nil) // inserted in order
+	genBefore := s.WriteGeneration(res.Ref)
+	s.Add("test", "my.metric", 30.0, 1001, nil) // older than latest bucket: dropped
+	assert.Equal(t, genBefore, s.WriteGeneration(res.Ref))
 	s.Add("test", "my.metric", 40.0, 1002, nil) // same bucket: aggregated
 
 	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
 	require.NotNil(t, series)
-	require.Len(t, series.Points, 3)
+	require.Len(t, series.Points, 2)
 	assert.Equal(t, int64(1000), series.Points[0].Timestamp)
-	assert.Equal(t, int64(1001), series.Points[1].Timestamp)
-	assert.Equal(t, int64(1002), series.Points[2].Timestamp)
+	assert.Equal(t, int64(1002), series.Points[1].Timestamp)
+	assert.Equal(t, 10.0, series.Points[0].Value)
 	assert.Equal(t, 30.0, series.Points[1].Value)
-	assert.Equal(t, 30.0, series.Points[2].Value)
 }
 
 func TestTimeSeriesStorage_DifferentTags(t *testing.T) {
@@ -532,25 +518,6 @@ func TestTimeSeriesStorage_AllSeries(t *testing.T) {
 
 	assert.Len(t, ns1Series, 2)
 	assert.Len(t, ns2Series, 1)
-}
-
-func TestSeriesStats_AggregateAt(t *testing.T) {
-	// Build a seriesStats with known bucket data to test aggregation.
-	ss := &seriesStats{
-		buckets: []pointBucket{{timestamp: 1000, sum: 100.0}},
-		counts:  &bucketCounts{values: []int64{4}},
-	}
-
-	assert.Equal(t, 25.0, ss.aggregateAt(0, AggregateAverage))
-	assert.Equal(t, 100.0, ss.aggregateAt(0, AggregateSum))
-	assert.Equal(t, 4.0, ss.aggregateAt(0, AggregateCount))
-
-	// Zero count returns 0 for average
-	ss2 := &seriesStats{
-		buckets: []pointBucket{{timestamp: 1000, sum: 10.0}},
-		counts:  &bucketCounts{values: []int64{0}},
-	}
-	assert.Equal(t, 0.0, ss2.aggregateAt(0, AggregateAverage))
 }
 
 func TestAggSuffix(t *testing.T) {
@@ -681,26 +648,19 @@ func TestGetSeriesRange_NoOverlap(t *testing.T) {
 	assert.Empty(t, result.Points)
 }
 
-func TestGetSeriesRange_AllAggregates(t *testing.T) {
+func TestGetSeriesRange_ReturnsFoldedValue(t *testing.T) {
 	s := newTimeSeriesStorage()
-	// Two values in the same bucket: sum=30, count=2, avg=15.
+	// Two gauge values in the same bucket: avg=15.
 	s.Add("ns", "m", 10.0, 100, nil)
 	s.Add("ns", "m", 20.0, 100, nil)
 
 	id := observer.SeriesRef(0)
 
-	for _, tc := range []struct {
-		agg      Aggregate
-		expected float64
-	}{
-		{AggregateSum, 30.0},
-		{AggregateCount, 2.0},
-		{AggregateAverage, 15.0},
-	} {
-		result := s.GetSeriesRange(id, 0, 200, tc.agg)
+	for _, agg := range []Aggregate{AggregateSum, AggregateCount, AggregateAverage} {
+		result := s.GetSeriesRange(id, 0, 200, agg)
 		require.NotNil(t, result)
 		require.Len(t, result.Points, 1)
-		assert.Equal(t, tc.expected, result.Points[0].Value, "agg=%d", tc.agg)
+		assert.Equal(t, 15.0, result.Points[0].Value, "agg=%d", agg)
 	}
 }
 
@@ -721,19 +681,16 @@ func TestPointCountUpTo_BinarySearch(t *testing.T) {
 	assert.Equal(t, 0, s.PointCountUpTo(observer.SeriesRef(999), 100)) // non-existent ID
 }
 
-func TestGetSeriesRange_OutOfOrderInsert(t *testing.T) {
+func TestGetSeriesRange_DropsOutOfOrderPastInsert(t *testing.T) {
 	s := newTimeSeriesStorage()
-	// Insert out of order — storage keeps buckets sorted.
+	// Insert out of order — storage drops writes older than the latest bucket.
 	s.Add("ns", "m", 30.0, 30, nil)
 	s.Add("ns", "m", 10.0, 10, nil)
 	s.Add("ns", "m", 20.0, 20, nil)
 
 	result := s.GetSeriesRange(observer.SeriesRef(0), 0, 100, AggregateSum)
 	require.NotNil(t, result)
-	require.Len(t, result.Points, 3)
-	assert.Equal(t, int64(10), result.Points[0].Timestamp)
-	assert.Equal(t, int64(20), result.Points[1].Timestamp)
-	assert.Equal(t, int64(30), result.Points[2].Timestamp)
+	require.Equal(t, []observer.Point{{Timestamp: 30, Value: 30}}, result.Points)
 }
 
 func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
@@ -1356,7 +1313,7 @@ func TestStorageMetricTypeIsSeriesMetadata(t *testing.T) {
 	require.Len(t, metas, 1)
 	require.Equal(t, metrics.CountType, metas[0].MetricType)
 	require.Equal(t, metrics.CountType, s.ListSeriesMetadata("check")[0].MetricType)
-	require.Len(t, s.GetSeriesRange(first.Ref, 0, 102, observer.AggregateSum).Points, 4)
+	require.Len(t, s.GetSeriesRange(first.Ref, 0, 102, observer.AggregateSum).Points, 3)
 	s.RemoveSeriesByRefs([]observer.SeriesRef{first.Ref})
 	require.Nil(t, s.GetSeriesMeta(first.Ref))
 	recreated := add(metrics.GaugeType, 103)

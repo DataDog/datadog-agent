@@ -40,7 +40,7 @@ and the testbench use the same engine.
 | `def/component.go` | Component interface (GetHandle, DumpMetrics, SubscribeSeverityEvents) |
 | `def/types.go` | Handle, View types, Detector, Correlator, StorageReader, Anomaly, CorrelatorEvent, etc. |
 | `impl/engine.go` | Pipeline orchestration: ingest, advance, detect, correlate, replay |
-| `impl/storage.go` | In-memory bucketed time-series storage (1s buckets, read-time aggregation) |
+| `impl/storage.go` | In-memory append-only time-series storage (1s buckets, write-time folding) |
 | `impl/scheduler.go` | Scheduling policy: when to advance analysis |
 | `impl/observer.go` | Fx component: lifecycle, channel loop, handle creation, log tap |
 | `impl/component_catalog.go` | Registry of all detectors, correlators, extractors |
@@ -194,11 +194,13 @@ logs chronologically through the same scheduler as streaming. Pre-extracting all
 logs can evict earlier patterns before detection; analyzing metrics separately
 can make baseline qualification remove data before the actual replay.
 
-### Read-time aggregation
+### Single-value append-only storage
 
-Storage keeps sum/count summary stats per 1-second bucket.
-Aggregation kind (avg, sum, count) is chosen when reading, not when
-writing. Detectors can pick any aggregation without re-ingesting data.
+Storage keeps one folded value per 1-second bucket (`sum` for counter types,
+`avg` via latest-bucket sum/count for gauge, rate, and unknown types).
+Storage is append-only: writes older than a series' latest bucket are dropped
+so historical buckets never mutate (only eviction and retention trimming remove
+old points) and detectors can keep incremental computed state safely.
 
 With log time buckets enabled, completed log-count intervals are logical points:
 storage keeps nonzero counts and compact interval spans, generating zeros during
