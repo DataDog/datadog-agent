@@ -172,6 +172,18 @@ func Inflate(payload []byte, encoding string) ([]byte, error) {
 	return inflate(payload, encoding)
 }
 
+// InflatedSize returns the size of a payload once decoded per its encoding, without holding the
+// decoded payload in memory.
+func InflatedSize(payload []byte, encoding string) (int, error) {
+	rc, err := getReadCloserForEncoding(payload, encoding)
+	if err != nil {
+		return 0, err
+	}
+	defer rc.Close()
+	n, err := io.Copy(io.Discard, rc)
+	return int(n), err
+}
+
 func getReadCloserForEncoding(payload []byte, encoding string) (rc io.ReadCloser, err error) {
 	switch encoding {
 	case encodingGzip:

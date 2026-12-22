@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "body.go",
         "http.go",
+        "metadata_limit.go",
         "par.go",
         "rc.go",
         "redact.go",
@@ -17,6 +18,7 @@ go_library(
     deps = [
         "//pkg/proto/pbgo/core",
         "//pkg/proto/pbgo/privateactionrunner/privateactions",
+        "//test/fakeintake/aggregator",
         "//test/fakeintake/api",
         "//test/fakeintake/server/rcstore",
         "//test/fakeintake/server/serverstore",
