@@ -124,9 +124,13 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 		t.Errorf("DT_RPATH = %q, want %q", vals, wantRpath)
 	}
 
-	out, err := exec.Command(patched).CombinedOutput()
+	out, err := exec.Command(patched).Output()
 	if err != nil {
-		t.Fatalf("execution failed: %v (output: %q)", err, string(out))
+		var stderr []byte
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			stderr = exitErr.Stderr
+		}
+		t.Fatalf("execution failed: %v (stdout: %q, stderr: %q)", err, string(out), string(stderr))
 	}
 	if strings.TrimSpace(string(out)) != "ok" {
 		t.Errorf("output = %q, want %q", string(out), "ok")
