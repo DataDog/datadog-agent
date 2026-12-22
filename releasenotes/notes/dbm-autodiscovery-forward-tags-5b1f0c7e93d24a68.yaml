@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Database Monitoring Autodiscovery for RDS and Aurora can now add AWS tags to the checks it discovers.
+    List the tag keys in ``database_monitoring.autodiscovery.rds.forward_tags`` or
+    ``database_monitoring.autodiscovery.aurora.forward_tags``. No tags are added by default.
+    For Aurora, tags on the instance override tags on the cluster.

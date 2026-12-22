@@ -561,3 +561,18 @@ func TestGetExtraAuroraConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestDBMAuroraServiceGetTags(t *testing.T) {
+	svc := &DBMAuroraService{instance: &aws.Instance{Tags: []string{"team:payments", "tribe:money"}}}
+
+	tags, err := svc.GetTags()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"team:payments", "tribe:money"}, tags)
+
+	tags, err = svc.GetTagsWithCardinality("low")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"team:payments", "tribe:money"}, tags)
+
+	// A changed tag has to be seen as an update of the service, so that the check is rescheduled.
+	assert.False(t, svc.Equal(&DBMAuroraService{instance: &aws.Instance{Tags: []string{"team:growth", "tribe:money"}}}))
+}

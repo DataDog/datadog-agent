@@ -677,6 +677,8 @@ func TestDatabaseMonitoringAurora(t *testing.T) {
 				assert.Equal(t, config.Get("database_monitoring.autodiscovery.aurora.dbm_tag"), "datadoghq.com/dbm:true")
 				assert.Equal(t, config.GetString("database_monitoring.autodiscovery.aurora.global_view_db_tag"), "datadoghq.com/global_view_db")
 				assert.Equal(t, config.GetString("database_monitoring.autodiscovery.aurora.region"), "")
+				assert.Empty(t, config.GetStringSlice("database_monitoring.autodiscovery.aurora.forward_tags"))
+				assert.Empty(t, config.GetStringSlice("database_monitoring.autodiscovery.rds.forward_tags"))
 			},
 		},
 		{
@@ -704,8 +706,12 @@ func TestDatabaseMonitoringAurora(t *testing.T) {
 				t.Setenv("DD_DATABASE_MONITORING_AUTODISCOVERY_AURORA_TAGS", "foo:bar other:tag")
 				t.Setenv("DD_DATABASE_MONITORING_AUTODISCOVERY_AURORA_DBM_TAG", "usedbm")
 				t.Setenv("DD_DATABASE_MONITORING_AUTODISCOVERY_AURORA_GLOBAL_VIEW_DB_TAG", "dbtag")
+				t.Setenv("DD_DATABASE_MONITORING_AUTODISCOVERY_AURORA_FORWARD_TAGS", "team tribe")
+				t.Setenv("DD_DATABASE_MONITORING_AUTODISCOVERY_RDS_FORWARD_TAGS", "team tribe")
 			},
 			tests: func(t *testing.T, config pkgconfigmodel.Config) {
+				assert.Equal(t, []string{"team", "tribe"}, config.GetStringSlice("database_monitoring.autodiscovery.aurora.forward_tags"))
+				assert.Equal(t, []string{"team", "tribe"}, config.GetStringSlice("database_monitoring.autodiscovery.rds.forward_tags"))
 				assert.True(t, config.GetBool("database_monitoring.autodiscovery.aurora.enabled"))
 				assert.Equal(t, config.GetInt("database_monitoring.autodiscovery.aurora.discovery_interval"), 300)
 				assert.Equal(t, config.GetInt("database_monitoring.autodiscovery.aurora.query_timeout"), 10)

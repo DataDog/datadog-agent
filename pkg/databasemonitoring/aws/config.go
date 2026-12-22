@@ -24,7 +24,8 @@ type Config struct {
 	Tags              []string
 	DbmTag            string
 	GlobalViewDbTag   string
-	Region            string // auto-discovered from instance metadata
+	ForwardTags       []string // keys of the AWS tags to add to the discovered checks
+	Region            string   // auto-discovered from instance metadata
 }
 
 const (
@@ -42,6 +43,7 @@ func NewAuroraAutodiscoveryConfig() (Config, error) {
 	discoveryConfigs.Tags = pkgconfigsetup.Datadog().GetStringSlice(auroraAutoDiscoveryConfigKey + ".tags")
 	discoveryConfigs.DbmTag = pkgconfigsetup.Datadog().GetString(auroraAutoDiscoveryConfigKey + ".dbm_tag")
 	discoveryConfigs.GlobalViewDbTag = pkgconfigsetup.Datadog().GetString(auroraAutoDiscoveryConfigKey + ".global_view_db_tag")
+	discoveryConfigs.ForwardTags = pkgconfigsetup.Datadog().GetStringSlice(auroraAutoDiscoveryConfigKey + ".forward_tags")
 	discoveryConfigs.Region = pkgconfigsetup.Datadog().GetString(auroraAutoDiscoveryConfigKey + ".region")
 	return discoveryConfigs, nil
 }
@@ -55,6 +57,7 @@ func NewRdsAutodiscoveryConfig() (Config, error) {
 	discoveryConfigs.Tags = pkgconfigsetup.Datadog().GetStringSlice(rdsAutoDiscoveryConfigKey + ".tags")
 	discoveryConfigs.DbmTag = pkgconfigsetup.Datadog().GetString(rdsAutoDiscoveryConfigKey + ".dbm_tag")
 	discoveryConfigs.GlobalViewDbTag = pkgconfigsetup.Datadog().GetString(rdsAutoDiscoveryConfigKey + ".global_view_db_tag")
+	discoveryConfigs.ForwardTags = pkgconfigsetup.Datadog().GetStringSlice(rdsAutoDiscoveryConfigKey + ".forward_tags")
 	discoveryConfigs.Region = pkgconfigsetup.Datadog().GetString(rdsAutoDiscoveryConfigKey + ".region")
 	return discoveryConfigs, nil
 }
