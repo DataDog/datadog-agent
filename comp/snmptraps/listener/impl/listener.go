@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/gosnmp/gosnmp"
@@ -25,6 +26,7 @@ import (
 	listener "github.com/DataDog/datadog-agent/comp/snmptraps/listener/def"
 	"github.com/DataDog/datadog-agent/comp/snmptraps/packet"
 	status "github.com/DataDog/datadog-agent/comp/snmptraps/status/def"
+	utillog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Requires defines the dependencies for the listener component.
@@ -68,6 +70,8 @@ type trapListener struct {
 	errorsChannel chan error
 	logger        log.Component
 	status        status.Component
+	stopping      atomic.Bool
+	panicLogLimit *utillog.Limit
 }
 
 type dependencies struct {
@@ -98,6 +102,7 @@ func newTrapListener(lc compdef.Lifecycle, dep dependencies) (listener.Component
 		errorsChannel: errorsChan,
 		logger:        dep.Logger,
 		status:        dep.Status,
+		panicLogLimit: utillog.NewLogLimit(10, 10*time.Minute),
 	}
 
 	gosnmpListener.OnNewTrap = tl.receiveTrap
@@ -123,22 +128,56 @@ func (t *trapListener) Packets() packet.PacketsChannel {
 // start the TrapListener instance.
 func (t *trapListener) start() error {
 	t.logger.Infof("Start listening for traps on %s", t.config.Addr())
-	go t.run()
-	return t.blockUntilReady()
+	// Read once here: Close holds the lock Listening() takes while it waits for the listen loop to exit.
+	listening := t.listener.Listening()
+	go t.run(listening)
+	return t.blockUntilReady(listening)
 }
 
-func (t *trapListener) run() {
-	err := t.listener.Listen(t.config.Addr()) // blocking call
-	if err != nil {
-		t.errorsChannel <- err
+// run keeps the gosnmp listener running: gosnmp parses packets on this goroutine without recovering
+// panics, so a recovered panic restarts the listen loop instead of stopping the Agent.
+func (t *trapListener) run(listening <-chan bool) {
+	restarted := false
+	for {
+		panicked, err := t.listen()
+		if !panicked {
+			if err != nil {
+				if restarted {
+					t.logger.Errorf("SNMP traps listener on %s stopped: %s", t.config.Addr(), err)
+				}
+				t.errorsChannel <- err
+			}
+			return
+		}
+		if t.stopping.Load() {
+			return
+		}
+		// Each Listen call signals readiness on a 1-slot channel; drain it so the next call does not block.
+		select {
+		case <-listening:
+		default:
+		}
+		restarted = true
 	}
 }
 
-func (t *trapListener) blockUntilReady() error {
+func (t *trapListener) listen() (panicked bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+			if t.panicLogLimit.ShouldLog() {
+				t.logger.Warnf("Restarting SNMP traps listener on %s after a panic while handling a packet: %v", t.config.Addr(), r)
+			}
+		}
+	}()
+	return false, t.listener.Listen(t.config.Addr()) // blocking call
+}
+
+func (t *trapListener) blockUntilReady(listening <-chan bool) error {
 	select {
 	// Wait for listener to be started and listening to traps.
 	// See: https://godoc.org/github.com/gosnmp/gosnmp#TrapListener.Listening
-	case <-t.listener.Listening():
+	case <-listening:
 		return nil
 	// If the listener failed to start (eg because it couldn't bind to a socket),
 	// we'll get an error here.
@@ -149,6 +188,7 @@ func (t *trapListener) blockUntilReady() error {
 
 // stop the current TrapListener instance
 func (t *trapListener) stop() error {
+	t.stopping.Store(true)
 
 	stopped := make(chan interface{})
 
