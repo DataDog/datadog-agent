@@ -3116,7 +3116,7 @@
         {
           "importpath": "github.com/klauspost/compress",
           "sha256": "0d4e90d99acbc19eea5706e7390f8c925b26b1f5861385bb4f1321d454a1d48c",
-          "version": "v1.20.5"
+          "version": "v1.21.0"
         },
         {
           "importpath": "github.com/knqyf263/go-deb-version",
