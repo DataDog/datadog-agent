@@ -1201,7 +1201,7 @@ def extract_includes(include_list, origin: ProjectInclude | None = None):
             are disallowed.
     """
 
-    if isinstance(include_list, (str, dict)):
+    if isinstance(include_list, str | dict):
         include_list = [include_list]
     for include in include_list:
         if isinstance(include, str):
