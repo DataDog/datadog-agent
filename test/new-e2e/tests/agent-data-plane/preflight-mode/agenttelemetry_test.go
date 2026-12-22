@@ -116,7 +116,7 @@ func TestParseAgentTelemetryMetrics(t *testing.T) {
 				"type": "counter",
 				"value": 1
 			},
-			"data_plane.preflight_mode_result": {"tags": {"emitter": "agent", "result": "spawn_failed"}, "type": "counter", "value": 1}
+			"data_plane.preflight_mode_result": {"tags": {"emitter": "agent", "result": "spawn_failed", "skip_reason": ""}, "type": "counter", "value": 1}
 		}
 	},
 	"request_type": "agent-metrics"
@@ -137,6 +137,20 @@ func TestParseAgentTelemetryMetrics(t *testing.T) {
 
 		require.Len(t, metrics[preflightModeDurationMetric], 1)
 		assert.InDelta(t, 181.5, metrics[preflightModeDurationMetric][0].Value, 0.001)
+	})
+
+	t.Run("skipped result carries its reason", func(t *testing.T) {
+		output := `{"request_type":"agent-metrics","payload":{"metrics":{
+			"data_plane.preflight_mode_result":{"tags":{"emitter":"agent","result":"skipped","skip_reason":"no_writable_dir"},"type":"counter","value":1}
+		}}}`
+		metrics, err := parseAgentTelemetryMetrics(output)
+		require.NoError(t, err)
+
+		require.Len(t, metrics[preflightModeResultMetric], 1)
+		result := metrics[preflightModeResultMetric][0]
+		assert.ElementsMatch(t, preflightModeResultTagKeys, tagKeys(result.Tags))
+		assert.Equal(t, "no_writable_dir", result.Tags["skip_reason"])
+		assert.NotContains(t, acceptableHealthyResults, result.Tags["result"])
 	})
 
 	t.Run("batch with one tag set per message", func(t *testing.T) {

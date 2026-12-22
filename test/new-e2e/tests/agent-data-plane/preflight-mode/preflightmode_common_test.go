@@ -88,11 +88,18 @@ const (
 // tag agent telemetry adds to every series. A series carries every one of its keys, including
 // those whose value is empty for that finding.
 //
+// The same applies to the result series. The profile also preserves skip_reason on it, which is
+// only set when the result is skipped, so every other result carries skip_reason with an empty
+// value. On main, agent telemetry drops preserved tags with an empty value (datadog-agent#62870)
+// and the result series has no skip_reason there. 7.87.x does not have that change, so here
+// preflightModeResultTagKeys includes skip_reason. A skipped run is never a healthy result (see
+// acceptableHealthyResults), so these tests never expect it.
+//
 // preflightModeFindingTagKeys must match the preserve_tags of data_plane.preflight_mode_finding
 // in comp/core/agenttelemetry/impl/defaultProfiles.yaml exactly, so a label added to that list
 // must be added here too.
 var (
-	preflightModeResultTagKeys   = []string{"emitter", "result"}
+	preflightModeResultTagKeys   = []string{"emitter", "result", "skip_reason"}
 	preflightModeFindingTagKeys  = []string{"emitter", "finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"}
 	preflightModeDurationTagKeys = []string{"emitter"}
 )
@@ -226,7 +233,8 @@ func (s *preflightModeSuite) TestProbeMetricReachesIntake() {
 
 // acceptableHealthyResults are the results TestOutcomeInAgentTelemetry accepts from a run on an
 // unmodified host. It is an allowlist so that any other result, including one added later, fails
-// the test.
+// the test. skipped is deliberately absent: the test hosts have a writable run_path, so a skip
+// means that the pre-flight did not run at all.
 //
 // TODO: require only "clean" once datadog-agent#61179 (the ADP 1.8.1 standalone-mode warning
 // target in expectedWarnings) has merged and the bundled ADP includes saluki#3391
