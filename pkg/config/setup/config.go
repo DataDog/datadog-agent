@@ -825,13 +825,15 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
-			runnable := dataPlaneInstalled
-			// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
+			installed := dataPlaneInstalled
+			// The Windows container image runs the Agent as Windows services without the
+			// process manager, whatever process_manager.enabled says, so nothing would start
+			// ADP there. (DOCKER_DD_AGENT is the pkgconfigenv.IsContainerized test, read
+			// through envLookup so tests can drive it.)
 			if envLookup("DOCKER_DD_AGENT") != "" {
-				// The Windows container image doesn't run the process manager, so nothing starts ADP.
-				runnable = func() bool { return false }
+				installed = func() bool { return false }
 			}
-			defaultDataPlaneWhenNotRunnable(config, runnable)
+			defaultDataPlaneWhenNotRunnable(config, installed)
 			return
 		}
 		if dataPlaneExplicitlyEnabled(config) {
@@ -864,7 +866,8 @@ var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
 // no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
-// packaged like IoT agent, or in a Windows container).
+// packaged like IoT agent, or in a Windows container, whose image doesn't run
+// the process manager).
 //
 // Changed at SourceDefault so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
