@@ -101,6 +101,18 @@ platform(
 )
 
 platform(
+    name = "windows_x86_64_msvc",
+    parents = ["@llvm//platforms:windows_x86_64_msvc"],
+)
+
+platform(
+    name = "windows_x86_64_msvc_fips",
+    constraint_values = [":fips"],
+    flags = ["--@rules_go//go/toolchain:sdk_name=msgo"],
+    parents = [":windows_x86_64_msvc"],
+)
+
+platform(
     name = "aix_ppc64",
     constraint_values = [
         "@platforms//os:aix",

@@ -1,0 +1,175 @@
+diff --git a/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel b/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
+index fe094bd..b8acd6e 100644
+--- a/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
++++ b/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
+@@ -3268,6 +3268,36 @@ cc_library(
+     alwayslink = True,
+ )
+ 
++# clang-cl links this archive implicitly, outside the ThinLTO backend
++# graph. Use native COFF objects and the toolchain's UCRT and SDK headers.
++cc_library(
++    name = "profile_msvc",
++    srcs = [":profile_sources"],
++    hdrs = [
++        ":profile_headers_sources",
++        ":profile_interface_headers",
++    ],
++    copts = [
++        "/clang:-fno-builtin",
++        "/clang:-fno-exceptions",
++        "/clang:-fno-stack-protector",
++        "/clang:-fno-lto",
++    ],
++    features = ["-thin_lto"],
++    implementation_deps = [":sanitizers_interface_headers"],
++    includes = [
++        "include",
++        "lib/profile",
++    ],
++    linkstatic = True,
++    local_defines = ["COMPILER_RT_HAS_ATOMICS=1"],
++    target_compatible_with = [
++        "@llvm//constraints/windows/abi:msvc",
++        "@platforms//os:windows",
++    ],
++    alwayslink = True,
++)
++
+ cc_runtime_stage0_static_library(
+     name = "clang_rt.fuzzer.static",
+     visibility = ["//visibility:public"],
+@@ -3296,9 +3326,10 @@ cc_runtime_stage0_static_library(
+ cc_runtime_stage0_static_library(
+     name = "clang_rt.profile.static",
+     visibility = ["//visibility:public"],
+-    deps = [
+-        ":profile",
+-    ],
++    deps = select({
++        ":windows_msvc": [":profile_msvc"],
++        "//conditions:default": [":profile"],
++    }),
+ )
+ 
+ ###
+diff --git a/config/defs.bzl b/config/defs.bzl
+index 3a8a89c..3ec1542 100644
+--- a/config/defs.bzl
++++ b/config/defs.bzl
+@@ -261,12 +261,12 @@ def config_settings():
+     native.config_setting(
+         name = "fdo_instrumentation_frontend",
+         flag_values = {":fdo_instrumentation": "frontend"},
+-        visibility = ["//toolchain/args:__pkg__"],
++        visibility = ["//toolchain/args:__pkg__", "//toolchain/features/clang_cl:__pkg__"],
+     )
+     native.config_setting(
+         name = "fdo_instrumentation_ir_temporal",
+         flag_values = {":fdo_instrumentation": "ir_temporal"},
+-        visibility = ["//toolchain/features:__pkg__"],
++        visibility = ["//toolchain/features:__pkg__", "//toolchain/features/clang_cl:__pkg__"],
+     )
+ 
+     # This config setting matches when --fdo_instrument or --cs_fdo_instrument
+diff --git a/runtimes/resource_directory.bzl b/runtimes/resource_directory.bzl
+index 6a1d42c..5c21377 100644
+--- a/runtimes/resource_directory.bzl
++++ b/runtimes/resource_directory.bzl
+@@ -41,6 +41,11 @@ def _resource_directory_impl(ctx):
+         src = src_label.files.to_list()[0]
+         extension_src = src.path.split(".")[-1]
+ 
++        # clang-cl searches for clang_rt.profile.lib in the target resource
++        # directory. MinGW and Unix drivers use the lib-prefixed archive.
++        if ctx.attr.target_triple.endswith("-windows-msvc") and out_basename == "libclang_rt.profile":
++            out_basename = "clang_rt.profile"
++
+         # we need to respect the extension since it may differ between platforms.
+         out_filename = "%s.%s" % (out_basename, extension_src)
+         out = ctx.actions.declare_file("%s/%s" % (staging_prefix, out_filename))
+diff --git a/toolchain/cc_toolchain.bzl b/toolchain/cc_toolchain.bzl
+index 548ded0..0a7c80e 100644
+--- a/toolchain/cc_toolchain.bzl
++++ b/toolchain/cc_toolchain.bzl
+@@ -61,7 +61,11 @@ def cc_toolchain(
+             "@llvm//toolchain:runtimes_none": [],
+             "@llvm//toolchain:runtimes_stage1": [],
+             "@llvm//toolchain:runtimes_stage1_hosted": [],
+-            "//conditions:default": ["@llvm//toolchain/features/clang_cl:compiler_policy_features"],
++            "//conditions:default": [
++                "@llvm//toolchain/features/clang_cl:compiler_policy_features",
++                "@llvm//toolchain/features/clang_cl:fdo_instrument",
++                "@llvm//toolchain/features/clang_cl:fdo_optimize",
++            ],
+         }),
+     )
+ 
+diff --git a/toolchain/features/clang_cl/BUILD.bazel b/toolchain/features/clang_cl/BUILD.bazel
+index 5df2f0e..7e9b427 100644
+--- a/toolchain/features/clang_cl/BUILD.bazel
++++ b/toolchain/features/clang_cl/BUILD.bazel
+@@ -79,6 +79,43 @@ cc_feature(
+     feature_name = "omit_frame_pointer",
+ )
+ 
++# clang-cl drives both compilation and linking. On COFF the driver
++# links compiler-rt and the instrumented objects retain the initializer.
++cc_args(
++    name = "fdo_instrument_args",
++    actions = _COMPILE_ACTIONS + _LINK_ACTIONS,
++    args = select({
++        "//config:fdo_instrumentation_frontend": ["/clang:-fprofile-instr-generate={fdo_instrument_path}/default_%m.profraw"],
++        "//config:fdo_instrumentation_ir_temporal": [
++            "/clang:-fprofile-generate={fdo_instrument_path}",
++            "/clang:-ftemporal-profile",
++        ],
++        "//conditions:default": ["/clang:-fprofile-generate={fdo_instrument_path}"],
++    }),
++    format = {"fdo_instrument_path": "@rules_cc//cc/toolchains/variables:fdo_instrument_path"},
++    requires_not_none = "@rules_cc//cc/toolchains/variables:fdo_instrument_path",
++)
++
++cc_feature(
++    name = "fdo_instrument",
++    args = [":fdo_instrument_args"],
++    overrides = "@rules_cc//cc/toolchains/features/legacy:fdo_instrument",
++)
++
++cc_args(
++    name = "fdo_optimize_args",
++    actions = _COMPILE_ACTIONS,
++    args = ["/clang:-fprofile-use={fdo_profile_path}"],
++    format = {"fdo_profile_path": "@rules_cc//cc/toolchains/variables:fdo_profile_path"},
++    requires_not_none = "@rules_cc//cc/toolchains/variables:fdo_profile_path",
++)
++
++cc_feature(
++    name = "fdo_optimize",
++    args = [":fdo_optimize_args"],
++    overrides = "@rules_cc//cc/toolchains/features/legacy:fdo_optimize",
++)
++
+ cc_feature_set(
+     name = "compiler_policy_features",
+     all_of = [
+diff --git a/toolchain/features/msvc/BUILD.bazel b/toolchain/features/msvc/BUILD.bazel
+index 16e8fc0..653f2f8 100644
+--- a/toolchain/features/msvc/BUILD.bazel
++++ b/toolchain/features/msvc/BUILD.bazel
+@@ -26,7 +26,6 @@ _UNSUPPORTED_FEATURES = [
+     "coverage",
+     "dfsan",
+     "fission",
+-    "fdo_optimize",
+     "fully_static_link",
+     "fuzzer",
+     "gcc_coverage_map_format",
+@@ -49,7 +48,6 @@ _UNSUPPORTED_FEATURES = [
+ 
+ _UNSUPPORTED_LEGACY_FEATURES = {
+     "coverage": "@rules_cc//cc/toolchains/features/legacy:coverage",
+-    "fdo_optimize": "@rules_cc//cc/toolchains/features/legacy:fdo_optimize",
+     "fully_static_link": "@rules_cc//cc/toolchains/features/legacy:fully_static_link",
+     "gcc_coverage_map_format": "@rules_cc//cc/toolchains/features/legacy:gcc_coverage_map_format",
+     "llvm_coverage_map_format": "@rules_cc//cc/toolchains/features/legacy:llvm_coverage_map_format",

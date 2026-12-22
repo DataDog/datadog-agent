@@ -159,6 +159,8 @@ single_version_override(
         "//bazel/patches:llvm/0003-use-static-libunwind-in-dynamic-runtime-lib.patch",
         # Avoid unused DT_NEEDED entries (e.g. libstdc++.so.6 on pure C binaries) on Linux dynamic links
         "//bazel/patches:llvm/0004-link-linux-as-needed.patch",
+        # Enable IR PGO (fdo_instrument / fdo_optimize + clang_rt.profile.lib) for Windows MSVC clang-cl
+        "//bazel/patches:llvm/0005-windows-msvc-fdo.patch",
     ],
     version = "0.8.28",
 )
@@ -493,6 +495,10 @@ llvm_toolchain.exec(
     arch = "x86_64",
     os = "macos",
 )
+llvm_toolchain.exec(
+    arch = "x86_64",
+    os = "windows",
+)
 llvm_toolchain.target(
     arch = "aarch64",
     os = "macos",
@@ -586,9 +592,9 @@ register_toolchains(
     "@gcc_toolchain_aarch64//:cc_toolchain",
     "@gcc_toolchain_armv7//:cc_toolchain",
     "@winlibs_mingw64//:mingw_cc_toolchain",
-    "@msvc_toolchains//:all",
     "//bazel/toolchains/aix:all",
-    "@llvm_toolchains//:all",  # last to avoid taking precedence over GCC toolchains
+    "@llvm_toolchains//:all",  # after GCC/MinGW so they stay default; before msvc_toolchains so MSVC ABI selects clang-cl
+    "@msvc_toolchains//:all",
 )
 
 # =========================================

@@ -1,0 +1,56 @@
+load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
+load("@llvm//rules/experimental:llvm_workload.bzl", "llvm_workload")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+
+_MSVC = [
+    "@llvm//constraints/windows/abi:msvc",
+    "@platforms//os:windows",
+]
+
+cc_library(
+    name = "work",
+    srcs = ["work.c"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
+
+cc_shared_library(
+    name = "work_dll",
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
+
+cc_binary(
+    name = "driver",
+    srcs = ["driver.c"],
+    dynamic_deps = [":work_dll"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
+
+llvm_workload(
+    name = "workload",
+    tags = ["manual"],
+)
+
+llvm_fdo_shared_library(
+    name = "work_dll_pgo",
+    driver = ":driver",
+    tags = ["manual"],
+    target = ":work_dll",
+    target_compatible_with = _MSVC,
+    workloads = [":workload"],
+)
+
+cc_binary(
+    name = "driver_pgo",
+    srcs = ["driver.c"],
+    dynamic_deps = [":work_dll_pgo"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
