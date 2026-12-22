@@ -120,7 +120,7 @@ Classify each assertion with one of these per-assertion entries:
 - **Uncertain** — name the missing evidence, assertion detail, or boundary
   needed to classify it.
 - **No verdict — owned by `<check>`** — name the check from
-  `test-categories.md` § Other checks that owns the question (for example,
+  `doc/dev/test/category.md` § Other checks that owns the question (for example,
   `artifact verification (static quality gates)` or `static checks`).
 
 Give each assertion its own entry—never fold an uncertain or other-check item

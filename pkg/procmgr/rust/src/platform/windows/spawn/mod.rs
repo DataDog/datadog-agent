@@ -9,8 +9,10 @@
 //! Routing lives in `managed.rs`; shared `CreateProcess*` job attach and resume logic
 //! in `create_process.rs`.
 //!
-//! Two profiles, three routing paths (see `managed.rs`):
-//! - **Privileged**: `CreateProcessW` via `inherit_supervisor`
+//! Two profiles, four routing paths (see `managed.rs`):
+//! - **Privileged PAR executor**: `Experimental_CreateProcessInSandbox` via
+//!   `inherit_supervisor`, with inherited integrity, Win32k lockdown and UI restrictions
+//! - **Other privileged processes**: `CreateProcessW` via `inherit_supervisor`
 //! - **Agent inherit** (supervisor already runs as the target account): `CreateProcessW` via
 //!   `inherit_supervisor`
 //! - **Agent logon** (cross-account): `LogonUser` + `CreateProcessAsUserW` via `primary_token`
@@ -23,6 +25,7 @@ mod logon;
 mod managed;
 mod primary_token;
 mod privileged;
+mod sandbox_api;
 mod startup_info_ex;
 mod stdio;
 #[cfg(test)]

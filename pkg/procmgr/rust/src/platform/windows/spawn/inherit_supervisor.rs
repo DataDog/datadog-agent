@@ -8,10 +8,11 @@ use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 
 use crate::handle::ProcessHandle;
 use crate::spawn::SpawnRequest;
+use crate::spawn::WindowsSandboxPolicy;
 
 use super::super::JobObject;
 use super::super::token_identity::open_current_process_token;
-use super::create_process::spawn_managed_child;
+use super::create_process::{spawn_managed_child, spawn_managed_sandbox_child};
 use super::credential::SpawnCredential;
 use super::inputs::SpawnInputs;
 
@@ -30,6 +31,26 @@ pub(super) fn spawn_inherit_supervisor(
     credential: &SpawnCredential,
     job: &JobObject,
 ) -> Result<ProcessHandle> {
+    spawn_inherit_supervisor_with_policy(process_name, request, credential, job, None)
+}
+
+pub(super) fn spawn_sandboxed_executor(
+    process_name: &str,
+    request: &SpawnRequest,
+    credential: &SpawnCredential,
+    job: &JobObject,
+    policy: &WindowsSandboxPolicy,
+) -> Result<ProcessHandle> {
+    spawn_inherit_supervisor_with_policy(process_name, request, credential, job, Some(policy))
+}
+
+fn spawn_inherit_supervisor_with_policy(
+    process_name: &str,
+    request: &SpawnRequest,
+    credential: &SpawnCredential,
+    job: &JobObject,
+    policy: Option<&WindowsSandboxPolicy>,
+) -> Result<ProcessHandle> {
     let supervisor_token =
         open_current_process_token(TOKEN_QUERY | TOKEN_DUPLICATE).map_err(|e| {
             anyhow::anyhow!("[{process_name}] OpenProcessToken(GetCurrentProcess()) failed: {e}")
@@ -41,5 +62,20 @@ pub(super) fn spawn_inherit_supervisor(
         supervisor_token.as_handle(),
     )?;
 
-    spawn_managed_child(process_name, &mut inputs, job)
+    match policy {
+        Some(policy) => {
+            let specification = policy.compile()?;
+            let identity = super::super::wide::null_terminated(&format!(
+                "Datadog.PAR.Executor.{}",
+                uuid::Uuid::new_v4()
+            ));
+            log::info!(
+                "[{process_name}] Windows sandbox: disallow_win32k_system_calls={}, ui_restrictions={:#x}, integrity=inherit",
+                policy.disallow_win32k_system_calls,
+                policy.ui_restrictions
+            );
+            spawn_managed_sandbox_child(process_name, &mut inputs, job, &identity, &specification)
+        }
+        None => spawn_managed_child(process_name, &mut inputs, job),
+    }
 }

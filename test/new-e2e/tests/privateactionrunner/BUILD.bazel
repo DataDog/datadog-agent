@@ -51,6 +51,7 @@ dd_agent_go_test(
     embedsrcs = [
         "fixtures/self-enroll.yaml.tmpl",
         "fixtures/windows-pipe-probe.ps1",
+        "fixtures/windows-sandbox-probe.ps1",
     ],
     tags = ["manual"],
     deps = [

@@ -23,6 +23,11 @@ impl std::fmt::Display for SpawnProfile {
 }
 
 impl SpawnProfile {
+    #[cfg(any(windows, test))]
+    pub(crate) fn uses_windows_sandbox(self, process_name: &str) -> bool {
+        cfg!(windows) && self == Self::Privileged && process_name == DATADOG_AGENT_ACTION_EXECUTOR
+    }
+
     pub fn profile_for(process_name: &str) -> Self {
         match process_name {
             DATADOG_AGENT_PROCESS | DATADOG_AGENT_SYSPROBE | DATADOG_AGENT_ACTION_EXECUTOR
@@ -38,6 +43,24 @@ impl SpawnProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_is_reserved_for_the_privileged_executor_catalog() {
+        for name in [
+            DATADOG_AGENT_ACTION_EXECUTOR,
+            DATADOG_AGENT_PROCESS,
+            DATADOG_AGENT_SYSPROBE,
+            "datadog-agent-par-control",
+            "unknown-process",
+        ] {
+            assert!(!SpawnProfile::Agent.uses_windows_sandbox(name), "{name}");
+            assert_eq!(
+                SpawnProfile::Privileged.uses_windows_sandbox(name),
+                cfg!(windows) && name == DATADOG_AGENT_ACTION_EXECUTOR,
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn action_executor_profile_matches_platform() {

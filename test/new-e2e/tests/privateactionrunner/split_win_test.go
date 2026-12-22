@@ -47,6 +47,9 @@ const (
 //go:embed fixtures/windows-pipe-probe.ps1
 var pipeProbeScript []byte
 
+//go:embed fixtures/windows-sandbox-probe.ps1
+var sandboxProbeScript []byte
+
 // pipeProbe is the JSON printed by fixtures/windows-pipe-probe.ps1.
 type pipeProbe struct {
 	SDDL      string `json:"sddl"`
@@ -76,6 +79,9 @@ type windowsPARSplitLifecycleSuite struct {
 
 	installRoot string
 	signingKey  testSigningKey
+
+	sandboxAvailable bool
+	sandboxProbePath string
 }
 
 func TestWindowsPARSplitLifecycleSuite(t *testing.T) {
@@ -106,8 +112,6 @@ func TestWindowsPARSplitLifecycleSuite(t *testing.T) {
 
 func (s *windowsPARSplitLifecycleSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
-	// Everything below can fail, so the framework needs the failure hook.
-	defer s.CleanupOnSetupFailure()
 
 	installRoot, err := windowsagent.GetInstallPathFromRegistry(s.Env().RemoteHost)
 	s.Require().NoError(err)
@@ -121,6 +125,25 @@ func (s *windowsPARSplitLifecycleSuite) SetupSuite() {
 	s.Require().NoError(err)
 	s.stopProcess(parControlProcess, 2*time.Minute)
 	s.stopProcess(parExecutorProcess, 2*time.Minute)
+
+	tmp, err := s.Env().RemoteHost.GetTmpFolder()
+	s.Require().NoError(err)
+	s.sandboxProbePath = s.Env().RemoteHost.JoinPath(tmp, "par-sandbox-probe.ps1")
+	_, err = s.Env().RemoteHost.WriteFile(s.sandboxProbePath, sandboxProbeScript)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = s.Env().RemoteHost.Remove(s.sandboxProbePath) })
+	output, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
+		`& powershell.exe -NoProfile -ExecutionPolicy Bypass -File '%s'`, s.sandboxProbePath))
+	s.Require().NoError(err)
+	var probe struct {
+		Available bool `json:"available"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(strings.TrimSpace(output)), &probe), output)
+	s.sandboxAvailable = probe.Available
+	if !s.sandboxAvailable {
+		// Keep the suite alive so it verifies fail-closed behavior on older hosts.
+		return
+	}
 	s.startControl()
 	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 }
@@ -128,6 +151,7 @@ func (s *windowsPARSplitLifecycleSuite) SetupSuite() {
 // TestExecutorStartsForSignedWork proves the MSI's named-pipe mTLS path and
 // generic Remote Config key delivery work with a real signed task.
 func (s *windowsPARSplitLifecycleSuite) TestExecutorStartsForSignedWork() {
+	s.requireSandbox()
 	client := s.Env().FakeIntake.Client()
 	s.Require().NoError(client.FlushPAR())
 	s.clearSigningKeys()
@@ -162,6 +186,7 @@ func (s *windowsPARSplitLifecycleSuite) TestExecutorStartsForSignedWork() {
 // TestExecutorStartsForSignedWork, which connects through par-control as the
 // non-admin Agent account, this covers both sides of the pipe's access control.
 func (s *windowsPARSplitLifecycleSuite) TestExecutorPipeAdmitsOnlyIntendedAccounts() {
+	s.requireSandbox()
 	host := s.Env().RemoteHost
 	tmp, err := host.GetTmpFolder()
 	s.Require().NoError(err)
@@ -235,6 +260,7 @@ func (s *windowsPARSplitLifecycleSuite) TestMonolithStandsDown() {
 // and being force-killed once the 180s stop_timeout expires. The executor owns
 // its idle shutdown independently of the control plane.
 func (s *windowsPARSplitLifecycleSuite) TestControlStopsWithoutReenteringSupervisor() {
+	s.requireSandbox()
 	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 
 	defer func() {
@@ -248,6 +274,51 @@ func (s *windowsPARSplitLifecycleSuite) TestControlStopsWithoutReenteringSupervi
 
 	s.waitForProcessState(parControlProcess, "Stopped", 10*time.Second)
 	s.waitForProcessStates(parExecutorProcess, []string{"Created", "Skipped", "Stopped", "Exited"}, 3*time.Minute)
+}
+
+func (s *windowsPARSplitLifecycleSuite) requireSandbox() {
+	s.T().Helper()
+	if !s.sandboxAvailable {
+		s.T().Skip("host does not export Experimental_CreateProcessInSandbox; fail-closed behavior is tested separately")
+	}
+}
+
+func (s *windowsPARSplitLifecycleSuite) TestExecutorRefusesUnsupportedSandboxAPI() {
+	if s.sandboxAvailable {
+		s.T().Skip("host exports the sandbox API")
+	}
+	err := s.runProcmgr("start", parExecutorProcess)
+	s.Require().Error(err, "the supervisor must refuse to start without a sandbox API")
+	s.Contains(err.Error(), "Windows sandbox unavailable", "the start error should explain the missing API")
+	s.waitForProcessState(parExecutorProcess, "Failed", time.Minute)
+	output, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`& "%s" describe --json %s`, s.procmgrCLI(), parExecutorProcess))
+	s.Require().NoError(err)
+	var process struct {
+		PID int `json:"pid"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(strings.TrimSpace(output)), &process), output)
+	s.Zero(process.PID, "an unavailable sandbox must never launch an ordinary executor")
+}
+
+func (s *windowsPARSplitLifecycleSuite) TestExecutorHasWin32kLockdown() {
+	s.requireSandbox()
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		output, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
+			`& powershell.exe -NoProfile -ExecutionPolicy Bypass -File '%s' -ProcmgrCLI '%s' -ExecutorProcess '%s'`,
+			s.sandboxProbePath, s.procmgrCLI(), parExecutorProcess))
+		if err != nil {
+			c.Errorf("query executor mitigation: %v", err)
+			return
+		}
+		var probe struct {
+			Win32kDisabled bool `json:"win32kDisabled"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &probe); err != nil {
+			c.Errorf("decode executor mitigation: %v", err)
+			return
+		}
+		assert.True(c, probe.Win32kDisabled, "installed executor must have Win32k lockdown")
+	}, 2*time.Minute, 5*time.Second)
 }
 
 func (s *windowsPARSplitLifecycleSuite) clearSigningKeys() {

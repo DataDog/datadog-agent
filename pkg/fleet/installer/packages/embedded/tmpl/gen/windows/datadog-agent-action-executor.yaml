@@ -12,5 +12,9 @@ auto_start: false
 condition_path_exists: '__PAR_INSTALL_ROOT__/bin/agent/privateactionrunner.exe'
 restart: never
 stop_timeout: 70
-stdout: inherit
-stderr: inherit
+# The sandbox API does not inherit standard I/O; the executor uses its own log file.
+stdout: 'null'
+stderr: 'null'
+windows_sandbox:
+  disallow_win32k_system_calls: true
+  ui_restrictions: 255

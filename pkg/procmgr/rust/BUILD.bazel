@@ -36,6 +36,7 @@ _LIB_DEPS = [
         "@crates//:nix",
     ],
     "@platforms//os:windows": [
+        "@crates//:flatbuffers",
         "@crates//:windows-registry",
         "@crates//:windows-sys",
     ],
@@ -164,6 +165,7 @@ rust_test(
     # default "moderate" budget.
     timeout = "long",
     compile_data = [
+        "testdata/windows-sandbox-probe.ps1",
         "//cmd/agent/subcommands/run:dependent_services_windows.go",
         "//pkg/fleet/installer/packages/embedded:tmpl/datadog-agent-action-executor.yaml.tmpl",
         "//pkg/fleet/installer/packages/embedded:tmpl/datadog-agent-action-executor-windows.yaml.tmpl",
@@ -232,6 +234,7 @@ rust_test(
     # Do not also append _TEST_HELPERS_DEPS: on Windows that select already
     # lists @crates//:runfiles, and Bazel rejects the duplicate label.
     deps = [
+        "@crates//:flatbuffers",
         "@crates//:runfiles",
         "@crates//:tempfile",
     ],
