@@ -36,8 +36,8 @@ namespace CustomActions.Tests.Service
             var events = new List<string>();
             ServiceController.Setup(c => c.SetStartType(It.IsAny<string>(), ServiceStartMode.Disabled))
                 .Callback<string, ServiceStartMode>((name, _) => events.Add(name));
-            ServiceController.Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()))
-                .Callback(() => events.Add("stopped"));
+            ServiceController.Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()))
+                .Callback<string, TimeSpan, Action<string>>((_, _, _) => events.Add("stopped"));
 
             Assert.Equal(ActionResult.Success, Create().StopDDServicesForInstall());
 
@@ -59,7 +59,7 @@ namespace CustomActions.Tests.Service
             Assert.Equal(ActionResult.Success, Create().StopDDServicesForInstall());
 
             ServiceController.Verify(c => c.SetStartType(It.IsAny<string>(), It.IsAny<ServiceStartMode>()), Times.Never);
-            ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()), Times.Once);
+            ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Once);
         }
 
         [Fact]
@@ -194,7 +194,7 @@ namespace CustomActions.Tests.Service
 
             Assert.Equal(ActionResult.Success, Create().StartDDServicesRollback());
 
-            ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()), Times.Once);
+            ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Once);
             ServiceController.Verify(c => c.SetStartType(It.IsAny<string>(), It.IsAny<ServiceStartMode>()), Times.Never);
         }
     }

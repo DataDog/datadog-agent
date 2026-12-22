@@ -409,7 +409,7 @@ namespace Datadog.CustomActions
                             );
                             _session.Message(InstallMessage.ActionStart, actionRecord);
                             _session.Log($"Stopping service {service}");
-                            _serviceController.StopService(service, TimeSpan.FromMinutes(3));
+                            _serviceController.StopService(service, TimeSpan.FromMinutes(3), message => _session.Log(message));
 
                             // Refresh to get new status
                             svc.Refresh();

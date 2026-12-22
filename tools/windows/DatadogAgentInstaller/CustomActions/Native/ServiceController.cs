@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Security.AccessControl;
 using System.ServiceProcess;
@@ -141,16 +142,23 @@ namespace Datadog.CustomActions.Native
         {
             using var cts = new CancellationTokenSource(timeout);
             var delay = TimeSpan.FromMilliseconds(250);
-            while (!cts.IsCancellationRequested)
+            try
             {
-                svc.Refresh();
-                if (svc.Status != state)
+                while (!cts.IsCancellationRequested)
                 {
-                    return svc.Status;
-                }
+                    svc.Refresh();
+                    if (svc.Status != state)
+                    {
+                        return svc.Status;
+                    }
 
-                // Use the same interval as ServiceController.WaitForStatus
-                await Task.Delay(delay, cts.Token);
+                    // Use the same interval as ServiceController.WaitForStatus
+                    await Task.Delay(delay, cts.Token);
+                }
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                throw new System.ServiceProcess.TimeoutException();
             }
             throw new System.ServiceProcess.TimeoutException();
         }
@@ -162,17 +170,77 @@ namespace Datadog.CustomActions.Native
         /// <param name="timeout"></param>
         public void StopService(string serviceName, TimeSpan timeout)
         {
-            var svc = new System.ServiceProcess.ServiceController(serviceName);
-            // If service is starting, wait for it to finish
-            if (svc.Status == ServiceControllerStatus.StartPending)
+            StopService(serviceName, timeout, null);
+        }
+
+        public void StopService(string serviceName, TimeSpan timeout, Action<string> log)
+        {
+            using var svc = new System.ServiceProcess.ServiceController(serviceName);
+            var stopwatch = Stopwatch.StartNew();
+            Exception lastError = null;
+            var loggedStopError = false;
+
+            while (true)
             {
-                _ = WaitForStatusChange(svc, ServiceControllerStatus.StartPending, timeout).Result;
+                svc.Refresh();
+                var status = svc.Status;
+                if (status == ServiceControllerStatus.Stopped)
+                {
+                    return;
+                }
+
+                var remaining = timeout - stopwatch.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    throw CreateStopTimeoutException(serviceName, lastError);
+                }
+                if (status == ServiceControllerStatus.StartPending)
+                {
+                    _ = WaitForStatusChange(svc, status, remaining).GetAwaiter().GetResult();
+                    continue;
+                }
+                if (status == ServiceControllerStatus.StopPending)
+                {
+                    svc.WaitForStatus(ServiceControllerStatus.Stopped, remaining);
+                    return;
+                }
+
+                try
+                {
+                    // Stop() also stops dependents; one may have stopped in the meantime.
+                    svc.Stop();
+                    lastError = null;
+                }
+                catch (Exception error)
+                {
+                    lastError = error;
+                    if (!loggedStopError)
+                    {
+                        log?.Invoke($"Stop of service {serviceName} failed: {error}; checking state and retrying if needed");
+                        loggedStopError = true;
+                    }
+                }
+
+                remaining = timeout - stopwatch.Elapsed;
+                if (remaining > TimeSpan.Zero && lastError == null)
+                {
+                    svc.WaitForStatus(ServiceControllerStatus.Stopped, remaining);
+                    return;
+                }
+                if (remaining > TimeSpan.Zero)
+                {
+                    Thread.Sleep((int)Math.Min(250, remaining.TotalMilliseconds));
+                }
+                // Check status again before declaring failure, even at the deadline.
             }
-            if (!(svc.Status == ServiceControllerStatus.Stopped || svc.Status == ServiceControllerStatus.StopPending))
-            {
-                svc.Stop();
-            }
-            svc.WaitForStatus(ServiceControllerStatus.Stopped, timeout);
+        }
+
+        private static System.ServiceProcess.TimeoutException CreateStopTimeoutException(string serviceName, Exception innerException)
+        {
+            var message = $"Timed out waiting for service {serviceName} to stop";
+            return innerException == null
+                ? new System.ServiceProcess.TimeoutException(message)
+                : new System.ServiceProcess.TimeoutException(message, innerException);
         }
 
         /// <summary>
