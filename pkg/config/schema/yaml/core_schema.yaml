@@ -7164,8 +7164,8 @@ properties:
         default: true
         comment: |-
           The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
-          process_manager.enabled, installs that do not ship ADP (IoT, Heroku, standalone DogStatsD), and
-          containers whose entrypoint does not start ADP next to the core Agent.
+          process_manager.enabled, Windows containers, and installs that do not ship ADP (IoT, Heroku,
+          standalone DogStatsD).
       experimental:
         node_type: section
         type: object
