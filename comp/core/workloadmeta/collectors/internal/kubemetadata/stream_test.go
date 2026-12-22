@@ -10,6 +10,8 @@ package kubemetadata
 import (
 	"context"
 	"maps"
+	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,13 +19,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/datadog-agent/comp/core"
+	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	taggercollectors "github.com/DataDog/datadog-agent/comp/core/tagger/collectors"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
+	pkgapiutil "github.com/DataDog/datadog-agent/pkg/api/util"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -1814,5 +1822,47 @@ func makePodUnsetEvent(uid string) workloadmeta.Event {
 				ID:   uid,
 			},
 		},
+	}
+}
+
+type hostnameServer struct {
+	pb.UnimplementedAgentServer
+}
+
+func (hostnameServer) GetHostname(context.Context, *pb.HostnameRequest) (*pb.HostnameReply, error) {
+	return &pb.HostnameReply{Hostname: strings.Repeat("a", 2048)}, nil
+}
+
+func TestDialDCA_MaxMessageSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxMessageSize int
+		expected       codes.Code
+	}{
+		"above message size": {4096, codes.OK},
+		"below message size": {1024, codes.ResourceExhausted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ipcComp := ipcmock.New(t)
+			server := grpc.NewServer(grpc.Creds(credentials.NewTLS(ipcComp.GetTLSServerConfig())))
+			pb.RegisterAgentServer(server, hostnameServer{})
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			go func() { _ = server.Serve(lis) }()
+			t.Cleanup(server.Stop)
+
+			cfg := configmock.New(t)
+			cfg.SetInTest("agent_ipc.grpc_metadata_max_message_size", tc.maxMessageSize)
+			cfg.SetInTest("cluster_agent.url", "https://"+lis.Addr().String())
+			pkgapiutil.TestOnlyResetCrossNodeClientTLSConfig()
+			t.Cleanup(pkgapiutil.TestOnlyResetCrossNodeClientTLSConfig)
+			pkgapiutil.SetCrossNodeClientTLSConfig(ipcComp.GetTLSClientConfig())
+
+			conn, err := dialDCA(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+
+			_, err = pb.NewAgentClient(conn).GetHostname(t.Context(), &pb.HostnameRequest{})
+			require.Equal(t, tc.expected, status.Code(err), "%v", err)
+		})
 	}
 }

@@ -87,13 +87,12 @@ type server struct {
 }
 
 func (s *server) BuildServer() http.Handler {
-	// `agent_ipc.grpc_max_message_size` is the canonical setting; the older
-	// `cluster_agent.cluster_tagger.grpc_max_message_size` is deprecated but still honoured
-	// for backwards compatibility. Use the larger of the two so neither setting can
-	// silently shrink the limit.
+	// `agent_ipc.grpc_max_message_size` caps every service on this server, and
+	// `agent_ipc.grpc_metadata_max_message_size` the metadata streams. Use the larger of
+	// the two so neither setting can silently shrink the limit.
 	ipcMaxMessageSize := s.configComp.GetInt("agent_ipc.grpc_max_message_size")
-	legacyMaxMessageSize := s.configComp.GetInt("cluster_agent.cluster_tagger.grpc_max_message_size")
-	maxMessageSize := max(ipcMaxMessageSize, legacyMaxMessageSize)
+	metadataMaxMessageSize := s.configComp.GetInt("agent_ipc.grpc_metadata_max_message_size")
+	maxMessageSize := max(ipcMaxMessageSize, metadataMaxMessageSize)
 
 	// Use the convenience function that combines metrics and auth interceptors
 	opts := grpcutil.ServerOptionsWithMetricsAndAuth(
@@ -118,11 +117,11 @@ func (s *server) BuildServer() http.Handler {
 	}
 
 	// The tagger and workloadmeta servers chunk their batches up to a per-event size cap.
-	// They are tuned around the legacy `cluster_agent.cluster_tagger.grpc_max_message_size`
+	// They are tuned around `agent_ipc.grpc_metadata_max_message_size`
 	// (4 MiB by default), so derive the chunk size from that key and not the much larger
 	// `agent_ipc.grpc_max_message_size` introduced for configstream — bumping the server
 	// frame size shouldn't silently grow tagger/wmeta batch sizes.
-	maxEventSize := s.configComp.GetInt("cluster_agent.cluster_tagger.grpc_max_message_size") / 2
+	maxEventSize := s.configComp.GetInt("agent_ipc.grpc_metadata_max_message_size") / 2
 	grpcServer := googleGrpc.NewServer(opts...)
 	pb.RegisterAgentServer(grpcServer, &agentServer{hostname: s.hostname})
 	pb.RegisterAgentSecureServer(grpcServer, &serverSecure{

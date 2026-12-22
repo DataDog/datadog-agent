@@ -219,24 +219,6 @@ properties:
           keda) on their pods, containers and KSM metrics. The Cluster Agent
           needs permissions to list and watch these autoscaler resources. It
           also collects pods, which uses more memory on large clusters.
-  cluster_tagger:
-    node_type: section
-    type: object
-    properties:
-      grpc_max_message_size:
-        node_type: setting
-        type: integer
-        default: 4194304
-        comment: |-
-          partially deprecated: `agent_ipc.grpc_max_message_size` should now be used for configuring the maximum gRPC
-          message size on the agent IPC server
-
-          this is still used directly for determining the chunking behavior of messages sent from the remote tagger and
-          remote workloadmeta, to preserve existing behavior until we can better unify chunking behavior across all the
-          gRPC services on the IPC endpoint.
-
-          if this value is larger than `agent_ipc.grpc_max_message_size`, it will still be honoured by the agent gRPC
-          server instead of `agent_ipc.grpc_max_message_size`.
   cmd_port:
     node_type: setting
     type: integer
