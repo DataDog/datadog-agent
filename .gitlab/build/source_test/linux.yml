@@ -62,12 +62,12 @@ tests_serverless-init:
     - !reference [.except_light_pipeline]
     - when: on_success
   before_script:
-    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     # TODO: remove once Bazel is used to test the Agent
     - dda inv -- -e schema.codegen
   script:
     - go test -tags "serverless,otlp,test" ./cmd/serverless-init/.
+  after_script: []
 
 tests_serverless-init-logs:
   extends: [.linux_x64, .linux_tests]
@@ -77,12 +77,12 @@ tests_serverless-init-logs:
     - !reference [.except_light_pipeline]
     - when: on_success
   before_script:
-    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
     # TODO: remove once Bazel is used to test the Agent
     - dda inv -- -e schema.codegen
   script:
     - go test -tags "serverless,otlp,test" ./comp/logs/agent/impl/.
+  after_script: []
 
 # Check consistency of go.mod file with project imports
 go_mod_tidy_check:
