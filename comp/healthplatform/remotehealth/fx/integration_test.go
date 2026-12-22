@@ -5,7 +5,7 @@
 
 //go:build test
 
-package remotehealthimpl_test
+package fx_test
 
 import (
 	"context"

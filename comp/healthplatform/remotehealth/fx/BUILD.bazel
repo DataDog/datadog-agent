@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "fx",
@@ -8,5 +9,48 @@ go_library(
     deps = [
         "//comp/healthplatform/remotehealth/impl",
         "//pkg/util/fxutil",
+    ],
+)
+
+dd_agent_go_test(
+    name = "fx_test",
+    srcs = ["integration_test.go"],
+    deps = [
+        ":fx",
+        "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/mock",
+        "//comp/core/ipc/def",
+        "//comp/core/ipc/mock",
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
+        "//comp/core/remoteagent/helper",
+        "//comp/core/remoteagentregistry/def",
+        "//comp/core/remoteagentregistry/fx",
+        "//comp/core/secrets/fx-noop",
+        "//comp/core/telemetry/mock",
+        "//comp/def",
+        "//comp/healthplatform/issueregistry/fx",
+        "//comp/healthplatform/issueregistry/utils/selfident",
+        "//comp/healthplatform/issues",
+        "//comp/healthplatform/issues/gpuenvironment",
+        "//comp/healthplatform/issues/gpuenvironment/sysprobedata",
+        "//comp/healthplatform/remotehealth/def",
+        "//comp/healthplatform/store/def",
+        "//comp/healthplatform/store/fx",
+        "//comp/healthplatform/store/remote/fx-noop",
+        "//pkg/config/env",
+        "//pkg/proto/pbgo/core",
+        "//pkg/proto/pbgo/healthprovider",
+        "//pkg/util/flavor",
+        "//pkg/util/fxutil",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//proto",
+        "@org_uber_go_fx//:fx",
     ],
 )
