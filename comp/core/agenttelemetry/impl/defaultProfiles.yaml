@@ -796,9 +796,13 @@ profiles:
     exclude:
       zero_metric: true
     metrics:
+      # `result` is `clean`, `skipped`, or the first finding. `skip_reason` says why a run was skipped, and is only
+      # populated when `result` is `skipped`. It comes from a closed set of constants; see `skipReason` in
+      # `comp/dataplane/preflightmode/impl/report.go`.
       - name: data_plane.preflight_mode_result
         preserve_tags:
           - result
+          - skip_reason
       # See `TestFindingsAreAllowlisted` in `comp/dataplane/preflightmode/impl/report_test.go` for the fixed set
       # of values that we expect to have for the `finding` tag.
       #
