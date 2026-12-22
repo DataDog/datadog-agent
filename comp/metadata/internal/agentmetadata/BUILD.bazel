@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "data.go",
         "payload.go",
+        "trim.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata",
     visibility = ["//visibility:public"],
@@ -15,6 +16,7 @@ go_library(
         "//comp/core/log/def",
         "//pkg/config/model",
         "//pkg/serializer/marshaler",
+        "//pkg/serializer/sizeguard",
         "//pkg/util/flavor",
         "//pkg/util/installinfo",
         "//pkg/util/scrubber",
@@ -25,17 +27,23 @@ go_library(
 
 dd_agent_go_test(
     name = "agentmetadata_test",
-    srcs = ["data_test.go"],
+    srcs = [
+        "data_test.go",
+        "trim_test.go",
+    ],
     embed = [":agentmetadata"],
     deps = [
         "//comp/core/config",
         "//comp/core/hostname/hostnameinterface/mock",
         "//comp/core/log/mock",
         "//pkg/config/model",
+        "//pkg/serializer/sizeguard",
         "//pkg/util/flavor",
         "//pkg/util/installinfo",
         "//pkg/util/scrubber",
         "//pkg/version",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@in_yaml_go_yaml_v3//:yaml",
     ],
 )
