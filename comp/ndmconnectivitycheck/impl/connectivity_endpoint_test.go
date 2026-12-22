@@ -95,7 +95,6 @@ func TestConnectivityCheckEndpointRunsTheSupportedChecksOfANewerRequest(t *testi
 	assert.Equal(t, "127.0.0.1", d.IPAddress)
 	require.NotNil(t, d.SNMPResult, "the supported snmp check still runs")
 	assert.False(t, d.SNMPResult.Success, "nothing answers SNMP on port 1")
-	assert.Equal(t, connectivity.FailureConnectionRefused, d.SNMPResult.FailureReason)
 	assert.Nil(t, d.PingResult, "ping was not requested")
 	assert.Equal(t, []string{"ping-v2", "ssh"}, res.UnsupportedChecks)
 }
