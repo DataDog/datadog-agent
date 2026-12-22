@@ -32,7 +32,60 @@ def _install_tool(args):
         cmd.append('-x')
     cmd.append(tool)
     result = subprocess.run(cmd, cwd=path, env=env, capture_output=True, text=True)
+    if result.returncode != 0 and sys.platform == 'win32' and 'being used by another process' in result.stderr:
+        _dump_sharing_violation(tool, result.stderr)
     return path, tool, result.returncode, result.stdout, result.stderr
+
+
+def _dump_sharing_violation(tool, stderr):
+    """DEBUG (do not merge): print who holds a GOROOT file that `go install` could not open."""
+    import re
+    import time
+
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+
+    match = re.search(r'open (\S+): The process cannot access the file', stderr)
+    locked = match.group(1) if match else None
+    out = [f"=== DEBUG sharing violation for {tool}: {locked} at {time.strftime('%H:%M:%S')}"]
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion') as k:
+            build = winreg.QueryValueEx(k, 'CurrentBuildNumber')[0]
+            ubr = winreg.QueryValueEx(k, 'UBR')[0]
+        out.append(f"container registry build: 10.0.{build}.{ubr}; kernel: {sys.getwindowsversion()}")
+    except Exception as e:  # noqa: BLE001
+        out.append(f"build info failed: {e}")
+    if locked and psutil:
+        target = os.path.normcase(os.path.abspath(locked))
+        holders = []
+        for p in psutil.process_iter(['pid', 'name', 'create_time', 'cmdline']):
+            try:
+                files = [f.path for f in p.open_files()]
+            except Exception:  # noqa: BLE001
+                continue
+            same_dir = [f for f in files if os.path.normcase(f).startswith(os.path.dirname(target))]
+            if any(os.path.normcase(f) == target for f in files) or same_dir:
+                holders.append(f"pid={p.info['pid']} name={p.info['name']} cmd={p.info['cmdline']} files={same_dir[:5]}")
+        out.append(f"in-container processes with the file or its directory open: {holders or 'NONE'}")
+        # How long does the lock last? Retry the same kind of open (read, share read+write) for up to 90s.
+        start = time.monotonic()
+        while True:
+            try:
+                with open(locked, 'rb'):
+                    out.append(f"file opened OK after {time.monotonic() - start:.1f}s")
+                break
+            except PermissionError as e:
+                if time.monotonic() - start > 90:
+                    out.append(f"still locked after 90s: {e}")
+                    break
+                time.sleep(1)
+    if psutil:
+        out.append("process list: " + "; ".join(f"{p.info['pid']}:{p.info['name']}" for p in psutil.process_iter(['pid', 'name'])))
+    print("\n".join(out), flush=True)
 
 
 @task
