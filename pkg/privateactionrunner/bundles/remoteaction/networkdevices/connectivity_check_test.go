@@ -158,7 +158,7 @@ func TestConnectivityCheckHandlerForwardsTargetGroups(t *testing.T) {
 func TestConnectivityCheckHandlerAcceptsInputsFromANewerBackend(t *testing.T) {
 	client := &recordingIPCClient{
 		HTTPClient: ipcmock.New(t).GetClient(),
-		response:   []byte(`{"devices":[{"ipAddress":"10.0.0.1","pingResult":{"success":true,"failureReason":"none"}}]}`),
+		response:   []byte(`{"devices":[{"ipAddress":"10.0.0.1","pingResult":{"success":true,"failureReason":"none"}}],"unsupportedChecks":["ssh"]}`),
 	}
 	handler := NewConnectivityCheckHandler(encryptioncontext.NewStore(), client)
 
@@ -178,7 +178,9 @@ func TestConnectivityCheckHandlerAcceptsInputsFromANewerBackend(t *testing.T) {
 	require.NoError(t, json.Unmarshal(client.body, &sent))
 	require.Equal(t, []string{"ping", "ssh"}, sent.Checks, "the Agent decides which checks it supports")
 	require.Equal(t, []string{"10.0.0.1"}, sent.Targets)
-	require.Len(t, res.(*connectivity.Result).Devices, 1)
+	result := res.(*connectivity.Result)
+	require.Len(t, result.Devices, 1)
+	require.Equal(t, []string{"ssh"}, result.UnsupportedChecks, "the Agent's skipped checks reach the action output")
 }
 
 func TestSecretInputsIgnoreCredentialKindsThisAgentDoesNotKnow(t *testing.T) {

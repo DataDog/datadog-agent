@@ -95,5 +95,47 @@ func TestConnectivityCheckEndpointRunsTheSupportedChecksOfANewerRequest(t *testi
 	assert.Equal(t, "127.0.0.1", d.IPAddress)
 	require.NotNil(t, d.SNMPResult, "the supported snmp check still runs")
 	assert.False(t, d.SNMPResult.Success, "nothing answers SNMP on port 1")
+	assert.Equal(t, connectivity.FailureConnectionRefused, d.SNMPResult.FailureReason)
 	assert.Nil(t, d.PingResult, "ping was not requested")
+	assert.Equal(t, []string{"ping-v2", "ssh"}, res.UnsupportedChecks)
+}
+
+func TestConnectivityCheckEndpointReportsUnsupportedChecksOnlyWhenThereAreSome(t *testing.T) {
+	cases := map[string]struct {
+		body        string
+		unsupported []string
+	}{
+		"all checks known": {
+			body: `{"targets":["127.0.0.1"],"checks":["snmp"],"snmpOptions":{"port":1,"timeoutMs":200},` +
+				`"credentials":[{"id":"snmp-1","version":"2c","community":"public"}]}`,
+		},
+		"no checks": {
+			body: `{"targets":["127.0.0.1"],"checks":[]}`,
+		},
+		"only unknown checks": {
+			body:        `{"targets":["127.0.0.1"],"checks":["ssh","telnet","ssh"]}`,
+			unsupported: []string{"ssh", "telnet"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := newImpl(logmock.New(t))
+
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/agent/networkdevices/connectivity-check", strings.NewReader(tc.body))
+			c.ConnectivityCheckEndpointHandler()(w, r)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+			var raw map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+			if tc.unsupported == nil {
+				assert.NotContains(t, raw, "unsupportedChecks", "the field is omitted when every check is known")
+			} else {
+				var got []string
+				require.NoError(t, json.Unmarshal(raw["unsupportedChecks"], &got))
+				assert.Equal(t, tc.unsupported, got)
+			}
+		})
+	}
 }

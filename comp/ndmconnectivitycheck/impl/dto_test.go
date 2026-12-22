@@ -111,7 +111,7 @@ func TestUnsupportedChecksListsTheUnknownChecksInOrder(t *testing.T) {
 	assert.Nil(t, unsupportedChecks([]string{connectivity.CheckPing, connectivity.CheckSNMP}))
 	assert.Nil(t, unsupportedChecks(nil))
 	assert.Equal(t, []string{"ssh", "telnet", ""},
-		unsupportedChecks([]string{"ssh", connectivity.CheckPing, "telnet", connectivity.CheckSNMP, ""}))
+		unsupportedChecks([]string{"ssh", connectivity.CheckPing, "telnet", connectivity.CheckSNMP, "", "ssh"}))
 }
 
 func TestToProbeOptionsRejectsWhatTheEndpointAnswersWith400(t *testing.T) {

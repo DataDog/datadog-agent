@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe"
@@ -17,16 +18,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/networkdevices/connectivity"
 )
 
-// unsupportedChecks returns the checks this Agent does not know, in request
-// order. A newer backend can ask for checks that did not exist when this Agent
-// was built: they are skipped rather than failing the checks it does know.
+// unsupportedChecks returns the checks this Agent does not know, once each, in
+// request order. A newer backend can ask for checks that did not exist when
+// this Agent was built: they are skipped rather than failing the checks it
+// does know.
 func unsupportedChecks(checks []string) []string {
 	var unsupported []string
 	for _, check := range checks {
 		switch check {
 		case connectivity.CheckPing, connectivity.CheckSNMP:
 		default:
-			unsupported = append(unsupported, check)
+			if !slices.Contains(unsupported, check) {
+				unsupported = append(unsupported, check)
+			}
 		}
 	}
 	return unsupported
