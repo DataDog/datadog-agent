@@ -167,7 +167,7 @@ func TestKAIPodGroupParserTopologyConstraint(t *testing.T) {
 		},
 	}
 
-	podGroup := NewKAIPodGroupParser(false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	podGroup := NewKAIPodGroupParser(false, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 	assert.Equal(t, "cloud.provider.com/topology-block", podGroup.RequiredTopologyLevel)
 	assert.Equal(t, "cloud.provider.com/topology-rack", podGroup.PreferredTopologyLevel)
 }
