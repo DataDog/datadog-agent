@@ -21,6 +21,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/cmd/agent/common/signals"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
@@ -111,6 +112,13 @@ func (c *Config) Parse(data []byte) error {
 
 // Configure configures the agentprofiling check
 func (m *Check) Configure(senderManager sender.SenderManager, _ uint64, config, initConfig integration.Data, source string, provider string) error {
+	// The check can send flares to a support case and stop the Agent, so only a
+	// local configuration file may enable it. Reject before CommonConfigure so a
+	// rejected config cannot touch the sender keyed by the singleton check ID.
+	if provider != names.File {
+		return fmt.Errorf("the %s check only accepts configuration from local files, got provider %q", CheckName, provider)
+	}
+
 	err := m.CommonConfigure(senderManager, initConfig, config, source, provider)
 	if err != nil {
 		return err

@@ -32,11 +32,14 @@ import (
 )
 
 // hostInstallUsageAgentConfig turns on the host SBOM and its runtime usage
-// enrichment, which system-probe runs with CWS off.
+// enrichment, which system-probe runs with CWS off. The os analyzer alone keeps
+// the host scans to static paths: a languages scan logs /root as unreadable,
+// and its opens of executables count as runs.
 const hostInstallUsageAgentConfig = `sbom:
   enabled: true
   host:
     enabled: true
+    analyzers: ["os"]
   enrichment:
     usage:
       enabled: true
@@ -712,9 +715,9 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 // RapidFort analyzer, one of the OS analyzers, from dd-agent.
 const hiddenStaticDir = "/usr/share/rapidfort"
 
-// TestUnreadableStaticPath checks that the host scan names the directory that
-// hides a static path of the OS analyzers, and keeps /root quiet, which hides
-// root/buildinfo/content_manifests on every host.
+// TestUnreadableStaticPath checks that an OS-only host scan names the directory
+// that hides a static path of the OS analyzers, and keeps /root quiet, which
+// hides root/buildinfo/content_manifests from dd-agent.
 func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 	host := s.Env().RemoteHost
 	host.MustExecute(fmt.Sprintf("sudo install -d -m 0700 %[1]s && sudo touch %[1]s/curated.json", hiddenStaticDir))
@@ -726,8 +729,8 @@ func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		last := lines[len(lines)-1]
 		assert.Contains(c, last, strconv.Quote(hiddenStaticDir))
-		assert.NotContains(c, last, strconv.Quote("/root"))
-	}, 10*time.Minute, 15*time.Second, "the Agent never logged %s as unreadable", hiddenStaticDir)
+		assert.NotRegexp(c, `"/root[/"]`, last)
+	}, 10*time.Minute, 15*time.Second, "no host scan logged %s as unreadable with /root quiet", hiddenStaticDir)
 }
 
 // The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a

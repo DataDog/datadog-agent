@@ -1,0 +1,19 @@
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
+
+# rc-x509-ffi and the libdd-rc crates it uses resolve from crates.io in the
+# Agent's root Cargo workspace (see deps/libdd_rc/Cargo.toml). rc-x509-ffi 0.2.0
+# implements the C ABI of the libdd-rc Go module ffi-hosts/go/v0.4.0 in go.mod,
+# which ships the matching header; keep both versions in sync.
+crate.annotation(
+    # prost-build passes PROTOC_INCLUDE to protoc as an include directory for
+    # protobuf's well-known types.
+    build_script_env = {
+        "PROTOC": "$(execpath @@//bazel/toolchains/protoc:protoc)",
+        "PROTOC_INCLUDE": "$(execpath @@//deps/libdd_rc:protobuf_include)",
+    },
+    build_script_tools = [
+        "@@//bazel/toolchains/protoc:protoc",
+        "@@//deps/libdd_rc:protobuf_include",
+    ],
+    crate = "rc-x509-proto",
+)

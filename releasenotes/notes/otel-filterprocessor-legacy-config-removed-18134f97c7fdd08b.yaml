@@ -1,0 +1,37 @@
+---
+upgrade:
+  - |
+    The OpenTelemetry Collector components embedded in the Datadog Agent (DDOT) are
+    updated to v0.167.0. In this version, the ``filter`` processor no longer supports
+    the legacy ``include`` and ``exclude`` matchers under ``metrics``, ``logs`` and
+    ``spans`` (for example ``metrics.exclude.match_type`` and ``metric_names``).
+    A DDOT collector configuration that still uses them fails to start with an error
+    such as ``'metrics' has invalid keys: exclude``.
+
+    To check whether you are affected, look for ``include:`` or ``exclude:`` keys in
+    the ``filter`` processors of your OpenTelemetry Collector configuration. Rewrite
+    them as OTTL conditions with ``metric_conditions``, ``log_conditions`` or
+    ``trace_conditions``. For example:
+
+    .. code-block:: yaml
+
+        processors:
+          filter:
+            metrics:
+              exclude:
+                match_type: regexp
+                metric_names:
+                  - ^scrape_.*$
+
+    becomes:
+
+    .. code-block:: yaml
+
+        processors:
+          filter:
+            metric_conditions:
+              - IsMatch(metric.name, "^scrape_.*$")
+
+    See the `filter processor documentation <https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/filterprocessor>`_
+    for the full syntax. The filter processors that DDOT configures automatically are
+    already migrated and need no action.
