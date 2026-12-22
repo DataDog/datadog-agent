@@ -21,16 +21,41 @@ import (
 
 type podParser struct {
 	annotationsFilter []*regexp.Regexp
+	options           PodParserOptions
+}
+
+// PodParserOptions are the optional data the pod parsers collect
+type PodParserOptions struct {
+	// GPUTopology collects what the gpu_topology check needs: the GPU requests
+	// of every container and init container (ContainerResources.GPURequests).
+	// Off, the pod entities are unchanged, at no cost for the other pod store
+	// users.
+	GPUTopology bool
+}
+
+// SetGPURequests sets the GPU requests of a container with the GPUTopology
+// option.
+func (o PodParserOptions) SetGPURequests(c *workloadmeta.OrchestratorContainer, resources corev1.ResourceRequirements) {
+	if o.GPUTopology {
+		c.Resources.GPURequests = ContainerGPURequests(resources)
+	}
 }
 
 // NewPodParser creates and returns a pod parser based on annotations exclusion list
 func NewPodParser(annotationsExclude []string) (ObjectParser, error) {
+	return NewPodParserWithOptions(annotationsExclude, PodParserOptions{})
+}
+
+// NewPodParserWithOptions creates and returns a pod parser based on
+// annotations exclusion list, that also collects the optional data enabled in
+// options.
+func NewPodParserWithOptions(annotationsExclude []string, options PodParserOptions) (ObjectParser, error) {
 	filters, err := ParseFilters(annotationsExclude)
 	if err != nil {
 		return nil, err
 	}
 
-	return podParser{annotationsFilter: filters}, nil
+	return podParser{annotationsFilter: filters, options: options}, nil
 }
 
 // ResizePolicyFromContainerResizePolicy converts a container's resize policy rules to the
@@ -132,10 +157,10 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := parseCoreContainers(pod.Spec.Containers)
+	containersList := p.parseCoreContainers(pod.Spec.Containers)
 	var initContainersList []workloadmeta.OrchestratorContainer
 	if len(pod.Spec.InitContainers) > 0 {
-		initContainersList = parseCoreContainers(pod.Spec.InitContainers)
+		initContainersList = p.parseCoreContainers(pod.Spec.InitContainers)
 	}
 
 	conditions := ResizeConditionsFromPodConditions(pod.Status.Conditions)
@@ -170,11 +195,13 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 }
 
-func parseCoreContainers(containers []corev1.Container) []workloadmeta.OrchestratorContainer {
+func (p podParser) parseCoreContainers(containers []corev1.Container) []workloadmeta.OrchestratorContainer {
 	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
 	for i := range containers {
 		c := &containers[i]
-		list = append(list, OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy))
+		container := OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy)
+		p.options.SetGPURequests(&container, c.Resources)
+		list = append(list, container)
 	}
 	return list
 }

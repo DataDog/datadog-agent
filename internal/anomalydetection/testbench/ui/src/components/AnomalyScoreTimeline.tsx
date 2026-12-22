@@ -10,7 +10,7 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api/client';
-import type { ScoreState, ScoreBucket, ScorerConfig, SeverityEvent, LateBehavior } from '../api/client';
+import type { ScoreState, ScoreBucket, ScorerConfig, SeverityEvent, LateBehavior, ScopedTimelineRow, ScoringAlgorithm } from '../api/client';
 import type { PhaseMarker } from './ChartWithAnomalyDetails';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -109,6 +109,11 @@ interface TimeRange {
 
 export type ScorerTimeMode = 'reordered' | 'detection' | 'change-point';
 
+const SCORING_ALGORITHMS: { id: ScoringAlgorithm; label: string }[] = [
+  { id: 'max_weight_saturation', label: 'Max-weight (default)' },
+  { id: 'mean_saturation', label: 'Mean' },
+];
+
 const REORDER_PRESETS = [0, 300, 600, 1800] as const;
 const DEFAULT_REORDER_WINDOW_SECS = 600;
 
@@ -116,6 +121,8 @@ export function AnomalyScoreTimeline({
   scenarioDataVersion,
   timeMode,
   onTimeModeChange,
+  scoringAlgorithm,
+  onScoringAlgorithmChange,
   reorderWindow,
   onReorderWindowChange,
   lateBehavior,
@@ -125,10 +132,15 @@ export function AnomalyScoreTimeline({
   hoveredEvent,
   onTimeRangeChange,
   onScoreState,
+  selectedScope = 'global',
+  onScopeChange,
+  scopeRows = [],
 }: {
   scenarioDataVersion: number;
   timeMode: ScorerTimeMode;
   onTimeModeChange: (mode: ScorerTimeMode) => void;
+  scoringAlgorithm: ScoringAlgorithm | null;
+  onScoringAlgorithmChange: (algorithm: ScoringAlgorithm) => void;
   reorderWindow: number | null;
   onReorderWindowChange: (secs: number | null) => void;
   lateBehavior: LateBehavior | null;
@@ -138,6 +150,9 @@ export function AnomalyScoreTimeline({
   hoveredEvent?: SeverityEvent | null;
   onTimeRangeChange?: (range: TimeRange | null) => void;
   onScoreState?: (ss: ScoreState | null) => void;
+  selectedScope?: string;
+  onScopeChange?: (scope: string) => void;
+  scopeRows?: ScopedTimelineRow[];
 }) {
   const [scoreState, setScoreState] = useState<ScoreState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -181,12 +196,13 @@ export function AnomalyScoreTimeline({
       }
       setCapturedConfig(original.config);
       const config = { ...original.config, cooldown_secs: original.cooldown_secs! };
+      config.scoring_algorithm = scoringAlgorithm ?? config.scoring_algorithm ?? 'max_weight_saturation';
       if (timeMode === 'reordered') {
         config.anomaly_reordering_window_secs =
           reorderWindow ?? config.anomaly_reordering_window_secs ?? DEFAULT_REORDER_WINDOW_SECS;
         config.late_anomaly_behavior = lateBehavior ?? config.late_anomaly_behavior ?? 'clamp';
       }
-      return api.replayScores(config, timeMode);
+      return api.replayScores(config, timeMode, selectedScope);
     });
     request
       .then(st => {
@@ -202,7 +218,7 @@ export function AnomalyScoreTimeline({
         if (requestID === requestIDRef.current) setLoading(false);
       });
     return () => { requestIDRef.current += 1; };
-  }, [scenarioDataVersion, timeMode, reorderWindow, lateBehavior, onScoreState]);
+  }, [scenarioDataVersion, timeMode, scoringAlgorithm, reorderWindow, lateBehavior, selectedScope, onScoreState]);
 
   const allBuckets = scoreState?.buckets ?? [];
   const allEvents = scoreState?.events ?? [];
@@ -217,6 +233,17 @@ export function AnomalyScoreTimeline({
   const effectiveWindow =
     reorderWindow ?? capturedConfig?.anomaly_reordering_window_secs ?? DEFAULT_REORDER_WINDOW_SECS;
   const effectiveBehavior = lateBehavior ?? capturedConfig?.late_anomaly_behavior ?? 'clamp';
+  const effectiveAlgorithm = scoringAlgorithm ?? capturedConfig?.scoring_algorithm ?? 'max_weight_saturation';
+
+  const changeScoringAlgorithm = useCallback((algorithm: ScoringAlgorithm) => {
+    if (algorithm === effectiveAlgorithm) return;
+    requestIDRef.current += 1;
+    setScoreState(null);
+    onScoreState?.(null);
+    setError(null);
+    setLoading(false);
+    onScoringAlgorithmChange(algorithm);
+  }, [effectiveAlgorithm, onScoreState, onScoringAlgorithmChange]);
 
   const changeTimeMode = useCallback((mode: ScorerTimeMode) => {
     if (mode === timeMode) return;
@@ -430,6 +457,37 @@ export function AnomalyScoreTimeline({
       </div>
 
       <div className="flex items-center gap-3 mb-3 flex-wrap">
+        {onScopeChange && (
+          <div className="flex items-center gap-1.5 mr-2">
+            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Scope</span>
+            <div className="relative group">
+              <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-slate-600 text-[9px] text-slate-400 cursor-help">
+                ?
+              </span>
+              <div className="hidden group-hover:block absolute left-0 top-5 z-20 w-72 p-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] text-slate-300 shadow-xl space-y-1">
+                <div><span className="text-slate-200 font-medium">Global:</span> All anomalies combined (legacy global scorer).</div>
+                <div><span className="text-slate-200 font-medium">All services:</span> All service-scoped anomalies combined.</div>
+                <div><span className="text-slate-200 font-medium">Host:</span> Host-level metrics deduplicated by metric name.</div>
+                <div><span className="text-slate-200 font-medium">Workload:</span> Untagged workload/container metrics and logs.</div>
+                <div><span className="text-slate-200 font-medium">service:&lt;name&gt;:</span> Anomalies for that specific service.</div>
+              </div>
+            </div>
+            <select
+              value={selectedScope}
+              onChange={(e) => onScopeChange(e.target.value)}
+              className="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+            >
+              <option value="global">Global (all anomalies)</option>
+              <option value="services">All services</option>
+              {scopeRows.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.kind === 'service' ? `service:${row.label}` : row.label} ({row.anomaly_count}
+                  {row.max_level === 2 ? ' · High' : row.max_level === 1 ? ' · Med' : ''})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Timing</span>
         <div className="inline-flex rounded-md border border-slate-600 overflow-hidden">
           <button
@@ -517,10 +575,29 @@ export function AnomalyScoreTimeline({
         </div>
       )}
 
+      <div className="flex items-center gap-3 mb-3 flex-wrap">
+        <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Algorithm</span>
+        <div className="inline-flex rounded-md border border-slate-600 overflow-hidden">
+          {SCORING_ALGORITHMS.map(algo => (
+            <button
+              key={algo.id}
+              type="button"
+              onClick={() => changeScoringAlgorithm(algo.id)}
+              className={`px-2.5 py-1 text-xs transition-colors ${
+                effectiveAlgorithm === algo.id ? 'bg-cyan-700 text-white' : 'text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {algo.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Read-only config */}
       <div className="grid grid-cols-2 gap-x-8 gap-y-2 mb-3">
         <div className="space-y-1.5">
           <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Signal</div>
+          <ConfigRow label="Algorithm" value={effectiveAlgorithm} color="#38bdf8" />
           <ConfigRow label="EWMA α" value={cfg.alpha.toFixed(3)} color="#67e8f9" />
           <ConfigRow label="Count saturation k" value={`k=${cfg.saturation_k}`} color="#f97316" />
         </div>

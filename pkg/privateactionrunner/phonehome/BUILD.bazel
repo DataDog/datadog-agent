@@ -10,6 +10,8 @@ go_library(
         "logging.go",
         "scope.go",
         "source.go",
+        "supervisor_unix.go",
+        "supervisor_windows.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/phonehome",
     visibility = ["//visibility:public"],
@@ -27,11 +29,77 @@ go_library(
         "//pkg/util/http",
         "//pkg/util/log",
         "@com_github_benbjohnson_clock//:clock",
-        "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
-        "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//status",
-    ],
+    ] + select({
+        "@rules_go//go/platform:aix": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:android": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:dragonfly": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:freebsd": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:illumos": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:js": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:netbsd": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:openbsd": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:osx": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:plan9": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:qnx": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:solaris": [
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+        ],
+        "@rules_go//go/platform:windows": [
+            "@com_github_microsoft_go_winio//:go-winio",
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//credentials/insecure",
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 dd_agent_go_test(
@@ -44,6 +112,8 @@ dd_agent_go_test(
         "logging_test.go",
         "source_test.go",
         "supervisor_recovery_test.go",
+        "supervisor_unix_test.go",
+        "supervisor_windows_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":phonehome"],
@@ -233,6 +303,14 @@ dd_agent_go_test(
             "@org_golang_google_grpc//codes",
             "@org_golang_google_grpc//status",
             "@org_golang_google_protobuf//proto",
+        ],
+        "@rules_go//go/platform:windows": [
+            "//pkg/privateactionrunner",
+            "//pkg/proto/pbgo/procmgr",
+            "@com_github_microsoft_go_winio//:go-winio",
+            "@org_golang_google_grpc//:grpc",
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
         ],
         "//conditions:default": [],
     }),

@@ -17,14 +17,12 @@ func TestProcessCacheRemoveLeaderRemovesThreads(t *testing.T) {
 	tc := NewProcessCache()
 
 	// pids 0 and 1 are the indices of the thread slice below, and must survive
-	tc.Add(1, NewProcess(1))
+	tc.Add(1, &Process{Pid: 1, Tgid: 1})
 
-	leader := NewProcess(100)
+	leader := &Process{Pid: 100, Tgid: 100}
 	tc.Add(leader.Pid, leader)
 	for _, pid := range []int{101, 102} {
-		thread := NewProcess(pid)
-		thread.Tgid = leader.Tgid
-		tc.Add(pid, thread)
+		tc.Add(pid, &Process{Pid: pid, Tgid: leader.Tgid})
 	}
 
 	tc.Remove(leader)

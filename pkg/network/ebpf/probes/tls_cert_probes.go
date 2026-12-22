@@ -31,6 +31,9 @@ const (
 	// SSLWriteExRetprobe traces the return of SSL_write_ex
 	SSLWriteExRetprobe ProbeFuncName = "uretprobe__SSL_write_ex"
 
+	// SSLFreeProbe traces SSL_free, to remove the freed SSL's handshake states
+	SSLFreeProbe ProbeFuncName = "uprobe__SSL_free"
+
 	// cert serialization probes -- these catch the actual certificate data
 
 	// I2DX509Probe traces i2d_X509
@@ -57,4 +60,10 @@ const (
 
 	// SSLCertInfoMap associates cert IDs with certificate data
 	SSLCertInfoMap BPFMapName = "ssl_cert_info"
+
+	// SSLCertLastSeenMap holds when each cert ID was last published or seen by userspace
+	SSLCertLastSeenMap BPFMapName = "ssl_cert_last_seen"
+
+	// SSLCertScratchMap is per-CPU scratch space for parsing certificates
+	SSLCertScratchMap BPFMapName = "ssl_cert_scratch"
 )

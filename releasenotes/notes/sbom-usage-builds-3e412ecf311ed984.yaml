@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The runtime usage enrichment of the host SBOM credits each run to the
+    build of the package that ran. After an upgrade, the installed build
+    reads unused until it runs, and while a process still runs the build the
+    upgrade replaced, the installed build names it in the
+    ``datadog:usage:RunningReplaced`` property.

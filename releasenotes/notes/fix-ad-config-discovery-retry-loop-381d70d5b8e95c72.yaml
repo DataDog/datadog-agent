@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix Autodiscovery configuration discovery probes that could keep running
+    every 10 seconds after reaching their retry limit, until the container
+    was removed. This affected integrations whose ``auto_conf.yaml`` uses
+    ``discovery``, when a container was updated while a discovery retry was
+    pending.

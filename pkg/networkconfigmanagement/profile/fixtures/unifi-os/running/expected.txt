@@ -1,0 +1,105 @@
+{
+  "firewall/filter": {
+    "rules": [
+      {
+        "action": "accept",
+        "description": "Allow established/related",
+        "id": 1000
+      }
+    ]
+  },
+  "interfaces": [
+    {
+      "identification": {
+        "id": "eth0",
+        "mac": "00:11:22:33:44:55",
+        "type": "ethernet"
+      },
+      "addresses": [
+        {
+          "cidr": "192.0.2.1/24"
+        }
+      ]
+    },
+    {
+      "identification": {
+        "id": "wgclt0",
+        "type": "wireguard"
+      },
+      "wireguard": {
+        "privateKey": "<secret hidden>",
+        "publicKey": "cHVibGljLWtleS1leGFtcGxlLTAxMjM0NTY3ODlhYg==",
+        "peers": [
+          {
+            "publicKey": "cGVlci1wdWJsaWMta2V5LWV4YW1wbGUtMDEyMzQ1Njc=",
+            "presharedKey": "<secret hidden>"
+          }
+        ]
+      }
+    }
+  ],
+  "services": {
+    "cloud": {
+      "token": "<secret hidden>",
+      "apiKey": "<secret hidden>"
+    },
+    "dpiModule": {
+      "fingerprinting": {
+        "wifiListener": {
+          "enabled": true,
+          "key": "<secret hidden>"
+        }
+      }
+    },
+    "ipsec": {
+      "tunnels": [
+        {
+          "name": "site-to-site-example",
+          "preSharedKey": "<secret hidden>",
+          "psk": "<secret hidden>"
+        }
+      ]
+    },
+    "openvpn": {
+      "passphrase": "<secret hidden>",
+      "passPhrase": "<secret hidden>"
+    },
+    "radius": {
+      "secret": "<secret hidden>",
+      "sharedSecret": "<secret hidden>",
+      "emptySecret": "",
+      "secondary": {
+        "secret": ""
+      }
+    },
+    "snmp": {
+      "enabled": true,
+      "community": "<secret hidden>",
+      "communityString": "<secret hidden>",
+      "users": [
+        {
+          "username": "lab-snmp-user",
+          "authPassPhrase": "<secret hidden>",
+          "privacyPassPhrase": "<secret hidden>",
+          "authPassword": "<secret hidden>",
+          "privPassword": "<secret hidden>"
+        }
+      ]
+    }
+  },
+  "system": {
+    "hostname": "udm-pro.example.local",
+    "timezone": "UTC",
+    "users": [
+      {
+        "username": "admin",
+        "password": "<secret hidden>"
+      },
+      {
+        "username": "readonly",
+        "password": ""
+      }
+    ]
+  },
+  "versionFormat": "2"
+}

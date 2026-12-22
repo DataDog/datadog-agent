@@ -298,8 +298,7 @@ func appendModuleComponentTypes(t *testing.T, componentTypes []reflect.Type, pro
 func getComponents(t *testing.T, mainType reflect.Type) []reflect.Type {
 	if isFxOutType(mainType) {
 		var types []reflect.Type
-		for i := 0; i < mainType.NumField(); i++ {
-			field := mainType.Field(i)
+		for field := range mainType.Fields() {
 			fieldType := field.Type
 
 			// Ignore fx groups because returning an instance of
@@ -324,8 +323,8 @@ func getComponents(t *testing.T, mainType reflect.Type) []reflect.Type {
 
 func isFxOutType(t reflect.Type) bool {
 	if t.Kind() == reflect.Struct {
-		for i := 0; i < t.NumField(); i++ {
-			fieldType := t.Field(i).Type
+		for field := range t.Fields() {
+			fieldType := field.Type
 			if fieldType == fxOutType {
 				return true
 			}

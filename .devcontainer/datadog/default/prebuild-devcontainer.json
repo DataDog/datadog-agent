@@ -1,9 +1,9 @@
 {
   // Trigger build: 2026-09-22 10:00
   "name": "Datadog Agent Development Container",
-  "image": "registry.ddbuild.io/ci/datadog-agent-buildimages/dev-env-workspace:v159047240-29e0dbb0",
+  "image": "registry.ddbuild.io/ci/datadog-agent-buildimages/dev-env-workspace:v162717411-ea3553dc",
   "features": {
-    "registry.ddbuild.io/workspaces/features/claude-code:0.1.136903543": {},
+    "registry.ddbuild.io/workspaces/features/claude-code:0.1.160706493": {},
     "registry.ddbuild.io/workspaces/features/trajectory:0.2.142808538": {},
     "registry.ddbuild.io/workspaces/features/codex:0.1.140632266": {},
     "registry.ddbuild.io/workspaces/features/pi:0.1.144713203": {},

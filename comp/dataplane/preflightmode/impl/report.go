@@ -28,10 +28,39 @@ const (
 	findingWarningsInLog finding = "warnings_in_log" // ADP logged a warning we did not cause
 	findingOutputDropped finding = "output_dropped"  // the capture buffer overflowed
 	findingInterrupted   finding = "interrupted"     // the Agent shut down mid-run
+
+	// findingConfigAdvisory is an operator configuration choice or problem that ADP logged and that
+	// the Core Agent handles the same way, or that ADP handles safely. It is reported on the
+	// finding metric but never becomes the run's result, because it does not show that ADP would
+	// behave worse than the Agent. See expectedAdvisories.
+	findingConfigAdvisory finding = "config_advisory"
 )
 
 // resultClean is the result label used when a run produced no findings at all.
 const resultClean = "clean"
+
+// resultSkipped is the result label used when the pre-flight could not run in this environment
+// for a known, expected reason. The reason is reported in labelSkipReason.
+//
+// A skip is not a finding: it says nothing about whether ADP would start, only that the pre-flight
+// could not find out. It is reported rather than silently dropped so that the hosts the pre-flight
+// cannot cover stay visible in fleet telemetry, and are not mistaken for clean ones.
+const resultSkipped = "skipped"
+
+// skipReason is a bounded enum describing why a run was skipped. Values are shipped as a
+// telemetry label, so the set is closed and code-defined.
+type skipReason string
+
+const (
+	// skipReasonNoWritableDir means no candidate directory could hold the working directory: run_path
+	// and every fallback were read-only or denied access. See prepareWorkDir.
+	skipReasonNoWritableDir skipReason = "no_writable_dir"
+)
+
+// allSkipReasons exists so a test can assert the set has not grown unnoticed.
+var allSkipReasons = []skipReason{
+	skipReasonNoWritableDir,
+}
 
 // allFindings exists so a test can assert the set has not grown without the agent telemetry
 // profile being updated to match.
@@ -44,6 +73,7 @@ var allFindings = []finding{
 	findingWarningsInLog,
 	findingOutputDropped,
 	findingInterrupted,
+	findingConfigAdvisory,
 }
 
 // Metric and label names. These are duplicated in the agent telemetry profile in
@@ -58,6 +88,9 @@ const (
 
 	labelResult  = "result"
 	labelFinding = "finding"
+	// labelSkipReason carries why a run was skipped, and is only populated when the result is
+	// resultSkipped. See skipReason.
+	labelSkipReason = "skip_reason"
 	// labelSourceFile and labelSourceLine carry the log site a finding came from, and are only
 	// populated for the findings that come from an ADP log record. See sourceLocation.
 	labelSourceFile = "source_file"
@@ -106,7 +139,13 @@ type outcome struct {
 	findings        []finding
 	records         []logRecord // parsed ADP output; local only
 	spawn           spawnFailure
+	skipped         skipReason // empty unless the run was skipped
 	durationSeconds float64
+}
+
+// skip records that the run was skipped for the given reason.
+func (o *outcome) skip(reason skipReason) {
+	o.skipped = reason
 }
 
 // add records a finding, ignoring duplicates.
@@ -136,16 +175,18 @@ func (o *outcome) spawnLabels(f finding) (string, string) {
 
 // reportedLocations returns the log sites the finding is reported with, one point each.
 //
-// Only the two log findings have a location at all: every other finding is something the
+// Only the log findings have a location at all: every other finding is something the
 // pre-flight itself observed about the process, not something ADP logged from a known place in
 // its source.
 func (o *outcome) reportedLocations(f finding) []sourceLocation {
 	var locations []sourceLocation
 	switch f {
 	case findingErrorsInLog:
-		locations = locationsOf(o.records, isError)
+		locations = locationsOf(o.records, isUnexpectedError)
 	case findingWarningsInLog:
 		locations = locationsOf(o.records, isUnexpectedWarning)
+	case findingConfigAdvisory:
+		locations = locationsOf(o.records, isAdvisory)
 	default:
 		return []sourceLocation{locationNone}
 	}
@@ -209,20 +250,27 @@ func capLocations(locations []sourceLocation, limit int) []sourceLocation {
 	return capped
 }
 
-// result is the single value reported for the run. The first finding wins, since findings are
-// recorded in the order they occur and the earliest is the most explanatory.
+// result is the single value reported for the run. A skipped run reports resultSkipped. Otherwise
+// the first finding wins, since findings are recorded in the order they occur and the earliest is
+// the most explanatory. An advisory is passed over, so a run whose only finding is an advisory is
+// clean.
 func (o *outcome) result() string {
-	if len(o.findings) == 0 {
-		return resultClean
+	if o.skipped != "" {
+		return resultSkipped
 	}
-	return string(o.findings[0])
+	for _, f := range o.findings {
+		if f != findingConfigAdvisory {
+			return string(f)
+		}
+	}
+	return resultClean
 }
 
 // reporter ships the outcome of a preflight mode run.
 //
-// What reaches Datadog stays bounded: the result, finding, spawn stage and spawn error labels
-// come from constants, and the only values read out of ADP's output are the log site a finding
-// came from — a file path and a line number, which ADP's logger fills in from file!() and
+// What reaches Datadog stays bounded: the result, skip reason, finding, spawn stage and spawn
+// error labels come from constants, and the only values read out of ADP's output are the log
+// site a finding came from — a file path and a line number, which ADP's logger fills in from file!() and
 // line!(), so they are compile-time constants of its build rather than anything
 // operator-controlled — and, for a few known log sites, the config key or worker name the record
 // names. Those come from closed, code-determined sets; see subjectTargets. All of them are
@@ -239,8 +287,8 @@ type reporter struct {
 func newReporter(log logcomp.Component, tlm telemetry.Component) *reporter {
 	return &reporter{
 		log: log,
-		result: tlm.NewCounter(telemetrySubsystem, metricResult, []string{labelResult},
-			"Outcome of the most recent Agent Data Plane preflight-mode run"),
+		result: tlm.NewCounter(telemetrySubsystem, metricResult, []string{labelResult, labelSkipReason},
+			"Outcome of the most recent Agent Data Plane preflight-mode run, tagged with the reason when the run was skipped"),
 		finding: tlm.NewCounter(telemetrySubsystem, metricFinding,
 			[]string{labelFinding, labelSourceFile, labelSourceLine, labelConfigKey, labelWorkerName, labelSpawnStage, labelSpawnError},
 			"Individual problems observed during an Agent Data Plane preflight-mode run, tagged with the Agent Data Plane source location that logged the problem and the config key or worker name it names where it has them, and with the stage and error class of a failure to start Agent Data Plane"),
@@ -262,7 +310,12 @@ func newReporter(log logcomp.Component, tlm telemetry.Component) *reporter {
 // TODO(DADP-xxx): ship o.records via agenttelemetry SendEvent once the event type is agreed.
 func (r *reporter) report(o *outcome) {
 	r.duration.Set(o.durationSeconds)
-	r.result.Inc(o.result())
+	r.result.Inc(o.result(), string(o.skipped))
+	if o.skipped != "" {
+		// A skip has no findings and no records: the run never started ADP.
+		r.log.Infof("Agent Data Plane preflight mode skipped after %.1fs: %s", o.durationSeconds, o.skipped)
+		return
+	}
 	for _, f := range o.findings {
 		// One point per log site for the findings that have one, so that the same failure can be
 		// counted across the fleet by where in ADP it was logged from. A finding with several

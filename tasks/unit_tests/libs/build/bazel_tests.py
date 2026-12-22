@@ -99,7 +99,7 @@ class TestBazel(unittest.TestCase):
     @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"}, clear=True)
     def test_inserted_omnibazel_flags(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess(
-            "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt --//:output_config_dir= //:go",
+            "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt //:go",
             0,
             "",
             "",
@@ -117,7 +117,6 @@ class TestBazel(unittest.TestCase):
                 "run",
                 "--platforms=//bazel/platforms:linux_x86_64_fips",
                 "--//:install_dir=/opt",
-                "--//:output_config_dir=",
                 "//:go",
             ),
         )
@@ -131,8 +130,123 @@ class TestBazel(unittest.TestCase):
             bazel("run", "//:go")
         self.assertEqual(
             run_command.call_args.args[0],
-            ("/bzlx", "run", "--//:install_dir=/opt/datadog-agent", "--//:output_config_dir=", "//:go"),
+            ("/bzlx", "run", "--//:install_dir=/opt/datadog-agent", "//:go"),
         )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    @patch.dict(os.environ, {"INSTALL_DIR": "C:/opt/datadog-agent"}, clear=True)
+    def test_inserted_omnibazel_flags_on_windows(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("/bzlx run //:go", 0, "", "")
+        with patch("tasks.libs.build.bazel.platform.system", return_value="Windows"):
+            bazel("run", "//:go")
+        self.assertEqual(
+            run_command.call_args.args[0],
+            ("/bzlx", "run", "--//:install_dir=C:/opt/datadog-agent", "//:go"),
+        )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    def test_host_distribution_and_btfs_flags(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
+        with patch("tasks.libs.build.bazel.platform.system", return_value="Linux"):
+            with patch.dict(
+                os.environ,
+                {
+                    "INSTALL_DIR": "/opt/datadog-agent",
+                    "OMNIBUS_HOST_DISTRIBUTION": "ociru",
+                    "SYSTEM_PROBE_BIN": "/tmp/system-probe",
+                },
+                clear=True,
+            ):
+                bazel("build", "//:go")
+                self.assertEqual(
+                    run_command.call_args.args[0],
+                    (
+                        "/bzlx",
+                        "build",
+                        "--//:install_dir=/opt/datadog-agent",
+                        "--//packages/agent:host_distribution=ociru",
+                        "--//bazel/rules/ebpf:package_minimized_btfs=true",
+                        "//:go",
+                    ),
+                )
+
+            # Linux with SYSTEM_PROBE_BIN unset (e.g. repackage or non-sysprobe build) must not pin BTFs.
+            with patch.dict(
+                os.environ,
+                {"INSTALL_DIR": "/opt/datadog-agent", "OMNIBUS_HOST_DISTRIBUTION": ""},
+                clear=True,
+            ):
+                bazel("build", "//:go")
+                self.assertEqual(
+                    run_command.call_args.args[0],
+                    (
+                        "/bzlx",
+                        "build",
+                        "--//:install_dir=/opt/datadog-agent",
+                        "//:go",
+                    ),
+                )
+
+            # Heroku disables system-probe even when SYSTEM_PROBE_BIN is set.
+            with patch.dict(
+                os.environ,
+                {
+                    "AGENT_FLAVOR": "heroku",
+                    "INSTALL_DIR": "/opt/datadog-agent",
+                    "SYSTEM_PROBE_BIN": "/tmp/system-probe",
+                    "DEPLOY_AGENT": "true",
+                },
+                clear=True,
+            ):
+                bazel("build", "//:go")
+                self.assertEqual(
+                    run_command.call_args.args[0],
+                    (
+                        "/bzlx",
+                        "build",
+                        "--//packages/agent:flavor=heroku",
+                        "--//:install_dir=/opt/datadog-agent",
+                        "--config=release",
+                        "//:go",
+                    ),
+                )
+
+            # Linux FIPS with SYSTEM_PROBE_BIN pins both FIPS platform and BTFs.
+            with (
+                patch("tasks.libs.types.arch.platform.machine", return_value="x86_64"),
+                patch.dict(
+                    os.environ,
+                    {
+                        "AGENT_FLAVOR": "fips",
+                        "INSTALL_DIR": "/opt/datadog-agent",
+                        "SYSTEM_PROBE_BIN": "/tmp/system-probe",
+                    },
+                    clear=True,
+                ),
+            ):
+                bazel("build", "//:go", fips_backend=FipsBackend.msgo)
+                self.assertEqual(
+                    run_command.call_args.args[0],
+                    (
+                        "/bzlx",
+                        "build",
+                        "--platforms=//bazel/platforms:linux_x86_64_fips",
+                        "--//:install_dir=/opt/datadog-agent",
+                        "--//bazel/rules/ebpf:package_minimized_btfs=true",
+                        "//:go",
+                    ),
+                )
+
+            # Without INSTALL_DIR (non-Omnibus dda inv), Omnibus-only flags must not be inserted.
+            with patch.dict(
+                os.environ,
+                {"OMNIBUS_HOST_DISTRIBUTION": "ociru", "SYSTEM_PROBE_BIN": "/tmp/system-probe"},
+                clear=True,
+            ):
+                bazel("build", "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", "build", "//:go"))
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
@@ -172,8 +286,34 @@ class TestBazel(unittest.TestCase):
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
-    def test_unsupported_fips_backend(self, _, run_command):
-        with self.assertRaises(NotImplementedError):
+    def test_release_flag(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
+        for env in ({"DEPLOY_AGENT": "true"}, {"DDR_WORKFLOW_ID": "wf-123"}):
+            with patch.dict(os.environ, env, clear=True):
+                for cmd in ("build", "cquery", "run", "query", "info"):
+                    bazel(cmd, "//:go")
+                    self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "--config=release", "//:go"))
+        for env in ({}, {"DEPLOY_AGENT": "false"}, {"DDR_WORKFLOW_ID": ""}):
+            with patch.dict(os.environ, env, clear=True):
+                bazel("build", "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", "build", "//:go"))
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    @patch.dict(os.environ, {}, clear=True)
+    def test_boringcrypto_fips_backend(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
+        bazel("build", "//:go", fips_backend=FipsBackend.boringcrypto)
+        self.assertEqual(
+            run_command.call_args.args[0],
+            ("/bzlx", "build", "--@rules_go//go/toolchain:sdk_name=boringcrypto", "//:go"),
+        )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    @patch.dict(os.environ, {"AGENT_FLAVOR": "fips"}, clear=True)
+    def test_fips_agent_flavor_with_boringcrypto(self, _, run_command):
+        with self.assertRaises(ValueError):
             bazel("build", "//:go", fips_backend=FipsBackend.boringcrypto)
         run_command.assert_not_called()
 

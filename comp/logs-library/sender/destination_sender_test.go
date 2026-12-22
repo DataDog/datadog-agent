@@ -133,7 +133,7 @@ func TestDestinationSenderDeadlock(t *testing.T) {
 
 	go func() {
 		<-syn
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			dest.isRetrying <- false
 		}
 		wg.Done()
@@ -141,7 +141,7 @@ func TestDestinationSenderDeadlock(t *testing.T) {
 
 	go func() {
 		<-syn
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			destSender.Send(&message.Payload{})
 		}
 		wg.Done()
