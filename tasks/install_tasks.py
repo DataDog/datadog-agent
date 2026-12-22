@@ -69,7 +69,8 @@ def _dump_sharing_violation(tool, stderr):
                 continue
             same_dir = [f for f in files if os.path.normcase(f).startswith(os.path.dirname(target))]
             if any(os.path.normcase(f) == target for f in files) or same_dir:
-                holders.append(f"pid={p.info['pid']} name={p.info['name']} cmd={p.info['cmdline']} files={same_dir[:5]}")
+                info = p.info
+                holders.append(f"pid={info['pid']} name={info['name']} cmd={info['cmdline']} files={same_dir[:5]}")
         out.append(f"in-container processes with the file or its directory open: {holders or 'NONE'}")
         # How long does the lock last? Retry the same kind of open (read, share read+write) for up to 90s.
         start = time.monotonic()
@@ -84,7 +85,8 @@ def _dump_sharing_violation(tool, stderr):
                     break
                 time.sleep(1)
     if psutil:
-        out.append("process list: " + "; ".join(f"{p.info['pid']}:{p.info['name']}" for p in psutil.process_iter(['pid', 'name'])))
+        procs = [f"{p.info['pid']}:{p.info['name']}" for p in psutil.process_iter(['pid', 'name'])]
+        out.append("process list: " + "; ".join(procs))
     print("\n".join(out), flush=True)
 
 
