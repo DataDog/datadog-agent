@@ -499,7 +499,28 @@ func (s *benchmarkEKSSuite) dataInDDDev(variant benchmarkVariant) bool {
 			require.NoError(c, err)
 			require.NotEmptyf(c, points, "no data for %s", query)
 		}
+		// The run times compared are a sum or an average over the instances of a check: each
+		// Agent expected to run it must report each of its instances, under a check_id of its
+		// own, e.g. one kubelet instance per node Agent, or the shards of the KSM check on
+		// the runner, and the pods-only KSM instance on each node Agent with node_kubelet.
+		for _, timed := range s.timedChecks() {
+			component := s.component(timed.component)
+			pods, err := s.pods(ctx, component.workload(variant.agent), component.role)
+			require.NoError(c, err)
+			query := s.benchmarkQueryBy(checkRunTimeMetric, variant.name, timed.runTimeScope(), benchmark.HostTag+","+benchmark.CheckIDTag)
+			series, err := s.dddev.queryTagSets(ctx, query, now.Add(-5*time.Minute), now)
+			require.NoError(c, err)
+			require.NoErrorf(c, benchmark.VerifyInstances(series, len(pods), max(timed.instances, 1)),
+				"the run times of the %s check of the %s: %s", timed.check, timed.component, query)
+		}
 	}, benchmarkIngestionTimeout, 30*time.Second, "the data of installation %s doesn't reach dddev", variant.name)
+}
+
+// component returns the component of s.components named name.
+func (s *benchmarkEKSSuite) component(name string) benchmarkComponent {
+	component, found := lo.Find(s.components, func(component benchmarkComponent) bool { return component.name == name })
+	s.Require().Truef(found, "no component %s", name)
+	return component
 }
 
 // measurementIngested waits for dddev to hold the last bucket of each of windows of the

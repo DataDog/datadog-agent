@@ -107,6 +107,25 @@ func (c *dddevClient) querySeries(ctx context.Context, query string, from, to ti
 	}), nil
 }
 
+// queryTagSets returns the tag sets (see benchmark.TagSet) of the timeseries query returns
+// over [from, to] that hold at least one point.
+func (c *dddevClient) queryTagSets(ctx context.Context, query string, from, to time.Time) ([]map[string]string, error) {
+	resp, err := callDDDev(ctx, c, func(ctx context.Context) (datadogV1.MetricsQueryResponse, *http.Response, error) {
+		return c.metrics.QueryMetrics(ctx, from.Unix(), to.Unix(), query)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query %q failed: %w", query, err)
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("query %q failed: %s", query, *resp.Error)
+	}
+	return lo.FilterMap(resp.Series, func(s datadogV1.MetricsQueryMetadata, _ int) (map[string]string, bool) {
+		return benchmark.TagSet(s.TagSet), lo.SomeBy(s.Pointlist, func(point []*float64) bool {
+			return len(point) == 2 && point[0] != nil && point[1] != nil
+		})
+	}), nil
+}
+
 // postEvent posts event. An event retried after a network error may be posted twice.
 func (c *dddevClient) postEvent(ctx context.Context, event datadogV1.EventCreateRequest) error {
 	if _, err := callDDDev(ctx, c, func(ctx context.Context) (datadogV1.EventCreateResponse, *http.Response, error) {
