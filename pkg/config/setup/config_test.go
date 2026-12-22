@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -2222,8 +2223,11 @@ func TestIsRunnableFile(t *testing.T) {
 	notExecutable := filepath.Join(dir, "not-executable")
 	require.NoError(t, os.WriteFile(notExecutable, nil, 0o644))
 
-	assert.True(t, isRunnableFile(executable, "linux"))
-	assert.False(t, isRunnableFile(notExecutable, "linux"))
+	if runtime.GOOS != "windows" {
+		// Windows file modes carry no exec bit, so these files only differ on other hosts.
+		assert.True(t, isRunnableFile(executable, "linux"))
+		assert.False(t, isRunnableFile(notExecutable, "linux"))
+	}
 	assert.True(t, isRunnableFile(notExecutable, "windows"), "windows has no exec bit")
 	assert.False(t, isRunnableFile(dir, "linux"), "directory")
 	assert.False(t, isRunnableFile(dir, "windows"), "directory")
