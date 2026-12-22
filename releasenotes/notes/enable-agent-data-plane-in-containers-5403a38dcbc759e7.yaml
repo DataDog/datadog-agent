@@ -11,3 +11,8 @@ upgrade:
     the core Agent, set ``DD_DATA_PLANE_ENABLED=false``. The core Agent's
     DogStatsD pipeline will be removed in a future release. Windows containers
     are unchanged.
+
+    If you deploy with the Datadog Helm chart or the Datadog Operator and Agent
+    Data Plane is turned off there, upgrade the chart or the Operator together
+    with the Agent, so that it sets ``DD_DATA_PLANE_ENABLED=false`` explicitly.
+    Otherwise the core Agent and cluster checks runner stop serving DogStatsD.
