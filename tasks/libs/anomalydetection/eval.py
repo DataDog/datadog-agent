@@ -318,12 +318,12 @@ def _prepare_eval_output_dir(output_dir: str, *, overwrite: bool) -> bool:
 # --- Combo helpers ---
 
 
-def workflow_detectors(use_metric_pipeline: bool = False) -> list[str]:
+def workflow_detectors(use_metric_pipeline: bool = True) -> list[str]:
     """Return the selectable detector workflow."""
     return ["metric_pipeline"] if use_metric_pipeline else DETECTORS
 
 
-def validate_workflow_components(use_metric_pipeline: bool, *selections: str) -> None:
+def validate_workflow_components(use_metric_pipeline: bool = True, *selections: str) -> None:
     """Reject local searches over inactive metric detectors."""
     names = {name.strip() for selection in selections for name in selection.split(",") if name.strip()}
     inactive = set(DETECTORS) if use_metric_pipeline else {"metric_pipeline"}
@@ -332,7 +332,7 @@ def validate_workflow_components(use_metric_pipeline: bool, *selections: str) ->
 
 
 def _full_stack_combo(
-    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = False
+    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = True
 ) -> dict:
     """All ablation components plus force-enabled supported components."""
     fd = set(force_disable or [])
@@ -344,7 +344,7 @@ def _full_stack_combo(
 
 
 def _anchor_combos(
-    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = False
+    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = True
 ) -> list[dict]:
     """Fixed anchor subsets derived from ANCHOR_COMBOS after filtering force_disable."""
     if use_metric_pipeline:
@@ -373,7 +373,7 @@ def random_component_combinations(
     force_enable: list = None,
     force_disable: list = None,
     exclude_combo_keys: set | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> list:
     """Generate up to n distinct random component combinations.
 
@@ -455,7 +455,7 @@ def _combo_to_config(
     detectors: list,
     correlators: list,
     force_disable: list | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Build a testbench JSON params config enabling exactly the listed detectors and correlators.
 
@@ -464,7 +464,8 @@ def _combo_to_config(
     force_disable_set = set(force_disable or [])
     enabled_set = set(detectors + correlators)
     components = {}
-    for name in DETECTORS + CONFIGURED_CORRELATORS:
+    configured = CONFIGURED_CORRELATORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS
+    for name in configured:
         components[name] = _component_base_config(name, name in enabled_set)
     for name in correlators:
         if name in SUPPORTED_CORRELATORS and name not in components:
@@ -565,13 +566,16 @@ def _build_optuna_config(
     trial,
     components: list,
     locked: set,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Build a TestbenchParamsFile config dict for one Optuna trial."""
     active_set = set(components)
     result = {}
 
-    for name in DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS:
+    known = (
+        CONFIGURED_CORRELATORS + EXTRACTORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS
+    )
+    for name in known:
         if name not in active_set:
             result[name] = _component_base_config(name, False)
 

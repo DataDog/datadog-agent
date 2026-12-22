@@ -22,9 +22,8 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
-	logsconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/flare"
-	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
+	auditornone "github.com/DataDog/datadog-agent/comp/logs/auditor/impl-none"
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers"
 	containerLauncher "github.com/DataDog/datadog-agent/pkg/logs/launchers/container"
 	filelauncher "github.com/DataDog/datadog-agent/pkg/logs/launchers/file"
@@ -49,7 +48,6 @@ type Requires struct {
 	Hostname    hostname.Component
 	WMeta       option.Option[workloadmeta.Component]
 	Tagger      tagger.Component
-	Auditor     auditor.Component
 	Observer    option.Option[observer.Component]
 	FilterStore option.Option[workloadfilter.Component]
 
@@ -134,17 +132,15 @@ func NewComponent(deps Requires) (Provides, error) {
 	pipeline := newObserverPipeline(deps.Config, processingRules, deps.Hostname, observerHandle)
 	logSources := sources.NewLogSources(ottl.PrepareSource)
 	tracker := tailers.NewTailerTracker()
-	launchersMgr := launchers.NewLaunchers(logSources, pipeline, deps.Auditor, tracker)
+	launchersMgr := launchers.NewLaunchers(logSources, pipeline, auditornone.NewAuditor(), tracker)
 
 	var sp *sourceProvider
 	var adMgr *adSourceManager
 	var adScheduler schedulers.Scheduler
 
 	if containerSourcesActive {
-		fingerprintCfg, err := logsconfig.GlobalFingerprintConfig(deps.Config)
-		if err != nil {
-			logging.Warnf("logssource invalid fingerprint config, proceeding with defaults: %v", err)
-			fingerprintCfg = &types.FingerprintConfig{}
+		fingerprintCfg := types.FingerprintConfig{
+			FingerprintStrategy: types.FingerprintStrategyDisabled,
 		}
 		fileOpener := opener.NewFileOpener()
 		fileLauncher := filelauncher.NewLauncher(
@@ -156,7 +152,7 @@ func NewComponent(deps Requires) (Provides, error) {
 			flare.NewFlareController(),
 			deps.Tagger,
 			fileOpener,
-			fileTailer.NewFingerprinter(*fingerprintCfg, fileOpener),
+			fileTailer.NewFingerprinter(fingerprintCfg, fileOpener),
 		)
 		launchersMgr.AddLauncher(fileLauncher)
 		launchersMgr.AddLauncher(containerLauncher.NewLauncher(logSources, option.New(wmeta), deps.Tagger))
