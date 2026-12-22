@@ -18,9 +18,6 @@ dd_agent_go_test(
     name = "fips_test",
     srcs = ["fips_test.go"],
     embed = [":fips"],
-    gotags_sets = [
-        ["fips140"],
-        ["goexperiment.systemcrypto"],
-    ],
+    gotags_sets = [["fips140"]],
     include_default = False,
 )
