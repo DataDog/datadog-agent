@@ -5,6 +5,7 @@ go_library(
     name = "report",
     srcs = [
         "interface_bandwidth_usage_rate.go",
+        "last_known_device_metadata.go",
         "report_device_metadata.go",
         "report_format.go",
         "report_interface_volume_metrics.go",
@@ -40,6 +41,7 @@ dd_agent_go_test(
     name = "report_test",
     srcs = [
         "interface_bandwidth_usage_rate_test.go",
+        "last_known_device_metadata_test.go",
         "report_device_metadata_test.go",
         "report_format_test.go",
         "report_interface_volume_metrics_test.go",
