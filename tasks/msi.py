@@ -16,6 +16,7 @@ from gitlab.v4.objects import Project
 from invoke import task
 from invoke.exceptions import Exit, UnexpectedExit
 
+from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import bazel
 from tasks.libs.build.msi_option_tables import MsiOptionTableError, validate_msi_option_tables
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
@@ -244,11 +245,13 @@ def _build(
             raise
 
     # Generate the option catalog with Bazel and install it into the staged installer sources.
+    # bazel() requires the FIPS backend to be explicit when AGENT_FLAVOR=fips.
     bazel(
         "run",
         "//pkg/fleet/installer/cmd/msi-options-codegen:install_msi_option_catalog",
         "--",
         f"--destdir={os.path.join(BUILD_SOURCE_DIR, 'AgentCustomActions')}",
+        fips_backend=FipsBackend.msgo if _is_fips_mode(env) else FipsBackend.none,
     )
 
     # Create NuGet.config to set packages dir
