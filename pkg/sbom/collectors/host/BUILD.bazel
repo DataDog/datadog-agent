@@ -75,6 +75,12 @@ dd_agent_go_test(
             "//pkg/util/trivy",
             "@com_github_aquasecurity_trivy//pkg/fanal/types",
         ],
+        "@rules_go//go/platform:windows": [
+            "//comp/core/workloadmeta/def",
+            "//pkg/sbom",
+            "//pkg/util/option",
+            "@com_github_yusufpapurcu_wmi//:wmi",
+        ],
         "//conditions:default": [],
     }),
 )

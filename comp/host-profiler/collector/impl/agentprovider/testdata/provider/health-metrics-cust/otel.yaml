@@ -13,13 +13,10 @@ extensions:
 processors:
     cumulativetodelta: {}
     filter:
-        metrics:
-            exclude:
-                match_type: regexp
-                metric_names:
-                    - ^scrape_.*$
-                    - ^up$
-                    - ^promhttp_metric_handler_errors_total$
+        metric_conditions:
+            - IsMatch(metric.name, "^scrape_.*$")
+            - IsMatch(metric.name, "^up$")
+            - IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")
     infraattributes:
         allow_hostname_override: true
         cardinality: 2

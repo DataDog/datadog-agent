@@ -64,6 +64,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dns"
@@ -2575,7 +2576,7 @@ func (p *EBPFProbe) GetEventTags(containerID containerutils.ContainerID) []strin
 
 // ShouldEvaluateDiscarders returns whether discarder evaluation should proceed for the given event
 func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
-	if !p.config.Probe.EnableDiscarders {
+	if !p.config.Probe.EnableDiscarders || replayedRemovedFile(ev) {
 		return false
 	}
 	if p.isRuntimeDiscarded {
@@ -2585,6 +2586,14 @@ func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
 		}
 	}
 	return true
+}
+
+// replayedRemovedFile reports whether ev is the open that the replay of the
+// process snapshot gives for a mapping of a removed file, whose path procfs
+// suffixes. Its inode, and those of its directories, can go to other files,
+// so ShouldEvaluateDiscarders skips it.
+func replayedRemovedFile(ev *model.Event) bool {
+	return ev.IsEventFromReplay() && ev.GetEventType() == model.FileOpenEventType && strings.HasSuffix(ev.Open.File.PathnameStr, procmaps.DeletedSuffix)
 }
 
 // OnNewDiscarder handles new discarders

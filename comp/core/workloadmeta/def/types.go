@@ -1893,8 +1893,9 @@ type KubernetesKueueWorkload struct {
 	PodTemplateAnnotations map[string]string
 
 	// SchedulerEvents holds what the Cluster Agent needs to emit Workload
-	// events, and is nil for any other consumer. It is an interface so that the
-	// type that carries the data stays out of the Agents that never emit them.
+	// events and compute their scheduling goodput, and is nil for any other
+	// consumer. It is an interface so that the type that carries the data stays
+	// out of the Agents that never use it.
 	SchedulerEvents any
 }
 
@@ -1949,8 +1950,9 @@ type KubernetesKAIPodGroup struct {
 	QueueName string
 
 	// SchedulerEvents holds what the Cluster Agent needs to emit PodGroup
-	// events, and is nil for any other consumer. It is an interface so that the
-	// type that carries the data stays out of the Agents that never emit them.
+	// events and compute their scheduling goodput, and is nil for any other
+	// consumer. It is an interface so that the type that carries the data stays
+	// out of the Agents that never use it.
 	SchedulerEvents any
 }
 

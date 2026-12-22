@@ -184,15 +184,10 @@ func GetValue[T any](obj any) (T, bool) {
 // drops internal Prometheus scrape metrics from being exported.
 func FilterProcessorConfig() map[string]any {
 	return ConfMap{
-		"metrics": ConfMap{
-			"exclude": ConfMap{
-				"match_type": "regexp",
-				"metric_names": []any{
-					"^scrape_.*$",
-					"^up$",
-					"^promhttp_metric_handler_errors_total$",
-				},
-			},
+		"metric_conditions": []any{
+			`IsMatch(metric.name, "^scrape_.*$")`,
+			`IsMatch(metric.name, "^up$")`,
+			`IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")`,
 		},
 	}
 }

@@ -224,10 +224,10 @@ func TestInvalidUTF8TitleReachesIntake(t *testing.T) {
 	})
 }
 
-// TestReportAndResolveBeforeApplyReachIntake checks that a new issue reported and resolved before the worker applies
-// either still reaches the intake as resolved: the store keeps both steps rather than only the resolution, which
-// would be a no-op on an issue it never stored.
-func TestReportAndResolveBeforeApplyReachIntake(t *testing.T) {
+// TestReportAndResolveBeforeApplyNeverReachIntake checks that a new issue reported and resolved before the worker
+// applies either never reaches the intake: the resolution replaces the pending report, and resolves an issue the
+// store never held.
+func TestReportAndResolveBeforeApplyNeverReachIntake(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
@@ -242,11 +242,8 @@ func TestReportAndResolveBeforeApplyReachIntake(t *testing.T) {
 		gate.Release()
 		waitForReports()
 
-		versions := receivedIssues(t, fiClient, "store-test:short-lived")
-		require.NotEmpty(t, versions, "the short-lived issue never reached the intake")
-		latest := versions[len(versions)-1]
-		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(latest))
-		assert.Equal(t, storeTestIssueType, latest.GetIssueType())
+		assert.NotEmpty(t, receivedIssues(t, fiClient, "store-test:parked"), "the intake received the other issue")
+		assert.Empty(t, receivedIssues(t, fiClient, "store-test:short-lived"), "the short-lived issue must not reach the intake")
 	})
 }
 
@@ -279,10 +276,10 @@ func TestReplacedReportReachesIntakeAsLatest(t *testing.T) {
 	})
 }
 
-// TestReopenedIssueResolvesWithItsFirstSeen checks that an active issue resolved, reported again and resolved again
-// before the worker applies any of it reaches the intake resolved with the FirstSeen of the lifecycle the report
-// started, not the one the first resolution ended.
-func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
+// TestResolveReportResolveEndsActiveLifecycle checks that an active issue resolved, reported again and resolved again
+// before the worker applies any of it reaches the intake resolved once, with the FirstSeen of its active lifecycle:
+// each call replaces the pending one.
+func TestResolveReportResolveEndsActiveLifecycle(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
@@ -294,7 +291,7 @@ func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
 		versions := receivedIssues(t, fiClient, "store-test:reopened")
 		require.NotEmpty(t, versions)
 		firstSeen := versions[len(versions)-1].GetPersistedIssue().GetFirstSeen()
-		time.Sleep(2 * time.Second) // the reopened lifecycle starts later; FirstSeen has a one-second resolution
+		time.Sleep(2 * time.Second) // a new lifecycle would start later; FirstSeen has a one-second resolution
 
 		gate.Hold()
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:parked")))
@@ -308,8 +305,8 @@ func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
 		versions = receivedIssues(t, fiClient, "store-test:reopened")
 		latest := versions[len(versions)-1]
 		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(latest))
-		assert.NotEqual(t, firstSeen, latest.GetPersistedIssue().GetFirstSeen(),
-			"the resolution must end the reopened lifecycle, with its own FirstSeen")
+		assert.Equal(t, firstSeen, latest.GetPersistedIssue().GetFirstSeen(),
+			"the resolution must end the held lifecycle, with its FirstSeen")
 	})
 }
 
@@ -336,6 +333,7 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 		waitForReports() // the bundle's startup checks finished
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:ongoing")))
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:fixed")))
+		waitForReports() // applied, so that the resolution below doesn't fold into the report
 		store.ResolveIssue("store-test:fixed")
 		stopped = true
 		require.NoError(t, app.Stop(context.Background()))
@@ -380,10 +378,11 @@ const slowSaveDelay = 30 * time.Second
 // TestSlowIssueProcessingDoesNotBlockReporters checks the stall the asynchronous store removes: Autodiscovery called
 // ReportIssue while holding its config lock, and ReportIssue saved the issue state before returning, so a slow save
 // stalled the caller. Here every save takes slowSaveDelay. A reporter, standing in for Autodiscovery, reports an issue
-// every second while saves are stuck: each call must return without waiting, and the health payloads must keep
-// reaching the intake. A regression that makes ReportIssue wait on a timer or a channel fails the test; one that makes
-// it wait on a mutex held during the save hangs it instead, since a goroutine blocked on a mutex keeps the bubble
-// clock, and so the save, from advancing.
+// every second while saves are stuck, and resolves some after the report applies or immediately behind it. Calls
+// must return without waiting, changes must apply, and active issues and known resolutions must reach intake. A
+// regression that makes ReportIssue or ResolveIssue wait on a timer or a channel fails the test; one that makes it
+// wait on a mutex held during the save hangs it instead, since a goroutine blocked on a mutex keeps the bubble clock,
+// and so the save, from advancing.
 func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
@@ -401,11 +400,23 @@ func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 		// Report for longer than the persist interval plus one save, so reports keep coming while a save is stuck.
 		const reports = 35
 		for i := range reports {
+			id := fmt.Sprintf("store-test:slow:%d", i)
 			start := time.Now()
-			require.NoError(t, store.ReportIssue(storeTestIssue(fmt.Sprintf("store-test:slow:%d", i))))
+			require.NoError(t, store.ReportIssue(storeTestIssue(id)))
 			// In the bubble, time only moves while every goroutine is blocked: a call waiting on the save would
 			// advance it.
 			require.Zero(t, time.Since(start), "ReportIssue %d waited for the issue to be processed", i)
+			if i%2 == 1 {
+				if i%4 == 1 {
+					// Ensure the report applied; the resolution must end an existing lifecycle.
+					synctest.Wait()
+					require.NotNil(t, store.GetIssue(id), "the report of %s was not applied", id)
+				}
+				// Otherwise resolve right behind the report, as a direct reporter can do.
+				start = time.Now()
+				require.NoError(t, store.ResolveIssue(id))
+				require.Zero(t, time.Since(start), "ResolveIssue %d waited for the issue to be processed", i)
+			}
 			time.Sleep(time.Second)
 		}
 
@@ -414,11 +425,21 @@ func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 		_, err := os.Stat(filepath.Join(runPath, "health-platform", "issues.json"))
 		require.ErrorIs(t, err, os.ErrNotExist, "the slow save should still be in progress")
 
-		// Every issue, including those reported while a save was stuck, reached the intake.
+		// Reports and resolutions still apply and reach intake while persistence is stuck.
 		waitForReports()
 		for i := range reports {
 			id := fmt.Sprintf("store-test:slow:%d", i)
-			assert.NotEmpty(t, receivedIssues(t, fiClient, id), "issue %s never reached the intake while saves were slow", id)
+			if i%2 == 1 {
+				assert.Nil(t, store.GetIssue(id), "the resolution of %s was not applied", id)
+				if i%4 == 1 {
+					versions := receivedIssues(t, fiClient, id)
+					require.NotEmpty(t, versions, "the resolution of %s never reached intake while saves were slow", id)
+					assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(versions[len(versions)-1]))
+				}
+			} else {
+				assert.NotNil(t, store.GetIssue(id), "the report of %s was not applied", id)
+				assert.NotEmpty(t, receivedIssues(t, fiClient, id), "issue %s never reached intake while saves were slow", id)
+			}
 		}
 	})
 }
@@ -426,13 +447,12 @@ func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 // TestResolutionUnderLoadReachesIntake checks, through the whole pipeline, that a reporter flooding the store with new
 // issues neither loses a resolution nor crowds out other reporters: while its new issues are refused with
 // ErrQueueFull, a resolution and another IssueType's new issue are admitted, and both reach the intake once the store
-// catches up.
+// catches up. Resolving an unknown issue succeeds without sending a resolution.
 func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
-		// A slow egress: about a thousand issues are pending below, and resending them all every 100ms would flood the
-		// fakeintake.
+		// Slow egress avoids repeatedly resending all the queued issues while the test fills and drains the store.
 		const egressInterval = 10 * time.Second
 		fiClient, opts := storeTestEnv(t, t.TempDir(), func(cfg config.Component) {
 			cfg.SetInTest("health_platform.forwarder.interval", egressInterval.String())
@@ -463,6 +483,7 @@ func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 		require.True(t, refused, "new issues were never refused")
 
 		require.NoError(t, store.ResolveIssue("store-test:resolved-under-load"), "a resolution must be admitted under load")
+		require.NoError(t, store.ResolveIssue("store-test:unknown"), "resolving an unknown issue changes nothing")
 		other := storeTestIssue("store-test:other-name")
 		other.IssueName = "Another store integration test issue"
 		other.IssueType = "another_store_integration_test_issue"
@@ -474,6 +495,7 @@ func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 		require.NotEmpty(t, versions)
 		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(versions[len(versions)-1]),
 			"the resolution admitted under load must reach the intake")
+		assert.Empty(t, receivedIssues(t, fiClient, "store-test:unknown"), "the intake must not receive a resolution of an unknown issue")
 		assert.Nil(t, store.GetIssue("store-test:resolved-under-load"))
 		assert.NotEmpty(t, receivedIssues(t, fiClient, "store-test:other-name"), "the other IssueType's issue never reached the intake")
 		assert.NotNil(t, store.GetIssue("store-test:filler:0"), "the admitted new issues must still apply once the worker resumes")

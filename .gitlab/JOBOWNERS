@@ -49,7 +49,6 @@ nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-int
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
-secret_generic_connector-build*      @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
@@ -78,10 +77,7 @@ dogstatsd_deb*                       @DataDog/agent-build
 agent_heroku_deb*                    @DataDog/agent-build
 updater_deb*                         @DataDog/agent-build
 agent_rpm*                           @DataDog/agent-build
-iot_agent_rpm*                       @DataDog/agent-build
 dogstatsd_rpm*                       @DataDog/agent-build
-iot_agent_deb*                       @DataDog/agent-build
-iot_agent_suse*                      @DataDog/agent-build
 dogstatsd_suse*                      @DataDog/agent-build
 agent_oci*                           @DataDog/agent-build
 agent_win_oci*                       @DataDog/windows-products
@@ -200,6 +196,8 @@ files_inventory_check                          @DataDog/agent-build
 oracle*                                        @DataDog/database-monitoring
 
 # Benchmarks
+benchmark                                      @DataDog/agent-apm
+benchmark_commenter                            @DataDog/agent-apm
 logs_tokenizer_benchmark                       @DataDog/agent-log-pipelines
 logs_tokenizer_benchmark_check                 @DataDog/agent-log-pipelines
 
