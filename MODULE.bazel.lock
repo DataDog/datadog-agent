@@ -3590,7 +3590,7 @@
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
           "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
-          "version": "v3.65.0"
+          "version": "v3.68.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
