@@ -326,6 +326,11 @@ func (c *ddConverter) addProcessorToPipelines(conf confmaputils.ConfMap, comp co
 // addComponentToConfig adds comp to the collector config. It supports receivers,
 // processors, exporters and extensions.
 func addComponentToConfig(conf confmaputils.ConfMap, comp component) {
+	if compsVal, exists := conf[comp.Type]; exists && compsVal != nil {
+		if _, isMap := compsVal.(confmaputils.ConfMap); !isMap {
+			return
+		}
+	}
 	compsMap, err := confmaputils.Ensure[confmaputils.ConfMap](conf, comp.Type)
 	if err != nil {
 		return
@@ -336,9 +341,20 @@ func addComponentToConfig(conf confmaputils.ConfMap, comp component) {
 // addComponentToPipeline adds comp into pipelineName. If pipelineName does not exist,
 // it creates it. It only supports receivers, processors and exporters.
 func addComponentToPipeline(conf confmaputils.ConfMap, comp component, pipelineName string) {
+	if _, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service"); !ok {
+		return
+	}
+	if _, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service::pipelines"); !ok {
+		return
+	}
 	pipeline, err := confmaputils.Ensure[confmaputils.ConfMap](conf, "service::pipelines::"+pipelineName)
 	if err != nil {
 		return
+	}
+	if slotVal, exists := pipeline[comp.Type]; exists && slotVal != nil {
+		if _, isList := slotVal.([]any); !isList {
+			return
+		}
 	}
 	slot, err := confmaputils.Ensure[[]any](pipeline, comp.Type)
 	if err != nil {

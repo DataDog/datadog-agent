@@ -121,6 +121,11 @@ func addEnv(conf confmaputils.ConfMap, coreCfg config.Component) {
 			ddprofilingCfg = make(confmaputils.ConfMap)
 			extensionMap[extension] = ddprofilingCfg
 		}
+		if profOptVal, exists := ddprofilingCfg["profiler_options"]; exists && profOptVal != nil {
+			if _, isMap := profOptVal.(confmaputils.ConfMap); !isMap {
+				return
+			}
+		}
 		profilerOptions, err := confmaputils.Ensure[confmaputils.ConfMap](ddprofilingCfg, "profiler_options")
 		if err != nil {
 			return

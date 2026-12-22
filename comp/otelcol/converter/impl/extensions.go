@@ -160,6 +160,12 @@ func wireExtensionIDToPipeline(conf confmaputils.ConfMap, extensionID string) er
 	if !ok {
 		return errors.New("config has no service section")
 	}
+	extsRaw, ok := serviceMap["extensions"]
+	if ok {
+		if _, isList := extsRaw.([]any); !isList {
+			return fmt.Errorf("service::extensions is not a list (got %T)", extsRaw)
+		}
+	}
 	exts, err := confmaputils.Ensure[[]any](serviceMap, "extensions")
 	if err != nil {
 		return fmt.Errorf("service::extensions is not a list: %w", err)
