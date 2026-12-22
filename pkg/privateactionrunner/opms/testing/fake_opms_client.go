@@ -21,8 +21,8 @@ import (
 type FakeOpmsClient struct {
 	HealthCheckFn    func(ctx context.Context) (*opms.HealthCheckData, error)
 	DequeueTaskFn    func(ctx context.Context) (*types.Task, time.Duration, error)
-	PublishSuccessFn func(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, output interface{}, branch string, systemsOutput *opms.SystemsOutput) error
-	PublishFailureFn func(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, errorDetails, apiError string, systemsOutput *opms.SystemsOutput) error
+	PublishSuccessFn func(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, output interface{}, branch string, systemsOutput *types.SystemsOutput) error
+	PublishFailureFn func(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, errorDetails, apiError string, systemsOutput *types.SystemsOutput) error
 	HeartbeatFn      func(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
 }
 
@@ -40,14 +40,14 @@ func (f *FakeOpmsClient) DequeueTask(ctx context.Context) (*types.Task, time.Dur
 	return nil, 0, nil
 }
 
-func (f *FakeOpmsClient) PublishSuccess(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, output interface{}, branch string, systemsOutput *opms.SystemsOutput) error {
+func (f *FakeOpmsClient) PublishSuccess(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, output interface{}, branch string, systemsOutput *types.SystemsOutput) error {
 	if f.PublishSuccessFn != nil {
 		return f.PublishSuccessFn(ctx, client, taskID, jobID, actionFQN, output, branch, systemsOutput)
 	}
 	return nil
 }
 
-func (f *FakeOpmsClient) PublishFailure(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, errorDetails, apiError string, systemsOutput *opms.SystemsOutput) error {
+func (f *FakeOpmsClient) PublishFailure(ctx context.Context, client actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, errorDetails, apiError string, systemsOutput *types.SystemsOutput) error {
 	if f.PublishFailureFn != nil {
 		return f.PublishFailureFn(ctx, client, taskID, jobID, actionFQN, errorCode, errorDetails, apiError, systemsOutput)
 	}

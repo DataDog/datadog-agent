@@ -29,6 +29,7 @@ import (
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
 	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 )
@@ -476,7 +477,7 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 		{
 			name: "success",
 			publish: func(c *client, sealed []byte) error {
-				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", NewSystemsOutput(sealed))
+				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
 			},
 			wantID:      "succeed_task",
 			wantPayload: map[string]any{"branch": "main", "outputs": map[string]any{"status": float64(200)}},
@@ -484,7 +485,7 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 		{
 			name: "failure",
 			publish: func(c *client, sealed []byte) error {
-				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", NewSystemsOutput(sealed))
+				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
 			},
 			wantID: "fail_task",
 			wantPayload: map[string]any{

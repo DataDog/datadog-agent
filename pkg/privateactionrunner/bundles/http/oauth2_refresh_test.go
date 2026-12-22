@@ -106,7 +106,7 @@ func newRefreshTask(apiURL string, withSink bool) *types.Task {
 	task.Data.ID = "task-1"
 	task.Data.Attributes.SecDatadogHeaderValue = "sec-value"
 	if withSink {
-		task.EnableOAuth2TokenSink()
+		task.EnableSystemsOutput()
 	}
 	return task
 }
@@ -234,9 +234,9 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 			if test.wantSealed {
 				assert.Equal(t, encryptioncontext.OAuth2TokenResponse{
 					Version: 1, TaskID: "task-1", Status: test.idpStatus, Body: test.idpBody,
-				}, openOAuth2Tokens(t, privateKey, task.SealedOAuth2Tokens()))
+				}, openOAuth2Tokens(t, privateKey, task.SystemsOutput().GetSealedOAuth2Tokens()))
 			} else {
-				assert.Empty(t, task.SealedOAuth2Tokens())
+				assert.Empty(t, task.SystemsOutput().GetSealedOAuth2Tokens())
 			}
 
 			switch {
@@ -254,48 +254,6 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 			default:
 				require.NoError(t, err)
 				assert.Equal(t, 200, output.(*RequestOutputs).Status)
-			}
-		})
-	}
-}
-
-func TestOAuth2RefreshRunsOncePerTask(t *testing.T) {
-	for _, test := range []struct {
-		name      string
-		idpStatus int
-		idpBody   string
-		wantAuth  string
-	}{
-		{name: "after a success", idpStatus: 200, idpBody: `{"access_token":"` + testNewAccessToken + `","refresh_token":"` + testNewRefresh + `"}`, wantAuth: "Bearer " + testNewAccessToken},
-		{name: "after an unavailable IdP", idpStatus: 503, idpBody: `oops`, wantAuth: testSealedBearer},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			idp := newRecordingServer(t, respondWith(test.idpStatus, test.idpBody))
-			api := newRecordingServer(t, respondWith(200, `{}`))
-			_, resultKey := newResultKey(t)
-			credential := &privateconnection.PrivateCredentials{
-				Type: privateconnection.TokenAuthType,
-				HttpDetails: privateconnection.HttpDetails{
-					BaseURL: api.URL,
-					Headers: []privateconnection.PrivateCredentialsToken{{Name: "Authorization", Value: testSealedBearer}},
-				},
-				OAuth2Refresh: &privateconnection.OAuth2Refresh{
-					TokenURL: idp.URL + "/token", ClientID: "client-1", RefreshToken: testRefreshToken,
-					NotAfter: time.Now().Add(time.Minute), AccessTokenField: "access_token", ResultKey: resultKey,
-				},
-			}
-			handler := newRefreshHandler(t, api.URL)
-			task := newRefreshTask(api.URL, true)
-
-			for range 2 {
-				_, err := handler.Run(context.Background(), task, credential)
-				require.NoError(t, err)
-			}
-
-			assert.Equal(t, 1, idp.calls())
-			require.Equal(t, 2, api.calls())
-			for _, request := range api.requests {
-				assert.Equal(t, []string{test.wantAuth}, request.Header.Values("Authorization"))
 			}
 		})
 	}

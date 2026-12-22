@@ -42,7 +42,7 @@ var (
 	errOAuth2RefreshRejected = errors.New("the identity provider rejected the refresh token")
 	// errOAuth2RefreshUnavailable means the token endpoint could not answer.
 	errOAuth2RefreshUnavailable = errors.New("OAuth2 token endpoint is unavailable")
-	// errOAuth2RefreshSkipped means the task may not refresh: its lease expired,
+	// errOAuth2RefreshSkipped means the task may not refresh: its refresh window passed,
 	// or the runner could not return the new tokens.
 	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
 )
@@ -51,19 +51,14 @@ var (
 // access token. The token endpoint response is sealed for Datadog as soon as it
 // is read, whatever its status, so a rotated refresh token reaches Datadog.
 func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
-	if !task.CanReturnOAuth2Tokens() {
+	systemsOutput := task.SystemsOutput()
+	if systemsOutput == nil {
 		return "", errOAuth2RefreshSkipped
 	}
-	return task.RefreshOAuth2Once(func() (string, error) {
-		// A refresh still running after not_after could spend a refresh token another task now holds.
-		if !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
-			return "", errOAuth2RefreshSkipped
-		}
-		return h.doOAuth2Refresh(ctx, task, refresh)
-	})
-}
-
-func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
+	// A refresh still running after not_after could spend a refresh token another task now holds.
+	if !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
+		return "", errOAuth2RefreshSkipped
+	}
 	resultKey, err := encryptioncontext.ParseResponseKey(refresh.ResultKey)
 	if err != nil {
 		return "", errOAuth2RefreshFailed
@@ -134,7 +129,7 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 	if len(sealed) > maxSealedOAuth2TokensBytes {
 		return "", unsealableResponseError(resp.StatusCode)
 	}
-	task.SetSealedOAuth2Tokens(sealed)
+	systemsOutput.SealedOAuth2Tokens = sealed
 
 	switch {
 	// Datadog stores only a 200 response, so any other status must not be used either.

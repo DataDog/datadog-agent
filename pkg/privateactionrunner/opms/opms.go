@@ -80,29 +80,15 @@ type PublishTaskUpdateJSONRequestPayload struct {
 	ErrorDetails string                            `json:"error_details,omitempty"`
 	APIError     string                            `json:"api_error,omitempty"`
 	// SystemsOutput is sent on success and on failure, so a rotated refresh token is never lost.
-	SystemsOutput *SystemsOutput `json:"systems_output,omitempty"`
+	SystemsOutput *types.SystemsOutput `json:"systems_output,omitempty"`
 }
 
-// SystemsOutput is what the runner returns to Datadog beside a task's result.
-type SystemsOutput struct {
-	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog.
-	SealedOAuth2Tokens []byte `json:"sealed_oauth2_tokens"`
-}
-
-// NewSystemsOutput returns nil when there is nothing to send.
-func NewSystemsOutput(sealedOAuth2Tokens []byte) *SystemsOutput {
-	if len(sealedOAuth2Tokens) == 0 {
+// nonEmpty keeps an empty SystemsOutput out of the payload.
+func nonEmpty(o *types.SystemsOutput) *types.SystemsOutput {
+	if len(o.GetSealedOAuth2Tokens()) == 0 {
 		return nil
 	}
-	return &SystemsOutput{SealedOAuth2Tokens: sealedOAuth2Tokens}
-}
-
-// GetSealedOAuth2Tokens is nil-safe.
-func (o *SystemsOutput) GetSealedOAuth2Tokens() []byte {
-	if o == nil {
-		return nil
-	}
-	return o.SealedOAuth2Tokens
+	return o
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -162,7 +148,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
-		systemsOutput *SystemsOutput,
+		systemsOutput *types.SystemsOutput,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -173,7 +159,7 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
-		systemsOutput *SystemsOutput,
+		systemsOutput *types.SystemsOutput,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
@@ -263,7 +249,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
-	systemsOutput *SystemsOutput,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -289,7 +275,7 @@ func (c *client) PublishSuccess(
 			Payload: &PublishTaskUpdateJSONRequestPayload{
 				Branch:        branch,
 				Outputs:       asMap,
-				SystemsOutput: systemsOutput,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},
@@ -315,7 +301,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
-	systemsOutput *SystemsOutput,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -327,7 +313,7 @@ func (c *client) PublishFailure(
 			Payload: &PublishTaskUpdateJSONRequestPayload{
 				ErrorCode:     errorCode,
 				ErrorDetails:  errorDetails,
-				SystemsOutput: systemsOutput,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},

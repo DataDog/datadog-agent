@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
@@ -24,65 +23,34 @@ type Task struct {
 	} `json:"data,omitempty"`
 	Raw []byte `json:"-"`
 
-	oauth2Tokens *oauth2TokenSink
+	systemsOutput *SystemsOutput
 }
 
-// oauth2TokenSink holds the sealed OAuth2 token response a task produced.
-type oauth2TokenSink struct {
-	mu     sync.Mutex
-	sealed []byte
-
-	refreshOnce  sync.Once
-	refreshToken string
-	refreshErr   error
+// SystemsOutput is what a task returns to Datadog beside its action's result.
+type SystemsOutput struct {
+	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog.
+	SealedOAuth2Tokens []byte `json:"sealed_oauth2_tokens"`
 }
 
-var errNoOAuth2TokenSink = errors.New("the runner does not return OAuth2 tokens for this task")
-
-// EnableOAuth2TokenSink is called by runners that return SealedOAuth2Tokens
-// with the task result. Actions must not consume a refresh token otherwise,
-// since a rotated refresh token would be lost.
-func (task *Task) EnableOAuth2TokenSink() {
-	task.oauth2Tokens = &oauth2TokenSink{}
-}
-
-// CanReturnOAuth2Tokens reports whether the runner returns SealedOAuth2Tokens.
-func (task *Task) CanReturnOAuth2Tokens() bool {
-	return task.oauth2Tokens != nil
-}
-
-// SetSealedOAuth2Tokens records the sealed token response. The first one wins:
-// a later refresh in the same task reuses the refresh token the first consumed.
-func (task *Task) SetSealedOAuth2Tokens(sealed []byte) {
-	if task.oauth2Tokens == nil {
-		return
-	}
-	task.oauth2Tokens.mu.Lock()
-	defer task.oauth2Tokens.mu.Unlock()
-	if task.oauth2Tokens.sealed == nil {
-		task.oauth2Tokens.sealed = sealed
-	}
-}
-
-// RefreshOAuth2Once runs refresh at most once per task and gives every caller its result,
-// so a task never spends a refresh token twice.
-func (task *Task) RefreshOAuth2Once(refresh func() (string, error)) (string, error) {
-	sink := task.oauth2Tokens
-	if sink == nil {
-		return "", errNoOAuth2TokenSink
-	}
-	sink.refreshOnce.Do(func() { sink.refreshToken, sink.refreshErr = refresh() })
-	return sink.refreshToken, sink.refreshErr
-}
-
-// SealedOAuth2Tokens returns the sealed token response, or nil if there is none.
-func (task *Task) SealedOAuth2Tokens() []byte {
-	if task == nil || task.oauth2Tokens == nil {
+// GetSealedOAuth2Tokens is nil-safe.
+func (o *SystemsOutput) GetSealedOAuth2Tokens() []byte {
+	if o == nil {
 		return nil
 	}
-	task.oauth2Tokens.mu.Lock()
-	defer task.oauth2Tokens.mu.Unlock()
-	return task.oauth2Tokens.sealed
+	return o.SealedOAuth2Tokens
+}
+
+// EnableSystemsOutput is called by runners that send the SystemsOutput with the task result.
+func (task *Task) EnableSystemsOutput() {
+	task.systemsOutput = &SystemsOutput{}
+}
+
+// SystemsOutput is nil when the task's runner doesn't send one.
+func (task *Task) SystemsOutput() *SystemsOutput {
+	if task == nil {
+		return nil
+	}
+	return task.systemsOutput
 }
 
 type Attributes struct {
