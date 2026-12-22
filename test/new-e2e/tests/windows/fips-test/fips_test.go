@@ -152,7 +152,7 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 // TestOpenSSLUsesFIPSProvider tests that the shipped OpenSSL runs with the FIPS provider in effect:
 // openssl.cnf is found through OPENSSLDIR, it activates the FIPS provider loaded from MODULESDIR
 // (in the AltDir suite, both only through the registry), the provider passes its self-tests, and
-// fips=yes default properties reject a non-approved algorithm.
+// a non-approved algorithm is unavailable because only the FIPS and base providers are active.
 func (s *fipsAgentSuite) TestOpenSSLUsesFIPSProvider() {
 	host := s.Env().RemoteHost
 	openssl := path.Join(s.installPath, `embedded3\bin\openssl.exe`)
@@ -172,9 +172,9 @@ func (s *fipsAgentSuite) TestOpenSSLUsesFIPSProvider() {
 	assert.Regexp(s.T(), regexp.MustCompile(`(?m)^\s*fips\s*\r?\n\s*name: OpenSSL FIPS Provider\s*\r?\n\s*version: .*\r?\n\s*status: active`), out,
 		"Expected the FIPS provider to be active in openssl list -providers output")
 
-	// An approved digest works, a non-approved one is rejected by the fips=yes default properties
+	// An approved digest works; MD5 fails because neither active provider (FIPS, base) implements it
 	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -sha256 "%s"`, openssl, openssl))
 	assert.NoError(s.T(), err, "SHA-256 should be available with the FIPS provider")
 	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -md5 "%s"`, openssl, openssl))
-	assert.Error(s.T(), err, "MD5 should be rejected when the FIPS provider is in effect")
+	assert.Error(s.T(), err, "MD5 should be unavailable when only the FIPS and base providers are active")
 }
