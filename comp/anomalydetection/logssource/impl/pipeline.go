@@ -109,10 +109,8 @@ func (p *observerPipeline) Flush(ctx context.Context) {
 	p.proc.Flush(ctx)
 }
 
-// observerEncoder preserves the rendered log content unchanged (like
-// processor.PassthroughEncoder) while populating msg.Hostname from the
-// processor's resolved hostname when unset, so Observer log observations carry
-// the same host identity as DogStatsD and check metrics.
+// observerEncoder preserves rendered log content like PassthroughEncoder while
+// filling msg.Hostname from the resolved host so logs match metric host identity.
 type observerEncoder struct{}
 
 func (observerEncoder) Encode(msg *message.Message, hostname string) error {

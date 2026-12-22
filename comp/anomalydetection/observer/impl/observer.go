@@ -1999,8 +1999,8 @@ type handle struct {
 	filteredSource       *shardedAtomicCounter
 	droppedMetricsSource *shardedAtomicCounter
 
-	heartbeatMu   sync.Mutex
-	lastHeartbeat errorCountHeartbeatThrottle
+	heartbeatMu          sync.Mutex
+	errorCountHeartbeats errorCountHeartbeatThrottle
 }
 
 const telemetryFlushInterval = time.Second
@@ -2247,26 +2247,36 @@ func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource
 	if !hasRawTags {
 		rawTags = msg.Tags()
 	}
-	scopeService, env := extractErrorCountScopeFromSlice(service, rawTags)
+	scopeService, env := extractServiceAndEnv(service, rawTags)
 	host := msg.GetHostname()
 	ts := msg.GetTimestampUnixMilli() / 1000
 	if ts == 0 {
 		ts = time.Now().Unix()
 	}
 	bucket := ts / defaultLogCountBucketSeconds
-	key := errorCountScopeKey{host: host, service: scopeService, env: env}
+	key := errorCountKey{host: host, service: scopeService, env: env}
 
 	h.heartbeatMu.Lock()
-	if !h.lastHeartbeat.allow(key, bucket) {
-		h.heartbeatMu.Unlock()
-		return
+	allowed := h.errorCountHeartbeats.allow(key, bucket)
+	if allowed && h.logFilter.rules == nil {
+		h.errorCountHeartbeats.record(key, bucket)
 	}
-	if h.logFilter.rules != nil && !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
-		h.heartbeatMu.Unlock()
-		return
-	}
-	h.lastHeartbeat.record(key, bucket)
 	h.heartbeatMu.Unlock()
+	if !allowed {
+		return
+	}
+	if h.logFilter.rules != nil {
+		if !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
+			return
+		}
+		h.heartbeatMu.Lock()
+		if !h.errorCountHeartbeats.allow(key, bucket) {
+			h.heartbeatMu.Unlock()
+			return
+		}
+		h.errorCountHeartbeats.record(key, bucket)
+		h.heartbeatMu.Unlock()
+	}
 
 	select {
 	case h.logsCh <- observation{

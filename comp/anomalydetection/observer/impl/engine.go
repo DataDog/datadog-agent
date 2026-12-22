@@ -503,7 +503,7 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
 	if e.errorCounts != nil {
-		if service, env := extractErrorCountScopeFromComposite(m.tags); service != "" {
+		if service, env := extractServiceAndEnvComposite(m.tags); service != "" {
 			e.recordErrorCountHeartbeat(m.host, service, env, m.timestamp)
 		}
 	}
@@ -537,20 +537,21 @@ func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp 
 		return
 	}
 	bucket := timestamp / defaultLogCountBucketSeconds
-	key := errorCountScopeKey{host: host, service: service, env: env}
+	key := errorCountKey{host: host, service: service, env: env}
 	if !e.errorCountHeartbeats.allow(key, bucket) {
 		return
 	}
-	tags := errorCountScopeTags(service, env)
+	tags := errorCountTags(service, env)
 	contextKey := e.contextKeyForLogComposite(logErrorCountMetric, host, tags)
 	seriesKey := storageKeyForContextKey(LogErrorCountExtractorName, contextKey)
 	if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
 		if _, muted := e.baseline.mutedHashes[seriesKey]; muted {
+			e.errorCountHeartbeats.record(key, bucket)
 			return
 		}
 	}
 	if !e.errorCounts.hasErrorCountCapacity(seriesKey, timestamp, false) {
-		e.errorCountHeartbeats.delete(key)
+		e.errorCountHeartbeats.record(key, bucket)
 		return
 	}
 	zeroMetric := observerdef.MetricOutput{
@@ -643,7 +644,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	}
 	dataTimeSec := l.timestampMs / 1000
 	if e.errorCounts != nil && !errorCountObserved {
-		service, env := extractErrorCountScopeFromSlice(l.service, l.tags)
+		service, env := extractServiceAndEnv(l.service, l.tags)
 		e.recordErrorCountHeartbeat(l.hostname, service, env, dataTimeSec)
 	}
 	for _, lo := range e.logObservers {

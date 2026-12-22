@@ -255,7 +255,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	const idleTTLBuckets = defaultLogCountIdleTTLSeconds / defaultLogCountBucketSeconds
 
 	for i := range errorCountMaxPendingSeries {
-		key := errorCountScopeKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
 		require.True(t, throttle.allow(key, 20))
 		throttle.record(key, 20)
 	}
@@ -263,7 +263,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	require.Equal(t, int64(20), throttle.minBucket)
 
 	// Overflow while all tracked scopes are fresh rejects immediately without scanning.
-	overflow := errorCountScopeKey{host: "h1", service: "overflow", env: "prod"}
+	overflow := errorCountKey{host: "h1", service: "overflow", env: "prod"}
 	require.False(t, throttle.allow(overflow, 20))
 	require.False(t, throttle.allow(overflow, 20+idleTTLBuckets))
 
@@ -271,7 +271,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// until pruneBefore advances past 20, at which point one prune scan raises
 	// minBucket to 50 so subsequent overflow checks stay O(1) until bucket 50+idleTTL+1.
 	for i := range errorCountMaxPendingSeries {
-		key := errorCountScopeKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
 		require.True(t, throttle.allow(key, 50))
 		throttle.record(key, 50)
 	}
@@ -283,7 +283,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// Keep all scopes except svc-0 alive at bucket 100; once svc-0 expires past
 	// idle TTL, pruning reclaims its slot and advances minBucket to 100.
 	for i := 1; i < errorCountMaxPendingSeries; i++ {
-		key := errorCountScopeKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
 		require.True(t, throttle.allow(key, 100))
 		throttle.record(key, 100)
 	}
@@ -301,6 +301,27 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 		e.recordErrorCountHeartbeat("h1", "overflow", "prod", 100)
 	})
 	require.Zero(t, allocs, "saturated heartbeat throttle must fast-reject overflow scopes without allocating")
+
+	// When an actual error evicts a zero-only scope at the 256 cap, later heartbeats
+	// for that evicted scope must stay throttled for the bucket instead of deleting
+	// the throttle entry and re-allocating on every observation.
+	e2 := newErrorCountTestEngine()
+	e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 95)
+	for i := 1; i < errorCountMaxPendingSeries; i++ {
+		e2.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), "prod", 100)
+	}
+	e2.IngestLog("logs", &logObs{
+		source:      "datadog-agent",
+		hostname:    "h1",
+		status:      "error",
+		timestampMs: 100_000,
+		tags:        []string{"service:err-0", "env:prod"},
+	})
+	e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 105)
+	evictedAllocs := testing.AllocsPerRun(50, func() {
+		e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 105)
+	})
+	require.Zero(t, evictedAllocs, "capacity-rejected heartbeat must stay throttled for the bucket")
 }
 
 func TestLogErrorCountFollowsLogFailure(t *testing.T) {
