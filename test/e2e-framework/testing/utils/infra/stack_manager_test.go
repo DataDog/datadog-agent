@@ -381,6 +381,41 @@ func TestStackManager(t *testing.T) {
 				errMessage:        "Failed to get route table object aks-agentpool-11552782-routetable from resource group MC_dd-agent-qa_ci-1610150873-4670-e2e-ssisuite-3ee33dbd6447d70c-aks-aks_westus2.",
 				expectedRetryType: ReCreate,
 			},
+			{
+				name:              "azure-aks-create-timeout",
+				errMessage:        aksStackUpError("error: operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-timeout-multi-error",
+				errMessage:        aksStackUpError("error: 1 error occurred:\n    \t* operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("create")),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-update-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("update")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-upgrade-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("upgrade")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-other-error",
+				errMessage:        aksStackUpError(`error: Status=400 Code="InvalidParameter" Message="Invalid parameter."`),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-other-resource-timeout",
+				errMessage:        "Diagnostics:\n  azure-native:network:VirtualNetwork (vnet):\n    error: operation timed out\n",
+				expectedRetryType: ReUp,
+			},
 		}
 
 		for _, te := range testErrors {
@@ -389,6 +424,27 @@ func TestStackManager(t *testing.T) {
 			assert.Equal(t, te.expectedRetryType, retryType, te.name)
 		}
 	})
+}
+
+// aksStackUpError returns the error of a stack up whose AKS cluster failed with the given diagnostic.
+func aksStackUpError(diagnostic string) string {
+	return "failed to run update: exit status 255\n\ncode: 255\nstdout: Updating (ci-2408950187-cspm-aks):\n\n" +
+		"Diagnostics:\n" +
+		"  azure-native:containerservice:ManagedCluster (az-aks):\n" +
+		"    " + diagnostic + "\n\n" +
+		"  pulumi:pulumi:Stack (e2e-ci-2408950187-cspm-aks):\n" +
+		"    error: update failed\n"
+}
+
+// aksOperationInProgressDiagnostic returns the 409 Azure sends when an operation of the given type
+// is already running on the AKS cluster.
+func aksOperationInProgressDiagnostic(operation string) string {
+	return `error: Status=409 Code="OperationNotAllowed" Message="{
+      "code": "OperationNotAllowed",
+      "details": null,
+      "message": "Operation is not allowed because there's an in-progress ` + operation + ` managed cluster operation (operation ID: 42755714-d374-4510-aefb-eada6e96fe89) on the managed cluster started on UTC 2026-12-01T13:29:29Z. Please wait for it to finish before starting a new operation, or check status with 'az aks operation show ...'. You may also use 'az aks operation-abort ...' to abort the ongoing operation.",
+      "subcode": "AnotherOperationInProgress"
+     }"`
 }
 
 func filterRetryOnErrorLogs(logs []string) []string {
