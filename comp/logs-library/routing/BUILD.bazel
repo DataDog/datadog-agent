@@ -21,6 +21,7 @@ go_library(
 dd_agent_go_test(
     name = "routing_test",
     srcs = [
+        "endpoint_ottl_test.go",
         "endpoint_test.go",
         "progress_test.go",
     ],
