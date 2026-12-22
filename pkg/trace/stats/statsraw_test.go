@@ -326,7 +326,7 @@ func TestRawBucketAdditionalMetricTagsCardinalityLimitIgnoresResourceCardinality
 	// 100 spans, each with a distinct resource but the SAME tag value.
 	// Distinct tag combinations = 1, well under the limit of 2.
 	const resourceCount = 100
-	for i := 0; i < resourceCount; i++ {
+	for i := range resourceCount {
 		span := &StatSpan{
 			service:                      "checkout-service",
 			name:                         "checkout.process",
@@ -533,7 +533,7 @@ func TestRawBucketCardinalityLimitsDefaultNoop(t *testing.T) {
 	aggKey := PayloadAggregationKey{Env: "prod", Hostname: "host"}
 	sb := NewRawBucket(0, 1e9, BucketCardinalityLimits{})
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		s := &StatSpan{
 			service:          "svc",
 			name:             "op",

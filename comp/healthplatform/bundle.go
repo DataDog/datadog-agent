@@ -29,13 +29,18 @@ import (
 	registrydef "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	registryfx "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/fx"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
+	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment/sysprobedata"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
+	remotehealthdef "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
+	remotehealthfx "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/fx"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
@@ -74,13 +79,16 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 	return fxutil.Bundle(
 		admissionprobe.Module(),
 		docker.Module(),
+		sysprobedata.Module(),
 		gpupodresources.Module(),
 		invalidconfig.Module(),
 		invalidsysprobeconfig.Module(),
 		missedbytes.Module(),
+		missingclcrunners.Module(),
 		rofspermissions.Module(),
 		fx.Provide(newSelfIdent),
 		registryfx.Module(),
+		remotehealthfx.Module(),
 		runnerfx.Module(),
 		schedulerfx.Module(),
 		forwarderfx.Module(),
@@ -88,8 +96,21 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		params.remoteModule,
 		corefx.Module(),
 		statusfx.Module(),
+		fx.Provide(newIssueLimits),
 		fx.Invoke(bootstrapBuiltInHealthChecks),
 	)
+}
+
+// autodiscoveryNewIssueLimit bounds the pending new issues of each Autodiscovery issue type, which has one issue per
+// misconfigured pod or template: hosts reported up to 110 at once, where other reporters had at most 7.
+const autodiscoveryNewIssueLimit = 1000
+
+// newIssueLimits raises the bound on pending new issues for reporters whose issues grow with the workload.
+func newIssueLimits() storedef.NewIssueLimitsProvider {
+	return storedef.NewIssueLimitsProvider{Limits: storedef.NewIssueLimits{
+		admisconfig.AnnotationIssueType: autodiscoveryNewIssueLimit,
+		admisconfig.TemplateIssueType:   autodiscoveryNewIssueLimit,
+	}}
 }
 
 func newSelfIdent(in struct {
@@ -112,6 +133,7 @@ func bootstrapBuiltInHealthChecks(
 	scheduler schedulerdef.Component,
 	store storedef.Component,
 	_ egressdef.Component,
+	_ remotehealthdef.Component,
 	lc fx.Lifecycle,
 ) {
 	if !cfg.GetBool("health_platform.enabled") {

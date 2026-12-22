@@ -141,6 +141,7 @@ dd_agent_go_test(
         "//pkg/util/fxutil",
         "//pkg/util/hostname",
         "//pkg/util/infratags",
+        "//pkg/util/log",
         "//pkg/util/log/setup",
         "//pkg/util/option",
         "@com_github_stretchr_testify//assert",

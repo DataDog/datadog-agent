@@ -17,6 +17,7 @@ enum KeyType {
   KEY_TYPE_UNKNOWN = 0;
   X509_RSA = 1;
   ED25519 = 2;
+  ECDSA_P256 = 3;
 }
 
 enum HashType {

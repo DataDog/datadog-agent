@@ -7,6 +7,8 @@ go_library(
         "limiter.go",
         "memory_monitor_linux.go",
         "memory_monitor_stub.go",
+        "oom_score_linux.go",
+        "oom_score_stub.go",
         "utils.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/system-probe/utils",

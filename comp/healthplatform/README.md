@@ -51,18 +51,52 @@ The enum also retains three deprecated values for wire compatibility with older 
 
 The state machine in the store (`store/impl/store.go`):
 - Any `ReportIssue` call sets or keeps the issue `ACTIVE` and updates `LastSeen`.
-- `ResolveIssue` / `ResolveAllIssues` transitions to `RESOLVED` and sets `ResolvedAt`.
+- `ResolveIssue` transitions to `RESOLVED` and sets `ResolvedAt`.
+- `ReconcileIssues(owner, issues, resolveOmitted)` reports issues for an owner and, with `resolveOmitted` after restore, resolves its omitted active or pending issues.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
 These calls never block their caller, since the store cannot know which callers are on a critical
-path (Autodiscovery reports while holding its config lock). They validate their input, queue the
-change and return; a single worker applies queued changes in call order, so a query made right after
-a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
-counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
-and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
-in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
-from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
-`resolve_issue` bindings return normally. Lifecycle state is saved at
+path (Autodiscovery reports while holding its config lock). They validate their input, record the
+change and return; a single worker applies the pending changes later, so a query made right after a
+call may not reflect it yet. Each issue has at most one pending change, and later calls on it fold
+into it (`store/impl/pending.go`): a report replaces a pending report, a resolution replaces a pending
+report (a new issue reported then resolved is never stored), and a report replaces a pending
+resolution, which is never notified: an active issue resolved then reported again is just updated.
+Issues' pending changes apply in the order of their first one.
+
+Changes to issues the store holds or has pending, resolutions included, are never dropped while the
+store runs, so a busy reporter can't leave an issue active. Only reports of new issues add to the
+store, so only they are bounded: 100 pending per `IssueType` by default, and 3000 in total (about
+8 MiB with typical payloads), so that a reporter flooding the store with new issues can't crowd out
+the others. Every issue of a type counts against its bound, whatever its ID: an integration reporting
+one issue per instance, each with its own ID, shares one bound. Issues reported without an
+`IssueType` share one bound too. Most reporters have a handful of distinct issues per host. One whose
+issues grow with the workload, such as one per pod, declares a higher bound for its `IssueType` in a
+`NewIssueLimits` map, keyed by issue type, which the bundle provides to the store's
+`health_platform_new_issue_limits` fx group (the highest limit wins when several maps set one type):
+Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
+counts as new, as it starts a new lifecycle, unless a later report before it applies is back to the
+issue's `IssueName`. As each issue has one pending change, pending updates are bounded by the active
+issues; once the worker took a change, though, a later report of the same issue no longer folds into
+it, so a stalled worker can apply and log both. Once the store restored its saved issues, it knows
+every issue it holds: a resolution of an unknown issue, which it neither holds, nor has pending, nor
+resolved within the last day, changes nothing, so it is accepted and dropped. Before restore, it
+can't tell a saved issue from an unknown one, so such resolutions wait for restore, which drops
+those of issues it didn't restore, with the report of a new issue they replaced, before the worker
+starts. While waiting, they have a bound of their own, 1000, so that new issues can't crowd them out;
+one that replaces a pending report counts against the report's issue type limit instead. A repeated pending resolution adds nothing.
+Retrying the resolution of an issue resolved within the last day, to recover a lost notification,
+isn't bounded, and sends the resolution again. Egress, which sends resolutions to
+the intake, only learns of them through that notification: one lost while egress is busy leaves the
+intake to expire the issue on its own TTL, but the store has dropped it and stops reporting it. A
+change counts against its
+bound until the worker applied it. A change over those bounds, or any change made while the
+store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
+counter, the store logs a warning, and `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`:
+`ResolveIssue` only while stopping, or, before restore, for a resolution of an unknown issue once its
+bound is full. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
+`ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and `resolve_issue`
+bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
 
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
@@ -161,6 +195,7 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 | `docker` | `docker-socket-permissions:<digest>` | `Docker Socket Permission` | `docker_socket_permission` | `"Docker socket permission denied at '<socketPaths>'"` | per host + affected-socket set |
 | `docker` | `docker-socket-unavailable:<digest>` | `Docker Socket Unavailable` | `docker_socket_unavailable` | `"Docker socket unavailable at '<socketPaths>'"` | per host + affected-socket set |
 | `missedbytes` | `log-data-lost-after-rotation:<digest>` | `Log Data Lost After Rotation` | `log_data_lost_after_rotation` | `"Lost <bytes> of logs from <N> sources in the last 24 hours"`, or `"from source <name>"` when one source and service account for all of it | per-host (host-local failure) |
+| `missingclcrunners` | `missing-cluster-check-runners:<cluster_id>` | `Missing Cluster Check Runners` | `missing_cluster_check_runners` | `"Missing Cluster Check Runners"` | per cluster (`ResourceID`), identical across Cluster Agent replicas |
 
 ## Adding a new issue module
 
@@ -180,3 +215,13 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 7. Expose `Module() fxutil.Module` using `fxutil.Component(fxutil.ProvideComponentConstructor(newModule))`, then add the package's `Module()` to `bundle.go`.
 8. Return an empty `Provides` to opt out at construction time; the registry filters nil group members. Config is available in the constructor, so environment and config gates are supported. Keep gates inside check functions when stale issues still need resolution.
 9. For a build-tagged module, expose an empty `Module()` with the opposite tag so the bundle can include it unconditionally.
+
+## Remote health reports
+
+The Remote Agent Registry (RaR) contributes a `remotehealth.Provider` through the `healthplatform_remote_provider` fx group for on-demand health queries; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls providers in that group every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when at least one provider has a non-nil `Collect` and the health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
+
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. RaR drops results from sessions no longer registered under the same flavor and folds the remaining results into one snapshot per flavor. Remotehealth aggregates snapshots with the same owner across providers; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues(owner, issues, true)`, resolving only that owner’s omitted active or pending issues; the reconcile owner is persisted with the issue in local state. If any session or issue build fails, the poll passes `resolveOmitted=false` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Owners absent from snapshots for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+
+Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without a callable provider do not poll.
+
+The GPU check preserves remote issues when resolving its local issues. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.

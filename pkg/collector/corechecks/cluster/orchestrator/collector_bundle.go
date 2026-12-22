@@ -11,6 +11,7 @@ package orchestrator
 import (
 	"context"
 	"expvar"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -28,7 +29,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -40,38 +43,6 @@ const (
 	defaultExtraSyncTimeout = 60 * time.Second
 	defaultMaximumCRDs      = 100
 	maxDiscoveryRetryDelay  = 15 * time.Minute
-	datadogAPIGroup         = "datadoghq.com"
-	ArgoAPIGroup            = "argoproj.io"
-	FluxAPIGroup            = "source.toolkit.fluxcd.io"
-	FluxKustomizeAPIGroup   = "kustomize.toolkit.fluxcd.io"
-	KarpenterAPIGroup       = "karpenter.sh"
-	KarpenterAWSAPIGroup    = "karpenter.k8s.aws"
-	KarpenterAzureAPIGroup  = "karpenter.azure.com"
-	EKSAPIGroup             = "eks.amazonaws.com"
-	DynamoAPIGroup          = "nvidia.com"
-	KubeRayAPIGroup         = "ray.io"
-	KubeAIAPIGroup          = "kubeai.org"
-	KServeAPIGroup          = "serving.kserve.io"
-	GAIEAPIGroup            = "inference.networking.k8s.io"
-
-	// Gateway API
-	GatewayAPIGroup = "gateway.networking.k8s.io"
-
-	// Service mesh
-	IstioNetworkingAPIGroup = "networking.istio.io"
-	EnvoyGatewayAPIGroup    = "gateway.envoyproxy.io"
-	TraefikLegacyAPIGroup   = "traefik.containo.us"
-	LinkerdPolicyAPIGroup   = "policy.linkerd.io"
-	ConsulAPIGroup          = "consul.hashicorp.com"
-	ConsulMeshAPIGroup      = "mesh.consul.hashicorp.com"
-	KumaAPIGroup            = "kuma.io"
-
-	// Ingress controllers
-	NginxAPIGroup            = "k8s.nginx.org"
-	TraefikAPIGroup          = "traefik.io"
-	KongAPIGroup             = "configuration.konghq.com"
-	HAProxyCoreAPIGroup      = "core.haproxy.org"
-	HAProxyIngressV1APIGroup = "ingress.v1.haproxy.org"
 )
 
 var (
@@ -85,7 +56,7 @@ var (
 // to easily run them all.
 type CollectorBundle struct {
 	check                 *OrchestratorCheck
-	collectors            []collectors.K8sCollector
+	collectors            []k8s.Collector
 	collectedGroups       map[string]struct{}
 	discoverCollectors    bool
 	discoveryRetrier      *retrier
@@ -117,17 +88,7 @@ type CollectorBundle struct {
 // If that's not the case then it'll select all available collectors that are
 // marked as stable.
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
-	runCfg := &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			APIClient:                   chk.apiClient,
-			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
-		},
-		ClusterID:    chk.clusterID,
-		Config:       chk.orchestratorConfig,
-		MsgGroupRef:  chk.groupID,
-		AgentVersion: chk.agentVersion,
-		StopCh:       chk.stopCh,
-	}
+	runCfg := newCollectorRunConfig(chk)
 	terminatedResourceRunCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: runCfg.K8sCollectorRunConfig,
 		ClusterID:             runCfg.ClusterID,
@@ -139,7 +100,6 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 
 	manifestBuffer := NewManifestBuffer(chk)
 	terminatedResourceBundle := NewTerminatedResourceBundle(chk, terminatedResourceRunCfg, manifestBuffer)
-	runCfg.TerminatedResourceHandler = terminatedResourceBundle.Add
 
 	bundle := &CollectorBundle{
 		discoverCollectors:       chk.orchestratorConfig.CollectorDiscoveryEnabled,
@@ -159,6 +119,21 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	bundle.prepare()
 
 	return bundle
+}
+
+// newCollectorRunConfig returns the run configuration of the collectors of a check.
+func newCollectorRunConfig(chk *OrchestratorCheck) *collectors.CollectorRunConfig {
+	return &collectors.CollectorRunConfig{
+		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			APIClient:                   chk.apiClient,
+			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Namespace:                   chk.instance.Namespace,
+		},
+		ClusterID:    chk.clusterID,
+		Config:       chk.orchestratorConfig,
+		MsgGroupRef:  chk.groupID,
+		AgentVersion: chk.agentVersion,
+	}
 }
 
 // prepare initializes the collector bundle internals before it can be used.
@@ -208,7 +183,7 @@ func (cb *CollectorBundle) selectCollectors() {
 // mergeCollectors merges the newly selected collectors into the ones selected before, which take precedence. A newly
 // selected collector is dropped when one selected before collects the same group and resource, whatever their
 // versions.
-func (cb *CollectorBundle) mergeCollectors(previous []collectors.K8sCollector) {
+func (cb *CollectorBundle) mergeCollectors(previous []k8s.Collector) {
 	if len(previous) == 0 {
 		return
 	}
@@ -254,7 +229,7 @@ func (cb *CollectorBundle) skipImportingDefaultCollectors() bool {
 //   - <apigroup_and_version>/<collector_name> (e.g. "batch/v1/cronjobs")
 func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bool) {
 	var (
-		collector collectors.K8sCollector
+		collector k8s.Collector
 		err       error
 	)
 
@@ -275,7 +250,7 @@ func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bo
 
 			return
 		}
-		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion)
+		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion, cb.inventory)
 	} else {
 		collector, err = cb.collectorDiscovery.VerifyForInventory(resource, groupVersion, cb.inventory)
 	}
@@ -383,6 +358,10 @@ func (cb *CollectorBundle) Initialize() {
 	informersToSync := make(map[apiserver.InformerName]cache.SharedInformer)
 
 	for _, collector := range cb.collectors {
+		// The dedicated manifest pipeline watches the kinds that only send manifests.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		collectorFullName := collector.Metadata().FullName()
 		if _, found := cb.initializedCollectors[collectorFullName]; found {
 			continue
@@ -394,11 +373,25 @@ func (cb *CollectorBundle) Initialize() {
 		skippedResourcesExpVars.Set(collectorFullName, skippedResources[collectorFullName])
 
 		collector.Init(cb.runCfg)
-		informer := collector.Informer()
 
-		// collectors without an informer have nothing to sync
-		// TODO: improve the initialization logic to avoid leaking collector implementation details to the bundle.
-		if informer == nil {
+		// A collector whose Init failed has nothing to watch.
+		source := collector.Source()
+		if source == nil {
+			continue
+		}
+
+		// Each collector adds its handlers, also to an informer that an earlier collector shares, so that the order of the
+		// collectors does not matter.
+		cb.addEventHandlers(collector, source)
+
+		// An event source that does not store the resources has nothing to sync.
+		if source.GetStore() == nil {
+			go source.Run(cb.stopCh)
+			continue
+		}
+		informer, ok := source.(cache.SharedInformer)
+		if !ok {
+			cb.skipCollector(apiserver.InformerName(collectorFullName), fmt.Errorf("the source of %s is not an informer", collectorFullName))
 			continue
 		}
 
@@ -406,21 +399,6 @@ func (cb *CollectorBundle) Initialize() {
 		if _, found := cb.startedInformers[store]; !found {
 			informersToSync[apiserver.InformerName(collectorFullName)] = informer
 			cb.startedInformers[store] = struct{}{}
-
-			// add event handlers for terminated resources
-			if collector.Metadata().SupportsTerminatedResourceCollection {
-				if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-					DeleteFunc: cb.terminatedResourceHandler(collector),
-				}); err != nil {
-					log.Warnf("Failed to add delete event handler for %s: %s", collectorFullName, err)
-				}
-			}
-
-			if collector.Metadata().Name == utilTypes.CrdName {
-				if _, err := informer.AddEventHandler(cb.crdChangeHandler()); err != nil {
-					log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
-				}
-			}
 
 			// we run each enabled informer individually, because starting them through the factory
 			// would prevent us from restarting them again if the check is unscheduled/rescheduled
@@ -435,6 +413,23 @@ func (cb *CollectorBundle) Initialize() {
 	for informerName, err := range errors {
 		if err != nil {
 			cb.skipCollector(informerName, err)
+		}
+	}
+}
+
+// addEventHandlers adds the event handlers of a collector to its source.
+func (cb *CollectorBundle) addEventHandlers(collector k8s.Collector, source sources.EventSource) {
+	if collector.Metadata().SupportsTerminatedResourceCollection {
+		if _, err := source.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			DeleteFunc: cb.terminatedResourceHandler(collector),
+		}); err != nil {
+			log.Warnf("Failed to add delete event handler for %s: %s", collector.Metadata().FullName(), err)
+		}
+	}
+
+	if collector.Metadata().Name == utilTypes.CrdName {
+		if _, err := source.AddEventHandler(cb.crdChangeHandler()); err != nil {
+			log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
 		}
 	}
 }
@@ -539,13 +534,20 @@ func servedCRDVersions(crd *apiextensionsv1.CustomResourceDefinition) []string {
 
 // Run is used to sequentially run all collectors in the bundle.
 func (cb *CollectorBundle) Run(sender sender.Sender) {
+	// With the dedicated manifest pipeline, the bundle sends only the structured metadata.
+	sendsManifests := cb.runCfg.Config.IsManifestCollectionEnabled && !cb.runCfg.Config.ManifestPipelineEnabled
+
 	// Start a thread to buffer manifests and kill it when the check is finished.
-	if cb.runCfg.Config.IsManifestCollectionEnabled && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
+	if sendsManifests && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
 		cb.manifestBuffer.Start(sender)
 		defer cb.manifestBuffer.Stop()
 	}
 
 	for _, collector := range cb.collectors {
+		// These collectors only send manifests, so only the dedicated manifest pipeline runs them.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		if collector.Metadata().IsSkipped {
 			_ = cb.check.Warnf("Collector %s is skipped: %s", collector.Metadata().FullName(), collector.Metadata().SkippedReason)
 			continue
@@ -563,13 +565,17 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 		log.Debugf("Collector %s run stats: listed=%d processed=%d messages=%d duration=%s", collector.Metadata().FullName(), result.ResourcesListed, result.ResourcesProcessed, len(result.Result.MetadataMessages), runDuration)
 
 		nt := collector.Metadata().NodeType
-		orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		// A collector that stores nothing lists nothing, and would reset the stats of its node type, like the terminated
+		// pods those of the pods.
+		if source := collector.Source(); source != nil && source.GetStore() != nil {
+			orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		}
 
 		if collector.Metadata().IsMetadataProducer { // for CR and CRD we don't have metadata but only manifests
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))
 		}
 
-		if cb.runCfg.Config.IsManifestCollectionEnabled {
+		if sendsManifests {
 			if cb.manifestBuffer.Cfg.BufferedManifestEnabled && collector.Metadata().SupportsManifestBuffering {
 				BufferManifestProcessResult(result.Result.ManifestMessages, cb.manifestBuffer)
 			} else {
@@ -628,7 +634,7 @@ func (cb *CollectorBundle) skipResources(groupVersion, resource string) bool {
 	return false
 }
 
-func (cb *CollectorBundle) terminatedResourceHandler(collector collectors.K8sCollector) func(obj interface{}) {
+func (cb *CollectorBundle) terminatedResourceHandler(collector k8s.Collector) func(obj interface{}) {
 	return func(obj interface{}) {
 		cb.terminatedResourceBundle.Add(collector, obj)
 	}
@@ -651,16 +657,8 @@ func (cb *CollectorBundle) importBuiltinCollectors() {
 	// add builtin CR collectors
 	builtinCollectors := cb.getBuiltinCustomResourceCollectors()
 
-	// add terminated pod collector
-	terminatedPodCollector := cb.getTerminatedPodCollector()
-	if terminatedPodCollector != nil {
-		builtinCollectors = append(builtinCollectors, terminatedPodCollector)
-	}
-
-	// add Helm release ConfigMap collector
-	if helmReleaseConfigMapCollector := cb.getHelmReleaseConfigMapCollector(); helmReleaseConfigMapCollector != nil {
-		builtinCollectors = append(builtinCollectors, helmReleaseConfigMapCollector)
-	}
+	// add the collectors that come with the selected ones, like the terminated pods with the pods
+	builtinCollectors = append(builtinCollectors, cb.companionCollectors()...)
 
 	// add builtin collectors and check if they are already activated
 	for _, collector := range builtinCollectors {
@@ -700,128 +698,31 @@ func newBuiltinCRDConfig(group, kind string, enabled bool, preferredVersion stri
 	}
 }
 
-// newBuiltinCRDConfigs returns the configuration for all built-in CRDs.
+// newBuiltinCRDConfigs returns the configuration of the custom resources of the registry.
 func newBuiltinCRDConfigs() []builtinCRDConfig {
-	isOOTBCRDEnabled := pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.ootb.enabled")
-	isGatewayAPIEnabled := isOOTBCRDEnabled && pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.ootb.gateway_api")
-	isServiceMeshEnabled := isOOTBCRDEnabled && pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.ootb.service_mesh")
-	isIngressControllersEnabled := isOOTBCRDEnabled && pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.ootb.ingress_controllers")
-
-	return []builtinCRDConfig{
-		// Datadog resources
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogslos", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogdashboards", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogagentprofiles", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogmonitors", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogmetrics", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogpodautoscalers", isOOTBCRDEnabled, "v1alpha2"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogpodautoscalerclusterprofiles", isOOTBCRDEnabled, "v1alpha2"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadogagents", isOOTBCRDEnabled, "v2alpha1"),
-		newBuiltinCRDConfig(datadogAPIGroup, "datadoginstrumentations", isOOTBCRDEnabled, "v1alpha1"),
-
-		// Argo resources
-		newBuiltinCRDConfig(ArgoAPIGroup, "rollouts", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(ArgoAPIGroup, "applications", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(ArgoAPIGroup, "applicationsets", isOOTBCRDEnabled, "v1alpha1"),
-		// appprojects also exists, but unclear if they are need for resource location identification.
-
-		// Flux resources
-		newBuiltinCRDConfig(FluxAPIGroup, "buckets", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxAPIGroup, "helmcharts", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxAPIGroup, "externalartifacts", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxAPIGroup, "gitrepositories", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxAPIGroup, "helmrepositories", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxAPIGroup, "ocirepositories", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(FluxKustomizeAPIGroup, "kustomizations", isOOTBCRDEnabled, "v1"),
-
-		// Karpenter resources (empty kind = all resources in group)
-		newBuiltinCRDConfig(KarpenterAPIGroup, "", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(KarpenterAWSAPIGroup, "", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(KarpenterAzureAPIGroup, "", isOOTBCRDEnabled, "v1beta1"),
-
-		// EKS Auto Mode resources (for now only nodeclasses, but we can easily add more in the future if needed)
-		newBuiltinCRDConfig(EKSAPIGroup, "nodeclasses", isOOTBCRDEnabled, "v1", "v1beta1"),
-
-		// Dynamo resources
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamocheckpoints", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamocomponentdeployments", isOOTBCRDEnabled, "v1beta1", "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamographdeploymentrequests", isOOTBCRDEnabled, "v1beta1", "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamographdeployments", isOOTBCRDEnabled, "v1beta1", "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamographdeploymentscalingadapters", isOOTBCRDEnabled, "v1beta1", "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamomodels", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(DynamoAPIGroup, "dynamoworkermetadatas", isOOTBCRDEnabled, "v1alpha1"),
-
-		// KubeRay resources
-		newBuiltinCRDConfig(KubeRayAPIGroup, "rayclusters", isOOTBCRDEnabled, "v1", "v1alpha1"),
-		newBuiltinCRDConfig(KubeRayAPIGroup, "raycronjobs", isOOTBCRDEnabled, "v1"),
-		newBuiltinCRDConfig(KubeRayAPIGroup, "rayjobs", isOOTBCRDEnabled, "v1", "v1alpha1"),
-		newBuiltinCRDConfig(KubeRayAPIGroup, "rayservices", isOOTBCRDEnabled, "v1", "v1alpha1"),
-
-		// KubeAI resources
-		newBuiltinCRDConfig(KubeAIAPIGroup, "models", isOOTBCRDEnabled, "v1"),
-
-		// KServe resources
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterstoragecontainers", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceserviceconfigs", isOOTBCRDEnabled, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceservices", isOOTBCRDEnabled, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelcaches", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnamespacecaches", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodegroups", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodes", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterservingruntimes", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferencegraphs", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferenceservices", isOOTBCRDEnabled, "v1beta1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "servingruntimes", isOOTBCRDEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "trainedmodels", isOOTBCRDEnabled, "v1alpha1"),
-
-		// Gateway API Inference Extension resources
-		newBuiltinCRDConfig(GAIEAPIGroup, "inferencepools", isOOTBCRDEnabled, "v1"),
-
-		// Gateway API resources
-		newBuiltinCRDConfig(GatewayAPIGroup, "gateways", isGatewayAPIEnabled, "v1", "v1beta1"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "httproutes", isGatewayAPIEnabled, "v1", "v1beta1"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "grpcroutes", isGatewayAPIEnabled, "v1", "v1alpha2"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "tlsroutes", isGatewayAPIEnabled, "v1alpha2"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "listenersets", isGatewayAPIEnabled, "v1alpha1"),
-
-		// Service mesh — Istio (resource-specific to avoid over-collection)
-		newBuiltinCRDConfig(IstioNetworkingAPIGroup, "virtualservices", isServiceMeshEnabled, "v1", "v1beta1", "v1alpha3"),
-		newBuiltinCRDConfig(IstioNetworkingAPIGroup, "gateways", isServiceMeshEnabled, "v1", "v1beta1", "v1alpha3"),
-		newBuiltinCRDConfig(IstioNetworkingAPIGroup, "destinationrules", isServiceMeshEnabled, "v1", "v1beta1", "v1alpha3"),
-		newBuiltinCRDConfig(IstioNetworkingAPIGroup, "serviceentries", isServiceMeshEnabled, "v1", "v1beta1", "v1alpha3"),
-		newBuiltinCRDConfig(IstioNetworkingAPIGroup, "sidecars", isServiceMeshEnabled, "v1", "v1beta1", "v1alpha3"),
-
-		// Service mesh — other vendors (group-level, empty kind = all resources in group)
-		newBuiltinCRDConfig(EnvoyGatewayAPIGroup, "", isServiceMeshEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(TraefikLegacyAPIGroup, "", isServiceMeshEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(LinkerdPolicyAPIGroup, "", isServiceMeshEnabled, "v1beta3", "v1beta2", "v1beta1"),
-		newBuiltinCRDConfig(ConsulAPIGroup, "", isServiceMeshEnabled, "v1alpha1"),
-		newBuiltinCRDConfig(ConsulMeshAPIGroup, "", isServiceMeshEnabled, "v2beta1"),
-		newBuiltinCRDConfig(KumaAPIGroup, "", isServiceMeshEnabled, "v1alpha1"),
-
-		// Ingress controllers — NGINX (resource-specific)
-		newBuiltinCRDConfig(NginxAPIGroup, "virtualservers", isIngressControllersEnabled, "v1"),
-		newBuiltinCRDConfig(NginxAPIGroup, "virtualserverroutes", isIngressControllersEnabled, "v1"),
-
-		// Ingress controllers — Traefik (resource-specific)
-		newBuiltinCRDConfig(TraefikAPIGroup, "ingressroutes", isIngressControllersEnabled, "v1alpha1"),
-
-		// Ingress controllers — other vendors (group-level, empty kind = all resources in group)
-		newBuiltinCRDConfig(KongAPIGroup, "", isIngressControllersEnabled, "v1", "v1beta1"),
-		newBuiltinCRDConfig(HAProxyCoreAPIGroup, "", isIngressControllersEnabled, "v1alpha2"),
-		newBuiltinCRDConfig(HAProxyIngressV1APIGroup, "", isIngressControllersEnabled, "v1"),
+	var configs []builtinCRDConfig
+	for _, resource := range registry.Resources() {
+		if !resource.IsCustomResource() {
+			continue
+		}
+		var fallbackVersions []string
+		if len(resource.Versions) > 1 {
+			fallbackVersions = resource.Versions[1:]
+		}
+		configs = append(configs, newBuiltinCRDConfig(resource.Group, resource.Resource, resource.IsEnabled(), resource.Versions[0], fallbackVersions...))
 	}
+	return configs
 }
 
 // getBuiltinCustomResourceCollectors returns the list of builtin custom resource collectors.
-func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []collectors.K8sCollector {
+func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []k8s.Collector {
 	// Check if the CRD collector is present, if not, return an empty list
 	// This is to ensure that we only collect CRs if the CRD collector is present
 	if !cb.hasCRDCollector() {
-		return []collectors.K8sCollector{}
+		return []k8s.Collector{}
 	}
 
-	crCollectors := make([]collectors.K8sCollector, 0, 10)
+	crCollectors := make([]k8s.Collector, 0, 10)
 	for _, builtinCustomResource := range newBuiltinCRDConfigs() {
 		crCollectors = append(crCollectors, cb.collectorsForBuiltinCRD(builtinCustomResource)...)
 	}
@@ -832,7 +733,7 @@ func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []collectors.K8s
 }
 
 // collectorsForBuiltinCRD returns the list of collectors for a built-in CRD.
-func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtinCRDConfig) []collectors.K8sCollector {
+func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtinCRDConfig) []k8s.Collector {
 	if !builtinCustomResource.enabled {
 		return nil
 	}
@@ -844,10 +745,10 @@ func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtin
 		return nil
 	}
 
-	crCollectors := make([]collectors.K8sCollector, 0, 10)
+	crCollectors := make([]k8s.Collector, 0, 10)
 	crs := cb.collectorDiscovery.List(builtinCustomResource.group, version, builtinCustomResource.kind)
 	for _, c := range crs {
-		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion)
+		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion, cb.inventory)
 		if err != nil {
 			log.Infof("Unsupported built-in CR collector: %s/%s: %s", c.GroupVersion, c.Kind, err)
 			continue
@@ -868,80 +769,58 @@ func (cb *CollectorBundle) hasCRDCollector() bool {
 	return false
 }
 
-// getTerminatedPodCollector returns the terminated pod collector if the unassigned pod collector is present and the terminated pod collector is stable.
-func (cb *CollectorBundle) getTerminatedPodCollector() collectors.K8sCollector {
-	hasUnassignedPodCollector := false
-	hasTerminatedPodCollector := false
+// companionCollectors returns the enabled collectors that come with a selected collector, like the terminated pods
+// with the pods, when the API server serves the resource that they watch.
+func (cb *CollectorBundle) companionCollectors() []k8s.Collector {
+	selected := make(map[string]struct{}, len(cb.collectors))
 	for _, collector := range cb.collectors {
-		if collector.Metadata().Name == utilTypes.PodName {
-			hasUnassignedPodCollector = true
-		}
-		if collector.Metadata().Name == utilTypes.TerminatedPodName {
-			hasTerminatedPodCollector = true
-		}
+		selected[collector.Metadata().Name] = struct{}{}
 	}
 
-	// add terminated pod collector if unassigned pod collector is added and terminated pod collector is stable
-	if hasUnassignedPodCollector && !hasTerminatedPodCollector {
-		terminatedPodCollector, err := cb.collectorDiscovery.VerifyForInventory(utilTypes.TerminatedPodName, "", cb.inventory)
+	var companions []k8s.Collector
+	for _, resource := range registry.Resources() {
+		_, withBase := selected[resource.AddedWith]
+		_, alreadySelected := selected[resource.Resource]
+		if resource.AddedWith == "" || !withBase || alreadySelected {
+			continue
+		}
+		collector, err := cb.collectorDiscovery.VerifyForInventory(resource.Resource, "", cb.inventory)
 		if err != nil {
-			log.Warnf("Unabled to add terminated pod collector: %s", err)
-			return nil
+			log.Warnf("Unable to add the %s collector: %s", resource.Resource, err)
+			continue
 		}
-		if terminatedPodCollector.Metadata().IsStable {
-			return terminatedPodCollector
+		if collector.Metadata().IsStable {
+			companions = append(companions, collector)
 		}
 	}
-	return nil
+	return companions
 }
 
-// getHelmReleaseConfigMapCollector returns the Helm release ConfigMap collector if the ConfigMap collector is present and
-// the Helm release ConfigMap collector is stable, which its setting controls.
-func (cb *CollectorBundle) getHelmReleaseConfigMapCollector() collectors.K8sCollector {
-	hasConfigMapCollector := false
-	for _, collector := range cb.collectors {
-		if collector.Metadata().Name == utilTypes.ConfigMapName {
-			hasConfigMapCollector = true
-			break
-		}
+// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource, in the
+// configured namespace unless the resource is cluster-scoped.
+func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource, clusterScoped bool) bool {
+	namespace := cb.runCfg.Namespace
+	if clusterScoped {
+		namespace = metav1.NamespaceAll
 	}
-	if !hasConfigMapCollector {
-		return nil
-	}
-
-	collector, err := cb.collectorDiscovery.VerifyForInventory(utilTypes.HelmReleaseConfigMapName, "", cb.inventory)
-	if err != nil {
-		log.Warnf("Unable to add the Helm release ConfigMap collector: %s", err)
-		return nil
-	}
-	if collector.Metadata().IsStable {
-		return collector
-	}
-	return nil
-}
-
-// isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource
-func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource) bool {
-	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).List(context.Background(), metav1.ListOptions{Limit: 1})
+	_, err := cb.runCfg.APIClient.DynamicCl.Resource(gvr).Namespace(namespace).List(context.Background(), metav1.ListOptions{Limit: 1})
 	return errors.IsForbidden(err)
 }
 
 // filterCRCollectorsByPermission filters collectors based on permissions, keeping only those with sufficient access.
-func filterCRCollectorsByPermission(crCollectors []collectors.K8sCollector, isForbidden func(gvr schema.GroupVersionResource) bool) []collectors.K8sCollector {
-	filteredCollectors := make([]collectors.K8sCollector, 0, len(crCollectors))
+func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource, clusterScoped bool) bool) []k8s.Collector {
+	filteredCollectors := make([]k8s.Collector, 0, len(crCollectors))
 	for _, c := range crCollectors {
-		if cr, ok := c.(*k8s.CRCollector); ok {
-			if isForbidden(cr.GetGRV()) {
-				log.Infof("Skipping built-in collector due to insufficient permissions: %s", cr.GetGRV().String())
-				continue
-			}
-			filteredCollectors = append(filteredCollectors, c)
+		if isForbidden(c.GVR(), c.ClusterScoped()) {
+			log.Infof("Skipping built-in collector due to insufficient permissions: %s", c.GVR().String())
+			continue
 		}
+		filteredCollectors = append(filteredCollectors, c)
 	}
 	return filteredCollectors
 }
 
 // collectorResourceKey identifies the resource a collector collects, whatever its version.
-func collectorResourceKey(collector collectors.K8sCollector) string {
+func collectorResourceKey(collector k8s.Collector) string {
 	return collector.Metadata().Group + "/" + collector.Metadata().Name
 }

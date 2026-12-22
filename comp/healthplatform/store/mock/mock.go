@@ -9,6 +9,7 @@
 package mock
 
 import (
+	"errors"
 	"sync"
 	"testing"
 
@@ -21,6 +22,8 @@ import (
 type Mock struct {
 	t             testing.TB
 	mu            sync.Mutex
+	reconcileMu   sync.Mutex
+	ownedIDs      map[string]map[string]struct{}
 	issues        map[string]*healthplatformpayload.Issue
 	observer      healthplatform.IssuesObserver
 	resolvedIDs   []string
@@ -51,7 +54,7 @@ func WithReportIssueError(issueID string, err error) Option {
 }
 
 // SetResolveIssueError makes ResolveIssue return err, without resolving
-// anything, until it is called again with nil. It stands in for a full queue.
+// anything, until it is called again with nil. It stands in for a dropped resolution.
 func (m *Mock) SetResolveIssueError(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -72,6 +75,7 @@ func New(t testing.TB, opts ...Option) *Mock {
 	m := &Mock{
 		t:            t,
 		issues:       make(map[string]*healthplatformpayload.Issue),
+		ownedIDs:     make(map[string]map[string]struct{}),
 		resourceType: "host",
 		resourceID:   "test-host",
 	}
@@ -117,6 +121,50 @@ func (m *Mock) ReportIssue(issue *healthplatformpayload.Issue) error {
 	return nil
 }
 
+// ReconcileIssues reports issues for owner and, with resolveOmitted, resolves its omitted active or pending issues.
+func (m *Mock) ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error {
+	m.reconcileMu.Lock()
+	defer m.reconcileMu.Unlock()
+	if owner == "" {
+		return errors.New("issue owner cannot be empty")
+	}
+	var errs []error
+	reported := make(map[string]*healthplatformpayload.Issue, len(issues))
+	for _, issue := range issues {
+		if issue == nil || issue.Id == "" {
+			errs = append(errs, errors.New("issue and issue id must not be empty"))
+			continue
+		}
+		reported[issue.Id] = issue
+	}
+	if m.ownedIDs[owner] == nil {
+		m.ownedIDs[owner] = make(map[string]struct{})
+	}
+	for id, issue := range reported {
+		if err := m.ReportIssue(issue); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, owned := range m.ownedIDs {
+			delete(owned, id)
+		}
+		m.ownedIDs[owner][id] = struct{}{}
+	}
+	if !resolveOmitted {
+		return errors.Join(errs...)
+	}
+	for id := range m.ownedIDs[owner] {
+		if reported[id] != nil || m.GetIssue(id) == nil {
+			continue
+		}
+		if err := m.ResolveIssue(id); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *Mock) GetAllIssues() (int, map[string]*healthplatformpayload.Issue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -159,24 +207,8 @@ func (m *Mock) ResolveIssue(issueID string) error {
 	return nil
 }
 
-func (m *Mock) ResolveAllIssues() {
-	m.mu.Lock()
-	issues := m.issues
-	m.issues = make(map[string]*healthplatformpayload.Issue)
-	obs := m.observer
-	m.mu.Unlock()
-	// Mirrors the real store: ResolveAllIssues notifies observers with a
-	// resolved tombstone for every issue that was still active, the same as
-	// resolving each of them individually.
-	for _, issue := range issues {
-		if issue != nil {
-			notifyResolved(obs, issue)
-		}
-	}
-}
-
 // notifyResolved sends a resolved tombstone for issue to obs, mirroring the
-// real store: ResolveIssue/ResolveAllIssues always notify with
+// real store: ResolveIssue always notifies with
 // State == RESOLVED, regardless of the issue's state beforehand, and the
 // send is non-blocking so a full or unread observer channel can't hang the
 // caller.

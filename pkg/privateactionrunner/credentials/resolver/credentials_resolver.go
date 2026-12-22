@@ -92,7 +92,7 @@ func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig,
 		// A null policy must not become an omitted (unrestricted) policy. Also
 		// avoid the config helper's weak conversions of scalars into lists.
 		DecodeHook: func(from, to reflect.Value) (any, error) {
-			if to.Type() == reflect.TypeOf([]string(nil)) && (from.Kind() != reflect.Slice || from.IsNil()) {
+			if to.Type() == reflect.TypeFor[[]string]() && (from.Kind() != reflect.Slice || from.IsNil()) {
 				return nil, errors.New("credential restrictions must be non-null lists")
 			}
 			return from.Interface(), nil
@@ -146,7 +146,11 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		}, nil
 	case privateactionspb.CredentialsType_BASIC_AUTH:
 		if len(connInfo.GetTokensV2()) > 0 {
-			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+			refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+			if len(refreshTokens) > 0 {
+				return nil, errInvalidOAuth2Refresh
+			}
+			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
 			if err != nil {
 				return nil, err
 			}
@@ -167,7 +171,12 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			HttpDetails: details,
 		}, nil
 	case privateactionspb.CredentialsType_CONNECTION_TOKENS_V2:
-		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+		refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
+		if err != nil {
+			return nil, err
+		}
+		refresh, err := p.resolveOAuth2Refresh(ctx, refreshTokens)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +185,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		if err != nil {
 			return nil, err
 		}
-		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details, OAuth2Refresh: refresh}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
 }

@@ -176,6 +176,69 @@ anomaly_detection:
 	}
 }
 
+func TestSmartSeverityProfilesOptInOnly(t *testing.T) {
+	tests := []struct {
+		name            string
+		yaml            string
+		wantEnabled     bool
+		wantOptInOnly   bool
+		wantObsRequired bool
+		wantScorerReq   bool
+	}{
+		{
+			name: "enabled false and opt_in_only false",
+			yaml: ``,
+		},
+		{
+			name: "enabled false and opt_in_only true",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: false
+      opt_in_only: true
+`,
+		},
+		{
+			name: "enabled true and opt_in_only false",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: false
+`,
+			wantEnabled:     true,
+			wantObsRequired: true,
+			wantScorerReq:   true,
+		},
+		{
+			name: "enabled true and opt_in_only true",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`,
+			wantEnabled:     true,
+			wantOptInOnly:   true,
+			wantObsRequired: true,
+			wantScorerReq:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := compconfig.NewMockFromYAML(t, tt.yaml)
+			assert.Equal(t, tt.wantEnabled, SmartSeverityProfilesEnabled(cfg))
+			assert.Equal(t, tt.wantOptInOnly, SmartSeverityProfilesOptInOnly(cfg))
+			assert.Equal(t, tt.wantObsRequired, ObserverRequired(cfg))
+			assert.Equal(t, tt.wantScorerReq, ScorerRequired(cfg))
+		})
+	}
+}
+
 func TestAnomalyScorerScopedEnabled(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -211,4 +274,46 @@ func TestAnomalyScorerScopedEnabled(t *testing.T) {
 		cfg := compconfig.NewMockFromYAML(t, "anomaly_detection:\n  anomaly_scorer:\n    scoped:\n      enabled: false\n")
 		assert.True(t, AnomalyScorerScopedEnabled(cfg))
 	})
+}
+
+func TestAnomalyScorerScopedHostMaxSeverity(t *testing.T) {
+	cfg := compconfig.NewMockFromYAML(t, "")
+	assert.True(t, cfg.GetBool(AnomalyScorerScopedHostScoringEnabledConfigKey))
+	assert.True(t, cfg.GetBool(AnomalyScorerScopedWorkloadScoringEnabledConfigKey))
+	maxSev, ok := AnomalyScorerScopedHostMaxSeverity(cfg)
+	assert.True(t, ok)
+	assert.Equal(t, "high", maxSev)
+
+	cfgMedium := compconfig.NewMockFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      host_scoring:
+        enabled: false
+        max_severity: "  MEDIUM "
+      workload_scoring:
+        enabled: false
+`)
+	assert.False(t, cfgMedium.GetBool(AnomalyScorerScopedHostScoringEnabledConfigKey))
+	assert.False(t, cfgMedium.GetBool(AnomalyScorerScopedWorkloadScoringEnabledConfigKey))
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgMedium)
+	assert.True(t, ok)
+	assert.Equal(t, "medium", maxSev)
+
+	cfgInvalid := compconfig.NewMockFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      host_scoring:
+        max_severity: low
+`)
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgInvalid)
+	assert.False(t, ok)
+	assert.Equal(t, "high", maxSev)
+
+	t.Setenv("DD_ANOMALY_DETECTION_ANOMALY_SCORER_SCOPED_HOST_SCORING_MAX_SEVERITY", "medium")
+	cfgEnv := compconfig.NewMockFromYAML(t, "")
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgEnv)
+	assert.True(t, ok)
+	assert.Equal(t, "medium", maxSev)
 }

@@ -94,14 +94,14 @@ const (
 	numPromoted
 )
 
-// promotedIndex returns the index of k in idxSpanSink's promoted tags, or -1 if k is not promoted.
-// The promoted tags are the ones the pb-to-idx conversion sets as idx span fields.
 // IsIdxPromotedKey reports whether k is one of the span tags that the conversions to idx spans
 // set as span fields (env, version, component and span.kind) instead of attributes.
 func IsIdxPromotedKey(k string) bool {
 	return promotedIndex(k) >= 0
 }
 
+// promotedIndex returns the index of k in idxSpanSink's promoted tags, or -1 if k is not promoted.
+// The promoted tags are the ones the pb-to-idx conversion sets as idx span fields.
 func promotedIndex(k string) int {
 	switch k {
 	case "env":

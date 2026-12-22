@@ -93,6 +93,13 @@ properties:
             description: |
               Collects Helm releases stored in ConfigMaps (Helm's configmap storage driver), with their release data.
               These ConfigMaps are then excluded from the regular ConfigMap collection.
+          max_message_bytes:
+            node_type: setting
+            type: integer
+            default: 4500000
+            description: |
+              Maximum size of the Helm release ConfigMaps sent in one message. The release data is already
+              compressed, so this stays below the intake's payload size limit.
   kubelet_config_check:
     node_type: section
     type: object
@@ -118,6 +125,24 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      dedicated_pipeline:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |
+              Sends the manifests from their own pipeline. It needs the manifest collection and acts as if
+              buffer_manifest and terminated_resources.enabled were true. Set it on every Agent of the cluster.
+          manifests_only:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |
+              With the dedicated pipeline, stops sending the structured payloads: the checks send the manifests
+              only. Set it on every Agent of the cluster.
       enabled:
         node_type: setting
         type: boolean

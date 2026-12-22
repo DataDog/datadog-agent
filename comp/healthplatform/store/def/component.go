@@ -15,13 +15,34 @@ import (
 	"errors"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+	"go.uber.org/fx"
 )
 
-// ErrQueueFull is returned by ReportIssue and ResolveIssue when the store's
-// mutation queue is full, or the store is stopping, and the change was
-// dropped. The drop is counted in the health_platform.operations_dropped
-// telemetry counter. Nothing retries the change.
-var ErrQueueFull = errors.New("health platform queue is full, change dropped")
+// NewIssueLimits overrides the default limit of 100 pending `ReportIssue` of new issues per IssueType.
+// The store's total bound still applies.
+type NewIssueLimits map[string]int
+
+// NewIssueLimitsProvider provides NewIssueLimits from an fx constructor. When
+// several set one IssueType, the highest limit wins.
+type NewIssueLimitsProvider struct {
+	fx.Out
+
+	Limits NewIssueLimits `group:"health_platform_new_issue_limits"`
+}
+
+// ErrQueueFull is returned when the store dropped a change, which nothing
+// retries:
+//   - any change, while the store is stopping;
+//   - a report of a new issue, when too many are pending for its IssueType
+//     or in total;
+//   - before the store restored its saved issues, a resolution of an unknown
+//     issue (not held, nothing pending, not resolved within the last day),
+//     when too many are pending. Once restored, such a resolution changes
+//     nothing: it is accepted without error and dropped. A repeat of a
+//     pending resolution adds nothing, so it is never dropped.
+//
+// Drops are counted in health_platform.operations_dropped.
+var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
@@ -45,11 +66,17 @@ type Component interface {
 	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
 	// resolved.
 	//
-	// ReportIssue never blocks: it validates issue, queues a copy and returns,
-	// so a query right after it may not reflect the report yet. Reports and
-	// resolutions apply in call order. Returns an error on invalid input, or
-	// ErrQueueFull when the queue is full and the report was dropped.
+	// ReportIssue never blocks: it records the report, which a worker applies
+	// later, so a query to the store right after it may not see it yet. Each
+	// issue has at most one pending change: a later report or resolution of the
+	// same issue.Id replaces it, so only the outcome of the latest applies. An
+	// unknown severity is stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an
+	// error on invalid input (including non-UTF-8 IssueName or IssueType), or
+	// ErrQueueFull.
 	ReportIssue(issue *healthplatformpayload.Issue) error
+
+	// ReconcileIssues reports issues for owner and, with resolveOmitted once the store restored, resolves the owner's other active or pending issues.
+	ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error
 
 	// =========================================================================
 	// Query Methods
@@ -67,16 +94,10 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active. Like ReportIssue, it queues
-	// the change and returns without waiting for it to apply. It returns
-	// ErrQueueFull when the queue is full, or the store is stopping, and the
-	// resolution was dropped. The resolution is not retried, so the issue stays
-	// active until it is resolved again.
+	// No-op if no such issue is active. Like ReportIssue, it doesn't wait. The
+	// resolution of an issue the store holds, has pending, or resolved within
+	// the last day is always kept while the store runs; see ErrQueueFull.
 	ResolveIssue(issueID string) error
-
-	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,
-	// it queues the change and returns without waiting for it to apply.
-	ResolveAllIssues()
 
 	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
 	// with the given IssueName (e.g. "Docker Socket Permission").

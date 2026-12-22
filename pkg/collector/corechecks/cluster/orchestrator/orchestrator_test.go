@@ -104,7 +104,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	_ = orchCheck.Configure(mockSenderManager, uint64(1), integration.Data{}, integration.Data{}, "test", "provider")
 	orchCheck.apiClient = cl
 
-	orchCheck.orchestratorInformerFactory = getOrchestratorInformerFactory(cl)
+	orchCheck.orchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle := newCollectorBundle(t, orchCheck)
 	bundle.Initialize()
 
@@ -113,7 +113,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	// getting rescheduled.
 	orchCheck.Cancel()
 
-	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl)
+	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle.stopCh = make(chan struct{})
 	bundle.initializedCollectors = map[string]struct{}{}
 	bundle.startedInformers = map[cache.Store]struct{}{}
@@ -520,7 +520,7 @@ func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	)
 
 	listConfigMaps := func(t *testing.T) []string {
-		of := getOrchestratorInformerFactory(&apiserver.APIClient{MetadataInformerCl: metadataClient})
+		of := getOrchestratorInformerFactory(&apiserver.APIClient{MetadataInformerCl: metadataClient}, "")
 		informer := of.ConfigMapMetadataInformerFactory.ForResource(corev1.SchemeGroupVersion.WithResource("configmaps")).Informer()
 		stopCh := make(chan struct{})
 		defer close(stopCh)

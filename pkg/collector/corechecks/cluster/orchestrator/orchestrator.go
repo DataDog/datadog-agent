@@ -37,7 +37,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -73,6 +73,7 @@ type OrchestratorInstance struct {
 	//   - stable.example.com/v1/crontabs
 	CRDCollectors           []string `yaml:"crd_collectors"`
 	ExtraSyncTimeoutSeconds int      `yaml:"extra_sync_timeout_seconds"`
+	Namespace               string   `yaml:"namespace"`
 }
 
 func (c *OrchestratorInstance) parse(data []byte) error {
@@ -95,6 +96,8 @@ type OrchestratorCheck struct {
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
+	// manifests is the dedicated manifest pipeline, when it is enabled.
+	manifests *manifestCollection
 }
 
 func newOrchestratorCheck(base core.CheckBase, instance *OrchestratorInstance, cfg configcomp.Component, wlmStore workloadmeta.Component, tagger tagger.Component) *OrchestratorCheck {
@@ -210,10 +213,17 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 		return err
 	}
 
-	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient)
+	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient, o.instance.Namespace)
 
-	// Create a new bundle for the check.
-	o.collectorBundle = NewCollectorBundle(o)
+	// With manifests_only, the bundle sends nothing, so the check does not create it.
+	if !o.orchestratorConfig.ManifestsOnly {
+		o.collectorBundle = NewCollectorBundle(o)
+	}
+	if o.orchestratorConfig.ManifestPipelineEnabled {
+		log.Infoc("Sending manifests from the dedicated manifest pipeline", orchestrator.ExtraLogContext...)
+		deps := registry.Dependencies{Config: o.cfg, Store: o.wlmStore, Tagger: o.tagger}
+		o.manifests = newManifestCollection(o, newCollectorRunConfig(o), deps)
+	}
 
 	return nil
 }
@@ -223,18 +233,18 @@ func (o *OrchestratorCheck) Run() error {
 	o.refreshInfraTags()
 
 	if ok, err := o.IsLeader(); !ok {
-		// Disable terminated resource bundle if not leader so we don't buffer terminated resources by informer DeleteFunc
-		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+		o.disableDeletions()
 		return err
 	}
 
-	// Enable terminated resource bundle to start buffering terminated resources
-	o.collectorBundle.EnableTerminatedResourceBundle()
+	o.enableDeletions()
 
-	o.collectorBundle.RefreshDiscovery()
+	if o.collectorBundle != nil {
+		o.collectorBundle.RefreshDiscovery()
 
-	// Initialize collectors
-	o.collectorBundle.Initialize()
+		// Initialize collectors
+		o.collectorBundle.Initialize()
+	}
 
 	// access serializer
 	sender, err := o.GetSender()
@@ -243,9 +253,36 @@ func (o *OrchestratorCheck) Run() error {
 	}
 
 	// Run all collectors.
-	o.collectorBundle.Run(sender)
+	if o.collectorBundle != nil {
+		o.collectorBundle.Run(sender)
+	}
+	if o.manifests != nil {
+		o.manifests.Run(sender)
+	}
 
 	return nil
+}
+
+// enableDeletions starts queueing the deleted resources in the pipelines that send them.
+func (o *OrchestratorCheck) enableDeletions() {
+	// Enable terminated resource bundle to start buffering terminated resources
+	if o.collectorBundle != nil {
+		o.collectorBundle.EnableTerminatedResourceBundle()
+	}
+	if o.manifests != nil {
+		o.manifests.startLeading()
+	}
+}
+
+// disableDeletions sends the queued deleted resources and stops queueing them, when the check loses its leadership or
+// stops.
+func (o *OrchestratorCheck) disableDeletions() {
+	if o.collectorBundle != nil {
+		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+	}
+	if o.manifests != nil {
+		o.manifests.stopLeading()
+	}
 }
 
 // refreshInfraTags adds the infrastructure mode tags to the payload tags when
@@ -256,6 +293,7 @@ func (o *OrchestratorCheck) Run() error {
 // Other goroutines read the tags in two places: the manifest buffer, which only
 // runs inside a collector bundle run and so never overlaps this call, and the
 // terminated resource flush that Cancel triggers, which the bundle lock covers.
+// The dedicated manifest pipeline has the same flush and its own lock.
 func (o *OrchestratorCheck) refreshInfraTags() {
 	infraTags := o.tagger.GetInfraTags()
 	missing := slices.ContainsFunc(infraTags, func(tag string) bool {
@@ -268,10 +306,14 @@ func (o *OrchestratorCheck) refreshInfraTags() {
 	update := func() {
 		o.orchestratorConfig.ExtraTags = taggerutils.AppendUniqueTags(o.orchestratorConfig.ExtraTags, infraTags...)
 	}
+	locked := update
+	if o.manifests != nil {
+		locked = func() { o.manifests.WithLock(update) }
+	}
 	if o.collectorBundle != nil {
-		o.collectorBundle.GetTerminatedResourceBundle().withLock(update)
+		o.collectorBundle.GetTerminatedResourceBundle().withLock(locked)
 	} else {
-		update()
+		locked()
 	}
 	log.Infoc(fmt.Sprintf("Adding infrastructure mode tags %v to orchestrator payloads", infraTags), orchestrator.ExtraLogContext...)
 }
@@ -284,34 +326,41 @@ func (o *OrchestratorCheck) Cancel() {
 	if o.collectorBundle != nil {
 		o.collectorBundle.GetTerminatedResourceBundle().Disable()
 	}
+	if o.manifests != nil {
+		o.manifests.Cancel()
+	}
 }
 
-func getOrchestratorInformerFactory(apiClient *apiserver.APIClient) *collectors.OrchestratorInformerFactory {
+func getOrchestratorInformerFactory(apiClient *apiserver.APIClient, namespace string) *collectors.OrchestratorInformerFactory {
 	unassignedPodsTweakListOptions := func(options *metav1.ListOptions) {
 		options.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", "").String()
 	}
 	helmReleasesTweakListOptions := func(options *metav1.ListOptions) {
-		options.LabelSelector = k8s.HelmReleaseLabelSelector
+		options.LabelSelector = registry.HelmReleaseLabelSelector
 	}
 
 	of := &collectors.OrchestratorInformerFactory{
-		InformerFactory:              informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval),
+		InformerFactory:              informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace)),
 		CRDInformerFactory:           externalversions.NewSharedInformerFactory(apiClient.CRDInformerClient, defaultResyncInterval),
-		DynamicInformerFactory:       dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval),
-		VPAInformerFactory:           vpai.NewSharedInformerFactory(apiClient.VPAInformerClient, defaultResyncInterval),
-		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
+		DynamicInformerFactory:       dynamicinformer.NewFilteredDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval, namespace, nil),
+		VPAInformerFactory:           vpai.NewSharedInformerFactoryWithOptions(apiClient.VPAInformerClient, defaultResyncInterval, vpai.WithNamespace(namespace)),
+		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace), informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
 	}
-	of.HelmReleaseConfigMapInformerFactory = informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithTweakListOptions(helmReleasesTweakListOptions))
-	of.SecretMetadataInformerFactory = metadatainformer.NewSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval)
+	of.ClusterDynamicInformerFactory = of.DynamicInformerFactory
+	if namespace != "" {
+		of.ClusterDynamicInformerFactory = dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval)
+	}
+	of.HelmReleaseConfigMapInformerFactory = informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace), informers.WithTweakListOptions(helmReleasesTweakListOptions))
+	of.SecretMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, namespace, nil)
 
 	// When enabled, Helm release ConfigMaps are reported by the Helm release collector, with their data.
 	var configMapTweakListOptions metadatainformer.TweakListOptionsFunc
 	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.helm_releases.configmaps.enabled") {
 		configMapTweakListOptions = func(options *metav1.ListOptions) {
-			options.LabelSelector = k8s.NonHelmReleaseLabelSelector
+			options.LabelSelector = registry.NonHelmReleaseLabelSelector
 		}
 	}
-	of.ConfigMapMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, metav1.NamespaceAll, configMapTweakListOptions)
+	of.ConfigMapMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, namespace, configMapTweakListOptions)
 
 	return of
 }

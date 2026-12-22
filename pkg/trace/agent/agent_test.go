@@ -216,11 +216,9 @@ func TestStopWaits(t *testing.T) {
 	agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
 
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		agnt.Run()
-	}()
+	})
 
 	now := time.Now()
 	span := &pb.Span{
@@ -1403,6 +1401,96 @@ func TestConcentratorInput(t *testing.T) {
 				assert.NotEmpty(t, payloads, "no payloads were written")
 				assert.Equal(t, tc.expectedSampled, payloads[0].TracerPayload)
 			}
+		})
+	}
+}
+
+func TestConcentratorInputKubeNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		kubeClusterUID func() string
+		expected       string
+	}{
+		// The namespace is set as soon as KubeClusterUID is set, even before it returns the cluster UID.
+		{name: "in Kubernetes", kubeClusterUID: func() string { return "" }, expected: "shop"},
+		{name: "not in Kubernetes", kubeClusterUID: nil, expected: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.New()
+			cfg.Endpoints[0].APIKey = "test"
+			cfg.KubeClusterUID = tc.kubeClusterUID
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
+			containerTags := []string{"kube_namespace:shop", "pod_name:orders-0"}
+
+			agnt.Process(&api.Payload{
+				TracerPayload: testutil.TracerPayloadWithChunk(testutil.TraceChunkWithSpan(testutil.RandomSpan())),
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: containerTags,
+			})
+			strs := idx.NewStringTable()
+			agnt.ProcessV1(&api.PayloadV1{
+				TracerPayload: testutil.TracerPayloadV1WithChunk(spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a")}))),
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: containerTags,
+			})
+
+			mco := agnt.Concentrator.(*mockConcentrator)
+			require.Len(t, mco.stats, 1)
+			assert.Equal(t, tc.expected, mco.stats[0].KubeNamespace)
+			require.Len(t, mco.statsV1, 1)
+			assert.Equal(t, tc.expected, mco.statsV1[0].KubeNamespace)
+		})
+	}
+}
+
+func TestConcentratorInputKubeNamespaceFromPayloadTags(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		containerTags []string
+		payloadTags   string
+		expected      string
+	}{
+		{name: "payload tags only", payloadTags: "pod_name:orders-0,kube_namespace:shop", expected: "shop"},
+		{name: "container tags win", containerTags: []string{"kube_namespace:shop"}, payloadTags: "kube_namespace:other", expected: "shop"},
+		{name: "container tags without namespace", containerTags: []string{"pod_name:orders-0"}, payloadTags: "kube_namespace:shop", expected: "shop"},
+		{name: "no namespace", payloadTags: "pod_name:orders-0", expected: ""},
+		{name: "no tags", expected: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.New()
+			cfg.Endpoints[0].APIKey = "test"
+			cfg.KubeClusterUID = func() string { return "" }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
+
+			tp := testutil.TracerPayloadWithChunk(testutil.TraceChunkWithSpan(testutil.RandomSpan()))
+			if tc.payloadTags != "" {
+				tp.Tags = map[string]string{tagContainersTags: tc.payloadTags}
+			}
+			agnt.Process(&api.Payload{
+				TracerPayload: tp,
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: tc.containerTags,
+			})
+			strs := idx.NewStringTable()
+			tpV1 := testutil.TracerPayloadV1WithChunk(spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a")})))
+			if tc.payloadTags != "" {
+				tpV1.SetStringAttribute(tagContainersTags, tc.payloadTags)
+			}
+			agnt.ProcessV1(&api.PayloadV1{
+				TracerPayload: tpV1,
+				Source:        info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				ContainerTags: tc.containerTags,
+			})
+
+			mco := agnt.Concentrator.(*mockConcentrator)
+			require.Len(t, mco.stats, 1)
+			assert.Equal(t, tc.expected, mco.stats[0].KubeNamespace)
+			require.Len(t, mco.statsV1, 1)
+			assert.Equal(t, tc.expected, mco.statsV1[0].KubeNamespace)
 		})
 	}
 }
@@ -3217,7 +3305,7 @@ func TestPartialSamplingFree(t *testing.T) {
 		Metrics:  map[string]float64{"_sampling_priority_v1": 0.0},
 		Meta:     map[string]string{},
 	}
-	for i := 0; i < 5*1e3; i++ {
+	for i := range int(5 * 1e3) {
 		droppedSpan.Meta[strconv.Itoa(i)] = strings.Repeat("0123456789", 1e3)
 	}
 	bigChunk := testutil.TraceChunkWithSpan(droppedSpan)
@@ -3442,11 +3530,9 @@ func runTraceProcessingBenchmark(b *testing.B, c *config.AgentConfig) {
 	defer cancelFunc()
 
 	ta := NewTestAgent(ctx, c, telemetry.NewNoopCollector())
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ta.Run()
-	}()
+	})
 
 	b.ResetTimer()
 	b.ReportAllocs()

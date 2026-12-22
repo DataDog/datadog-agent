@@ -200,10 +200,7 @@ func NewManager(cfg *config.Config, statsdClient statsd.ClientInterface, ebpf *e
 		return nil, err
 	}
 
-	minDumpTimeout := cfg.RuntimeSecurity.ActivityDumpLoadControlMinDumpTimeout
-	if minDumpTimeout < absoluteMinimumDumpTimeout {
-		minDumpTimeout = absoluteMinimumDumpTimeout
-	}
+	minDumpTimeout := max(cfg.RuntimeSecurity.ActivityDumpLoadControlMinDumpTimeout, absoluteMinimumDumpTimeout)
 
 	dumpLimiter, err := lru.New[cgroupModel.WorkloadSelector, *atomic.Uint64](1024)
 	if err != nil {
@@ -348,7 +345,7 @@ func NewManager(cfg *config.Config, statsdClient statsd.ClientInterface, ebpf *e
 }
 
 func (m *Manager) initMetricsMap() {
-	for i := model.EventType(0); i < model.MaxKernelEventType; i++ {
+	for i := range model.MaxKernelEventType {
 		for _, state := range model.AllEventFilteringProfileState {
 			for _, result := range allEventFilteringResults {
 				m.eventFiltering[eventFilteringEntry{

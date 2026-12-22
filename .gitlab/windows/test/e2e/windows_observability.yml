@@ -47,7 +47,19 @@ new-e2e-adp-windows-startup:
   variables:
     TARGETS: ./tests/agent-data-plane/windows-startup
     TEAM: agent-data-plane
-    EXTRA_PARAMS: --run "TestADPStartupWindows"
+    EXTRA_PARAMS: --run "TestADPStartupWindowsServer"
+
+# Agent Data Plane startup on each supported Windows client release (10, 11). Windows client images
+# are only available on Azure, so this suite provisions its hosts there.
+new-e2e-adp-windows-client-startup:
+  extends: .new_e2e_template_needs_windows_x64
+  rules:
+    - !reference [.on_adp_preflight_mode_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/agent-data-plane/windows-startup
+    TEAM: agent-data-plane
+    EXTRA_PARAMS: --run "TestADPStartupWindowsClient"
 
 new-e2e-alp-windows:
   extends: .new_e2e_template
@@ -79,10 +91,8 @@ new-e2e-cws-windows:
     TEAM: csm-threats-agent
     EXTRA_PARAMS: --run "Windows"
     # Temporarily disable the test on FIPS pipeline, as remote-configuration is not available with FIPS Agent yet
+    # NOTE: Do not enable this on the e2e fips pipeline before remote config is available with fips
     # ON_NIGHTLY_FIPS: "true"
-  # Temporary, remove once we made sure the recent changes have no impact on the stability of these tests
-  # NOTE: Do not remove this from e2e fips pipeline before remote config is available with fips, you can re-enable on fips pipeline when this test does not rely on remote-configuration
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-process-windows:

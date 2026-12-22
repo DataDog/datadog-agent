@@ -406,8 +406,7 @@ func (r *Runner) setVar(name string, vr expand.Variable) {
 	}
 	if err := r.writeEnv.Set(name, vr); err != nil {
 		r.errf("%s: %v\n", name, err)
-		var storageErr *errTotalVarStorageExceeded
-		if errors.As(err, &storageErr) {
+		if _, ok := errors.AsType[*errTotalVarStorageExceeded](err); ok {
 			// Total storage exhaustion aborts the script (sets exiting without
 			// recording a fatal error, so Run returns ExitStatus(1) rather than
 			// the raw error, which is consistent with how the test helpers work).

@@ -69,7 +69,7 @@ func genLabelInput() *rapid.Generator[labelInput] {
 		n := rapid.IntRange(0, 12).Draw(t, "nTokens")
 		tokens := make([]Token, n)
 		indicies := make([]int, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			tokens[i] = Token(rapid.IntRange(0, int(End)-1).Draw(t, "token"))
 			indicies[i] = rapid.IntRange(0, 200).Draw(t, "tokenIndex")
 		}

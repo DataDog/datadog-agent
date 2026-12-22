@@ -21,12 +21,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare"
 	flaremock "github.com/DataDog/datadog-agent/comp/core/flare/flareimpl"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
+	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 )
 
@@ -44,7 +47,7 @@ terminate_agent_on_threshold: %t`, memoryThreshold, cpuThreshold, ticketID, user
 
 	initConfig := []byte("")
 	senderManager := mocksender.CreateDefaultDemultiplexer(t)
-	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", "provider")
+	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", names.File)
 	require.NoError(t, err)
 
 	return check
@@ -109,7 +112,7 @@ cpu_threshold: %d`, memoryThreshold, cpuThreshold))
 
 	initConfig := []byte("")
 	senderManager := mocksender.CreateDefaultDemultiplexer(t)
-	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", "provider")
+	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", names.File)
 	require.NoError(t, err)
 
 	return check
@@ -262,7 +265,7 @@ user_email: "user@example.com"`)
 
 	initConfig := []byte("")
 	senderManager := mocksender.CreateDefaultDemultiplexer(t)
-	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", "provider")
+	err := check.Configure(senderManager, integration.FakeConfigHash, configData, initConfig, "test", names.File)
 	require.NoError(t, err)
 
 	// First attempt fails
@@ -473,4 +476,69 @@ func TestBackoffPolicyStop(t *testing.T) {
 	err = check.Run()
 	require.NoError(t, err)
 	assert.True(t, check.flareAttempted) // Should be marked as attempted due to stop signal
+}
+
+// recordingSenderManager counts GetSender calls so tests can tell whether
+// CommonConfigure touched the check's sender.
+type recordingSenderManager struct {
+	sender.SenderManager
+	getSenderCalls int
+}
+
+func (r *recordingSenderManager) GetSender(id checkid.ID) (sender.Sender, error) {
+	r.getSenderCalls++
+	return r.SenderManager.GetSender(id)
+}
+
+// TestConfigureRequiresFileProvider checks that only file-provided configs are accepted
+func TestConfigureRequiresFileProvider(t *testing.T) {
+	configData := []byte(`memory_threshold: "1B"
+cpu_threshold: 1
+ticket_id: "12345"
+user_email: "user@example.com"
+terminate_agent_on_threshold: true
+min_collection_interval: 7
+empty_default_hostname: true
+tags:
+  - "team:a"`)
+
+	tests := []struct {
+		provider string
+		wantErr  bool
+	}{
+		{provider: names.File},
+		{provider: names.KubeContainer, wantErr: true},
+		{provider: names.Container, wantErr: true},
+		{provider: names.Kubernetes, wantErr: true},
+		{provider: names.Consul, wantErr: true},
+		{provider: names.Etcd, wantErr: true},
+		{provider: names.ClusterChecks, wantErr: true},
+		{provider: names.EndpointsChecks, wantErr: true},
+		{provider: names.KubeServicesFile, wantErr: true},
+		{provider: "", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run("provider="+tt.provider, func(t *testing.T) {
+			check := newCheck(flaremock.NewMock().Comp, configmock.NewMock(t)).(*Check)
+			senderManager := &recordingSenderManager{SenderManager: mocksender.CreateDefaultDemultiplexer(t)}
+
+			err := check.Configure(senderManager, integration.FakeConfigHash, configData, nil, "test", tt.provider)
+
+			if !tt.wantErr {
+				require.NoError(t, err)
+				assert.Equal(t, "12345", check.instance.TicketID)
+				assert.True(t, check.instance.TerminateAgentOnThreshold)
+				assert.Equal(t, uint(1), check.memoryThreshold)
+				assert.Equal(t, 7*time.Second, check.Interval())
+				assert.Positive(t, senderManager.getSenderCalls)
+				return
+			}
+			require.ErrorContains(t, err, "only accepts configuration from local files")
+			assert.Equal(t, Config{}, *check.instance)
+			assert.Zero(t, check.memoryThreshold)
+			assert.NotEqual(t, 7*time.Second, check.Interval())
+			assert.Zero(t, senderManager.getSenderCalls)
+		})
+	}
 }

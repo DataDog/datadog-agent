@@ -2280,6 +2280,44 @@ func TestSetMaxMemCPU(t *testing.T) {
 	})
 }
 
+func TestPeerTagsK8sScope(t *testing.T) {
+	t.Run("default outside Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("default in Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.NotNil(t, cfg.KubeClusterUID)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_k8s_scope.enabled": false,
+		}).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		t.Setenv("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", "false")
+		cfg := buildConfigComponent(t, true).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("peer tags aggregation disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_aggregation": false,
+		}).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+}
+
 func TestPeerTagsAggregation(t *testing.T) {
 
 	t.Run("default-enabled", func(t *testing.T) {
@@ -2746,6 +2784,34 @@ func buildConfigComponentAndCoreFromYAML(t *testing.T, setHostnameInConfig bool,
 
 	coreConfig := configcomp.NewMockFromYAMLFile(t, yamlPath)
 	return buildComponent(t, setHostnameInConfig, coreConfig), coreConfig
+}
+
+func TestSiteIsNormalized(t *testing.T) {
+	config := buildConfigComponentFromOverrides(t, true, map[string]interface{}{"site": " US5.DatadogHQ.com\n"})
+	cfg := config.Object()
+	require.NotNil(t, cfg)
+
+	assert.Equal(t, "us5.datadoghq.com", cfg.Site)
+}
+
+func TestOPMValidateURL(t *testing.T) {
+	for name, tt := range map[string]struct {
+		settings map[string]interface{}
+		expected string
+	}{
+		"default site":     {nil, "https://api.datadoghq.com./api/v2/validate"},
+		"configured site":  {map[string]interface{}{"site": "us5.datadoghq.com"}, "https://api.us5.datadoghq.com./api/v2/validate"},
+		"dd_url on a site": {map[string]interface{}{"dd_url": "https://app.datadoghq.eu"}, "https://api.datadoghq.eu/api/v2/validate"},
+		"dd_url proxy":     {map[string]interface{}{"dd_url": "https://proxy.example.com:3834"}, "https://proxy.example.com:3834/api/v2/validate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := buildConfigComponentFromOverrides(t, true, tt.settings)
+			cfg := config.Object()
+			require.NotNil(t, cfg)
+
+			assert.Equal(t, tt.expected, cfg.OPMValidateURL)
+		})
+	}
 }
 
 func buildConfigComponentFromOverrides(t *testing.T, setHostnameInConfig bool, settings map[string]interface{}) Component {

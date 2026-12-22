@@ -20,6 +20,11 @@ license_file "../LICENSE"
 
 third_party_licenses "../LICENSE-3rdparty.csv"
 
+# The license payloads are shipped by the bazel packaging instead (see
+# //packages/agent:license_files_install); FIPS keeps omnibus licensing until
+# its license set reaches parity.
+skip_licensing true
+
 homepage 'http://www.datadoghq.com'
 
 if ENV.has_key?("OMNIBUS_WORKERS_OVERRIDE")

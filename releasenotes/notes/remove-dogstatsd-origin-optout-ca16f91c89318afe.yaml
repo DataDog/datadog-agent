@@ -1,0 +1,8 @@
+---
+upgrade:
+  - |
+    Remove the obsolete ``dogstatsd_origin_optout_enabled`` setting. If you
+    explicitly set it in ``datadog.yaml`` or set the
+    ``DD_DOGSTATSD_ORIGIN_OPTOUT_ENABLED`` environment variable, remove it to
+    avoid unknown-configuration warnings. DogStatsD samples requesting
+    ``none`` cardinality continue to receive no origin-derived tags.
