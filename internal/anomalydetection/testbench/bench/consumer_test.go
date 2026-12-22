@@ -15,6 +15,7 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,7 +92,7 @@ func (r *orderedReplayRecorder) IngestMetricSync(_ string, m observerdef.MetricV
 func (r *orderedReplayRecorder) IngestLogAndAdvance(_ string, l observerdef.LogView) {
 	r.events = append(r.events, fmt.Sprintf("log:%d", l.GetTimestampUnixMilli()))
 }
-func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string) {}
+func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string, metrics.MetricType) {}
 
 func TestRetainedReplayInterleavesRawObservations(t *testing.T) {
 	recorder := &orderedReplayRecorder{}

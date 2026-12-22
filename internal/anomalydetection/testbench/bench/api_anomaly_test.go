@@ -47,6 +47,9 @@ func (v anomalyAPIStateView) ListSeries(observerdef.SeriesFilter) []observerdef.
 func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64, observerdef.Aggregate) *observerdef.Series {
 	return &v.series
 }
+func (v anomalyAPIStateView) PointCountUpTo(observerdef.SeriesRef, int64) int {
+	return len(v.series.Points)
+}
 func (v anomalyAPIStateView) MaxTimestamp() int64 { return v.anomaly.Timestamp }
 func (v anomalyAPIStateView) Anomalies() []observerdef.Anomaly {
 	if len(v.anomalies) > 0 {
