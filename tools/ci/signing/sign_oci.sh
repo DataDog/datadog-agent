@@ -2,7 +2,7 @@
 set -euo pipefail
 
 archive=$1
-repository=registry.ddbuild.io/ci/remote-updates/datadog-agent
+repository="registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT:?OCI_PRODUCT is required}"
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
@@ -13,7 +13,7 @@ index_hash=$(sha256sum "$workdir/index.json")
 digests=$(jq -er '
   .manifests | map(.digest) | unique |
   if length > 0 and all(.[]; test("^sha256:[0-9a-f]{64}$")) then .[]
-  else error("Invalid Agent OCI manifest digests") end
+  else error("Invalid OCI manifest digests") end
 ' "$workdir/index.json")
 
 # The Agent deployment image does not include ddsign.

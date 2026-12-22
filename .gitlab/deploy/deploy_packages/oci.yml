@@ -3,6 +3,11 @@
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   stage: deploy_packages
+  id_tokens:
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
   rules:
     - !reference [.on_deploy]
     - !reference [.on_deploy_installer]
@@ -16,10 +21,7 @@
     - VERSION="$(dda inv agent.version --url-safe)-1" || exit $?
     - VERSION_NO_PIPELINE="$(dda inv agent.version --url-safe | sed -E 's/\.pipeline(.*)//')-1" || exit $?
     - datadog-package push registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:${VERSION} ${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar
-    - |
-      if [[ "$OCI_PRODUCT" == datadog-agent ]]; then
-        bash tools/ci/signing/sign_agent_oci.sh "${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar"
-      fi
+    - bash tools/ci/signing/sign_oci.sh "${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar"
     # This is used for E2E tests. Doesn't cost more than an additional tag to the registry.
     - datadog-package push registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} ${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar
     # Used for e2e tests
@@ -30,11 +32,6 @@
 
 deploy_agent_oci:
   extends: ".deploy_packages_oci"
-  id_tokens:
-    CI_IDENTITIES_GITLAB_ID_TOKEN:
-      aud: ci-identities
-    DDSIGN_ID_TOKEN:
-      aud: image-integrity
   needs: [ "setup_agent_version", "agent_oci", "go_tools_deps"]
   variables:
     OCI_PRODUCT: "datadog-agent"
