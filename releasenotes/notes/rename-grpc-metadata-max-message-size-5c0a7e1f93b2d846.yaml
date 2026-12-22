@@ -1,0 +1,11 @@
+---
+deprecations:
+  - |
+    The ``cluster_agent.cluster_tagger.grpc_max_message_size`` setting is renamed to
+    ``agent_ipc.grpc_metadata_max_message_size``, because it applies to every metadata
+    stream (tagger, workloadmeta, Kubernetes metadata and workload filter), not only
+    to the cluster tagger. The default is still 4 MiB. The former name and its
+    environment variable, ``DD_CLUSTER_AGENT_CLUSTER_TAGGER_GRPC_MAX_MESSAGE_SIZE``,
+    keep working but now log a deprecation warning. If both names are configured in the
+    same place, the former name takes precedence; keep only
+    ``agent_ipc.grpc_metadata_max_message_size`` to avoid ambiguity.

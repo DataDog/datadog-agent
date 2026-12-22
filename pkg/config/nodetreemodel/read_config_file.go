@@ -190,7 +190,10 @@ func (c *ntmConfig) loadYamlInto(dest *nodeImpl, source model.Source, inData map
 		if _, ok := c.deprecatedNames[currPath]; ok {
 			// deprecation are resolved after loading the entire YAML file. A setting can be deprecated
 			// multiple times. When a configuration contains multiple old name we use the older.
-			deprecatedValues[currPath] = value
+			// As for current names below, a name with no value is ignored to keep the default.
+			if value != nil {
+				deprecatedValues[currPath] = value
+			}
 			continue
 		}
 

@@ -225,7 +225,7 @@ func start(remoteTagger *remoteTagger) error {
 
 	var onStartErr error
 	// Same max message size as the core agent AgentSecure gRPC server (impl-agent.BuildServer).
-	maxMsgSize := remoteTagger.cfg.GetInt("cluster_agent.cluster_tagger.grpc_max_message_size")
+	maxMsgSize := remoteTagger.cfg.GetInt("agent_ipc.grpc_metadata_max_message_size")
 
 	remoteTagger.conn, onStartErr = grpc.DialContext( //nolint:staticcheck // TODO (ASC) fix grpc.DialContext is deprecated
 		remoteTagger.ctx,

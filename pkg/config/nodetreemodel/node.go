@@ -205,11 +205,12 @@ func setNodeAtPath(n *nodeImpl, fields []string, value interface{}, source model
 		if child, _ := n.GetChild(f); child != nil {
 			if child.IsInnerNode() {
 				next = child
-			} else if !forceNewLeaf {
+			} else if !forceNewLeaf && (len(fields) == 1 || child.Get() != nil) {
 				// If we find a leaf, simply replace its value, and return nil for
 				// the first return value because no node was created
 				return nil, child.ReplaceValue(value, source)
 			}
+			// A nil leaf above the last field is a section left blank in YAML: replace it with a branch
 		}
 	}
 

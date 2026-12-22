@@ -2562,6 +2562,40 @@ d:
 	}
 }
 
+func TestDeprecationNoValue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config       string
+		expectValue  int
+		expectSource model.Source
+	}{
+		"keeps default":       {"b:", 1, model.SourceDefault},
+		"keeps new name":      {"a: 123\nb:", 123, model.SourceFile},
+		"uses other old name": {"b:\nd.e.f: 123", 123, model.SourceFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := NewNodeTreeConfig("test", model.CoreSchema)
+			cfg.BindEnvAndSetDefaultWithDeprecation("a", 1, []string{"b", "d.e.f"})
+			cfg.BuildSchema()
+			require.NoError(t, cfg.ReadConfig(strings.NewReader(tc.config)))
+
+			assert.Equal(t, tc.expectValue, cfg.GetInt("a"))
+			assert.Equal(t, tc.expectSource, cfg.GetSource("a"))
+		})
+	}
+}
+
+func TestDeprecationBlankNewSection(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.BindEnvAndSetDefaultWithDeprecation("section.a", 1, []string{"old.a"})
+	cfg.BindEnvAndSetDefault("section.b", 2)
+	cfg.BuildSchema()
+	require.NoError(t, cfg.ReadConfig(strings.NewReader("section:\nold:\n  a: 123")))
+
+	assert.Equal(t, 123, cfg.GetInt("section.a"))
+	assert.Equal(t, model.SourceFile, cfg.GetSource("section.a"))
+	assert.Equal(t, 2, cfg.GetInt("section.b"))
+}
+
 func TestDeprecationNestedMap(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")

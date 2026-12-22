@@ -6,17 +6,24 @@
 package remoteimpl
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
@@ -27,6 +34,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	configmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
 // TestNewComponent tests that the Remote Tagger can be instantiated and started.
@@ -166,4 +174,47 @@ func TestNewComponentWithOverride(t *testing.T) {
 			assert.Less(t, elapsed, 15*time.Second, "Should not wait excessively long")
 		})
 	})
+}
+
+type hostnameServer struct {
+	pb.UnimplementedAgentServer
+}
+
+func (hostnameServer) GetHostname(context.Context, *pb.HostnameRequest) (*pb.HostnameReply, error) {
+	return &pb.HostnameReply{Hostname: strings.Repeat("a", 2048)}, nil
+}
+
+func TestMaxMessageSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxMessageSize int
+		expected       codes.Code
+	}{
+		"above message size": {4096, codes.OK},
+		"below message size": {1024, codes.ResourceExhausted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ipcComp := ipcmock.New(t)
+			server := grpc.NewServer(grpc.Creds(credentials.NewTLS(ipcComp.GetTLSServerConfig())))
+			pb.RegisterAgentServer(server, hostnameServer{})
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			go func() { _ = server.Serve(lis) }()
+			t.Cleanup(server.Stop)
+
+			cfg := configmock.New(t)
+			cfg.SetInTest("agent_ipc.grpc_metadata_max_message_size", tc.maxMessageSize)
+
+			params := tagger.NewRemoteParams(
+				tagger.WithRemoteTarget(func(config.Component) (string, error) { return lis.Addr().String(), nil }),
+			)
+			remoteTagger, err := newRemoteTagger(params, cfg, logmock.New(t), nooptelemetry.GetCompatComponent(), ipcComp)
+			require.NoError(t, err)
+			require.NoError(t, start(remoteTagger))
+			t.Cleanup(func() { _ = stop(remoteTagger) })
+			conn := remoteTagger.conn
+
+			_, err = pb.NewAgentClient(conn).GetHostname(t.Context(), &pb.HostnameRequest{})
+			require.Equal(t, tc.expected, status.Code(err), "%v", err)
+		})
+	}
 }

@@ -123,7 +123,7 @@ func (c *GenericCollector) Start(ctx context.Context, store workloadmeta.Compone
 	opts = append(opts, grpc.WithTransportCredentials(c.StreamHandler.Credentials()))
 
 	// Same max message size as core agent AgentSecure gRPC (impl-agent.BuildServer).
-	maxMsgSize := c.Config.GetInt("cluster_agent.cluster_tagger.grpc_max_message_size")
+	maxMsgSize := c.Config.GetInt("agent_ipc.grpc_metadata_max_message_size")
 	opts = append(opts, grpc.WithDefaultCallOptions(
 		grpc.MaxCallRecvMsgSize(maxMsgSize),
 		grpc.MaxCallSendMsgSize(maxMsgSize),

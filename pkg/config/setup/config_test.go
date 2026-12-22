@@ -290,6 +290,45 @@ func TestRelativePathResolvedByDefault(t *testing.T) {
 	assert.Equal(t, filepath.Join(defaultpaths.GetDefaultRunPath(), "sbom-agent"), config.GetString("sbom.cache_directory"))
 }
 
+func TestGRPCMetadataMaxMessageSize(t *testing.T) {
+	const (
+		key    = "agent_ipc.grpc_metadata_max_message_size"
+		oldKey = "cluster_agent.cluster_tagger.grpc_max_message_size"
+		oldEnv = "DD_CLUSTER_AGENT_CLUSTER_TAGGER_GRPC_MAX_MESSAGE_SIZE"
+	)
+
+	t.Run("default", func(t *testing.T) {
+		cfg := newTestConf(t)
+		assert.Equal(t, 4*1024*1024, cfg.GetInt(key))
+		assert.Equal(t, 128*1024*1024, cfg.GetInt("agent_ipc.grpc_max_message_size"))
+	})
+
+	t.Run("new YAML key", func(t *testing.T) {
+		cfg := confFromYAML(t, "agent_ipc:\n  grpc_metadata_max_message_size: 1234\n")
+		assert.Equal(t, 1234, cfg.GetInt(key))
+	})
+
+	t.Run("new env var", func(t *testing.T) {
+		t.Setenv("DD_AGENT_IPC_GRPC_METADATA_MAX_MESSAGE_SIZE", "1234")
+		assert.Equal(t, 1234, newTestConf(t).GetInt(key))
+	})
+
+	t.Run("old YAML key", func(t *testing.T) {
+		cfg := confFromYAML(t, "cluster_agent:\n  cluster_tagger:\n    grpc_max_message_size: 1234\n")
+		assert.Equal(t, 1234, cfg.GetInt(key))
+		assert.Equal(t, pkgconfigmodel.SourceFile, cfg.GetSource(key))
+		assert.Contains(t, fmt.Sprint(cfg.Warnings()), oldKey)
+	})
+
+	t.Run("old env var", func(t *testing.T) {
+		t.Setenv(oldEnv, "1234")
+		cfg := newTestConf(t)
+		assert.Equal(t, 1234, cfg.GetInt(key))
+		assert.Equal(t, pkgconfigmodel.SourceEnvVar, cfg.GetSource(key))
+		assert.Contains(t, fmt.Sprint(cfg.Warnings()), oldEnv)
+	})
+}
+
 func TestProcessManagerEnabledEnvOverride(t *testing.T) {
 	t.Setenv("DD_PROCESS_MANAGER_ENABLED", "false")
 	cfg := newTestConf(t)

@@ -120,9 +120,9 @@ agent_ipc:
   grpc_warning_message_size: 33554432  # 32 MiB (default)
 ```
 
-The legacy `cluster_agent.cluster_tagger.grpc_max_message_size` setting is
-deprecated; the agent gRPC server uses the larger of it and
-`agent_ipc.grpc_max_message_size` for backwards compatibility.
+`agent_ipc.grpc_metadata_max_message_size` caps the metadata streams (4 MiB by
+default); the agent gRPC server uses the larger of it and
+`agent_ipc.grpc_max_message_size`.
 
 ## Telemetry
 
