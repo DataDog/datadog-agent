@@ -1654,6 +1654,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/procmgr": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/pkg/redact": ["kubeapiserver", "test"],
+    "github.com/DataDog/datadog-agent/pkg/redact/scrubber": ["test"],
     "github.com/DataDog/datadog-agent/pkg/remoteflags": ["test"],
     "github.com/DataDog/datadog-agent/pkg/rshell/builtins/testutil": ["test"],
     "github.com/DataDog/datadog-agent/pkg/rshell/cmd/rshell": ["test"],
