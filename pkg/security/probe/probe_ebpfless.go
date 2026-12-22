@@ -46,18 +46,19 @@ const (
 )
 
 type client struct {
-	conn             net.Conn
-	probe            *EBPFLessProbe
-	nsID             uint64
-	cgroupNSID       uint64
-	containerID      containerutils.ContainerID
-	cgroupID         containerutils.CGroupID
-	mode             ebpfless.Mode
-	tracerPID        uint32
-	tracerCreateTime uint64
-	killing          bool
-	killTimer        *time.Timer
-	disconnected     bool
+	conn                 net.Conn
+	probe                *EBPFLessProbe
+	nsID                 uint64
+	cgroupNSID           uint64
+	containerID          containerutils.ContainerID
+	cgroupID             containerutils.CGroupID
+	mode                 ebpfless.Mode
+	tracerPID            uint32
+	tracerCreateTime     uint64
+	killing              bool
+	killObservedCGroupID containerutils.CGroupID
+	killTimer            *time.Timer
+	disconnected         bool
 }
 
 type clientMsg struct {
@@ -188,9 +189,19 @@ func (p *EBPFLessProbe) handleClientMsg(cl *client, msg *ebpfless.Message) {
 				NewEBPFLessHelloMsgEvent(p.GetAgentContainerContext(), msg.Hello, p.probe.scrubber, p.probe.Opts.Tagger),
 			)
 
+			var containerID containerutils.ContainerID
+			if msg.Hello.ContainerContext != nil {
+				containerID = msg.Hello.ContainerContext.ID
+			}
+
 			var tracerCreateTime uint64
 			if msg.Hello.PID != 0 && p.ebpfLessKiller != nil && p.ebpfLessKiller.samePIDNamespace(msg.Hello.NSID) {
-				tracerCreateTime = p.ebpfLessKiller.getProcCreateTime(msg.Hello.PID)
+				tracerCreateTime = p.ebpfLessKiller.getTracerCreateTime(msg.Hello.PID, ebpflessKillScope{
+					nsID:        msg.Hello.NSID,
+					cgroupNSID:  msg.Hello.CGroupNSID,
+					containerID: containerID,
+					cgroupID:    msg.Hello.CGroupID,
+				})
 			}
 
 			p.Lock()
@@ -200,9 +211,7 @@ func (p *EBPFLessProbe) handleClientMsg(cl *client, msg *ebpfless.Message) {
 			cl.cgroupID = msg.Hello.CGroupID
 			cl.tracerPID = msg.Hello.PID
 			cl.tracerCreateTime = tracerCreateTime
-			if msg.Hello.ContainerContext != nil {
-				cl.containerID = msg.Hello.ContainerContext.ID
-			}
+			cl.containerID = containerID
 			p.Unlock()
 
 			if msg.Hello.ContainerContext != nil {
@@ -221,6 +230,7 @@ func (p *EBPFLessProbe) handleClientGoodbye(cl *client) {
 	p.Lock()
 	cl.disconnected = true
 	cl.killing = false
+	cl.killObservedCGroupID = ""
 	if cl.killTimer != nil {
 		cl.killTimer.Stop()
 		cl.killTimer = nil
@@ -276,6 +286,9 @@ func (p *EBPFLessProbe) armContainerKillFallback(scope ebpflessKillScope) {
 		return
 	}
 
+	if cl.killObservedCGroupID == "" && scope.observedCGroupID != "" {
+		cl.killObservedCGroupID = scope.observedCGroupID
+	}
 	cl.killing = true
 	if cl.killTimer != nil {
 		return
@@ -298,22 +311,29 @@ func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client, delay time.Durat
 	}
 	tracerPID := cl.tracerPID
 	tracerCreateTime := cl.tracerCreateTime
-	containerID := cl.containerID
-	nsID := cl.nsID
+	target := ebpflessKillScope{
+		nsID:             cl.nsID,
+		cgroupNSID:       cl.cgroupNSID,
+		containerID:      cl.containerID,
+		cgroupID:         cl.cgroupID,
+		observedCGroupID: cl.killObservedCGroupID,
+	}
 	cl.killTimer = nil
-	if tracerPID == 0 || tracerCreateTime == 0 || p.ebpfLessKiller == nil || !p.ebpfLessKiller.samePIDNamespace(nsID) {
+	if tracerPID == 0 || tracerCreateTime == 0 || p.ebpfLessKiller == nil || !p.ebpfLessKiller.samePIDNamespace(target.nsID) {
 		cl.killing = false
+		cl.killObservedCGroupID = ""
 		p.Unlock()
 		return
 	}
 	p.Unlock()
 
-	seclog.Warnf("tracer pid %d for container [%s] did not exit within %s after container kill, sending SIGKILL", tracerPID, containerID, delay)
-	if err := p.ebpfLessKiller.killTracer(tracerPID, tracerCreateTime); err != nil {
-		seclog.Warnf("failed to kill tracer pid %d for container [%s]: %s", tracerPID, containerID, err)
+	seclog.Warnf("tracer pid %d for container [%s] did not exit within %s after container kill, sending SIGKILL", tracerPID, target.containerID, delay)
+	if err := p.ebpfLessKiller.killTracer(tracerPID, tracerCreateTime, target); err != nil {
+		seclog.Warnf("failed to kill tracer pid %d for container [%s]: %s", tracerPID, target.containerID, err)
 		p.Lock()
 		if cl.killTimer == nil {
 			cl.killing = false
+			cl.killObservedCGroupID = ""
 		}
 		p.Unlock()
 	}
@@ -746,6 +766,7 @@ func (p *EBPFLessProbe) Stop() {
 	for conn, cl := range p.clients {
 		cl.disconnected = true
 		cl.killing = false
+		cl.killObservedCGroupID = ""
 		if cl.killTimer != nil {
 			cl.killTimer.Stop()
 			cl.killTimer = nil
@@ -765,6 +786,7 @@ func (p *EBPFLessProbe) Close() error {
 	for conn, cl := range p.clients {
 		cl.disconnected = true
 		cl.killing = false
+		cl.killObservedCGroupID = ""
 		if cl.killTimer != nil {
 			cl.killTimer.Stop()
 			cl.killTimer = nil
@@ -850,6 +872,7 @@ func (p *EBPFLessProbe) handleNewClient(conn net.Conn, ch chan clientMsg) {
 				p.Lock()
 				client.disconnected = true
 				client.killing = false
+				client.killObservedCGroupID = ""
 				if client.killTimer != nil {
 					client.killTimer.Stop()
 					client.killTimer = nil
