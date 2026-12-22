@@ -16,8 +16,20 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compressionmock "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
+	"github.com/DataDog/datadog-agent/pkg/logs/types"
+	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
+
+func TestServerlessRejectsEndpointSelector(t *testing.T) {
+	cfg := config.NewMock(t)
+	cfg.SetInTest("logs_config.primary_endpoint", map[string]any{
+		"experimental": map[string]any{"include_if": map[string]any{"ottl": `body == "match"`}},
+	})
+	a := &logAgent{config: cfg}
+	assert.ErrorContains(t, a.SetupPipeline(nil, nil, option.None[workloadmeta.Component](), nil, types.FingerprintConfig{}), "not supported for serverless Logs")
+}
 
 func TestBuildServerlessEndpoints(t *testing.T) {
 	config := config.NewMock(t)

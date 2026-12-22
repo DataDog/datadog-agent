@@ -15,6 +15,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/pipeline"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/util/containersorpods"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/tailers/container"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -34,6 +35,10 @@ type dockerUtilGetter interface {
 type dockerUtilGetterImpl struct {
 	//nolint:unused
 	cli container.DockerContainerLogInterface // this can trigger a false positive if only linted with kubelet tag
+}
+
+func (tf *factory) bindContainerOutput(identifier string) (chan *message.Message, func(), error) {
+	return pipeline.BindSource(tf.pipelineProvider, identifier, nil)
 }
 
 // factory encapsulates the information required to determine which kind

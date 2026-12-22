@@ -128,6 +128,13 @@ func (l *Launcher) setupTailer(source *sources.LogSource) (tailer, error) {
 		ProcessRawMessage: sanitizedConfig.ProcessRawMessage,
 	}
 	t := windowsevent.NewTailer(nil, source, config, l.pipelineProvider.NextPipelineChan(), l.registry, l.publisherMetadataCache)
+	output, release, err := pipeline.BindSource(l.pipelineProvider, t.Identifier(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if output != nil {
+		t.BindOutput(output, release)
+	}
 	t.Start()
 	return t, nil
 }

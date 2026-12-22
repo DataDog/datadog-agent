@@ -28,6 +28,30 @@ func (v RecordView) LocalTags() []string {
 	return v.msg.Origin.Tags()
 }
 
+// Content returns the processed record bytes. Callers must not modify or retain them.
+func (v RecordView) Content() []byte {
+	if v.msg == nil {
+		return nil
+	}
+	return v.msg.GetContent()
+}
+
+// Source returns the effective source of the record.
+func (v RecordView) Source() string {
+	if v.msg == nil || v.msg.Origin == nil {
+		return ""
+	}
+	return v.msg.Origin.Source()
+}
+
+// Service returns the effective service of the record.
+func (v RecordView) Service() string {
+	if v.msg == nil || v.msg.Origin == nil {
+		return ""
+	}
+	return v.msg.Origin.Service()
+}
+
 // Status returns the record's normalized log status (defaults to "info").
 func (v RecordView) Status() string {
 	if v.msg == nil {

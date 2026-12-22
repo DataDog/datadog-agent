@@ -79,7 +79,8 @@ type Tailer struct {
 	tagProvider tag.Provider
 
 	// outputChan is the channel to which fully-decoded messages are written.
-	outputChan chan *message.Message
+	outputChan    chan *message.Message
+	releaseOutput func()
 
 	// decoder handles decoding the raw bytes read from the file into log messages.
 	decoder decoder.Decoder
@@ -297,10 +298,18 @@ func (t *Tailer) Identifier() string {
 	return t.file.Identifier()
 }
 
+// BindOutput replaces the tailer's output before Start.
+func (t *Tailer) BindOutput(output chan *message.Message, release func()) {
+	t.outputChan, t.releaseOutput = output, release
+}
+
 // Start begins the tailer's operation in a dedicated goroutine.
 func (t *Tailer) Start(offset int64, whence int) error {
 	err := t.setup(offset, whence)
 	if err != nil {
+		if t.releaseOutput != nil {
+			t.releaseOutput()
+		}
 		t.file.Source.Status().Error(err)
 		return err
 	}
@@ -495,6 +504,9 @@ func (t *Tailer) IsHandoffDrain() bool {
 
 // forwardMessages lets the Tailer forward log messages to the output channel
 func (t *Tailer) forwardMessages() {
+	if t.releaseOutput != nil {
+		defer t.releaseOutput()
+	}
 	defer func() {
 		// the decoder has successfully been flushed
 		t.isFinished.Store(true)

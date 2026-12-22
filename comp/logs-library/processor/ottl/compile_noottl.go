@@ -13,12 +13,29 @@
 package ottl
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
+
+// EndpointContext is unused in builds without endpoint OTTL.
+type EndpointContext struct{}
+
+// AcquireEndpointContext returns the no-op endpoint context for this build.
+func AcquireEndpointContext([]byte, func() []string, string, string) *EndpointContext {
+	return &EndpointContext{}
+}
+
+// ReleaseEndpointContext has no state to clear in this build.
+func ReleaseEndpointContext(*EndpointContext) {}
+
+// CompileEndpointCondition rejects endpoint OTTL in this build.
+func CompileEndpointCondition(string) (func(*EndpointContext) (bool, error), error) {
+	return nil, errors.New("OTTL endpoint selectors are not supported in this Agent build")
+}
 
 // CompileProcessingRules validates rules and rejects OTTL rules in this build.
 func CompileProcessingRules(rules []*config.ProcessingRule) error {

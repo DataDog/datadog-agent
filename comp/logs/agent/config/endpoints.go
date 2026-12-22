@@ -8,6 +8,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -75,6 +76,7 @@ type Endpoint struct {
 	// additionalEndpointIdentity binds credential updates to the original endpoint route.
 	additionalEndpointIdentity      [sha256.Size]byte
 	additionalEndpointIdentityValid bool
+	selector                        *endpointSelector
 	// isObsPipelineWorker is true for an Observability Pipelines Worker endpoint, which intake routing never touches.
 	isObsPipelineWorker bool
 	// routedFrom is the configured host of an endpoint whose host was replaced by intake routing, or "".
@@ -131,9 +133,10 @@ func newEndpointCredential(apiKey string, pending bool) *atomic.Pointer[endpoint
 // unmarshalEndpoint is used to load additional endpoints from the configuration which stored as JSON/mapstructure.
 // A different type is used than Endpoint since we want some fields to be private in Endpoint (APIKey, IsReliable, ...).
 type unmarshalEndpoint struct {
-	APIKey     string `mapstructure:"api_key" json:"api_key"`
-	IsReliable *bool  `mapstructure:"is_reliable" json:"is_reliable"`
-	UseSSL     *bool  `mapstructure:"use_ssl" json:"use_ssl"`
+	Experimental any    `mapstructure:"experimental" json:"experimental,omitempty"`
+	APIKey       string `mapstructure:"api_key" json:"api_key"`
+	IsReliable   *bool  `mapstructure:"is_reliable" json:"is_reliable"`
+	UseSSL       *bool  `mapstructure:"use_ssl" json:"use_ssl"`
 
 	// ConnectionResetIntervalSeconds is the per-endpoint connection reset interval in seconds.
 	// A nil value means "not set" and will inherit the main endpoint's value.
@@ -143,8 +146,87 @@ type unmarshalEndpoint struct {
 	Endpoint `mapstructure:",squash"`
 }
 
+type endpointSelector struct {
+	value any
+}
+
+func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
+	if e.Experimental == nil {
+		return nil
+	}
+	block, ok := endpointSelectorObject(e.Experimental)
+	if !ok {
+		return &endpointSelector{}
+	}
+	return &endpointSelector{value: block["include_if"]}
+}
+
+const primaryEndpointSelectorKey = "logs_config.primary_endpoint"
+
+func hasPrimaryEndpointSelector(cfg model.Reader) bool {
+	return cfg.IsConfigured(primaryEndpointSelectorKey)
+}
+
+// PrimaryEndpointSelector returns the selector for the existing primary destination.
+func PrimaryEndpointSelector(cfg model.Reader) (string, bool, error) {
+	if !hasPrimaryEndpointSelector(cfg) {
+		return "", false, nil
+	}
+	block, _ := endpointSelectorObject(cfg.Get(primaryEndpointSelectorKey))
+	selector := (unmarshalEndpoint{Experimental: block["experimental"]}).selectorConfig()
+	if selector == nil {
+		return "", true, errors.New("primary_endpoint must contain experimental.include_if")
+	}
+	return (Endpoint{selector: selector}).OTTLSelector()
+}
+
+// OTTLSelector returns the configured selector, including an explicitly empty selector.
+func (e Endpoint) OTTLSelector() (string, bool, error) {
+	if e.selector == nil {
+		return "", false, nil
+	}
+	block, ok := endpointSelectorObject(e.selector.value)
+	if !ok {
+		return "", true, errors.New("include_if must be an object with an ottl string")
+	}
+	expression, ok := block["ottl"].(string)
+	if !ok || len(block) != 1 {
+		return "", true, errors.New("include_if must contain only an ottl string")
+	}
+	return expression, true, nil
+}
+
+// YAML may preserve nested maps with interface keys. Do not convert values to strings.
+func endpointSelectorObject(value any) (map[string]any, bool) {
+	switch object := value.(type) {
+	case map[string]any:
+		return object, true
+	case map[any]any:
+		result := make(map[string]any, len(object))
+		for key, value := range object {
+			name, ok := key.(string)
+			if !ok {
+				return nil, false
+			}
+			result[name] = value
+		}
+		return result, true
+	default:
+		return nil, false
+	}
+}
+
 func endpointRoutingIdentity(endpoint unmarshalEndpoint) ([sha256.Size]byte, bool) {
 	endpoint.APIKey = ""
+	// Use the validated selector, not the YAML decoder's nested map types.
+	expression, configured, err := (Endpoint{selector: endpoint.selectorConfig()}).OTTLSelector()
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	endpoint.Experimental = nil
+	if configured {
+		endpoint.Experimental = expression
+	}
 	encoded, err := json.Marshal(endpoint)
 	if err != nil {
 		return [sha256.Size]byte{}, false
@@ -300,6 +382,7 @@ func loadHTTPAdditionalEndpoints(main Endpoint, l *LogsConfigKeys, intakeTrackTy
 		newE.additionalEndpointsIdx = idx
 		newE.additionalEndpointsCount = len(additionals)
 		newE.additionalEndpointIdentity, newE.additionalEndpointIdentityValid = endpointRoutingIdentity(e)
+		newE.selector = e.selectorConfig()
 		newE.UseCompression = main.UseCompression
 		newE.CompressionKind = main.CompressionKind
 		newE.CompressionLevel = main.CompressionLevel

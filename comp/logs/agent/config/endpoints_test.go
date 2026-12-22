@@ -435,6 +435,111 @@ func (suite *EndpointsTestSuite) TestAdditionalEndpointsMappedCorrectly() {
 	suite.Equal("2", endpoint.GetAPIKey())
 }
 
+func (suite *EndpointsTestSuite) TestPrimaryEndpointSelectorYAML() {
+	for _, tc := range []struct {
+		selector string
+		valid    bool
+	}{
+		{`{ottl: 'body == "notice"'}`, true},
+		{`{ottl: true}`, false},
+		{`{}`, false},
+		{`null`, false},
+	} {
+		suite.Run(tc.selector, func() {
+			yaml := "logs_config:\n  primary_endpoint:\n    experimental:\n      include_if: " + tc.selector + "\n"
+			cfg := config.NewMockFromYAML(suite.T(), yaml)
+			suite.True(HasEndpointOTTLSelectors(cfg))
+			_, configured, err := PrimaryEndpointSelector(cfg)
+			suite.True(configured)
+			if tc.valid {
+				suite.NoError(err)
+			} else {
+				suite.Error(err)
+			}
+		})
+	}
+}
+
+func (suite *EndpointsTestSuite) TestPrimaryEndpointSelector() {
+	_, configured, err := PrimaryEndpointSelector(suite.config)
+	suite.NoError(err)
+	suite.False(configured)
+
+	suite.config.SetInTest(primaryEndpointSelectorKey, map[string]any{})
+	_, configured, err = PrimaryEndpointSelector(suite.config)
+	suite.True(configured)
+	suite.Error(err)
+
+	suite.config.SetInTest(primaryEndpointSelectorKey, map[string]any{"experimental": map[string]any{"include_if": map[string]any{"ottl": `body == "notice"`}}})
+	expression, configured, err := PrimaryEndpointSelector(suite.config)
+	suite.NoError(err)
+	suite.True(configured)
+	suite.Equal(`body == "notice"`, expression)
+}
+
+func (suite *EndpointsTestSuite) TestAdditionalEndpointSelectorKeyRotation() {
+	cfg := config.NewMockFromYAML(suite.T(), `
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: a
+      api_key: old-key
+      experimental:
+        include_if:
+          ottl: 'body == "notice"'
+`)
+	endpoints, err := BuildEndpoints(cfg, HTTPConnectivitySuccess, "test-track", "test-proto", "test-source")
+	suite.Require().NoError(err)
+	suite.Require().Len(endpoints.Endpoints, 2)
+	endpoint := endpoints.Endpoints[1]
+	expression, configured, err := endpoint.OTTLSelector()
+	suite.NoError(err)
+	suite.True(configured)
+	suite.Equal(`body == "notice"`, expression)
+	suite.Equal("old-key", endpoint.GetAPIKey())
+	cfg.(model.Config).Set("logs_config.additional_endpoints", `[{"host":"a","api_key":"new-key","experimental":{"include_if":{"ottl":"body == \"notice\""}}}]`, model.SourceAgentRuntime)
+	updated, _ := defaultLogsConfigKeys(cfg).getAdditionalEndpoints()
+	suite.Require().Len(updated, 1)
+	suite.Equal("new-key", updated[0].APIKey)
+	identity, valid := endpointRoutingIdentity(updated[0])
+	suite.True(valid)
+	suite.Equal(endpoint.additionalEndpointIdentity, identity)
+	suite.Eventually(func() bool { return endpoint.GetAPIKey() == "new-key" }, time.Second, 10*time.Millisecond)
+}
+
+func (suite *EndpointsTestSuite) TestAdditionalEndpointSelectors() {
+	for _, tc := range []struct {
+		name    string
+		value   any
+		invalid bool
+	}{
+		{"decoded YAML", []map[string]any{{"host": "a", "api_key": "1", "experimental": map[string]any{"include_if": map[string]any{"ottl": `body == "notice"`}}}}, false},
+		{"JSON", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":"body == \"notice\""}}}]`, false},
+		{"empty experimental block", `[{"host":"a","api_key":"1","experimental":{}}]`, true},
+		{"misspelled selector", `[{"host":"a","api_key":"1","experimental":{"includeIf":{"ottl":"true"}}}]`, true},
+		{"null selector", `[{"host":"a","api_key":"1","experimental":{"include_if":null}}]`, true},
+		{"non-string expression", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":true}}}]`, true},
+	} {
+		suite.Run(tc.name, func() {
+			suite.config.SetInTest("logs_config.additional_endpoints", tc.value)
+			suite.True(HasEndpointOTTLSelectors(suite.config))
+			suite.config.SetInTest("logs_config.force_use_http", true)
+			endpoints, err := BuildEndpoints(suite.config, HTTPConnectivitySuccess, "test-track", "test-proto", "test-source")
+			suite.Require().NoError(err)
+			suite.Require().True(endpoints.UseHTTP)
+			suite.Require().Len(endpoints.Endpoints, 2)
+			expression, configured, err := endpoints.Endpoints[1].OTTLSelector()
+			suite.True(configured)
+			if tc.invalid {
+				suite.Error(err)
+			} else {
+				suite.NoError(err)
+				suite.Equal(`body == "notice"`, expression)
+			}
+		})
+	}
+}
+
 func (suite *EndpointsTestSuite) TestIsReliableDefaultTrue() {
 	var (
 		endpoints *Endpoints

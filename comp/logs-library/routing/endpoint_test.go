@@ -74,13 +74,16 @@ func TestEndpointDefinitionsValidationAndEvaluation(t *testing.T) {
 
 	src := sources.NewLogSource("app", &config.LogsConfig{Type: config.FileType, Path: "/tmp/app.log"})
 	infoMsg := message.NewMessage([]byte("info"), message.NewOrigin(src), message.StatusInfo, 0)
-	rel, opt, _, err := defs.Evaluate(NewRecordView(infoMsg))
+	matches, err := defs.Select(NewRecordView(infoMsg))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"us1"}, rel)
-	assert.Empty(t, opt)
+	assert.Equal(t, []string{"us1"}, matches)
 
 	noticeMsg := message.NewMessage([]byte("notice"), message.NewOrigin(src), message.StatusNotice, 0)
-	rel, opt, _, err = defs.Evaluate(NewRecordView(noticeMsg))
+	matches, err = defs.Select(NewRecordView(noticeMsg))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"us1", "us5"}, matches)
+
+	rel, opt, err := defs.PartitionMatches([]string{"us1", "us5"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"us1"}, rel)
 	assert.Equal(t, []string{"us5"}, opt)
@@ -97,10 +100,9 @@ func TestEndpointDefinitionsValidationAndEvaluation(t *testing.T) {
 		{ID: "other", Endpoints: testSingleHTTPEndpoint("other.example", "k2", true)},
 	})
 	require.NoError(t, err)
-	rel, _, reliableError, err := errDefs.Evaluate(NewRecordView(noticeMsg))
+	matches, err = errDefs.Select(NewRecordView(noticeMsg))
 	require.ErrorIs(t, err, ErrInvalidSelection)
-	assert.True(t, reliableError)
-	assert.Equal(t, []string{"other"}, rel)
+	assert.Equal(t, []string{"other"}, matches)
 }
 
 func TestEndpointDefinitionsTotalLimitIncludesOptionalEndpoints(t *testing.T) {

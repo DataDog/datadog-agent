@@ -66,7 +66,7 @@ func (tf *factory) makeSocketTailer(source *sources.LogSource) (Tailer, error) {
 	// apply defaults for source and service directly to the LogSource struct (!!)
 	source.Config.Source, source.Config.Service = tf.defaultSourceAndService(source, tf.cop.Get())
 
-	return tailers.NewDockerSocketTailer(
+	tailer := tailers.NewDockerSocketTailer(
 		du,
 		containerID,
 		source,
@@ -74,5 +74,7 @@ func (tf *factory) makeSocketTailer(source *sources.LogSource) (Tailer, error) {
 		readTimeout,
 		tf.registry,
 		tf.tagger,
-	), nil
+	)
+	tailer.SetOutputBinder(tf.bindContainerOutput)
+	return tailer, nil
 }

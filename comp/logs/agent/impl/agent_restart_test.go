@@ -154,7 +154,7 @@ func createTestAgent(suite *RestartTestSuite, endpoints *config.Endpoints) (*log
 		wmeta:           option.None[workloadmeta.Component](),
 	}
 
-	agent.setupAgent()
+	suite.Require().NoError(agent.setupAgent())
 	suite.T().Cleanup(func() {
 		_ = agent.stop(context.TODO())
 
@@ -499,7 +499,7 @@ func (suite *RestartTestSuite) TestRebuildTransientComponents_PreservesPersisten
 	suite.NoError(err)
 
 	// Execute rebuild - use the agent's existing wmeta and integrationsLogs
-	agent.rebuildTransientComponents(processingRules, nil, agent.wmeta, agent.integrationsLogs, *fingerprintConfig)
+	suite.Require().NoError(agent.rebuildTransientComponents(processingRules, nil, agent.wmeta, agent.integrationsLogs, *fingerprintConfig))
 
 	// Persistent components preserved
 	suite.Same(originalSources, agent.sources)

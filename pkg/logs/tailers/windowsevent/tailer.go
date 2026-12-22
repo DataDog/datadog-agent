@@ -47,10 +47,13 @@ type registrySaverWithInitialBookmark struct {
 	registry        auditor.Registry
 	identifier      string
 	currentBookmark string
+	seedOnly        bool
 }
 
 func (s *registrySaverWithInitialBookmark) Save(bookmarkXML string) error {
-	s.registry.SetOffset(s.identifier, bookmarkXML)
+	if !s.seedOnly || s.currentBookmark == "" {
+		s.registry.SetOffset(s.identifier, bookmarkXML)
+	}
 	// Update internal bookmark so subsequent Load() calls return the updated value
 	s.currentBookmark = bookmarkXML
 	return nil
@@ -63,11 +66,12 @@ func (s *registrySaverWithInitialBookmark) Load() (string, error) {
 
 // Tailer collects logs from Windows Event Log using a pull subscription
 type Tailer struct {
-	evtapi     evtapi.API
-	source     *sources.LogSource
-	config     *Config
-	decoder    decoder.Decoder
-	outputChan chan *message.Message
+	evtapi        evtapi.API
+	source        *sources.LogSource
+	config        *Config
+	decoder       decoder.Decoder
+	outputChan    chan *message.Message
+	releaseOutput func()
 
 	cancelTail context.CancelFunc
 	doneTail   chan struct{}
@@ -115,6 +119,11 @@ func (t *Tailer) toMessage(m *windowsevent.Map) (*message.Message, error) {
 	return windowsevent.MapToMessage(m, t.source, t.config.ProcessRawMessage)
 }
 
+// BindOutput replaces the tailer's output before Start.
+func (t *Tailer) BindOutput(output chan *message.Message, release func()) {
+	t.outputChan, t.releaseOutput = output, release
+}
+
 // Start starts tailing the event log.
 func (t *Tailer) Start() {
 	log.Infof("Starting windows event log tailing for channel %s query %s", t.config.ChannelPath, t.config.Query)
@@ -145,6 +154,9 @@ func (t *Tailer) Stop() {
 }
 
 func (t *Tailer) forwardMessages() {
+	if t.releaseOutput != nil {
+		defer t.releaseOutput()
+	}
 	defer func() {
 		// the decoder has successfully been flushed
 		close(t.done)
@@ -195,6 +207,9 @@ func (t *Tailer) tail(ctx context.Context, bookmark string) {
 		registry:        t.registry,
 		identifier:      t.Identifier(),
 		currentBookmark: bookmark,
+		// Routed subscriptions may save their starting position. Only the
+		// routed auditor may advance the persisted bookmark after that.
+		seedOnly: t.releaseOutput != nil,
 	}
 	opts = append(opts, evtsubscribe.WithBookmarkSaver(bookmarkSaver))
 

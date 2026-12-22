@@ -375,6 +375,28 @@ func TestGenerationOwnershipIsBoundedUntilSourceRetires(t *testing.T) {
 	}
 }
 
+func TestBoundSourceReclaimsRetiredGenerations(t *testing.T) {
+	p, err := NewProgress(2, &progressTestSink{ch: make(chan *message.Payload, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.RegisterBoundSource("file", 1); err != nil {
+		t.Fatal(err)
+	}
+	for generation := uint64(2); generation <= 10; generation++ {
+		if err := p.RegisterBoundSource("file", generation); err != nil {
+			t.Fatalf("register %d: %v", generation, err)
+		}
+		if err := p.RetireSource("file", generation-1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.ReserveBound(context.Background(), progressMessage("file", "1"), generation-1); !errors.Is(err, ErrObsoleteGeneration) {
+			t.Fatalf("accepted retired generation: %v", err)
+		}
+	}
+}
+
 func TestGenerationHistoryIsBoundedUntilSourceRetires(t *testing.T) {
 	sink := &progressTestSink{ch: make(chan *message.Payload, 3)}
 	p, err := NewProgress(2, sink)

@@ -60,15 +60,18 @@ func (p *ottlPath) Set(ctx context.Context, c *OTTLContext, value any) error {
 // Reading never rewrites the message: Content returns the original bytes until a
 // rule edits them, even when attributes had to parse a repaired copy.
 type OTTLContext struct {
-	parser   fastjson.Parser
-	arena    fastjson.Arena
-	content  []byte
-	repaired []byte // scratch copy of content for parsing, see attributes; never returned
-	root     *fastjson.Value
-	parseErr error
-	parsed   bool
-	body     string
-	bodySet  bool
+	parser          fastjson.Parser
+	arena           fastjson.Arena
+	content         []byte
+	repaired        []byte // scratch copy of content for parsing, see attributes; never returned
+	root            *fastjson.Value
+	parseErr        error
+	parsed          bool
+	body            string
+	bodySet         bool
+	localTags       []string
+	loadTags        func() []string
+	source, service string
 
 	// Scalar edits are shared by later conditions/statements. Serialization is deferred until bytes are needed.
 	replacements      map[ottlJSONLocation]*fastjson.Value
@@ -108,6 +111,9 @@ func (c *OTTLContext) Reset(content []byte) {
 	c.parsed = false
 	c.body = ""
 	c.bodySet = false
+	c.localTags = nil
+	c.loadTags = nil
+	c.source, c.service = "", ""
 	c.jsonDirty = false
 	c.revision = 0
 	c.canonical = false
@@ -258,11 +264,80 @@ func ottlFilterFunctions() map[string]upstreamottl.Factory[*OTTLContext] {
 }
 
 func compileOTTLCondition(pattern string) (*OTTLCondition, error) {
-	parser, err := upstreamottl.NewParser(ottlFilterFunctions(), parseOTTLPath, component.TelemetrySettings{Logger: zap.NewNop()})
+	return compileConditionWithPath(pattern, parseOTTLPath)
+}
+
+func compileConditionWithPath(pattern string, parsePath func(upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSetter[*OTTLContext], error)) (*OTTLCondition, error) {
+	parser, err := upstreamottl.NewParser(ottlFilterFunctions(), parsePath, component.TelemetrySettings{Logger: zap.NewNop()})
 	if err != nil {
 		return nil, err
 	}
 	return parser.ParseCondition(pattern)
+}
+
+// EndpointContext holds the read-only evaluation state for one record.
+type EndpointContext = OTTLContext
+
+// AcquireEndpointContext borrows content until ReleaseEndpointContext. Conditions do not change it.
+func AcquireEndpointContext(content []byte, loadTags func() []string, source, service string) *EndpointContext {
+	c := AcquireOTTLContext(content)
+	c.loadTags, c.source, c.service = loadTags, source, service
+	return c
+}
+
+// ReleaseEndpointContext clears the borrowed record and returns the context to its pool.
+func ReleaseEndpointContext(c *EndpointContext) { ReleaseOTTLContext(c) }
+
+// CompileEndpointCondition compiles a read-only condition for a Logs destination.
+func CompileEndpointCondition(pattern string) (func(*EndpointContext) (bool, error), error) {
+	condition, err := compileConditionWithPath(pattern, parseEndpointPath)
+	if err != nil {
+		return nil, err
+	}
+	return func(c *EndpointContext) (bool, error) { return condition.Eval(context.Background(), c) }, nil
+}
+
+func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSetter[*OTTLContext], error) {
+	if path.Name() != "agent" {
+		return parseOTTLPath(path)
+	}
+	keys := path.Keys()
+	if path.Next() != nil || len(keys) == 0 || len(keys) > 2 {
+		return nil, errors.New("invalid Agent metadata path")
+	}
+	field, err := keys[0].String(context.Background(), nil)
+	if err != nil || field == nil {
+		return nil, errors.New("expected a literal Agent metadata field")
+	}
+	var get func(context.Context, *OTTLContext) (any, error)
+	switch {
+	case *field == "source" && len(keys) == 1:
+		get = func(_ context.Context, c *OTTLContext) (any, error) { return c.source, nil }
+	case *field == "service" && len(keys) == 1:
+		get = func(_ context.Context, c *OTTLContext) (any, error) { return c.service, nil }
+	case *field == "tags" && len(keys) == 2:
+		tag, err := keys[1].String(context.Background(), nil)
+		if err != nil || tag == nil {
+			return nil, errors.New("expected a literal Agent tag")
+		}
+		get = func(_ context.Context, c *OTTLContext) (any, error) {
+			if c.loadTags != nil {
+				c.localTags = c.loadTags()
+				c.loadTags = nil
+			}
+			for _, local := range c.localTags {
+				if local == *tag {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	default:
+		return nil, errors.New("unsupported Agent metadata field")
+	}
+	return &ottlPath{get: get, set: func(context.Context, *OTTLContext, any) error {
+		return errors.New("Agent metadata is read-only")
+	}}, nil
 }
 
 type ottlJSONKey struct {
