@@ -57,6 +57,16 @@ func WithADPEnabledDocker() func(*dockeragentparams.Params) error {
 	}
 }
 
+// WithADPDisabledDocker keeps DogStatsD in the core Agent. The image's default
+// entrypoint starts ADP and turns data_plane.enabled on by default, so suites
+// that cover the core Agent's DogStatsD path must turn it off explicitly.
+func WithADPDisabledDocker() func(*dockeragentparams.Params) error {
+	return func(p *dockeragentparams.Params) error {
+		p.AgentServiceEnvironment["DD_DATA_PLANE_ENABLED"] = pulumi.String("false")
+		return nil
+	}
+}
+
 // AssertADPRunningDocker is the Docker equivalent of AssertADPRunning. It
 // shells out from the test host to docker and checks that UDP port 8125 is
 // bound by the agent-data-plane process inside the Agent container.
