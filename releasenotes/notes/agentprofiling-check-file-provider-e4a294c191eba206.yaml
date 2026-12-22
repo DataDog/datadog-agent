@@ -8,7 +8,7 @@
 ---
 fixes:
   - |
-    The ``agentprofiling`` check now runs only when its configuration comes from a local
-    file, such as ``conf.d/agentprofiling.d/conf.yaml``. Configurations supplied by
-    Autodiscovery, including container labels, pod annotations, key-value stores, and
-    cluster checks, are rejected.
+    The ``agentprofiling`` check can send a flare and stop the Agent, so it must now be
+    configured through a local configuration file, such as
+    ``conf.d/agentprofiling.d/conf.yaml``. Configurations from other sources, such as pod
+    annotations, are rejected. This applies to both the Agent and the Cluster Agent.
