@@ -1,0 +1,122 @@
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_go//go:def.bzl", "go_binary")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+_RPATH = "/opt/datadog-agent/embedded/lib"
+
+_RPATH_LONG = "/opt/datadog-agent/embedded/lib:/opt/datadog-packages/datadog-agent/stable/embedded/lib"
+
+# Non-PIE executable whose lowest PT_LOAD is at p_vaddr == p_align == 0x10000,
+# matching Go internal-linker binaries on linux/arm64.
+cc_binary(
+    name = "low_vaddr_exec",
+    testonly = True,
+    srcs = ["testdata/low_vaddr_exec.c"],
+    copts = ["-fno-pie"],
+    linkopts = [
+        "-no-pie",
+        "-Wl,-Ttext-segment=0x10000",
+        "-Wl,-z,max-page-size=0x10000",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+run_binary(
+    name = "low_vaddr_exec_patched",
+    testonly = True,
+    srcs = [":low_vaddr_exec"],
+    outs = ["low_vaddr_exec_patched.bin"],
+    args = [
+        "--set-rpath",
+        _RPATH,
+        "--force-rpath",
+        "$(execpath :low_vaddr_exec)",
+        "--output",
+        "$@",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    tool = "//bazel/tools/elfrpath",
+)
+
+run_binary(
+    name = "low_vaddr_exec_repatched",
+    testonly = True,
+    srcs = [":low_vaddr_exec_patched"],
+    outs = ["low_vaddr_exec_repatched.bin"],
+    args = [
+        "--add-needed",
+        "libm.so.6",
+        "--set-rpath",
+        _RPATH_LONG,
+        "--force-rpath",
+        "$(execpath :low_vaddr_exec_patched)",
+        "--output",
+        "$@",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    tool = "//bazel/tools/elfrpath",
+)
+
+# Pure-Go dynamically linked ET_EXEC binary (like msgo FIPS binaries) used to
+# verify that elfrpath preserves Go buildinfo (go version -m / debug/buildinfo)
+# and SHF_COMPRESSED debug sections.
+go_binary(
+    name = "pure_go_dyn",
+    testonly = True,
+    srcs = ["testdata/pure_go_dyn.go"],  # keep
+    pure = "on",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+run_binary(
+    name = "pure_go_dyn_patched",
+    testonly = True,
+    srcs = [":pure_go_dyn"],
+    outs = ["pure_go_dyn_patched.bin"],
+    args = [
+        "--set-rpath",
+        _RPATH,
+        "--force-rpath",
+        "$(execpath :pure_go_dyn)",
+        "--output",
+        "$@",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    tool = "//bazel/tools/elfrpath",
+)
+
+cc_binary(
+    name = "librepeated_updates.so",
+    testonly = True,
+    srcs = ["testdata/low_vaddr_exec.c"],
+    linkshared = True,
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_agent_go_test(
+    name = "integration_test",
+    size = "small",
+    srcs = ["integration_test.go"],
+    data = [
+        ":librepeated_updates.so",
+        ":low_vaddr_exec",
+        ":low_vaddr_exec_patched",
+        ":low_vaddr_exec_repatched",
+        ":pure_go_dyn",
+        ":pure_go_dyn_patched",
+        "//bazel/tools/elfrpath",
+    ],
+    env = {
+        "ORIG_BIN": "$(rootpath :low_vaddr_exec)",
+        "PATCHED_BIN": "$(rootpath :low_vaddr_exec_patched)",
+        "REPATCHED_BIN": "$(rootpath :low_vaddr_exec_repatched)",
+        "PURE_GO_ORIG_BIN": "$(rootpath :pure_go_dyn)",
+        "PURE_GO_PATCHED_BIN": "$(rootpath :pure_go_dyn_patched)",
+        "SHARED_LIB": "$(rootpath :librepeated_updates.so)",
+        "PATCHELF_BIN": "$(rootpath //bazel/tools/elfrpath)",
+        "EXPECTED_RPATH": _RPATH,
+        "EXPECTED_LONG_RPATH": _RPATH_LONG,
+    },
+    target_compatible_with = ["@platforms//os:linux"],
+)
