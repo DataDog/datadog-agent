@@ -7,8 +7,9 @@ upgrade:
     to the core Agent, and the Datadog Helm chart and Operator deploy ADP in
     its own container. A container that runs only the core Agent, such as
     ``ENTRYPOINT=agent`` or a custom ``agent run`` command, no longer receives
-    DogStatsD traffic unless ADP also runs. The core Agent logs a warning when
-    ADP does not register with it. To temporarily keep DogStatsD in the core
+    DogStatsD traffic unless ADP also runs. The core Agent logs a warning and
+    reports an Agent Health issue when ADP does not register with it within
+    five minutes. To temporarily keep DogStatsD in the core
     Agent, set ``DD_DATA_PLANE_ENABLED=false``. The core Agent's DogStatsD
     pipeline will be removed in a future release. Windows containers are
     unchanged.
