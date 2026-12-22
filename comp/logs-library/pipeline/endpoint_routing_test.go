@@ -424,7 +424,10 @@ func TestEndpointFilteringIsolatesOptionalFailureAndSaturation(t *testing.T) {
 		Sink: sink,
 		Endpoints: []routing.EndpointTarget{
 			{ID: "us1", Endpoints: us1.endpointsWithBatch("us1-key", true, 10*time.Millisecond, 1)},
-			{ID: "us5", Endpoints: us5.endpointsWithBatch("us5-key", false, 10*time.Millisecond, 1), Evaluator: noticeAndHigherEvaluator()},
+			{ID: "us5", Endpoints: us5.endpointsWithBatch("us5-key", false, 10*time.Millisecond, 1)},
+		},
+		SelectEndpoints: func(routing.RecordView) ([]string, error) {
+			return []string{"us1", "us5"}, nil
 		},
 	})
 	p.Start()

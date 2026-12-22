@@ -55,9 +55,10 @@ type RoutedOptions struct {
 	DiagnosticMessageReceiver diagnostic.MessageReceiver
 	ProcessingRules           []*config.ProcessingRule
 	TagFilters                *tagfilter.Filters
-	// Endpoints configures endpoint-level filtering with independent reliable
-	// and unreliable targets.
-	Endpoints           []routing.EndpointTarget
+	Endpoints                 []routing.EndpointTarget
+	// SelectEndpoints returns matching IDs in send order. Errors do not cancel other matches.
+	// If nil, the provider uses the targets' individual evaluators.
+	SelectEndpoints     func(routing.RecordView) ([]string, error)
 	OnError             func(error)
 	DestinationsContext *client.DestinationsContext
 	Hostname            hostnameinterface.Component
@@ -450,11 +451,21 @@ func (p *RoutedProvider) flushSource(identifier string) {
 
 // selectProcessed never waits for delivery or allocates a second reservation.
 func (p *RoutedProvider) selectProcessed(msg *message.Message) bool {
-	reliable, optional, _, err := p.endpointDefs.Evaluate(routing.NewRecordView(msg))
+	selectEndpoints := p.opts.SelectEndpoints
+	if selectEndpoints == nil {
+		selectEndpoints = p.endpointDefs.Select
+	}
+	matches, err := selectEndpoints(routing.NewRecordView(msg))
 	if err != nil && (p.opts.OnError != nil || p.selectorWarnings.ShouldLog()) {
 		p.report(err)
 	}
 	token := msg.RoutingToken()
+	reliable, optional, err := p.endpointDefs.PartitionMatches(matches)
+	if err != nil {
+		p.progress.Invalidate(token)
+		p.report(err)
+		return false
+	}
 	if len(reliable)+len(optional) == 0 {
 		p.progress.CompleteLocal(token)
 		return false

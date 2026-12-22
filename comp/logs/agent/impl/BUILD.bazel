@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "agent.go",
         "agent_core_init.go",
+        "agent_endpoint_selector.go",
         "agent_intakerouting.go",
         "agent_intakerouting_serverless.go",
         "agent_restart.go",
@@ -90,6 +91,7 @@ dd_agent_go_test(
     srcs = [
         "ad_exclusion_integration_test.go",
         "agent_core_init_test.go",
+        "agent_endpoint_selector_ottl_test.go",
         "agent_intakerouting_test.go",
         "agent_restart_ottl_test.go",
         "agent_restart_test.go",
@@ -125,6 +127,8 @@ dd_agent_go_test(
         "//comp/logs-library/kubehealth/def",
         "//comp/logs-library/kubehealth/mock",
         "//comp/logs-library/metrics",
+        "//comp/logs-library/processor/ottl",
+        "//comp/logs-library/routing",
         "//comp/logs/agent/config",
         "//comp/logs/agent/flare",
         "//comp/logs/auditor/def",
@@ -139,6 +143,7 @@ dd_agent_go_test(
         "//pkg/config/mock",
         "//pkg/config/model",
         "//pkg/config/setup",
+        "//pkg/logs/message",
         "//pkg/logs/schedulers",
         "//pkg/logs/schedulers/ad",
         "//pkg/logs/service",

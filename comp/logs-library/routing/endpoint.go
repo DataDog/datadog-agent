@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
-
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
@@ -20,7 +18,7 @@ import (
 const MaxEndpoints = 32
 
 var (
-	// ErrInvalidSelection means no recipient may be inferred or acknowledged.
+	// ErrInvalidSelection identifies an invalid selection or a failed endpoint predicate.
 	ErrInvalidSelection = errors.New("invalid log routing selection")
 	// ErrInvalidDefinition means no workers may be started for these targets.
 	ErrInvalidDefinition = errors.New("invalid log routing definition")
@@ -97,32 +95,30 @@ func (d *EndpointDefinitions) Targets() []EndpointTarget {
 	return result
 }
 
-// Evaluate runs every target's selector against a read-only RecordView and
-// splits matching endpoint IDs into reliable and optional lists.
-// Selector errors do not cancel matches on other endpoints.
-func (d *EndpointDefinitions) Evaluate(view RecordView) (reliable, optional []string, reliableError bool, err error) {
-	var context *ottl.EndpointContext
+// Select applies the default per-target evaluators without consulting reliability.
+func (d *EndpointDefinitions) Select(view RecordView) (matches []string, err error) {
 	for _, id := range d.order {
-		target := d.targets[id]
-		var matched bool
-		var matchErr error
-		if evaluator, ok := target.Evaluator.(OTTLEvaluator); ok {
-			if context == nil {
-				context = view.endpointContext()
-				defer ottl.ReleaseEndpointContext(context)
-			}
-			matched, matchErr = evaluator.matchContext(context)
-		} else {
-			matched, matchErr = target.Evaluator.Match(view)
-		}
+		matched, matchErr := d.targets[id].Evaluator.Match(view)
 		if matchErr != nil {
-			// An evaluator error can contain log content. Report only the endpoint ID.
-			err = errors.Join(err, fmt.Errorf("%w: endpoint %q selector failed", ErrInvalidSelection, id))
-			reliableError = reliableError || target.Endpoints.Main.IsReliable()
-			continue
+			err = errors.Join(err, EndpointSelectionError(id))
+		} else if matched {
+			matches = append(matches, id)
 		}
-		if !matched {
-			continue
+	}
+	return matches, err
+}
+
+// EndpointSelectionError describes a selector failure without exposing log content.
+func EndpointSelectionError(id string) error {
+	return fmt.Errorf("%w: endpoint %q selector failed", ErrInvalidSelection, id)
+}
+
+// PartitionMatches groups selected endpoints by delivery reliability.
+func (d *EndpointDefinitions) PartitionMatches(matches []string) (reliable, optional []string, err error) {
+	for _, id := range matches {
+		target, ok := d.targets[id]
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: unknown endpoint ID", ErrInvalidSelection)
 		}
 		if target.Endpoints.Main.IsReliable() {
 			reliable = append(reliable, id)
@@ -130,5 +126,5 @@ func (d *EndpointDefinitions) Evaluate(view RecordView) (reliable, optional []st
 			optional = append(optional, id)
 		}
 	}
-	return reliable, optional, reliableError, err
+	return reliable, optional, nil
 }

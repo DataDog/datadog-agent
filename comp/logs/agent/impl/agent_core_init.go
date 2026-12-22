@@ -137,8 +137,9 @@ var logsEndpointSelectorFailures = expvar.NewInt("LogsEndpointSelectorFailures")
 
 // endpointRoutingTargets resolves selectors against the endpoints built by Logs config.
 // A nil result leaves the default pipeline unchanged.
-func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]routing.EndpointTarget, error) {
+func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]routing.EndpointTarget, endpointSelector, error) {
 	var targets []routing.EndpointTarget
+	var selector endpointSelector
 	hasSelector := false
 	for i, endpoint := range endpoints.Endpoints {
 		id := fmt.Sprintf("additional-%d", i)
@@ -148,35 +149,29 @@ func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]ro
 			expression, configured, err = config.PrimaryEndpointSelector(cfg)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("invalid Logs endpoint selector for %s: %w", id, err)
+			return nil, nil, fmt.Errorf("invalid Logs endpoint selector for %s: %w", id, err)
 		}
-		var evaluator routing.Evaluator
+		var match func(*ottl.EndpointContext) (bool, error)
 		if configured {
 			hasSelector = true
 			if strings.TrimSpace(expression) == "" {
-				return nil, fmt.Errorf("empty Logs endpoint OTTL selector for %s", id)
+				return nil, nil, fmt.Errorf("empty Logs endpoint OTTL selector for %s", id)
 			}
-			match, err := ottl.CompileEndpointCondition(expression)
+			match, err = ottl.CompileEndpointCondition(expression)
 			if err != nil {
-				return nil, fmt.Errorf("invalid Logs endpoint OTTL selector for %s: %w", id, err)
-			}
-			evaluator = routing.OTTLEvaluator{
-				Condition: match,
-				OnError:   func() { logsEndpointSelectorFailures.Add(1) },
+				return nil, nil, fmt.Errorf("invalid Logs endpoint OTTL selector for %s: %w", id, err)
 			}
 		}
+		selector = append(selector, endpointCondition{id: id, match: match})
 		stream := *endpoints
 		stream.Main = endpoint
 		stream.Endpoints = []config.Endpoint{endpoint}
-		targets = append(targets, routing.EndpointTarget{ID: id, Endpoints: &stream, Evaluator: evaluator})
+		targets = append(targets, routing.EndpointTarget{ID: id, Endpoints: &stream})
 	}
 	if !hasSelector {
-		return nil, nil
+		return nil, nil, nil
 	}
-	if _, err := routing.NewEndpointDefinitions(targets); err != nil {
-		return nil, err
-	}
-	return targets, nil
+	return targets, selector, nil
 }
 
 // buildPipelineProvider builds a new pipeline provider with the given configuration
@@ -185,7 +180,7 @@ func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule
 		if !a.endpoints.UseHTTP || a.endpoints.UseProto || a.config.GetBool("multi_region_failover.enabled") || a.config.GetBool("vector.logs.enabled") || a.config.GetBool("observability_pipelines_worker.logs.enabled") {
 			return nil, fmt.Errorf("OTTL endpoint selectors require normal HTTP Logs delivery without MRF or Observability Pipelines")
 		}
-		targets, err := endpointRoutingTargets(a.config, a.endpoints)
+		targets, selector, err := endpointRoutingTargets(a.config, a.endpoints)
 		if err != nil {
 			return nil, err
 		}
@@ -196,6 +191,7 @@ func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule
 			NumberOfPipelines: a.config.GetInt("logs_config.pipelines"),
 			Sink:              a.auditor, DiagnosticMessageReceiver: diagnosticMessageReceiver,
 			ProcessingRules: processingRules, TagFilters: tagFilters, Endpoints: targets,
+			SelectEndpoints:     selector.selectMatches,
 			DestinationsContext: destinationsCtx, Hostname: a.hostname, Config: a.config,
 			Compression: a.compression, Secrets: a.secrets,
 		})
