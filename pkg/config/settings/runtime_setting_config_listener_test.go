@@ -23,7 +23,7 @@ func TestFollowProfilingConfigAppliesProfileRates(t *testing.T) {
 		profiling.SetBlockProfileRate(previousBlock)
 	})
 	cfg := configcomp.NewMock(t)
-	FollowProfilingConfig(cfg, "", "test")
+	FollowProfilingConfig(cfg, "internal_profiling.enabled", "", "test")
 
 	cfg.Set("internal_profiling.mutex_profile_fraction", 7, model.SourceLocalConfigProcess)
 	cfg.Set("internal_profiling.block_profile_rate", 11, model.SourceLocalConfigProcess)
@@ -44,4 +44,15 @@ func TestProfileRateSetAppliesTheConfigValue(t *testing.T) {
 	_ = NewRuntimeMutexProfileFraction().Set(cfg, 5, model.SourceLocalConfigProcess)
 
 	assert.Equal(t, 9, profiling.GetMutexProfileFraction())
+}
+
+// Only the given enabled key toggles profiling, so the core Agent's key doesn't turn it on for the process-agent.
+func TestFollowProfilingConfigIgnoresOtherEnabledKeys(t *testing.T) {
+	t.Cleanup(profiling.Stop)
+	cfg := configcomp.NewMock(t)
+	FollowProfilingConfig(cfg, "process_config.internal_profiling.enabled", "", "test")
+
+	cfg.Set("internal_profiling.enabled", true, model.SourceLocalConfigProcess)
+
+	assert.False(t, profiling.IsRunning())
 }

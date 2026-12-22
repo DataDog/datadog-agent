@@ -18,12 +18,12 @@ import (
 // applied whichever source wrote it.
 var profilingMu sync.Mutex
 
-// FollowProfilingConfig applies the internal profiling settings under prefix whenever they change, whoever writes
-// them: the CLI, remote config or config streaming. The process that starts profiling calls it once.
-func FollowProfilingConfig(cfg model.Reader, prefix, service string) {
+// FollowProfilingConfig applies the internal profiling settings under prefix, toggled by enabledKey, whenever they
+// change, whoever writes them: the CLI, remote config or config streaming. The process that starts profiling calls it once.
+func FollowProfilingConfig(cfg model.Reader, enabledKey, prefix, service string) {
 	cfg.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
 		switch setting {
-		case prefix + "internal_profiling.enabled":
+		case enabledKey:
 			profilingMu.Lock()
 			defer profilingMu.Unlock()
 			if err := applyProfiling(cfg, prefix, service, cfg.GetBool(setting)); err != nil {

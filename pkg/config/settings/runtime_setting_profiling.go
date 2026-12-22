@@ -78,10 +78,10 @@ func (l *ProfilingRuntimeSetting) Set(config config.Component, v interface{}, so
 	profilingMu.Lock()
 	err = applyProfiling(config, l.ConfigPrefix, l.Service, profile)
 	profilingMu.Unlock()
-	if err == nil {
-		config.Set(l.enabledKey(), profile, source)
+	if err != nil {
+		return err
 	}
-
+	config.Set(l.enabledKey(), profile, source)
 	return nil
 }
 

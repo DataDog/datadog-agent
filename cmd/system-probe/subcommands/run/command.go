@@ -434,7 +434,7 @@ func stopSystemProbe() {
 
 // setupInternalProfiling is a common helper to configure runtime settings for internal profiling.
 func setupInternalProfiling(settings settings.Component, cfg model.Reader, configPrefix string, log log.Component) {
-	commonsettings.FollowProfilingConfig(cfg, configPrefix, "system-probe")
+	commonsettings.FollowProfilingConfig(cfg, configPrefix+"internal_profiling.enabled", configPrefix, "system-probe")
 	if v := cfg.GetInt(configPrefix + "internal_profiling.block_profile_rate"); v > 0 {
 		if err := settings.SetRuntimeSetting("runtime_block_profile_rate", v, model.SourceAgentRuntime); err != nil {
 			log.Errorf("Error setting block profile rate: %v", err)

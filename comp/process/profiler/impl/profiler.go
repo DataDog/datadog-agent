@@ -39,8 +39,8 @@ type profiler struct{}
 // NewComponent creates a new profiler component.
 func NewComponent(reqs Requires) Provides {
 	p := &profiler{}
-	// The internal_profiling runtime settings of the process-agent change the core keys, so follow those.
-	commonsettings.FollowProfilingConfig(reqs.Config, "", "process-agent")
+	// Enabled by its own key, configured by the core internal_profiling keys, as at startup.
+	commonsettings.FollowProfilingConfig(reqs.Config, "process_config.internal_profiling.enabled", "", "process-agent")
 
 	settings := getProfilingSettings(reqs.Config)
 	reqs.Lc.Append(compdef.Hook{
