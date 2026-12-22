@@ -114,6 +114,7 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//mock",
         "@com_github_stretchr_testify//require",
+        "@io_etcd_go_bbolt//:bbolt",
         "@org_golang_x_crypto//nacl/box",
     ],
 )

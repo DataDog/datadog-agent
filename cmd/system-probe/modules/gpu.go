@@ -327,7 +327,7 @@ func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport
 			t.sourceFailures.Record(source, nil, now)
 		}
 	}
-	return gpuHealthReports(t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable }))
+	return gpuHealthReports(t.sourceFailures.Failures(now, func(string, error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable }))
 }
 
 func (t *GPUMonitoringModule) driverEventsTerminalErr() error {
@@ -400,11 +400,14 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 		// Gate the whole PRM operation: the handler performs device calls
 		// (architecture, port counters) after the device lookup, and the
 		// release monitor must not shut NVML down mid-request.
+		// The 5-minute failure threshold filters out short NVML release windows.
 		if err := ddnvml.BeginNVMLUse(); err != nil {
+			t.recordSourceResult(gpuenvironment.SystemProbeSourcePRM, err)
 			http.Error(w, fmt.Sprintf("NVML unavailable (release window active): %v", err), http.StatusServiceUnavailable)
 			return
 		}
 		defer ddnvml.EndNVMLUse()
+		t.recordSourceResult(gpuenvironment.SystemProbeSourcePRM, nil)
 		t.prmHandler.HandlePRMMetrics(w, req)
 	}))
 

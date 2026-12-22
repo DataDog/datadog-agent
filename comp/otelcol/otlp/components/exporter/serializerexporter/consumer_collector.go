@@ -103,6 +103,13 @@ func (c *collectorConsumer) ConsumeHost(host string) {
 
 // ConsumeTagSet implements the metrics.TagSetConsumer interface.
 func (c *collectorConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
+	key, sorted := newTagSetKey(metricSuffix, tags)
+	c.seenTagSets[key] = sorted
+}
+
+// newTagSetKey returns the dedup key for a ConsumeTagSet call, and the tags it
+// was built from, sorted.
+func newTagSetKey(metricSuffix string, tags []string) (tagSetKey, []string) {
 	sorted := slices.Clone(tags)
 	slices.Sort(sorted)
 
@@ -115,8 +122,7 @@ func (c *collectorConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
 		fmt.Fprintf(&dedupKey, "%d:", len(tag))
 		dedupKey.WriteString(tag)
 	}
-	key := tagSetKey{metricSuffix: metricSuffix, sortedTags: dedupKey.String()}
-	c.seenTagSets[key] = sorted
+	return tagSetKey{metricSuffix: metricSuffix, sortedTags: dedupKey.String()}, sorted
 }
 
 // exporterDefaultMetrics creates built-in metrics to report that an exporter is running

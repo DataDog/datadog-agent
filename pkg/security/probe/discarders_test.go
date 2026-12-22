@@ -13,6 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/security/config"
+	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -21,6 +24,34 @@ import (
 
 func newFakeEvent() eval.Event {
 	return model.NewFakeEvent()
+}
+
+// TestShouldEvaluateDiscardersReplayedRemovedFile checks that the open that
+// the replay gives for a mapping that procfs names deleted takes no discarder,
+// as its inode, and those of its directories, can go to other files, while a
+// replayed open of a file at its path and an open from the kernel do.
+func TestShouldEvaluateDiscardersReplayedRemovedFile(t *testing.T) {
+	p := &EBPFProbe{config: &config.Config{Probe: &pconfig.Config{EnableDiscarders: true}}}
+	for _, tc := range []struct {
+		path     string
+		replay   bool
+		evaluate bool
+	}{
+		{"/usr/lib/libssl.so.3" + procmaps.DeletedSuffix, true, false},
+		{"/usr/lib/libssl.so.3", true, true},
+		{"/usr/lib/libssl.so.3" + procmaps.DeletedSuffix, false, true},
+		{"/opt/app" + procmaps.DeletedSuffix + "/libssl.so.3", true, true},
+	} {
+		event := model.NewFakeEvent()
+		event.Type = uint32(model.FileOpenEventType)
+		event.Open.File.PathnameStr = tc.path
+		if tc.replay {
+			event.AddToFlags(model.EventFlagsFromReplay)
+		}
+		if got := p.ShouldEvaluateDiscarders(event); got != tc.evaluate {
+			t.Errorf("ShouldEvaluateDiscarders of the open of %q, replayed %t = %t, want %t", tc.path, tc.replay, got, tc.evaluate)
+		}
+	}
 }
 
 func TestIsParentDiscarder(t *testing.T) {

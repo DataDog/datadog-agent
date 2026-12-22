@@ -95,13 +95,38 @@ def build_testbench(ctx):
     _build_testbench(ctx)
 
 
+def _resolve_main_base_commit(ctx) -> str:
+    for ref in ("origin/main", "main"):
+        result = ctx.run(f"git merge-base {ref} HEAD", hide=True, warn=True)
+        if result and result.ok and result.stdout.strip():
+            return result.stdout.strip()
+    return ""
+
+
 def _build_testbench(ctx, *, env: dict[str, str] | None = None):
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
-    ctx.run(
-        "go build -C internal/anomalydetection/testbench -tags python,anomalydetectiontestbench -o ../../../bin/anomalydetection-testbench .",
-        env=env or {},
-    )
+    commit = os.environ.get("CI_COMMIT_SHA", "").strip()
+    if not commit:
+        result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
+        if result and result.ok:
+            commit = result.stdout.strip()
+            status = ctx.run("git status --porcelain", hide=True, warn=True)
+            if commit and status and status.ok and status.stdout.strip():
+                commit = f"{commit}-dirty"
+    main_base = _resolve_main_base_commit(ctx)
+    cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
+    ldflags = []
+    if commit:
+        ldflags.append(f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}")
+    if main_base:
+        ldflags.append(
+            f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={main_base}"
+        )
+    if ldflags:
+        cmd.extend(["-ldflags", " ".join(ldflags)])
+    cmd.extend(["-o", "../../../bin/anomalydetection-testbench", "."])
+    ctx.run(join_command(cmd), env=env or {})
 
 
 # --- Run ---
@@ -143,7 +168,7 @@ def launch_testbench(
     only: str = "",
     api_port: int = 8080,
     ui_port: int = 5173,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Launches the anomalydetection-testbench backend (and UI in interactive mode).
@@ -348,6 +373,9 @@ def eval_ddeval(
     site: str = DEFAULT_SITE,
     env: str = "ddbuild",
     workflow_test_drive: str = "",
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ):
     """
     Build and upload a local testbench for DDEval on DDBuild or a staging test drive.
@@ -413,6 +441,8 @@ def eval_ddeval(
         )
     if config and testbench_config and config != testbench_config:
         raise Exit("--config and --testbench-config must not specify different files", code=2)
+    if scoped_host_max_severity.strip().lower() not in {"low", "medium", "high"}:
+        raise Exit("--scoped-host-max-severity must be low, medium, or high", code=2)
     testbench_config = config or testbench_config
 
     binary_path = Path(testbench_binary).expanduser().resolve()
@@ -523,6 +553,9 @@ def eval_ddeval(
                 testbench_url=presigned_url,
                 testbench_sha256=digest,
                 testbench_config=component_config,
+                scoped=scoped,
+                scoped_host_and_workload=scoped_host_and_workload,
+                scoped_host_max_severity=scoped_host_max_severity,
             )
             if env == "staging":
                 remote_config["executor_config"].setdefault("score_timeout_as_zero", False)
@@ -655,7 +688,9 @@ def eval_scenarios(
     aws_profile: str = "",
     local: bool = False,
     retain_parquet: bool = False,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
+    scoped: bool = False,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
     """Replay recordings from the latest LLMObs dataset and score fault F1 or no-fault false positives.
 
@@ -669,6 +704,8 @@ def eval_scenarios(
     """
     if time_mode not in ("historical", "trigger"):
         raise Exit("--time-mode must be 'historical' or 'trigger'")
+    if scoped and scoped_host_max_severity.strip().lower() not in ("low", "medium", "high"):
+        raise Exit("--scoped-host-max-severity must be 'low', 'medium', or 'high'")
     dataset_info = None
     if not local:
         try:
@@ -747,6 +784,8 @@ def eval_scenarios(
             command_args += ["--only", only_flag]
         if use_metric_pipeline:
             command_args.append("--use-metric-pipeline")
+        if scoped:
+            command_args += ["--scoped-scorer", "--scoped-host-max-severity", scoped_host_max_severity]
         try:
             _run_headless_replay(
                 ctx,
@@ -809,6 +848,8 @@ def eval_scenarios(
         ]
         if mode == "no_faults":
             scorer_args.append("--score-no-faults")
+        if scoped:
+            scorer_args.append("--scoped")
         scorer_result = ctx.run(join_command(scorer_args), hide=True, warn=True)
 
         if scorer_result.failed:
@@ -823,7 +864,13 @@ def eval_scenarios(
             continue
 
         if mode == "no_faults":
-            scenario_logger.detail(f"False positives={score['false_positives']}")
+            if scoped:
+                scenario_logger.detail(
+                    f"Avg FP/svc={score.get('avg_false_positives_per_service', 0):.3f} "
+                    f"({score.get('total_service_false_positives', 0)}/{score.get('service_count', 0)} svcs)"
+                )
+            else:
+                scenario_logger.detail(f"False positives={score['false_positives']}")
         else:
             scenario_logger.detail(
                 f"F1={score.get('f1', 0):.4f}  prec={score.get('precision', 0):.4f}  rec={score.get('recall', 0):.4f}"
@@ -867,7 +914,13 @@ def eval_scenarios(
     main_score = sum(f1_scores) / len(f1_scores) if f1_scores else None
     modes = {r.get("mode", "faults") for r in results}
     total_fp = sum(
-        r["false_positives"] for r in results if r.get("status") == "completed" and r.get("mode") == "no_faults"
+        (
+            r["avg_false_positives_per_service"]
+            if scoped and "avg_false_positives_per_service" in r
+            else r["false_positives"]
+        )
+        for r in results
+        if r.get("status") == "completed" and r.get("mode") == "no_faults"
     )
     if len(modes) > 1:
         main_score = None
@@ -876,12 +929,15 @@ def eval_scenarios(
     main_report = {
         "use_metric_pipeline": use_metric_pipeline,
         "time_mode": time_mode,
+        "scoped": scoped,
         "score": main_score,
         "metadata": {r["name"]: r for r in results},
         "component_configs": config_obj,
         "complete": len(results) == len(scenarios_to_run)
         and all(r.get("status", "completed") == "completed" for r in results),
     }
+    if scoped:
+        main_report["scoped_host_max_severity"] = scoped_host_max_severity.strip().lower()
     if "no_faults" in modes:
         main_report["false_positives"] = total_fp
     if not main_report["complete"]:
@@ -908,7 +964,7 @@ def eval_tp(
     sigma: float = 30.0,
     only: str = "",
     build: bool = True,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Runs TP metric scoring: replays scenarios with the testbench passthrough adapter and scores
@@ -1010,7 +1066,7 @@ def eval_combinations(
     force_enable: str = "",
     force_disable: str = "",
     scenarios: str = "",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Gaussian F1 eval on n component combinations and rank them.
@@ -1250,7 +1306,7 @@ def _bayesian_evaluation_inputs(
     scenarios: str,
     lock: str,
     eval_backend: str,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Return the score-affecting inputs used to validate resumable runs."""
     selected_scenarios = sorted(_require_local_scenarios(scenarios)) if eval_backend == "local" else []
@@ -1285,7 +1341,7 @@ def _run_bayesian_runs(
     run_logger: StepLogger | None = None,
     step_label_prefix: str = "",
     resume: bool = False,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Run M independent Bayesian optimisations on a fixed component set.
 
@@ -1414,7 +1470,7 @@ def eval_bayesian(
     ddeval_workflow_timeout: int = 7200,
     resume: bool = False,
     _logger: StepLogger | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Bayesian hyperparameter optimization (Optuna TPE) for a fixed set of observer components.
@@ -1471,8 +1527,6 @@ def eval_bayesian(
     """
     import pickle
 
-    if use_metric_pipeline and eval_backend != "local":
-        raise Exit("--use-metric-pipeline is supported only for local evaluation")
     validate_workflow_components(use_metric_pipeline, components, only, lock)
     detectors = workflow_detectors(use_metric_pipeline)
 
@@ -1963,7 +2017,7 @@ def eval_pipeline(
     ddeval_testbench_sha256: str = "",
     ddeval_workflow_timeout: int = 7200,
     time_mode: str = "historical",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Full pipeline fine-tuning: Bayesian search over component combinations, then deep tuning on the winner.
@@ -2023,8 +2077,6 @@ def eval_pipeline(
     validate_workflow_components(use_metric_pipeline, force_enable, force_disable)
     if use_metric_pipeline and "metric_pipeline" in {name.strip() for name in force_disable.split(",")}:
         raise Exit("The metric pipeline cannot be disabled through component selections")
-    if use_metric_pipeline and eval_backend != "local":
-        raise Exit("--use-metric-pipeline is supported only for local evaluation")
     if time_mode not in ("historical", "trigger"):
         raise Exit("--time-mode must be 'historical' or 'trigger'")
     sigma = float(sigma)
@@ -2342,7 +2394,7 @@ def eval_component(
     lock: str = "",
     timeout: int = 300,
     scenarios: str = "",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Evaluate whether adding a component improves observer accuracy via Bayesian optimization.

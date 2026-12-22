@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,22 +66,24 @@ func TestStreamTailer_Unstructured_BasicMessages(t *testing.T) {
 }
 
 func TestStreamTailer_Unstructured_ConnectionCloseCleansUp(t *testing.T) {
-	t.Helper()
-	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
+	synctest.Test(t, func(t *testing.T) {
+		t.Helper()
+		serverConn, clientConn := net.Pipe()
+		defer serverConn.Close()
 
-	source := sources.NewLogSource("test", &config.LogsConfig{})
-	outputChan := make(chan *message.Message, 10)
+		source := sources.NewLogSource("test", &config.LogsConfig{})
+		outputChan := make(chan *message.Message, 10)
 
-	tailer := NewStreamTailer(source, serverConn, outputChan, testFrameSize, 0, "", nil)
-	tailer.Start()
+		tailer := NewStreamTailer(source, serverConn, outputChan, testFrameSize, 0, "", nil)
+		tailer.Start()
 
-	// Close client side, tailer should stop gracefully.
-	clientConn.Close()
+		// Close client side, tailer should stop gracefully.
+		clientConn.Close()
 
-	// Give the tailer a moment to observe EOF and shut down.
-	time.Sleep(100 * time.Millisecond)
-	tailer.Stop()
+		// Give the tailer a moment to observe EOF and shut down.
+		time.Sleep(100 * time.Millisecond)
+		tailer.Stop()
+	})
 }
 
 func TestStreamTailer_OnDoneCallbackFires(t *testing.T) {
