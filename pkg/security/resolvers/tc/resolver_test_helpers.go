@@ -8,9 +8,12 @@
 package tc
 
 import (
+	"os"
+
 	manager "github.com/DataDog/ebpf-manager"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 // AddTestProgram registers a program as SetupNewTCClassifierWithNetNSHandle does after a successful clone
@@ -25,4 +28,10 @@ func (tcr *Resolver) AddTestProgram(key ProgramKey, programID uint32) {
 		},
 	}
 	ddebpf.AddProgramNameMapping(programID, key.FuncName, "cws")
+}
+
+// SetTestL3DeviceLookup replaces how the link type of a device is resolved, for tests whose network namespace handles
+// can't be used with netlink. It must be called before the resolver is used.
+func (tcr *Resolver) SetTestL3DeviceLookup(lookup func(device model.NetDevice, netnsHandle *os.File) (bool, error)) {
+	tcr.isL3Device = lookup
 }

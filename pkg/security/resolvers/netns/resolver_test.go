@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,13 @@ func TestTCProbesLockOrder(t *testing.T) {
 	cfg := &config.Config{NetworkEnabled: true, NetworkIngressEnabled: true, NetworkRawPacketEnabled: true, NetworkTCXEnabled: true}
 	m := &manager.Manager{}
 	tcResolver := tc.NewResolver(cfg)
+	// the namespace handle below can't be used with netlink: without this stub, the link type lookup would fail before
+	// SetupNewTCClassifierWithNetNSHandle takes its locks and clones the programs
+	var l3DeviceLookups atomic.Int64
+	tcResolver.SetTestL3DeviceLookup(func(model.NetDevice, *os.File) (bool, error) {
+		l3DeviceLookups.Add(1)
+		return false, nil
+	})
 	nr, err := NewResolver(cfg, m, &statsd.NoOpClient{}, tcResolver)
 	require.NoError(t, err)
 
@@ -89,6 +97,9 @@ func TestTCProbesLockOrder(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the network namespace and TC resolvers deadlocked")
 	}
+
+	// the programs are never attached, so each call resolves the link type and then clones them under the locks
+	assert.Positive(t, l3DeviceLookups.Load(), "SetupNewTCClassifierWithNetNSHandle never reached the program clones")
 }
 
 func TestKeepsNetworkNamespace(t *testing.T) {

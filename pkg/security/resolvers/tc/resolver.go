@@ -69,6 +69,8 @@ type Resolver struct {
 	attachMode manager.TCAttachMode
 	programs   map[ProgramKey]programEntry
 	staleLinks atomic.Int64
+	// isL3Device resolves the link type of a device, and is only replaced by tests
+	isL3Device func(device model.NetDevice, netnsHandle *os.File) (bool, error)
 }
 
 // NewResolver returns a TC resolver, whose attach mode is read once from a config already checked against the kernel
@@ -82,6 +84,7 @@ func NewResolver(config *config.Config) *Resolver {
 		config:     config,
 		attachMode: attachMode,
 		programs:   make(map[ProgramKey]programEntry),
+		isL3Device: isL3Device,
 	}
 }
 
@@ -200,7 +203,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 	// locking the resolver, and only when at least one program has to be cloned
 	if tcr.hasMissingProgram(device, tcProbes) {
 		var err error
-		if l3Device, err = isL3Device(device, netnsHandle); err != nil {
+		if l3Device, err = tcr.isL3Device(device, netnsHandle); err != nil {
 			// return now since we won't be able to attach anything at all
 			return err
 		}
@@ -241,7 +244,7 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		if !l3DeviceResolved {
 			// the programs of the device were removed since they were checked: resolve the link type now
 			var err error
-			if l3Device, err = isL3Device(device, netnsHandle); err != nil {
+			if l3Device, err = tcr.isL3Device(device, netnsHandle); err != nil {
 				// return now since we won't be able to attach anything at all
 				return err
 			}
