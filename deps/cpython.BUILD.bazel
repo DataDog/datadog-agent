@@ -1120,6 +1120,7 @@ filegroup(
 )
 
 # Self-contained runtime home (including Lib/test) staged as workload data for -m test --pgo.
+# Pinned upstream CPython tarball has no nested BUILD files, matching Unix Lib/** staging above.
 copy_to_directory(
     name = "win_pgo_home",
     srcs = [
@@ -1292,13 +1293,6 @@ cc_shared_library(
     ]
 ]
 
-cc_library(
-    name = "win_openssl",
-    srcs = ["@openssl//:windows_import_libs"],
-    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-    deps = ["@openssl//:openssl_msvc"],
-)
-
 [
     cc_library(
         name = "win_module_{}_lib".format(name),
@@ -1405,6 +1399,7 @@ copy_to_directory(
         ":win_venvwlauncher",
         "@openssl//:windows_dlls",
     ] + glob(["Include/**/*.h"]) + glob(
+        # Pinned upstream CPython tarball has no nested BUILD files, matching Unix Lib/** staging above.
         ["Lib/**"],
         exclude = [
             "Lib/**/*.pickle",

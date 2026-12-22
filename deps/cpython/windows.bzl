@@ -18,10 +18,11 @@ _FDO_CLEAR = {
     "//command_line_option:xbinary_fdo": None,
 }
 
-def _to_windows_msvc_impl(settings, _attr):
-    cur = settings[_PLATFORMS]
-    if cur and Label(str(cur[0])) in (_WINDOWS_GNU_FIPS, _WINDOWS_MSVC_FIPS):
-        return {_PLATFORMS: [str(_WINDOWS_MSVC_FIPS)]}
+def _to_windows_msvc_impl(settings, attr):
+    if getattr(attr, "preserve_fips", True):
+        cur = settings[_PLATFORMS]
+        if cur and Label(str(cur[0])) in (_WINDOWS_GNU_FIPS, _WINDOWS_MSVC_FIPS):
+            return {_PLATFORMS: [str(_WINDOWS_MSVC_FIPS)]}
     return {_PLATFORMS: [str(_WINDOWS_MSVC)]}
 
 _to_windows_msvc = transition(
@@ -43,8 +44,9 @@ def _windows_msvc_filegroup_impl(ctx):
 
 windows_msvc_filegroup = rule(
     implementation = _windows_msvc_filegroup_impl,
-    doc = "Builds Windows MSVC targets from a default Windows (MinGW) configuration, preserving FIPS.",
+    doc = "Builds Windows MSVC targets from a default Windows (MinGW) configuration, preserving FIPS by default.",
     attrs = {
+        "preserve_fips": attr.bool(default = True),
         "srcs": attr.label_list(
             cfg = _to_windows_msvc,
             mandatory = True,
@@ -318,12 +320,12 @@ WINDOWS_SHARED_MODULES = {
     "_ssl": {
         "srcs": ["Modules/_ssl.c"],
         "linkopts": ["crypt32.lib", "ws2_32.lib"],
-        "deps": [":win_openssl"],
+        "deps": ["@openssl//:openssl_msvc"],
     },
     "_hashlib": {
         "srcs": ["Modules/_hashopenssl.c"],
         "linkopts": ["ws2_32.lib"],
-        "deps": [":win_openssl"],
+        "deps": ["@openssl//:openssl_msvc"],
     },
     "_sqlite3": {
         "srcs": [

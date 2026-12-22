@@ -5,14 +5,14 @@ load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_python//python:py_test.bzl", "py_test")
-load(":defs.bzl", "stage_dlls_by_suffix", "windows_msvc_files")
+load("//deps/cpython:windows.bzl", "select_files_by_suffix", "windows_msvc_filegroup")
 
 _MSVC = [
     "@llvm//constraints/windows/abi:msvc",
     "@platforms//os:windows",
 ]
 
-stage_dlls_by_suffix(
+select_files_by_suffix(
     name = "vcruntime",
     srcs = ["@msvc_runtime//:vc_redist_x64"],
     mapping = {
@@ -83,9 +83,10 @@ copy_to_directory(
     target_compatible_with = _MSVC,
 )
 
-windows_msvc_files(
+windows_msvc_filegroup(
     name = "driver_pgo_bundle_win",
     srcs = [":driver_pgo_bundle"],
+    preserve_fips = False,
     target_compatible_with = ["@platforms//os:windows"],
 )
 

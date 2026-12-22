@@ -62,8 +62,8 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-# Windows DLL export/feature defines stay off the public static :libsqlite3 target
-# so static and MinGW consumers preserve SQLite's default auto-init contract.
+# Windows MSVC DLL export/feature defines stay off :libsqlite3 so static
+# and MinGW consumers preserve SQLite's default auto-init contract.
 cc_library(
     name = "libsqlite3_dll",
     srcs = ["sqlite3.c"],
@@ -79,7 +79,10 @@ cc_library(
         "SQLITE_ENABLE_RTREE",
         "SQLITE_OMIT_AUTOINIT",
     ],
-    target_compatible_with = ["@platforms//os:windows"],
+    target_compatible_with = [
+        "@llvm//constraints/windows/abi:msvc",
+        "@platforms//os:windows",
+    ],
     visibility = ["@cpython//:__pkg__"],
 )
 
@@ -87,7 +90,7 @@ cc_shared_library(
     name = "sqlite3",
     visibility = ["//visibility:public"],
     deps = select({
-        "@platforms//os:windows": [":libsqlite3_dll"],
+        "@llvm//platforms/config:windows_x86_64_msvc": [":libsqlite3_dll"],
         "//conditions:default": [":libsqlite3"],
     }),
 )
