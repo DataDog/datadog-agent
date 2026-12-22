@@ -13,7 +13,7 @@ features:
     ``gpu.scheduling.topology.nodes`` at 0, tagged ``gpu_resource:none``.
 
     Enable it with ``gpu.schedulers.topology.enabled``, which requires
-    ``gpu.schedulers.kueue.enabled`` or ``gpu.schedulers.kai.enabled``,
+    ``cluster_agent.kueue.enabled`` or ``cluster_agent.kai_scheduler.enabled``,
     and ``leader_election``: only the leader sends the metrics, once its pods,
     nodes, ResourceFlavors and Topologies are listed. KAI node pools are read
     from the ``gpu.schedulers.topology.kai.node_pool_label`` node label. KAI has no flavor

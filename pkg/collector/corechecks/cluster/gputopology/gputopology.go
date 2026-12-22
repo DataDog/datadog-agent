@@ -114,11 +114,11 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return err
 	}
 
-	if !c.cfg.GetBool("gpu.schedulers.topology.enabled") || (!c.cfg.GetBool("gpu.schedulers.kueue.enabled") && !c.cfg.GetBool("gpu.schedulers.kai.enabled")) {
+	if !c.cfg.GetBool("gpu.schedulers.topology.enabled") || (!c.cfg.GetBool("cluster_agent.kueue.enabled") && !c.cfg.GetBool("cluster_agent.kai_scheduler.enabled")) {
 		// The default conf is only scheduled when gpu_topology and a
 		// scheduler are on (see the _gpu_topology identifier), so this is for
 		// a hand-written config.
-		return fmt.Errorf("%w: gpu.schedulers.topology.enabled is off, or gpu.schedulers.kueue.enabled and gpu.schedulers.kai.enabled are both off", check.ErrSkipCheckInstance)
+		return fmt.Errorf("%w: gpu.schedulers.topology.enabled is off, or cluster_agent.kueue.enabled and cluster_agent.kai_scheduler.enabled are both off", check.ErrSkipCheckInstance)
 	}
 	// Without leader_election nothing is sent: the kubeapiserver collector
 	// already warns about it at startup.

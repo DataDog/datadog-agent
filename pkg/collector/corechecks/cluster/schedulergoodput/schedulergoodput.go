@@ -126,12 +126,12 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return err
 	}
 
-	kueueEnabled := c.cfg.GetBool("gpu.schedulers.kueue.enabled") && c.cfg.GetBool("gpu.schedulers.kueue.goodput.enabled")
-	kaiEnabled := c.cfg.GetBool("gpu.schedulers.kai.enabled") && c.cfg.GetBool("gpu.schedulers.kai.goodput.enabled")
+	kueueEnabled := c.cfg.GetBool("cluster_agent.kueue.enabled") && c.cfg.GetBool("cluster_agent.kueue.goodput.enabled")
+	kaiEnabled := c.cfg.GetBool("cluster_agent.kai_scheduler.enabled") && c.cfg.GetBool("cluster_agent.kai_scheduler.goodput.enabled")
 	if !kueueEnabled && !kaiEnabled {
 		// The default conf only schedules the check when a flag is on (see the
 		// _job_scheduler_goodput identifier), so this is for a hand-written config.
-		return fmt.Errorf("%w: gpu.schedulers.kueue.goodput.enabled and gpu.schedulers.kai.goodput.enabled are both off (or their scheduler is not enabled)", check.ErrSkipCheckInstance)
+		return fmt.Errorf("%w: cluster_agent.kueue.goodput.enabled and cluster_agent.kai_scheduler.goodput.enabled are both off (or their scheduler is not enabled)", check.ErrSkipCheckInstance)
 	}
 	if !c.cfg.GetBool("leader_election") {
 		log.Warn("leader_election is not enabled in the Cluster Agent, the " + CheckName + " check will not send metrics")
@@ -143,7 +143,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		filter = filter.AddKind(workloadmeta.KindKubernetesKueueWorkload)
 	}
 	if kaiEnabled {
-		c.kai = newKAIGoodput(newInformerPods(c.cfg.GetString("gpu.schedulers.kai.goodput.scheduler_name")), apiServerJobs{})
+		c.kai = newKAIGoodput(newInformerPods(c.cfg.GetString("cluster_agent.kai_scheduler.goodput.scheduler_name")), apiServerJobs{})
 		filter = filter.AddKind(workloadmeta.KindKubernetesKAIPodGroup)
 	}
 	c.tags = globalTags(c.cfg)

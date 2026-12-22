@@ -122,8 +122,8 @@ func TestRunForgetsUnsetWorkloads(t *testing.T) {
 func TestConfigureSkipsTheInstanceWhenBothSchedulersAreOff(t *testing.T) {
 	sender := mocksender.NewMockSender(t, CheckName)
 	cfg := configmock.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu.schedulers.kueue.goodput.enabled": true,
-		"gpu.schedulers.kai.goodput.enabled":   true,
+		"cluster_agent.kueue.goodput.enabled":         true,
+		"cluster_agent.kai_scheduler.goodput.enabled": true,
 	})
 	option := Factory(nil, nil, cfg)
 	factory, ok := option.Get()
@@ -140,8 +140,8 @@ func TestConfigureSkipsTheInstanceWhenBothSchedulersAreOff(t *testing.T) {
 func TestConfigureFeedsTheSubscriptionIntoRuns(t *testing.T) {
 	wmeta := newFakeWmeta()
 	cfg := configmock.NewMockWithOverrides(t, map[string]interface{}{
-		"gpu.schedulers.kueue.enabled":         true,
-		"gpu.schedulers.kueue.goodput.enabled": true,
+		"cluster_agent.kueue.enabled":         true,
+		"cluster_agent.kueue.goodput.enabled": true,
 	})
 	sender := mocksender.NewMockSender(t, CheckName)
 	option := Factory(wmeta, taggerfxmock.SetupFakeTagger(t), cfg)

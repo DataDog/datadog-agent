@@ -60,7 +60,7 @@ func newEnv(t *testing.T, overrides map[string]interface{}) *env {
 
 	cfgValues := map[string]interface{}{
 		"gpu.schedulers.topology.enabled":               true,
-		"gpu.schedulers.kueue.enabled":                  true,
+		"cluster_agent.kueue.enabled":                   true,
 		"leader_election":                               true,
 		"gpu.schedulers.topology.max_domains_per_level": 500,
 	}
@@ -326,7 +326,7 @@ func withLabels(labels map[string]string) nodeOption {
 // TestKAIExampleA runs example A on a KAI node pool: KAI Topology rack ->
 // host, nodes of the pool selected by the node pool label.
 func TestKAIExampleA(t *testing.T) {
-	e := newEnv(t, map[string]interface{}{"gpu.schedulers.kueue.enabled": false, "gpu.schedulers.kai.enabled": true})
+	e := newEnv(t, map[string]interface{}{"cluster_agent.kueue.enabled": false, "cluster_agent.kai_scheduler.enabled": true})
 	e.setKAITopology("racks", rackLabel, hostLabel)
 	var hosts []string
 	for r := 1; r <= 3; r++ {
@@ -359,7 +359,7 @@ func TestKAIExampleA(t *testing.T) {
 
 func TestKAINodePools(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"gpu.schedulers.kai.enabled":                  true,
+		"cluster_agent.kai_scheduler.enabled":         true,
 		"gpu.schedulers.topology.kai.node_pool_label": "example.com/pool",
 	})
 	e.setKAITopology("racks", rackLabel, hostLabel)
@@ -649,10 +649,10 @@ func TestConfigure(t *testing.T) {
 		values map[string]interface{}
 		skip   bool
 	}{
-		"gpu topology off": {map[string]interface{}{"gpu.schedulers.topology.enabled": false, "gpu.schedulers.kueue.enabled": true}, true},
+		"gpu topology off": {map[string]interface{}{"gpu.schedulers.topology.enabled": false, "cluster_agent.kueue.enabled": true}, true},
 		"no scheduler":     {map[string]interface{}{"gpu.schedulers.topology.enabled": true}, true},
-		"kueue":            {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "gpu.schedulers.kueue.enabled": true}, false},
-		"kai":              {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "gpu.schedulers.kai.enabled": true}, false},
+		"kueue":            {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
+		"kai":              {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCheck(nil, nil, config.NewMockWithOverrides(t, tt.values), &gate{})

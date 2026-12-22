@@ -104,15 +104,15 @@ func detectKubernetes(features FeatureMap, cfg model.Reader) {
 		if cfg.GetBool("orchestrator_explorer.kubelet_config_check.enabled") {
 			features[KubeletConfigOrchestratorCheck] = struct{}{}
 		}
-		if (cfg.GetBool("gpu.schedulers.kueue.enabled") && cfg.GetBool("gpu.schedulers.kueue.events.enabled")) ||
-			(cfg.GetBool("gpu.schedulers.kai.enabled") && cfg.GetBool("gpu.schedulers.kai.events.enabled")) {
+		if (cfg.GetBool("cluster_agent.kueue.enabled") && cfg.GetBool("cluster_agent.kueue.events.enabled")) ||
+			(cfg.GetBool("cluster_agent.kai_scheduler.enabled") && cfg.GetBool("cluster_agent.kai_scheduler.events.enabled")) {
 			features[JobSchedulerEvents] = struct{}{}
 		}
-		if cfg.GetBool("gpu.schedulers.topology.enabled") && (cfg.GetBool("gpu.schedulers.kueue.enabled") || cfg.GetBool("gpu.schedulers.kai.enabled")) {
+		if cfg.GetBool("gpu.schedulers.topology.enabled") && (cfg.GetBool("cluster_agent.kueue.enabled") || cfg.GetBool("cluster_agent.kai_scheduler.enabled")) {
 			features[GPUTopology] = struct{}{}
 		}
-		if (cfg.GetBool("gpu.schedulers.kueue.enabled") && cfg.GetBool("gpu.schedulers.kueue.goodput.enabled")) ||
-			(cfg.GetBool("gpu.schedulers.kai.enabled") && cfg.GetBool("gpu.schedulers.kai.goodput.enabled")) {
+		if (cfg.GetBool("cluster_agent.kueue.enabled") && cfg.GetBool("cluster_agent.kueue.goodput.enabled")) ||
+			(cfg.GetBool("cluster_agent.kai_scheduler.enabled") && cfg.GetBool("cluster_agent.kai_scheduler.goodput.enabled")) {
 			features[JobSchedulerGoodput] = struct{}{}
 		}
 	}

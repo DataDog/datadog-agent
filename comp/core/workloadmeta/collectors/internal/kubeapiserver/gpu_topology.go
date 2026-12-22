@@ -54,7 +54,7 @@ func shouldHaveGPUTopologyData(cfg config.Reader) bool {
 // metadata collection is enabled.
 func warnIfGPUTopologyWithoutScheduler(cfg config.Reader) {
 	if cfg.GetBool("gpu.schedulers.topology.enabled") && !shouldHaveGPUTopologyData(cfg) {
-		log.Warnf("gpu.schedulers.topology.enabled requires gpu.schedulers.kueue.enabled or gpu.schedulers.kai.enabled, GPU topology data won't be collected")
+		log.Warnf("gpu.schedulers.topology.enabled requires cluster_agent.kueue.enabled or cluster_agent.kai_scheduler.enabled, GPU topology data won't be collected")
 	}
 }
 
