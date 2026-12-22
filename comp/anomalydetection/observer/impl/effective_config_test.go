@@ -219,6 +219,20 @@ anomaly_detection:
 			HoltResidual: &LinearHoltResidualConfig{WarmupPoints: 32, ResidualWindow: 60},
 		}, eff.LinearPipeline)
 	})
+
+	t.Run("explicit linear disabled reports enabled false", func(t *testing.T) {
+		settings := ApplyTestbenchDefaults(ComponentSettings{
+			UseMetricPipeline: true,
+			LinearPipeline: &LinearPipelineConfig{
+				Enabled: false,
+			},
+		})
+		require.NoError(t, obs.Reset(settings, DefaultStorageConfig()))
+
+		eff := mustEffectiveConfig(t, obs)
+		require.NotNil(t, eff.LinearPipeline)
+		require.False(t, eff.LinearPipeline.Enabled)
+	})
 }
 
 func TestParseSettingsFromJSON_MapReplacementRoundTrip(t *testing.T) {

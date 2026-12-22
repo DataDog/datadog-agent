@@ -124,6 +124,7 @@ func resolveEffectiveLinearPipeline(pipeline *MetricPipeline) *LinearPipelineCon
 		}
 	}
 	cfg := DefaultLinearPipelineConfig()
+	cfg.Enabled = false
 	return &cfg
 }
 

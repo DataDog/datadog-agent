@@ -190,8 +190,7 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if _, explicitlyConfigured := settings.configs["anomaly_scorer"]; !explicitlyConfigured {
 		scorer := DefaultAnomalyScorerConfig()
 		scorer.CorrelationEvents = true
-		// Replay evaluation should recover late evidence: 10m reordering with
-		// clamping. Production defaults remain 0s + clamp.
+		// Replay evaluation matches the 10m reordering window with clamping.
 		scorer.ReorderingWindowSecs = 600
 		scorer.LateAnomalyBehavior = "clamp"
 		// Keep the live cooldown default; set cooldown_secs: 0 in --config

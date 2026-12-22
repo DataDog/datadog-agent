@@ -464,7 +464,8 @@ def _combo_to_config(
     force_disable_set = set(force_disable or [])
     enabled_set = set(detectors + correlators)
     components = {}
-    for name in DETECTORS + CONFIGURED_CORRELATORS:
+    configured = CONFIGURED_CORRELATORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS
+    for name in configured:
         components[name] = _component_base_config(name, name in enabled_set)
     for name in correlators:
         if name in SUPPORTED_CORRELATORS and name not in components:
@@ -571,7 +572,10 @@ def _build_optuna_config(
     active_set = set(components)
     result = {}
 
-    for name in DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS:
+    known = (
+        CONFIGURED_CORRELATORS + EXTRACTORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS
+    )
+    for name in known:
         if name not in active_set:
             result[name] = _component_base_config(name, False)
 

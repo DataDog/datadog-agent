@@ -117,6 +117,7 @@ class TestAblationConfig(unittest.TestCase):
             trial=None,
             components=["anomaly_scorer"],
             locked={"anomaly_scorer"},
+            use_metric_pipeline=False,
         )["components"]
 
         self.assertEqual(components["bocpd"]["warmup_points"], 20)
@@ -355,7 +356,7 @@ class TestMetricWorkflow(unittest.TestCase):
         config = _build_optuna_config(None, ["metric_pipeline", "anomaly_scorer"], {"anomaly_scorer"})
         self.assertNotIn("metric_pipeline", config["components"])
         for name in DETECTORS:
-            self.assertFalse(config["components"][name]["enabled"])
+            self.assertNotIn(name, config["components"])
         with self.assertRaisesRegex(ValueError, "unavailable"):
             validate_workflow_components(True, "scanmw")
 
@@ -405,7 +406,7 @@ class TestMetricWorkflow(unittest.TestCase):
             with open(replay.call_args.kwargs["config"]) as f:
                 config = json.load(f)
             self.assertTrue(config["use_metric_pipeline"])
-            self.assertTrue(all(not config["components"][name]["enabled"] for name in DETECTORS))
+            self.assertTrue(all(name not in config["components"] for name in DETECTORS))
 
     def test_tp_evaluation_forwards_workflow(self):
         with (
