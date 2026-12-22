@@ -1525,7 +1525,7 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	st, ok := h.stateAt(first+2, cfg.AnomalyScorerConfig, scorer.algorithm)
 	require.True(t, ok)
 	require.Equal(t, boundary, st)
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, weightMultiplier: 1}}}, h.journal)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, failureWeight: 1}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
@@ -2670,16 +2670,16 @@ func TestEpisodeListsRepeatedFailureEvidenceOnce(t *testing.T) {
 	require.Equal(t, int64(1031), correlations[0].LastUpdated)
 }
 
-func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, multiplier float64) observer.Anomaly {
+func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, weight float64) observer.Anomaly {
 	a := makeAnomaly(detector, ts, nil)
 	a.Source.Name = fmt.Sprintf("series-%d", ref)
 	a.Evidence = observer.EvidenceFailure
-	a.WeightMultiplier = multiplier
+	a.FailureWeight = weight
 	a.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage}
 	return a
 }
 
-func TestWeightMultiplierScalesContributionAndStacks(t *testing.T) {
+func TestFailureWeightScalesContributionAndStacks(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
 	inputs := func(algo string, anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
@@ -2729,15 +2729,15 @@ func TestWeightMultiplierScalesContributionAndStacks(t *testing.T) {
 		require.InDelta(t, want2x, mixed[2], 1e-4, "algo=%s: remaining multiplier applies after earlier series expires", algo)
 	}
 
-	// Contributor weight also scales by WeightMultiplier.
+	// Contributor weight also scales by FailureWeight.
 	base := failureAnomaly(LogFailureDetectorName, 1, 1000, 1)
 	scaled := failureAnomaly(LogFailureDetectorName, 1, 1000, 3)
 	require.InDelta(t, 3*contributorWeight(base, cfg.AnomalyScorerConfig), contributorWeight(scaled, cfg.AnomalyScorerConfig), 1e-12)
 }
 
-// TestWeightMultiplierSurvivesLateReplay checks that re-scoring seconds for
+// TestFailureWeightSurvivesLateReplay checks that re-scoring seconds for
 // late weighted evidence matches chronological scoring.
-func TestWeightMultiplierSurvivesLateReplay(t *testing.T) {
+func TestFailureWeightSurvivesLateReplay(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
 	cfg.ReorderingWindowSecs = 5
@@ -2821,7 +2821,7 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 	}
 }
 
-func TestScorerScoringAlgorithmFallbackAndWeightMultiplier(t *testing.T) {
+func TestScorerScoringAlgorithmFallbackAndFailureWeight(t *testing.T) {
 	for _, algo := range []string{"", "unknown"} {
 		cfg := DefaultAnomalyScorerConfig()
 		cfg.ScoringAlgorithm = algo

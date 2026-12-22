@@ -157,19 +157,19 @@ func anomalyLevel(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) in
 	return min(level, len(levelWeights)-1)
 }
 
-func effectiveWeightMultiplier(a observerdef.Anomaly) float64 {
-	if a.WeightMultiplier > 0 && !math.IsNaN(a.WeightMultiplier) && !math.IsInf(a.WeightMultiplier, 0) {
-		return a.WeightMultiplier
+func effectiveFailureWeight(a observerdef.Anomaly) float64 {
+	if a.FailureWeight > 0 && !math.IsNaN(a.FailureWeight) && !math.IsInf(a.FailureWeight, 0) {
+		return a.FailureWeight
 	}
 	return 1.0
 }
 
 // contributorWeight interpolates an anomaly score between the adjacent
-// calibrated levelWeights and applies any configured WeightMultiplier. It is
+// calibrated levelWeights and applies any configured FailureWeight. It is
 // used only to rank retained top anomalies; the scorer's EWMA uses discrete
 // levelWeights scaled by the same multiplier.
 func contributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) float64 {
-	return baseContributorWeight(a, cfg) * effectiveWeightMultiplier(a)
+	return baseContributorWeight(a, cfg) * effectiveFailureWeight(a)
 }
 
 func baseContributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) float64 {
@@ -1332,7 +1332,7 @@ func updateWindowEntry[K comparable](sec int64, window map[K]windowEntry, key K,
 
 func mergeScoringInputs(sec int64, inputs []scoringInput, refWindow map[observerdef.QueryHandle]windowEntry, strWindow *map[string]windowEntry) {
 	for _, input := range inputs {
-		mult := input.weightMultiplier
+		mult := input.failureWeight
 		if mult <= 0 {
 			mult = 1.0
 		}
@@ -1485,20 +1485,20 @@ func validReorderingWindow(seconds int64) bool {
 
 // scoringInput is the evidence needed to score an anomaly. It retains no payload or attribution.
 type scoringInput struct {
-	handle           observerdef.QueryHandle
-	series           string
-	hasRef           bool
-	level            uint8
-	weightMultiplier float64
+	handle        observerdef.QueryHandle
+	series        string
+	hasRef        bool
+	level         uint8
+	failureWeight float64
 }
 
 func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) scoringInput {
 	level := uint8(anomalyLevel(a, cfg))
-	mult := effectiveWeightMultiplier(a)
+	mult := effectiveFailureWeight(a)
 	if !dedupByMetric && a.SourceRef != nil {
-		return scoringInput{handle: *a.SourceRef, hasRef: true, level: level, weightMultiplier: mult}
+		return scoringInput{handle: *a.SourceRef, hasRef: true, level: level, failureWeight: mult}
 	}
-	return scoringInput{series: scoringSeriesID(a, dedupByMetric), level: level, weightMultiplier: mult}
+	return scoringInput{series: scoringSeriesID(a, dedupByMetric), level: level, failureWeight: mult}
 }
 
 const (

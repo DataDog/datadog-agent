@@ -197,7 +197,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		anomaly.Type = observer.AnomalyTypeLog
 		anomaly.DetectorName = LogFailureDetectorName + ":" + d.detector.Name()
 		anomaly.Evidence = observer.EvidenceFailure
-		anomaly.WeightMultiplier = d.config.FailureWeight
+		anomaly.FailureWeight = d.config.FailureWeight
 		out.Anomalies = append(out.Anomalies, anomaly)
 	}
 	return out

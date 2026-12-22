@@ -115,7 +115,7 @@ func TestLogFailureHealthyZeroBaselineToBurstFiresOnce(t *testing.T) {
 	require.Equal(t, "log_failure:scanmw", a.DetectorName)
 	require.Equal(t, "scanmw", a.DetectorAlgorithm())
 	require.Equal(t, observer.EvidenceFailure, a.Evidence)
-	require.Equal(t, defaultLogFailureWeight, a.WeightMultiplier)
+	require.Equal(t, defaultLogFailureWeight, a.FailureWeight)
 	require.NotNil(t, a.SourceRef)
 	require.NotNil(t, a.LevelChange)
 	require.Equal(t, 0.0, a.LevelChange.BeforeMedian)
@@ -317,7 +317,7 @@ func TestLogFailureScorerDoesNotSoloEscalateToHighAndSupportsFailureWeight(t *te
 	}
 	require.Len(t, unitAnomalies, 1)
 	require.Equal(t, observer.EvidenceFailure, unitAnomalies[0].Evidence)
-	require.Equal(t, 1.0, unitAnomalies[0].WeightMultiplier)
+	require.Equal(t, 1.0, unitAnomalies[0].FailureWeight)
 
 	unitScorer := NewAnomalyScorer(scorerCfg)
 	unitTS := unitAnomalies[0].Timestamp

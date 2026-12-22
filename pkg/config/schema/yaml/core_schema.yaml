@@ -5842,7 +5842,7 @@ properties:
                 default: false
                 description: |
                   Detect upward changepoints in per-service application error rates using an increase-only
-                  ScanMW detector over five-second error-count buckets scoped per host, service and environment.
+                  ScanMW detector over five-second error-count buckets scoped per host and service.
                   While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
                   Does not activate Observer by itself.
               failure_weight:
