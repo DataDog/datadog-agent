@@ -50,7 +50,7 @@ func genPassThroughInput() *rapid.Generator[passThroughInput] {
 		label := rapid.SampledFrom([]Label{startGroup, noAggregate, aggregate}).Draw(t, "label")
 		nTokens := rapid.IntRange(0, 6).Draw(t, "nTokens")
 		tokens := make([]Token, nTokens)
-		for i := 0; i < nTokens; i++ {
+		for i := range nTokens {
 			tokens[i] = Token(rapid.IntRange(0, int(End)-1).Draw(t, "token"))
 		}
 		return passThroughInput{

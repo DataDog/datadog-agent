@@ -18,6 +18,7 @@ import (
 func resourceRegistry() []Resource {
 	return []Resource{
 		// Built-in resources
+		resource(orchestrator.K8sCluster, "", utilTypes.ClusterName, "", watching(utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName), withCustomProcessor(k8sProcessors.NewClusterProcessor), derivedFrom(ClusterKind, utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName), withoutDeletions()),
 		resource(orchestrator.K8sCRD, utilTypes.CrdGroup, utilTypes.CrdName, utilTypes.CrdVersion, withPlainHandlers(k8sProcessors.NewCRDHandlers), withInformer(crdInformer), manifestOnly(), withoutManifestBuffer()),
 		resource(orchestrator.K8sClusterRoleBinding, utilTypes.ClusterRoleBindingGroup, utilTypes.ClusterRoleBindingName, utilTypes.ClusterRoleBindingVersion, withHandlers(k8sProcessors.NewClusterRoleBindingHandlers)),
 		resource(orchestrator.K8sClusterRole, utilTypes.ClusterRoleGroup, utilTypes.ClusterRoleName, utilTypes.ClusterRoleVersion, withHandlers(k8sProcessors.NewClusterRoleHandlers)),
@@ -26,7 +27,7 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sDaemonSet, utilTypes.DaemonSetGroup, utilTypes.DaemonSetName, utilTypes.DaemonSetVersion, withHandlers(k8sProcessors.NewDaemonSetHandlers)),
 		resource(orchestrator.K8sDeployment, utilTypes.DeploymentGroup, utilTypes.DeploymentName, utilTypes.DeploymentVersion, withHandlers(k8sProcessors.NewDeploymentHandlers)),
 		// Helm stores its releases in ConfigMaps, which this entry watches with its own label selector.
-		resource(orchestrator.K8sConfigMap, utilTypes.ConfigMapGroup, utilTypes.HelmReleaseConfigMapName, utilTypes.ConfigMapVersion, withAPIResource(utilTypes.ConfigMapName), withPlainHandlers(k8sProcessors.NewHelmReleaseConfigMapHandlers), withInformer(helmReleaseConfigMapInformer), manifestOnly(), enabledBy(setting("orchestrator_explorer.helm_releases.configmaps.enabled")), withoutManifestBuffer(), withMaxMessageBytes("orchestrator_explorer.helm_releases.configmaps.max_message_bytes")),
+		resource(orchestrator.K8sConfigMap, utilTypes.ConfigMapGroup, utilTypes.HelmReleaseConfigMapName, utilTypes.ConfigMapVersion, watching(utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.ConfigMapName), withPlainHandlers(k8sProcessors.NewHelmReleaseConfigMapHandlers), withInformer(helmReleaseConfigMapInformer), manifestOnly(), enabledBy(setting("orchestrator_explorer.helm_releases.configmaps.enabled")), addedWith(utilTypes.ConfigMapName), withoutManifestBuffer(), withMaxMessageBytes("orchestrator_explorer.helm_releases.configmaps.max_message_bytes")),
 		resource(orchestrator.K8sHorizontalPodAutoscaler, utilTypes.HpaGroup, utilTypes.HpaName, utilTypes.HpaVersion, withHandlers(k8sProcessors.NewHorizontalPodAutoscalerHandlers)),
 		resource(orchestrator.K8sIngress, utilTypes.IngressGroup, utilTypes.IngressName, utilTypes.IngressVersion, withHandlers(k8sProcessors.NewIngressHandlers)),
 		resource(orchestrator.K8sJob, utilTypes.JobGroup, utilTypes.JobName, utilTypes.JobVersion, withHandlers(k8sProcessors.NewJobHandlers)),
@@ -46,9 +47,12 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sStatefulSet, utilTypes.StatefulSetGroup, utilTypes.StatefulSetName, utilTypes.StatefulSetVersion, withHandlers(k8sProcessors.NewStatefulSetHandlers)),
 		resource(orchestrator.K8sStorageClass, utilTypes.StorageClassGroup, utilTypes.StorageClassName, utilTypes.StorageClassVersion, withHandlers(k8sProcessors.NewStorageClassHandlers)),
 		// The Cluster Agent only collects unassigned pods. The node Agents collect the others.
-		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.PodName, utilTypes.PodVersion, withHandlerFunc(podHandlers), withInformer(unassignedPodInformer), withoutDeletions()),
+		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.PodName, utilTypes.PodVersion, withHandlerFunc(podHandlers), withInformer(unassignedPodInformer), withDeletions(podDeletionSource)),
+		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.TerminatedPodName, utilTypes.PodVersion, watching(utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.PodName), withEventSource(podDeletionSource), withHandlerFunc(podHandlers), enabledBy(setting("orchestrator_explorer.terminated_pods.enabled")), addedWith(utilTypes.PodName)),
 		resource(orchestrator.K8sVerticalPodAutoscaler, utilTypes.VpaGroup, utilTypes.VpaName, utilTypes.VpaVersion, withHandlers(k8sProcessors.NewVerticalPodAutoscalerHandlers), withInformer(vpaInformer)),
 		resource(orchestrator.K8sEndpointSlice, "discovery.k8s.io", "endpointslices", "v1"),
+		resource(orchestrator.K8sValidatingWebhookConfiguration, utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationName, utilTypes.ValidatingWebhookConfigurationVersion, enabledBy(never)),
+		resource(orchestrator.K8sMutatingWebhookConfiguration, utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationName, utilTypes.MutatingWebhookConfigurationVersion, enabledBy(never)),
 
 		// Datadog resources
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogslos", "v1alpha1", enabledBy(ootbEnabled)),
@@ -60,6 +64,7 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogpodautoscalerclusterprofiles", "v1alpha2", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogagents", "v2alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoginstrumentations", "v1alpha1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoggenericresources", "v1alpha1", enabledBy(ootbEnabled)),
 
 		// Argo resources
 		resource(orchestrator.K8sCR, ArgoAPIGroup, "rollouts", "v1alpha1", enabledBy(ootbEnabled)),

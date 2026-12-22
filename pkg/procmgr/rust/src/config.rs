@@ -174,6 +174,56 @@ impl YamlConfigLoader {
     pub fn from_env() -> Self {
         Self { dir: config_dir() }
     }
+
+    /// `transient_is_fatal` makes a transient read error (see [`is_transient_read_error`]) fail
+    /// the scan instead of becoming an invalid entry, so a reload keeps the current catalog.
+    ///
+    /// When `transient_is_fatal` is set, a non-directory or dangling link in the config path or a
+    /// parent also fails the scan. A dangling link for one file inside the directory stays an
+    /// invalid entry, so one broken link does not block every reload.
+    fn scan(&self, transient_is_fatal: bool) -> Result<LoadedCatalog> {
+        let owned = self.dir.clone();
+        let kind = crate::stop::bounded(&self.dir, move || classify_dir(&owned))
+            .and_then(|result| result)
+            .with_context(|| format!("cannot check config directory {}", self.dir.display()))?;
+        let dir = self.dir.display();
+        let problem = match kind {
+            DirKind::Dir => None,
+            DirKind::Missing => Some(format!("config directory {dir} does not exist")),
+            DirKind::NotDir => Some(format!(
+                "config path {dir}, or one of its parents, is not a directory"
+            )),
+            DirKind::DanglingLink => Some(format!(
+                "config path {dir}, or one of its parents, is a dangling link"
+            )),
+        };
+        if let Some(problem) = problem {
+            if transient_is_fatal && kind != DirKind::Missing {
+                anyhow::bail!("{problem}");
+            }
+            if kind == DirKind::Missing {
+                info!("{problem}, no processes to manage");
+            } else {
+                warn!("{problem}, no processes to manage");
+            }
+            return Ok(LoadedCatalog::default());
+        }
+
+        let entries = read_config_dir(&self.dir)?;
+        let catalog = load_configs_from_entries(
+            &self.dir,
+            entries.into_iter(),
+            parse_config,
+            transient_is_fatal,
+        )?;
+        info!(
+            "loaded {} process config(s) ({} invalid) from {}",
+            catalog.processes.len(),
+            catalog.invalid.len(),
+            self.dir.display()
+        );
+        Ok(catalog)
+    }
 }
 
 impl ConfigLoader for YamlConfigLoader {
@@ -186,7 +236,7 @@ impl ConfigLoader for YamlConfigLoader {
     }
 
     fn load(&self) -> LoadedCatalog {
-        self.try_load().unwrap_or_else(|e| {
+        self.scan(false).unwrap_or_else(|e| {
             if crate::stop::is_stop_refusal(&e) {
                 debug!(
                     "stop requested while reading config directory {}",
@@ -200,34 +250,72 @@ impl ConfigLoader for YamlConfigLoader {
     }
 
     fn try_load(&self) -> Result<LoadedCatalog> {
-        let entries = match std::fs::read_dir(&self.dir)
-            .with_context(|| format!("failed to read config directory: {}", self.dir.display()))
-        {
-            Ok(entries) => entries,
-            Err(e)
-                if crate::stop::io_kinds(&e)
-                    .any(|k| matches!(k, ErrorKind::NotFound | ErrorKind::NotADirectory)) =>
-            {
-                info!(
-                    "config directory {} does not exist, no processes to manage",
-                    self.dir.display()
-                );
-                return Ok(LoadedCatalog::default());
-            }
-            Err(e) => return Err(e),
+        self.scan(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirKind {
+    Dir,
+    NotDir,
+    DanglingLink,
+    Missing,
+}
+
+fn kind_of(meta: &std::fs::Metadata) -> DirKind {
+    if meta.is_dir() {
+        DirKind::Dir
+    } else {
+        DirKind::NotDir
+    }
+}
+
+/// What `dir` is. It is absent only when a resolving directory has no `dir` below it, or the path
+/// is relative with nothing in it. Any other failure is an error, so a reload is refused.
+fn classify_dir(dir: &Path) -> std::io::Result<DirKind> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    // A trailing separator or `.` would hide a leaf link from `ancestors`.
+    let dir: PathBuf = dir.components().collect();
+    let first = match std::fs::metadata(&dir) {
+        Ok(meta) => return Ok(kind_of(&meta)),
+        Err(err) if err.kind() == NotADirectory => return Ok(DirKind::NotDir),
+        Err(err) if err.kind() == NotFound => err,
+        Err(err) => return Err(err),
+    };
+    // A dangling link, as the path or a parent, is unreadable for now, not absent.
+    for candidate in dir.ancestors() {
+        let link = match std::fs::symlink_metadata(candidate) {
+            Ok(link) => link,
+            Err(err) if err.kind() == NotFound => continue,
+            Err(err) => return Err(err),
         };
-        let catalog = load_configs_from_entries(
-            &self.dir,
-            entries.map(|e| e.map(|entry| entry.path())),
-            parse_config,
-        )?;
-        info!(
-            "loaded {} process config(s) ({} invalid) from {}",
-            catalog.processes.len(),
-            catalog.invalid.len(),
-            self.dir.display()
-        );
-        Ok(catalog)
+        return match std::fs::metadata(candidate) {
+            Err(err) if err.kind() == NotFound && link.file_type().is_symlink() => {
+                Ok(DirKind::DanglingLink)
+            }
+            Err(err) => Err(err),
+            // Windows reports a file in the path as `NotFound`.
+            Ok(meta) if !meta.is_dir() => Ok(DirKind::NotDir),
+            Ok(_) if candidate == dir => Ok(DirKind::Dir),
+            // A link repointed since the first check can make `dir` exist now.
+            Ok(_) => match std::fs::metadata(&dir) {
+                Ok(meta) => Ok(kind_of(&meta)),
+                Err(err) if err.kind() == NotADirectory => Ok(DirKind::NotDir),
+                Err(err) if err.kind() == NotFound => Ok(DirKind::Missing),
+                Err(err) => Err(err),
+            },
+        };
+    }
+    // An unmounted drive or unreachable share. `Z:dir` has a prefix but no root.
+    if dir.has_root()
+        || matches!(
+            dir.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    {
+        Err(first)
+    } else {
+        Ok(DirKind::Missing)
     }
 }
 
@@ -391,16 +479,84 @@ pub fn config_dir() -> PathBuf {
 /// The process name is derived from the filename (without extension).
 /// Files that fail to parse are logged and returned as invalid catalog entries.
 pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
-    let entries = std::fs::read_dir(dir)
-        .with_context(|| format!("failed to read config directory: {}", dir.display()))?;
-    load_configs_from_entries(
-        dir,
-        entries.map(|e| e.map(|entry| entry.path())),
-        parse_config,
-    )
+    let entries = read_config_dir(dir)?;
+    load_configs_from_entries(dir, entries.into_iter(), parse_config, false)
 }
 
-fn load_configs_from_entries<I, P>(dir: &Path, entries: I, parse: P) -> Result<LoadedCatalog>
+/// Opens `dir` and lists its entries. Only the open can fail with a missing directory: an error
+/// on an entry is reported per entry, so it can never look like a missing directory.
+fn read_config_dir(dir: &Path) -> Result<Vec<std::io::Result<PathBuf>>> {
+    // Collect the ReadDir on the helper thread: iterating a stalled mount blocks. Only paths
+    // leave it, since a DirEntry keeps the directory stream open and its close could block here.
+    let owned = dir.to_path_buf();
+    crate::stop::bounded(dir, move || {
+        std::fs::read_dir(owned).map(|rd| {
+            rd.map(|entry| entry.map(|entry| entry.path()))
+                .collect::<Vec<_>>()
+        })
+    })
+    .and_then(|result| result)
+    .with_context(|| format!("failed to read config directory: {}", dir.display()))
+}
+
+#[derive(Debug)]
+struct BoundedCallError {
+    path: PathBuf,
+    source: io::Error,
+}
+
+impl std::fmt::Display for BoundedCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "reading {}", self.path.display())
+    }
+}
+
+impl std::error::Error for BoundedCallError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// A read failure that may clear on its own: a [`crate::stop::bounded`] failure, a timed-out,
+/// interrupted, `WouldBlock`, or stale network file handle I/O error, or a Windows sharing/lock
+/// violation. Bad files stay invalid entries.
+fn is_transient_read_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause.downcast_ref::<BoundedCallError>().is_some()
+            || cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(is_transient_io_error)
+    })
+}
+
+fn is_transient_io_error(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::TimedOut
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::StaleNetworkFileHandle
+    ) || is_sharing_violation(err)
+}
+
+#[cfg(windows)]
+fn is_sharing_violation(err: &io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33) are not mapped to WouldBlock by
+    // std::io::ErrorKind.
+    matches!(err.raw_os_error(), Some(32 | 33))
+}
+
+#[cfg(not(windows))]
+fn is_sharing_violation(_err: &io::Error) -> bool {
+    false
+}
+
+fn load_configs_from_entries<I, P>(
+    dir: &Path,
+    entries: I,
+    parse: P,
+    transient_is_fatal: bool,
+) -> Result<LoadedCatalog>
 where
     I: Iterator<Item = std::io::Result<PathBuf>>,
     P: Fn(&Path) -> Result<ProcessConfig>,
@@ -439,25 +595,40 @@ where
             .unwrap_or("unknown")
             .to_string();
 
+        // The read is bounded and refuses anything that is not a regular file on its open handle.
         let parsed = parse(&path);
         if crate::stop::is_requested() {
-            // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
+            // Stop reading once a stop is requested. The rest of the scan would only be refused.
             return Err(stop_interrupted());
         }
-        match parsed {
-            Ok(config) => processes.push(ProcessDefinition { name, config }),
-            Err(e) => {
-                let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
-                warn!("[{name}] skipping config: {error}");
-                invalid.push(InvalidConfigEntry { name, path, error });
+        let e = match parsed {
+            Ok(config) => {
+                processes.push(ProcessDefinition { name, config });
+                continue;
             }
-        }
+            Err(e) if transient_is_fatal && is_transient_read_error(&e) => return Err(e),
+            Err(e) if transient_is_fatal => {
+                if entry_vanished(&e, &path)? {
+                    return Err(e.context(format!(
+                        "{} was removed or replaced while the reload read it",
+                        path.display()
+                    )));
+                }
+                e
+            }
+            Err(e) => e,
+        };
+        let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
+        // The parse error can quote a value from the file, so the log names the file only.
+        warn!(
+            "[{name}] skipping config {}: failed to parse",
+            path.display()
+        );
+        invalid.push(InvalidConfigEntry { name, path, error });
     }
 
-    // `.yaml` and `.yml` share a file stem, so sibling files claim one catalog name. A valid file
-    // wins because it is spawnable and a stub of its name would shadow it in describe and start.
-    // Between two broken siblings the first of the sorted scan wins, which keeps one row per name
-    // instead of two that only one of them can ever be reached through.
+    // `.yaml` and `.yml` can share a stem. A valid file wins over an invalid sibling, which would
+    // otherwise shadow it. Between two invalid siblings, the first in sorted order wins.
     let mut claimed: HashSet<String> = processes.iter().map(|p| p.name.clone()).collect();
     invalid.retain(|entry| {
         if claimed.insert(entry.name.clone()) {
@@ -487,14 +658,58 @@ fn stop_interrupted() -> anyhow::Error {
     .into()
 }
 
+/// Whether a strict reload must refuse an entry whose read found nothing. A save that replaces
+/// the entry (or a symlink's target) can leave it briefly missing, and an invalid entry would stop
+/// a running process. A confirmed dangling link is still an invalid entry. A check that fails or
+/// times out propagates its error so the reload is refused with the real cause.
+///
+/// The checks are not one atomic snapshot: the read's `stat`, then this `lstat`, then this `stat`.
+/// Under that order, a single non-atomic save (unlink then recreate of the link or its target)
+/// completing between the calls is refused, not misread as a dangling link. A dangling link that
+/// is unlinked after the `lstat` is still classified as dangling (an invalid entry), because it was
+/// dangling at the read and at the `lstat`. Closing that window would need locking.
+fn entry_vanished(err: &anyhow::Error, path: &Path) -> Result<bool> {
+    let not_found = crate::stop::io_kinds(err).any(|k| k == ErrorKind::NotFound);
+    if !not_found {
+        return Ok(false);
+    }
+    let owned = path.to_path_buf();
+    crate::stop::bounded(path, move || {
+        let meta = match std::fs::symlink_metadata(&owned) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(true),
+            Err(err) => return Err(err),
+        };
+        if !meta.file_type().is_symlink() {
+            return Ok(true);
+        }
+        match std::fs::metadata(&owned) {
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+            Ok(_) => Ok(true),
+        }
+    })
+    .and_then(|result| result)
+    .with_context(|| format!("cannot check config entry {}", path.display()))
+}
+
 fn parse_config(path: &Path) -> Result<ProcessConfig> {
-    let contents =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let contents = read_config_file(path)?;
     let config: ProcessConfig =
         serde_yaml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))?;
     validate_identity(&config.identity, HostOs::CURRENT)
         .with_context(|| format!("parsing {}", path.display()))?;
     Ok(config)
+}
+
+fn read_config_file(path: &Path) -> Result<String> {
+    let owned = path.to_path_buf();
+    let result = crate::stop::bounded(path, move || crate::stop::read_regular_file(&owned))
+        .map_err(|source| BoundedCallError {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    result.with_context(|| format!("reading {}", path.display()))
 }
 
 fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
@@ -506,7 +721,64 @@ fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::test_helpers;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_entry_is_invalid_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("blocked.yaml");
+        test_helpers::make_fifo(&fifo);
+        std::os::unix::fs::symlink(&fifo, dir.path().join("linked.yaml")).unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let catalog = loader.load();
+        assert_eq!(catalog.processes.len(), 1, "the valid config must load");
+        let mut names: Vec<_> = catalog.invalid.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["blocked", "linked"]);
+        assert!(
+            catalog
+                .invalid
+                .iter()
+                .all(|e| e.error.contains("not a regular file")),
+            "{:?}",
+            catalog.invalid.iter().map(|e| &e.error).collect::<Vec<_>>()
+        );
+
+        // A FIFO is a definite answer about the file, so a strict reload keeps it invalid instead
+        // of failing the reload.
+        let reloaded = loader
+            .try_load()
+            .expect("a FIFO entry must not fail a reload");
+        assert_eq!(reloaded.processes.len(), 1);
+        assert_eq!(reloaded.invalid.len(), 2);
+    }
+
+    /// A blocking open of a FIFO with no writer never returns, so the call runs on its own thread
+    /// and a hang fails the test instead of stalling the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_at_open_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("replaced.yaml");
+        test_helpers::make_fifo(&fifo);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Called directly so the open-and-type-check path is exercised without the path check.
+            let _ = tx.send(crate::stop::read_open_file(&fifo));
+        });
+        let err = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("opening a FIFO must not wait for a writer")
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    }
 
     #[test]
     fn a_stop_before_an_empty_scan_refuses_the_load() {
@@ -515,8 +787,9 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // With no files there is no check before the final one, so the stop lands on it.
-        let _stop = crate::stop::testing::force_stop();
+        // The directory check and the listing are the only checks before the final one, so the stop
+        // lands on the final check.
+        let _stop = crate::stop::testing::stop_after(2);
         let err = loader
             .try_load()
             .err()
@@ -541,10 +814,10 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // Both checks for the first file and the pre-read check for the second pass; the check
-        // after the second file refuses. Without per-file checks the final check would pass and
-        // return a catalog.
-        let _stop = crate::stop::testing::stop_after(3);
+        // Each check consumes one count: the directory check, the directory listing, the pre-read
+        // stop check, the file read, then the post-read stop check. The stop is seen by that last
+        // check, so `first.yaml` is read and the scan refuses instead of returning a partial catalog.
+        let _stop = crate::stop::testing::stop_after(4);
         let err = loader
             .try_load()
             .err()
@@ -561,6 +834,135 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_config_file_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked.yaml");
+        fs::write(&blocked, "command: /usr/bin/true\n").unwrap();
+        let _stall = crate::stop::testing::stall(&blocked);
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+
+        let catalog = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .load();
+        assert_eq!(
+            catalog.processes.len(),
+            1,
+            "the valid config must still load"
+        );
+        assert_eq!(catalog.invalid.len(), 1);
+        assert_eq!(catalog.invalid[0].name, "blocked");
+        assert!(
+            catalog.invalid[0].error.contains("no result within"),
+            "{}",
+            catalog.invalid[0].error
+        );
+    }
+
+    #[test]
+    fn only_transient_read_errors_are_transient() {
+        let bounded: anyhow::Error = BoundedCallError {
+            path: PathBuf::from("svc.yaml"),
+            source: io::Error::other("refused"),
+        }
+        .into();
+        assert!(is_transient_read_error(&bounded));
+        assert_eq!(format!("{bounded:#}"), "reading svc.yaml: refused");
+
+        for kind in [
+            ErrorKind::TimedOut,
+            ErrorKind::Interrupted,
+            ErrorKind::WouldBlock,
+            ErrorKind::StaleNetworkFileHandle,
+        ] {
+            let err: anyhow::Error = io::Error::new(kind, "transient").into();
+            assert!(
+                is_transient_read_error(&err),
+                "{kind:?} should be transient"
+            );
+        }
+
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+        ] {
+            let err: anyhow::Error = io::Error::new(kind, "permanent").into();
+            assert!(
+                !is_transient_read_error(&err),
+                "{kind:?} should not be transient"
+            );
+        }
+
+        #[cfg(windows)]
+        for code in [32, 33] {
+            let err: anyhow::Error = io::Error::from_raw_os_error(code).into();
+            assert!(
+                is_transient_read_error(&err),
+                "Windows error {code} should be transient"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stalled_config_file_fails_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a_blocked.yaml");
+        let second = dir.path().join("b_blocked.yaml");
+        fs::write(&first, "command: /usr/bin/true\n").unwrap();
+        fs::write(&second, "command: /usr/bin/true\n").unwrap();
+        let _stall_first = crate::stop::testing::stall(&first);
+        let _stall_second = crate::stop::testing::stall(&second);
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+
+        let err = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .try_load()
+        .err()
+        .expect("a timed-out read must fail the reload, not mark the config invalid");
+        let msg = format!("{err:#}");
+        assert_eq!(msg.matches("no result within").count(), 1, "{msg}");
+        assert!(msg.contains("a_blocked.yaml"), "{msg}");
+        assert!(
+            !msg.contains("b_blocked.yaml"),
+            "reload should stop at the first stalled file: {msg}"
+        );
+    }
+
+    #[test]
+    fn a_stalled_config_directory_loads_an_empty_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        let _stall = crate::stop::testing::stall(dir.path());
+
+        let catalog = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .load();
+        assert!(
+            catalog.processes.is_empty(),
+            "the directory read must time out"
+        );
+        assert!(catalog.invalid.is_empty());
+    }
+
+    #[test]
+    fn a_stalled_config_directory_fails_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        let _stall = crate::stop::testing::stall(dir.path());
+
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+        assert!(
+            loader.try_load().is_err(),
+            "a timed-out read must fail the reload, not read as an empty catalog"
+        );
+    }
+
+    #[test]
     fn a_stop_before_a_file_read_does_not_parse_the_file() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("svc.yaml"), "command: /usr/bin/true\n").unwrap();
@@ -570,10 +972,15 @@ mod tests {
         let parse_calls = std::cell::Cell::new(0);
 
         let _stop = crate::stop::testing::force_stop();
-        let err = load_configs_from_entries(dir.path(), entries, |path| {
-            parse_calls.set(parse_calls.get() + 1);
-            parse_config(path)
-        })
+        let err = load_configs_from_entries(
+            dir.path(),
+            entries,
+            |path| {
+                parse_calls.set(parse_calls.get() + 1);
+                parse_config(path)
+            },
+            false,
+        )
         .err()
         .expect("a stop before the read must refuse the load");
 
@@ -587,6 +994,26 @@ mod tests {
             crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
             "{err:#}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_regular_config_loads() {
+        // Kubernetes ConfigMap mounts expose config files as symlinks. metadata follows them, so the
+        // target is read as a regular file.
+        let dir = tempfile::tempdir().unwrap();
+        let target_dir = tempfile::tempdir().unwrap();
+        let target = target_dir.path().join("svc.yaml");
+        fs::write(&target, "command: /usr/bin/true\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("svc.yaml")).unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let catalog = loader.try_load().unwrap();
+        assert_eq!(catalog.processes.len(), 1);
+        assert_eq!(catalog.processes[0].name, "svc");
+        assert!(catalog.invalid.is_empty());
     }
 
     #[test]
@@ -883,21 +1310,19 @@ condition_path_exists: /usr/bin/sleep
     #[test]
     fn a_missing_config_directory_loads_an_empty_catalog() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("file");
-        fs::write(&file, "").unwrap();
 
-        for path in [dir.path().join("missing"), file] {
-            let catalog = YamlConfigLoader { dir: path.clone() }
-                .try_load()
-                .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
-            assert!(catalog.processes.is_empty(), "{}", path.display());
-            assert!(catalog.invalid.is_empty(), "{}", path.display());
+        let catalog = YamlConfigLoader {
+            dir: dir.path().join("missing"),
         }
+        .try_load()
+        .expect("a missing directory is an empty catalog");
+        assert!(catalog.processes.is_empty());
+        assert!(catalog.invalid.is_empty());
     }
 
     #[test]
     fn an_invalid_config_directory_path_fails_a_reload() {
-        // A NUL byte fails the listing with InvalidInput on every platform, and as any user.
+        // A NUL byte fails the directory check with InvalidInput on every platform, and as any user.
         let loader = YamlConfigLoader {
             dir: PathBuf::from("procmgr\0config"),
         };
@@ -921,13 +1346,33 @@ condition_path_exists: /usr/bin/sleep
             Ok(valid),
             Err(std::io::Error::other("simulated readdir failure")),
         ];
-        let err = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config)
+        let err = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config, false)
             .err()
             .expect(
                 "a directory entry read error must fail the load, not return a partial catalog",
             );
         assert!(
             format!("{err:#}").contains("simulated readdir failure"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_missing_directory_entry_fails_the_load_instead_of_an_empty_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let entries: [std::io::Result<PathBuf>; 1] = [Err(std::io::Error::new(
+            ErrorKind::NotFound,
+            "entry vanished during the scan",
+        ))];
+        let Err(err) =
+            load_configs_from_entries(dir.path(), entries.into_iter(), parse_config, false)
+        else {
+            panic!(
+                "an entry that vanishes mid-scan must fail the load, not read as an empty catalog"
+            );
+        };
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::NotFound),
             "{err:#}"
         );
     }
@@ -1292,5 +1737,200 @@ stderr: inherit
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_in_the_config_path_fails_only_a_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("datadog");
+        fs::write(&file, "").unwrap();
+        for dir in [file.clone(), file.join("processes.d")] {
+            let loader = YamlConfigLoader { dir };
+            let err = loader
+                .try_load()
+                .err()
+                .expect("a reload must refuse a file in the path");
+            assert!(
+                format!("{err:#}").contains("is not a directory"),
+                "the same message on every platform: {err:#}"
+            );
+            let catalog = loader.load();
+            assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_config_directory_fails_only_a_reload() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("processes.d");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("a.yaml"), "command: /bin/true\n").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root ignores the mode bits.
+        let readable = fs::read_dir(&config).is_ok();
+        let loader = YamlConfigLoader {
+            dir: config.clone(),
+        };
+        let reload = loader.try_load();
+        let startup = loader.load();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return;
+        }
+
+        assert!(
+            reload.is_err(),
+            "a reload must refuse an unreadable directory"
+        );
+        assert!(startup.processes.is_empty() && startup.invalid.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_in_the_config_path_fails_only_a_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("processes.d");
+        std::os::unix::fs::symlink(root.path().join("gone"), &link).unwrap();
+        let spelled = |suffix: &str| PathBuf::from(format!("{}{suffix}", link.display()));
+        for dir in [link.clone(), spelled("/"), spelled("/."), link.join("sub")] {
+            let loader = YamlConfigLoader { dir: dir.clone() };
+            assert!(
+                loader.try_load().is_err(),
+                "a reload must refuse a dangling link spelled {dir:?}"
+            );
+            let catalog = loader.load();
+            assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_path_that_resolves_still_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("live");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("a.yaml"), "command: /bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: PathBuf::from(format!("{}/", live.display())),
+        };
+        let catalog = loader.try_load().expect("a live directory still loads");
+        assert_eq!(catalog.processes.len(), 1);
+
+        let resolving = root.path().join("resolving");
+        std::os::unix::fs::symlink(&live, &resolving).unwrap();
+        let loader = YamlConfigLoader {
+            dir: resolving.join("missing"),
+        };
+        let catalog = loader
+            .try_load()
+            .expect("a missing directory under a resolving link is absent");
+        assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_entry_link_is_an_invalid_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join("broken.yaml"))
+            .unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let catalog = loader
+            .try_load()
+            .expect("a dangling entry must not refuse a reload");
+        assert_eq!(catalog.processes.len(), 1);
+        assert_eq!(catalog.invalid.len(), 1);
+        assert_eq!(catalog.invalid[0].name, "broken");
+    }
+
+    #[test]
+    fn a_read_that_finds_nothing_refuses_a_reload_unless_the_entry_is_a_dangling_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_found = || {
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
+                .context("reading x")
+        };
+
+        let removed = dir.path().join("removed.yaml");
+        assert!(
+            entry_vanished(&not_found(), &removed).unwrap(),
+            "an entry that was removed must refuse the reload"
+        );
+
+        let replaced = dir.path().join("replaced.yaml");
+        fs::write(&replaced, "command: /bin/true\n").unwrap();
+        assert!(
+            entry_vanished(&not_found(), &replaced).unwrap(),
+            "a regular file that replaced the entry must refuse the reload"
+        );
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("broken.yaml");
+            std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+            assert!(
+                !entry_vanished(&not_found(), &link).unwrap(),
+                "a dangling link must stay an invalid entry"
+            );
+
+            let valid_link = dir.path().join("resolving.yaml");
+            std::os::unix::fs::symlink(&replaced, &valid_link).unwrap();
+            assert!(
+                entry_vanished(&not_found(), &valid_link).unwrap(),
+                "a symlink whose target now resolves must refuse the reload"
+            );
+        }
+
+        let denied = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .context("reading x");
+        assert!(
+            !entry_vanished(&denied, &removed).unwrap(),
+            "only a NotFound read is checked for a vanished entry"
+        );
+
+        let _stop = crate::stop::testing::stop_after(0);
+        let err = entry_vanished(&not_found(), &removed)
+            .expect_err("a stop during the follow-up check must propagate its error");
+        assert!(
+            crate::stop::is_stop_refusal(&err),
+            "stop error must remain detectable as a stop refusal: {err:#}"
+        );
+    }
+
+    #[test]
+    fn a_vanished_entry_during_strict_scan_refuses_the_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let removed = dir.path().join("removed.yaml");
+
+        let err = load_configs_from_entries(
+            dir.path(),
+            [Ok(removed.clone())].into_iter(),
+            parse_config,
+            true,
+        )
+        .err()
+        .expect("a strict scan must refuse when a listed entry vanishes before it is read");
+        assert!(
+            format!("{err:#}").contains("was removed or replaced while the reload read it"),
+            "error must report the vanished entry: {err:#}"
+        );
+
+        let lenient =
+            load_configs_from_entries(dir.path(), [Ok(removed)].into_iter(), parse_config, false)
+                .expect("startup scan must keep a vanished entry as invalid");
+        assert_eq!(lenient.invalid.len(), 1);
+        assert_eq!(lenient.invalid[0].name, "removed");
+    }
+
+    #[test]
+    fn classify_dir_reports_missing_for_nonexistent_relative_path() {
+        let missing = Path::new("nonexistent-procmgr-config-dir/nested");
+        assert_eq!(classify_dir(missing).unwrap(), DirKind::Missing);
     }
 }

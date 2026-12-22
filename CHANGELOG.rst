@@ -2,6 +2,108 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+
+- Please refer to the `7.86.3 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7863>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.3_Bug Fixes:
+
+Bug Fixes
+---------
+
+- The Agent now scans each Docker container image by its ID. On the
+  classic image store, and on the containerd image store before
+  Docker 28, an image whose only reference is a repository digest (an
+  image pulled by digest, or, on the classic store, the previous image
+  of a tag that a newer pull moved) was scanned through the image
+  tagged ``latest`` in its repository, when there was one. Its SBOM
+  listed the packages of that image. When the export held several
+  images, the scan failed instead, and retried with a backoff that
+  grows to an hour, exporting the images again each time. On both
+  image stores, an image whose tag moved to a newer image before its
+  scan ran was scanned as that newer image.
+
+
+.. _Release Notes_7.86.2:
+
+7.86.2
+======
+
+.. _Release Notes_7.86.2_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-16
+
+- Please refer to the `7.86.2 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7862>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.2_Enhancement Notes:
+
+Enhancement Notes
+-----------------
+
+- Agents are now built with Go ``1.26.12``.
+
+
+.. _Release Notes_7.86.2_Security Notes:
+
+Security Notes
+--------------
+
+- Redact secrets from container image layer history in the output of
+  ``agent workload-list`` and in the ``workload-list.log`` file of flares.
+  Values of build arguments and ``ENV`` variables with sensitive names, such
+  as ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` or ``GITHUB_TOKEN``, and
+  PEM private keys are now replaced with ``********``. Previously, secrets
+  passed to ``docker build`` with ``--build-arg`` or set with ``ENV`` could
+  appear in plain text in this output.
+
+
+.. _Release Notes_7.86.2_Bug Fixes:
+
+Bug Fixes
+---------
+
+- CWS: decoding a gzip-compressed activity dump (``.gz``) no longer writes
+  the decompressed copy next to the input file; the file is now
+  decompressed in memory.
+
+- The OpenTelemetry Agent's ``datadog`` extension now picks up a rotated Datadog API
+  key without requiring a restart, matching the behaviour of the Datadog exporter.
+  Previously the extension kept using the key it was given at startup and returned
+  ``403 API Key invalid`` on ``/api/v1/metadata`` indefinitely after a rotation.
+
+- Fix a crash in the Windows Nano Server Agent container when PDH-based checks
+  such as ``cpu`` or ``memory`` are configured. These checks now fail gracefully
+  with a clear error message while the Agent continues running. PDH might not be
+  supported on Windows Nano servers such as ltsc2025, so use the Windows Server Core
+  image (``-servercore``) to run PDH-based checks.
+
+- Fix incorrect ``tls.client_version`` tags on Windows network connections: a client
+  that offered TLS 1.2 and TLS 1.3 was reported as offering TLS 1.0 and TLS 1.1.
+
+- GPU Monitoring: fix missing GPU metrics on NVIDIA MIG-backed vGPU where the smallest GPU instance profile is not supported.
+
+- The Podman collector no longer logs a ``Could not get image for container``
+  warning on every poll for containers whose image name cannot be parsed,
+  such as pod infra containers created without an ``infra_image``, which
+  have no image. The message is now logged at debug level, as the
+  containerd and CRI-O collectors do.
+
+
 .. _Release Notes_7.86.1:
 
 7.86.1

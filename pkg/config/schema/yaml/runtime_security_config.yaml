@@ -2,6 +2,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
 $id: https://raw.githubusercontent.com/DataDog/datadog-agent/main/pkg/config/schema/yaml/runtime_security_config.yaml
 node_type: section
 type: object
+description: Configuration for runtime security features.
 properties:
   activity_dump:
     node_type: section
@@ -38,6 +39,7 @@ properties:
                 node_type: setting
                 type: number
                 default: 5
+                comment: The value is in seconds, and can be fractional.
               compression_kind:
                 node_type: setting
                 type: string
@@ -50,6 +52,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 0
+                comment: The value is in seconds.
               dd_url:
                 node_type: setting
                 type: string
@@ -144,6 +147,7 @@ properties:
         node_type: setting
         type: number
         default: 5
+        comment: The value is in seconds, and can be fractional.
       compression_kind:
         node_type: setting
         type: string
@@ -156,6 +160,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string

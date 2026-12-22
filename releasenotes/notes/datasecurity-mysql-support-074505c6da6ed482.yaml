@@ -1,0 +1,4 @@
+---
+features:
+  - |
+    The data security check can now scan MySQL and MariaDB databases.

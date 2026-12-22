@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,36 +24,36 @@ type StorageConfig struct {
 	// MaxSeries caps live non-telemetry series. Before a new series is admitted at
 	// capacity, the oldest existing series are evicted until the incoming series
 	// can be added at MaxSeries*(1-EvictionFloorRatio). 0 disables the cap for replay.
-	MaxSeries int
+	MaxSeries int `json:"max_series"`
 
 	// EvictionFloorRatio controls how far below MaxSeries eviction drains.
 	// e.g. 0.1 → drain to 90% of cap, creating a 10% hysteresis band.
-	EvictionFloorRatio float64
+	EvictionFloorRatio float64 `json:"eviction_floor_ratio"`
 
 	// PointRetentionSecs is how long data points are kept per series.
 	// Points older than (latest timestamp - PointRetentionSecs) are trimmed
 	// on each Add. 0 disables trimming.
-	PointRetentionSecs int64
+	PointRetentionSecs int64 `json:"point_retention_secs"`
 
 	// MaxPointsPerSeries is the maximum number of processable points retained
 	// for a series. Storage keeps one additional pending scheduler bucket.
 	// Zero disables count-based trimming.
-	MaxPointsPerSeries int
+	MaxPointsPerSeries int `json:"max_points_per_series"`
 
 	// InactiveSeriesTTLSeconds is how long a non-telemetry series may remain
 	// inactive before an engine advance evicts it. 0 disables inactivity eviction.
-	InactiveSeriesTTLSeconds int64
+	InactiveSeriesTTLSeconds int64 `json:"inactive_series_ttl_seconds"`
 
 	// InactiveSeriesCheckIntervalSeconds is the minimum advance-time interval
 	// between inactivity scans. 0 disables inactivity eviction.
-	InactiveSeriesCheckIntervalSeconds int64
+	InactiveSeriesCheckIntervalSeconds int64 `json:"inactive_series_check_interval_seconds"`
 
 	// MaxCorrelations caps how many unique correlation patterns are retained in
 	// the engine's accumulated-correlations map. 0 uses the built-in default
 	// (500). -1 disables the cap entirely (suitable for testbench replay where
 	// all patterns must be visible regardless of scenario length).
 	// Only meaningful when TrackCorrelationHistory is true.
-	MaxCorrelations int
+	MaxCorrelations int `json:"-"`
 
 	// TrackCorrelationHistory enables the engine's accumulated-correlations map
 	// (accumulateCorrelations / AccumulatedCorrelations / CorrelationHistory).
@@ -60,24 +61,24 @@ type StorageConfig struct {
 	// write + eviction scan on every Advance is avoided. The testbench sets
 	// this to true alongside MaxCorrelations=-1 to retain the full history for
 	// replay analysis.
-	TrackCorrelationHistory bool
+	TrackCorrelationHistory bool `json:"-"`
 
 	// TrackAnomalyHistory enables full raw anomaly history for replay/debug
 	// introspection. Default false: live production keeps only a bounded dedup
 	// cache because reporters consume advance-local anomalies directly. The
 	// testbench enables this to display every anomaly from a finite replay.
-	TrackAnomalyHistory bool
+	TrackAnomalyHistory bool `json:"-"`
 
 	// TrackDetectorOutputHistory retains every anomaly returned by every
 	// detector invocation before baseline gating, muting, or deduplication.
 	// It is intended for finite replay comparisons and is disabled in live
 	// production because its size is unbounded.
-	TrackDetectorOutputHistory bool
+	TrackDetectorOutputHistory bool `json:"-"`
 
 	// TrackScorerHistory retains the scorer's full bucket history, emitted
 	// severity transitions, episode contributor snapshots, and input timing for
 	// the interactive testbench. It is disabled in live production.
-	TrackScorerHistory bool
+	TrackScorerHistory bool `json:"-"`
 }
 
 // DefaultStorageConfig returns the hard-coded production defaults.
@@ -195,6 +196,37 @@ func (s *cumulativeCounterState) observe(value float64, timestamp int64) (float6
 	increment := value - s.value
 	s.value, s.timestamp = value, timestamp
 	return increment, increment >= 0
+}
+
+// observeRate returns the per-second rate since the previous reading.
+// Same-second samples update the reference value without dividing by zero.
+func (s *cumulativeCounterState) observeRate(value float64, timestamp int64) (float64, bool) {
+	dt := timestamp - s.timestamp
+	if dt < 0 {
+		return 0, false
+	}
+	if dt == 0 {
+		s.value = value
+		return 0, false
+	}
+	increment := value - s.value
+	s.value, s.timestamp = value, timestamp
+	if increment < 0 {
+		return 0, false
+	}
+	rate := increment / float64(dt)
+	if math.IsInf(rate, 0) || math.IsNaN(rate) {
+		return 0, false
+	}
+	return rate, true
+}
+
+func isCumulativeNormalizedType(metricType metrics.MetricType) bool {
+	return metricType == metrics.MonotonicCountType || metricType == metrics.RateType
+}
+
+func isNormalizedMetricType(metricType metrics.MetricType) bool {
+	return counterMetricType(metricType) || metricType == metrics.RateType
 }
 
 func counterMetricType(metricType metrics.MetricType) bool {
@@ -433,7 +465,7 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		return AddResult{Ref: -1}
 	}
 	// Reject invalid cumulative totals before admission can evict a valid series.
-	if normalizeCounters && metricType == metrics.MonotonicCountType && value < 0 {
+	if normalizeCounters && isCumulativeNormalizedType(metricType) && value < 0 {
 		return AddResult{Ref: -1}
 	}
 	stats, exists := s.series[key]
@@ -475,20 +507,24 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		s.seriesGen++
 	}
 	res := AddResult{IsNew: !exists, Ref: stats.ref, CapacityEvictedRefs: capacityEvictedRefs}
-	if normalizeCounters && (counterMetricType(metricType) || counterMetricType(stats.MetricType)) && stats.MetricType != metricType {
+	if normalizeCounters && (isNormalizedMetricType(metricType) || isNormalizedMetricType(stats.MetricType)) && stats.MetricType != metricType {
 		// A conflicting type cannot share cumulative conversion state.
 		return res
 	}
-	if normalizeCounters && metricType == metrics.MonotonicCountType {
+	if normalizeCounters && isCumulativeNormalizedType(metricType) {
 		if stats.counter == nil {
 			stats.counter = &cumulativeCounterState{value: value, timestamp: timestamp}
-			// Unknown historical values cannot be interpreted as increments.
+			// Unknown historical values cannot be interpreted as increments or rates.
 			stats.buckets, stats.counts = nil, nil
 			stats.lastActivityTimestamp = timestamp
 			return res
 		}
 		var accepted bool
-		value, accepted = stats.counter.observe(value, timestamp)
+		if metricType == metrics.RateType {
+			value, accepted = stats.counter.observeRate(value, timestamp)
+		} else {
+			value, accepted = stats.counter.observe(value, timestamp)
+		}
 		if !accepted {
 			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, stats.counter.timestamp)
 			return res
@@ -1032,7 +1068,7 @@ func (s *timeSeriesStorage) DataTimestamps() []int64 {
 	for ts := range seen {
 		timestamps = append(timestamps, ts)
 	}
-	sort.Slice(timestamps, func(i, j int) bool { return timestamps[i] < timestamps[j] })
+	slices.Sort(timestamps)
 	return timestamps
 }
 
@@ -1330,7 +1366,7 @@ func (s *timeSeriesStorage) evictToCapacityLocked(seriesLimit, target int) []obs
 	})
 
 	var freed []observer.SeriesRef
-	for i := 0; i < excess; i++ {
+	for i := range excess {
 		st := s.resolveByID(candidates[i].ref)
 		if st == nil {
 			continue
@@ -1608,12 +1644,8 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 		if stats.Namespace != filter.Namespace {
 			return false
 		}
-	} else {
-		for _, ex := range filter.ExcludeNamespaces {
-			if stats.Namespace == ex {
-				return false
-			}
-		}
+	} else if slices.Contains(filter.ExcludeNamespaces, stats.Namespace) {
+		return false
 	}
 	if filter.NamePattern != "" && !strings.HasPrefix(stats.Name, filter.NamePattern) {
 		return false
@@ -1651,21 +1683,21 @@ func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end in
 	} else {
 		switch agg {
 		case AggregateSum:
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     stats.buckets[lo+i].sum,
 				}
 			}
 		case AggregateCount:
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     float64(stats.countAt(lo + i)),
 				}
 			}
 		default: // AggregateAverage and any unknown
-			for i := 0; i < resultLen; i++ {
+			for i := range resultLen {
 				points[i] = observer.Point{
 					Timestamp: stats.buckets[lo+i].timestamp,
 					Value:     stats.aggregateAt(lo+i, agg),
@@ -1874,7 +1906,7 @@ func (s *timeSeriesStorage) SeriesCountByKind() [metricKindCount]uint64 {
 	defer s.mu.RUnlock()
 	var counts [metricKindCount]uint64
 	for _, stats := range s.series {
-		if stats.Namespace != observer.TelemetryNamespace && (stats.MetricType == metrics.GaugeType || counterMetricType(stats.MetricType)) && stats.MetricKind < metricKindCount {
+		if stats.Namespace != observer.TelemetryNamespace && (stats.MetricType == metrics.GaugeType || isNormalizedMetricType(stats.MetricType)) && stats.MetricKind < metricKindCount {
 			counts[stats.MetricKind]++
 		}
 	}

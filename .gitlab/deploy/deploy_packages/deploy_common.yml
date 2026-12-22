@@ -11,7 +11,15 @@
     - ls ${OMNIBUS_PACKAGE_DIR}/${ARTIFACT_NAME_PATTERN}
   script:
     - !reference [.log_dd_pkg_version]
-    - dd-pkg upload "${OMNIBUS_PACKAGE_DIR}" ${DD_PKG_EXTRA_ARGS}
+    - UPLOAD_DIR="$CI_PROJECT_DIR/dd-pkg-upload"
+    - mkdir -p "$UPLOAD_DIR"
+    - |
+      for package in ${OMNIBUS_PACKAGE_DIR}/${ARTIFACT_NAME_PATTERN}; do
+        cp "$package" "$UPLOAD_DIR/"
+        if [ -f "$package.SHA256.sig" ]; then cp "$package.SHA256.sig" "$UPLOAD_DIR/"; fi
+      done
+    - ls -l "$UPLOAD_DIR"
+    - dd-pkg upload "$UPLOAD_DIR" ${DD_PKG_EXTRA_ARGS}
 
 .deploy_packages_deb:
   extends: .deploy_packages

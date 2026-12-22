@@ -20,6 +20,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	ndmrcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	networkconfigmanagement "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	corecheckLoader "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
@@ -46,7 +47,7 @@ func TestCommandGPUEnabled(t *testing.T) {
 			require.Contains(t, health.GetReady().Unhealthy, gpu.CheckName)
 			require.NotContains(t, health.GetLive().Unhealthy, gpu.CheckName)
 
-			commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, telemetryimpl.NewMockComponent(), nil, nil, nil, nil, option.None[networkconfigmanagement.Component](), readiness)
+			commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, telemetryimpl.NewMockComponent(), nil, nil, nil, nil, option.None[networkconfigmanagement.Component](), option.None[ndmrcconfig.Component](), readiness)
 			loader, err := corecheckLoader.NewGoCheckLoader()
 			require.NoError(t, err)
 			loadedCheck, err := loader.Load(mocksender.CreateDefaultDemultiplexer(t), integration.Config{Name: gpu.CheckName}, integration.Data{}, 0)

@@ -227,32 +227,10 @@ build do
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
-      command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
-      command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
-      unless fips_mode?
-        # embedded/lib is owned by dd-agent; system-probe runs as root, so a DT_RPATH/DT_RUNPATH
-        # on that directory would load a library planted there as root. FIPS builds keep it to
-        # dlopen the embedded OpenSSL.
-        command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
-      end
-      copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
-    elsif windows_target?
-      command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
-      copy 'bin/system-probe/system-probe.exe.pdb', "#{install_dir}/bin/agent"
+      command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+    else
+      command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
     end
-
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-  end
-
-  # System-probe eBPF files
-  if sysprobe_enabled?
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
-
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_ebpf -- --destdir=\"#{install_dir}\"", env: env
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_llvm_bpf -- --destdir=\"#{install_dir}\"", env: env
-    copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
   end
 
   # sd-agent (service discovery agent)
@@ -283,21 +261,6 @@ build do
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
   end
 
-# Secret Generic Connector
-  if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
-    if windows_target?
-      copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
-    else
-      copy 'bin/secret-generic-connector/secret-generic-connector', "#{install_dir}/embedded/bin"
-    end
-    # On Linux, //packages/agent/linux:license_files_install ships this license.
-    unless linux_target?
-      mkdir "#{install_dir}/LICENSES"
-      copy 'cmd/secret-generic-connector/LICENSE', "#{install_dir}/LICENSES/secret-generic-connector-LICENSE"
-    end
-  end
-
   if osx_target?
     command "bazel run #{omnibazel_flags} -- //packages/macos/app:install --destdir=#{install_dir}", :live_stream => Omnibus.logger.live_stream(:info)
 
@@ -308,7 +271,7 @@ build do
     mkdir "#{app_temp_dir}/MacOS"
     systray_build_dir = "#{project_dir}/comp/core/gui/impl/systray"
     # Add @executable_path/../Frameworks to rpath to find the swift libs in the Frameworks folder.
-    target = "#{arm_target? ? 'arm64' : 'x86_64'}-apple-macos12.0" # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
+    target = "#{arm_target? ? 'arm64' : 'x86_64'}-apple-macos13.0" # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
     command "swiftc -O -swift-version \"5\" -target \"#{target}\" -Xlinker '-rpath' -Xlinker '@executable_path/../Frameworks' Sources/*.swift -o gui", cwd: systray_build_dir
     copy "#{systray_build_dir}/gui", "#{app_temp_dir}/MacOS/"
     copy "#{systray_build_dir}/agent.png", "#{app_temp_dir}/MacOS/"

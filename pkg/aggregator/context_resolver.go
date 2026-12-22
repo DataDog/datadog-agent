@@ -272,7 +272,7 @@ func (cr *contextResolver) remove(expiredContextKey ckey.ContextKey) {
 }
 
 func (cr *contextResolver) updateMetrics(countsByMTypeGauge telemetry.Gauge, bytesByMTypeGauge telemetry.Gauge) {
-	for i := 0; i < int(metrics.NumMetricTypes); i++ {
+	for i := range int(metrics.NumMetricTypes) {
 		count := cr.countsByMtype[i]
 		bytes := cr.bytesByMtype[i]
 		dataBytes := cr.dataBytesByMtype[i]

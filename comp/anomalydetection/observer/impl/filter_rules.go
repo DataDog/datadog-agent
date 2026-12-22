@@ -80,7 +80,7 @@ func (f metricTypeFilter) isTypeAllowed(mt metrics.MetricType) bool {
 func ValidMetricTypeNames() []string {
 	names := make([]string, 0, int(metrics.NumMetricTypes)+1)
 	names = append(names, "Unknown")
-	for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+	for mt := range metrics.NumMetricTypes {
 		names = append(names, mt.String())
 	}
 	return names
@@ -94,7 +94,7 @@ func ParseMetricTypeName(raw string) (metrics.MetricType, error) {
 		if normalized == "unknown" {
 			return observerdef.UnknownType, nil
 		}
-		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		for mt := range metrics.NumMetricTypes {
 			if normalizeMetricTypeToken(mt.String()) == normalized {
 				return mt, nil
 			}
@@ -111,6 +111,24 @@ func ParseMetricTypeName(raw string) (metrics.MetricType, error) {
 func ValidateAllowedMetricTypes(raw []string) error {
 	_, err := parseAllowedMetricTypes(raw)
 	return err
+}
+
+// canonicalNames returns the allowed metric type names in canonical
+// ValidMetricTypeNames order, or nil when f allows all metric types.
+func (f metricTypeFilter) canonicalNames() []string {
+	if f == 0 {
+		return nil
+	}
+	names := make([]string, 0, int(metrics.NumMetricTypes)+1)
+	if f.isTypeAllowed(observerdef.UnknownType) {
+		names = append(names, "Unknown")
+	}
+	for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		if f.isTypeAllowed(mt) {
+			names = append(names, mt.String())
+		}
+	}
+	return names
 }
 
 // parseAllowedMetricTypes validates and compiles a list of metric type names into a bitmask.
@@ -166,9 +184,10 @@ type metricsProcessingRule struct {
 
 // metricsFilterRules evaluates the ordered rule list against incoming metrics.
 type metricsFilterRules struct {
-	typeFilter   metricTypeFilter
-	rules        []metricsCompiledRule
-	serviceCache serviceDecisionCache
+	typeFilter         metricTypeFilter
+	pipelineTypeFilter atomic.Uint32
+	rules              []metricsCompiledRule
+	serviceCache       serviceDecisionCache
 
 	// muted tracks metrics that are muted by baseline analysis, these metrics are totally dropped from the storage/engine.
 	// It is used by the baseline analysis to reduce false positives.
@@ -199,12 +218,23 @@ func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.
 	return f.serviceCache.isAllowedView(sample, contextKey)
 }
 
+// setPipelineTypeFilter atomically updates the MetricPipeline-derived type allowlist.
+func (f *metricsFilterRules) setPipelineTypeFilter(filter metricTypeFilter) {
+	if f == nil {
+		return
+	}
+	f.pipelineTypeFilter.Store(uint32(filter))
+}
+
 // isMetricTypeAllowed reports whether mt is permitted by the metric type allowlist.
 func (f *metricsFilterRules) isMetricTypeAllowed(mt metrics.MetricType) bool {
 	if f == nil {
 		return true
 	}
-	return f.typeFilter.isTypeAllowed(mt)
+	if !f.typeFilter.isTypeAllowed(mt) {
+		return false
+	}
+	return metricTypeFilter(f.pipelineTypeFilter.Load()).isTypeAllowed(mt)
 }
 
 type metricsCompiledRule struct {
