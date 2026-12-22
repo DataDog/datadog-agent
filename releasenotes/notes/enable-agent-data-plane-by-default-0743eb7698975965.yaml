@@ -15,7 +15,3 @@ upgrade:
     (systemd, launchd, or the process manager on Windows). If you start the
     Agent with ``agent run`` outside those units, also start ADP, or set
     ``data_plane.enabled: false`` to keep DogStatsD in the core Agent.
-
-    ``metric_tag_filterlist`` rules now apply by default, to DogStatsD metrics
-    in ADP and to check metrics in the core Agent. They previously applied only
-    when ADP was enabled or ``metric_tag_filterlist_adp_only`` was ``false``.
