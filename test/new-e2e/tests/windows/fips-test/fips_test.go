@@ -150,9 +150,9 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 }
 
 // TestOpenSSLUsesFIPSProvider tests that the shipped OpenSSL runs with the FIPS provider in effect:
-// openssl.cnf is found through OPENSSLDIR (registry, via OSSL_WINCTX), it activates the FIPS provider
-// loaded from MODULESDIR (registry), the provider passes its self-tests, and fips=yes default
-// properties reject a non-approved algorithm.
+// openssl.cnf is found through OPENSSLDIR, it activates the FIPS provider loaded from MODULESDIR
+// (in the AltDir suite, both only through the registry), the provider passes its self-tests, and
+// fips=yes default properties reject a non-approved algorithm.
 func (s *fipsAgentSuite) TestOpenSSLUsesFIPSProvider() {
 	host := s.Env().RemoteHost
 	openssl := path.Join(s.installPath, `embedded3\bin\openssl.exe`)
