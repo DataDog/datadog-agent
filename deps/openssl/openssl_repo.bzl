@@ -1,51 +1,37 @@
 """Repository rule for fetching OpenSSL and normalizing parent-directory #includes."""
 
+load("@bazel_skylib//lib:paths.bzl", "paths")
+
 _REWRITE_ROOTS = ("apps", "crypto", "engines", "providers", "ssl")
 
-def _normalize_path(dir_parts, inc_path, rel_path):
-    parts = list(dir_parts)
-    for seg in inc_path.split("/"):
-        if seg == "" or seg == ".":
-            continue
-        if seg == "..":
-            if not parts:
-                fail("{}: include '{}' escapes repository root".format(rel_path, inc_path))
-            parts.pop()
-        else:
-            parts.append(seg)
-    return "/".join(parts)
+def _normalize_path(dir_rel, inc_path, rel_path):
+    normalized = paths.normalize(paths.join(dir_rel, inc_path))
+    if normalized == ".." or normalized.startswith("../"):
+        fail("{}: include '{}' escapes repository root".format(rel_path, inc_path))
+    return normalized
 
-def _rewrite_include_line(line, dir_parts, rel_path):
-    if '"../' not in line:
+def _rewrite_include_line(line, dir_rel, rel_path):
+    start = line.find('"../')
+    if start < 0:
         return line
-    stripped = line.lstrip(" \t")
-    if not stripped.startswith("#"):
+    end = line.find('"', start + 1)
+    if end < 0:
         return line
-    after_hash = stripped[1:].lstrip(" \t")
-    if not after_hash.startswith("include"):
+    prefix = line[:start]
+    if prefix.replace(" ", "").replace("\t", "") != "#include":
         return line
-    after_inc = after_hash[len("include"):]
-    if not after_inc or after_inc[0] not in (" ", "\t"):
-        return line
-    after_ws = after_inc.lstrip(" \t")
-    if not after_ws.startswith('"../'):
-        return line
-    close_quote = after_ws.find('"', 1)
-    if close_quote < 0:
-        return line
-    normalized = _normalize_path(dir_parts, after_ws[1:close_quote], rel_path)
-    prefix_len = len(line) - len(after_ws)
-    return line[:prefix_len] + '"' + normalized + after_ws[close_quote:]
+    normalized = _normalize_path(dir_rel, line[start + 1:end], rel_path)
+    return prefix + '"' + normalized + line[end:]
 
-def _rewrite_file(ctx, dir_parts, entry):
+def _rewrite_file(ctx, dir_rel, entry):
     content = ctx.read(entry)
     if '"../' not in content:
         return
-    rel_path = "/".join(dir_parts + [entry.basename])
+    rel_path = paths.join(dir_rel, entry.basename)
     changed = False
     out = []
     for line in content.split("\n"):
-        rewritten = _rewrite_include_line(line, dir_parts, rel_path)
+        rewritten = _rewrite_include_line(line, dir_rel, rel_path)
         if rewritten != line:
             changed = True
         out.append(rewritten)
@@ -58,16 +44,16 @@ def _rewrite_parent_includes(ctx):
     for root in _REWRITE_ROOTS:
         root_path = ctx.path(root)
         if root_path.exists and root_path.is_dir:
-            stack.append(([root], root_path))
+            stack.append((root, root_path))
     for _ in range(10000):
         if not stack:
             break
-        dir_parts, dir_path = stack.pop()
+        dir_rel, dir_path = stack.pop()
         for entry in dir_path.readdir():
             if entry.is_dir:
-                stack.append((dir_parts + [entry.basename], entry))
+                stack.append((paths.join(dir_rel, entry.basename), entry))
             elif entry.basename.endswith((".c", ".h")):
-                _rewrite_file(ctx, dir_parts, entry)
+                _rewrite_file(ctx, dir_rel, entry)
     if stack:
         fail("Directory traversal limit exceeded with {} directories remaining".format(len(stack)))
 
