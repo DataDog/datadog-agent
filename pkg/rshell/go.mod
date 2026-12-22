@@ -1,6 +1,6 @@
 module github.com/DataDog/datadog-agent/pkg/rshell
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/DataDog/datadog-agent/pkg/fleet/installer v0.78.0
@@ -21,7 +21,7 @@ require (
 	golang.org/x/tools v0.54.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	mvdan.cc/sh/v3 v3.14.1
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

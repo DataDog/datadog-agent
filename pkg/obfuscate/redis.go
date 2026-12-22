@@ -6,6 +6,7 @@
 package obfuscate
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -145,6 +146,18 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		if len(args) > 1 {
 			args[1] = "?"
 			args = args[:2]
+		}
+
+	case "CLIENT":
+		// Obfuscate the username of the USER filter, like ACL does.
+		// • CLIENT KILL ip:port
+		// • CLIENT KILL [ID client-id] [TYPE type] [USER username] [ADDR ip:port] [LADDR ip:port] [SKIPME yes|no] [MAXAGE maxage] ...
+		if strings.ToUpper(args[0]) == "KILL" {
+			for i := 1; i+1 < len(args); i += 2 {
+				if strings.ToUpper(args[i]) == "USER" {
+					args[i+1] = "?"
+				}
+			}
 		}
 
 	case "APPEND", "GETSET", "LPOS", "GEORADIUSBYMEMBER", "GEORADIUSBYMEMBER_RO",
@@ -430,13 +443,46 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgsStep(args, i+1, 2)
 
 	case "HSETEX":
-		// Every 2nd argument after the FIELDS numfields block.
+		// Every 2nd argument of the numfields field/value pairs. The condition
+		// and expiration flags can appear before or after the FIELDS block.
 		// • HSETEX key [FNX|FXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] FIELDS numfields field value [field value ...]
-		for i := 1; i < len(args); i++ {
-			if strings.ToUpper(args[i]) == "FIELDS" {
-				obfuscateRedisArgsStep(args, i+2, 2)
-				break
+		// Valkey also accepts the NX|XX key condition:
+		// • HSETEX key [NX|XX] [FNX|FXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] FIELDS numfields field value [field value ...]
+		i := skipRedisExpireFlags(args, 1, redisHsetexConditions)
+		if i == len(args) {
+			// No FIELDS block, so no values.
+			break
+		}
+		if strings.ToUpper(args[i]) != "FIELDS" {
+			// Unknown argument, like the SETEX-style "HSETEX key seconds field value"
+			// of some other servers: fail closed by obfuscating everything after the key.
+			args[1] = "?"
+			args = args[:2]
+			break
+		}
+		if i+1 == len(args) {
+			break
+		}
+		// numfields is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		numfields, err := strconv.ParseInt(args[i+1], 10, 64)
+		if err != nil || numfields <= 0 {
+			// numfields is invalid, likely missing:
+			// fail closed by obfuscating everything after it.
+			if i+2 < len(args) {
+				args[i+2] = "?"
+				args = args[:i+3]
 			}
+			break
+		}
+		// clamp numfields so that a huge value can't overflow end
+		end := min(i+2+2*int(min(numfields, int64(len(args)))), len(args))
+		obfuscateRedisArgsStep(args[:end], i+2, 2)
+		if end < len(args) && skipRedisExpireFlags(args, end, redisHsetexConditions) < len(args) {
+			// Unknown arguments after the pairs, likely because numfields is wrong:
+			// fail closed by obfuscating everything after the pairs.
+			args[end] = "?"
+			args = args[:end+1]
 		}
 
 	case "EVAL", "EVAL_RO", "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO":
@@ -457,9 +503,11 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			break
 		}
 		start := 2
-		if numkeys, err := strconv.Atoi(args[1]); err == nil && numkeys > 0 {
+		// numkeys is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		if numkeys, err := strconv.ParseInt(args[1], 10, 64); err == nil && numkeys > 0 {
 			// clamp numkeys so that a huge value can't overflow start
-			start += min(numkeys, len(args))
+			start += int(min(numkeys, int64(len(args))))
 		}
 		if start < len(args) {
 			args[start] = "?"
@@ -470,8 +518,10 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Every 2nd argument of the numkeys key/value pairs. The condition and
 		// expiration flags that follow can appear in any order.
 		// • MSETEX numkeys key value [key value ...] [NX|XX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
-		numkeys, err := strconv.Atoi(args[0])
-		if err != nil || numkeys <= 0 || numkeys > (len(args)-1)/2 {
+		// numkeys is parsed as 64 bits so that the output doesn't depend on
+		// the platform's int size.
+		numkeys64, err := strconv.ParseInt(args[0], 10, 64)
+		if err != nil || numkeys64 <= 0 || numkeys64 > int64((len(args)-1)/2) {
 			// numkeys is invalid or doesn't match the arguments:
 			// fail closed by obfuscating everything after numkeys.
 			if len(args) > 1 {
@@ -480,9 +530,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 			break
 		}
-		end := 1 + 2*numkeys
+		end := 1 + 2*int(numkeys64)
 		obfuscateRedisArgsStep(args[:end], 1, 2)
-		if end < len(args) && skipRedisMsetexFlags(args, end) < len(args) {
+		if end < len(args) && skipRedisExpireFlags(args, end, redisMsetexConditions) < len(args) {
 			// Unknown arguments after the pairs, likely because numkeys is wrong:
 			// fail closed by obfuscating everything after the pairs.
 			args[end] = "?"
@@ -673,17 +723,37 @@ func obfuscateRedisCompareValues(args []string, start int) {
 	}
 }
 
-// skipRedisMsetexFlags returns the index of the first argument at or after i
-// that is not an MSETEX condition or expiration flag.
-func skipRedisMsetexFlags(args []string, i int) int {
+// Condition flags accepted by MSETEX, and by HSETEX in Redis (FNX, FXX) and
+// Valkey (NX, XX, FNX, FXX).
+var (
+	redisMsetexConditions = []string{"NX", "XX"}
+	redisHsetexConditions = []string{"NX", "XX", "FNX", "FXX"}
+)
+
+// skipRedisExpireFlags returns the index of the first argument at or after i
+// that is neither one of the given condition flags nor an expiration flag.
+//
+// An expiration flag only counts as one when its argument is an integer, as
+// Redis requires: otherwise the flag is returned as an unknown argument, so a
+// field or value that happens to be named EX can't keep the value after it.
+func skipRedisExpireFlags(args []string, i int, conditions []string) int {
 	for i < len(args) {
-		switch strings.ToUpper(args[i]) {
-		case "NX", "XX", "KEEPTTL":
+		arg := strings.ToUpper(args[i])
+		switch arg {
+		case "KEEPTTL":
 			i++
 		case "EX", "PX", "EXAT", "PXAT":
+			if i+1 < len(args) {
+				if _, err := strconv.ParseInt(args[i+1], 10, 64); err != nil {
+					return i
+				}
+			}
 			i += 2 // seconds|milliseconds|unix-time
 		default:
-			return i
+			if !slices.Contains(conditions, arg) {
+				return i
+			}
+			i++
 		}
 	}
 	return len(args)

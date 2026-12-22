@@ -1556,6 +1556,10 @@ func (e *engine) resetFreshnessSamplingLocked() {
 // If scorer is non-nil it is appended to correlators so it participates in
 // the normal correlator loop.
 func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []observerdef.Correlator, scorer *anomalyScorer, extractors []observerdef.LogMetricsExtractor, storageCfg StorageConfig, baselineCfg BaselineConfig) error {
+	return e.resetForReplayWithScoped(detectors, correlators, scorer, nil, extractors, storageCfg, baselineCfg)
+}
+
+func (e *engine) resetForReplayWithScoped(detectors []detectorRegistration, correlators []observerdef.Correlator, scorer *anomalyScorer, scopedScorer *scopedAnomalyScorer, extractors []observerdef.LogMetricsExtractor, storageCfg StorageConfig, baselineCfg BaselineConfig) error {
 	// Validate before mutating any state so a rejection leaves the engine as-is.
 	if err := validateUniqueExtractorNames(extractors); err != nil {
 		return err
@@ -1565,10 +1569,13 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 	if scorer != nil {
 		allCorrelators = append(allCorrelators, scorer)
 	}
+	if scopedScorer != nil {
+		allCorrelators = append(allCorrelators, scopedScorer)
+	}
 	e.SetCorrelators(allCorrelators)
 	e.mu.Lock()
 	e.scorer = scorer
-	e.scopedScorer = nil
+	e.scopedScorer = scopedScorer
 	e.mu.Unlock()
 	if err := e.SetExtractors(extractors); err != nil {
 		return err
@@ -1822,10 +1829,9 @@ func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
 		return
 	}
 	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
-	scoped, host, workload, ignored, unscoped := scopedScorer.drainDetailedAnomalyCounts()
+	scoped, host, workload, unscoped := scopedScorer.drainDetailedAnomalyCounts()
 	t.recordScopedScorerAnomalies("scoped", scoped)
 	t.recordScopedScorerAnomalies("host", host)
 	t.recordScopedScorerAnomalies("workload", workload)
-	t.recordScopedScorerAnomalies("ignored", ignored)
 	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

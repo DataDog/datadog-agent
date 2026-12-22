@@ -40,9 +40,9 @@ type ConnectNode struct {
 	Protocol       uint16
 }
 
-// SocketNode is used to store a Socket node and associated events
+// SocketNode groups the bind and connect nodes of an address family. It has no base node of its own: its bind and
+// connect nodes hold the seen and last anomaly sent, and the socket node exists as long as it holds one of them.
 type SocketNode struct {
-	NodeBase
 	Family         string
 	GenerationType NodeGenerationType
 	Bind           []*BindNode
@@ -56,7 +56,6 @@ type SocketNode struct {
 // and only charge sn.size() at socket creation time.
 func (sn *SocketNode) size() int64 {
 	s := int64(unsafe.Sizeof(*sn))
-	s += seenBytes(sn.NodeBase)
 	s += int64(len(sn.Family))
 	s += sliceBackingBytes(cap(sn.Bind), unsafe.Sizeof((*BindNode)(nil)))
 	for _, bind := range sn.Bind {
@@ -109,12 +108,11 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 	return sn.Family == toMatch.Family
 }
 
-// evictImageTag removes the imageTag from the socket and from each owned bind and connect node,
-// dropping the ones that have no remaining tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
+// evictImageTag removes the imageTag from each owned bind and connect node, dropping the ones that have no remaining
+// tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
 // of bindSize() and connectSize() for every dropped BindNode and ConnectNode — the caller subtracts this from Stats.SizeBytes
 // and additionally subtracts sn.size() if the socket itself ends up empty.
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
-	sn.EvictImageTag(imageTagID)
 	var removed int64
 	// Filter in place, then clear the tail so we don't pin evicted *BindNode pointers in the
 	// backing array (they'd otherwise stay alive until the SocketNode itself is GC'd).
@@ -143,17 +141,11 @@ func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	return len(newBind) == 0 && len(newConnect) == 0, removed
 }
 
-// evictBefore runs the eviction tick on the socket node: an image tag whose last seen is before the given
-// timestamp is removed from the socket and from all its bind and connect nodes, then the bind and connect nodes
-// run the tick for the image tags they still hold. Returns (socketIsEmpty, bytesRemoved): the caller subtracts
-// bytesRemoved and, when empty, sn.size(). A childless socket carries no info, so it's reported empty regardless
-// of its own seen elements, which a decoded profile doesn't hold.
+// evictBefore runs the eviction tick on the bind and connect nodes of the socket: each one loses the image tags whose
+// last seen is before the given timestamp, and is removed once it has none left. Returns (socketIsEmpty,
+// bytesRemoved): the caller subtracts bytesRemoved and, when empty, sn.size().
 func (sn *SocketNode) evictBefore(before time.Time) (bool, int64) {
 	var removed int64
-	for _, imageTagID := range sn.expiredImageTags(before) {
-		_, bytes := sn.evictImageTag(imageTagID)
-		removed += bytes
-	}
 
 	// Filter in place, clearing the tail so evicted pointers aren't pinned (mirrors evictImageTag).
 	newBind := sn.Bind[:0]
@@ -192,7 +184,9 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
-				n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			}
 			return false, &n.NodeBase
 		}
@@ -218,12 +212,10 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 
 // NewSocketNode returns a new SocketNode instance
 func NewSocketNode(family string, generationType NodeGenerationType) *SocketNode {
-	node := &SocketNode{
+	return &SocketNode{
 		Family:         family,
 		GenerationType: generationType,
 	}
-	node.NodeBase = NewNodeBase()
-	return node
 }
 
 // InsertConnectEvent inserts a connect event inside a socket node. When a new ConnectNode is
@@ -234,7 +226,9 @@ func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.E
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
-				n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			}
 			return false, &n.NodeBase
 		}

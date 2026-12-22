@@ -284,6 +284,71 @@ func TestProcessMetrics(t *testing.T) {
 			},
 		},
 		{
+			name:   "ingressclass tag via default label join on kube_ingress_info",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_ingress_path": {
+					{
+						Type: "*v1.Ingress",
+						Name: "kube_ingress_path",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "my-ingress", "host": "example.com", "path": "/api",
+									"path_type": "Prefix", "service_name": "api-service", "service_port": "8080",
+								},
+								Val: 1,
+							},
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "other-ingress", "host": "example.com", "path": "/other",
+									"path_type": "Prefix", "service_name": "other-service", "service_port": "80",
+								},
+								Val: 1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet: []ksmstore.DDMetricsFam{
+				{
+					Type: "*v1.Ingress",
+					Name: "kube_ingress_info",
+					ListMetrics: []ksmstore.DDMetric{
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "my-ingress", "ingressclass": "nginx"},
+							Val:    1,
+						},
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "other-ingress", "ingressclass": "_default"},
+							Val:    1,
+						},
+					},
+				},
+			},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:my-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/api", "kube_namespace:default",
+						"kube_service:api-service", "kube_service_port:8080", "path_type:Prefix", "ingressclass:nginx",
+					},
+					hostname: "",
+				},
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:other-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/other", "kube_namespace:default",
+						"kube_service:other-service", "kube_service_port:80", "path_type:Prefix", "ingressclass:_default",
+					},
+					hostname: "",
+				},
+			},
+		},
+		{
 			name:   "only consider datadog standard tags in label join",
 			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
 			metricsToProcess: map[string][]ksmstore.DDMetricsFam{

@@ -276,7 +276,7 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
-(`enabled: false` by default; testbench params use `linear`). When enabled,
+(`enabled: true` by default; testbench params use `linear`). When enabled,
 `LINEAR` series route by default to a `LinearPipeline` wrapping slope
 `ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
 with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
@@ -425,6 +425,10 @@ reproducibility.
   wired into `EffectiveObserverConfig` and `buildEffectiveObserverConfig`.
 - Changes to `StablePipelineConfig` or `LinearPipelineConfig` must update their
   `effectiveConfig()` methods and round-trip tests in `impl/effective_config_test.go`.
+- Keep `EffectiveConfig`, `TestbenchParamsFile`, and `ReplayParams` in
+  `internal/anomalydetection/testbench/bench/params.go` in sync with
+  `EffectiveObserverConfig` (enforced by `TestEffectiveConfig_ObserverSchemaParity`)
+  so headless `effective_config` output round-trips through `--config`.
 
 ## Common Pitfalls
 

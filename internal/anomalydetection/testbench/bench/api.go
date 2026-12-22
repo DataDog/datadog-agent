@@ -1296,10 +1296,7 @@ func matchesReplayScope(a observerdef.Anomaly, scope string) bool {
 	if scope == "" || scope == "global" {
 		return true
 	}
-	kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, true)
-	if ignored {
-		return false
-	}
+	kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
 	switch scope {
 	case "host":
 		return kind == severityeventsdef.ScopeKindHost
@@ -1880,10 +1877,7 @@ func (api *BenchAPI) handleScoresScoped(w http.ResponseWriter, r *http.Request) 
 	counts := make(map[scopedTimelineScopeID]int)
 	knownServices := make(map[severityeventsdef.ScopeKey]string)
 	trackAnomaly := func(a observerdef.Anomaly) {
-		kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, true)
-		if ignored {
-			return
-		}
+		kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
 		switch kind {
 		case severityeventsdef.ScopeKindHost:
 			counts[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindHost}]++

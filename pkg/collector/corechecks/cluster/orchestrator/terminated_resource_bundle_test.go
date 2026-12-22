@@ -59,12 +59,11 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
-func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
-	return schema.GroupVersionResource{}
-}
-func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
-func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
+func (f *fakeK8sCollector) Source() sources.EventSource      { return f.source }
+func (f *fakeK8sCollector) GVR() schema.GroupVersionResource { return schema.GroupVersionResource{} }
+func (f *fakeK8sCollector) List() ([]interface{}, error)     { return nil, nil }
+func (f *fakeK8sCollector) ClusterScoped() bool              { return false }
+func (f *fakeK8sCollector) SetClusterScoped(bool)            {}
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.

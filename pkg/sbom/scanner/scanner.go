@@ -135,7 +135,10 @@ func GetGlobalScanner() *Scanner {
 	return globalScanner
 }
 
-// Start starts the scanner
+// Start starts the scanner. When ctx is done, the scanner drops the requests
+// left in its queue, shuts its collectors down once the scan in progress
+// returns, and removes the temporary directory of Trivy. No Trivy scan may run
+// in this process after that.
 func (s *Scanner) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
 		s.startScanRequestHandler(ctx)
@@ -205,12 +208,16 @@ func (s *Scanner) startScanRequestHandler(ctx context.Context) {
 			if shutdown {
 				break
 			}
-			s.handleScanRequest(ctx, r)
+			// The queue hands out the requests left in it after ShutDown.
+			if ctx.Err() == nil {
+				s.handleScanRequest(ctx, r)
+			}
 			s.scanQueue.Done(r)
 		}
 		for _, collector := range s.collectors {
 			collector.Shutdown()
 		}
+		removeTrivyTempDir()
 	}()
 }
 

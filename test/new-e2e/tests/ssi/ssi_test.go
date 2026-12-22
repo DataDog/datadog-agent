@@ -908,7 +908,7 @@ func isGKEAutopilot() bool {
 }
 
 // supportsImageVolume reports whether the provisioned cluster can run pods using the
-// image_volume injection mode, which needs image volume SubPath support.
+// image_volume injection mode, which needs image volume support.
 func supportsImageVolume() bool {
 	switch getProvisionerType() {
 	case ProvisionerEKS, ProvisionerAKS, ProvisionerGKE, ProvisionerGKEAutopilot:
@@ -928,18 +928,18 @@ func openShiftInjectionModeNamespaceLabels() map[string]string {
 
 func openShiftCSIAppSecurityContexts() (*corev1.PodSecurityContextArgs, *corev1.SecurityContextArgs) {
 	return &corev1.PodSecurityContextArgs{
-			SeLinuxOptions: &corev1.SELinuxOptionsArgs{
-				User:  pulumi.String("system_u"),
-				Role:  pulumi.String("system_r"),
-				Type:  pulumi.String("spc_t"),
-				Level: pulumi.String("s0"),
-			},
-		}, &corev1.SecurityContextArgs{
-			Privileged:               pulumi.Bool(true),
-			AllowPrivilegeEscalation: pulumi.Bool(true),
-			RunAsUser:                pulumi.Int(0),
-			RunAsNonRoot:             pulumi.Bool(false),
-		}
+		SeLinuxOptions: &corev1.SELinuxOptionsArgs{
+			User:  pulumi.String("system_u"),
+			Role:  pulumi.String("system_r"),
+			Type:  pulumi.String("spc_t"),
+			Level: pulumi.String("s0"),
+		},
+	}, &corev1.SecurityContextArgs{
+		Privileged:               pulumi.Bool(true),
+		AllowPrivilegeEscalation: pulumi.Bool(true),
+		RunAsUser:                pulumi.Int(0),
+		RunAsNonRoot:             pulumi.Bool(false),
+	}
 }
 
 func openShiftSCC(e config.Env, kubeProvider *kubernetes.Provider) error {
