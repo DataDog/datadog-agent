@@ -8,6 +8,7 @@
 package patchelf_test
 
 import (
+	"debug/buildinfo"
 	"debug/elf"
 	"os"
 	"os/exec"
@@ -138,4 +139,32 @@ func TestLowVaddrExecPatched(t *testing.T) {
 	t.Run("repeated_patch", func(t *testing.T) {
 		verifyPatchedBinary(t, origMin, runfilePath(t, "REPATCHED_BIN"), os.Getenv("EXPECTED_LONG_RPATH"))
 	})
+}
+
+func TestPureGoBuildInfoPreserved(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //deps/patchelf:patchelf_test)")
+	}
+	orig := runfilePath(t, "PURE_GO_ORIG_BIN")
+	patched := runfilePath(t, "PURE_GO_PATCHED_BIN")
+
+	origInfo, err := buildinfo.ReadFile(orig)
+	if err != nil {
+		t.Fatalf("buildinfo.ReadFile(orig): %v", err)
+	}
+
+	origMin := minLoadVaddr(t, orig)
+	verifyPatchedBinary(t, origMin, patched, os.Getenv("EXPECTED_RPATH"))
+
+	// debug/buildinfo.ReadFile is what `go version -m` uses.
+	// Sorting zero-address/zero-filesize phdrs (PT_TLS, PT_GNU_STACK)
+	// before PT_LOAD triggers an integer underflow in Go's
+	// elfExe.DataReader and breaks buildinfo parsing.
+	patchedInfo, err := buildinfo.ReadFile(patched)
+	if err != nil {
+		t.Fatalf("buildinfo.ReadFile(patched) failed (go version -m broken): %v", err)
+	}
+	if patchedInfo.GoVersion != origInfo.GoVersion {
+		t.Errorf("GoVersion = %q, want %q", patchedInfo.GoVersion, origInfo.GoVersion)
+	}
 }

@@ -1,5 +1,9 @@
+# gazelle:ignore
+# gazelle:exclude _fixtures
+
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_go//go:def.bzl", "go_binary")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 _RPATH = "/opt/datadog-agent/embedded/lib"
@@ -11,7 +15,7 @@ _RPATH_LONG = "/opt/datadog-agent/embedded/lib:/opt/datadog-packages/datadog-age
 cc_binary(
     name = "low_vaddr_exec",
     testonly = True,
-    srcs = ["testdata/low_vaddr_exec.c"],
+    srcs = ["_fixtures/low_vaddr_exec.c"],
     copts = ["-fno-pie"],
     linkopts = [
         "-no-pie",
@@ -59,19 +63,50 @@ run_binary(
     tool = "@patchelf",
 )
 
+# Pure-Go dynamically linked ET_EXEC binary (like msgo FIPS binaries) used to
+# verify that patchelf preserves Go buildinfo (go version -m / debug/buildinfo).
+go_binary(
+    name = "pure_go_dyn",
+    testonly = True,
+    srcs = ["_fixtures/pure_go_dyn.go"],
+    pure = "on",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+run_binary(
+    name = "pure_go_dyn_patched",
+    testonly = True,
+    srcs = [":pure_go_dyn"],
+    outs = ["pure_go_dyn_patched.bin"],
+    args = [
+        "--set-rpath",
+        _RPATH,
+        "--force-rpath",
+        "$(execpath :pure_go_dyn)",
+        "--output",
+        "$@",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    tool = "@patchelf",
+)
+
 dd_agent_go_test(
     name = "patchelf_test",
     size = "small",
-    srcs = ["low_vaddr_exec_test.go"],
+    srcs = ["patchelf_test.go"],
     data = [
         ":low_vaddr_exec",
         ":low_vaddr_exec_patched",
         ":low_vaddr_exec_repatched",
+        ":pure_go_dyn",
+        ":pure_go_dyn_patched",
     ],
     env = {
         "ORIG_BIN": "$(rootpath :low_vaddr_exec)",
         "PATCHED_BIN": "$(rootpath :low_vaddr_exec_patched)",
         "REPATCHED_BIN": "$(rootpath :low_vaddr_exec_repatched)",
+        "PURE_GO_ORIG_BIN": "$(rootpath :pure_go_dyn)",
+        "PURE_GO_PATCHED_BIN": "$(rootpath :pure_go_dyn_patched)",
         "EXPECTED_RPATH": _RPATH,
         "EXPECTED_LONG_RPATH": _RPATH_LONG,
     },
