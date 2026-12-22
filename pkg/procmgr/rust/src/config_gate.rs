@@ -516,8 +516,8 @@ impl GatedKeySpec {
         {
             return true;
         }
-        // `defaultDataPlaneWhenNotRunnable` in pkg/config/setup keeps the default off in
-        // containers
+        // Mirrors `platform_default` for `data_plane.enabled` in core_schema.yaml, which keeps
+        // the default off in containers
         if self.kind == GatedKey::DataPlaneEnabled
             && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
         {
