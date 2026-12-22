@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    The FIPS agent (``datadog-fips-agent``) now builds with upstream Go's FIPS 140-3
+    validated cryptographic module instead of Microsoft Go's system OpenSSL/CNG backend.
+    Go binaries embed the module statically, so they no longer depend on the embedded
+    OpenSSL provider at startup and no longer require the Windows system-wide FIPS
+    policy setting. TLS connections in FIPS mode now allow Ed25519 certificates and
+    post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024),
+    while still restricting to FIPS-approved algorithms only.
