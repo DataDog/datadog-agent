@@ -83,10 +83,56 @@ func (s *windowsPARPhoneHomeHappyPathSuite) execute(command string) string {
 	return out
 }
 
-func (s *windowsPARPhoneHomeHappyPathSuite) parControlRunning() bool {
+// parControlState returns the dd-procmgr state of par-control. A failure to inspect it is
+// returned as an error, so that callers can tell "not running" apart from "could not look".
+func (s *windowsPARPhoneHomeHappyPathSuite) parControlState() (string, error) {
 	// No Require here: polling callbacks must not call FailNow.
 	out, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`& "%s" describe %s`, filepath.Join(s.installRoot, "bin", "agent", "dd-procmgr.exe"), parControlProcess))
-	return err == nil && strings.Contains(strings.ReplaceAll(out, " ", ""), "State:Running")
+	if err != nil {
+		return "", fmt.Errorf("dd-procmgr describe failed: %w: %s", err, out)
+	}
+	state, ok := parseProcmgrState(out)
+	if !ok {
+		return "", fmt.Errorf("no State line in dd-procmgr output: %q", out)
+	}
+	return state, nil
+}
+
+// parseProcmgrState extracts the value of the "State:" line of `dd-procmgr describe`.
+func parseProcmgrState(out string) (string, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if value, found := strings.CutPrefix(line, "State:"); found {
+			return strings.TrimSpace(value), true
+		}
+	}
+	return "", false
+}
+
+// restoreHostState undoes everything the test changes on the VM, so that a retry on the same
+// host starts with the gate closed: the relay, the Machine environment variables and the
+// Agent's own configuration (restarted without the overrides).
+func (s *windowsPARPhoneHomeHappyPathSuite) restoreHostState() {
+	host := s.Env().RemoteHost
+	var envNames []string
+	for name := range phoneHomeEnv("") {
+		envNames = append(envNames, fmt.Sprintf("'%s'", name))
+	}
+	// Best effort: cleanup must run all steps even if one of them fails.
+	_, _ = host.Execute(fmt.Sprintf(`foreach ($n in @(%s)) { [Environment]::SetEnvironmentVariable($n, $null, 'Machine') }`, strings.Join(envNames, ",")))
+	_, _ = host.Execute(fmt.Sprintf(`netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=%d`, phoneHomeRelayPort))
+	_ = windowscommon.RestartService(host, "datadogagent")
+}
+
+// phoneHomeEnv returns the Machine environment variables that point the gate at the relay.
+func phoneHomeEnv(relayURL string) map[string]string {
+	return map[string]string{
+		"DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS": "true",
+		"DD_REMOTE_CONFIGURATION_RC_DD_URL":   relayURL,
+		// The relay is plain HTTP, and the Agent refuses a non-TLS RC URL otherwise.
+		"DD_REMOTE_CONFIGURATION_NO_TLS": "true",
+		"DD_DD_URL":                      relayURL,
+	}
 }
 
 // TestGateStartsParControl proves the Agent starts par-control once the gate opens,
@@ -94,7 +140,15 @@ func (s *windowsPARPhoneHomeHappyPathSuite) parControlRunning() bool {
 func (s *windowsPARPhoneHomeHappyPathSuite) TestGateStartsParControl() {
 	// The provisioned Agent points at the fake intake, which is not loopback, so the
 	// gate stays closed.
-	s.Require().Never(s.parControlRunning, 30*time.Second, 5*time.Second, "par-control must wait for the startup gate")
+	// Every observation must succeed: a failing dd-procmgr call must not look like "not running".
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+		state, err := s.parControlState()
+		s.Require().NoError(err)
+		s.Require().NotEqual("Running", state, "par-control must wait for the startup gate")
+	}
+
+	// Register the cleanup before the first change, so that a failure half way still restores the host.
+	s.T().Cleanup(s.restoreHostState)
 
 	// Relay a loopback port to the fake intake (IP Helper runs the port proxy).
 	relayURL := fmt.Sprintf("http://127.0.0.1:%d", phoneHomeRelayPort)
@@ -110,19 +164,16 @@ func (s *windowsPARPhoneHomeHappyPathSuite) TestGateStartsParControl() {
 
 	// Point RC and the PAR API at the relay, enable test mode, and restart the Agent
 	// so the gate reads them.
-	for name, value := range map[string]string{
-		"DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS": "true",
-		"DD_REMOTE_CONFIGURATION_RC_DD_URL":   relayURL,
-		// The relay is plain HTTP, and the Agent refuses a non-TLS RC URL otherwise.
-		"DD_REMOTE_CONFIGURATION_NO_TLS": "true",
-		"DD_DD_URL":                      relayURL,
-	} {
+	for name, value := range phoneHomeEnv(relayURL) {
 		s.execute(fmt.Sprintf(`[Environment]::SetEnvironmentVariable('%s', '%s', 'Machine')`, name, value))
 	}
 	s.Require().NoError(windowscommon.RestartService(s.Env().RemoteHost, "datadogagent"))
 
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		assert.True(c, s.parControlRunning(), "par-control should be started by the startup gate")
+		state, err := s.parControlState()
+		if assert.NoError(c, err) {
+			assert.Equal(c, "Running", state, "par-control should be started by the startup gate")
+		}
 	}, 5*time.Minute, 10*time.Second)
 
 	agentExe := filepath.Join(s.installRoot, "bin", "agent.exe")
