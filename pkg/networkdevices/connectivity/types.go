@@ -101,6 +101,9 @@ type Request struct {
 	TargetGroups []TargetGroup    `json:"targetGroups,omitempty"`
 }
 
+// Result is the answer to one Request. UnsupportedChecks lists the requested
+// checks this Agent does not know and skipped; it is absent when there are none.
 type Result struct {
-	Devices []DeviceResult `json:"devices"`
+	Devices           []DeviceResult `json:"devices"`
+	UnsupportedChecks []string       `json:"unsupportedChecks,omitempty"`
 }
