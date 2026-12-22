@@ -36,6 +36,8 @@ type elfSpec struct {
 	earlySHT      bool
 	hasBSS        bool
 	hasCompressed bool
+	hasVerneed    bool
+	verneedShared bool
 	spareDynNulls int
 	tailMerged    bool
 	initRpath     string
@@ -104,6 +106,7 @@ func genRandomSpec(rng *rand.Rand) elfSpec {
 	s.earlySHT = s.phtMode == phtSlack && rng.IntN(2) == 0
 	s.hasBSS = rng.IntN(2) == 0
 	s.hasCompressed = rng.IntN(2) == 0
+	s.hasVerneed = rng.IntN(2) == 0
 	s.spareDynNulls = rng.IntN(4)
 	s.initNeeded = []string{"libc.so.6"}
 	if rng.IntN(2) == 0 {
@@ -112,7 +115,7 @@ func genRandomSpec(rng *rand.Rand) elfSpec {
 	if rng.IntN(2) == 0 {
 		s.initSoname = "liborig.so.1"
 	}
-	switch rng.IntN(4) {
+	switch rng.IntN(5) {
 	case 0:
 		s.initRpath = ""
 	case 1:
@@ -123,6 +126,10 @@ func genRandomSpec(rng *rand.Rand) elfSpec {
 	case 3:
 		s.initRpath = "so.6"
 		s.tailMerged = true
+	case 4:
+		s.initRpath, s.initForce = "/opt/GLIBC_2.34", true
+		s.hasVerneed = true
+		s.verneedShared = true
 	}
 	return s
 }
@@ -135,7 +142,7 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 		ehSz, phSz, shSz, dynSz = 52, 32, 40, 8
 	}
 
-	shstrtab := []byte("\x00.interp\x00.note.a\x00.note.b\x00.text\x00.dynstr\x00.dynamic\x00.bss\x00.debug_info\x00.shstrtab\x00")
+	shstrtab := []byte("\x00.interp\x00.note.a\x00.note.b\x00.text\x00.dynstr\x00.dynamic\x00.dynsym\x00.gnu.version\x00.gnu.version_r\x00.bss\x00.debug_info\x00.shstrtab\x00")
 	shstrOff := func(name string) uint32 {
 		idx := bytes.Index(shstrtab, []byte(name+"\x00"))
 		if idx < 0 {
@@ -158,12 +165,20 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 	if sp.initSoname != "" {
 		sonameOff = addStr(sp.initSoname)
 	}
-	var rpathOff uint64
+	var rpathOff, verOff uint64
 	if sp.tailMerged {
 		// Point into suffix "so.6" of "libc.so.6" (at offset 1 + 5 = 6).
 		rpathOff = neededOffs[0] + 5
 	} else if sp.initRpath != "" {
 		rpathOff = addStr(sp.initRpath)
+	}
+	if sp.hasVerneed {
+		if sp.verneedShared {
+			// Share "GLIBC_2.34" suffix of "/opt/GLIBC_2.34" (offset + 5).
+			verOff = rpathOff + 5
+		} else {
+			verOff = addStr("GLIBC_2.34")
+		}
 	}
 
 	baseVaddr := max(uint64(0x10000), sp.loadAlign)
@@ -194,7 +209,7 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 	case phtSlack:
 		if sp.earlySHT {
 			earlyShoff = alignUp(phtEnd, 8)
-			textOff = alignUp(earlyShoff+12*shSz, 16)
+			textOff = alignUp(earlyShoff+15*shSz, 16)
 		} else {
 			textOff = alignUp(phtEnd+0x200, 16)
 		}
@@ -248,6 +263,28 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 	}
 
 	curEnd := rwOff + rwFilesz
+	var dynsymOff, versymOff, verneedOff uint64
+	var dynsymData, versymData, verneedData []byte
+	if sp.hasVerneed {
+		symEntSz := uint64(24)
+		if is32 {
+			symEntSz = 16
+		}
+		dynsymData = make([]byte, symEntSz)
+		versymData = make([]byte, 2)
+		verneedData = make([]byte, 32)
+		binary.LittleEndian.PutUint16(verneedData[0:2], 1)
+		binary.LittleEndian.PutUint16(verneedData[2:4], 1)
+		binary.LittleEndian.PutUint32(verneedData[4:8], uint32(neededOffs[0]))
+		binary.LittleEndian.PutUint32(verneedData[8:12], 16)
+		binary.LittleEndian.PutUint16(verneedData[22:24], 2)
+		binary.LittleEndian.PutUint32(verneedData[24:28], uint32(verOff))
+
+		dynsymOff = alignUp(curEnd, 8)
+		versymOff = alignUp(dynsymOff+uint64(len(dynsymData)), 2)
+		verneedOff = alignUp(versymOff+uint64(len(versymData)), 4)
+		curEnd = verneedOff + uint64(len(verneedData))
+	}
 	var debugOff uint64
 	var debugData []byte
 	if sp.hasCompressed {
@@ -303,6 +340,18 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 		secItem{elf.SectionHeader{Type: elf.SHT_STRTAB, Flags: elf.SHF_ALLOC, Addr: dynstrVaddr, Offset: dynstrOff, Size: uint64(len(dynstr)), FileSize: uint64(len(dynstr)), Addralign: 1}, shstrOff(".dynstr")},
 		secItem{elf.SectionHeader{Type: elf.SHT_DYNAMIC, Flags: elf.SHF_ALLOC | elf.SHF_WRITE, Addr: dynVaddr, Offset: dynOff, Size: uint64(len(dynData)), FileSize: uint64(len(dynData)), Link: dynstrSecIdx, Addralign: 8, Entsize: dynSz}, shstrOff(".dynamic")},
 	)
+	if sp.hasVerneed {
+		symEntSz := uint64(24)
+		if is32 {
+			symEntSz = 16
+		}
+		dynsymIdx := uint32(len(secs))
+		secs = append(secs,
+			secItem{elf.SectionHeader{Type: elf.SHT_DYNSYM, Offset: dynsymOff, Size: uint64(len(dynsymData)), FileSize: uint64(len(dynsymData)), Link: dynstrSecIdx, Info: 1, Addralign: 8, Entsize: symEntSz}, shstrOff(".dynsym")},
+			secItem{elf.SectionHeader{Type: elf.SHT_GNU_VERSYM, Offset: versymOff, Size: uint64(len(versymData)), FileSize: uint64(len(versymData)), Link: dynsymIdx, Addralign: 2, Entsize: 2}, shstrOff(".gnu.version")},
+			secItem{elf.SectionHeader{Type: elf.SHT_GNU_VERNEED, Offset: verneedOff, Size: uint64(len(verneedData)), FileSize: uint64(len(verneedData)), Link: dynstrSecIdx, Info: 1, Addralign: 4}, shstrOff(".gnu.version_r")},
+		)
+	}
 	if sp.hasBSS {
 		secs = append(secs, secItem{elf.SectionHeader{Type: elf.SHT_NOBITS, Flags: elf.SHF_ALLOC | elf.SHF_WRITE, Addr: rwVaddr + rwFilesz, Offset: rwOff + rwFilesz, Size: 0x200, FileSize: 0, Addralign: 8}, shstrOff(".bss")})
 	}
@@ -342,6 +391,11 @@ func buildRandomELF(t *testing.T, rng *rand.Rand, sp elfSpec) ([]byte, dynModel)
 	copy(buf[textOff:], textData)
 	copy(buf[dynstrOff:], dynstr)
 	copy(buf[dynOff:], dynData)
+	if sp.hasVerneed {
+		copy(buf[dynsymOff:], dynsymData)
+		copy(buf[versymOff:], versymData)
+		copy(buf[verneedOff:], verneedData)
+	}
 	if sp.hasCompressed {
 		copy(buf[debugOff:], debugData)
 	}
@@ -424,6 +478,20 @@ func assertELFInvariants(t *testing.T, ctx string, orig, patched []byte, want dy
 	if want.hasSoname {
 		if sn, _ := pf.DynString(elf.DT_SONAME); len(sn) != 1 || sn[0] != want.soname {
 			t.Fatalf("%s: DT_SONAME=%q, want [%s]", ctx, sn, want.soname)
+		}
+	}
+	if origNeeds, err := of.DynamicVersionNeeds(); err == nil {
+		gotNeeds, err := pf.DynamicVersionNeeds()
+		if err != nil {
+			t.Fatalf("%s: DynamicVersionNeeds failed after patch: %v", ctx, err)
+		}
+		if len(gotNeeds) != len(origNeeds) {
+			t.Fatalf("%s: DynamicVersionNeeds count=%d, want %d", ctx, len(gotNeeds), len(origNeeds))
+		}
+		for i := range origNeeds {
+			if gotNeeds[i].Name != origNeeds[i].Name || !slices.Equal(gotNeeds[i].Needs, origNeeds[i].Needs) {
+				t.Fatalf("%s: DynamicVersionNeeds[%d] corrupted: got %+v, want %+v", ctx, i, gotNeeds[i], origNeeds[i])
+			}
 		}
 	}
 
@@ -658,8 +726,9 @@ func TestPropertyRandomELFSequences(t *testing.T) {
 				trial, sp, origLoads, finalLoads, origLoads+1)
 		}
 
-		// Idempotence: re-applying the current non-empty rpath hits in-place fast path.
-		if rpathSet && model.rpath != "" {
+		// Idempotence: re-applying the current non-empty rpath hits in-place fast path
+		// (unless the rpath shares bytes with a verneed/symbol string).
+		if rpathSet && model.rpath != "" && !(sp.verneedShared && strings.HasSuffix(model.rpath, "GLIBC_2.34")) {
 			same := model.rpath
 			idem, err := patchELF(cur, patchOptions{setRpath: &same, forceRpath: model.isRpath})
 			if err != nil {
@@ -670,5 +739,53 @@ func TestPropertyRandomELFSequences(t *testing.T) {
 			}
 			assertELFInvariants(t, fmt.Sprintf("trial=%d idempotent", trial), orig, idem, model, true)
 		}
+	}
+}
+
+func TestPropertyCorruptELFNeverPanics(t *testing.T) {
+	const seed uint64 = 0xbad0e1f
+	rng := rand.New(rand.NewPCG(seed, 0xdead))
+	base64 := buildSyntheticELF(t, elf.ELFCLASS64, elf.ET_EXEC, "/orig/rpath", false, false)
+	base32 := buildSyntheticELF(t, elf.ELFCLASS32, elf.ET_DYN, "/orig/rpath", true, false)
+
+	for trial := 0; trial < 500; trial++ {
+		base := base64
+		if trial%2 == 1 {
+			base = base32
+		}
+		buf := append([]byte(nil), base...)
+		switch rng.IntN(4) {
+		case 0: // arbitrary truncation
+			buf = buf[:rng.IntN(len(buf))]
+		case 1: // random byte flips in headers/tables
+			for k := 0; k < 1+rng.IntN(8); k++ {
+				pos := rng.IntN(len(buf))
+				buf[pos] = byte(rng.IntN(256))
+			}
+		case 2: // extreme uint64/uint32 values in header/shdr/phdr fields
+			extremes := []uint64{0, 1, 0xffffffff, 0xfffffffffffffff0, ^uint64(0)}
+			val := extremes[rng.IntN(len(extremes))]
+			if len(buf) >= 8 {
+				pos := rng.IntN(len(buf) - 7)
+				binary.LittleEndian.PutUint64(buf[pos:pos+8], val)
+			}
+		case 3: // truncate to random length after corrupting header fields
+			if len(buf) >= 64 {
+				pos := rng.IntN(len(buf) - 7)
+				binary.LittleEndian.PutUint64(buf[pos:pos+8], uint64(len(buf))+0x10000)
+			}
+			buf = buf[:rng.IntN(len(buf))]
+		}
+
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("trial=%d panicked on corrupt ELF (len=%d): %v", trial, len(buf), r)
+				}
+			}()
+			_, _ = needsRpath(buf)
+			opts := genRandomOpts(rng, trial%5)
+			_, _ = patchELF(buf, opts)
+		}()
 	}
 }

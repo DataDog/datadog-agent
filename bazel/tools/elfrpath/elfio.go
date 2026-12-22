@@ -93,10 +93,13 @@ func writeShdrs(dst []byte, class elf.Class, shdrs []elf.SectionHeader, nameOffs
 }
 
 func readShdrNameOffs(data []byte, m elfMeta, count int) ([]uint32, error) {
+	if m.shoff > uint64(len(data)) || uint64(count)*uint64(m.shentsize) > uint64(len(data))-m.shoff {
+		return nil, fmt.Errorf("section header table [0x%x+%d*%d] exceeds file size 0x%x", m.shoff, count, m.shentsize, len(data))
+	}
 	offs := make([]uint32, count)
 	for i := range offs {
 		pos := m.shoff + uint64(i)*uint64(m.shentsize)
-		if pos+4 > uint64(len(data)) {
+		if uint64(len(data))-pos < 4 {
 			return nil, fmt.Errorf("section header %d out of bounds", i)
 		}
 		offs[i] = binary.LittleEndian.Uint32(data[pos : pos+4])

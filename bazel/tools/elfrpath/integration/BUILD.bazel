@@ -64,7 +64,7 @@ run_binary(
 go_binary(
     name = "pure_go_dyn",
     testonly = True,
-    srcs = ["testdata/pure_go_dyn.go"],  # keep
+    srcs = ["testdata/pure_go_dyn.go"],  # keep: Gazelle ignores Go sources under testdata/
     pure = "on",
     target_compatible_with = ["@platforms//os:linux"],
 )

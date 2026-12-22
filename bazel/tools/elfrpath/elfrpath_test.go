@@ -506,3 +506,141 @@ func TestCompressedSectionSizePreserved(t *testing.T) {
 		t.Errorf(".debug_info uncompressed Size = %d, want %d", sec.Size, uncompressedSz)
 	}
 }
+
+func TestTruncatedSectionsReturnError(t *testing.T) {
+	orig := buildSyntheticELF(t, elf.ELFCLASS64, elf.ET_EXEC, "/orig", false, false)
+	f, err := elf.NewFile(bytes.NewReader(orig))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	meta, err := readELFMeta(f, orig)
+	if err != nil {
+		t.Fatalf("readELFMeta: %v", err)
+	}
+	nameOffs, err := readShdrNameOffs(orig, meta, len(f.Sections))
+	if err != nil {
+		t.Fatalf("readShdrNameOffs: %v", err)
+	}
+	origShdrs := make([]elf.SectionHeader, len(f.Sections))
+	for i, s := range f.Sections {
+		origShdrs[i] = s.SectionHeader
+	}
+	f.Close()
+
+	rpath := "/new"
+	for _, secName := range []string{".dynamic", ".dynstr"} {
+		for _, badSize := range []uint64{uint64(len(orig)) + 0x1000, ^uint64(0) - 8} {
+			corrupt := append([]byte(nil), orig...)
+			shdrs := append([]elf.SectionHeader(nil), origShdrs...)
+			for i := range shdrs {
+				if shdrs[i].Name == secName {
+					shdrs[i].Size = badSize
+					shdrs[i].FileSize = badSize
+				}
+			}
+			writeShdrs(corrupt[meta.shoff:], elf.ELFCLASS64, shdrs, nameOffs)
+			if _, err := patchELF(corrupt, patchOptions{setRpath: &rpath}); err == nil {
+				t.Errorf("expected error for truncated %s (size=0x%x), got nil", secName, badSize)
+			}
+		}
+	}
+}
+
+func TestVerneedSuffixNotOverwrittenInPlace(t *testing.T) {
+	// RPATH "/opt/GLIBC_2.34" shares its "GLIBC_2.34" suffix with a SHT_GNU_VERNEED entry.
+	orig := buildSyntheticELF(t, elf.ELFCLASS64, elf.ET_EXEC, "/opt/GLIBC_2.34", false, false)
+	f, err := elf.NewFile(bytes.NewReader(orig))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	meta, err := readELFMeta(f, orig)
+	if err != nil {
+		t.Fatalf("readELFMeta: %v", err)
+	}
+	nameOffs, err := readShdrNameOffs(orig, meta, len(f.Sections))
+	if err != nil {
+		t.Fatalf("readShdrNameOffs: %v", err)
+	}
+	shdrs := make([]elf.SectionHeader, len(f.Sections))
+	for i, s := range f.Sections {
+		shdrs[i] = s.SectionHeader
+	}
+	dynstrSec := f.Section(".dynstr")
+	dynstrBytes := orig[dynstrSec.Offset : dynstrSec.Offset+dynstrSec.FileSize]
+	f.Close()
+
+	libcOff := uint32(bytes.Index(dynstrBytes, []byte("libc.so.6\x00")))
+	verOff := uint32(bytes.Index(dynstrBytes, []byte("GLIBC_2.34\x00")))
+	if libcOff == 0 || verOff == 0 {
+		t.Fatalf("missing expected strings in .dynstr")
+	}
+
+	// Build a minimal SHT_GNU_VERNEED section (1 Verneed + 1 Vernaux = 32 bytes).
+	verneed := make([]byte, 32)
+	binary.LittleEndian.PutUint16(verneed[0:2], 1)       // vn_version = 1
+	binary.LittleEndian.PutUint16(verneed[2:4], 1)       // vn_cnt = 1
+	binary.LittleEndian.PutUint32(verneed[4:8], libcOff) // vn_file = "libc.so.6"
+	binary.LittleEndian.PutUint32(verneed[8:12], 16)     // vn_aux = 16
+	binary.LittleEndian.PutUint32(verneed[12:16], 0)     // vn_next = 0
+	binary.LittleEndian.PutUint32(verneed[16:20], 0)     // vna_hash
+	binary.LittleEndian.PutUint16(verneed[20:22], 0)     // vna_flags
+	binary.LittleEndian.PutUint16(verneed[22:24], 2)     // vna_other
+	binary.LittleEndian.PutUint32(verneed[24:28], verOff) // vna_name = "GLIBC_2.34"
+	binary.LittleEndian.PutUint32(verneed[28:32], 0)     // vna_next = 0
+
+	// Append minimal SHT_DYNSYM (1 null sym), SHT_GNU_VERSYM (1 uint16), and SHT_GNU_VERNEED.
+	dynsym := make([]byte, 24)
+	versym := make([]byte, 2)
+	dynsymOff := alignUp(uint64(len(orig)), 8)
+	versymOff := alignUp(dynsymOff+uint64(len(dynsym)), 2)
+	verneedOff := alignUp(versymOff+uint64(len(versym)), 4)
+	newShoff := alignUp(verneedOff+uint64(len(verneed)), 8)
+	dynstrIdx := uint32(3) // .dynstr in buildSyntheticELF
+	dynsymIdx := uint32(len(shdrs))
+	shdrs = append(shdrs,
+		elf.SectionHeader{
+			Type: elf.SHT_DYNSYM, Offset: dynsymOff, Size: uint64(len(dynsym)), FileSize: uint64(len(dynsym)),
+			Link: dynstrIdx, Info: 1, Addralign: 8, Entsize: 24,
+		},
+		elf.SectionHeader{
+			Type: elf.SHT_GNU_VERSYM, Offset: versymOff, Size: uint64(len(versym)), FileSize: uint64(len(versym)),
+			Link: dynsymIdx, Addralign: 2, Entsize: 2,
+		},
+		elf.SectionHeader{
+			Type: elf.SHT_GNU_VERNEED, Offset: verneedOff, Size: uint64(len(verneed)), FileSize: uint64(len(verneed)),
+			Link: dynstrIdx, Info: 1, Addralign: 4,
+		},
+	)
+	nameOffs = append(nameOffs, 0, 0, 0)
+
+	withVer := make([]byte, newShoff+uint64(len(shdrs))*uint64(meta.shentsize))
+	copy(withVer, orig)
+	copy(withVer[dynsymOff:], dynsym)
+	copy(withVer[versymOff:], versym)
+	copy(withVer[verneedOff:], verneed)
+	writeShdrs(withVer[newShoff:], elf.ELFCLASS64, shdrs, nameOffs)
+	var h elf.Header64
+	_, _ = binary.Decode(withVer, binary.LittleEndian, &h)
+	h.Shoff = newShoff
+	h.Shnum = uint16(len(shdrs))
+	_, _ = binary.Encode(withVer, binary.LittleEndian, h)
+
+	shortRpath := "/x"
+	patched, err := patchELF(withVer, patchOptions{setRpath: &shortRpath, forceRpath: true})
+	if err != nil {
+		t.Fatalf("patchELF: %v", err)
+	}
+	pf, err := elf.NewFile(bytes.NewReader(patched))
+	if err != nil {
+		t.Fatalf("parse patched: %v", err)
+	}
+	defer pf.Close()
+
+	needs, err := pf.DynamicVersionNeeds()
+	if err != nil || len(needs) != 1 || len(needs[0].Needs) != 1 || needs[0].Needs[0].Dep != "GLIBC_2.34" {
+		t.Fatalf("verneed corrupted: needs=%+v err=%v", needs, err)
+	}
+	if vals, _ := pf.DynString(elf.DT_RPATH); len(vals) != 1 || vals[0] != shortRpath {
+		t.Errorf("DT_RPATH = %q, want [%s]", vals, shortRpath)
+	}
+}

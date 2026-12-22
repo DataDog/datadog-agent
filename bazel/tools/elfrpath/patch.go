@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"cmp"
 	"debug/elf"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -90,6 +91,13 @@ func setPhdrSpan(ph *elf.ProgHeader, off, vaddr, sz uint64) {
 
 func containsOff(ph elf.ProgHeader, off uint64) bool { return off >= ph.Off && off < ph.Off+ph.Filesz }
 
+func sliceSection(data []byte, s elf.SectionHeader) ([]byte, error) {
+	if s.Offset > uint64(len(data)) || s.FileSize > uint64(len(data))-s.Offset {
+		return nil, fmt.Errorf("section %q [0x%x+0x%x] exceeds file size 0x%x", s.Name, s.Offset, s.FileSize, len(data))
+	}
+	return data[s.Offset : s.Offset+s.FileSize], nil
+}
+
 func canOverwriteDynstr(f *elf.File, dynstr []byte, entries []dynEntry, off uint64, oldLen, selfIdx int) bool {
 	if off == 0 || off >= uint64(len(dynstr)) || dynstr[off-1] != 0 {
 		return false
@@ -101,9 +109,35 @@ func canOverwriteDynstr(f *elf.File, dynstr []byte, entries []dynEntry, off uint
 		}
 	}
 	oldStr := string(dynstr[off:end])
-	if syms, err := f.DynamicSymbols(); err == nil {
-		for _, s := range syms {
-			if s.Name != "" && strings.HasSuffix(oldStr, s.Name) {
+	hasSuffix := func(s string) bool { return s != "" && strings.HasSuffix(oldStr, s) }
+
+	syms, err := f.DynamicSymbols()
+	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+		return false
+	}
+	for _, s := range syms {
+		if hasSuffix(s.Name) || hasSuffix(s.Version) || hasSuffix(s.Library) {
+			return false
+		}
+	}
+	if vers, err := f.DynamicVersions(); err != nil {
+		if !errors.Is(err, elf.ErrNoSymbols) || f.SectionByType(elf.SHT_GNU_VERDEF) != nil {
+			return false
+		}
+	} else {
+		for _, v := range vers {
+			if hasSuffix(v.Name) || slices.ContainsFunc(v.Deps, hasSuffix) {
+				return false
+			}
+		}
+	}
+	if needs, err := f.DynamicVersionNeeds(); err != nil {
+		if !errors.Is(err, elf.ErrNoSymbols) || f.SectionByType(elf.SHT_GNU_VERNEED) != nil {
+			return false
+		}
+	} else {
+		for _, n := range needs {
+			if hasSuffix(n.Name) || slices.ContainsFunc(n.Needs, func(d elf.DynamicVersionDep) bool { return hasSuffix(d.Dep) }) {
 				return false
 			}
 		}
@@ -151,11 +185,19 @@ func patchELF(data []byte, opts patchOptions) ([]byte, error) {
 	}
 
 	dynSec, dynstrSec := shdrs[dynIdx], shdrs[dynstrIdx]
-	entries := readDynEntries(data[dynSec.Offset:dynSec.Offset+dynSec.Size], meta.class)
-	dynstr := data[dynstrSec.Offset : dynstrSec.Offset+dynstrSec.Size]
+	rawDyn, err := sliceSection(data, dynSec)
+	if err != nil {
+		return nil, err
+	}
+	dynstr, err := sliceSection(data, dynstrSec)
+	if err != nil {
+		return nil, err
+	}
+	entries := readDynEntries(rawDyn, meta.class)
 
 	// In-place fast path when an existing DT_RPATH/DT_RUNPATH slot fits safely.
-	if opts.setRpath != nil && *opts.setRpath != "" && len(opts.addNeeded) == 0 && opts.setSoname == nil {
+	if opts.setRpath != nil && *opts.setRpath != "" && len(opts.addNeeded) == 0 && opts.setSoname == nil &&
+		uint64(len(entries)+1)*meta.dynEntSize() <= dynSec.FileSize {
 		if idx := slices.IndexFunc(entries, isRpathEntry); idx >= 0 {
 			newRpath, oldStr := *opts.setRpath, cstring(dynstr, entries[idx].val)
 			if len(newRpath) <= len(oldStr) && canOverwriteDynstr(f, dynstr, entries, entries[idx].val, len(oldStr), idx) {
@@ -165,7 +207,7 @@ func patchELF(data []byte, opts patchOptions) ([]byte, error) {
 				clear(out[off+uint64(len(newRpath)) : off+uint64(len(oldStr))])
 				entries[idx].tag = rpathTag(opts.forceRpath)
 				entries = append(entries[:idx+1], slices.DeleteFunc(entries[idx+1:], isRpathEntry)...)
-				copy(out[dynSec.Offset:], encodeDynEntries(meta.class, entries, dynSec.Size))
+				copy(out[dynSec.Offset:], encodeDynEntries(meta.class, entries, dynSec.FileSize))
 				return out, nil
 			}
 		}
@@ -173,6 +215,9 @@ func patchELF(data []byte, opts patchOptions) ([]byte, error) {
 
 	// General mutation path.
 	newDynstr := append([]byte(nil), dynstr...)
+	if len(newDynstr) == 0 || newDynstr[len(newDynstr)-1] != 0 {
+		newDynstr = append(newDynstr, 0)
+	}
 	appendStr := func(s string) uint64 {
 		off := uint64(len(newDynstr))
 		newDynstr = append(append(newDynstr, s...), 0)
@@ -203,15 +248,15 @@ func patchELF(data []byte, opts patchOptions) ([]byte, error) {
 	}
 
 	var toPlace []placedSec
-	if uint64(len(newDynstr)) > dynstrSec.Size {
+	if uint64(len(newDynstr)) > dynstrSec.FileSize {
 		toPlace = append(toPlace, placedSec{dynstrIdx, newDynstr, uint64(len(newDynstr))})
 	}
-	if dynNeed := uint64(len(entries)+1) * meta.dynEntSize(); dynNeed > dynSec.Size {
+	if dynNeed := uint64(len(entries)+1) * meta.dynEntSize(); dynNeed > dynSec.FileSize {
 		toPlace = append(toPlace, placedSec{dynIdx, nil, dynNeed})
 	}
 	if len(toPlace) == 0 {
 		out := append([]byte(nil), data...)
-		copy(out[dynSec.Offset:], encodeDynEntries(meta.class, entries, dynSec.Size))
+		copy(out[dynSec.Offset:], encodeDynEntries(meta.class, entries, dynSec.FileSize))
 		return out, nil
 	}
 	return placeAtEOF(data, meta, phdrs, shdrs, nameOffs, entries, dynIdx, dynstrIdx, toPlace)
@@ -221,6 +266,10 @@ func placeAtEOF(
 	data []byte, meta elfMeta, phdrs []elf.ProgHeader, shdrs []elf.SectionHeader,
 	nameOffs []uint32, entries []dynEntry, dynIdx, dynstrIdx int, toPlace []placedSec,
 ) ([]byte, error) {
+	fileLen := uint64(len(data))
+	if meta.phoff > fileLen || uint64(len(phdrs))*uint64(meta.phentsize) > fileLen-meta.phoff {
+		return nil, fmt.Errorf("program header table [0x%x+%d*%d] exceeds file size 0x%x", meta.phoff, len(phdrs), meta.phentsize, fileLen)
+	}
 	pageSz := pageSizeFor(meta.machine)
 	firstLoad, lastLoad := -1, -1
 	var maxVaddrEnd, maxFileEnd uint64
@@ -229,6 +278,9 @@ func placeAtEOF(
 		hasInterp = hasInterp || p.Type == elf.PT_INTERP
 		if p.Type != elf.PT_LOAD {
 			continue
+		}
+		if p.Off > fileLen || p.Filesz > fileLen-p.Off || p.Memsz > ^uint64(0)-p.Vaddr {
+			return nil, fmt.Errorf("PT_LOAD[%d] bounds out of range", i)
 		}
 		if firstLoad < 0 {
 			firstLoad = i
@@ -246,6 +298,9 @@ func placeAtEOF(
 	}
 	for _, s := range shdrs {
 		if s.Type != elf.SHT_NOBITS && s.FileSize > 0 {
+			if s.Offset > fileLen || s.FileSize > fileLen-s.Offset {
+				return nil, fmt.Errorf("section %q [0x%x+0x%x] exceeds file size 0x%x", s.Name, s.Offset, s.FileSize, fileLen)
+			}
 			maxFileEnd = max(maxFileEnd, s.Offset+s.FileSize)
 		}
 	}
@@ -401,7 +456,11 @@ func resolvePHTGrowth(
 			return nil, true, nil
 		}
 		if !slices.ContainsFunc(existing, func(p placedSec) bool { return p.idx == i }) {
-			extras = append(extras, placedSec{i, data[s.Offset : s.Offset+s.FileSize], s.FileSize})
+			secData, err := sliceSection(data, s)
+			if err != nil {
+				return nil, false, err
+			}
+			extras = append(extras, placedSec{i, secData, s.FileSize})
 		}
 	}
 	slices.SortFunc(extras, func(a, b placedSec) int {
