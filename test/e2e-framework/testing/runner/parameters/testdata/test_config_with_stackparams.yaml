@@ -8,6 +8,8 @@ configParams:
     account: "tata"
   agent:
     apiKey: "00000000000000000000000000000000"
+  pulumi:
+    passphrase: "calcifer"
 options:
 stackParams:
   ddinfra:

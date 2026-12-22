@@ -99,6 +99,8 @@ type Pulumi struct {
 	// To reduce logs noise in the CI, by default we display only the Pulumi error progress steam.
 	// Set this option to true to display all the progress streams.
 	VerboseProgressStreams string `yaml:"verboseProgressStreams"`
+	// Passphrase encrypts the secrets of the stacks' state, as PULUMI_CONFIG_PASSPHRASE does.
+	Passphrase string `yaml:"passphrase"`
 }
 
 var _ valueStore = &configFileValueStore{}
@@ -200,6 +202,8 @@ func (s configFileValueStore) get(key StoreKey) (string, error) {
 		value = s.config.ConfigParams.Pulumi.LogToStdErr
 	case PulumiVerboseProgressStreams:
 		value = s.config.ConfigParams.Pulumi.VerboseProgressStreams
+	case PulumiPassword:
+		value = s.config.ConfigParams.Pulumi.Passphrase
 	case DevMode:
 		value = s.config.ConfigParams.DevMode
 	case DevLocal:
