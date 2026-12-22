@@ -59,7 +59,7 @@ build do
   # set GOPATH on the omnibus source dir for this software
   gopath = Pathname.new(project_dir) + '../../../..'
   flavor_arg = ENV['AGENT_FLAVOR']
-  fips_args = fips_mode? ? "--fips-backend=msgo" : ""
+  fips_args = fips_mode? ? "--fips-backend=fips140" : ""
   # include embedded path (mostly for `pkg-config` binary)
   #
   # with_embedded_path prepends the embedded path to the PATH from the global environment

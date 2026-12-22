@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build goexperiment.systemcrypto && !goexperiment.boringcrypto
+//go:build (fips140 || goexperiment.systemcrypto) && !goexperiment.boringcrypto
 
 package fips
 

@@ -38,7 +38,8 @@ ALL_TAGS = set([
     "docker",
     "ec2",
     "fargateprocess",
-    "goexperiment.systemcrypto",  # used for FIPS mode
+    "fips140",  # Datadog FIPS flavor tag (upstream Go's GOFIPS140 module)
+    "goexperiment.systemcrypto",  # Microsoft Go FIPS mode (legacy)
     "jmx",
     "kubeapiserver",
     "kubelet",
@@ -58,7 +59,7 @@ ALL_TAGS = set([
     "pcap",  # used by system-probe to compile packet filters using google/gopacket/pcap, which requires cgo to link libpcap
     "podman",
     "python",
-    "requirefips",  # used for Linux FIPS mode to avoid having to set GOFIPS
+    "requirefips",  # Microsoft Go Linux FIPS mode (legacy)
     "seclmax",  # used for security agent/system-probe to compile the full feature set of secl
     "serverless",
     "sharedlibrarycheck",
@@ -152,7 +153,7 @@ AGENT_HEROKU_TAGS = AGENT_TAGS.difference(
     ]),
 )
 
-FIPS_TAGS = set(["goexperiment.systemcrypto", "requirefips"])
+FIPS_TAGS = set(["fips140"])
 
 # CLUSTER_AGENT_TAGS lists the tags needed when building the cluster-agent
 CLUSTER_AGENT_TAGS = set([

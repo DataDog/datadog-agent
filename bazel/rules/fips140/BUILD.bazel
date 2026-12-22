@@ -1,0 +1,38 @@
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
+
+_LINUX_FIPS_COMPAT = ["@platforms//os:linux"] + select({
+    "@platforms//cpu:x86_64": [],
+    "@platforms//cpu:arm64": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+dd_agent_go_binary(
+    name = "fips_fixture",
+    testonly = True,
+    srcs = ["testdata/main.go"],
+    tags = ["manual"],
+)
+
+platform_transition_filegroup(
+    name = "fips_fixture_fips",
+    testonly = True,
+    srcs = [":fips_fixture"],
+    tags = ["manual"],
+    target_compatible_with = _LINUX_FIPS_COMPAT,
+    target_platform = select({
+        "@platforms//cpu:x86_64": "//bazel/platforms:linux_x86_64_fips",
+        "@platforms//cpu:arm64": "//bazel/platforms:linux_arm64_fips",
+    }),
+)
+
+# FIPS-flavor binaries must default to GODEBUG=fips140=on at startup.
+sh_test(
+    name = "fips_enabled_test",
+    size = "small",
+    srcs = ["fips_enabled_test.sh"],
+    args = ["$(rootpath :fips_fixture_fips)"],
+    data = [":fips_fixture_fips"],
+    target_compatible_with = _LINUX_FIPS_COMPAT,
+)

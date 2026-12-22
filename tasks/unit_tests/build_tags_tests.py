@@ -79,10 +79,15 @@ class TestCodegenPayloadData(unittest.TestCase):
                 recorder = build_tags.build_tags[AgentFlavor.recorder][build]
                 self.assertEqual(recorder, expected)
 
-    def test_fips_includes_goexperiment_systemcrypto(self):
-        self.assertIn("goexperiment.systemcrypto", _payload()["flavor_specific_tags"]["fips"])
+    def test_fips_includes_fips140_tag(self):
+        self.assertIn("fips140", _payload()["flavor_specific_tags"]["fips"])
+        # The flavor tag must stay decoupled from the module snapshot version.
+        self.assertNotIn("fips140v1.0", _payload()["flavor_specific_tags"]["fips"])
+        self.assertNotIn("fips140v1.26", _payload()["flavor_specific_tags"]["fips"])
 
-    def test_base_excludes_requirefips(self):
+    def test_base_excludes_fips_tags(self):
+        self.assertNotIn("fips140", _payload()["flavor_specific_tags"]["base"])
+        self.assertNotIn("goexperiment.systemcrypto", _payload()["flavor_specific_tags"]["base"])
         self.assertNotIn("requirefips", _payload()["flavor_specific_tags"]["base"])
 
     def test_common_tags_disjoint_from_flavor_specific(self):

@@ -97,6 +97,32 @@ class TestBazel(unittest.TestCase):
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
     @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"}, clear=True)
+    def test_inserted_omnibazel_flags_fips140(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess(
+            "/bzlx run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt //:go",
+            0,
+            "",
+            "",
+        )
+        with (
+            patch("tasks.libs.build.bazel.platform.system", return_value="Linux"),
+            patch("tasks.libs.types.arch.platform.machine", return_value="x86_64"),
+        ):
+            bazel("run", "//:go", fips_backend=FipsBackend.fips140)
+        self.assertEqual(
+            run_command.call_args.args[0],
+            (
+                "/bzlx",
+                "run",
+                "--platforms=//bazel/platforms:linux_x86_64_fips",
+                "--//:install_dir=/opt",
+                "//:go",
+            ),
+        )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"}, clear=True)
     def test_inserted_omnibazel_flags(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess(
             "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt //:go",

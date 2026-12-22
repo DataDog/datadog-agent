@@ -9,6 +9,14 @@ go_sdk.from_file(
     go_work = "//:go.work",
 )
 go_sdk.from_file(
+    name = "fips140",
+    go_work = "//:go.work",
+    # Upstream Go's FIPS 140-3 module (https://go.dev/doc/security/fips140): `certified`
+    # selects the CMVP-validated snapshot of the pinned toolchain and defaults binaries
+    # to GODEBUG=fips140=on. Used by the //bazel/platforms:*_fips platforms.
+    gofips140 = "certified",
+)
+go_sdk.from_file(
     name = "go_civisibility_sdk",
     go_work = "//:go.work",
     patches = ["//bazel/patches:go_sdk-civisibility.patch"],

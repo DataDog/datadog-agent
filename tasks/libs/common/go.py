@@ -182,7 +182,7 @@ def go_build(
     install_path: str | None = None,
 ) -> None:
     env = env or {}
-    with_bazel = fips_backend == FipsBackend.msgo or shutil.which("bazelisk") is not None
+    with_bazel = fips_backend in (FipsBackend.msgo, FipsBackend.fips140) or shutil.which("bazelisk") is not None
     if check_deadcode and not with_bazel:
         print(color_message("Ignoring check_deadcode without Bazel", "orange"), file=sys.stderr)
         check_deadcode = False
@@ -245,6 +245,11 @@ def go_build(
         args.append("-trimpath")
 
     args.append(str(entrypoint))
+
+    if fips_backend == FipsBackend.fips140:
+        # Upstream Go's FIPS 140-3 module: link the validated snapshot and default
+        # to GODEBUG=fips140=on, mirroring the fips140 Bazel SDK.
+        env = env | {"GOFIPS140": "certified"}
 
     if fips_backend == FipsBackend.boringcrypto:
         env = env | {"GOEXPERIMENT": "boringcrypto"}

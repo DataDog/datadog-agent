@@ -76,6 +76,23 @@ class TestGoBuild(unittest.TestCase):
             fips_backend=FipsBackend.boringcrypto,
         )
 
+    def test_fips140(self):
+        go_build(self.ctx_mock, "main.go", env={"CGO_ENABLED": "0"}, fips_backend=FipsBackend.fips140)
+
+        self.bazel_mock.assert_called_once_with(
+            "run",
+            "@rules_go//go",
+            "--",
+            "-C",
+            os.getcwd(),
+            "build",
+            "-trimpath",
+            "main.go",
+            capture_stderr=False,
+            env={"CGO_ENABLED": "0", "GOFIPS140": "certified"},
+            fips_backend=FipsBackend.fips140,
+        )
+
     @patch.dict("os.environ", {"GOOS": "linux"})
     def test_msgo_linux(self):
         go_build(

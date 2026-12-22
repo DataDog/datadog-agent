@@ -6,7 +6,7 @@ from invoke import MockContext
 from tasks.flavor import FipsBackend
 from tasks.loader import build
 
-FIPS_TAGS = {"goexperiment.systemcrypto", "requirefips"}
+FIPS_TAGS = {"fips140"}
 
 
 @patch("tasks.loader.get_build_flags", return_value=("ld", "gc", {}))
@@ -17,7 +17,7 @@ class TestLoaderBuild(unittest.TestCase):
         return go_build.call_args.kwargs["build_tags"]
 
     def test_fips_build_has_fips_tags(self, go_build, _):
-        tags = self.build_tags(go_build, FipsBackend.msgo)
+        tags = self.build_tags(go_build, FipsBackend.fips140)
         for tag in FIPS_TAGS:
             self.assertIn(tag, tags)
 

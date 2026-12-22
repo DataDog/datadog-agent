@@ -316,9 +316,9 @@ if windows_target?
   end
 
   raise_if_fips_symbol_not_found = Proc.new { |symbols|
-    count = symbols.scan("github.com/microsoft/go-crypto-winnative").count()
+    count = symbols.scan("crypto/internal/fips140").count()
     if count == 0
-      raise FIPSSymbolsNotFound.new("Expected to find symbol 'github.com/microsoft/go-crypto-winnative' but no symbol was found.")
+      raise FIPSSymbolsNotFound.new("Expected to find symbol 'crypto/internal/fips140' but no symbol was found.")
     end
   }
 
@@ -327,7 +327,7 @@ if windows_target?
     inspect_binary(bin, go_command: "version -m", &raise_if_forbidden_module_found)
 
     if fips_mode?
-      # Check that CNG symbols are present
+      # Check that the upstream Go FIPS 140-3 module is present
       inspect_binary(bin, &raise_if_fips_symbol_not_found)
     end
 

@@ -341,11 +341,11 @@ def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) ->
     💡 Mirrors `omnibazel_flags` in omnibus/lib/ostools.rb.
     """
     flags = []
-    if fips_backend == FipsBackend.msgo:
+    if fips_backend in (FipsBackend.msgo, FipsBackend.fips140):
         flags.append(f"--platforms=//bazel/platforms:{platform.system().lower()}_{Arch.local().bazel_cpu}_fips")
     elif (agent_flavor := os.environ.get("AGENT_FLAVOR")) == "fips":
         raise ValueError(
-            f"AGENT_FLAVOR=fips but fips_backend=FipsBackend.{fips_backend}: missing fips_backend=FipsBackend.msgo?"
+            f"AGENT_FLAVOR=fips but fips_backend=FipsBackend.{fips_backend}: missing fips_backend=FipsBackend.fips140?"
         )
     elif fips_backend == FipsBackend.boringcrypto:
         flags.append("--@rules_go//go/toolchain:sdk_name=boringcrypto")
