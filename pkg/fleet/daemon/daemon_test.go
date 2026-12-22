@@ -540,7 +540,7 @@ func TestRefreshStateRunningVersions(t *testing.T) {
 			bm:         bm,
 		}
 		i.Start(context.Background())
-		defer i.Stop()
+		defer i.Stop(t.Context())
 
 		// Call refreshState to trigger the state update
 		i.daemonImpl.refreshState(context.Background())
@@ -620,7 +620,7 @@ func TestRefreshStateRunningConfigVersion(t *testing.T) {
 			bm:         bm,
 		}
 		i.Start(context.Background())
-		defer i.Stop()
+		defer i.Stop(t.Context())
 
 		daemon.refreshState(context.Background())
 

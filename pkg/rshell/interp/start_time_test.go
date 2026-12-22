@@ -6,6 +6,7 @@
 package interp
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"testing/synctest"
