@@ -20,27 +20,6 @@ func testTukeyBiweightDetector() *TukeyBiweightDetector {
 	return NewTukeyBiweightDetector(DefaultTukeyBiweightConfig())
 }
 
-// TestTukeyBiweight_RegisteredInCatalog verifies the Tukey biweight detector
-// is reachable from defaultCatalog() under its expected name and that the
-// catalog factory produces a *TukeyBiweightDetector. The default-enabled guard
-// for all experimental finalist detectors lives in component_catalog_test.go.
-func TestTukeyBiweight_RegisteredInCatalog(t *testing.T) {
-	cat := defaultCatalog()
-	var found *componentEntry
-	for i := range cat.entries {
-		if cat.entries[i].name == "tukey_biweight" {
-			found = &cat.entries[i]
-			break
-		}
-	}
-	require.NotNil(t, found, "tukey_biweight entry must exist in the catalog")
-	require.Equal(t, componentDetector, found.kind)
-
-	instance := found.factory(found.defaultConfig)
-	_, ok := instance.(*TukeyBiweightDetector)
-	require.True(t, ok, "factory must produce *TukeyBiweightDetector")
-}
-
 // TestTukeyBiweight_IncrementalMatchesBatch verifies that streaming advances
 // are equivalent to one batch replay over the same points. The engine can
 // advance detectors incrementally in production, so finalist detectors must
@@ -54,7 +33,7 @@ func TestTukeyBiweight_IncrementalMatchesBatch(t *testing.T) {
 
 	const end = 180
 	values := make([]float64, end)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		values[i] = 10 + 0.5*rng.NormFloat64()
 	}
 	for i := 100; i < end; i++ {
@@ -233,7 +212,7 @@ func TestTukeyBiweight_NoFireOnStableGaussian(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(42)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		v := 10 + 0.5*rng.NormFloat64()
 		storage.Add("ns", "metric", v, int64(i+1), nil)
 	}
@@ -254,10 +233,10 @@ func TestTukeyBiweight_FiresOnLevelShift(t *testing.T) {
 	rng := rand.New(rand.NewSource(42)) //nolint:gosec // deterministic test seed
 
 	const shiftStart = 101
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		storage.Add("ns", "metric", 10+0.5*rng.NormFloat64(), int64(i+1), nil)
 	}
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		storage.Add("ns", "metric", 15+0.5*rng.NormFloat64(), int64(shiftStart+i), nil)
 	}
 
@@ -359,7 +338,7 @@ func TestTukeyBiweight_NoFireOnLinearTrend(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(11)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		v := 0.01*float64(i) + 0.05*rng.NormFloat64()
 		storage.Add("ns", "metric", v, int64(i+1), nil)
 	}
@@ -382,11 +361,11 @@ func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 	// Synthetic bimodal: 40 points at 0, 40 points at 10. No noise.
 	points := make([]observer.Point, 0, 80)
 	ts := int64(1)
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		points = append(points, observer.Point{Timestamp: ts, Value: 0})
 		ts++
 	}
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		points = append(points, observer.Point{Timestamp: ts, Value: 10})
 		ts++
 	}
@@ -422,9 +401,9 @@ func TestTukeyBiweight_RemoveSeries(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	// Three series, each populated with enough points to allocate state.
-	for s := 0; s < 3; s++ {
+	for s := range 3 {
 		name := "metric" + string(rune('A'+s))
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			storage.Add("ns", name, float64(i), int64(i+1), nil)
 		}
 	}
@@ -457,7 +436,7 @@ func TestTukeyBiweight_ScoreEveryAmortization(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	const n = 200
-	for i := 0; i < n; i++ {
+	for i := range n {
 		storage.Add("ns", "metric", 7.0, int64(i+1), nil)
 	}
 
@@ -524,7 +503,7 @@ func TestTukeyBiweight_NoNewDataNoWork(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(13)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		storage.Add("ns", "metric", 10+0.5*rng.NormFloat64(), int64(i+1), nil)
 	}
 
@@ -549,7 +528,7 @@ func TestTukeyBiweight_NoNewDataNoWork(t *testing.T) {
 func TestTukeyBiweight_Reset(t *testing.T) {
 	d := testTukeyBiweightDetector()
 	storage := newDetectorTestStorage()
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		storage.Add("ns", "metric", float64(i), int64(i+1), nil)
 	}
 	d.Detect(storage, 80, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})

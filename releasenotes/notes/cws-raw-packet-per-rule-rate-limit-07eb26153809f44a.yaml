@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Workload Protection: a ``packet.filter`` rule that matches a lot of traffic no longer
+    hides the matches of the other packet rules. Each rule now gets its own rate limit,
+    set by ``event_monitoring_config.network.raw_packet.limiter_rate`` (10 packets per
+    second by default), instead of all rules sharing that budget on the host.

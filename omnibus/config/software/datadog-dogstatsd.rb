@@ -56,6 +56,9 @@ build do
       :live_stream => Omnibus.logger.live_stream(:info)
     mkdir "#{install_dir}/run"
     mkdir "#{install_dir}/scripts"
+    # Lets the binary resolve its install root from its own location instead of
+    # falling back to /opt/datadog-agent, which is the full Agent's.
+    command "touch #{install_dir}/.install_root"
     project.extra_package_file '/etc/init/datadog-dogstatsd.conf'
     project.extra_package_file '/lib/systemd/system/datadog-dogstatsd.service'
   elsif windows_target?

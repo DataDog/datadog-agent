@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -86,9 +87,14 @@ func enabledProbes(c *config.Config, runtimeTracer, coreTracer, natFromConntrack
 			enableProbe(enabled, probes.ProtocolClassifierTLSClientSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSHelloContinuationSocketFilter)
+			enableProbe(enabled, probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter)
+			enableProbe(enabled, probes.ProtocolClassifierTLSClientHelloGroupsSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierQueuesSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierDBsSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierGRPCSocketFilter)
+			if quic.Supported(c) {
+				enableProbe(enabled, probes.ProtocolClassifierQUICSocketFilter)
+			}
 			if !natFromConntrack {
 				enableProbe(enabled, netDevQueue)
 			}
@@ -217,6 +223,22 @@ func protocolClassificationTailCalls() []manager.TailCallRoute {
 			Key:           netebpf.ClassificationTLSHelloContinuation,
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				EBPFFuncName: probes.ProtocolClassifierTLSHelloContinuationSocketFilter,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSServerHelloContinuation,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSClientHelloGroups,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: probes.ProtocolClassifierTLSClientHelloGroupsSocketFilter,
 				UID:          probeUID,
 			},
 		},

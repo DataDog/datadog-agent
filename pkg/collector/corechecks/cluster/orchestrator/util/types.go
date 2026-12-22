@@ -210,4 +210,18 @@ const (
 	VpaGroup = "autoscaling.k8s.io"
 	// VpaVersion is the API version for VerticalPodAutoscaler resources
 	VpaVersion = "v1"
+
+	// ValidatingWebhookConfigurationName is the resource name for Kubernetes ValidatingWebhookConfigurations
+	ValidatingWebhookConfigurationName = "validatingwebhookconfigurations"
+	// ValidatingWebhookConfigurationGroup is the API group for ValidatingWebhookConfiguration resources
+	ValidatingWebhookConfigurationGroup = "admissionregistration.k8s.io"
+	// ValidatingWebhookConfigurationVersion is the API version for ValidatingWebhookConfiguration resources
+	ValidatingWebhookConfigurationVersion = "v1"
+
+	// MutatingWebhookConfigurationName is the resource name for Kubernetes MutatingWebhookConfigurations
+	MutatingWebhookConfigurationName = "mutatingwebhookconfigurations"
+	// MutatingWebhookConfigurationGroup is the API group for MutatingWebhookConfiguration resources
+	MutatingWebhookConfigurationGroup = "admissionregistration.k8s.io"
+	// MutatingWebhookConfigurationVersion is the API version for MutatingWebhookConfiguration resources
+	MutatingWebhookConfigurationVersion = "v1"
 )

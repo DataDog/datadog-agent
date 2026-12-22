@@ -8,6 +8,43 @@ eBPF changes).
   case's connection. Give each case its own port, and show a new test fails against a deliberately
   broken implementation before trusting it.
 
+## Direct BTF loads vs probe-read helpers
+
+- **Direct loads (`sk->sk_family`) are valid only on BTF-typed pointers:** arguments and return values
+  of fentry/fexit, `tp_btf`, LSM and iterator programs, and pointers loaded directly from them (such as
+  `skb->sk`), plus BTF pointers that helpers return (`bpf_skc_to_tcp_sock`). They're still
+  CO-RE-relocated through `vmlinux.h`, and the verifier makes them `BPF_PROBE_MEM` loads, so a fault
+  reads as 0. Program-context fields (`__sk_buff`, `bpf_sock_ops`, `bpf_sock`) are also read directly;
+  the verifier rewrites those accesses, and probe reads there are wrong or not allowed.
+- **Use the probe-read helpers** (`BPF_CORE_READ_INTO`, `bpf_probe_read_kernel`) for everything else:
+  kprobe and `raw_tracepoint` arguments; pointers from a map, a probe read or `PT_REGS`; `void *`;
+  non-struct memory such as packet bytes behind `skb->head`; and fields past the end of the
+  verifier-tracked type, such as `inet_sock` or `tcp_sock` fields through a `struct sock *`. For
+  `tcp_sock`, use `tcp_sk_btf()` (`bpf_skc_to_tcp_sock`); it returns NULL below 5.9 or when `sk` isn't
+  a full TCP socket, and the `handle_*_btf` callers then fall back to probe reads.
+- **Data already on the BPF stack** needs no helper: assign it, or use `copy_in6_addr_from_stack`.
+- **Follow the existing pattern.** Shared bodies take a compile-time `const bool btf` and read through
+  `BTF_OR_PROBE_READ(btf, fn, ...)`, which names `fn##_btf` in every CO-RE build and only `fn`
+  otherwise (see `__read_conn_tuple_partial`, `__sk_buff_to_tuple`, `__handle_retransmit`,
+  `__get_tcp_failure`). So the `*_btf` readers in `sock.h`, `netns.h`, `skb.h` and `tracer/stats.h`
+  must exist in every CO-RE object, gated by `COMPILE_CORE` only. `tcp_sk_btf()` and the
+  `handle_*_btf` wrappers in `tracer/stats.h` are also gated by `SOCK_PTR_IS_BTF`, which only
+  `co-re/tracer-fentry.c` defines. Choose the variant per call site, not per object: the kprobe and
+  `raw_tracepoint` programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
+  `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
+- **A wrong direct load is caught only at load time, and may be silent.** The fentry tracer falls back
+  to kprobe when `network_config.allow_kprobe_fallback` is on (the default), and a rejected
+  `tp_btf/net_dev_queue` retries as a raw tracepoint, each leaving only a warning. With the fallback
+  off, a fentry rejection stops the network tracer from starting, as it does for the kprobe CO-RE and
+  SK tracers.
+- **Check that the program you changed actually loaded** (`bpftool prog show`), not just that the
+  tracer started. Config decides which programs load (`enabledPrograms` in `fentry/probes.go`,
+  `enabledProbes` in `kprobe/config.go`). For example, `net_dev_queue` doesn't load while the
+  conntracker's NAT map is shared, which is the default.
+- **Prove the objects you didn't mean to change didn't.** Disassemble the network objects before and
+  after (`llvm-objdump -d`). Neutral-looking refactors can still shuffle clang's stack slots and branch
+  order.
+
 ## Performance claims
 
 The general rules are in `pkg/ebpf/AGENTS.md`. For network probes, also:

@@ -100,6 +100,38 @@ func TestUseEndpointSlices(t *testing.T) {
 			use, found := cache.Cache.Get(endpointSlicesCacheKey)
 			assert.True(t, found)
 			assert.Equal(t, tt.expectedResult, use.(bool))
+			assert.Zero(t, cache.Cache.Items()[endpointSlicesCacheKey].Expiration, "the result must not expire")
 		})
 	}
 }
+
+func TestUseEndpointSlicesCached(t *testing.T) {
+	tests := []struct {
+		name          string
+		configEnabled bool
+		cached        *bool
+		expected      bool
+	}{
+		{name: "config disabled", configEnabled: false, cached: nil, expected: false},
+		{name: "config disabled ignores cache", configEnabled: false, cached: ptrBool(true), expected: false},
+		{name: "nothing cached defaults to true", configEnabled: true, cached: nil, expected: true},
+		{name: "cached true", configEnabled: true, cached: ptrBool(true), expected: true},
+		{name: "cached false", configEnabled: true, cached: ptrBool(false), expected: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cache.Cache.Delete(endpointSlicesCacheKey)
+			defer cache.Cache.Delete(endpointSlicesCacheKey)
+
+			pkgconfigsetup.Datadog().Set("kubernetes_use_endpoint_slices", tt.configEnabled, pkgconfigmodel.SourceFile)
+			if tt.cached != nil {
+				cache.Cache.Set(endpointSlicesCacheKey, *tt.cached, time.Hour)
+			}
+
+			assert.Equal(t, tt.expected, UseEndpointSlicesCached())
+		})
+	}
+}
+
+func ptrBool(b bool) *bool { return &b }

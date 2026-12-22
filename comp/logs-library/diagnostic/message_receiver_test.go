@@ -65,7 +65,7 @@ func TestFilterAll(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test1", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test1", "1", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test2", "a", "b", "service_c"), []byte("a"), "")
@@ -85,7 +85,7 @@ func TestFilterTypeAndSource(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "1", "2", "service_b"), []byte("a"), "")
 	}
@@ -103,7 +103,7 @@ func TestFilterTypeAndService(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "1", "2", "service_b"), []byte("a"), "")
 	}
@@ -121,7 +121,7 @@ func TestFilterSourceAndService(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "1", "2", "service_b"), []byte("a"), "")
 	}
@@ -139,7 +139,7 @@ func TestFilterName(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test1", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test2", "a", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test2", "b", "2", "service_c"), []byte("a"), "")
@@ -157,7 +157,7 @@ func TestFilterSource(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "a", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "b", "2", "service_c"), []byte("a"), "")
@@ -175,7 +175,7 @@ func TestFilterType(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "a", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "b", "2", "service_c"), []byte("a"), "")
@@ -193,7 +193,7 @@ func TestFilterService(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "a", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "b", "2", "service_c"), []byte("a"), "")
@@ -211,7 +211,7 @@ func TestNoFilters(t *testing.T) {
 	b := NewBufferedMessageReceiver(nil, getNewHostname("unknown"), getTestConfig(t))
 	b.SetEnabled(true)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b.HandleMessage(newMessage("test", "a", "b", "service_a"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "a", "2", "service_b"), []byte("a"), "")
 		b.HandleMessage(newMessage("test", "b", "2", "service_c"), []byte("a"), "")
@@ -268,7 +268,7 @@ func readFilteredLines(t *testing.T, b *BufferedMessageReceiver, filters *Filter
 	defer close(done)
 	lineChan := b.Filter(filters, done)
 
-	for i := 0; i < expectedLineCount; i++ {
+	for range expectedLineCount {
 		msg := <-lineChan
 		assert.NotEqual(t, "", msg)
 	}

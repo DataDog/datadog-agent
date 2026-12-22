@@ -65,8 +65,7 @@
                 }
               },
               "f": {
-                "type": "func(int) string",
-                "notCapturedReason": "unimplemented"
+                "type": "func(int) string"
               }
             }
           },

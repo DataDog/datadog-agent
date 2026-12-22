@@ -65,10 +65,17 @@ type injectorModule struct {
 	driverVersion string
 }
 
-// versionedGauge binds a counter to the series of its gauge for the current driver version.
+// versionedGauge binds a counter to the series of its gauge for the current driver version and
+// labelValues, the values of the gauge's other labels.
 type versionedGauge struct {
-	gauge   telemetry.Gauge
-	counter *telemetry.SimpleGauge
+	gauge       telemetry.Gauge
+	labelValues []string
+	counter     *telemetry.SimpleGauge
+}
+
+// labels returns the values of all the gauge's labels for version.
+func (g versionedGauge) labels(version string) []string {
+	return append([]string{version}, g.labelValues...)
 }
 
 // Register registers the endpoint for this module
@@ -134,6 +141,10 @@ func (m *injectorModule) GetStats() map[string]interface{} {
 		"processes_skipped_signature_policy":         m.counters.ProcessesSkippedSignaturePolicy.Get(),
 		"processes_signature_policy_unknown":         m.counters.ProcessesSignaturePolicyUnknown.Get(),
 		"processes_skipped_short_name":               m.counters.ProcessesSkippedShortName.Get(),
+		"crashes_during_injection_loader_error":      m.counters.CrashesDuringInjectionLoaderError.Get(),
+		"crashes_during_injection_access_denied":     m.counters.CrashesDuringInjectionAccessDenied.Get(),
+		"crashes_during_injection_terminated":        m.counters.CrashesDuringInjectionTerminated.Get(),
+		"crashes_during_injection_other":             m.counters.CrashesDuringInjectionOther.Get(),
 	}
 }
 
@@ -263,6 +274,16 @@ func (m *injectorModule) initializeMetrics() {
 	m.newVersionedGauge(&m.counters.ProcessesSkippedShortName,
 		subsystem, "processes_skipped_short_name",
 		"Number of processes skipped because their image path kept an 8.3 short name")
+
+	// v4 counters: crashes during injection by exit class, one series per class. They remain 0
+	// against drivers older than V4.
+	crashesByExitClass := m.telemetry.NewGauge(subsystem, "crashes_during_injection_by_exit_class",
+		[]string{"ddinjector_version", "exit_class"},
+		"Number of crashes observed during injection, by exit class")
+	m.bindVersionedGauge(crashesByExitClass, &m.counters.CrashesDuringInjectionLoaderError, "loader_error")
+	m.bindVersionedGauge(crashesByExitClass, &m.counters.CrashesDuringInjectionAccessDenied, "access_denied")
+	m.bindVersionedGauge(crashesByExitClass, &m.counters.CrashesDuringInjectionTerminated, "terminated")
+	m.bindVersionedGauge(crashesByExitClass, &m.counters.CrashesDuringInjectionOther, "other")
 }
 
 // Describe implements prometheus.Collector - no-op for dynamic metrics
@@ -330,8 +351,15 @@ func (m *injectorModule) Collect(_ chan<- prometheus.Metric) {
 // series for the current version.
 func (m *injectorModule) newVersionedGauge(counter *telemetry.SimpleGauge, subsystem, name, help string) {
 	gauge := m.telemetry.NewGauge(subsystem, name, []string{"ddinjector_version"}, help)
-	*counter = gauge.WithValues(m.driverVersion)
-	m.gauges = append(m.gauges, versionedGauge{gauge: gauge, counter: counter})
+	m.bindVersionedGauge(gauge, counter)
+}
+
+// bindVersionedGauge binds counter to the series of gauge for the current driver version and
+// labelValues. gauge's first label must be ddinjector_version, followed by one label per value.
+func (m *injectorModule) bindVersionedGauge(gauge telemetry.Gauge, counter *telemetry.SimpleGauge, labelValues ...string) {
+	g := versionedGauge{gauge: gauge, labelValues: labelValues, counter: counter}
+	*counter = gauge.WithValues(g.labels(m.driverVersion)...)
+	m.gauges = append(m.gauges, g)
 }
 
 // setDriverVersion rebinds the counters to the series of version, deleting the series of the
@@ -342,8 +370,8 @@ func (m *injectorModule) setDriverVersion(version string) {
 		return
 	}
 	for _, g := range m.gauges {
-		g.gauge.Delete(m.driverVersion)
-		*g.counter = g.gauge.WithValues(version)
+		g.gauge.Delete(g.labels(m.driverVersion)...)
+		*g.counter = g.gauge.WithValues(g.labels(version)...)
 	}
 	m.driverVersion = version
 }

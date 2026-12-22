@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The Private Action Runner startup gate (phone home) now supports Windows
+    hosts in split mode. The core Agent talks to ``dd-procmgrd`` over its named
+    pipe and starts ``par-control`` once Remote Configuration authorizes it.

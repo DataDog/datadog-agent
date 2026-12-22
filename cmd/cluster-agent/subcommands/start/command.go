@@ -35,7 +35,6 @@ import (
 	collectorimpl "github.com/DataDog/datadog-agent/comp/collector/collector/impl"
 	"github.com/DataDog/datadog-agent/comp/core"
 	agenttelemetryfx "github.com/DataDog/datadog-agent/comp/core/agenttelemetry/fx"
-	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	adfx "github.com/DataDog/datadog-agent/comp/core/autodiscovery/fx"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -80,9 +79,10 @@ import (
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroutefx "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/appsec"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 
 	adproviders "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
+	instrumentationbundle "github.com/DataDog/datadog-agent/comp/instrumentation"
+	instrumentationstore "github.com/DataDog/datadog-agent/comp/instrumentation/common"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	metadatarunner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
 	metadatarunnerfx "github.com/DataDog/datadog-agent/comp/metadata/runner/fx"
@@ -107,7 +107,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/provider"
 	pkgclusterchecks "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks"
-	instrumentationhandlers "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation/handlers"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeactions"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeinfo"
 	clusteragentMetricsStatus "github.com/DataDog/datadog-agent/pkg/clusteragent/metricsstatus"
@@ -158,11 +158,13 @@ import (
 
 	corecheckLoader "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/gputopology"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/helm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/kubernetesapiserver"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulerevents"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulergoodput"
 	"github.com/DataDog/datadog-agent/pkg/collector/python"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 
@@ -200,6 +202,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					AgentType:  workloadmeta.ClusterAgent,
 				}), // TODO(components): check what this must be for cluster-agent-cloudfoundry
 				fx.Supply(autoscalinggate.New()),
+				fx.Supply(gputopologygate.New()),
 				fx.Supply(context.Background()),
 				localTaggerfx.Module(),
 				workloadfilterfx.Module(),
@@ -239,9 +242,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					return option.None[serializer.MetricSerializer]()
 				}),
 				adfx.Module(),
-				// both concrete and interface typs of service store are needed.
-				fx.Provide(instrumentationhandlers.NewServiceCheckTemplateStore),
-				fx.Provide(func(s *instrumentationhandlers.ServiceCheckTemplateStore) adtypes.ServiceTracker { return s }),
+				instrumentationbundle.Bundle(),
 				rcservicefx.Module(),
 				rcstatusfx.Module(),
 				rctelemetryreporterfx.Module(),
@@ -326,11 +327,15 @@ func start(log log.Component,
 	eventPlatform eventplatform.Component,
 	healthPlatform healthplatformdef.Component,
 	autoscalingGate *autoscalinggate.Gate,
-	serviceTemplateStore *instrumentationhandlers.ServiceCheckTemplateStore,
+	serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore,
+	checkStore *instrumentationstore.CheckStore,
+	apmTargetStore *instrumentationstore.APMTargetStore,
+	instrHandlers instrumentationstore.Handlers,
 	refreshTaggerGlobalTags option.Option[func(context.Context)],
 	helmactions helmactions.Component,
 	kubeActions kubeactionscomp.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
+	gpuTopologyGate *gputopologygate.Gate,
 ) error {
 	stopCh := make(chan struct{})
 
@@ -442,10 +447,11 @@ func start(log log.Component,
 	eventBroadcaster.StartRecordingToSink(&corev1.EventSinkImpl{Interface: apiCl.Cl.CoreV1().Events("")})
 	eventRecorder := eventBroadcaster.NewRecorder(scheme.Scheme, v1.EventSource{Component: "datadog-cluster-agent"})
 
-	apmTargetStore := instrumentationhandlers.NewAPMTargetStore()
-	var instrHandlers []instrumentation.Handler
 	if config.GetBool("instrumentation_crd_controller.enabled") {
-		instrHandlers = setupInstrumentationCRDHandler(le, ac, serviceTemplateStore, apmTargetStore)
+		// Resolving this after the API client is ready also caches it for the checks
+		// handler, which only reads the cached value so admission never blocks.
+		useEndpointSlices := apiserver.UseEndpointSlices()
+		setupInstrumentationCRDHandler(ac, checkStore, serviceTemplateStore, useEndpointSlices)
 	} else {
 		pkglog.Debug("DatadogInstrumentation CRD controller is disabled")
 	}
@@ -462,8 +468,6 @@ func start(log log.Component,
 		WorkloadMeta:                wmeta,
 		StopCh:                      stopCh,
 		DatadogClient:               dc,
-		InstrumentationHandlers:     instrHandlers,
-		Telemetry:                   telemetry,
 	}
 
 	if aggErr := controllers.StartControllers(&ctx); aggErr != nil {
@@ -577,7 +581,7 @@ func start(log log.Component,
 	}
 
 	// Set up check collector
-	registerChecks(wmeta, taggerComp, config, statusComponent, diagnoseComp, ipc)
+	registerChecks(wmeta, taggerComp, config, statusComponent, diagnoseComp, ipc, gpuTopologyGate)
 	ac.AddScheduler("check", pkgcollector.InitCheckScheduler(option.New(collector), demultiplexer, logReceiver, taggerComp, filterStore), true)
 
 	// start the autoconfig, this will immediately run any configured check
@@ -587,7 +591,7 @@ func start(log log.Component,
 
 	if config.GetBool("cluster_checks.enabled") {
 		// Start the cluster check Autodiscovery
-		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp)
+		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp, healthPlatform)
 		if err == nil {
 			api.ModifyAPIRouter(func(r *http.ServeMux) {
 				dcav1.InstallChecksEndpoints(r, clusteragent.ServerContext{ClusterCheckHandler: clusterCheckHandler})
@@ -880,20 +884,12 @@ func loopbackOnly(h http.Handler) http.HandlerFunc {
 	}
 }
 
-func setupInstrumentationCRDHandler(le *leaderelection.LeaderEngine, ac autodiscovery.Component, serviceTemplateStore *instrumentationhandlers.ServiceCheckTemplateStore, apmStore *instrumentationhandlers.APMTargetStore) []instrumentation.Handler {
-	checkStore := instrumentationhandlers.NewCheckStore()
-	instrHandlers := instrumentationhandlers.DefaultHandlers(&instrumentationhandlers.Deps{
-		IsLeader:                  le.IsLeader,
-		CheckStore:                checkStore,
-		ServiceCheckTemplateStore: serviceTemplateStore,
-		APMTargetStore:            apmStore,
-	})
-
+func setupInstrumentationCRDHandler(ac autodiscovery.Component, checkStore *instrumentationstore.CheckStore, serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore, useEndpointSlices bool) {
 	api.ModifyAPIRouter(func(r *http.ServeMux) {
 		dcav1.InstallInstrumentationChecksEndpoints(r, checkStore)
 	})
 
-	if apiserver.UseEndpointSlices() {
+	if useEndpointSlices {
 		epSlicesCRProvider, err := adproviders.NewKubeEndpointSlicesCRConfigProvider(serviceTemplateStore)
 		if err != nil {
 			pkglog.Warnf("Failed to create EndpointSlices CR config provider: %v", err)
@@ -901,11 +897,10 @@ func setupInstrumentationCRDHandler(le *leaderelection.LeaderEngine, ac autodisc
 			ac.AddConfigProvider(epSlicesCRProvider, true, 10*time.Second)
 		}
 	}
-	return instrHandlers
 }
 
-func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component) (*pkgclusterchecks.Handler, error) {
-	handler, err := pkgclusterchecks.NewHandler(ac, tagger)
+func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component, healthPlatform healthplatformdef.Component) (*pkgclusterchecks.Handler, error) {
+	handler, err := pkgclusterchecks.NewHandler(ac, tagger, healthPlatform)
 	if err != nil {
 		return nil, err
 	}
@@ -995,11 +990,13 @@ func initializeRemoteConfigClient(rcService rccomp.Component, config config.Comp
 	return rcClient, nil
 }
 
-func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component, statusComponent status.Component, diagnoseComp diagnose.Component, ipc ipc.Component) {
+func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component, statusComponent status.Component, diagnoseComp diagnose.Component, ipc ipc.Component, gpuTopologyGate *gputopologygate.Gate) {
 	corecheckLoader.RegisterCheck(kubernetesapiserver.CheckName, kubernetesapiserver.Factory(tagger))
 	corecheckLoader.RegisterCheck(ksm.CheckName, ksm.Factory(tagger, nil)) // wmeta is not used in KSM when running from cluster-agent, so we can pass nil here
 	corecheckLoader.RegisterCheck(helm.CheckName, helm.Factory())
 	corecheckLoader.RegisterCheck(orchestrator.CheckName, orchestrator.Factory(wlm, cfg, tagger))
 	corecheckLoader.RegisterCheck(schedulerevents.CheckName, schedulerevents.Factory(wlm, tagger, cfg))
+	corecheckLoader.RegisterCheck(gputopology.CheckName, gputopology.Factory(wlm, tagger, cfg, gpuTopologyGate))
+	corecheckLoader.RegisterCheck(schedulergoodput.CheckName, schedulergoodput.Factory(wlm, tagger, cfg))
 	corecheckLoader.RegisterCheck(agentprofiling.CheckName, agentprofiling.Factory(clusterAgentFlare.NewCreator(cfg, statusComponent, diagnoseComp, ipc), cfg))
 }

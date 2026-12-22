@@ -117,7 +117,7 @@ func TestPayloadsServiceChecks(t *testing.T) {
 func createServiceChecks(numberOfItem int) ServiceChecks {
 	var serviceCheckCollections []*servicecheck.ServiceCheck
 
-	for i := 0; i < numberOfItem; i++ {
+	for i := range numberOfItem {
 		serviceCheckCollections = append(serviceCheckCollections, createServiceCheck(strconv.Itoa(i)))
 	}
 	return ServiceChecks(serviceCheckCollections)
