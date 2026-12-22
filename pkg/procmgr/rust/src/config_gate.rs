@@ -517,8 +517,9 @@ impl GatedKeySpec {
         {
             return true;
         }
-        // Mirrors defaultDataPlaneWhenNotRunnable in pkg/config/setup: in a container, the
-        // default stays on only when the entrypoint starts ADP next to the core Agent
+        // Mirrors the container rule of defaultDataPlaneWhenNotRunnable in pkg/config/setup: in
+        // a container, the default stays on only when the entrypoint starts ADP next to the core
+        // Agent. Its binary check is left to the catalog's condition_path_exists.
         if self.kind == GatedKey::DataPlaneEnabled
             && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
             && env_bindings::env_var_value(DATA_PLANE_SUPERVISED_ENV).as_deref() != Some("true")
