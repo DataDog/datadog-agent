@@ -30,6 +30,7 @@ type MutatorConfig struct {
 	csiEnabled               bool
 	mode                     string
 	localServiceName         string
+	clusterDomain            string
 	traceAgentHostSocket     string
 	dogStatsDAgentHostSocket string
 	apmSocketFile            string
@@ -40,8 +41,9 @@ type MutatorConfig struct {
 }
 
 const (
-	apmSubdir = "apm"
-	dsdSubdir = "dsd"
+	apmSubdir            = "apm"
+	dsdSubdir            = "dsd"
+	defaultClusterDomain = "cluster.local."
 )
 
 // NewMutatorConfig instantiates the required settings for the mutator from the datadog config.
@@ -50,6 +52,7 @@ func NewMutatorConfig(datadogConfig config.Component) *MutatorConfig {
 		csiEnabled:               datadogConfig.GetBool("csi.enabled"),
 		mode:                     datadogConfig.GetString("admission_controller.inject_config.mode"),
 		localServiceName:         datadogConfig.GetString("admission_controller.inject_config.local_service_name"),
+		clusterDomain:            normalizeClusterDomain(datadogConfig.GetString("admission_controller.inject_config.cluster_domain")),
 		traceAgentHostSocket:     datadogConfig.GetString("trace_agent_host_socket_path"),
 		dogStatsDAgentHostSocket: datadogConfig.GetString("dogstatsd_host_socket_path"),
 		apmSocketFile:            filepath.Base(datadogConfig.GetString("apm_config.receiver_socket")),
@@ -92,11 +95,6 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, _ string, _ dynamic.Interface) (boo
 			},
 		}
 
-		agentHostServiceEnvVar = corev1.EnvVar{
-			Name:  agentHostEnvVarName,
-			Value: i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc.cluster.local",
-		}
-
 		defaultDdEntityIDEnvVar = corev1.EnvVar{
 			Name:  ddEntityIDEnvVarName,
 			Value: "",
@@ -130,7 +128,10 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, _ string, _ dynamic.Interface) (boo
 	case hostIP:
 		injectedConfig = mutatecommon.InjectEnv(pod, agentHostIPEnvVar)
 	case service:
-		injectedConfig = mutatecommon.InjectEnv(pod, agentHostServiceEnvVar)
+		injectedConfig = mutatecommon.InjectEnv(pod, corev1.EnvVar{
+			Name:  agentHostEnvVarName,
+			Value: i.serviceHost(),
+		})
 	case socket, csi:
 		useCSI := (mode == csi)
 		injectedVolumesOrVolumeMounts := i.injectSocketVolumes(pod, useCSI)
@@ -316,6 +317,53 @@ func (i *Mutator) injectSocketVolumes(pod *corev1.Pod, withCSI bool) bool {
 	}
 
 	return len(injectedVolNames) > 0 || injectedVolumeMount
+}
+
+// serviceHost returns the Kubernetes service hostname used for DD_AGENT_HOST in service mode.
+func (i *Mutator) serviceHost() string {
+	clusterDomain := i.config.clusterDomain
+	if clusterDomain == "" {
+		clusterDomain = defaultClusterDomain
+	}
+	return i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc." + clusterDomain
+}
+
+// normalizeClusterDomain trims whitespace and an optional leading dot, validates the domain labels,
+// preserves a single trailing dot for absolute FQDNs, and falls back to defaultClusterDomain if invalid.
+func normalizeClusterDomain(raw string) string {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), ".")
+	hasTrailingDot := strings.HasSuffix(trimmed, ".")
+	domain := strings.TrimSuffix(trimmed, ".")
+	if !isValidDNSDomain(domain) {
+		log.Warnf("Invalid admission_controller.inject_config.cluster_domain %q, falling back to %q", raw, defaultClusterDomain)
+		return defaultClusterDomain
+	}
+	if hasTrailingDot {
+		return domain + "."
+	}
+	return domain
+}
+
+func isValidDNSDomain(domain string) bool {
+	if len(domain) == 0 || len(domain) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+			if !isAlphaNum && c != '-' {
+				return false
+			}
+			if (i == 0 || i == len(label)-1) && c == '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // injectionMode returns the injection mode based on the global mode and pod labels
