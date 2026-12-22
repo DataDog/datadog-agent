@@ -46,7 +46,7 @@ func newObserverPipeline(
 		processingRules,
 		nil, // Tag filters are intake-only; AAD reads canonical Origin tags.
 		processor.PassthroughEncoder,
-		diagnostic.NewBufferedMessageReceiver(nil, hostname, cfg),
+		&diagnostic.NoopMessageReceiver{},
 		hostname,
 		pipelineMonitor,
 		pipelineID,

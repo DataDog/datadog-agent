@@ -124,6 +124,10 @@ type DeviceMetadata struct {
 	DeviceType     string       `json:"device_type,omitempty"`
 	AgentHostname  string       `json:"agent_hostname,omitempty"`
 	InventoryID    string       `json:"inventory_id,omitempty"`
+	// MetadataCollectedAt is the Unix time (seconds) of the poll the identity fields come from.
+	// Set only when they are the last known values of an unreachable device, unset when
+	// they were just collected.
+	MetadataCollectedAt int64 `json:"metadata_collected_at,omitempty"`
 }
 
 // DeviceOID device scan oid data

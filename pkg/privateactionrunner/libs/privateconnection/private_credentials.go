@@ -7,6 +7,9 @@ package privateconnection
 
 import (
 	"errors"
+	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 )
 
 type AuthType string
@@ -20,6 +23,22 @@ type PrivateCredentials struct {
 	Type        AuthType
 	Tokens      []PrivateCredentialsToken
 	HttpDetails HttpDetails
+	// OAuth2Refresh is set when Datadog lets this task refresh the connection's
+	// OAuth2 access token. Its values are never template variables.
+	OAuth2Refresh *OAuth2Refresh
+}
+
+// OAuth2Refresh is what a task needs to run an OAuth2 refresh_token grant and
+// return the token endpoint response sealed to Datadog.
+type OAuth2Refresh struct {
+	TokenURL         string
+	ClientID         string
+	Scope            string
+	ClientSecret     string
+	RefreshToken     string
+	NotAfter         time.Time
+	AccessTokenField string
+	ResultKey        encryptioncontext.ResponseKey
 }
 
 type PrivateCredentialsToken struct {
