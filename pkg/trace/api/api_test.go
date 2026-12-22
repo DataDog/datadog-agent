@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1496,6 +1498,68 @@ func TestHandleStats(t *testing.T) {
 		defer resp.Body.Close()
 
 		assert.Equal(t, http.StatusRequestTimeout, resp.StatusCode)
+	})
+}
+
+func TestHandleStatsDecodeBounds(t *testing.T) {
+	t.Run("string length beyond body", func(t *testing.T) {
+		rcv := newTestReceiverFromConfig(newTestReceiverConfig())
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		const declared = 256 << 20
+		payload := msgp.AppendMapHeader(nil, 1)
+		payload = msgp.AppendString(payload, "Hostname")
+		payload = append(payload, 0xdb) // str32
+		payload = binary.BigEndian.AppendUint32(payload, declared)
+		payload = append(payload, "host"...)
+
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+		runtime.ReadMemStats(&after)
+
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(declared/8))
+	})
+	t.Run("body over limit", func(t *testing.T) {
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = 16
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		payload, err := testutil.StatsPayloadSample().MarshalMsg(nil)
+		require.NoError(t, err)
+		require.Greater(t, int64(len(payload)), cfg.MaxRequestBytes)
+
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+	})
+	t.Run("body at limit", func(t *testing.T) {
+		p := testutil.StatsPayloadSample()
+		payload, err := p.MarshalMsg(nil)
+		require.NoError(t, err)
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = int64(len(payload))
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.True(t, proto.Equal(p, gotp), "payload did not match")
 	})
 }
 
