@@ -1,5 +1,6 @@
 ---
 fixes:
   - |
-    Fix Windows Agent MSI upgrades and uninstalls failing when a dependent service
-    stops while the installer is stopping Agent services.
+    Recover Windows Agent MSI upgrades and uninstalls when an Agent service stays
+    active after a failed or timed-out graceful stop, unless process termination is
+    disabled by TerminatePolicy.
