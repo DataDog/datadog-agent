@@ -1,15 +1,8 @@
-# The trace-agent microbenchmark suite. The image is built in-repo from
-# .gitlab/test/benchmarks/container by the manual build-benchmark-ci-images job below;
-# TRACE_AGENT_BENCHMARKS_CI_IMAGE pins the tag the benchmark job runs on. See README.md
-# for how to rebuild and repin it.
 variables:
   TRACE_AGENT_BENCHMARKS_CI_IMAGE: registry.ddbuild.io/ci/benchmarking-platform:trace-agent-microbenchmarks-163572896
 
-# Manual, on demand: run it on a branch pipeline, then repin TRACE_AGENT_BENCHMARKS_CI_IMAGE
-# above to the registry.ddbuild.io tag the job pushes (see README.md). Inlined from the
-# Benchmarking Platform's images/templates/gitlab/build-ci-images.template.yml instead of a
-# cross-project include: test_gitlab_compare_to runs with a single-project token that cannot
-# resolve private cross-project includes.
+# Inlined from benchmarking-platform-tools build-ci-images.template.yml: test_gitlab_compare_to's
+# single-project token cannot resolve private cross-project includes.
 build-benchmark-ci-images:
   id_tokens:
     DDSIGN_ID_TOKEN:
@@ -29,7 +22,7 @@ build-benchmark-ci-images:
   script:
     - cd .gitlab/test/benchmarks/container
     - METADATA_FILE=$(mktemp)
-    - docker buildx build --platform=linux/amd64 --label target=build --tag "$BASE_CI_IMAGE" --push --metadata-file "${METADATA_FILE}" . || (cp -r /var/log "$CI_PROJECT_DIR/log" && exit 1)
+    - docker buildx build --platform=linux/amd64 --label target=build --build-arg "CI_IMAGE_LINUX=$CI_IMAGE_LINUX" --tag "$BASE_CI_IMAGE" --push --metadata-file "${METADATA_FILE}" . || (cp -r /var/log "$CI_PROJECT_DIR/log" && exit 1)
     - ddsign sign "${BASE_CI_IMAGE}" --docker-metadata-file "${METADATA_FILE}"
   artifacts:
     name: "build-logs"
