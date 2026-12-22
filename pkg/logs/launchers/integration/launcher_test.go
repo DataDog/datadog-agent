@@ -831,12 +831,15 @@ func TestRunPathPermissions(t *testing.T) {
 	tests := []struct {
 		name     string
 		existing os.FileMode
+		file     bool
 		readOnly bool
 		want     os.FileMode
 	}{
 		{name: "created", want: 0750},
 		{name: "existing open to others", existing: 0755, want: 0750},
 		{name: "existing restricted", existing: 0700, want: 0700},
+		{name: "existing setgid", existing: os.ModeSetgid | 0755, want: os.ModeSetgid | 0750},
+		{name: "existing regular file", existing: 0644, file: true, want: 0644},
 		{name: "existing on read-only fs", existing: 0755, readOnly: true, want: 0755},
 	}
 	for _, tt := range tests {
@@ -847,7 +850,10 @@ func TestRunPathPermissions(t *testing.T) {
 			dir := filepath.Join(runPath, "integrations")
 
 			fs := afero.NewMemMapFs()
-			if tt.existing != 0 {
+			switch {
+			case tt.file:
+				require.NoError(t, afero.WriteFile(fs, dir, nil, tt.existing))
+			case tt.existing != 0:
 				require.NoError(t, fs.MkdirAll(dir, tt.existing))
 			}
 			if tt.readOnly {
@@ -858,7 +864,7 @@ func TestRunPathPermissions(t *testing.T) {
 
 			info, err := fs.Stat(dir)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, info.Mode().Perm())
+			assert.Equal(t, tt.want, info.Mode()&^os.ModeDir)
 		})
 	}
 }

@@ -116,14 +116,15 @@ func NewLauncher(fs afero.Fs, sources *sources.LogSources, integrationsLogsComp 
 // earlier version, since MkdirAll keeps the mode of an existing directory.
 func restrictRunPath(fs afero.Fs, runPath string) {
 	info, err := fs.Stat(runPath)
-	if err != nil {
+	if err != nil || !info.IsDir() {
 		return
 	}
-	perm := info.Mode().Perm()
-	if perm&0o007 == 0 {
+	mode := info.Mode()
+	if mode&0o007 == 0 {
 		return
 	}
-	if err := fs.Chmod(runPath, perm&^0o007); err != nil {
+	// Pass the full mode so setuid/setgid/sticky bits survive the chmod.
+	if err := fs.Chmod(runPath, mode&^0o007); err != nil {
 		ddLog.Warn("Unable to restrict permissions of integrations logs directory:", err)
 	}
 }
