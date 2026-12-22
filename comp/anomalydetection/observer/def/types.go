@@ -309,10 +309,6 @@ type LevelChangeEvidence struct {
 
 // AnomalyDebugInfo provides detailed information about why an anomaly was detected.
 type AnomalyDebugInfo struct {
-	// Failure rule identity and window, captured for output formatting.
-	FailureRule          string `json:"-"`
-	FailureWindowSeconds int64  `json:"-"`
-	FailureMinIntervals  int    `json:"-"`
 	// Baseline statistics
 	BaselineStart  int64   // timestamp of baseline period start
 	BaselineEnd    int64   // timestamp of baseline period end

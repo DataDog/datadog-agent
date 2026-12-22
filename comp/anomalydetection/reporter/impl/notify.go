@@ -655,9 +655,6 @@ func BuildChangeMessage(c observerdef.ActiveCorrelation, storage observerdef.Sto
 	for _, a := range c.Anomalies {
 		if IsLogDerivedAnomaly(a) {
 			anomalyLines = append(anomalyLines, "- "+logDerivedDescription(a, storage))
-		} else if a.Evidence == observerdef.EvidenceFailure && a.DebugInfo != nil && a.DebugInfo.FailureWindowSeconds > 0 {
-			// History-free failure evidence has no baseline; report the qualifying count.
-			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.0f errors in %ds", anomalyDisplayKey(a), a.DebugInfo.CurrentValue, a.DebugInfo.FailureWindowSeconds))
 		} else if a.DetectorName == "log_failure:scanmw" && a.LevelChange != nil && a.DebugInfo != nil {
 			display := anomalyDisplayKey(a)
 			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.2f/5s (baseline median: %.2f/5s, %.1f MADs)", display, a.LevelChange.AfterMedian, a.LevelChange.BeforeMedian, a.DebugInfo.DeviationSigma))
