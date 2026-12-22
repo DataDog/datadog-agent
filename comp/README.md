@@ -940,6 +940,13 @@ Package queryactions provides the Data Observability query actions component
 
 Package preflightmode pre-flights the Agent Data Plane (ADP).
 
+### [comp/dataplane/registrationcheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/dataplane/registrationcheck)
+
+*Datadog Team*: agent-data-plane
+
+Package registrationcheck warns when the core Agent hands DogStatsD to the
+Agent Data Plane (ADP) but ADP does not register with it.
+
 ### [comp/etw](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/etw)
 
 *Datadog Team*: windows-products

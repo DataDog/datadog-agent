@@ -1,0 +1,38 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl",
+    srcs = ["registrationcheck.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/dataplane/registrationcheck/impl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/def",
+        "//comp/core/log/def",
+        "//comp/core/remoteagentregistry/def",
+        "//comp/dataplane/registrationcheck/def",
+        "//comp/def",
+        "//comp/dogstatsd/config",
+        "//comp/healthplatform/issues/adpnotregistered",
+        "//comp/healthplatform/store/def",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["registrationcheck_test.go"],
+    embed = [":impl"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/mock",
+        "//comp/core/log/mock",
+        "//comp/core/remoteagentregistry/def",
+        "//comp/core/remoteagentregistry/mock",
+        "//comp/def",
+        "//comp/healthplatform/issues/adpnotregistered",
+        "//comp/healthplatform/store/mock",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

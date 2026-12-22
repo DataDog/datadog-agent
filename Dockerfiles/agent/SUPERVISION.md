@@ -54,7 +54,9 @@ service or `/etc/services.d/data-plane/down` holds it stopped. Every other launc
 use), and the experimental `simple-all-in-one` and `procmgr-all-in-one` entrypoints. The Windows
 container image doesn't set the variable either. An explicit `data_plane.enabled` always wins, for
 example `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container, or
-`DD_DATA_PLANE_ENABLED=false` to keep DogStatsD in the core Agent under `/init`.
+`DD_DATA_PLANE_ENABLED=false` to keep DogStatsD in the core Agent under `/init`. When
+`data_plane.enabled` is true, the core Agent logs a warning and reports an Agent Health issue if
+ADP doesn't register with it within five minutes.
 
 Commands started with `docker exec` or `kubectl exec` don't inherit the entrypoint's environment,
 so they don't see `DOCKER_DD_DATA_PLANE_SUPERVISED`. The DogStatsD diagnostic commands
