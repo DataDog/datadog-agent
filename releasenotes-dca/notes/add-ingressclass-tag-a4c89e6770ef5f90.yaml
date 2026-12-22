@@ -1,0 +1,4 @@
+---
+enhancements:
+  - |
+    The ``kubernetes_state.ingress.path`` and ``kubernetes_state.ingress.tls`` metrics now include an ``ingressclass`` tag, set to ``_default`` when the Ingress has no class, removing the need for a custom ``label_joins`` configuration.
