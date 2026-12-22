@@ -3,7 +3,7 @@
 # TRACE_AGENT_BENCHMARKS_CI_IMAGE pins the tag the benchmark job runs on. See README.md
 # for how to rebuild and repin it.
 variables:
-  TRACE_AGENT_BENCHMARKS_CI_IMAGE: registry.ddbuild.io/ci/benchmarking-platform:trace-agent-microbenchmarks-163556054
+  TRACE_AGENT_BENCHMARKS_CI_IMAGE: registry.ddbuild.io/ci/benchmarking-platform:trace-agent-microbenchmarks-163572896
 
 # Manual, on demand: run it on a branch pipeline, then repin TRACE_AGENT_BENCHMARKS_CI_IMAGE
 # above to the registry.ddbuild.io tag the job pushes (see README.md). Inlined from the
