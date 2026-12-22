@@ -25,6 +25,7 @@ import (
 func TestParsePod(t *testing.T) {
 	creationTimestamp := time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)
 	conditionTransitionTime := creationTimestamp.Add(30 * time.Second)
+	containerStartedAt := creationTimestamp.Add(time.Minute)
 	controller := true
 
 	pod := &corev1.Pod{
@@ -109,7 +110,7 @@ func TestParsePod(t *testing.T) {
 					ImageID:     "5dbe7e1b6b9c",
 					ContainerID: "docker://containerID",
 					Ready:       true,
-					State:       corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+					State:       corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(containerStartedAt)}},
 				},
 			},
 		},
@@ -175,6 +176,8 @@ func TestParsePod(t *testing.T) {
 	assert.Equal(t, map[string]string{"DD_ENV": "prod"}, container.EnvVars)
 	assert.True(t, container.State.Running)
 	assert.Equal(t, workloadmeta.ContainerStatusRunning, container.State.Status)
+	assert.Equal(t, containerStartedAt, container.State.StartedAt, "StartedAt should be reported as-is")
+	assert.True(t, container.State.CreatedAt.IsZero(), "CreatedAt should stay zero, the Kubernetes API does not report it")
 	assert.Equal(t, workloadmeta.ContainerHealthHealthy, container.State.Health)
 	assert.Equal(t, &podEntityID, container.Owner)
 	assert.Equal(t, workloadmeta.ContainerImage{

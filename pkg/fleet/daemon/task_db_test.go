@@ -6,11 +6,16 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
+
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
 func TestSetTaskState(t *testing.T) {
@@ -41,4 +46,62 @@ func TestSetTaskState(t *testing.T) {
 	assert.Len(t, tasks, 2)
 	assert.Equal(t, task1, tasks["test-package1"])
 	assert.Equal(t, task2, tasks["test-package2"])
+}
+
+func requireFileMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, want, info.Mode().Perm())
+}
+
+func TestTaskDBFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes do not apply on Windows")
+	}
+
+	t.Run("new database is owner-only", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "tasks.db")
+		db, err := newTaskDB(dbPath)
+		require.NoError(t, err)
+		defer db.Close()
+
+		requireFileMode(t, dbPath, 0600)
+	})
+
+	t.Run("existing database is restricted and keeps its tasks", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "tasks.db")
+		db, err := newTaskDB(dbPath)
+		require.NoError(t, err)
+		task := requestState{Package: "test-package", ID: "test-id", State: core.TaskState_DONE}
+		require.NoError(t, db.SetTaskState(task))
+		require.NoError(t, db.Close())
+		require.NoError(t, os.Chmod(dbPath, 0644))
+
+		db, err = newTaskDB(dbPath)
+		require.NoError(t, err)
+		defer db.Close()
+
+		requireFileMode(t, dbPath, 0600)
+		tasks, err := db.GetTasksState()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]requestState{"test-package": task}, tasks)
+	})
+
+	t.Run("symlink to a file outside the directory is not followed", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "target.db")
+		bdb, err := bbolt.Open(target, 0644, nil)
+		require.NoError(t, err)
+		require.NoError(t, bdb.Close())
+		require.NoError(t, os.Chmod(target, 0644))
+		dbPath := filepath.Join(t.TempDir(), "tasks.db")
+		require.NoError(t, os.Symlink(target, dbPath))
+
+		db, err := newTaskDB(dbPath)
+		if err == nil {
+			db.Close()
+		}
+		assert.Error(t, err)
+		requireFileMode(t, target, 0644)
+	})
 }

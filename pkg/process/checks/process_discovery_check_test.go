@@ -125,6 +125,28 @@ func TestProcessDiscoveryCheckChunking(t *testing.T) {
 	}
 }
 
+// TestProcessDiscoveryCheckRescrub checks that a process whose command line
+// changes between runs under the same pid and create time, as after an exec,
+// goes out scrubbed.
+func TestProcessDiscoveryCheckRescrub(t *testing.T) {
+	check, probe := processDiscoveryCheckWithMockProbe(t)
+	check.maxBatchSize = 10
+	now := time.Now().Unix()
+	probe.On("ProcessesByPID", mock.Anything, mock.Anything).
+		Return(map[int32]*procutil.Process{1: makeProcessWithCreateTime(1, "sh wrapper.sh", now)}, nil).Once()
+	probe.On("ProcessesByPID", mock.Anything, mock.Anything).
+		Return(map[int32]*procutil.Process{1: makeProcessWithCreateTime(1, "mysqld --password=hunter2", now)}, nil).Once()
+
+	for _, want := range [][]string{{"sh", "wrapper.sh"}, {"mysqld", "--password=********"}} {
+		result, err := check.Run(testGroupID(0), nil)
+		require.NoError(t, err)
+		require.Len(t, result.Payloads(), 1)
+		procs := result.Payloads()[0].(*model.CollectorProcDiscovery).ProcessDiscoveries
+		require.Len(t, procs, 1)
+		assert.Equal(t, want, procs[0].Command.Args)
+	}
+}
+
 func TestProcessDiscoveryChunking(t *testing.T) {
 	tests := []struct{ procs, chunkSize, expectedChunks int }{
 		{100, 10, 10}, // Normal behavior
@@ -183,4 +205,28 @@ func TestPidMapToProcDiscoveriesScrubbed(t *testing.T) {
 			assert.Equal(t, testCase.expected, rsul[0].Command.Args)
 		})
 	}
+}
+
+// TestProcessDiscoveryCheckAgesScrubber checks that a sensitive word added
+// after a process was first scrubbed hides its value once the cache resets.
+func TestProcessDiscoveryCheckAgesScrubber(t *testing.T) {
+	check, probe := processDiscoveryCheckWithMockProbe(t)
+	check.maxBatchSize = 10
+	proc := makeProcessWithCreateTime(1, "mysqld --user=root", time.Now().Unix())
+	probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(map[int32]*procutil.Process{1: proc}, nil)
+	run := func() []string {
+		result, err := check.Run(testGroupID(0), nil)
+		require.NoError(t, err)
+		require.Len(t, result.Payloads(), 1)
+		procs := result.Payloads()[0].(*model.CollectorProcDiscovery).ProcessDiscoveries
+		require.Len(t, procs, 1)
+		return procs[0].Command.Args
+	}
+
+	assert.Equal(t, []string{"mysqld", "--user=root"}, run())
+	check.scrubber.AddCustomSensitiveWords([]string{"user"})
+	for n := 2; n <= 25; n++ {
+		require.Equal(t, []string{"mysqld", "--user=root"}, run(), "run %d", n)
+	}
+	assert.Equal(t, []string{"mysqld", "--user=********"}, run(), "run 26")
 }
