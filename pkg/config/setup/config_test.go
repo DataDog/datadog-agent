@@ -2191,26 +2191,21 @@ func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
 }
 
-// In a container, ADP runs next to the core Agent only when the entrypoint starts it, which the
-// entrypoint signals with DOCKER_DD_DATA_PLANE_SUPERVISED. ENTRYPOINT=agent or a custom
-// `agent run` command runs only the core Agent, so the default must turn off there.
+// In Linux containers the default follows the image, like on hosts: on when ADP ships. The Windows
+// container image doesn't run the process manager, so the default turns off there.
 func TestSanitizeDataPlaneConfigInContainers(t *testing.T) {
 	tests := []struct {
-		name       string
-		goos       string
-		supervised bool
-		installed  bool
-		explicit   *bool // value set from file, nil leaves the default
-		wantValue  bool
+		name      string
+		goos      string
+		installed bool
+		explicit  *bool // value set from file, nil leaves the default
+		wantValue bool
 	}{
-		{name: "linux default stays on when the entrypoint starts ADP", goos: "linux", supervised: true, installed: true, wantValue: true},
-		{name: "linux default turns off when only the core Agent runs", goos: "linux", installed: true, wantValue: false},
-		{name: "linux default turns off when the image does not ship ADP", goos: "linux", supervised: true, wantValue: false},
-		// No Windows entrypoint sets the marker yet.
-		{name: "windows default turns off without the marker", goos: "windows", installed: true, wantValue: false},
-		// Helm and the Operator run ADP in its own container and set this explicitly.
-		{name: "explicit true is kept without the marker", goos: "linux", explicit: boolPtr(true), wantValue: true},
-		{name: "explicit false is kept with the marker", goos: "linux", supervised: true, installed: true, explicit: boolPtr(false), wantValue: false},
+		{name: "linux default stays on when the image ships ADP", goos: "linux", installed: true, wantValue: true},
+		{name: "linux default turns off when the image does not ship ADP", goos: "linux", wantValue: false},
+		{name: "linux explicit false is kept", goos: "linux", installed: true, explicit: boolPtr(false), wantValue: false},
+		{name: "windows default turns off", goos: "windows", installed: true, wantValue: false},
+		{name: "windows explicit true is kept", goos: "windows", installed: true, explicit: boolPtr(true), wantValue: true},
 	}
 
 	for _, tt := range tests {
@@ -2221,9 +2216,6 @@ func TestSanitizeDataPlaneConfigInContainers(t *testing.T) {
 				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
 			}
 			env := map[string]string{"DOCKER_DD_AGENT": "true"}
-			if tt.supervised {
-				env["DOCKER_DD_DATA_PLANE_SUPERVISED"] = "true"
-			}
 
 			sanitizeDataPlaneConfig(cfg, tt.goos, func(k string) string { return env[k] }, func() bool { return tt.installed })
 
