@@ -6,8 +6,13 @@ enhancements:
     k8s Service fronting a gateway collector, and ``otelcollector.gateway.destination``
     (``DD_OTELCOLLECTOR_GATEWAY_DESTINATION``), the k8s Service a collector forwards
     telemetry to. The converter sets them as ``gateway_service`` and
-    ``gateway_destination`` on the ``datadog`` extension it injects. In standalone
-    mode, the ``opamp`` extension it injects now reports
-    ``dd.otelcol.deployment_type``, ``dd.otelcol.gateway_service``,
-    ``dd.otelcol.gateway_destination`` and ``k8s.cluster.name`` as non-identifying
-    attributes.
+    ``gateway_destination`` on every ``datadog`` extension that leaves them unset,
+    including one declared in the collector config, as the Helm chart and Datadog
+    Operator gateway configs do. When a ``datadog`` extension is configured and
+    ``cluster_name`` is set, the converter also adds ``k8s.cluster.name`` to
+    ``service.telemetry.resource``, unless the config sets it already, so the
+    extension reports the cluster. The collector's internal telemetry gets this
+    attribute too. In standalone mode, the ``opamp`` extension the converter
+    injects now reports ``dd.otelcol.deployment_type``,
+    ``dd.otelcol.gateway_service``, ``dd.otelcol.gateway_destination`` and
+    ``k8s.cluster.name`` as non-identifying attributes.

@@ -1,0 +1,9 @@
+api_key: ggggg77777
+cluster_name: agent-cluster
+otelcollector:
+  converter:
+    features: [datadog]
+  gateway:
+    mode: true
+    service: monitoring/otel-agent-gateway-l2
+    destination: monitoring/otel-agent-gateway-l1

@@ -92,7 +92,7 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 					resolvedHostname = hostname
 				}
 			}
-			datadogConfig := map[string]any{
+			extension.Config = map[string]any{
 				"api": map[string]any{
 					"key":  c.coreConfig.GetString("api_key"),
 					"site": site,
@@ -101,16 +101,17 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 				"hostname":            resolvedHostname,
 				"installation_method": c.coreConfig.GetString("otelcollector.installation_method"),
 			}
-			if gatewayService := c.gatewayService(); gatewayService != "" {
-				datadogConfig["gateway_service"] = gatewayService
-			}
-			if gatewayDestination := c.gatewayDestination(); gatewayDestination != "" {
-				datadogConfig["gateway_destination"] = gatewayDestination
-			}
-			extension.Config = datadogConfig
 		}
 		addComponentToConfig(conf, extension)
 		c.addExtensionToPipeline(conf, extension)
+	}
+
+	// Give the datadog extension, whether added above or user-declared (as in the
+	// Helm and Operator default gateway configs), what Fleet Automation needs to
+	// place the collector in the gateway topology.
+	if c.coreConfig != nil {
+		c.setDatadogExtensionTopology(conf)
+		c.setTelemetryResourceClusterName(conf)
 	}
 
 	// The converter never adds the datadog extension in standalone mode, so any

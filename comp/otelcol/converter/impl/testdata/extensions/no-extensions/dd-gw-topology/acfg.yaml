@@ -1,4 +1,5 @@
 api_key: ggggg77777
+cluster_name: test-cluster
 otelcollector:
   converter:
     features: [pprof, zpages, health_check, datadog]

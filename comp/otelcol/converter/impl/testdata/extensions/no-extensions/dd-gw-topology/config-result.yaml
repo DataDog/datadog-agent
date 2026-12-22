@@ -20,6 +20,9 @@ extensions:
     gateway_destination: monitoring/otel-agent-gateway-l1
 
 service:
+  telemetry:
+    resource:
+      k8s.cluster.name: test-cluster
   extensions:
     [
       pprof/dd-autoconfigured,

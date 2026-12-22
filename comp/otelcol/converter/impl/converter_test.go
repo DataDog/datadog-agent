@@ -139,6 +139,20 @@ func TestConvert(t *testing.T) {
 			expectedResult: "extensions/no-extensions/dd-gw-topology/config-result.yaml",
 			agentConfig:    "extensions/no-extensions/dd-gw-topology/acfg.yaml",
 		},
+		// A user-declared datadog extension gets the gateway topology unless it sets
+		// it itself: wired as in the Helm gateway config, unwired as in the Operator's.
+		{
+			name:           "extensions/other-extensions/dd-gw-helm",
+			provided:       "extensions/other-extensions/dd-gw-helm/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-gw-helm/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-gw-helm/acfg.yaml",
+		},
+		{
+			name:           "extensions/reuse-unwired/dd-gw-operator",
+			provided:       "extensions/reuse-unwired/dd-gw-operator/config.yaml",
+			expectedResult: "extensions/reuse-unwired/dd-gw-operator/config-result.yaml",
+			agentConfig:    "extensions/reuse-unwired/dd-gw-operator/acfg.yaml",
+		},
 		{
 			name:           "extensions/other-extensions/datadog",
 			provided:       "extensions/other-extensions/datadog/config.yaml",
