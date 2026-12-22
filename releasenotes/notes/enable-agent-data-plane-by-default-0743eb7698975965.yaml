@@ -15,3 +15,9 @@ upgrade:
     (systemd, launchd, or the process manager on Windows). If you start the
     Agent with ``agent run`` outside those units, also start ADP, or set
     ``data_plane.enabled: false`` to keep DogStatsD in the core Agent.
+
+    On Windows, the process manager starts ADP as the Agent user. A host first
+    installed with a domain account on Agent 7.65 or earlier, then upgraded
+    without ``DDAGENTUSER_PASSWORD``, has no stored password for that account,
+    so ADP can't start and DogStatsD stops. Re-run the installer with
+    ``DDAGENTUSER_PASSWORD``, or set ``data_plane.enabled: false``.
