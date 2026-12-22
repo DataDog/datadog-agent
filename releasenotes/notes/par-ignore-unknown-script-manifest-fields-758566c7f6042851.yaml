@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Private Action Runner: Authored-script packages with unknown manifest
+    fields now load successfully, allowing compatibility with newer catalogs.
