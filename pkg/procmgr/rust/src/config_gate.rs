@@ -175,8 +175,6 @@ const SYSTEM_PROBE_EXTERNAL_KEY: &str = "system_probe_config.external";
 const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
 const DATA_PLANE_ENABLED_KEY: &str = "data_plane.enabled";
-const CONTAINERIZED_ENV: &str = "DOCKER_DD_AGENT";
-const DATA_PLANE_SUPERVISED_ENV: &str = "DOCKER_DD_DATA_PLANE_SUPERVISED";
 const COMPLIANCE_CONFIG_KEY: &str = "compliance_config.enabled";
 const OTELCOLLECTOR_ENABLED_KEY: &str = "otelcollector.enabled";
 const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
@@ -516,15 +514,6 @@ impl GatedKeySpec {
         ) && yaml.end_user_device_at_load(base_path).possibly()
         {
             return true;
-        }
-        // Mirrors the container rule of defaultDataPlaneWhenNotRunnable in pkg/config/setup: in
-        // a container, the default stays on only when the entrypoint starts ADP next to the core
-        // Agent. Its binary check is left to the catalog's condition_path_exists.
-        if self.kind == GatedKey::DataPlaneEnabled
-            && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
-            && env_bindings::env_var_value(DATA_PLANE_SUPERVISED_ENV).as_deref() != Some("true")
-        {
-            return false;
         }
         self.default
     }
@@ -2942,40 +2931,6 @@ process_config:
     fn data_plane_enabled_defaults_on() {
         let fx = Gate::new();
         let agent = fx.agent("# empty\n");
-        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
-    }
-
-    #[test]
-    fn data_plane_enabled_defaults_off_in_containers() {
-        let fx = Gate::new();
-        fx.env(CONTAINERIZED_ENV, "true");
-        let agent = fx.agent("# empty\n");
-        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
-    }
-
-    #[test]
-    fn data_plane_enabled_defaults_on_in_supervised_containers() {
-        let fx = Gate::new();
-        fx.env(CONTAINERIZED_ENV, "true");
-        fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
-        let agent = fx.agent("# empty\n");
-        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
-    }
-
-    #[test]
-    fn data_plane_enabled_explicit_false_wins_in_supervised_containers() {
-        let fx = Gate::new();
-        fx.env(CONTAINERIZED_ENV, "true");
-        fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
-        let agent = fx.agent("data_plane:\n  enabled: false\n");
-        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
-    }
-
-    #[test]
-    fn data_plane_enabled_explicit_true_wins_in_containers() {
-        let fx = Gate::new();
-        fx.env(CONTAINERIZED_ENV, "true");
-        let agent = fx.agent("data_plane:\n  enabled: true\n");
         fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
     }
 

@@ -216,10 +216,6 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
-    // Marks a containerized Agent.
-    "DOCKER_DD_AGENT",
-    // Set by the container entrypoints that start ADP next to the core Agent.
-    "DOCKER_DD_DATA_PLANE_SUPERVISED",
 ];
 
 /// Environment variables that influence gate or logging resolution, for harnesses that

@@ -1,11 +1,14 @@
 ---
 upgrade:
   - |
-    The Agent container image now enables Agent Data Plane (ADP) by default
-    when its entrypoint starts ADP next to the core Agent: the default s6
-    ``/init``, ``ENTRYPOINT=s6-all-in-one``, ``ENTRYPOINT=simple-all-in-one``
-    and ``ENTRYPOINT=procmgr-all-in-one``. ADP then receives DogStatsD traffic
-    instead of the core Agent. Containers that run only the core Agent, such as
-    ``ENTRYPOINT=agent`` or a custom ``agent run`` command, keep DogStatsD in
-    the core Agent. To opt out, set ``DD_DATA_PLANE_ENABLED=false``. Windows
-    containers are unchanged.
+    In the Agent container image, DogStatsD now runs in the Agent Data Plane
+    (ADP) process: ``data_plane.enabled`` defaults to ``true`` in Linux
+    containers, as it does on hosts. The default entrypoint starts ADP next
+    to the core Agent, and the Datadog Helm chart and Operator deploy ADP in
+    its own container. A container that runs only the core Agent, such as
+    ``ENTRYPOINT=agent`` or a custom ``agent run`` command, no longer receives
+    DogStatsD traffic unless ADP also runs. The core Agent logs a warning when
+    ADP does not register with it. To temporarily keep DogStatsD in the core
+    Agent, set ``DD_DATA_PLANE_ENABLED=false``. The core Agent's DogStatsD
+    pipeline will be removed in a future release. Windows containers are
+    unchanged.
