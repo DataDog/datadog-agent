@@ -2120,10 +2120,10 @@ func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
 	ddtags2, _ := dumps[wpTag2].header["ddtags"].(string)
 	assert.ElementsMatch(t, expectedTag2, strings.Split(ddtags2, ","))
 
-	// FillProfileContextFromWorkloadID and anomaly events include the running instances' tags for that image tag.
-	var filledCtx model.SecurityProfileContext
-	m.FillProfileContextFromWorkloadID(containerutils.ContainerID(cid1), &filledCtx, wpTag1)
-	assert.ElementsMatch(t, expectedTag1, filledCtx.Tags)
+	// GetVersionContextTags includes the running instances' tags for that image tag.
+	tagsBeforeStop1, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.ElementsMatch(t, expectedTag1, tagsBeforeStop1)
 
 	// Stop cid1: its instance tags must immediately disappear while cid2 stays.
 	m.onCGroupDeleted(cgce1)

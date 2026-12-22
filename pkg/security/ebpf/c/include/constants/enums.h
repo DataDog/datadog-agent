@@ -45,7 +45,7 @@ enum event_type
     EVENT_INIT_MODULE,
     EVENT_DELETE_MODULE,
     EVENT_SIGNAL,
-    EVENT_CGROUP_TRACING,
+    EVENT_CGROUP_TRACING, // deprecated
     EVENT_DNS,
     EVENT_DNS_RESPONSE_SHORT,
     EVENT_DNS_RESPONSE_FULL,
@@ -92,9 +92,9 @@ enum
 {
     EVENT_FLAGS_ASYNC = 1 << 0, // async, mostly io_uring
     EVENT_FLAGS_SAVED_BY_AD = 1 << 1, // event send because of activity dump
-    EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE = 1 << 2, // event is a AD sample
+    // EventFlagsActivityDumpSample = 1 << 2 isn't used anymore
     // EventFlagsSecurityProfileInProfile = 1<<3 isn't used in kernel space
-    EVENT_FLAGS_ANOMALY_DETECTION_EVENT = 1 << 4, // event is an anomaly detection event
+    // EventFlagsAnomalyDetectionEvent = 1 << 4 isn't used in kernel space
     EVENT_FLAGS_INTERNAL = 1 << 5, // event used to keep track of internal caches & resources
 };
 
@@ -112,7 +112,6 @@ enum
 
 enum
 {
-    RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING = 1 << 0, // defines if an activity dump is running
     RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP = 1 << 1, // defines if the dentry should have been discarded, but was saved because of an activity dump
     RESOLVER_FLAG_APPLY_DISCARDERS = 1 << 2, // defines whether to apply the discarders or not
     SAMPLE_REFRESH_NEEDED = 1 << 3, // a sample refresh event should be emitted for this dedup cookie

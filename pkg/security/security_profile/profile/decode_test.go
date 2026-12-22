@@ -103,3 +103,37 @@ func TestDecodeUncompressed(t *testing.T) {
 	require.NoError(t, p.Decode(input))
 	assert.Equal(t, "plain-profile", p.Metadata.Name)
 }
+
+func TestDecodeSecDumpPreservesSelectorAndTags(t *testing.T) {
+	src := newProfileWithSelector(t)
+	src.Metadata.Name = "secdump-roundtrip"
+	src.Metadata.ContainerID = "0123456789abcdef"
+	src.EnsureVersion("1.2.3", []string{"image_name:nginx", "image_tag:1.2.3", "short_image:nginx"}, 4)
+
+	for _, ext := range []string{".protobuf", ".json"} {
+		t.Run(ext, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "dump"+ext)
+			var raw []byte
+			if ext == ".protobuf" {
+				buf, err := src.EncodeSecDumpProtobuf()
+				require.NoError(t, err)
+				raw = buf.Bytes()
+			} else {
+				buf, err := src.EncodeJSON("")
+				require.NoError(t, err)
+				raw = buf.Bytes()
+			}
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+			decoded := New()
+			require.NoError(t, decoded.Decode(path))
+			selector := decoded.GetWorkloadSelector()
+			require.NotNil(t, selector)
+			assert.Equal(t, "nginx", selector.Image)
+			assert.Equal(t, "1.2.3", selector.Tag)
+			assert.Equal(t, "nginx", decoded.ShortImage())
+			assert.ElementsMatch(t, []string{"image_name:nginx", "image_tag:1.2.3", "short_image:nginx"}, decoded.GetDumpTags())
+		})
+	}
+}

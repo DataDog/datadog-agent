@@ -24,10 +24,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
-	"github.com/DataDog/datadog-agent/pkg/security/utils/pathutils"
 )
 
 const stringInternerSize = 4096
@@ -159,7 +157,6 @@ func (genType NodeGenerationType) Tag() string {
 type Owner interface {
 	MatchesSelector(entry *model.ProcessCacheEntry) bool
 	IsEventTypeValid(evtType model.EventType) bool
-	NewProcessNodeCallback(p *ProcessNode)
 }
 
 type cookieSelector struct {
@@ -200,8 +197,7 @@ type ActivityTree struct {
 	UnattributedActivity *ProcessNode `json:"-"`
 
 	// top level lists used to summarize the content of the tree
-	DNSNames     *utils.StringKeys
-	SyscallsMask map[int]int
+	DNSNames *utils.StringKeys
 
 	Mounts     []*MountNode
 	mountIndex map[mountNodeKey]*MountNode
@@ -232,7 +228,6 @@ func NewActivityTree(validator Owner, pathsReducer *PathsReducer, treeType strin
 		pathsReducer:            pathsReducer,
 		Stats:                   NewActivityTreeNodeStats(),
 		CookieToProcessNode:     cache,
-		SyscallsMask:            make(map[int]int),
 		DNSNames:                utils.NewStringKeys(nil),
 		baseMountNSByCgroup:     make(map[uint64]uint32),
 		seededMountNamespaceIDs: make(map[uint64]map[uint32]mountNamespaceSeedState),
@@ -306,12 +301,6 @@ func (at *ActivityTree) GetTagFromID(imageTagID uint64) string {
 	return entry.tag
 }
 
-// SetType changes the type and owner of the ActivityTree
-func (at *ActivityTree) SetType(treeType string, validator Owner) {
-	at.treeType = treeType
-	at.validator = validator
-}
-
 // GetChildren returns the list of root ProcessNodes from the ActivityTree
 func (at *ActivityTree) GetChildren() *[]*ProcessNode {
 	return &at.ProcessNodes
@@ -331,16 +320,6 @@ func (at *ActivityTree) AppendChild(node *ProcessNode) {
 // GetParent returns nil for the ActivityTree
 func (at *ActivityTree) GetParent() ProcessNodeParent {
 	return nil
-}
-
-// ComputeSyscallsList computes the top level list of syscalls
-func (at *ActivityTree) ComputeSyscallsList() []uint32 {
-	output := make([]uint32, 0, len(at.SyscallsMask))
-	for key := range at.SyscallsMask {
-		output = append(output, uint32(key))
-	}
-	slices.Sort(output)
-	return output
 }
 
 // ComputeActivityTreeStats computes the initial counts of the activity tree stats
@@ -637,21 +616,6 @@ func (at *ActivityTree) NewForImageTag() bool {
 	return at.newForImageTag
 }
 
-// Contains looks up the event in the activity tree.
-//
-// Contains is only used by the security profiles v1, which are deprecated. Known limitations, left as is until the v1
-// is removed: insertMissingProcesses has no effect (the lookup never inserts a process), and the dry run still
-// increments the processed event counters and the matched rules of the network devices.
-func (at *ActivityTree) Contains(event *model.Event, insertMissingProcesses bool, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, error) {
-	imageTagID := at.GetImageTagID(imageTag)
-	if imageTagID == 0 {
-		return false, nil
-	}
-
-	newEntry, _, _, err := at.insertEvent(event, true /* dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
-	return !newEntry, err
-}
-
 // insertEvent inserts the event in the activity tree, returns true if the event generated a new entry in the tree.
 // The activity nodes are the ones Insert documents. A dry run of syscalls or capabilities returns
 // no nodes: those scans stop at the first value that is not already present.
@@ -737,7 +701,7 @@ func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, e
 		newEntry, eventNode := node.InsertConnectEvent(event, imageTagID, generationType, at.Stats, dryRun)
 		return newEntry, nodeList(eventNode)
 	case model.SyscallsEventType:
-		return node.InsertSyscalls(event, imageTagID, at.SyscallsMask, at.Stats, dryRun)
+		return node.InsertSyscalls(event, imageTagID, at.Stats, dryRun)
 	case model.NetworkFlowMonitorEventType:
 		return node.InsertNetworkFlowMonitorEvent(event, imageTagID, generationType, at.Stats, dryRun), nil
 	case model.CapabilitiesEventType:
@@ -1251,9 +1215,6 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 	// the rebased node keeps its image tags: give them to the nodes created above it and to its new ancestors
 	childToRebase.syncSeenToLineage(at.Stats)
 
-	// now that the tree is ready, call the validator on the first node
-	at.validator.NewProcessNodeCallback(rebaseRoot)
-
 	return rebaseRoot
 }
 
@@ -1338,34 +1299,13 @@ func (at *ActivityTree) FindMatchingRootNodes(arg0 string) []*ProcessNode {
 	return res
 }
 
-// Snapshot uses procfs to snapshot the nodes of the tree. The container ID is a
-// workload-level property shared by every node, threaded in from the owning profile.
-func (at *ActivityTree) Snapshot(newEvent func() *model.Event, containerID containerutils.ContainerID) {
-	for _, pn := range at.ProcessNodes {
-		pn.snapshot(at.validator, at.Stats, newEvent, at.pathsReducer, containerID)
-	}
-}
-
 // SendStats sends the tree statistics. extraTags are added to the per-profile v2 metrics.
 func (at *ActivityTree) SendStats(client statsd.ClientInterface, extraTags ...string) error {
 	return at.Stats.SendStats(client, at.treeType, extraTags...)
 }
 
-// TagAllNodes tags all the activity tree's nodes with the given image tag
-func (at *ActivityTree) TagAllNodes(imageTag string, timestamp time.Time) {
-	imageTagID := at.GetOrInsertImageTag(imageTag)
-	for _, rootNode := range at.ProcessNodes {
-		rootNode.TagAllNodes(imageTagID, timestamp)
-	}
-	if at.UnattributedActivity != nil {
-		at.UnattributedActivity.TagAllNodes(imageTagID, timestamp)
-	}
-	// every node may have grown a seen slot; the walk costs the same as tagging
-	at.recomputeSizeBytes()
-}
-
 // recomputeSizeBytes walks the full tree and resets Stats.SizeBytes to the accurate current value.
-// Called from ComputeActivityTreeStats and TagAllNodes to correct any accumulated drift.
+// Called from ComputeActivityTreeStats to correct any accumulated drift.
 func (at *ActivityTree) recomputeSizeBytes() {
 	var total int64
 	openList := make([]*ProcessNode, len(at.ProcessNodes), len(at.ProcessNodes)+1)
@@ -1576,20 +1516,6 @@ func (at *ActivityTree) visitProcessNode(processNode *ProcessNode, cb func(proce
 	cb(processNode)
 }
 
-// visitFileNode calls cb on every leaf with the IsPattern flags of its path.
-// cb must not retain isPattern, its backing array is reused.
-func (at *ActivityTree) visitFileNode(fileNode *FileNode, isPattern []bool, cb func(fileNode *FileNode, isPattern []bool)) {
-	isPattern = append(isPattern, fileNode.IsPattern)
-	if len(fileNode.Children) == 0 {
-		cb(fileNode, isPattern)
-		return
-	}
-
-	for _, file := range fileNode.Children {
-		at.visitFileNode(file, isPattern, cb)
-	}
-}
-
 func (at *ActivityTree) visit(cb func(processNode *ProcessNode)) {
 	for _, pn := range at.ProcessNodes {
 		at.visitProcessNode(pn, cb)
@@ -1602,71 +1528,6 @@ func (at *ActivityTree) visitActivity(cb func(processNode *ProcessNode)) {
 	if at.UnattributedActivity != nil {
 		cb(at.UnattributedActivity)
 	}
-}
-
-// ExtractPaths returns the exec / fim, exec / parent paths
-func (at *ActivityTree) ExtractPaths(_, fimEnabled, lineageEnabled bool) (map[string][]string, map[string][]string) {
-
-	fimPathsperExecPath := make(map[string][]string)
-	execAndParent := make(map[string][]string)
-	modifiedPaths := make(map[string]string)
-
-	at.visit(func(processNode *ProcessNode) {
-		var fimPaths []string
-		if fimEnabled {
-			for _, file := range processNode.Files {
-				at.visitFileNode(file, nil, func(fileNode *FileNode, isPattern []bool) {
-					if fileNode.File == nil {
-						return
-					}
-					if path := rulePathFromProfilePath(fileNode.File.PathnameStr, isPattern); len(path) > 0 {
-						fimPaths = append(fimPaths, path)
-					}
-				})
-			}
-		}
-
-		execPath, ok := modifiedPaths[processNode.Process.FileEvent.PathnameStr]
-		if !ok {
-			modifiedPaths[processNode.Process.FileEvent.PathnameStr] = pathutils.CheckForPatterns(processNode.Process.FileEvent.PathnameStr)
-			execPath = modifiedPaths[processNode.Process.FileEvent.PathnameStr]
-		}
-
-		paths, ok := fimPathsperExecPath[execPath]
-		if ok {
-			fimPathsperExecPath[execPath] = append(paths, fimPaths...)
-		} else {
-			fimPathsperExecPath[execPath] = fimPaths
-		}
-
-		if lineageEnabled {
-			p, pp := extractExecAndParent(processNode)
-			tmp, ok := execAndParent[p]
-			if ok {
-				execAndParent[p] = append(tmp, pp)
-			} else {
-				execAndParent[p] = []string{pp}
-			}
-		}
-	})
-
-	return fimPathsperExecPath, execAndParent
-}
-
-// ExtractSyscalls return the syscalls present in an activity tree
-func (at *ActivityTree) ExtractSyscalls(arch string) []string {
-	var syscalls []string
-
-	at.visitActivity(func(processNode *ProcessNode) {
-		for _, s := range processNode.Syscalls {
-			sycallKey := utils.SyscallKey{Arch: arch, ID: s.Syscall}
-			syscall, ok := utils.Syscalls[sycallKey]
-			if ok {
-				syscalls = append(syscalls, syscall)
-			}
-		}
-	})
-	return syscalls
 }
 
 // SyscallsByImageTagID returns the sorted, deduplicated syscall numbers observed

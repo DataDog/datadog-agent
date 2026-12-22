@@ -21,8 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// newSizeTestTree builds an ActivityTree via NewActivityTree (so the cookie cache and
-// SyscallsMask are wired up correctly — EvictImageTag panics otherwise) and the test
+// newSizeTestTree builds an ActivityTree via NewActivityTree and the test
 // validator used by the rest of the suite.
 func newSizeTestTree() *ActivityTree {
 	return NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
@@ -122,8 +121,8 @@ func populateRichTree(t *testing.T, tree *ActivityTree, tagID uint64) *ProcessNo
 	return root
 }
 
-// TestSizeBytes_EmptyTree confirms an empty tree reports zero on both the legacy V1
-// estimate (ApproximateSize) and the V2 accurate estimate (HeapSize) so neither metric
+// TestSizeBytes_EmptyTree confirms an empty tree reports zero on both the shallow
+// estimate (ApproximateSize) and the incremental estimate (HeapSize) so neither metric
 // lies when no profile data exists yet.
 func TestSizeBytes_EmptyTree(t *testing.T) {
 	tree := newSizeTestTree()
@@ -132,10 +131,8 @@ func TestSizeBytes_EmptyTree(t *testing.T) {
 	assert.Equal(t, int64(0), tree.Stats.HeapSize())
 }
 
-// TestApproximateSize_LegacyShallowSemantics locks in V1's legacy behavior: ApproximateSize
-// is *only* node counts × struct header sizes, regardless of SizeBytes. V1 thresholds
-// (activity_dump.max_dump_size, anomaly_detection.unstable_profile_size_threshold) are
-// tuned against this number — any drift here shifts production V1 behavior silently.
+// TestApproximateSize_LegacyShallowSemantics locks in the legacy behavior: ApproximateSize
+// is *only* node counts × struct header sizes, regardless of SizeBytes.
 func TestApproximateSize_LegacyShallowSemantics(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -159,10 +156,8 @@ func TestApproximateSize_LegacyShallowSemantics(t *testing.T) {
 	}
 }
 
-// TestApproximateSize_IgnoresSizeBytes nails down V1's invariant: ApproximateSize never
-// consults SizeBytes, even when it's set. If a future refactor wires SizeBytes into
-// ApproximateSize, V1 max-size and unstable-threshold behavior would change without anyone
-// touching the V1 config knobs.
+// TestApproximateSize_IgnoresSizeBytes verifies that ApproximateSize never consults
+// SizeBytes, even when it is set.
 func TestApproximateSize_IgnoresSizeBytes(t *testing.T) {
 	stats := Stats{ProcessNodes: 1, SizeBytes: 999999}
 	expected := int64(unsafe.Sizeof(ProcessNode{}))
@@ -349,7 +344,7 @@ func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
 		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
 		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats, false)
 		root.InsertConnectEvent(connectEvt, tagID, Runtime, tree.Stats, false)
-		root.InsertSyscalls(syscallEvt, tagID, tree.SyscallsMask, tree.Stats, false)
+		root.InsertSyscalls(syscallEvt, tagID, tree.Stats, false)
 		root.InsertIMDSEvent(imdsEvt, tagID, Runtime, tree.Stats, false)
 		root.InsertCapabilitiesUsageEvent(capEvt, tagID, tree.Stats, false)
 		root.InsertNetworkFlowMonitorEvent(flowEvt, tagID, Runtime, tree.Stats, false)

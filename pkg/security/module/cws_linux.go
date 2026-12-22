@@ -32,8 +32,6 @@ func DisableRuntimeSecurity(config *config.Config) {
 	config.Probe.NetworkEnabled = false
 	// NewConfig turns capabilities monitoring on for V2 profiles, before CWS is known to be off.
 	config.Probe.CapabilitiesMonitoringEnabled = false
-	config.RuntimeSecurity.ActivityDumpEnabled = false
-	config.RuntimeSecurity.SecurityProfileEnabled = false
 	config.RuntimeSecurity.SecurityProfileV2Enabled = false
 	config.RuntimeSecurity.SysCtlEnabled = false
 	// The SBOM resolver serves the package fields of CWS alone.

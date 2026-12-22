@@ -55,8 +55,8 @@ const (
 	// EventFlagsSavedByAD saved by ad
 	EventFlagsSavedByAD
 
-	// EventFlagsActivityDumpSample an AD sample
-	EventFlagsActivityDumpSample
+	// 1 << 2 is reserved (was EventFlagsActivityDumpSample)
+	_
 
 	// EventFlagsSecurityProfileInProfile true if the event was found in a profile
 	EventFlagsSecurityProfileInProfile
@@ -69,8 +69,8 @@ const (
 
 	// non kernel flags
 
-	// EventFlagsHasActiveActivityDump true if the event has an active activity dump associated to it
-	EventFlagsHasActiveActivityDump
+	// 1 << 7 is reserved (was EventFlagsHasActiveActivityDump)
+	_
 
 	// EventFlagsFromReplay is true if the event is generated from a replay
 	EventFlagsFromReplay

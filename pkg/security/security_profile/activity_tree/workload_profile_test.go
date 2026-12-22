@@ -17,7 +17,6 @@ import (
 	"hash/fnv"
 	"net"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -1346,122 +1345,6 @@ func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
 }
 
 // --- Eviction ---
-
-// wpSnapshot renders every node of the tree with its seen list, and the counters of the tree.
-func wpSnapshot(tree *ActivityTree) []string {
-	render := func(label string, node *NodeBase) string {
-		var seen []string
-		node.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
-			seen = append(seen, fmt.Sprintf("%s[%d,%d]", tree.GetTagFromID(id), firstSeen, lastSeen))
-		})
-		slices.Sort(seen)
-		return label + " " + strings.Join(seen, " ")
-	}
-	var lines []string
-	for _, root := range tree.ProcessNodes {
-		lines = append(lines, render(root.Process.FileEvent.PathnameStr, &root.NodeBase))
-	}
-	for _, edge := range wpEdges(tree) {
-		lines = append(lines, render(edge.label, edge.child))
-	}
-	var walk func(pn *ProcessNode)
-	walk = func(pn *ProcessNode) {
-		lines = append(lines, fmt.Sprintf("process %s rules=%d exit=%d", pn.Process.FileEvent.PathnameStr, len(pn.MatchedRules), pn.Process.ExitTime.UnixNano()))
-		for _, dns := range pn.DNSNames {
-			lines = append(lines, fmt.Sprintf("dns %s rules=%d", dns.Requests[0].Question.Name, len(dns.MatchedRules)))
-		}
-		for _, child := range pn.Children {
-			walk(child)
-		}
-	}
-	for _, root := range tree.ProcessNodes {
-		walk(root)
-	}
-	for eventType, count := range tree.Stats.counts {
-		for generationType, added := range count.addedCount {
-			if value := added.Load(); value > 0 {
-				lines = append(lines, fmt.Sprintf("added %s/%v %d", eventType, generationType, value))
-			}
-		}
-	}
-	lines = append(lines, fmt.Sprintf("size %d", tree.Stats.SizeBytes))
-	slices.Sort(lines)
-	return lines
-}
-
-// A lookup (Contains, a dry run of the insertion) never modifies the profile: no node, no image tag, no last seen
-// and no counter changes, whether or not the lookup would insert the missing processes.
-func TestWorkloadProfile_DryRunDoesNotModifyTree(t *testing.T) {
-	//	* docker-entrypoint.sh          7.2 7.4
-	//	├─ * redis-server               7.2
-	//	│  ├─ / data
-	//	│  │  └─ / redis
-	//	│  │     └─ / dump.rdb          7.2[t1-t1]
-	//	│  ├─ # openat                  7.2[t1-t1]
-	//	│  ├─ ^ CAP_NET_ADMIN           7.2[t1-t1]
-	//	│  └─ ? replica.redis.local
-	//	│     └─ A                      7.2[t1-t1]
-	//	└─ * redis-sentinel             7.4[t2-t2]
-	//
-	// Each lookup at t5 leaves this tree as it is.
-
-	sentinel := wpProc("/usr/local/bin/redis-sentinel")
-	cli := wpProc("/usr/local/bin/redis-cli")
-
-	type lookup struct {
-		name  string
-		tag   string
-		event *model.Event
-		found *bool
-	}
-	yes, no := true, false
-	lookups := []lookup{
-		{name: "known activity under another tag", tag: wpTag2, event: wpOpen(wpAt(5), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis)},
-		{name: "known activity seen later", tag: wpTag1, event: wpOpen(wpAt(5), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis), found: &yes},
-		{name: "new file", tag: wpTag1, event: wpOpen(wpAt(5), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis), found: &no},
-		{name: "new process", tag: wpTag1, event: wpOpen(wpAt(5), "/tmp/cli.log", unix.O_WRONLY, wpEntrypoint, cli), found: &no},
-		{name: "known syscall seen later", tag: wpTag1, event: wpSyscalls(wpAt(5), []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis), found: &yes},
-		{name: "known syscall under another tag", tag: wpTag2, event: wpSyscalls(wpAt(5), []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis)},
-		{name: "known capability seen later", tag: wpTag1, event: wpCapability(wpAt(5), unix.CAP_NET_ADMIN, true, wpEntrypoint, wpRedis), found: &yes},
-		{name: "known capability under another tag", tag: wpTag2, event: wpCapability(wpAt(5), unix.CAP_NET_ADMIN, true, wpEntrypoint, wpRedis)},
-		{name: "known dns with a rule", tag: wpTag1, event: wpWithRule(wpDNS(wpAt(5), "replica.redis.local", 1, wpEntrypoint, wpRedis)), found: &yes},
-		{name: "known exec with a rule", tag: wpTag1, event: wpWithRule(wpEvent(model.ExecEventType, wpAt(5), wpEntrypoint, wpRedis)), found: &yes},
-		{name: "exit", tag: wpTag1, event: wpExit(wpAt(5), wpEntrypoint, wpRedis)},
-	}
-	for _, insertMissingProcesses := range []bool{false, true} {
-		for _, l := range lookups {
-			t.Run(fmt.Sprintf("%s/insertMissingProcesses=%v", l.name, insertMissingProcesses), func(t *testing.T) {
-				tree := newWPTree()
-				wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
-				wpInsert(t, tree, wpTag2, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, sentinel))
-				wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(1), []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis))
-				wpInsert(t, tree, wpTag1, wpCapability(wpAt(1), unix.CAP_NET_ADMIN, true, wpEntrypoint, wpRedis))
-				wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
-				before := wpSnapshot(tree)
-
-				found, err := tree.Contains(l.event, insertMissingProcesses, l.tag, Runtime, nil)
-				require.NoError(t, err)
-				if l.found != nil {
-					assert.Equal(t, *l.found, found)
-				}
-				assert.Equal(t, before, wpSnapshot(tree), "a lookup should not modify the profile")
-			})
-		}
-	}
-}
-
-// wpWithRule returns the event with a matched rule.
-func wpWithRule(event *model.Event) *model.Event {
-	event.Rules = []*model.MatchedRule{{RuleID: "rule", RuleVersion: "1", PolicyName: "policy", PolicyVersion: "1"}}
-	return event
-}
-
-// wpExit returns the exit event of the last process of the lineage.
-func wpExit(at time.Time, lineage ...model.Process) *model.Event {
-	exit := wpEvent(model.ExitEventType, at, lineage...)
-	exit.Exit.Process = &exit.ProcessCacheEntry.Process
-	return exit
-}
 
 // wpEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
 func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {

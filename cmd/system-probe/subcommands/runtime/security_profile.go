@@ -32,10 +32,9 @@ import (
 type securityProfileCliParams struct {
 	*command.GlobalParams
 
-	includeCache bool
-	file         string
-	imageName    string
-	imageTag     string
+	file      string
+	imageName string
+	imageTag  string
 }
 
 func securityProfileCommands(globalParams *command.GlobalParams) []*cobra.Command {
@@ -121,24 +120,17 @@ func listSecurityProfileCommands(globalParams *command.GlobalParams) []*cobra.Co
 		},
 	}
 
-	securityProfileListCmd.Flags().BoolVar(
-		&cliParams.includeCache,
-		"include-cache",
-		false,
-		"defines if the profiles in the Security Profile manager LRU cache should be returned",
-	)
-
 	return []*cobra.Command{securityProfileListCmd}
 }
 
-func listSecurityProfiles(_ log.Component, _ config.Component, _ secrets.Component, ipc ipc.Component, args *securityProfileCliParams) error {
+func listSecurityProfiles(_ log.Component, _ config.Component, _ secrets.Component, ipc ipc.Component, _ *securityProfileCliParams) error {
 	client, err := secagent.NewRuntimeSecurityCmdClient(ipc)
 	if err != nil {
 		return fmt.Errorf("unable to create a runtime security client instance: %w", err)
 	}
 	defer client.Close()
 
-	output, err := client.ListSecurityProfiles(args.includeCache)
+	output, err := client.ListSecurityProfiles()
 	if err != nil {
 		return fmt.Errorf("unable to send request to system-probe: %w", err)
 	}
@@ -180,12 +172,6 @@ func printSecurityProfileMessage(msg *api.SecurityProfileMessage) {
 	fmt.Printf("%s  workload_selector:\n", prefix)
 	fmt.Printf("%s    image_name: %v\n", prefix, msg.GetSelector().GetName())
 	fmt.Printf("%s    image_tag: %v\n", prefix, msg.GetSelector().GetTag())
-	fmt.Printf("%s  kernel_space:\n", prefix)
-	fmt.Printf("%s    loaded: %v\n", prefix, msg.GetLoadedInKernel())
-	if msg.GetLoadedInKernel() {
-		fmt.Printf("%s    loaded_at: %v\n", prefix, msg.GetLoadedInKernelTimestamp())
-		fmt.Printf("%s    cookie: %v - 0x%x\n", prefix, msg.GetProfileCookie(), msg.GetProfileCookie())
-	}
 	fmt.Printf("%s  event_types: %v\n", prefix, msg.GetEventTypes())
 	fmt.Printf("%s  global_state: %v\n", prefix, msg.GetProfileGlobalState())
 	fmt.Printf("%s  Versions:\n", prefix)

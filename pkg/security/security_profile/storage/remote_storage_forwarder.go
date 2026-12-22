@@ -14,8 +14,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/DataDog/datadog-go/v5/statsd"
-
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -97,6 +95,3 @@ func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request confi
 	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, dump.ImageTag)
 	return nil
 }
-
-// SendTelemetry sends telemetry for the current storage
-func (storage *ActivityDumpRemoteStorageForwarder) SendTelemetry(_ statsd.ClientInterface) {}
