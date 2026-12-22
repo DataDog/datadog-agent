@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    On Windows, an Agent process that the process manager stopped within its first few milliseconds of startup
+    could crash with an access violation and leave a crash dump. The process manager now waits until the
+    process has run for 500 ms before it sends the stop signal.

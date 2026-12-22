@@ -15,7 +15,7 @@ Never edit, move, or delete tests.
 
 ## Criteria
 
-Read `doc/guidelines/testing/test-categories.md` before classifying anything.
+Read `doc/dev/test/category.md` before classifying anything.
 It defines what each test category owns, the questions that decide between
 them, and when running the same assertion across multiple levels is worth
 keeping. Put each assertion in the cheapest category that still catches its
@@ -24,7 +24,7 @@ failure.
 The doc defines four test categories — **Unit**, **Integration**, **Binary
 test**, and **E2E** — and this skill maps directly to them. **Binary test** is
 backed by the `rules_itest` harness documented in
-`doc/guidelines/testing/test-categories.md`: classify an assertion there when
+`doc/dev/test/category.md`: classify an assertion there when
 it needs only the built binaries running on one machine with a local
 configuration and fakeintake, and none of the E2E boundaries (installed
 package, service manager, root or a specific kernel, cloud API, orchestrator,
@@ -89,7 +89,7 @@ such as package size, gets no verdict: name the check that owns it.
    assertion at multiple levels (for example, in both a binary test and E2E) is
    acceptable only when the assertion logic is defined once and shared across
    both loops rather than duplicated into separate implementations (see
-   `doc/guidelines/testing/test-categories.md` § Layered coverage).
+   `doc/dev/test/category.md` § Layered coverage).
 7. After accounting for that lower-level coverage (unit, integration, and
    binary tests), identify the failure modes and real boundaries that only the
    E2E test preserves. If nearly all material assertions are covered lower down
@@ -114,7 +114,7 @@ Classify each assertion with one of these per-assertion entries:
 - **Should be a binary test** — name the binaries involved (for example `agent`,
   or `agent` and `trace-agent`), since the `rules_itest` harness declares the
   binaries each `service_test` runs (see
-  `doc/guidelines/testing/test-categories.md#binary-test`).
+  `doc/dev/test/category.md#binary-test`).
 - **Should be an integration test**
 - **Should be a unit test**
 - **Uncertain** — name the missing evidence, assertion detail, or boundary

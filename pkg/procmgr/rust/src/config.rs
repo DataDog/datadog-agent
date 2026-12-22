@@ -704,57 +704,12 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
 
 fn read_config_file(path: &Path) -> Result<String> {
     let owned = path.to_path_buf();
-    let result =
-        crate::stop::bounded(path, move || read_regular_file(&owned)).map_err(|source| {
-            BoundedCallError {
-                path: path.to_path_buf(),
-                source,
-            }
+    let result = crate::stop::bounded(path, move || crate::stop::read_regular_file(&owned))
+        .map_err(|source| BoundedCallError {
+            path: path.to_path_buf(),
+            source,
         })?;
     result.with_context(|| format!("reading {}", path.display()))
-}
-
-fn not_regular_file() -> io::Error {
-    io::Error::new(ErrorKind::InvalidInput, "not a regular file")
-}
-
-/// Reads `path` only when it is a regular file, checked by path and again on the open handle.
-fn read_regular_file(path: &Path) -> io::Result<String> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(not_regular_file());
-    }
-    read_open_file(path)
-}
-
-/// Opens `path` and reads it if the opened handle is a regular file.
-fn read_open_file(path: &Path) -> io::Result<String> {
-    use std::io::Read;
-    let mut file = open_config_file(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(not_regular_file());
-    }
-    #[cfg(unix)]
-    crate::platform::clear_nonblock(&file)?;
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)?;
-    Ok(contents)
-}
-
-/// On Unix the open is nonblocking, so a FIFO is refused without waiting for a writer. `O_NOCTTY`
-/// keeps a terminal from becoming the controlling terminal. A file under another process's lease
-/// fails with `EWOULDBLOCK`.
-#[cfg(unix)]
-fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
-    std::fs::File::open(path)
 }
 
 fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
@@ -816,7 +771,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // Called directly so the open-and-type-check path is exercised without the path check.
-            let _ = tx.send(read_open_file(&fifo));
+            let _ = tx.send(crate::stop::read_open_file(&fifo));
         });
         let err = rx
             .recv_timeout(Duration::from_secs(5))

@@ -784,7 +784,8 @@ func dataObservabilityJSONStringSize(value string) int {
 		char, width := utf8.DecodeRuneInString(value[i:])
 		switch {
 		case width == 1:
-			size += 5
+			// Go 1.27's encoding/json replaces invalid UTF-8 bytes with UTF-8 U+FFFD (3 bytes, +2 over 1 byte).
+			size += 2
 		case char == '\u2028' || char == '\u2029':
 			size += 3
 		}

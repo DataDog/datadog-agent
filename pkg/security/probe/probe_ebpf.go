@@ -64,13 +64,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dns"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/netns"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
@@ -196,6 +196,10 @@ type EBPFProbe struct {
 	// snapshot
 	ruleSetVersion    uint64
 	replayEventsState *atomic.Bool
+
+	// usageGate releases the usage reports once the stream has handed the
+	// events queued before it started, when a usage recorder runs.
+	usageGate *usageGate
 
 	// Setsockopt and BPF Filter
 	BPFFilterTruncated *atomic.Uint64
@@ -1085,19 +1089,13 @@ func (p *EBPFProbe) resetRawPacketDropStats() error {
 	return nil
 }
 
-// playSnapshot runs replay, which records the processes of the snapshot, then
-// lets sbomResolver, if any, send its reports, which carry their usage.
-func playSnapshot(replay func(), sbomResolver *sbom.Resolver) {
-	replay()
-	if sbomResolver != nil {
-		sbomResolver.SnapshotPlayed()
-	}
-}
-
 // Start the probe
 func (p *EBPFProbe) Start() error {
 	// Apply rules to the already stored data before starting the event stream to avoid concurrency issues
-	playSnapshot(func() { p.replayEvents(true) }, p.Resolvers.SBOMResolver)
+	p.replayEvents(true)
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		p.usageGate = newUsageGate(recorder.Release, p.triggerNopEvent)
+	}
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
@@ -1106,7 +1104,35 @@ func (p *EBPFProbe) Start() error {
 		})
 	}
 
-	return p.eventStream.Start(&p.wg)
+	return p.startEventStream()
+}
+
+// usageGateBackstop bounds the wait of the usage gate for an event stamped
+// after the start of the event stream, as on a host where eRPC fails.
+const usageGateBackstop = time.Minute
+
+// startEventStream starts the event stream, then the clock and the NOP events
+// of the usage gate, or opens the gate when the stream fails to start.
+func (p *EBPFProbe) startEventStream() error {
+	err := p.eventStream.Start(&p.wg)
+	if p.usageGate == nil {
+		return err
+	}
+	if err != nil {
+		p.usageGate.open()
+		return err
+	}
+	p.usageGate.started(uint64(p.Resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now())))
+	p.wg.Go(func() {
+		timedOut, err := p.usageGate.push(p.ctx, usageGateBackstop)
+		switch {
+		case timedOut && err != nil:
+			seclog.Warnf("usage gate: opened %s after the start of the event stream, the last NOP event failing: %v", usageGateBackstop, err)
+		case timedOut:
+			seclog.Warnf("usage gate: opened %s after the start of the event stream, ahead of an event stamped after it", usageGateBackstop)
+		}
+	})
+	return nil
 }
 
 // ReplayEvents replays the events from the rule set
@@ -1149,8 +1175,9 @@ func (p *EBPFProbe) replayEvents(notifyConsumers bool) {
 		var mmapedFiles []procfs.MmapedFile
 		var script string
 
-		// Replay mmaped files and the script (only needed if SBOM resolver is enabled)
-		if p.config.RuntimeSecurity.SBOMResolverEnabled {
+		// Replay mmaped files and the script, for the package fields of CWS and
+		// the usage recorder
+		if p.config.RuntimeSecurity.SBOMResolverEnabled || p.Resolvers.UsageRecorder != nil {
 			var err error
 			if mmapedFiles, err = procfs.GetMmapedFiles(entry.Pid); err != nil {
 				seclog.Debugf("mmaped files snapshot failed for (pid: %v): %s", entry.Pid, err)
@@ -1222,17 +1249,16 @@ func procfsScript(entry *model.ProcessCacheEntry) string {
 }
 
 // creditScript records the run of script by entry, a process read from procfs,
-// as usage of the package that owns the script, behind the gate DispatchEvent
-// puts on the SBOM resolution of an event. The path comes from the arguments of
-// the process, resolved through its root, so it goes to the SBOM resolver alone
-// rather than to the rule engine and its discarders, which take the paths the
-// kernel resolves.
+// with the usage recorder. The path comes from the arguments of the process,
+// resolved through its root, so it goes to the recorder alone rather than to
+// the rule engine and its discarders, which take the paths the kernel
+// resolves.
 func (p *EBPFProbe) creditScript(entry *model.ProcessCacheEntry, script string) {
-	if p.Resolvers.SBOMResolver == nil || (entry.ContainerContext.IsNull() && !p.config.RuntimeSecurity.SBOMResolverHostEnabled) {
+	if p.Resolvers.UsageRecorder == nil {
 		return
 	}
 	file := procfs.StatScript(entry.Pid, script)
-	p.Resolvers.SBOMResolver.ResolvePackage(&entry.ProcessContext, &file)
+	p.Resolvers.UsageRecorder.RecordRun(&entry.ProcessContext, &file)
 }
 
 // newSyntheticUnknownLoaderEntry returns a transient PCE used as the anchor for
@@ -1306,35 +1332,33 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		p.probe.sendEventToConsumers(event)
 	}
 
-	// handle sbom resolution
-	if p.Resolvers.SBOMResolver != nil {
-		if !event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMResolverHostEnabled {
-			if event.GetEventType() == model.ExecEventType {
-				p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.FileEvent)
-				// The kernel runs a script through its interpreter, which LinuxBinprm names.
-				if event.Exec.Process.HasInterpreter() {
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+	// record the files that run, for the runtime usage enrichment of SBOMs
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		if event.GetEventType() == model.ExecEventType {
+			recorder.RecordRun(event.ProcessContext, &event.Exec.Process.FileEvent)
+			// The kernel runs a script through its interpreter, which LinuxBinprm names.
+			if event.Exec.Process.HasInterpreter() {
+				recorder.RecordRun(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+			}
+		} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) &&
+			(!event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMUsageHostEnabled) {
+			// Resolve the path on a copy of the file, which keeps the error of a
+			// path the recorder fails to resolve off the event: the v1 profiles
+			// skip an event carrying an error, and the probe monitor reports it
+			// as an abnormal path.
+			file := event.Open.File
+			if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
+				if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
+					file.SetPathnameStr(path)
 				}
-			} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) {
-				// Resolve the path on a copy of the file, which keeps the error of a
-				// path the SBOM resolver fails to resolve off the event: the v1
-				// profiles skip an event carrying an error, and the probe monitor
-				// reports it as an abnormal path.
-				file := event.Open.File
-				if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
-					if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
-						file.SetPathnameStr(path)
-					}
-				}
+			}
 
-				// NOTE(safchain) pass the file path & the required metadata to the resolver instead of the file event
-				if event.IsEventFromReplay() {
-					// A replayed open stands for an executable mapping of a
-					// running process, which runs whatever becomes of the file.
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &file)
-				} else {
-					p.Resolvers.SBOMResolver.ResolveOpen(event.ProcessContext, &file)
-				}
+			if event.IsEventFromReplay() {
+				// A replayed open stands for an executable mapping of a
+				// running process, which runs whatever becomes of the file.
+				recorder.RecordRun(event.ProcessContext, &file)
+			} else {
+				recorder.RecordOpen(event.ProcessContext, &file)
 			}
 		}
 	}
@@ -1719,6 +1743,9 @@ func (p *EBPFProbe) handleEvent(CPU int, data []byte) {
 		return
 	}
 	offset += read
+	if p.usageGate != nil {
+		p.usageGate.observe(event.TimestampRaw)
+	}
 
 	eventType := event.GetEventType()
 	if eventType > model.MaxKernelEventType {
@@ -2549,7 +2576,7 @@ func (p *EBPFProbe) GetEventTags(containerID containerutils.ContainerID) []strin
 
 // ShouldEvaluateDiscarders returns whether discarder evaluation should proceed for the given event
 func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
-	if !p.config.Probe.EnableDiscarders {
+	if !p.config.Probe.EnableDiscarders || replayedRemovedFile(ev) {
 		return false
 	}
 	if p.isRuntimeDiscarded {
@@ -2559,6 +2586,14 @@ func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
 		}
 	}
 	return true
+}
+
+// replayedRemovedFile reports whether ev is the open that the replay of the
+// process snapshot gives for a mapping of a removed file, whose path procfs
+// suffixes. Its inode, and those of its directories, can go to other files,
+// so ShouldEvaluateDiscarders skips it.
+func replayedRemovedFile(ev *model.Event) bool {
+	return ev.IsEventFromReplay() && ev.GetEventType() == model.FileOpenEventType && strings.HasSuffix(ev.Open.File.PathnameStr, procmaps.DeletedSuffix)
 }
 
 // OnNewDiscarder handles new discarders
@@ -2996,6 +3031,7 @@ func (p *EBPFProbe) Stop() {
 	// - the security profile manager
 	// - the process killer goroutine
 	// - the startSysCtlSnapshotLoop goroutine
+	// - the usage gate's NOP events (if a usage recorder runs)
 	p.wg.Wait()
 }
 
@@ -3951,9 +3987,6 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	p.Resolvers, err = resolvers.NewEBPFResolvers(config, p.Manager.Get(), probe.StatsdClient, probe.scrubber, p.Erpc, resolversOpts)
 	if err != nil {
 		return nil, err
-	}
-	if p.Resolvers.SBOMResolver != nil {
-		p.Resolvers.SBOMResolver.AwaitSnapshot()
 	}
 
 	// Create the process killer with the CGroupResolver for container scope support

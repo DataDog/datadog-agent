@@ -24,7 +24,8 @@
 //! `pkg/config/nodetreemodel/config.go`, which reads an empty value as unset and falls
 //! through to the config file and then the schema default.
 
-use crate::agent_yaml::parse_bool_string;
+use super::Tri;
+use crate::agent_yaml::{is_secret_handle, parse_bool_string};
 
 struct EnvBinding {
     key: &'static str,
@@ -123,8 +124,20 @@ pub(super) fn env_string_for_key(key: &str) -> Option<String> {
     }
 }
 
+/// The env value for `key` as a [`Tri`]; an unresolved `ENC[...]` handle is `Unknown`.
+pub(super) fn env_tri_for_key(key: &str) -> Option<Tri> {
+    env_string_for_key(key).map(|value| {
+        if is_secret_handle(&value) {
+            Tri::Unknown
+        } else {
+            Tri::from_bool(parse_bool_string(&value).unwrap_or(false))
+        }
+    })
+}
+
+#[cfg(test)]
 pub(super) fn env_bool_for_key(key: &str) -> Option<bool> {
-    env_string_for_key(key).map(|value| parse_bool_string(&value).unwrap_or(false))
+    env_tri_for_key(key).map(Tri::possibly)
 }
 
 /// Whether any variable bound to `key` is set (mirrors the env source of Go `IsConfigured`).
