@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/util/confmaputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
@@ -1118,4 +1119,66 @@ func TestIsComponentType(t *testing.T) {
 			assert.Equal(t, tt.want, isComponentType(tt.fullName, tt.typ))
 		})
 	}
+}
+
+func TestWireExtensionIDToPipeline_MalformedExtensions(t *testing.T) {
+	t.Run("service::extensions is a map instead of list - returns error and preserves value", func(t *testing.T) {
+		original := confmaputils.ConfMap{"pprof": confmaputils.ConfMap{}}
+		m := confmaputils.ConfMap{
+			"service": confmaputils.ConfMap{
+				"extensions": original,
+			},
+		}
+		err := wireExtensionIDToPipeline(m, "dd/dd-autoconfigured")
+		assert.Error(t, err)
+		assert.Equal(t, original, m["service"].(confmaputils.ConfMap)["extensions"])
+	})
+}
+
+func TestAddComponentToConfig_MalformedType(t *testing.T) {
+	t.Run("comp.Type exists as a list instead of map - returns early and preserves value", func(t *testing.T) {
+		original := []any{"batch"}
+		m := confmaputils.ConfMap{
+			"processors": original,
+		}
+		comp := component{Type: "processors", EnhancedName: "infraattributes/dd-autoconfigured"}
+		addComponentToConfig(m, comp)
+		assert.Equal(t, original, m["processors"])
+	})
+}
+
+func TestAddComponentToPipeline_MalformedCases(t *testing.T) {
+	comp := component{Type: "processors", EnhancedName: "infraattributes/dd-autoconfigured"}
+
+	t.Run("service absent - not created", func(t *testing.T) {
+		m := confmaputils.ConfMap{}
+		addComponentToPipeline(m, comp, "metrics")
+		_, hasService := m["service"]
+		assert.False(t, hasService)
+	})
+
+	t.Run("service::pipelines absent - not created", func(t *testing.T) {
+		m := confmaputils.ConfMap{
+			"service": confmaputils.ConfMap{},
+		}
+		addComponentToPipeline(m, comp, "metrics")
+		_, hasPipelines := m["service"].(confmaputils.ConfMap)["pipelines"]
+		assert.False(t, hasPipelines)
+	})
+
+	t.Run("pipeline slot wrong type - not overwritten", func(t *testing.T) {
+		original := "batch"
+		m := confmaputils.ConfMap{
+			"service": confmaputils.ConfMap{
+				"pipelines": confmaputils.ConfMap{
+					"metrics": confmaputils.ConfMap{
+						"processors": original,
+					},
+				},
+			},
+		}
+		addComponentToPipeline(m, comp, "metrics")
+		pipeline := m["service"].(confmaputils.ConfMap)["pipelines"].(confmaputils.ConfMap)["metrics"].(confmaputils.ConfMap)
+		assert.Equal(t, original, pipeline["processors"])
+	})
 }
