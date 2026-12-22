@@ -365,6 +365,7 @@ func (o *OTLPReceiver) useLegacyOut() bool {
 func (o *OTLPReceiver) useLegacyReceiver() bool {
 	return o.legacyOut != nil && o.conf.HasFeature("disable_receive_resource_spans_v2")
 }
+
 // otlpResourceV2 holds the resource-level values that receiveResourceSpansV2 and
 // receiveResourceSpansV2Idx compute from the resource of the received spans.
 type otlpResourceV2 struct {
