@@ -94,6 +94,12 @@ func TestRunCommandTag(t *testing.T) {
 			want: words + telemetryTruncatedMark,
 		},
 		{
+			// "€" is three bytes: the limit and the byte past it both fall inside it.
+			name: "multi-byte rune the limit splits",
+			in:   words + "abcdefg€ tail",
+			want: words + telemetryTruncatedMark,
+		},
+		{
 			name: "quoted value the limit splits",
 			in:   fewerWords + `--secret "top secret value"`,
 			want: fewerWords + "--secret " + telemetryTruncatedMark,

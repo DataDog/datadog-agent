@@ -213,9 +213,7 @@ func TestRunSpanCommandIsBounded(t *testing.T) {
 	runSpan := findOneSpanByResource(spans, "run")
 	require.NotNil(t, runSpan, "expected a run span")
 
-	command := runSpan.Meta["rshell.run.command"]
-	// The tag drops the token the limit splits.
-	assert.Equal(t, "echo hi\n# "+telemetryTruncatedMark, command)
+	assert.Equal(t, runCommandTag(script), runSpan.Meta["rshell.run.command"])
 }
 
 // TestRunSpanOutcome verifies the outcome classification on the run span:
