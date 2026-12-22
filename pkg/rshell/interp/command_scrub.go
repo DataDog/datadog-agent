@@ -126,9 +126,9 @@ var (
 )
 
 // commandTagCut returns the length of the longest prefix of text, of at most limit bytes, that
-// splits no token and holds no quoted value after a sensitive key. No secret pattern spans past
-// such a prefix, whatever the scrub passes remove from it, so scrubbing it alone redacts all it
-// holds.
+// splits no token and holds no quoted value after a sensitive key, even a closed one, because an
+// earlier scrub pass can remove the quote that closes it. No secret pattern spans past such a
+// prefix, whatever the scrub passes remove from it, so scrubbing it alone redacts all it holds.
 func commandTagCut(text string, limit int) int {
 	cut := min(limit, reTrailingToken.FindStringIndex(text[:limit+1])[0])
 	if quoted := reQuotedValueStart.FindStringIndex(text[:cut]); quoted != nil {

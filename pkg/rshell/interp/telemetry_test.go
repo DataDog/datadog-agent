@@ -89,6 +89,11 @@ func TestRunCommandTag(t *testing.T) {
 			want: truncateTelemetryTag(scrubCommandText(short), maxRunCommandTagBytes),
 		},
 		{
+			name: "first token the limit splits",
+			in:   strings.Repeat("x", maxRunCommandTagBytes+1),
+			want: telemetryTruncatedMark,
+		},
+		{
 			name: "bare value the limit splits",
 			in:   words + "--password=hunter2",
 			want: words + telemetryTruncatedMark,
