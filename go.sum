@@ -24,8 +24,6 @@ code.cloudfoundry.org/cfhttp/v2 v2.99.0 h1:A2NuxCLW2MuT8Hsiiky3KE6PDvQZ8rkzPimcI
 code.cloudfoundry.org/cfhttp/v2 v2.99.0/go.mod h1:xJ7XlnKyNnyR0+PGrIKARe0uBTqQK7T4BHMjVHnnb2k=
 code.cloudfoundry.org/garden v0.15.0 h1:dtD8tMsN8/7y6nVpdblhdAdzyrmtxNfjQR0JgIihYU0=
 code.cloudfoundry.org/garden v0.15.0/go.mod h1:bUtWtrLlzwmswORMsQHE9Mc9PTKvz4Br1xe6/uv7ZYQ=
-code.cloudfoundry.org/lager/v3 v3.98.0 h1:hV1wJX0qwiEybeqjzH12Crht7aj3A7EEDn5sOvVZRfk=
-code.cloudfoundry.org/lager/v3 v3.98.0/go.mod h1:eymhxd4Q7nYWzJGC50Ues8+GZP24wNbrQKucKjSpYdk=
 code.cloudfoundry.org/lager/v3 v3.99.0 h1:8Tmr5dQ89jonkxwdEE7Oqa7pMM0zmqqzr2fcFH8Jmyw=
 code.cloudfoundry.org/lager/v3 v3.99.0/go.mod h1:cg75ddc2Zkm33aMfFwfvzU90PUiSYZdnor1pNswkME4=
 code.cloudfoundry.org/tlsconfig v0.69.0 h1:bvlvdU2BKiSEcgeiv0Csomzmq7Gn8vGU4yeNXy5FN2M=
@@ -713,8 +711,6 @@ github.com/google/gofuzz v1.1.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/
 github.com/google/gofuzz v1.2.0 h1:xRy4A+RhZaiKjJ1bPfwQ8sedCA+YS2YcCHW6ec7JMi0=
 github.com/google/gofuzz v1.2.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
 github.com/google/pprof v0.0.0-20240227163752-401108e1b7e7/go.mod h1:czg5+yv1E0ZGTi6S6vVK1mke0fV+FaUhNGcd6VRS9Ik=
-github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 h1:/TMHBw5BY5bamucwagl3SB8jhi9AVZ1OG18bHLyLoY0=
-github.com/google/pprof v0.0.0-20261207092506-5fc685c84086/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b h1:G+b90VS1nyca4ZPJMNtUHO9VEue9bFx0pa90Diwj8Ac=
 github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/s2a-go v0.1.11 h1:7v1V1TraNGP63WptsAkNqr2w8jgm4vM6A6qx6Lsw9iM=
@@ -1119,8 +1115,6 @@ github.com/oliveagle/jsonpath v0.1.4 h1:Sr/ffH5YSyQKjSNfvDFkQqAqh3kn/QxF/7j2jjpf
 github.com/oliveagle/jsonpath v0.1.4/go.mod h1:diWEHhuLqib29heQcHYHyaLcxFC3KpKa/5ihkZBs1Z8=
 github.com/onsi/ginkgo v1.16.5 h1:8xi0RTUf59SOSfEtZMvwTvXYMzG4gV23XVHOZiXNtnE=
 github.com/onsi/ginkgo v1.16.5/go.mod h1:+E8gABHa3K6zRBolWtd+ROzc/U5bkGt0FwiG042wbpU=
-github.com/onsi/ginkgo/v2 v2.36.0 h1:l8YMuxq4X1Pm4ePlMPUJEtctUbTiy+nsmqhAXMGDulY=
-github.com/onsi/ginkgo/v2 v2.36.0/go.mod h1:kkLpw3y0uKVZHejGixkC77HvXTQt25F6RaUIKHQym4I=
 github.com/onsi/ginkgo/v2 v2.37.0 h1:BvjLVnxfyeQIBZDHuKXMpbW/rJWfegBxsGkw7n04mTA=
 github.com/onsi/ginkgo/v2 v2.37.0/go.mod h1:kkLpw3y0uKVZHejGixkC77HvXTQt25F6RaUIKHQym4I=
 github.com/onsi/gomega v1.45.0 h1:xpeWdsohlUzRxFUutPre5uxBMq/Nf/P4WjkD652KCsc=

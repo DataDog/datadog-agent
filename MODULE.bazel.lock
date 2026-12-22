@@ -2524,8 +2524,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/lager/v3",
-          "sha256": "fa5c0fa4fa5a21ad16603c3c55679f19c78f96fb297769ba44a257757a589bd1",
-          "version": "v3.98.0"
+          "sha256": "509304c7ef0d735de9874be9276ce534f2c9b50d1160ca3a9e41be044a90d404",
+          "version": "v3.99.0"
         },
         {
           "importpath": "dario.cat/mergo",
@@ -4980,7 +4980,7 @@
         {
           "importpath": "github.com/google/pprof",
           "sha256": "fd2f90bd81ea77110fb737e57bf73a6bb0d1a6d53bcdd90fdea9d26272c46ac3",
-          "version": "v0.0.0-20261207092506-5fc685c84086"
+          "version": "v0.0.0-20261213200306-ca7c90aa472b"
         },
         {
           "importpath": "github.com/google/s2a-go",
@@ -5505,7 +5505,7 @@
         {
           "importpath": "github.com/onsi/ginkgo/v2",
           "sha256": "5b6cc006bd5d4e40a652d655d6e8b24f76809f0f87943e23f6071dfdc3e9a809",
-          "version": "v2.36.0"
+          "version": "v2.37.0"
         },
         {
           "importpath": "github.com/open-telemetry/opamp-go",
