@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
+	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -462,4 +464,28 @@ func TestHeartbeat_OtherErrorIsNotJobNotFound(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrJobNotFound), "500 must not be treated as job-not-found")
+}
+
+func TestPublishFailureSendsAPIError(t *testing.T) {
+	bodies := make(chan []byte, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		bodies <- raw
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := newTestClient(t, srv).PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display")
+	require.NoError(t, err)
+
+	var request struct {
+		Data struct {
+			Attributes struct {
+				Payload map[string]any `json:"payload"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(<-bodies, &request))
+	assert.Equal(t, "display", request.Data.Attributes.Payload["api_error"])
 }

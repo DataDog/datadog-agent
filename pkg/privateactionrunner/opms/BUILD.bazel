@@ -53,6 +53,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
+        "//pkg/proto/pbgo/privateactionrunner/errorcode",
         "@com_github_datadog_jsonapi//:jsonapi",
         "@com_github_go_jose_go_jose_v4//:go-jose",
         "@com_github_golang_jwt_jwt_v5//:jwt",
