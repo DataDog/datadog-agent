@@ -55,6 +55,13 @@ with `ENTRYPOINT=agent` or a custom `agent run` command, `data_plane.enabled` de
 the core Agent keeps DogStatsD. An explicit `data_plane.enabled` (for example
 `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container) always wins.
 
+Commands started with `docker exec` or `kubectl exec` don't inherit the entrypoint's environment,
+so they don't see `DOCKER_DD_DATA_PLANE_SUPERVISED`. The DogStatsD diagnostic commands
+(`agent dogstatsd`, `dogstatsd-capture`, `dogstatsd-replay`, `dogstatsd-stats`) then run against
+the core Agent's idle DogStatsD instead of reporting that ADP serves it, so they return empty
+results. Run them through `agent-data-plane` instead. They are meant to forward to ADP when it is
+enabled, which they don't do yet.
+
 ## Useful commands
 
 Each agent runs as a separate service. You can use the
