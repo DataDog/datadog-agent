@@ -1,2 +1,5 @@
-# Microsoft Go SDK registration (see deps/go.MODULE.bazel). The FIPS flavor now
-# builds with upstream Go (//bazel/rules/fips140); this remains for legacy use.
+# Marks this directory as a Bazel package: deps/go.MODULE.bazel loads
+# //bazel/rules/msgo:extension.bzl (legacy Microsoft Go SDK registration,
+# removal is a follow-up). The FIPS flavor now builds with upstream Go
+# (//bazel/rules/fips140); delete this directory together with the SDK
+# registration.
