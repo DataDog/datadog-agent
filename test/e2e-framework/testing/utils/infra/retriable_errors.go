@@ -101,9 +101,22 @@ func getKnownErrors() []knownError {
 		{
 			// AKS cluster creation exceeded its create timeout.
 			// Azure rejects updating a cluster still being created, but accepts deleting it.
-			errorMessage: `ManagedCluster \([^)]+\):\s+error: \d+ errors? occurred:\s+\* operation timed out`,
+			errorMessage: aksManagedClusterErrorPrefix + `operation timed out`,
+			retryType:    ReCreate,
+			maxRetry:     stackUpMaxRetry,
+		},
+		{
+			// An up ran while Azure was still creating the AKS cluster, e.g. after a create
+			// timeout the entry above didn't match. Re-running up keeps failing until the
+			// create finishes; recreating the stack deletes the cluster and starts over.
+			errorMessage: aksManagedClusterErrorPrefix + `Status=409 Code="OperationNotAllowed"`,
 			retryType:    ReCreate,
 			maxRetry:     stackUpMaxRetry,
 		},
 	}
 }
+
+// aksManagedClusterErrorPrefix matches the Pulumi diagnostics header of an AKS cluster error. CI
+// has reported the error both as is ("error: operation timed out") and wrapped in a multi-error
+// ("error: 1 error occurred:\n\t* operation timed out"), so the multi-error part is optional.
+const aksManagedClusterErrorPrefix = `ManagedCluster \([^)]+\):\s+error: (?:\d+ errors? occurred:\s+\* )?`
