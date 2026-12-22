@@ -133,11 +133,12 @@ func requestDogstatsdStats(_ log.Component, config config.Component, cliParams *
 		}
 	}
 
+	// Return the write error so the command exits nonzero: callers that only
+	// check the exit code must not mistake a missing file for a capture.
 	if err := os.WriteFile(cliParams.dsdStatsFilePath, []byte(s), 0644); err != nil {
-		fmt.Println("Error while writing the file (is the location writable by the dd-agent user?):", err)
-	} else {
-		fmt.Println("Dogstatsd stats written in:", cliParams.dsdStatsFilePath)
+		return fmt.Errorf("could not write the dogstatsd stats file (is the location writable by the dd-agent user?): %w", err)
 	}
 
+	fmt.Println("Dogstatsd stats written in:", cliParams.dsdStatsFilePath)
 	return nil
 }
