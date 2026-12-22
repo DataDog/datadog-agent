@@ -32,7 +32,12 @@ func (r scorerConfigReader) GetInt(key string) int                { return r.int
 func (r scorerConfigReader) GetFloat64(string) float64            { return 0 }
 func (r scorerConfigReader) GetString(key string) string          { return r.strings[key] }
 func (r scorerConfigReader) GetDuration(key string) time.Duration { return r.durations[key] }
-func (r scorerConfigReader) IsConfigured(string) bool             { return false }
+func (r scorerConfigReader) IsConfigured(key string) bool {
+	_, hasInt := r.ints[key]
+	_, hasDuration := r.durations[key]
+	_, hasString := r.strings[key]
+	return hasInt || hasDuration || hasString
+}
 
 // makeAnomaly is a test helper that creates an anomaly with the given detector,
 // timestamp, and optional score.
@@ -58,14 +63,13 @@ func TestReadAnomalyScorerReorderingWindow(t *testing.T) {
 		duration time.Duration
 		want     int64
 	}{
-		{0, 0},
-		{-time.Second, 0},
-		{500 * time.Millisecond, 0},
-		{1500 * time.Millisecond, 0},
+		{-time.Second, 600},
+		{500 * time.Millisecond, 600},
+		{1500 * time.Millisecond, 600},
 		{time.Second, 1},
 		{3 * time.Minute, 180},
 		{time.Hour, 3600},
-		{time.Hour + time.Second, 0},
+		{time.Hour + time.Second, 600},
 	} {
 		t.Run(tc.duration.String(), func(t *testing.T) {
 			cfg := readAnomalyScorerConfig(scorerConfigReader{
@@ -95,7 +99,11 @@ func TestScorerUsesConfiguredReorderingWindow(t *testing.T) {
 	for _, seconds := range []int64{0, -1, 3601} {
 		cfg.ReorderingWindowSecs = seconds
 		s := NewAnomalyScorer(cfg).(*anomalyScorer)
-		require.Zero(t, s.ScoreState().Config.ReorderingWindowSecs)
+		want := seconds
+		if seconds < 0 || seconds > maxAnomalyReorderingWindowSecs {
+			want = 600
+		}
+		require.Equal(t, want, s.ScoreState().Config.ReorderingWindowSecs)
 	}
 }
 
@@ -119,7 +127,7 @@ func TestScorerZeroReorderingWindow(t *testing.T) {
 	for _, behavior := range []string{"clamp", "ignore"} {
 		t.Run(behavior, func(t *testing.T) {
 			cfg := DefaultAnomalyScorerConfig()
-			require.Zero(t, cfg.ReorderingWindowSecs)
+			cfg.ReorderingWindowSecs = 0
 			require.Equal(t, "clamp", cfg.LateAnomalyBehavior)
 			cfg.LateAnomalyBehavior = behavior
 			s := NewAnomalyScorer(cfg).(*anomalyScorer)

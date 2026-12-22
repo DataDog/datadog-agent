@@ -5584,7 +5584,7 @@ properties:
           anomaly_reordering_window:
             node_type: setting
             type: string
-            default: 0s
+            default: 10m
             format: duration
             description: >
               How far back late anomalies can revise the score. Use whole
@@ -5842,6 +5842,8 @@ properties:
           bocpd:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.bocpd
             properties:
               enabled:
                 node_type: setting
@@ -5866,6 +5868,8 @@ properties:
           holt_residual:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.linear.holt_residual
             properties:
               enabled:
                 node_type: setting
@@ -5933,6 +5937,8 @@ properties:
           scanmw:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanmw
             properties:
               enabled:
                 node_type: setting
@@ -5949,6 +5955,8 @@ properties:
           scanwelch:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanwelch
             properties:
               enabled:
                 node_type: setting
@@ -5977,6 +5985,8 @@ properties:
           tukey_biweight:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, the metric pipeline no longer uses standalone TukeyBiweight
             properties:
               enabled:
                 node_type: setting
@@ -6368,7 +6378,7 @@ properties:
               enabled:
                 node_type: setting
                 type: boolean
-                default: false
+                default: true
                 comment: Enable the LINEAR metric route in MetricPipeline.
               min_relative_change:
                 node_type: setting
@@ -6413,14 +6423,33 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
-            comment: Run only the kind-routed metric pipeline. Legacy detectors remain the
-              default.
+            default: true
+            comment: Run the kind-routed metric pipeline by default when Anomaly
+              Detection is enabled. Legacy metric detectors are deprecated and ignored.
           anomaly_cutoff:
             node_type: setting
             type: boolean
             default: true
             comment: Suppress reactivated-series anomalies until a fresh point is observed.
+          kind_matcher:
+            node_type: section
+            type: object
+            properties:
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Minimum number of metric points required before classifying a series kind.
+              max_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Maximum number of recent metric points inspected when classifying a series kind.
+              transition_confirmations:
+                node_type: setting
+                type: integer
+                default: 3
+                comment: Consecutive classifications required before switching an already classified series kind.
     tags:
     - full-agent-only:true
   appsec:
