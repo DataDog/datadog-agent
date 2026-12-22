@@ -1,10 +1,46 @@
+# The trace-agent microbenchmark suite. The image is built in-repo from
+# .gitlab/test/benchmarks/container by the manual build-benchmark-ci-images job below;
+# TRACE_AGENT_BENCHMARKS_CI_IMAGE pins the tag the benchmark job runs on. See README.md
+# for how to rebuild and repin it.
+variables:
+  TRACE_AGENT_BENCHMARKS_CI_IMAGE: registry.ddbuild.io/ci/benchmarking-platform:trace-agent-microbenchmarks-163556054
+
+# Manual, on demand: run it on a branch pipeline, then repin TRACE_AGENT_BENCHMARKS_CI_IMAGE
+# above to the registry.ddbuild.io tag the job pushes (see README.md). Inlined from the
+# Benchmarking Platform's images/templates/gitlab/build-ci-images.template.yml instead of a
+# cross-project include: test_gitlab_compare_to runs with a single-project token that cannot
+# resolve private cross-project includes.
+build-benchmark-ci-images:
+  id_tokens:
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  stage: benchmarks
+  rules:
+    - !reference [.except_light_pipeline]
+    - when: manual
+      allow_failure: true
+  tags: ["arch:amd64", "specific:true"]
+  needs: []
+  image: "486234852809.dkr.ecr.us-east-1.amazonaws.com/images/docker:24.0.4-gbi-focal"
+  variables:
+    BASE_CI_IMAGE: "registry.ddbuild.io/ci/benchmarking-platform:trace-agent-microbenchmarks-${CI_PIPELINE_ID}"
+    KUBERNETES_MEMORY_REQUEST: "12Gi"
+    KUBERNETES_MEMORY_LIMIT: "12Gi"
+  script:
+    - cd .gitlab/test/benchmarks/container
+    - METADATA_FILE=$(mktemp)
+    - docker buildx build --platform=linux/amd64 --label target=build --tag "$BASE_CI_IMAGE" --push --metadata-file "${METADATA_FILE}" . || (cp -r /var/log "$CI_PROJECT_DIR/log" && exit 1)
+    - ddsign sign "${BASE_CI_IMAGE}" --docker-metadata-file "${METADATA_FILE}"
+  artifacts:
+    name: "build-logs"
+    paths:
+      - log/
+    when: always
+    expire_in: 7 days
+
 benchmark:
   stage: benchmarks
-  # This base image is built from container/Dockerfile on the trace-agent-microbenchmarks branch of:
-  # https://github.com/DataDog/benchmarking-platform/tree/trace-agent-microbenchmarks
-  # After merging changes there, trigger the manual `build-benchmark-ci-images` GitLab job to rebuild
-  # and push the image (see #apm-benchmarking-platform for help).
-  image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/ci/benchmarking-platform:trace-agent_microbenchmarks
+  image: $TRACE_AGENT_BENCHMARKS_CI_IMAGE
   timeout: 1h
   rules: !reference [.on_trace_agent_changes_or_manual]
   interruptible: true
@@ -19,9 +55,10 @@ benchmark:
     # the GoBench output the analyzer parses. Set here rather than only in tasks/trace_agent.py
     # so it also applies to the baseline run, which is executed from a BASE_BRANCH checkout.
     DD_LOG_LEVEL: "off"
-    # The image is based on the official golang image, which sets GOTOOLCHAIN=local, so the job
-    # breaks whenever go.work requires a newer Go than the image ships. `auto` lets each checkout
-    # (current and BASE_BRANCH baseline) download the toolchain its own go.work requires.
+    # The benchmark image is based on the standard datadog-agent-buildimages/linux (see
+    # container/Dockerfile), whose Go matches go.work. `auto` is a fallback so a checkout
+    # (current or BASE_BRANCH baseline) whose go.work is newer than the image still downloads
+    # the toolchain instead of failing.
     GOTOOLCHAIN: auto
   script:
     - export ARTIFACTS_DIR="$(pwd)/artifacts" && mkdir -p $ARTIFACTS_DIR
