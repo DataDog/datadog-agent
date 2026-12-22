@@ -85,11 +85,40 @@ func TestToProbeOptionsSkipsSNMPWithNoCredential(t *testing.T) {
 	assert.True(t, opts.Empty())
 }
 
+func TestToProbeOptionsSkipsAnUnsupportedCheck(t *testing.T) {
+	req := connectivity.Request{
+		Checks:      []string{"ssh", connectivity.CheckPing, "telnet", connectivity.CheckSNMP},
+		PingOptions: &connectivity.PingOptions{Count: 1, TimeoutMs: 500},
+		SNMPOptions: &connectivity.SNMPOptions{Port: 161},
+		Credentials: []connectivity.SNMPCredential{{ID: "cred-1", Version: "2c", Community: "public"}},
+	}
+
+	opts, err := toProbeOptions(req)
+
+	require.NoError(t, err)
+	assert.NotNil(t, opts.Ping)
+	assert.NotNil(t, opts.SNMP)
+}
+
+func TestToProbeOptionsWithOnlyUnsupportedChecksProbesNothing(t *testing.T) {
+	opts, err := toProbeOptions(connectivity.Request{Checks: []string{"ssh"}})
+
+	require.NoError(t, err)
+	assert.True(t, opts.Empty())
+}
+
+func TestUnsupportedChecksListsTheUnknownChecksInOrder(t *testing.T) {
+	assert.Nil(t, unsupportedChecks([]string{connectivity.CheckPing, connectivity.CheckSNMP}))
+	assert.Nil(t, unsupportedChecks(nil))
+	assert.Equal(t, []string{"ssh", "telnet", ""},
+		unsupportedChecks([]string{"ssh", connectivity.CheckPing, "telnet", connectivity.CheckSNMP, ""}))
+}
+
 func TestToProbeOptionsRejectsWhatTheEndpointAnswersWith400(t *testing.T) {
 	tests := map[string]connectivity.Request{
-		"unsupported check":    {Checks: []string{"telnet"}},
-		"ping with no options": {Checks: []string{connectivity.CheckPing}},
-		"snmp with no options": {Checks: []string{connectivity.CheckSNMP}},
+		"ping with no options":                             {Checks: []string{connectivity.CheckPing}},
+		"snmp with no options":                             {Checks: []string{connectivity.CheckSNMP}},
+		"snmp with no options beside an unsupported check": {Checks: []string{"ssh", connectivity.CheckSNMP}},
 		"snmp port too high": {
 			Checks:      []string{connectivity.CheckSNMP},
 			SNMPOptions: &connectivity.SNMPOptions{Port: 65536},

@@ -16,6 +16,10 @@ import (
 // scan probes one request's targets. With target groups, each group's targets
 // are tried only with the credentials the group names.
 func (c *connectivityCheck) scan(ctx context.Context, req connectivity.Request) (connectivity.Result, error) {
+	if unsupported := unsupportedChecks(req.Checks); len(unsupported) > 0 {
+		c.logger.Warnf("ndmconnectivitycheck: skipping checks this Agent does not support: %q", unsupported)
+	}
+
 	if len(req.TargetGroups) == 0 {
 		return c.scanTargets(ctx, req)
 	}
