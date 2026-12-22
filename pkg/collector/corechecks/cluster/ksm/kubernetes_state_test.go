@@ -827,6 +827,52 @@ func TestProcessMetrics(t *testing.T) {
 			},
 		},
 		{
+			// The transformer must be keyed on the exact KSM family name
+			// (kube_pod_init_container_status_*), or the family is dropped as unknown.
+			name:   "init container waiting and terminated reasons",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_pod_init_container_status_waiting_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_waiting_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "CrashLoopBackOff"},
+								Val:    1,
+							},
+						},
+					},
+				},
+				"kube_pod_init_container_status_terminated_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_terminated_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "OOMKilled"},
+								Val:    1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet:       []ksmstore.DDMetricsFam{},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.waiting",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:CrashLoopBackOff"},
+				},
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.terminated",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:OOMKilled"},
+				},
+			},
+		},
+		{
 			name:   "customresource info metric",
 			config: &KSMConfig{LabelsMapper: defaultLabelsMapper()},
 			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
