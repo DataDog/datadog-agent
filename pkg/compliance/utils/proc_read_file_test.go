@@ -431,14 +431,13 @@ func within[T any](t *testing.T, f func() T) T {
 	t.Helper()
 	done := make(chan T, 1)
 	go func() { done <- f() }()
+	var v T
 	select {
-	case v := <-done:
-		return v
+	case v = <-done:
 	case <-time.After(10 * time.Second):
+		t.Fatal("call did not return")
 	}
-	t.Fatal("call did not return")
-	var zero T
-	return zero
+	return v
 }
 
 func TestOpenRegularFile(t *testing.T) {
