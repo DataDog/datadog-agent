@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On Linux, the standalone DogStatsD package (``datadog-dogstatsd``) now ships
+    an ``.install_root`` marker, so DogStatsD resolves its install directory
+    (``/opt/datadog-dogstatsd``) from its own location instead of falling back
+    to the Agent's ``/opt/datadog-agent``. Its ``run_path`` now defaults to
+    ``/opt/datadog-dogstatsd/run``.
