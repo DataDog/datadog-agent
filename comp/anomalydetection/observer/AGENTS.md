@@ -287,8 +287,7 @@ overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
 (`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
-`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
-submissions rather than event values. Other types remain unrouted.
+`CountType`, `CounterType`, and `MonotonicCountType` (sum). Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
 When `MetricPipeline` is active without legacy or custom metric detectors,

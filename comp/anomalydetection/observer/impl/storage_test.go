@@ -368,6 +368,24 @@ func TestTimeSeriesStorage_AddSameBucket_CounterSum(t *testing.T) {
 	assert.Equal(t, 35.0, series.Points[0].Value)
 }
 
+func TestTimeSeriesStorage_AddSameBucket_UnknownUpgradeToCounter(t *testing.T) {
+	s := newTimeSeriesStorage()
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	res := s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 20.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 5.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+
+	series := s.GetSeries("test", "my.metric", nil, AggregateSum)
+	require.NotNil(t, series)
+	require.Len(t, series.Points, 1)
+	assert.Equal(t, 35.0, series.Points[0].Value)
+
+	stats := s.resolveByID(res.Ref)
+	require.NotNil(t, stats)
+	assert.Zero(t, stats.lastBucketCount)
+	assert.Zero(t, stats.lastBucketSum)
+}
+
 func TestTimeSeriesStorage_LatestBucketAverageResetsOnNewBucket(t *testing.T) {
 	s := newTimeSeriesStorage()
 	res := s.Add("test", "my.metric", 10, 1000, nil)

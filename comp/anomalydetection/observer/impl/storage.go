@@ -437,8 +437,11 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		}
 	}
 	// Enforce append-only history: drop writes older than the newest bucket.
-	if n := stats.pointCount(); n > 0 && timestamp < stats.timestampAt(n-1) {
-		return res
+	if n := stats.pointCount(); n > 0 {
+		lastTS := stats.timestampAt(n - 1)
+		if timestamp < lastTS || (logBucketWidth > 0 && timestamp == lastTS) {
+			return res
+		}
 	}
 	stats.writeGeneration++
 	if len(stats.buckets) == 0 || timestamp > stats.lastActivityTimestamp {
@@ -459,7 +462,12 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	if last := len(stats.buckets) - 1; last >= 0 && stats.buckets[last].timestamp == timestamp {
 		// Fold same-second samples into the newest open bucket.
 		if counterMetricType(stats.MetricType) {
-			stats.buckets[last].value += value
+			if stats.lastBucketCount > 0 {
+				stats.buckets[last].value = stats.lastBucketSum + value
+				stats.lastBucketSum, stats.lastBucketCount = 0, 0
+			} else {
+				stats.buckets[last].value += value
+			}
 		} else {
 			stats.lastBucketCount++
 			stats.lastBucketSum += value
@@ -524,7 +532,7 @@ func (s *timeSeriesStorage) Namespaces() []string {
 	return result
 }
 
-// AllSeries returns all series in a namespace using the specified aggregation.
+// AllSeries returns all series in a namespace.
 func (s *timeSeriesStorage) AllSeries(namespace string, _ Aggregate) []observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -831,8 +839,7 @@ func (s *timeSeriesStorage) ListSeriesMetadata(namespace string) []seriesMeta {
 	return result
 }
 
-// GetSeriesByNumericID looks up a series by its compact numeric ID and returns
-// the data using the specified aggregation.
+// GetSeriesByNumericID looks up a series by its compact numeric ID.
 func (s *timeSeriesStorage) GetSeriesByNumericID(ref observer.SeriesRef, _ Aggregate) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1366,7 +1373,7 @@ func (s *timeSeriesStorage) ListSeriesRefsInto(filter observer.SeriesFilter, dst
 	return dst
 }
 
-// TotalSampleCount returns the total number of stored samples across all series,
+// TotalSampleCount returns the total number of stored logical points across all series,
 // excluding series in excludeNamespace (pass "" to include all namespaces).
 func (s *timeSeriesStorage) TotalSampleCount(excludeNamespace string) int64 {
 	s.mu.RLock()
@@ -1636,7 +1643,7 @@ func (s *timeSeriesStorage) ForEachLastPoints(
 	return true
 }
 
-// SumRange returns the aggregate total over the time range (start, end] without
+// SumRange returns the sum of stored values over the time range (start, end] without
 // allocating any intermediate slices. It operates directly on the bucket
 // slice, using binary search to locate the range boundaries.
 // Returns 0 if the series is not found or the range is empty.
