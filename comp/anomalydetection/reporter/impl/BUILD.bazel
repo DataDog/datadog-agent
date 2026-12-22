@@ -19,7 +19,6 @@ go_library(
         "//comp/core/telemetry/def",
         "//comp/forwarder/eventplatform/def",
         "//pkg/logs/message",
-        "//pkg/tagset",
         "//pkg/util/strings",
     ],
 )
