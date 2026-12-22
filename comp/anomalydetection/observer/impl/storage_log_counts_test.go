@@ -115,36 +115,34 @@ func compareLogCountReaders(t *testing.T, dense, sparse *timeSeriesStorage, ref 
 		for _, previous := range []int64{end - 1, end - 19} {
 			require.Equal(t, dense.FreshSeriesCount("", end, previous), sparse.FreshSeriesCount("", end, previous))
 		}
-		for _, agg := range []Aggregate{AggregateAverage, AggregateSum} {
-			for _, start := range []int64{0, max(0, end-41), end} {
-				if start > end {
-					continue
-				}
-				want := dense.GetSeriesRange(ref, start, end, agg)
-				require.Equal(t, want, sparse.GetSeriesRange(ref, start, end, agg))
-				require.Equal(t, dense.SumRange(ref, start, end, agg), sparse.SumRange(ref, start, end, agg))
-				var got []observer.Point
-				require.True(t, sparse.ForEachPoint(ref, start, end, agg, func(_ *observer.Series, point observer.Point) { got = append(got, point) }))
-				require.EqualValues(t, len(want.Points), len(got))
-				if len(got) > 0 {
-					require.Equal(t, want.Points, got)
-				}
-				for _, n := range []int{1, 7, 24} {
-					wantFirst, wantExpired := dense.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
-					gotFirst, gotExpired := sparse.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
-					require.Equal(t, wantExpired, gotExpired)
-					require.Equal(t, wantFirst, gotFirst)
-				}
+		for _, start := range []int64{0, max(0, end-41), end} {
+			if start > end {
+				continue
+			}
+			want := dense.GetSeriesRange(ref, start, end)
+			require.Equal(t, want, sparse.GetSeriesRange(ref, start, end))
+			require.Equal(t, dense.SumRange(ref, start, end), sparse.SumRange(ref, start, end))
+			var got []observer.Point
+			require.True(t, sparse.ForEachPoint(ref, start, end, func(_ *observer.Series, point observer.Point) { got = append(got, point) }))
+			require.EqualValues(t, len(want.Points), len(got))
+			if len(got) > 0 {
+				require.Equal(t, want.Points, got)
 			}
 			for _, n := range []int{1, 7, 24} {
-				var want, got []observer.Point
-				dense.ForEachLastPoints(ref, end, n, agg, func(_ *observer.Series, point observer.Point) { want = append(want, point) })
-				sparse.ForEachLastPoints(ref, end, n, agg, func(_ *observer.Series, point observer.Point) { got = append(got, point) })
-				require.Equal(t, want, got)
+				wantFirst, wantExpired := dense.snapshotFirstPointsFrom(ref, start, end, n, nil)
+				gotFirst, gotExpired := sparse.snapshotFirstPointsFrom(ref, start, end, n, nil)
+				require.Equal(t, wantExpired, gotExpired)
+				require.Equal(t, wantFirst, gotFirst)
 			}
 		}
+		for _, n := range []int{1, 7, 24} {
+			var want, got []observer.Point
+			dense.ForEachLastPoints(ref, end, n, func(_ *observer.Series, point observer.Point) { want = append(want, point) })
+			sparse.ForEachLastPoints(ref, end, n, func(_ *observer.Series, point observer.Point) { got = append(got, point) })
+			require.Equal(t, want, got)
+		}
 	}
-	require.Equal(t, dense.GetSeriesByNumericID(ref, AggregateAverage), sparse.GetSeriesByNumericID(ref, AggregateAverage))
+	require.Equal(t, dense.GetSeriesByNumericID(ref), sparse.GetSeriesByNumericID(ref))
 }
 
 func TestImplicitLogCountReaderParity(t *testing.T) {
@@ -377,7 +375,7 @@ func BenchmarkImplicitLogCountStorage(b *testing.B) {
 					}
 					for key := uint64(1); key <= 200; key++ {
 						ref := appendReferenceLogCount(s, sparse, key, value, int64(i+121)*5)
-						s.ForEachPoint(ref, int64(i+120)*5, int64(i+121)*5, AggregateAverage, func(_ *observer.Series, _ observer.Point) {})
+						s.ForEachPoint(ref, int64(i+120)*5, int64(i+121)*5, func(_ *observer.Series, _ observer.Point) {})
 					}
 				}
 			})

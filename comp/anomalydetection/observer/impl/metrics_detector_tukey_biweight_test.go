@@ -82,7 +82,7 @@ func TestTukeyBiweight_ReprocessesSameBucketMerge(t *testing.T) {
 	assert.Equal(t, 10.0, state.lastProcessedValue)
 
 	storage.Add("ns", "metric", 30.0, 1, nil)
-	series := storage.GetSeriesRange(ref, 0, 1, observer.AggregateAverage)
+	series := storage.GetSeriesRange(ref, 0, 1)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	require.Equal(t, 20.0, series.Points[0].Value, "storage should expose the merged average")

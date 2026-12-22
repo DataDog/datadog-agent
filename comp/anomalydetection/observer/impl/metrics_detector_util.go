@@ -298,13 +298,13 @@ type seriesRefLister interface {
 // tailPointReader is implemented by storage that can snapshot a bounded tail
 // without first materializing the whole retained range.
 type tailPointReader interface {
-	ForEachLastPoints(observer.SeriesRef, int64, int, observer.Aggregate, func(*observer.Series, observer.Point)) bool
+	ForEachLastPoints(observer.SeriesRef, int64, int, func(*observer.Series, observer.Point)) bool
 }
 
 // collectLastPoints appends the newest maxPoints visible points to dst and
 // returns their series metadata. Production storage uses its bounded tail
 // primitive; the fallback keeps StorageReader test doubles compatible.
-func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, end int64, maxPoints int, agg observer.Aggregate, dst []observer.Point) (*observer.Series, []observer.Point) {
+func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, end int64, maxPoints int, dst []observer.Point) (*observer.Series, []observer.Point) {
 	dst = dst[:0]
 	var meta *observer.Series
 	appendPoint := func(series *observer.Series, p observer.Point) {
@@ -315,10 +315,10 @@ func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, e
 		dst = append(dst, p)
 	}
 	if reader, ok := storage.(tailPointReader); ok {
-		reader.ForEachLastPoints(ref, end, maxPoints, agg, appendPoint)
+		reader.ForEachLastPoints(ref, end, maxPoints, appendPoint)
 		return meta, dst
 	}
-	storage.ForEachPoint(ref, 0, end, agg, func(series *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, 0, end, func(series *observer.Series, p observer.Point) {
 		if len(dst) == maxPoints {
 			copy(dst, dst[1:])
 			dst[len(dst)-1] = p

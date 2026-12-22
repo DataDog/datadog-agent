@@ -44,7 +44,7 @@ type anomalyAPIStateView struct {
 func (v anomalyAPIStateView) ListSeries(observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	return []observerdef.SeriesMeta{v.meta}
 }
-func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64, observerdef.Aggregate) *observerdef.Series {
+func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64) *observerdef.Series {
 	return &v.series
 }
 func (v anomalyAPIStateView) PointCountUpTo(observerdef.SeriesRef, int64) int {

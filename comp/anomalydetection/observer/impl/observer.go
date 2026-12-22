@@ -1319,7 +1319,7 @@ func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTi
 			if a.windowSec > 0 {
 				start = dataTime - a.windowSec
 			}
-			series := storage.GetSeriesRange(ref, start, dataTime, agg)
+			series := storage.GetSeriesRange(ref, start, dataTime)
 			if series == nil || len(series.Points) == 0 {
 				continue
 			}

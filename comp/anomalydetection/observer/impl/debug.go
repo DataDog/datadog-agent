@@ -73,7 +73,7 @@ type DebugView interface {
 type StateView interface {
 	// Storage
 	ListSeries(filter observerdef.SeriesFilter) []observerdef.SeriesMeta
-	GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series
 	PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int
 	ScenarioBounds() (start, end int64, ok bool)
 
@@ -112,7 +112,7 @@ type StateView interface {
 	TotalSampleCount(excludeNamespace string) int64
 
 	// GetSeriesAll returns all points for a series.
-	GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesAll(ref observerdef.SeriesRef) *observerdef.Series
 }
 
 // ComponentStateInfo describes a component currently active in the engine.

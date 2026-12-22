@@ -273,16 +273,6 @@ func (s *seriesStats) pointCount() int {
 	return len(s.buckets)
 }
 
-// Aggregate is an alias to the definition in the observer component for internal use.
-type Aggregate = observer.Aggregate
-
-// Re-export aggregate constants for internal use.
-const (
-	AggregateAverage = observer.AggregateAverage
-	AggregateSum     = observer.AggregateSum
-	AggregateCount   = observer.AggregateCount
-)
-
 // toSeries converts internal stats to the simplified Series for analyses.
 func (s *seriesStats) toSeries() observer.Series {
 	n := s.pointCount()
@@ -535,7 +525,7 @@ func (s *timeSeriesStorage) Namespaces() []string {
 }
 
 // AllSeries returns all series in a namespace.
-func (s *timeSeriesStorage) AllSeries(namespace string, _ Aggregate) []observer.Series {
+func (s *timeSeriesStorage) AllSeries(namespace string) []observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -842,7 +832,7 @@ func (s *timeSeriesStorage) ListSeriesMetadata(namespace string) []seriesMeta {
 }
 
 // GetSeriesByNumericID looks up a series by its compact numeric ID.
-func (s *timeSeriesStorage) GetSeriesByNumericID(ref observer.SeriesRef, _ Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeriesByNumericID(ref observer.SeriesRef) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1534,7 +1524,7 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 // GetSeriesRange returns points within a time range (start, end].
 // Start is exclusive, end is inclusive. Use start=0 to read from the beginning.
 // Uses binary search on the ordered buckets for O(log N) range lookup.
-func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end int64, _ Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end int64) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1586,13 +1576,13 @@ var pointBufPool = sync.Pool{
 // Points are copied under the read lock into a pooled buffer; the callback
 // runs outside the lock so callers cannot block writers.
 func (s *timeSeriesStorage) ForEachPoint(
-	ref observer.SeriesRef, start, end int64, agg Aggregate,
+	ref observer.SeriesRef, start, end int64,
 	fn func(*observer.Series, observer.Point),
 ) bool {
 	bufp := pointBufPool.Get().(*[]observer.Point)
 	buf := *bufp
 
-	series, buf, ok := s.snapshotRange(ref, start, end, agg, buf)
+	series, buf, ok := s.snapshotRange(ref, start, end, buf)
 	if !ok {
 		*bufp = buf
 		pointBufPool.Put(bufp)
@@ -1612,7 +1602,7 @@ func (s *timeSeriesStorage) ForEachPoint(
 // <= end. Like ForEachPoint, it snapshots points under the read lock and runs
 // the callback outside the lock. The Series pointer is valid only during fn.
 func (s *timeSeriesStorage) ForEachLastPoints(
-	ref observer.SeriesRef, end int64, n int, _ Aggregate,
+	ref observer.SeriesRef, end int64, n int,
 	fn func(*observer.Series, observer.Point),
 ) bool {
 	if n <= 0 {
@@ -1649,7 +1639,7 @@ func (s *timeSeriesStorage) ForEachLastPoints(
 // allocating any intermediate slices. It operates directly on the bucket
 // slice, using binary search to locate the range boundaries.
 // Returns 0 if the series is not found or the range is empty.
-func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64, _ Aggregate) float64 {
+func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64) float64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1675,7 +1665,7 @@ func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64, _
 // Returns the series metadata, the (potentially grown) buffer, and whether the
 // series was found.
 func (s *timeSeriesStorage) snapshotRange(
-	ref observer.SeriesRef, start, end int64, _ Aggregate,
+	ref observer.SeriesRef, start, end int64,
 	buf []observer.Point,
 ) (observer.Series, []observer.Point, bool) {
 	s.mu.RLock()
@@ -1701,7 +1691,7 @@ func (s *timeSeriesStorage) snapshotRange(
 // snapshotFirstPointsFrom copies the first n points in [start, end] into buf.
 // An empty result means not ready; expired means the start is no longer retained.
 func (s *timeSeriesStorage) snapshotFirstPointsFrom(
-	ref observer.SeriesRef, start, end int64, n int, _ Aggregate,
+	ref observer.SeriesRef, start, end int64, n int,
 	buf []observer.Point,
 ) (points []observer.Point, expired bool) {
 	s.mu.RLock()

@@ -39,7 +39,7 @@ func TestStorageBackedTailMatchesFullRangeWindow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, got := collectLastPoints(storage, ref, tt.end, tt.maxPoints, observer.AggregateAverage, nil)
+			_, got := collectLastPoints(storage, ref, tt.end, tt.maxPoints, nil)
 			kept := got[:0]
 			for _, point := range got {
 				if point.Timestamp > tt.segmentStart {

@@ -56,7 +56,7 @@ func newErrorCountTestEngine(detectors ...observerdef.Detector) *engine {
 
 func errorCountTestSeries(e *engine, service string) *observerdef.Series {
 	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric,
-		[]string{"observer_source:logs", "service:" + service}, observerdef.AggregateAverage)
+		[]string{"observer_source:logs", "service:" + service})
 }
 
 func TestLogErrorCountPoolsPatternsBeforeFirstError(t *testing.T) {
@@ -110,7 +110,7 @@ func TestLogErrorCountDoesNotInheritPatternIdleZeros(t *testing.T) {
 	e.Advance(170)
 	require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, errorCountTestSeries(e, "api").Points)
 	patterns := e.storage.GetSeries("fixed_log_count", "log.fixed.count",
-		[]string{"observer_source:logs", "service:api"}, observerdef.AggregateAverage)
+		[]string{"observer_source:logs", "service:api"})
 	require.Greater(t, len(patterns.Points), 1, "existing pattern idle-zero behavior is preserved")
 }
 
@@ -352,7 +352,7 @@ func TestLogErrorCountHostEnvironmentAndIngressIsolation(t *testing.T) {
 			status: "error", tags: []string{"service:api", "env:" + input.env}})
 	}
 	e.Advance(104)
-	series := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
+	series := e.storage.AllSeries(LogErrorCountExtractorName)
 	require.Len(t, series, 4)
 	for _, s := range series {
 		require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, s.Points)
@@ -412,7 +412,7 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 		})
 	}
 	res := e.Advance(109)
-	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
+	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName), 2)
 	require.Len(t, res.anomalies, 1)
 	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())
 	require.Equal(t, "checkout", res.anomalies[0].Context.Service)

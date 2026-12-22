@@ -330,7 +330,7 @@ func (d *HoltResidualDetector) ingestNewPoints(
 	var fired []observer.Anomaly
 	pointsSeen := false
 
-	storage.ForEachPoint(ref, startTime, dataTime, agg, func(s *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, startTime, dataTime, func(s *observer.Series, p observer.Point) {
 		pointsSeen = true
 		state.lastSeenTimestamp = p.Timestamp
 		state.lastProcessedTime = p.Timestamp
@@ -379,7 +379,7 @@ func holtCursorPointChanged(storage observer.StorageReader, ref observer.SeriesR
 		return false
 	}
 	changed := false
-	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, func(_ *observer.Series, p observer.Point) {
 		if p.Timestamp == state.lastProcessedTime && p.Value != state.lastProcessedValue {
 			changed = true
 		}

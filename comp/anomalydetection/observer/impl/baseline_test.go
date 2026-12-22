@@ -45,7 +45,7 @@ func (d *baselineTestDetector) Detect(_ observerdef.StorageReader, dataSec int64
 	}
 	anomaly := observerdef.Anomaly{
 		Source:       d.source,
-		SourceRef:    &observerdef.QueryHandle{Ref: d.ref, Aggregate: AggregateAverage},
+		SourceRef:    &observerdef.QueryHandle{Ref: d.ref, Aggregate: observerdef.AggregateAverage},
 		DetectorName: d.name,
 		Timestamp:    dataSec,
 	}
@@ -60,10 +60,10 @@ func (*alwaysFiringDetector) Ready() bool    { return true }
 func (d *alwaysFiringDetector) Detect(_ observerdef.StorageReader, dataTime int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
 	return observerdef.DetectionResult{
 		Anomalies: []observerdef.Anomaly{{
-			Source:       observerdef.SeriesDescriptor{Namespace: d.namespace, Name: d.name, Aggregate: AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Namespace: d.namespace, Name: d.name, Aggregate: observerdef.AggregateAverage},
 			DetectorName: "always_firing",
 			Timestamp:    dataTime,
-			SourceRef:    &observerdef.QueryHandle{Ref: d.ref, Aggregate: AggregateAverage},
+			SourceRef:    &observerdef.QueryHandle{Ref: d.ref, Aggregate: observerdef.AggregateAverage},
 		}},
 	}
 }
@@ -240,7 +240,7 @@ func TestBaseline_WaitingDetectorDoesNotMuteUntilReady(t *testing.T) {
 		readyAtSec:   200,
 		emitAfterSec: 100,
 		ref:          ref,
-		source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: AggregateAverage},
+		source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
 	}
 	e := mustNewEngine(engineConfig{storage: storage, detectors: []detectorRegistration{{detector: detector}}, baseline: BaselineConfig{Enabled: true, DurationSec: 100, MuteNoisyMetrics: true}})
 
@@ -258,7 +258,7 @@ func TestBaseline_WaitingDetectorDoesNotMuteUntilReady(t *testing.T) {
 func TestBaseline_FastCompletionRemovesSeriesFromSlowerDetector(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1.0, 100, nil).Ref
-	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: AggregateAverage}
+	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage}
 	fast := &baselineTestDetector{name: "fast", source: source, ref: ref}
 	slow := &baselineTestDetector{
 		name:       "slow",
@@ -291,7 +291,7 @@ func TestBaseline_FastDetectorForwardsWhileSlowerDetectorStillAnalyses(t *testin
 	ref := storage.Add("ns", "memory", 1.0, 100, nil).Ref
 	fast := &baselineTestDetector{
 		name:         "fast",
-		source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "memory", Aggregate: AggregateAverage},
+		source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "memory", Aggregate: observerdef.AggregateAverage},
 		ref:          ref,
 		emitAfterSec: 200,
 	}
@@ -414,10 +414,10 @@ func (d *storageAwareDetector) Detect(sr observerdef.StorageReader, dataTime int
 	anomalies := make([]observerdef.Anomaly, 0, len(metas))
 	for _, meta := range metas {
 		anomalies = append(anomalies, observerdef.Anomaly{
-			Source:       observerdef.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observerdef.AggregateAverage},
 			DetectorName: "storage_aware",
 			Timestamp:    dataTime,
-			SourceRef:    &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: AggregateAverage},
+			SourceRef:    &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: observerdef.AggregateAverage},
 		})
 	}
 	return observerdef.DetectionResult{Anomalies: anomalies}

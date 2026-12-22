@@ -190,7 +190,7 @@ func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int6
 			// Count newly visible completed buckets, not storage writes. Preloaded
 			// replay has already written future points; streaming writes them as
 			// time advances. Retained point counts also stop growing on eviction.
-			storage.ForEachPoint(ref, state.lastObservedTime, dataTime, agg, func(_ *observer.Series, p observer.Point) {
+			storage.ForEachPoint(ref, state.lastObservedTime, dataTime, func(_ *observer.Series, p observer.Point) {
 				state.observedPoints++
 				state.lastObservedTime = p.Timestamp
 			})
@@ -199,7 +199,7 @@ func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int6
 			}
 
 			var seriesMeta *observer.Series
-			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, agg, d.scanBuf)
+			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, d.scanBuf)
 			if state.segmentStartTime > 0 {
 				kept := d.scanBuf[:0]
 				for _, p := range d.scanBuf {

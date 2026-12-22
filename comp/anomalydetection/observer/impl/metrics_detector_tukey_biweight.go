@@ -224,7 +224,7 @@ func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime 
 
 			var seriesMeta *observer.Series
 			pointsSeen := false
-			storage.ForEachPoint(meta.Ref, startTime, dataTime, agg, func(s *observer.Series, p observer.Point) {
+			storage.ForEachPoint(meta.Ref, startTime, dataTime, func(s *observer.Series, p observer.Point) {
 				pointsSeen = true
 				if seriesMeta == nil {
 					sCopy := *s
@@ -238,7 +238,7 @@ func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime 
 				state.ticksSinceScore++
 
 				if status.pointCount >= d.config.MinPoints && state.cooldownLeft == 0 && state.ticksSinceScore >= d.config.ScoreEvery {
-					seriesMeta, d.scoreBuf = collectLastPoints(storage, meta.Ref, p.Timestamp, d.config.WindowSize, agg, d.scoreBuf)
+					seriesMeta, d.scoreBuf = collectLastPoints(storage, meta.Ref, p.Timestamp, d.config.WindowSize, d.scoreBuf)
 					if len(d.scoreBuf) >= d.config.MinPoints {
 						state.ticksSinceScore = 0
 						d.ready = true
@@ -275,7 +275,7 @@ func (d *TukeyBiweightDetector) cursorPointChanged(storage observer.StorageReade
 		return false
 	}
 	changed := false
-	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, func(_ *observer.Series, p observer.Point) {
 		if p.Timestamp == state.lastProcessedTime && p.Value != state.lastProcessedValue {
 			changed = true
 		}

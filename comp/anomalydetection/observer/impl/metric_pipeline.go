@@ -250,7 +250,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 	matcherWindow := p.matcher.Window()
 	for i, ref := range p.cachedRefs {
 		current, metricType, exists := storage.SeriesKindAndType(ref)
-		aggregate, supported := p.matchingAggregate(metricType)
+		_, supported := p.matchingAggregate(metricType)
 		if !exists || !supported {
 			continue
 		}
@@ -264,7 +264,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 			var expired bool
 			p.scratch, expired = storage.snapshotFirstPointsFrom(
 				ref, state.kindMatchFrom, dataTime, matcherWindow.MinPoints,
-				aggregate, p.scratch,
+				p.scratch,
 			)
 			if expired {
 				state.kindMatchFrom = 0
@@ -285,7 +285,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 			}
 			_, p.scratch = collectLastPoints(
 				storage, ref, dataTime, matcherWindow.MaxPoints,
-				aggregate, p.scratch,
+				p.scratch,
 			)
 			if len(p.scratch) < matcherWindow.MinPoints {
 				continue

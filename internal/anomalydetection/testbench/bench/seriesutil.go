@@ -64,10 +64,10 @@ func (s *stateViewStorage) listSeriesForNamespace(ns string) []observerdef.Serie
 	return s.sv.ListSeries(observerdef.SeriesFilter{Namespace: ns})
 }
 
-// getSeriesByNumericID finds a series by its numeric ref and returns data with the given agg.
-func (s *stateViewStorage) getSeriesByNumericID(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series {
+// getSeriesByNumericID finds a series by its numeric ref and returns its stored points.
+func (s *stateViewStorage) getSeriesByNumericID(ref observerdef.SeriesRef) *observerdef.Series {
 	maxTs := s.sv.MaxTimestamp()
-	return s.sv.GetSeriesRange(ref, 0, maxTs, agg)
+	return s.sv.GetSeriesRange(ref, 0, maxTs)
 }
 
 // getSeriesMeta returns the SeriesMeta for a given ref, or nil if not found.

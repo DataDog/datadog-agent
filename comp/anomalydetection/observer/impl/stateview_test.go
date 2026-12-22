@@ -37,7 +37,7 @@ func TestStateView_StorageAccess(t *testing.T) {
 			cpuHandle = m.Ref
 		}
 	}
-	series := sv.GetSeriesRange(cpuHandle, 0, 200, observerdef.AggregateAverage)
+	series := sv.GetSeriesRange(cpuHandle, 0, 200)
 	if series == nil {
 		t.Fatal("expected series data, got nil")
 	}

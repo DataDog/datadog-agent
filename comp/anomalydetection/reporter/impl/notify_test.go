@@ -21,13 +21,13 @@ import (
 // sumRangeStorage is a minimal StorageReader that answers SumRange calls via a
 // user-supplied function and panics on all other methods (they are unused here).
 type sumRangeStorage struct {
-	fn       func(handle observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) float64
+	fn       func(handle observerdef.SeriesRef, start, end int64) float64
 	metas    map[observerdef.SeriesRef]observerdef.SeriesMeta
 	contexts map[observerdef.SeriesRef]*observerdef.MetricContext
 }
 
-func (s *sumRangeStorage) SumRange(handle observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) float64 {
-	return s.fn(handle, start, end, agg)
+func (s *sumRangeStorage) SumRange(handle observerdef.SeriesRef, start, end int64) float64 {
+	return s.fn(handle, start, end)
 }
 func (s *sumRangeStorage) ListSeries(_ observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	panic("not implemented")
@@ -136,10 +136,10 @@ func TestFormatScorerContributorMessageTruncatesAndCountsOmittedItems(t *testing
 	assert.Contains(t, message, "metric.3:avg{...}")
 	assert.Contains(t, message, "other anomalies")
 }
-func (s *sumRangeStorage) GetSeriesRange(_ observerdef.SeriesRef, _, _ int64, _ observerdef.Aggregate) *observerdef.Series {
+func (s *sumRangeStorage) GetSeriesRange(_ observerdef.SeriesRef, _, _ int64) *observerdef.Series {
 	panic("not implemented")
 }
-func (s *sumRangeStorage) ForEachPoint(_ observerdef.SeriesRef, _, _ int64, _ observerdef.Aggregate, _ func(*observerdef.Series, observerdef.Point)) bool {
+func (s *sumRangeStorage) ForEachPoint(_ observerdef.SeriesRef, _, _ int64, _ func(*observerdef.Series, observerdef.Point)) bool {
 	panic("not implemented")
 }
 func (s *sumRangeStorage) PointCountUpTo(_ observerdef.SeriesRef, _ int64) int {
@@ -469,7 +469,7 @@ func TestIsSignificantRateChange_RateDrops(t *testing.T) {
 // identified by the end timestamp.
 func makeStorageWithRates(ts int64, prevTotal, currTotal float64) *sumRangeStorage {
 	return &sumRangeStorage{
-		fn: func(_ observerdef.SeriesRef, _ int64, end int64, _ observerdef.Aggregate) float64 {
+		fn: func(_ observerdef.SeriesRef, _ int64, end int64) float64 {
 			if end == ts-logPatternRateWindowSec {
 				return prevTotal
 			}
@@ -493,10 +493,10 @@ func makeLogPatternAnomaly(ts int64) observerdef.Anomaly {
 
 func TestLogPatternRatesSumRepresentedLogCounts(t *testing.T) {
 	const ts = int64(10_000)
-	var aggregates []observerdef.Aggregate
+	calls := 0
 	storage := &sumRangeStorage{
-		fn: func(_ observerdef.SeriesRef, _ int64, _ int64, agg observerdef.Aggregate) float64 {
-			aggregates = append(aggregates, agg)
+		fn: func(_ observerdef.SeriesRef, _ int64, _ int64) float64 {
+			calls++
 			return 300
 		},
 	}
@@ -509,10 +509,7 @@ func TestLogPatternRatesSumRepresentedLogCounts(t *testing.T) {
 	assert.True(t, prevOK)
 	assert.Equal(t, 5.0, curr)
 	assert.Equal(t, 1.0, prev)
-	assert.Equal(t, []observerdef.Aggregate{
-		observerdef.AggregateSum,
-		observerdef.AggregateSum,
-	}, aggregates)
+	assert.Equal(t, 2, calls)
 }
 
 func TestBuildChangeMessage_RateChangedDisplay(t *testing.T) {

@@ -522,7 +522,7 @@ func TestFindingM6_BOCPDSkipsSameBucketValueMerges(t *testing.T) {
 	storage.Add("ns", "metric", 200.0, 5, nil)
 
 	// Verify storage actually merged: average should be 150, not 100.
-	series := storage.GetSeriesRange(observer.SeriesRef(0), 4, 5, observer.AggregateAverage)
+	series := storage.GetSeriesRange(observer.SeriesRef(0), 4, 5)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, 150.0, series.Points[0].Value,

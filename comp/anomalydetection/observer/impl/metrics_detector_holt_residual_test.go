@@ -354,7 +354,7 @@ func TestHoltResidual_ReprocessesSameBucketMergeAndDoesNotSkipLatePoints(t *test
 	require.Equal(t, int64(10), state.lastProcessedTime)
 
 	storage.Add("ns", "metric", 30.0, 10, nil)
-	series := storage.GetSeriesRange(ref, 0, 10, observer.AggregateAverage)
+	series := storage.GetSeriesRange(ref, 0, 10)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	require.Equal(t, 20.0, series.Points[0].Value, "storage should expose the merged average")

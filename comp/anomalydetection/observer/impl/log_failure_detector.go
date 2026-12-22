@@ -153,7 +153,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		// visible long after it completed. Judge each new bucket by the window
 		// ending at that bucket: late analysis neither drops nor re-reports it,
 		// and zero counts or old buckets cannot renew evidence.
-		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateSum, d.points)
+		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, d.points)
 		latest, total, ok := d.newestQualifiedBucket(d.points, newAfter)
 		if !ok {
 			continue
@@ -207,18 +207,18 @@ func hasLogFailureDetector(registrations []detectorRegistration) bool {
 // readErrorCountWindow reads into detector-owned scratch space. Production
 // storage's existing snapshot primitive avoids escaping one callback closure per
 // scope. Instrumented readers and test doubles retain the ordinary reader contract.
-func readErrorCountWindow(storage observer.StorageReader, ref observer.SeriesRef, start, end int64, agg observer.Aggregate, dst []observer.Point) []observer.Point {
+func readErrorCountWindow(storage observer.StorageReader, ref observer.SeriesRef, start, end int64, dst []observer.Point) []observer.Point {
 	if reader, ok := storage.(interface {
-		snapshotRange(observer.SeriesRef, int64, int64, observer.Aggregate, []observer.Point) (observer.Series, []observer.Point, bool)
+		snapshotRange(observer.SeriesRef, int64, int64, []observer.Point) (observer.Series, []observer.Point, bool)
 	}); ok {
-		_, points, ok := reader.snapshotRange(ref, start, end, agg, dst)
+		_, points, ok := reader.snapshotRange(ref, start, end, dst)
 		if !ok {
 			points = points[:0]
 		}
 		return points
 	}
 	dst = dst[:0]
-	storage.ForEachPoint(ref, start, end, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, start, end, func(_ *observer.Series, p observer.Point) {
 		dst = append(dst, p)
 	})
 	return dst

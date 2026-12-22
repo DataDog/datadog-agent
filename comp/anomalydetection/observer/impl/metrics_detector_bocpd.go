@@ -230,7 +230,7 @@ func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, f
 			}
 
 			prevLen := len(allAnomalies)
-			storage.ForEachPoint(ref, state.lastProcessedTime, dataTime, agg, func(series *observer.Series, p observer.Point) {
+			storage.ForEachPoint(ref, state.lastProcessedTime, dataTime, func(series *observer.Series, p observer.Point) {
 				anomaly := b.processPoint(state, p, series, agg, visibleCount >= b.config.WarmupPoints)
 				if anomaly != nil {
 					if b.stablePipelineEnabled {
@@ -278,7 +278,6 @@ func (b *BOCPDDetector) attachMedianEvidence(
 		ref,
 		anomaly.Timestamp,
 		b.config.MaxRunLength,
-		agg,
 		b.stableScratch,
 	)
 	b.stableScratch = points
@@ -378,7 +377,7 @@ func (b *BOCPDDetector) processPoint(state *bocpdSeriesState, p observer.Point, 
 func (b *BOCPDDetector) initializeFromStorage(storage observer.StorageReader, ref observer.SeriesRef, dataTime int64, agg observer.Aggregate, state *bocpdSeriesState) {
 	count := 0
 	mean, m2 := 0.0, 0.0
-	storage.ForEachPoint(ref, 0, dataTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, 0, dataTime, func(_ *observer.Series, p observer.Point) {
 		if count >= b.config.WarmupPoints {
 			return
 		}
@@ -414,7 +413,7 @@ func (b *BOCPDDetector) initializeFromStorage(storage observer.StorageReader, re
 	state.runProbs[0] = 1.0
 	state.means[0] = state.priorMean
 	state.precisions[0] = state.priorPrecision
-	storage.ForEachPoint(ref, 0, state.lastProcessedTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, 0, state.lastProcessedTime, func(_ *observer.Series, p observer.Point) {
 		b.updatePosterior(state, p.Value)
 	})
 

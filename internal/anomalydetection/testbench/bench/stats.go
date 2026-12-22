@@ -92,7 +92,7 @@ func computeDetectorProcessingStatsFromStateView(sv observerimpl.StateView) map[
 			continue
 		}
 
-		avgSeries := sv.GetSeriesRange(m.Ref, 0, maxTs, observerdef.AggregateAverage)
+		avgSeries := sv.GetSeriesRange(m.Ref, 0, maxTs)
 		if avgSeries == nil {
 			continue
 		}

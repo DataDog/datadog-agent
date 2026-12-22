@@ -266,11 +266,11 @@ func (*seriesListOnlyStorage) GetContext(observer.SeriesRef) (observer.MetricCon
 	return observer.MetricContext{}, false
 }
 
-func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64, observer.Aggregate) *observer.Series {
+func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64) *observer.Series {
 	return nil
 }
 
-func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, observer.Aggregate, func(*observer.Series, observer.Point)) bool {
+func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, func(*observer.Series, observer.Point)) bool {
 	return false
 }
 
@@ -278,7 +278,7 @@ func (s *seriesListOnlyStorage) PointCountUpTo(observer.SeriesRef, int64) int {
 	return 0
 }
 
-func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64, observer.Aggregate) float64 {
+func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64) float64 {
 	return 0
 }
 

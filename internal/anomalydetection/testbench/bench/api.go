@@ -533,7 +533,7 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 	}
 	storage := &stateViewStorage{sv: sv}
 
-	series := storage.getSeriesByNumericID(numericID, agg)
+	series := storage.getSeriesByNumericID(numericID)
 	if series == nil {
 		api.writeError(w, http.StatusNotFound, "series not found")
 		return
@@ -681,7 +681,7 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 		return
 	}
 
-	series := storage.getSeriesByNumericID(foundMeta.Ref, agg)
+	series := storage.getSeriesByNumericID(foundMeta.Ref)
 	if series == nil {
 		api.writeError(w, http.StatusNotFound, "series not found")
 		return

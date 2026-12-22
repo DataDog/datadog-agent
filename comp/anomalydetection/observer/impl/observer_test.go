@@ -109,7 +109,7 @@ func TestObserverResetConfiguresLogTimeBuckets(t *testing.T) {
 		}, StorageConfig{}))
 		obs.engine.IngestLog("logs", &logObs{timestampMs: 1000, content: "error request failed"})
 		obs.engine.Advance(10)
-		series := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
+		series := obs.engine.storage.AllSeries("log_metrics_extractor")
 		require.Len(t, series, 1)
 		if test.enabled {
 			require.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 1}, {Timestamp: 10, Value: 0}}, series[0].Points)
