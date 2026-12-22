@@ -20,6 +20,7 @@ import (
 
 	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/sys/unix"
 )
@@ -35,7 +36,14 @@ func TestPivotRoot(t *testing.T) {
 		t.Skip("pivot_root test cannot run in Docker environment")
 	}
 
-	test, err := newTestModule(t, nil, nil)
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_open_recycled_mount",
+			Expression: `open.file.name == "registry.json.tmp1436701283"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs)
 	if err != nil {
 		t.Fatal(err)
 	}
