@@ -291,10 +291,22 @@ func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64,
 		b.deleteSeries(evictKey)
 		return true
 	}
-	if !nonzero {
-		return true
-	}
 	end := logCountBucketEnd(timestamp, state.anchor, b.config.BucketSeconds)
+	if !nonzero {
+		if len(state.intervals) < maxPendingBuckets {
+			return true
+		}
+		lastEnd := end
+		if activeThrough := timestamp + b.config.IdleTTLSeconds; activeThrough >= end {
+			lastEnd += ((activeThrough - end) / b.config.BucketSeconds) * b.config.BucketSeconds
+		}
+		for _, iv := range state.intervals {
+			if iv.lastEnd+b.config.BucketSeconds >= end && lastEnd+b.config.BucketSeconds >= iv.firstEnd {
+				return true
+			}
+		}
+		return false
+	}
 	_, exists := state.values[end]
 	return exists || len(state.values) < maxPendingBuckets
 }
