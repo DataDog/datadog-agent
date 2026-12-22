@@ -106,7 +106,6 @@ go_library(
         "//comp/core/workloadmeta/fx",
         "//comp/dataobs/queryactions/fx",
         "//comp/dataplane/preflightmode/fx",
-        "//comp/dataplane/registrationcheck/fx",
         "//comp/dogstatsd",
         "//comp/dogstatsd/http/def",
         "//comp/dogstatsd/http/fx",

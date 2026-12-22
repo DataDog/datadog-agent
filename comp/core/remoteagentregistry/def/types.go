@@ -7,9 +7,6 @@ package remoteagentregistry
 
 import "time"
 
-// AgentDataPlaneFlavor is the flavor the Agent Data Plane (ADP) registers with.
-const AgentDataPlaneFlavor = "agent_data_plane"
-
 // RegisteredAgent contains the information about a registered remote agent
 type RegisteredAgent struct {
 	Flavor               string
