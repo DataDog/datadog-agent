@@ -1,9 +1,10 @@
 ---
 upgrade:
   - |
-    The Agent Data Plane (ADP) is now enabled by default on Linux, macOS and
-    Windows: ``data_plane.enabled`` defaults to ``true``. ADP takes over
-    DogStatsD handling from the core Agent. To keep DogStatsD in the core Agent, set
+    The Agent Data Plane (ADP) is now enabled by default for host installs on
+    Linux, macOS and Windows: ``data_plane.enabled`` defaults to ``true``. ADP
+    takes over DogStatsD handling from the core Agent. To temporarily revert to
+    the previous behavior and keep DogStatsD in the core Agent, set
     ``data_plane.enabled: false`` (or ``DD_DATA_PLANE_ENABLED=false``).
 
     On Windows, ADP still requires ``process_manager.enabled`` (on by default).
