@@ -1365,7 +1365,7 @@ func CheckNameToMetricSource(name string) MetricSource {
 		return MetricSourceGlusterfs
 	case "go_expvar":
 		return MetricSourceGoExpvar
-	case "gpu", "amd_gpu", "tpu", "gpu_topology":
+	case "gpu", "amd_gpu", "tpu", "gpu_topology", "job_scheduler_goodput":
 		return MetricSourceGPU
 	case "gunicorn":
 		return MetricSourceGunicorn
