@@ -3,7 +3,7 @@ load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dep
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//deps/cpython:macros.bzl", "cpython_frozen_modules", "cpython_shared_modules")
 load("@@//deps/cpython:srcs.bzl", "BUILTIN_MODULES", "FROZEN_MODULES", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS", "MACOS_SHARED_MODULES", "MODULE_SRCS", "OBJECT_SRCS", "PARSER_SRCS", "PLATFORMS", "PYTHON_SRCS", "SHARED_MODULES", "sysconfig_vars")
-load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "cc_interface_libraries", "cc_shared_library_files", "select_files_by_suffix", "windows_msvc_exec_tool", "windows_msvc_filegroup", "windows_msvc_plain_shared_library", "windows_msvc_single_file")
+load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "cc_shared_library_files", "select_files_by_suffix", "windows_msvc_exec_tool", "windows_msvc_filegroup", "windows_msvc_plain_shared_library", "windows_msvc_single_file")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
@@ -1009,6 +1009,7 @@ cc_binary(
     name = "win_freeze_module",
     srcs = ["Programs/_freeze_module.c"],
     copts = WINDOWS_COPTS,
+    data = [":win_vcruntime"],
     local_defines = WIN_CORE_DEFINES,
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
     deps = [
@@ -1019,6 +1020,7 @@ cc_binary(
 
 windows_msvc_exec_tool(
     name = "win_freeze_module_tool",
+    runtime_dlls = [":win_vcruntime"],
     target = ":win_freeze_module",
     target_compatible_with = ["@platforms//os:windows"],
 )
@@ -1067,6 +1069,7 @@ cc_binary(
     name = "win_python_pgo_driver",
     srcs = ["@@//deps/cpython:pgo_driver_win.c"],
     copts = WINDOWS_COPTS,
+    data = [":win_vcruntime"],
     dynamic_deps = [":win_libpython"],
     linkopts = [
         "/STACK:2000000",
@@ -1123,6 +1126,7 @@ copy_to_directory(
         ":win_libffi_dll",
         ":win_pgo_shared_modules",
         ":win_sqlite3_dll",
+        ":win_vcruntime",
         "@openssl//:windows_dlls",
     ] + glob(
         ["Lib/**"],
@@ -1147,6 +1151,8 @@ copy_to_directory(
         "openssl/bin/": "DLLs/",
         "pgo_pyds/": "DLLs/",
         "sqlite3.dll": "DLLs/sqlite3.dll",
+        "vcruntime140.dll": "DLLs/vcruntime140.dll",
+        "vcruntime140_1.dll": "DLLs/vcruntime140_1.dll",
     },
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
@@ -1286,15 +1292,9 @@ cc_shared_library(
     ]
 ]
 
-cc_interface_libraries(
-    name = "win_openssl_import_libraries",
-    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-    deps = ["@openssl//:openssl_msvc"],
-)
-
 cc_library(
     name = "win_openssl",
-    srcs = [":win_openssl_import_libraries"],
+    srcs = ["@openssl//:windows_import_libs"],
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
     deps = ["@openssl//:openssl_msvc"],
 )
@@ -1364,21 +1364,26 @@ select_files_by_suffix(
     name = "win_vcruntime",
     srcs = ["@msvc_runtime//:vc_redist_x64"],
     mapping = {
-        "/vcruntime140.dll": "win_redist/vcruntime140.dll",
-        "/vcruntime140_1.dll": "win_redist/vcruntime140_1.dll",
+        "/vcruntime140.dll": "vcruntime140.dll",
+        "/vcruntime140_1.dll": "vcruntime140_1.dll",
     },
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
-genrule(
+run_binary(
     name = "win_license",
     srcs = [
         "LICENSE",
         "PC/crtlicense.txt",
     ],
     outs = ["win_license/LICENSE.txt"],
-    cmd = "cat $(SRCS) > $@",
+    args = [
+        "$(execpath win_license/LICENSE.txt)",
+        "$(execpath LICENSE)",
+        "$(execpath PC/crtlicense.txt)",
+    ],
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    tool = "@@//deps/cpython:concat_files",
 )
 
 copy_to_directory(
@@ -1431,7 +1436,6 @@ copy_to_directory(
         "win_python.exe": "python.exe",
         "win_python3dll.if.lib": "libs/python3.lib",
         "win_pythonw.exe": "pythonw.exe",
-        "win_redist/": "",
         "win_venvlauncher.exe": "Lib/venv/scripts/nt/venvlauncher.exe",
         "win_venvwlauncher.exe": "Lib/venv/scripts/nt/venvwlauncher.exe",
     } | {

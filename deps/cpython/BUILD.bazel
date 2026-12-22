@@ -18,6 +18,12 @@ exports_files([
 ])
 
 py_binary(
+    name = "concat_files",
+    srcs = ["concat_files.py"],
+    visibility = ["@cpython//:__pkg__"],
+)
+
+py_binary(
     name = "gen_sysconfigdata",
     srcs = ["gen_sysconfigdata.py"],
     visibility = ["@cpython//:__pkg__"],

@@ -1,13 +1,27 @@
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
 load("@llvm//rules/experimental:llvm_workload.bzl", "llvm_workload")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+load("@rules_python//python:py_test.bzl", "py_test")
+load(":defs.bzl", "stage_dlls_by_suffix", "windows_msvc_files")
 
 _MSVC = [
     "@llvm//constraints/windows/abi:msvc",
     "@platforms//os:windows",
 ]
+
+stage_dlls_by_suffix(
+    name = "vcruntime",
+    srcs = ["@msvc_runtime//:vc_redist_x64"],
+    mapping = {
+        "/vcruntime140.dll": "vcruntime140.dll",
+        "/vcruntime140_1.dll": "vcruntime140_1.dll",
+    },
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
 
 cc_library(
     name = "work",
@@ -26,6 +40,7 @@ cc_shared_library(
 cc_binary(
     name = "driver",
     srcs = ["driver.c"],
+    data = [":vcruntime"],
     dynamic_deps = [":work_dll"],
     tags = ["manual"],
     target_compatible_with = _MSVC,
@@ -49,8 +64,38 @@ llvm_fdo_shared_library(
 cc_binary(
     name = "driver_pgo",
     srcs = ["driver.c"],
+    data = [":vcruntime"],
     dynamic_deps = [":work_dll_pgo"],
     tags = ["manual"],
     target_compatible_with = _MSVC,
     deps = [":work"],
+)
+
+copy_to_directory(
+    name = "driver_pgo_bundle",
+    srcs = [
+        ":driver_pgo",
+        ":vcruntime",
+        ":work_dll_pgo",
+    ],
+    out = "driver_pgo_bundle",
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
+
+windows_msvc_files(
+    name = "driver_pgo_bundle_win",
+    srcs = [":driver_pgo_bundle"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+py_test(
+    name = "llvm_pgo_test",
+    srcs = ["llvm_pgo_test.py"],
+    data = [":driver_pgo_bundle_win"],
+    env = {
+        "DRIVER_PGO": "$(rlocationpath :driver_pgo_bundle_win)/driver_pgo.exe",
+    },
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = ["@rules_python//python/runfiles"],
 )

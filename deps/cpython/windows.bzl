@@ -1,6 +1,5 @@
 """Windows x64 MSVC source lists, rules, and transitions for the native CPython build."""
 
-load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//deps/cpython:srcs.bzl", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS")
 
@@ -78,18 +77,28 @@ windows_msvc_single_file = rule(
 def _windows_msvc_exec_tool_impl(ctx):
     dep = ctx.attr.target[0]
     exe = dep[DefaultInfo].files_to_run.executable
-    out = ctx.actions.declare_file(ctx.label.name + ".exe")
+    out = ctx.actions.declare_file(ctx.label.name + "/" + ctx.label.name + ".exe")
     ctx.actions.symlink(output = out, target_file = exe, is_executable = True)
+    staged_dlls = []
+    for dll in ctx.files.runtime_dlls:
+        staged = ctx.actions.declare_file(ctx.label.name + "/" + dll.basename)
+        ctx.actions.symlink(output = staged, target_file = dll)
+        staged_dlls.append(staged)
+    runfiles = ctx.runfiles(files = staged_dlls).merge(dep[DefaultInfo].default_runfiles)
     return [DefaultInfo(
         executable = out,
-        runfiles = dep[DefaultInfo].default_runfiles,
+        runfiles = runfiles,
     )]
 
 windows_msvc_exec_tool = rule(
     implementation = _windows_msvc_exec_tool_impl,
-    doc = "Wraps a Windows MSVC binary as an uninstrumented exec tool on Windows hosts.",
+    doc = "Wraps a Windows MSVC binary as an uninstrumented exec tool with co-located runtime DLLs.",
     executable = True,
     attrs = {
+        "runtime_dlls": attr.label_list(
+            allow_files = True,
+            cfg = _to_windows_msvc_plain,
+        ),
         "target": attr.label(
             cfg = _to_windows_msvc_plain,
             executable = True,
@@ -138,26 +147,6 @@ cc_shared_library_files = rule(
         "kind": attr.string(
             mandatory = True,
             values = ["dynamic_library", "interface_library"],
-        ),
-    },
-)
-
-def _cc_interface_libraries_impl(ctx):
-    return [DefaultInfo(files = depset([
-        library.interface_library
-        for dep in ctx.attr.deps
-        for linker_input in dep[CcInfo].linking_context.linker_inputs.to_list()
-        for library in linker_input.libraries
-        if library.interface_library
-    ]))]
-
-cc_interface_libraries = rule(
-    implementation = _cc_interface_libraries_impl,
-    doc = "Exposes the interface libraries (.lib) of its CcInfo deps as files.",
-    attrs = {
-        "deps": attr.label_list(
-            mandatory = True,
-            providers = [CcInfo],
         ),
     },
 )
@@ -349,7 +338,7 @@ WINDOWS_SHARED_MODULES = {
             "Modules/_sqlite/blob.c",
         ],
         "defines": ["PY_SQLITE_ENABLE_LOAD_EXTENSION", "PY_SQLITE_HAVE_SERIALIZE"],
-        "deps": ["@sqlite3//:libsqlite3"],
+        "deps": ["@sqlite3//:libsqlite3_dll"],
         "dynamic_deps": ["@sqlite3"],
     },
     "_bz2": {
