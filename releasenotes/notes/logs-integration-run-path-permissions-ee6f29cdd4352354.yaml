@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    The core Agent now creates the integration logs directory
+    (``<logs_config.run_path>/integrations``) with ``0750`` permissions and
+    the integration log files it stages there with ``0640`` permissions.
+    On startup, it removes access for other users from an existing
+    directory created by an earlier version.
