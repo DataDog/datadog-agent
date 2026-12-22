@@ -2216,6 +2216,77 @@ func TestAddInstanceWritesFallbackWhenStartupDeadlineAlreadyPassed(t *testing.T)
 	}
 }
 
+// The late fallback write replaces the directive, so a retry that finds no provider must look for the fallback key instead.
+func TestAddInstanceRecoveryStopsWithoutProviderAfterLateFallback(t *testing.T) {
+	const directive = "DELA[second-org-uuid, aws]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	original := detectAWSCredentialSource
+	detectAWSCredentialSource = func(context.Context) (string, error) {
+		return "", errors.New("no AWS credentials found")
+	}
+	t.Cleanup(func() { detectAWSCredentialSource = original })
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			comp := &delegatedAuthComponent{instances: make(map[string]*authInstance), clock: clock.NewMock()}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+			})
+			require.Equal(t, "fallback-key", test.currentKey(mockConfig))
+
+			require.ErrorIs(t, comp.addInstanceOnce(context.Background(), params), errDelegatedAuthDisabled, "the recovery's attempt")
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+		})
+	}
+}
+
 func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")

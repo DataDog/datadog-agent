@@ -571,11 +571,21 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 	// now if set, so dual-shipping still works. No retry — detection only runs once.
 	if providerConfig == nil {
 		log.Warnf("Delegated auth is not available on this host, so '%s' will keep its statically configured value", params.APIKeyConfigKey)
+		d.mu.RLock()
+		existing := d.instances[params.APIKeyConfigKey]
+		d.mu.RUnlock()
 		if err := d.replaceInstance(ctx, params.APIKeyConfigKey, nil); err != nil {
 			return err
 		}
 		if params.FallbackAPIKey != "" {
-			if err := d.writeAPIKeyToTarget(newAuthInstance(params, params.ProviderConfig), params.FallbackAPIKey, true); err != nil {
+			instance := newAuthInstance(params, params.ProviderConfig)
+			// The fallback may already have replaced the directive; without its value this write finds no target.
+			if existing != nil && existing.originalDirective == instance.originalDirective {
+				d.additionalEndpointsMu.Lock()
+				instance.lastWrittenValue = existing.lastWrittenValue
+				d.additionalEndpointsMu.Unlock()
+			}
+			if err := d.writeAPIKeyToTarget(instance, params.FallbackAPIKey, true); err != nil {
 				return fmt.Errorf("failed to write fallback API key: %w", err)
 			}
 		}
