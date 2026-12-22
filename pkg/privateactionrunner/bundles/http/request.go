@@ -34,10 +34,10 @@ func (h *Handler) WithHttpClientProvider(httpClientProvider httpclient.Provider)
 	return h
 }
 
-func NewHttpRequestAction(cfg *config.Config) *Handler {
+func NewHttpRequestAction(cfg config.Config) *Handler {
 	return &Handler{
-		allowIMDSEndpoints: cfg.AllowIMDSEndpoint,
-		httpTimeout:        cfg.HTTPTimeout,
+		allowIMDSEndpoints: cfg.AllowIMDSEndpoint(),
+		httpTimeout:        cfg.HTTPTimeout(),
 		httpClientProvider: httpclient.NewDefaultProvider(cfg),
 	}
 }
@@ -124,6 +124,20 @@ func (h *Handler) Run(
 	if err := validateHeaders(inputs.RequestHeaders); err != nil {
 		return &RequestOutputs{}, util.DefaultActionErrorWithDisplayError(err, "header is in valid.")
 	}
+	// Validate inputs
+	if credential != nil && credential.HttpDetails.BaseURL != "" {
+		baseURL := credential.HttpDetails.BaseURL
+		if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
+			e := errors.New("specified URL does not match base URL configured in the Connection")
+			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+		}
+	}
+
+	credential, accessToken, err := h.applyOAuth2Refresh(ctx, task, credential)
+	if err != nil {
+		return nil, err
+	}
+
 	// HEADERS
 	headers, err := buildHeaders(
 		inputs.RequestHeaders,
@@ -132,15 +146,6 @@ func (h *Handler) Run(
 	)
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, "fail to build header")
-	}
-
-	// Validate inputs
-	if credential != nil && credential.HttpDetails.BaseURL != "" {
-		baseURL := credential.HttpDetails.BaseURL
-		if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
-			e := errors.New("specified URL does not match base URL configured in the Connection")
-			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
-		}
 	}
 
 	// BUILD URL
@@ -190,6 +195,10 @@ func (h *Handler) Run(
 			return nil, util.DefaultActionErrorWithDisplayError(err, "error creating request")
 		}
 		initHTTPRequestHeader(headers, req)
+	}
+	// Set after template rendering, so the access token is never a template input.
+	if accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+accessToken)
 	}
 	// MAKE REQUEST
 	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{

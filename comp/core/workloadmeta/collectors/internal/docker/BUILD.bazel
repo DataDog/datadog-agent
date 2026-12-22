@@ -22,7 +22,6 @@ go_library(
         "//pkg/config/env",
         "//pkg/errors",
         "//pkg/sbom/collectors",
-        "//pkg/sbom/collectors/docker",
         "//pkg/sbom/scanner",
         "//pkg/status/health",
         "//pkg/util/containers",
@@ -31,6 +30,7 @@ go_library(
         "//pkg/util/kubernetes",
         "//pkg/util/log",
         "//pkg/util/pointer",
+        "@com_github_containerd_errdefs//:errdefs",
         "@com_github_moby_moby_api//types/container",
         "@com_github_moby_moby_api//types/events",
         "@com_github_moby_moby_api//types/image",
@@ -38,7 +38,10 @@ go_library(
         "@com_github_moby_moby_client//:client",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@org_uber_go_fx//:fx",
-    ],
+    ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": ["//pkg/sbom/collectors/docker"],
+    }),  # keep: the docker SBOM collector doesn't build for AIX
 )
 
 dd_agent_go_test(
@@ -55,10 +58,20 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
         "//comp/core/workloadmeta/def",
+        "//comp/core/workloadmeta/fx-mock",
+        "//comp/core/workloadmeta/mock",
+        "//pkg/util/docker",
+        "//pkg/util/fxutil",
+        "@com_github_containerd_errdefs//:errdefs",
+        "@com_github_moby_moby_api//types/events",
         "@com_github_moby_moby_api//types/image",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_uber_go_fx//:fx",
     ],
 )

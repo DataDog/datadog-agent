@@ -9,6 +9,7 @@ package datasecurity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -35,10 +36,16 @@ const (
 	postgresPlatform        = "postgres"
 	// defaultPostgresPort is used when the matched instance omits the port.
 	defaultPostgresPort = 5432
+
+	mysqlIntegrationName = "mysql"
+	mysqlPlatform        = "mysql"
+	defaultMySQLPort     = 3306
+
 	// ssl modes kept as is when `data_security.enforce_ssl` is set; weaker ones are elevated to sslRequire.
 	sslRequire    = "require"
 	sslVerifyCA   = "verify-ca"
 	sslVerifyFull = "verify-full"
+	sslDisable    = "disable"
 	// rcSubscriptionRetryInterval is how often we re-check for a supported integration.
 	rcSubscriptionRetryInterval = 10 * time.Second
 )
@@ -53,6 +60,7 @@ type platform struct {
 // platforms is keyed by entity.platform.
 var platforms = map[string]platform{
 	postgresPlatform: {integration: postgresIntegrationName, buildConnection: buildPostgresConnection},
+	mysqlPlatform:    {integration: mysqlIntegrationName, buildConnection: buildMySQLConnection},
 }
 
 // hasSupportedIntegration reports whether an integration of any supported platform is configured.
@@ -227,11 +235,10 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 // rather than aborting the build; it errors only if no sub task can run.
 func (c *controller) buildCheckInstance(payload scanTaskPayload) (instance []byte, failed failedSubTasks, err error) {
 	inst := checkInstance{
-		// min_collection_interval: 0 runs the check once.
-		MinCollectionInterval: 0,
-		TaskID:                payload.TaskID,
-		ScanningRules:         payload.ScanningRules,
-		ScanData:              make([]checkSubTask, 0, len(payload.ScanData)),
+		RunOnce:       true,
+		TaskID:        payload.TaskID,
+		ScanningRules: payload.ScanningRules,
+		ScanData:      make([]checkSubTask, 0, len(payload.ScanData)),
 	}
 
 	for i := range payload.ScanData {
@@ -337,6 +344,105 @@ func postgresSSLMode(instance map[string]any, host string, enforceSSL bool) (str
 	}
 	log.Infof("data_security.enforce_ssl enabled: elevating postgres ssl mode %q to %q for host %q", mode, sslRequire, host)
 	return sslRequire, nil
+}
+
+func buildMySQLConnection(instance map[string]any, e entity, enforceSSL bool) (connection, error) {
+	host := instanceString(instance, "host")
+	if host == "" {
+		return connection{}, errors.New("mysql instance has no host: the scan connects over TCP only")
+	}
+	port, ok := instancePort(instance)
+	if !ok {
+		port = defaultMySQLPort
+	}
+	conn := connection{
+		Host:     host,
+		Port:     port,
+		DBName:   e.Database,
+		Username: instanceString(instance, "username"),
+		Password: instanceString(instance, "password"),
+	}
+	if conn.Username == "" {
+		conn.Username = instanceString(instance, "user")
+	}
+	if conn.Password == "" {
+		conn.Password = instanceString(instance, "pass")
+	}
+	if err := setMySQLSSL(&conn, instance, enforceSSL); err != nil {
+		return connection{}, fmt.Errorf("mysql host %q: %w", host, err)
+	}
+	return conn, nil
+}
+
+// setMySQLSSL maps the mysql integration's ssl mapping to the check's ssl fields, never looser than PyMySQL.
+func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) error {
+	if instanceString(instance, "defaults_file") != "" {
+		return errors.New("defaults_file is not supported: set connection and TLS settings in the instance")
+	}
+	ssl, isMapping := instance["ssl"].(map[string]any)
+	if !isMapping && instance["ssl"] != nil {
+		return errors.New("ssl must be a mapping")
+	}
+	if len(ssl) == 0 {
+		conn.SSLMode = sslDisable
+		if enforceSSL {
+			log.Infof("data_security.enforce_ssl enabled: requiring TLS for mysql host %q", conn.Host)
+			conn.SSLMode = sslRequire
+		}
+		return nil
+	}
+	conn.SSLMode = sslRequire
+	if ssl["capath"] != nil {
+		return errors.New("capath is not supported, use ca")
+	}
+	if cipher := ssl["cipher"]; cipher != nil && cipher != "" {
+		return errors.New("cipher is not supported: the scan cannot restrict TLS ciphers")
+	}
+	ca, hasCA := ssl["ca"].(string)
+	if !hasCA && ssl["ca"] != nil {
+		return errors.New("ssl ca must be a file path")
+	}
+	checkHostname := hasCA
+	if value, ok := ssl["check_hostname"].(bool); ok && !value {
+		checkHostname = false
+	}
+	if hasCA {
+		conn.SSLRootCert = ca
+		conn.SSLMode = sslVerifyFull
+		if !checkHostname {
+			conn.SSLMode = sslVerifyCA
+		}
+	}
+	conn.SSLCert = instanceString(ssl, "cert")
+	conn.SSLKey = instanceString(ssl, "key")
+	conn.SSLPassword = instanceString(ssl, "password")
+	switch verify, ok := mysqlVerifyMode(ssl["verify_mode"]); {
+	case !ok:
+	case verify && !hasCA:
+		conn.SSLMode = sslVerifyCA
+	case !verify && checkHostname:
+		return errors.New("ssl verify_mode disables certificate verification, which requires check_hostname false")
+	case !verify:
+		conn.SSLRootCert = ""
+		conn.SSLMode = sslRequire
+	}
+	return nil
+}
+
+// mysqlVerifyMode reads verify_mode as PyMySQL does; ok is false when verification follows the CA.
+func mysqlVerifyMode(value any) (verify bool, ok bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "required", "optional", "1", "true", "yes":
+			return true, true
+		case "none", "0", "false", "no":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func instanceString(instance map[string]any, key string) string {

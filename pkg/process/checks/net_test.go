@@ -10,33 +10,49 @@ import (
 	"iter"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
+	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/hosttags"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
 	"github.com/DataDog/datadog-agent/pkg/network/remoteservice"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 type capturingNPCollector struct {
-	conns []npmodel.NetworkPathConnection
+	conns   []npmodel.NetworkPathConnection
+	results []model.NetworkPath
 }
 
-func (c *capturingNPCollector) ScheduleNetworkPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
-	c.conns = slices.Collect(conns)
+func (c *capturingNPCollector) NetworkPathFor(_ string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	c.conns = append(c.conns, conn)
+	if c.results != nil {
+		if len(c.conns) > len(c.results) {
+			return model.NetworkPath{}, false
+		}
+		return c.results[len(c.conns)-1], true
+	}
+	return model.NetworkPath{TestEligible: true}, true
 }
 
 func (*capturingNPCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
@@ -1147,4 +1163,97 @@ func TestConnectionsCheckHostTags(t *testing.T) {
 
 	env.SetFeatures(t, env.ECSFargate)
 	assert.Equal(t, []string{"cluster_name:cluster", taskARNTag}, c.hostTags())
+}
+
+func TestNetworkPathResultsSkipUnparseableConnections(t *testing.T) {
+	first := makeConnection(1)
+	first.Laddr.Ip = "10.0.0.1"
+	first.Raddr.Ip = "10.0.0.2"
+
+	unparseable := makeConnection(2)
+	unparseable.Laddr.Ip = "not-an-ip"
+	unparseable.Raddr.Ip = "10.0.0.3"
+
+	last := makeConnection(3)
+	last.Laddr.Ip = "10.0.0.4"
+	last.Raddr.Ip = "10.0.0.5"
+
+	collector := &capturingNPCollector{results: []model.NetworkPath{
+		{TestEligible: true, CorrelationKey: "key-for-first"},
+		{TestEligible: true, CorrelationKey: "key-for-last"},
+	}}
+	check := &ConnectionsCheck{npCollector: collector}
+	check.scheduleNetworkPath(&model.Connections{
+		Conns: []*model.Connection{first, unparseable, last},
+	})
+
+	require.Len(t, collector.conns, 2, "the unparseable connection must not be yielded")
+
+	require.NotNil(t, first.NetworkPath)
+	assert.Equal(t, "key-for-first", first.NetworkPath.CorrelationKey)
+
+	assert.Nil(t, unparseable.NetworkPath, "a connection never evaluated must carry no metadata")
+
+	require.NotNil(t, last.NetworkPath)
+	assert.Equal(t, "key-for-last", last.NetworkPath.CorrelationKey,
+		"the second result belongs to the last connection, not to conns.Conns[1]")
+}
+
+func TestNetworkPathAbsentWhenEvaluationDeclined(t *testing.T) {
+	conn := makeConnection(1)
+	conn.Laddr.Ip = "10.0.0.1"
+	conn.Raddr.Ip = "10.0.0.2"
+
+	collector := &capturingNPCollector{results: []model.NetworkPath{}}
+	check := &ConnectionsCheck{npCollector: collector}
+	check.scheduleNetworkPath(&model.Connections{Conns: []*model.Connection{conn}})
+
+	require.Len(t, collector.conns, 1, "a parseable connection must still be offered")
+	assert.Nil(t, conn.NetworkPath, "a connection the collector declined must carry no metadata")
+}
+
+// TestGetContainersForExplicitTaggingFallbacks verifies that a container
+// qualifies for the explicit tagging window with a start time or only a
+// creation time, and does not with neither.
+func TestGetContainersForExplicitTaggingFallbacks(t *testing.T) {
+	// Push the agent start time outside the tag window so only the
+	// containers' own timestamps can qualify them.
+	pkgconfigsetup.StartTime = time.Now().Add(-2 * time.Hour)
+	t.Cleanup(func() { pkgconfigsetup.StartTime = time.Now() })
+
+	wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "recent"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "creation-only"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "unknown"},
+		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+	})
+
+	sysprobeConfig := configmock.NewSystemProbe(t)
+	sysprobeConfig.SetInTest("system_probe_config.expected_tags_duration", "1h")
+
+	c := &ConnectionsCheck{
+		sysprobeYamlConfig: sysprobeConfig,
+		wmeta:              wmeta,
+		clock:              clock.New(),
+	}
+
+	res := c.getContainersForExplicitTagging([]*model.Connection{
+		{Laddr: &model.Addr{ContainerId: "recent"}},
+		{Laddr: &model.Addr{ContainerId: "creation-only"}},
+		{Laddr: &model.Addr{ContainerId: "unknown"}},
+	})
+
+	assert.Contains(t, res, "recent")
+	assert.Contains(t, res, "creation-only", "a container with only a creation time qualifies through the fallback")
+	assert.NotContains(t, res, "unknown", "a container with neither timestamp must not enter the tag window")
 }

@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    When the Agent stops gracefully, it now removes the ``trivy-*`` directory
+    that its SBOM scans create in ``/tmp``. Each Agent process that ran an
+    SBOM scan left one behind.

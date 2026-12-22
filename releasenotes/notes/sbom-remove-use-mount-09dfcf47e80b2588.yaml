@@ -3,11 +3,14 @@ upgrade:
   - |
     Container image SBOM scans read containerd images in place, from the
     snapshotter directories, where ``sbom.container_image.use_mount`` mounted
-    each image. The Datadog Helm chart sets ``use_mount`` by default, so this
-    affects containerd nodes deployed with the chart's default values. The
-    Agent reads the snapshotter directories under
-    ``/host/var/lib/containerd``, which the chart mounts read-only. The SBOMs
-    of these images carry ``scan_method:overlayfs`` in place of
+    each image. Earlier Agents ran this mount scan where the Datadog Helm
+    chart or the Datadog Operator set ``use_mount``: the chart sets it with
+    container image SBOMs enabled and its default
+    ``uncompressedLayersSupport``, and the Operator when
+    ``uncompressedLayersSupport`` is enabled, unless ``overlayFSDirectScan``
+    is set. The Agent reads the snapshotter directories under
+    ``/host/var/lib/containerd``, which both mount read-only. The SBOMs of
+    these images carry ``scan_method:overlayfs`` in place of
     ``scan_method:filesystem``, and record the image layer of each package.
     Queries, monitors and dashboards that filter these SBOMs on
     ``scan_method:filesystem`` stop matching them.
@@ -20,11 +23,13 @@ deprecations:
     ignored. ``sbom.container_image.overlayfs_direct_scan``, enabled by
     default, scans containerd images in place, from the snapshotter
     directories. When SBOM collection is enabled, the Agent logs a warning
-    when the setting is set. The Datadog Helm chart and Operator set it when
+    when the setting is set. Remove it from your configuration. The Datadog
+    Operator, and the Datadog Helm chart before 3.283.1, set it when
     ``uncompressedLayersSupport`` is enabled and ``overlayFSDirectScan`` is
-    not. Remove it from your configuration. With the Helm chart or the
-    Operator, set ``datadog.sbom.containerImage.overlayFSDirectScan`` or
-    ``features.sbom.containerImage.overlayFSDirectScan`` to ``true`` instead.
-    Both then drop the ``SYS_ADMIN`` capability, without which the scan can
-    report packages that a later image layer removed by replacing their
-    directory. A future release deletes the setting.
+    not. Later chart releases set it for images with
+    ``agents.image.doNotCheckTag``, and for the tags ``7`` and ``latest``
+    until their default Agent is 7.87.0 or later. Upgrade the Helm chart,
+    or set ``datadog.sbom.containerImage.overlayFSDirectScan`` or
+    ``features.sbom.containerImage.overlayFSDirectScan`` to ``true``, which
+    also drops the ``SYS_ADMIN`` capability. A future release deletes the
+    setting.

@@ -334,7 +334,7 @@ func TestReceiverStatsMaxTagStats(t *testing.T) {
 
 	t.Run("upToLimit", func(t *testing.T) {
 		rs := NewReceiverStats(false)
-		for i := 0; i < maxTagStats; i++ {
+		for i := range maxTagStats {
 			rs.GetTagStats(tagsFor(i))
 		}
 		assert.Equal(t, maxTagStats, len(rs.Stats))
@@ -342,7 +342,7 @@ func TestReceiverStatsMaxTagStats(t *testing.T) {
 
 	t.Run("resetAtLimit", func(t *testing.T) {
 		rs := NewReceiverStats(false)
-		for i := 0; i < maxTagStats; i++ {
+		for i := range maxTagStats {
 			rs.GetTagStats(tagsFor(i))
 		}
 
@@ -362,7 +362,7 @@ func TestReceiverStatsMaxTagStats(t *testing.T) {
 		// traffic which reports an already known tag combination does not grow
 		// the map, so a busy Agent with few tracers never resets
 		rs := NewReceiverStats(false)
-		for i := 0; i < maxTagStats*2; i++ {
+		for range maxTagStats * 2 {
 			rs.GetTagStats(tagsFor(0)).TracesReceived.Inc()
 		}
 

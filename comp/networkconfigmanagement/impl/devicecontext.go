@@ -28,10 +28,11 @@ type DeviceContext struct {
 	lastReportTime time.Time
 	profile        *ncmprofile.NCMProfile
 	lock           chan bool
-	// noMatchingProfile is set when .device.Profile is empty and we have tried
-	// every known profile and found no matches. This way we don't try again on
-	// every check - we just report the error again.
-	noMatchingProfile bool
+	// noMatchingProfileUntil is set when .device.Profile is empty and we have
+	// tried every known profile and the device definitively matched none of them.
+	// Until this time we don't try again on every check - we just report the
+	// error again.
+	noMatchingProfileUntil time.Time
 }
 
 func NewDeviceContext(device *ncmconfig.DeviceInstance, profile *ncmprofile.NCMProfile) *DeviceContext {
@@ -47,9 +48,15 @@ func NewDeviceContext(device *ncmconfig.DeviceInstance, profile *ncmprofile.NCMP
 func (dc *DeviceContext) SetDevice(device *ncmconfig.DeviceInstance, profile *ncmprofile.NCMProfile) {
 	dc.device = device
 	dc.profile = profile
-	// clear noMatchingProfile - if profile is nil, then the next time this
+	// clear noMatchingProfileUntil - if profile is nil, then the next time this
 	// device is checked we'll test every available profile.
-	dc.noMatchingProfile = false
+	dc.noMatchingProfileUntil = time.Time{}
+}
+
+// profileSearchBlocked reports whether a previous profile search found no match
+// recently enough that we shouldn't search again yet.
+func (dc *DeviceContext) profileSearchBlocked(now time.Time) bool {
+	return now.Before(dc.noMatchingProfileUntil)
 }
 
 // Lock blocks until this device is available and then locks it.

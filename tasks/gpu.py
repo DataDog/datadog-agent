@@ -14,6 +14,16 @@ from invoke.tasks import task
 
 from tasks.libs.common.auth import datadog_infra_token, dd_auth_api_app_keys
 from tasks.libs.common.utils import join_command
+from tasks.libs.gpu.redapl_contract import (
+    DD_SOURCE_REPO,
+    RESOURCE_TYPES,
+    ContractError,
+    build_contract,
+    fixture_path,
+    render,
+    same_schema,
+    spec_path,
+)
 from tasks.schema.generate import schema_codegen
 
 SPEC_PACKAGE = "./pkg/collector/corechecks/gpu/spec"
@@ -268,3 +278,59 @@ def generate_metrics_list(
     command = f"{shlex.quote(binary_path)} --output-path {shlex.quote(output_path)}"
     print(f"== Generating GPU metrics list TSV at {output_path} ==")
     ctx.run(command)
+
+
+def _resolve_redapl_ref(ctx, ref: str) -> str:
+    """Resolve ref to a dd-source commit SHA through the GitHub API."""
+    cmd = ["gh", "api", f"repos/{DD_SOURCE_REPO}/commits/{ref}", "--jq", ".sha"]
+    result = ctx.run(join_command(cmd), hide=True, warn=True)
+    if not result or not result.ok or not result.stdout.strip():
+        raise Exit(
+            f"cannot resolve {ref} in {DD_SOURCE_REPO} through gh; authenticate gh with an account that can read it "
+            "(for example GH_TOKEN=$(gh auth token -u <account>))",
+            code=1,
+        )
+    return result.stdout.strip()
+
+
+def _read_redapl_spec(ctx, commit: str, resource_type: str) -> str:
+    """Return the UDM spec of resource_type at commit."""
+    path = spec_path(resource_type)
+    cmd = [
+        "gh",
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        f"repos/{DD_SOURCE_REPO}/contents/{path}?ref={commit}",
+    ]
+    result = ctx.run(join_command(cmd), hide=True, warn=True)
+    if not result or not result.ok:
+        raise Exit(f"{path} does not exist at {DD_SOURCE_REPO}@{commit}", code=1)
+    return result.stdout
+
+
+@task(
+    name="sync-redapl-contract",
+    help={"ref": "dd-source commit, branch or tag to generate from (default: main); it is resolved to a commit SHA"},
+)
+def sync_redapl_contract(ctx, ref: str = "main"):
+    """
+    Generate pkg/gpu/resources/testdata/<type>_contract.json from the dd-source REDAPL UDM specs.
+
+    The fixtures are generated, never edited: the contract test fails on a hand edit. A fixture whose
+    contract is unchanged at ref stays pinned to its commit, so the diff shows only schema changes.
+    """
+    commit = _resolve_redapl_ref(ctx, ref)
+    for resource_type in RESOURCE_TYPES:
+        text = _read_redapl_spec(ctx, commit, resource_type)
+        try:
+            contract = build_contract(text, commit, resource_type)
+        except ContractError as err:
+            raise Exit(str(err), code=1) from err
+        target = Path(fixture_path(resource_type))
+        current = target.read_text() if target.exists() else None
+        if same_schema(current, contract):
+            print(f"{target}: contract unchanged at {commit}, kept as is")
+        else:
+            target.write_text(render(contract))
+            print(f"{target}: written from {commit}")

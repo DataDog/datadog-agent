@@ -1716,7 +1716,7 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 // collector requires, for the duration of the test.
 func withKAISchedulerEnabled(t *testing.T) {
 	t.Helper()
-	configmock.New(t).SetInTest("gpu.kai_scheduler.enabled", true)
+	configmock.New(t).SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 }
 
 func TestEmitSharingFractionPerContainer(t *testing.T) {
@@ -2099,8 +2099,6 @@ func TestNvlinkErrorCounterDedupPrefersStatelessCollector(t *testing.T) {
 		testutil.WithMockAllFunctions(),
 		testutil.WithArchitecture("hopper"),
 		testutil.WithCapabilities(testutil.Capabilities{GPM: true, NvLinkGenerationSupported: 6, NvLinkLinkCount: 2}),
-		// Blackwell-only field; otherwise it ties with ERROR_DL_RECOVERY at MediumLow.
-		testutil.WithUnsupportedFields(nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS),
 		testutil.WithCustomHook(func(d *testutil.MockDevice) {
 			d.GetNvLinkErrorCounterFunc = func(_ int, counter nvml.NvLinkErrorCounter) (uint64, nvml.Return) {
 				value, ok := counterValues[counter]
@@ -2520,7 +2518,8 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		check.gpuConfig.PRMEndpointEnabled = true
 		for _, uuid := range cacheDeviceUUIDs {
 			for port := 1; port <= 2; port++ {
-				prmCache.SetCountersForTest(uuid, port, testPRMCounters(uint64(port*100)))
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupPLR, testPRMCounters(uint64(port*100)))
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupRecovery, testRecoveryCounters())
 			}
 		}
 	}
@@ -2555,6 +2554,13 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		knownTagValues: knownTagValues,
 		wmeta:          wmeta,
 		fakeTagger:     fakeTagger,
+	}
+}
+
+func testRecoveryCounters() map[string]uint64 {
+	return map[string]uint64{
+		prm.RecoveryTimeSinceLastMetric:      10,
+		prm.RecoveryTimeBetweenLastTwoMetric: 2000,
 	}
 }
 

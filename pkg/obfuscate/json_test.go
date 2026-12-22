@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -168,8 +169,8 @@ func BenchmarkObfuscateJSON(b *testing.B) {
 	if len(jsonSuite) == 0 {
 		b.Fatal("no test suite loaded")
 	}
-	for i := len(jsonSuite) - 1; i >= 0; i-- {
-		test := jsonSuite[i]
+	for _, test := range slices.Backward(jsonSuite) {
+
 		obf := newJSONObfuscator(cfg, NewObfuscator(Config{}))
 		b.Run(test.Tag, func(b *testing.B) {
 			b.ReportAllocs()
@@ -210,16 +211,14 @@ func BenchmarkObfuscateJSONConcurrently(b *testing.B) {
 		// to stress test the obfuscator.
 		const times = 100000
 		var wg sync.WaitGroup
-		for i := 0; i < times; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range times {
+			wg.Go(func() {
 				in := "{\"email\":\"dev@datadoghq.com\",\"company_wallet_configuration_id\":1}"
 				rs <- obfuscateJSONString(in, o)
-			}()
+			})
 		}
 
-		for i := 0; i < times; i++ {
+		for range times {
 			v := <-rs
 			if v == expected {
 				continue

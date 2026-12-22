@@ -70,10 +70,9 @@ func diverseLogContent(s int) string {
 // the default catalog extractors across increasing series count.
 func BenchmarkLogExtraction_SeriesCount(b *testing.B) {
 	for _, numSeries := range []int{50, 200, 500, 2000} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			logs := make([]*logObs, numSeries)
-			for s := 0; s < numSeries; s++ {
+			for s := range numSeries {
 				logs[s] = &logObs{
 					content:     fmt.Sprintf(`{"msg":"log from series %d","level":"info"}`, s),
 					status:      "error",
@@ -107,10 +106,9 @@ func BenchmarkLogExtraction_SeriesCount(b *testing.B) {
 // so ingestion reflects higher pattern cardinality.
 func BenchmarkLogExtraction_DiversePatterns(b *testing.B) {
 	for _, numSeries := range []int{50, 200, 500, 2000} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			logs := make([]*logObs, numSeries)
-			for s := 0; s < numSeries; s++ {
+			for s := range numSeries {
 				logs[s] = &logObs{
 					content:     diverseLogContent(s),
 					status:      "error",
@@ -185,7 +183,7 @@ func BenchmarkRemoveSeriesByMetricName(b *testing.B) {
 	for _, numSeries := range []int{500, 3000} {
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: numSeries + 10})
-			for i := 0; i < numSeries; i++ {
+			for i := range numSeries {
 				s.Add("log_metrics_extractor", fmt.Sprintf("log.pattern.%x.count", i), 1, int64(i+1), []string{"service:api"})
 			}
 			b.ReportAllocs()
@@ -279,6 +277,7 @@ func BenchmarkLogProducer_Handoff(b *testing.B) {
 				telemetry: newObserverTelemetry(telemetryComp),
 				logFilter: logFilter,
 			}
+			h.initTelemetryHandles()
 			sample := &logObs{
 				source:      tc.source,
 				content:     `{"msg":"request completed","status":200}`,

@@ -7,6 +7,7 @@ package metrics
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -78,20 +79,22 @@ func TestMakeUtilizationMonitor_ReplacesDuplicateKey(t *testing.T) {
 
 // TestTelemetryPipelineMonitor_TickerSamplesRegisteredMonitor checks the running ticker samples its registered monitors.
 func TestTelemetryPipelineMonitor_TickerSamplesRegisteredMonitor(t *testing.T) {
-	clk := clock.NewMock()
-	pm := newTelemetryPipelineMonitorWithClock(clk, time.Second)
-	um := pm.MakeUtilizationMonitor("processor", "0").(*TelemetryUtilizationMonitor)
+	synctest.Test(t, func(t *testing.T) {
+		clk := clock.NewMock()
+		pm := newTelemetryPipelineMonitorWithClock(clk, time.Second)
+		um := pm.MakeUtilizationMonitor("processor", "0").(*TelemetryUtilizationMonitor)
 
-	pm.Start()
-	defer pm.Stop()
-	um.Start() // blocked in-use, never Stop
+		pm.Start()
+		defer pm.Stop()
+		um.Start() // blocked in-use, never Stop
 
-	require.Eventually(t, func() bool {
-		clk.Add(time.Second)
-		// avg is published atomically, so a subscriber can poll it without locking the hot path.
-		return um.avg.Load() > 0
-	}, 2*time.Second, 5*time.Millisecond,
-		"the pipeline monitor's ticker must sample its registered utilization monitor")
+		require.Eventually(t, func() bool {
+			clk.Add(time.Second)
+			// avg is published atomically, so a subscriber can poll it without locking the hot path.
+			return um.avg.Load() > 0
+		}, 2*time.Second, 5*time.Millisecond,
+			"the pipeline monitor's ticker must sample its registered utilization monitor")
+	})
 }
 
 // findSnapshot returns the snapshot for name:instance from a slice, or fails the test.
@@ -115,7 +118,7 @@ func TestSnapshots_SaturationHoldsThenDecaysToWarning(t *testing.T) {
 	um.Start() // enter in-use and never Stop: models a goroutine blocked on a full output channel
 
 	// Drive periodic samples while blocked: the EWMA must climb to saturation.
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 	}
@@ -123,7 +126,7 @@ func TestSnapshots_SaturationHoldsThenDecaysToWarning(t *testing.T) {
 		"a component blocked in-use must read as currently saturated")
 
 	// While still blocked, repeated reads (each a status-page render) must stay saturated.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 		assert.True(t, findSnapshot(t, pm.registry.at(clk.Now()), "processor", "0").Windows.CurrentlySaturated,
@@ -132,7 +135,7 @@ func TestSnapshots_SaturationHoldsThenDecaysToWarning(t *testing.T) {
 
 	// Recover: go idle; continued sampling decays the EWMA and ages saturated samples out of the window.
 	um.Stop()
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 	}
@@ -175,7 +178,7 @@ func TestSnapshots_PipelineMonitorsAreIsolated(t *testing.T) {
 	saturated := newTelemetryPipelineMonitorWithClock(clk, time.Second)
 	um := saturated.MakeUtilizationMonitor("processor", "0").(*TelemetryUtilizationMonitor)
 	um.Start() // blocked in-use, drives EWMA to saturation
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 	}

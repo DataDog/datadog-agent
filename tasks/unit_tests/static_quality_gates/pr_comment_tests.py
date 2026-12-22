@@ -234,14 +234,18 @@ class TestQualityGatesPrMessage(unittest.TestCase):
         # Check that the table format is present with new header
         self.assertIn('Change', body)
         self.assertIn('Size (prev', body)
-        self.assertIn('Successful checks', body)
-        # Green result: the successful checks section is folded
-        self.assertIn('<details>\n<summary>Successful checks</summary>', body)
+        # Green result: the result line names the largest change, the table is folded
+        self.assertTrue(
+            body.startswith('✅ **Passed**: 2 gates within their limits; largest change: gateB +10.0 MiB.\n')
+        )
+        self.assertIn('<details>\n<summary>2 successful checks</summary>', body)
         self.assertNotIn('<details open>', body)
         self.assertIn('gateA', body)
         self.assertIn('gateB', body)
-        # Check dashboard link is present
-        self.assertIn('Static Quality Gates Dashboard', body)
+        # Check dashboard and ancestor links are present
+        self.assertIn('[Dashboard](https://app.datadoghq.com/dashboard/5np-man-vak/static-quality-gates)', body)
+        self.assertIn('[Ancestor value](https://github.com/DataDog/datadog-agent/commit/value)', body)
+        self.assertNotIn('Runbook', body)
         # Check PR was passed to pr_commenter
         self.assertEqual(call_args[1]['pr'], mock_pr)
 
@@ -344,8 +348,8 @@ class TestQualityGatesPrMessage(unittest.TestCase):
         call_args = pr_commenter_mock.call_args
         body = call_args[1]['body']
         # Check both sections are present
-        self.assertIn('Successful checks', body)
-        self.assertIn('successful checks with minimal change', body)
+        self.assertIn('<summary>1 successful check</summary>', body)
+        self.assertIn('<summary>1 successful check with minimal change (&lt; 2 KiB)</summary>', body)
         self.assertIn('gateA', body)
         self.assertIn('gateB', body)
 
@@ -385,16 +389,18 @@ class TestQualityGatesPrMessage(unittest.TestCase):
         # Check that the new table format is present in error section
         call_args = pr_commenter_mock.call_args
         body = call_args[1]['body']
-        self.assertIn('### Error', body)
+        self.assertTrue(body.startswith('❌ **Failed**: 2 gates failing, which blocks the merge: gateA, gateB.\n'))
+        self.assertIn('<summary>2 failing gates</summary>', body)
         self.assertIn('Change', body)
         self.assertIn('Size (prev', body)  # )  to make vim indent happy
         self.assertIn('gateA', body)
         self.assertIn('gateB', body)
         self.assertIn('Gate failure full details', body)
-        # Make sure we have a link to a docs page.
-        self.assertIn('https://datadoghq.atlassian.net/wiki', body)
+        # Make sure we link to the runbook and the exception process.
+        self.assertIn('[Runbook](https://datadoghq.atlassian.net/wiki', body)
+        self.assertIn('[Request an exception](https://datadoghq.atlassian.net/wiki', body)
         # Check dashboard link is present
-        self.assertIn('Static Quality Gates Dashboard', body)
+        self.assertIn('[Dashboard](', body)
 
     @patch.dict(
         'os.environ',
@@ -439,8 +445,8 @@ class TestQualityGatesPrMessage(unittest.TestCase):
         # Check that both error and success sections are present
         call_args = pr_commenter_mock.call_args
         body = call_args[1]['body']
-        self.assertIn('### Error', body)
-        self.assertIn('Successful checks', body)
+        self.assertIn('<summary>1 failing gate</summary>', body)
+        self.assertIn('<summary>1 successful check</summary>', body)
         self.assertIn('gateA', body)
         self.assertIn('gateB', body)
         # Check new columns are present
@@ -526,6 +532,8 @@ class TestNonBlockingPrComment(unittest.TestCase):
         self.assertIn('⚠️', body)
         # Should NOT contain the blocking failure message
         self.assertNotIn('prevent the PR to merge', body)
+        self.assertTrue(body.startswith('⚠️ **Passed with warnings**: 1 gate failing without blocking the merge: '))
+        self.assertNotIn('Runbook', body)
         # Footer should carry the per-verdict blocking note
         self.assertIn('AbsoluteLimitExceeded (non-blocking: size unchanged from ancestor)', body)
 
@@ -613,8 +621,13 @@ class TestNonBlockingPrComment(unittest.TestCase):
         # Should show both indicators
         self.assertIn('❌', body)
         self.assertIn('⚠️', body)
-        # Should contain the blocking failure message (since there's a blocking failure)
-        self.assertIn('prevent', body)
+        # The result line tells the blocking failure, and counts the non-blocking one
+        self.assertTrue(
+            body.startswith(
+                '❌ **Failed**: 1 gate failing, which blocks the merge: gateA. 1 other gate failing without blocking.\n'
+                'Fix the size or request an exception.\n'
+            )
+        )
 
     @patch.dict(
         'os.environ',
@@ -624,8 +637,8 @@ class TestNonBlockingPrComment(unittest.TestCase):
         },
     )
     @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
-    def test_successful_checks_open_on_blocking_failure(self, pr_commenter_mock):
-        """With a blocking failure, the successful checks section stays open."""
+    def test_sections_folded_on_blocking_failure(self, pr_commenter_mock):
+        """Even with a blocking failure, every section is folded: the result line tells what failed."""
         from invoke import MockContext
 
         c = MockContext()
@@ -659,7 +672,48 @@ class TestNonBlockingPrComment(unittest.TestCase):
             mock_pr,
         )
         body = pr_commenter_mock.call_args[1]['body']
-        self.assertIn('<details open>\n<summary>Successful checks</summary>', body)
+        self.assertNotIn('<details open>', body)
+        self.assertIn('<details>\n<summary>1 successful check</summary>', body)
+        self.assertIn('<details>\n<summary>1 failing gate</summary>', body)
+
+
+class TestJobLinkAndRetryHint(unittest.TestCase):
+    @patch.dict(
+        'os.environ',
+        {
+            'CI_COMMIT_REF_NAME': 'pikachu',
+            'CI_COMMIT_BRANCH': 'sequoia',
+            'CI_JOB_URL': 'https://gitlab/job/1',
+        },
+    )
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_job_link_first_and_retry_hint(self, pr_commenter_mock):
+        """The job comes first in the links, and N/A changes ask to retry it."""
+        from invoke import MockContext
+
+        gate_metric_handler = GateMetricHandler("main", "dev")
+        # No relative size: the ancestor metrics aren't available yet
+        gate_metric_handler.metrics["gateA"] = {
+            "current_on_disk_size": 100 * 1024 * 1024,
+            "max_on_disk_size": 150 * 1024 * 1024,
+        }
+        display_pr_comment(
+            MockContext(),
+            GateEvaluationResult(verdicts=[GateVerdict(name='gateA', failure=None)]),
+            gate_metric_handler,
+            "0123456789abcdef",
+            MagicMock(),
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertEqual(
+            body.splitlines()[:3],
+            [
+                '✅ **Passed**: 1 gate within its limit.',
+                "⚠️ Some size changes are N/A because the ancestor metrics aren't available yet: retry the job.",
+                '[Job](https://gitlab/job/1) · [Dashboard](https://app.datadoghq.com/dashboard/5np-man-vak/static-quality-gates)'
+                ' · [Ancestor 01234567](https://github.com/DataDog/datadog-agent/commit/0123456789abcdef)',
+            ],
+        )
 
 
 class TestExceptionBanner(unittest.TestCase):
@@ -735,3 +789,57 @@ class TestExceptionBanner(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestResultLine(unittest.TestCase):
+    @patch.dict('os.environ', {'CI_COMMIT_REF_NAME': 'pikachu', 'CI_COMMIT_BRANCH': 'sequoia'})
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_names_first_three_failing_gates(self, pr_commenter_mock):
+        """More than three failing gates: the first three are named, the others counted."""
+        from invoke import MockContext
+
+        names = ['gateA', 'gateB', 'gateC', 'gateD', 'gateE']
+        display_pr_comment(
+            MockContext(),
+            GateEvaluationResult(
+                verdicts=[
+                    GateVerdict(name=name, failure=GateFailureKind.AbsoluteLimitExceeded, blocking=True, message='x')
+                    for name in names
+                ],
+                has_blocking_failures=True,
+            ),
+            GateMetricHandler("main", "dev"),
+            "ancestor123",
+            MagicMock(),
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertTrue(
+            body.startswith('❌ **Failed**: 5 gates failing, which blocks the merge: gateA, gateB, gateC and 2 more.\n')
+        )
+
+    @patch.dict('os.environ', {'CI_COMMIT_REF_NAME': 'pikachu', 'CI_COMMIT_BRANCH': 'sequoia'})
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_largest_change_is_a_decrease(self, pr_commenter_mock):
+        """The largest change is the largest in size, whatever its sign, and keeps its minus sign."""
+        from invoke import MockContext
+
+        gate_metric_handler = GateMetricHandler("main", "dev")
+        for name, relative in (('gateA', 3 * 1024 * 1024), ('gateB', -8 * 1024 * 1024)):
+            gate_metric_handler.metrics[name] = {
+                "current_on_disk_size": 100 * 1024 * 1024,
+                "max_on_disk_size": 150 * 1024 * 1024,
+                "relative_on_disk_size": relative,
+            }
+        display_pr_comment(
+            MockContext(),
+            GateEvaluationResult(
+                verdicts=[GateVerdict(name='gateA', failure=None), GateVerdict(name='gateB', failure=None)]
+            ),
+            gate_metric_handler,
+            "ancestor123",
+            MagicMock(),
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertTrue(
+            body.startswith('✅ **Passed**: 2 gates within their limits; largest change: gateB -8.0 MiB.\n')
+        )

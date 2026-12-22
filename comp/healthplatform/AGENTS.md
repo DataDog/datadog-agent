@@ -23,9 +23,17 @@ Path B — external reporters (direct)                                          
                                                                                    agenthealth-intake.<site>
 ```
 
-> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, record the change and return without waiting; a single worker applies the pending changes in call order, merging a repeated report into the pending one (see `store/impl/pending.go`). Changes to issues the store holds, or resolved within the last day, are only dropped while the store stops. Reports of new issues are bounded per `IssueType`, whatever their ID (overridable with a `NewIssueLimits` map keyed by issue type), and in total, and resolutions that may change nothing (unknown issue, or repeating a pending resolution) have a bound of their own: over a bound, `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
+> **Store mutations are asynchronous.** `store.ReportIssue` and `ResolveIssue` validate, record the change and return without waiting; a single worker applies them later. Each issue has at most one pending change, and later calls on it fold into it, so intermediate steps (a report resolved before it applied, a resolution reported again) never apply (see `store/impl/pending.go`). Changes to issues the store holds, or resolved within the last day, are only dropped while the store stops. Reports of new issues are bounded per `IssueType`, whatever their ID (overridable with a `NewIssueLimits` map keyed by issue type), and in total, and, before restore, resolutions of unknown issues have a bound of their own (once restored, they change nothing and are dropped without error): over a bound, `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
 
-Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
+Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`. Remote agents such as system-probe publish `HealthIssueReport` snapshots containing the issue name, context and tags; their templates must be registered in the Core Agent, which owns issue construction and IDs.
+
+The Remote Agent Registry (RaR) contributes a `remotehealth.Provider` through the `healthplatform_remote_provider` fx group for on-demand health queries; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls providers in that group every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when at least one provider has a non-nil `Collect` and the health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
+
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. RaR drops results from sessions no longer registered under the same flavor and folds the remaining results into one snapshot per flavor. Remotehealth aggregates snapshots with the same owner across providers; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues(owner, issues, true)`, resolving only that owner’s omitted active or pending issues; the reconcile owner is persisted with the issue in local state. If any session or issue build fails, the poll passes `resolveOmitted=false` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Owners absent from snapshots for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+
+Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without a callable provider do not poll.
+
+The GPU check preserves remote issues when resolving its local issues. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
 
 Sub-package roles:
 
@@ -35,6 +43,7 @@ Sub-package roles:
 | `issueregistry/` | Consumes the `healthplatform_issue` Fx value group into a `Registry` at startup |
 | `runner/` | Executes `HealthCheckFunc`, translates `IssueReport` → proto `Issue` via the registry (falls back to a minimal proto when no template is registered) |
 | `scheduler/` | Drives periodic checks on a timer |
+| `remotehealth/` | Polls grouped remote health providers, builds issues, and reconciles them through the store |
 | `store/` | Persists the current issue set across agent restarts |
 | `egress/` | Periodically fetches issues from the store and sends them |
 | `forwarder/` | Stateless HTTP client; POSTs a `HealthReport` to the Datadog intake |
@@ -109,7 +118,7 @@ When the issue is detected externally and the external component calls both `Bui
 | `BUILD.bazel` | Bazel build definition | Yes |
 | `module.go` / `Module()` | Module registration | **No** — skip entirely |
 
-The package does **not** provide an Fx issue module in `bundle.go`. External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported — each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
+An issue used only by direct reporters does **not** need an Fx issue module in `bundle.go`. External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. When the same issue is also sent as an `IssueReport` through the runner, register its template with both built-in checks returning `nil`, even if other issues in its package use only direct reporting. For example, `gpuenvironment/sysprobedata` registers the system-probe data issue so direct and remote reporters share the same remediation. Keep Fx registration in a separate subpackage when remote agents import the shared issue package, so those agents do not inherit the registry and runner dependencies. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported; each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
 
 ---
 
@@ -141,7 +150,7 @@ Each issue module exposes four identity fields. Get them wrong and either the re
 - **The agent never derives this value at runtime.** Each module defines its own `const IssueType` next to `IssueName` (following the same format rule above) and sets it explicitly in `BuildIssue`, exactly like `IssueName`. `store.ReportIssue` passes it through unmodified — it is not validated, backfilled, or overwritten. Any default derivation from `IssueName` for issues that omit it is the backend's responsibility, not the agent's — do not add that logic here to avoid duplicating it.
 - Export as `const IssueType` in the issue file (or `module.go` when a module exists) and alias it as a package-private `const issueType = IssueType` in the `BuildIssue` file
 - Path A modules also implement `Template.IssueType() string` (mirroring `IssueName() string`) returning the same const — the runner's minimal-fallback proto uses it when `BuildIssue` errors
-- Preserved across the full lifecycle: `store.ReportIssue`, `ResolveIssue`, `ResolveAllIssues`, and `restorePersistedState`'s resolved-tombstone reconstruction all carry it through unchanged, same as `IssueName`
+- Preserved across the full lifecycle: `store.ReportIssue`, `ResolveIssue`, and `restorePersistedState`'s resolved-tombstone reconstruction all carry it through unchanged, same as `IssueName`
 
 ### `Title` — human sentence, instance-specific
 
@@ -200,7 +209,7 @@ Declare every context key your module reads as a package-private `const` at the 
       Text:  "Check known issues for version " + checkVersion,
   })
   ```
-- When the error type determines different remediation paths, use a helper (`buildAnnotationContent`, `buildSourceSpecificContent`, etc.) to keep `BuildIssue` readable — see `ad-misconfiguration/annotation_issue.go`
+- When the error type determines different remediation paths, use a helper (such as `buildAnnotationContent`) to keep `BuildIssue` readable — see `ad-misconfiguration/annotation_issue.go`
 
 ---
 
@@ -230,7 +239,7 @@ The one sanctioned exception: pre-populate `IssueNames` with *other* modules' is
 
 ## Registration (Path A only)
 
-> Skip this section entirely for Path B issue packages — they do not contribute to the issue group.
+> Skip this section for issues used only by Path B reporters; shared runner templates still contribute to the issue group.
 
 ```go
 type Requires struct {
@@ -322,7 +331,7 @@ The pattern (see `TestIssueStateLifecycleForwarded`):
 1. Start an in-process fakeintake server: `fi := fakeintakeserver.NewServer(...); fi.Start()`
 2. Boot the full bundle with `fxutil.Test`, pointing `health_platform.forwarder.dd_url` at `fi.URL()`
 3. Trigger the condition by calling `store.ReportIssue(...)` or `scheduler.Schedule(...)`
-4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_NEW`, `ISSUE_STATE_RESOLVED`)
+4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_ACTIVE`, `ISSUE_STATE_RESOLVED`)
 
 Use this when the issue is triggered by agent-internal logic (a startup check, a config validation) and does not require a specific OS environment.
 
@@ -337,6 +346,12 @@ The pattern:
 - Assert only via `fakeIntake.GetAgentHealth()` — never via `agent diagnose`
 - See `docker_permission_test.go` and `admission_probe_test.go` for the full pattern
 - Use the `/write-agent-health-e2e` skill (invoked from `test/new-e2e/tests/agent-health/`) to scaffold the test file
+
+### Committed tests vs the staging QA
+
+The integration and E2E tests above run on a fakeintake. They guard the reported payload against regressions in CI. They do not prove that the issue is served, calibrated or fixable. That is the staging QA in [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop), run once per PR with `/fr:verify-agent-health-issue`. You need both.
+
+The CI job `new-e2e-agent-health` inherits the shared E2E triggers of `.on_e2e_main_release_or_rc` in `.gitlab-ci.yml`: main, release and RC pipelines, and changes to the shared E2E framework. It also runs when `comp/healthplatform/**` or `test/new-e2e/tests/agent-health/**` change. Otherwise it is manual on a regular PR pipeline, for example when your reporter lives in the admission probe or the DogStatsD drop detector — start it by hand, or add your path to `.on_healthplatform_or_e2e_changes` in `.gitlab/test/e2e/e2e_agent_health.yml`. The manual fallback is unavailable in light pipelines and in pipelines with E2E disabled: `.on_e2e_main_release_or_rc` applies `when: never` in both cases before the `.manual` rule is reached, so the job does not show up at all.
 
 ### Running tests
 
@@ -402,7 +417,7 @@ Check whether the diff touches `comp/healthplatform/issues/` or any call site th
 ### Path / layout checks
 
 - [ ] If the issue uses Path A (runner-mediated): `module.go` exposes `Module()` providing a `group:"healthplatform_issue"` member and `bundle.go` includes it
-- [ ] If the issue uses Path B (direct reporter): no `module.go`, no Fx issue module in the bundle
+- [ ] If the issue uses only Path B (direct reporter): no Fx issue module is needed; register a template when runner reporters also use the issue
 - [ ] `BuildIssue` does **not** set `issue.Id` (Path A) — the runner sets it. Path B callers set it before `store.ReportIssue`
 - [ ] Test file asserts `assert.Empty(t, issue.Id)` inside `BuildIssue` tests (Path A) or that `Id` is non-empty before `store.ReportIssue` (Path B)
 

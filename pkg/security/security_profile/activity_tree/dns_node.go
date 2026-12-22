@@ -13,10 +13,10 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 const (
@@ -28,17 +28,18 @@ const (
 	maxDNSResponseCNames = 8
 )
 
-// DNSNode is used to store a DNS node
+// DNSNode groups the requests of a domain name. It has no base node of its own: its requests hold the seen and
+// last anomaly sent, and the DNS node exists as long as it holds a request.
 type DNSNode struct {
-	NodeBase
 	MatchedRules   []*model.MatchedRule
 	GenerationType NodeGenerationType
-	Requests       []DNSRequestNode
+	Requests       []*DNSRequestNode
 }
 
 // DNSRequestNode is one question observed for a domain, together with everything that came back
-// for it. A DNSNode holds at most one of these per question type.
+// for it. A DNSNode holds at most one of these per question type: the question type is its key.
 type DNSRequestNode struct {
+	NodeBase
 	Question model.DNSQuestion
 	Response *DNSResponseAggregate
 }
@@ -54,13 +55,20 @@ type DNSResponseAggregate struct {
 // size approximates this node's heap footprint
 func (dn *DNSNode) size() int64 {
 	s := int64(unsafe.Sizeof(*dn))
-	s += seenBytes(dn.NodeBase)
-	s += sliceBackingBytes(cap(dn.Requests), unsafe.Sizeof(DNSRequestNode{}))
+	s += sliceBackingBytes(cap(dn.Requests), unsafe.Sizeof((*DNSRequestNode)(nil)))
 	s += sliceBackingBytes(cap(dn.MatchedRules), unsafe.Sizeof((*model.MatchedRule)(nil)))
 	for _, req := range dn.Requests {
-		s += int64(len(req.Question.Name))
-		s += req.Response.size()
+		s += req.size()
 	}
+	return s
+}
+
+// size approximates the heap footprint of a DNS request
+func (req *DNSRequestNode) size() int64 {
+	s := int64(unsafe.Sizeof(*req))
+	s += seenBytes(req.NodeBase)
+	s += int64(len(req.Question.Name))
+	s += req.Response.size()
 	return s
 }
 
@@ -150,11 +158,14 @@ func containsIPNet(list []net.IPNet, target net.IPNet) bool {
 
 // newDNSRequestEntry builds the node-owned entry for a DNS event. Events are pooled and reused by
 // the probe, so nothing may be retained by reference.
-func newDNSRequestEntry(event *model.DNSEvent) DNSRequestNode {
-	return DNSRequestNode{
+func newDNSRequestEntry(event *model.DNSEvent, imageTagID uint64, timestamp time.Time) *DNSRequestNode {
+	req := &DNSRequestNode{
+		NodeBase: NewNodeBase(),
 		Question: event.Question,
 		Response: newDNSResponseAggregate(event.Response),
 	}
+	req.AppendImageTagID(imageTagID, timestamp)
+	return req
 }
 
 // NewDNSNode returns a new DNSNode instance
@@ -162,10 +173,8 @@ func NewDNSNode(event *model.DNSEvent, evt *model.Event, rules []*model.MatchedR
 	node := &DNSNode{
 		MatchedRules:   rules,
 		GenerationType: generationType,
-		Requests:       []DNSRequestNode{newDNSRequestEntry(event)},
+		Requests:       []*DNSRequestNode{newDNSRequestEntry(event, imageTagID, evt.ResolveEventTime())},
 	}
-	node.NodeBase = NewNodeBase()
-	node.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 	return node
 }
 
@@ -175,7 +184,7 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 		return name
 	}
 	result := ""
-	for i := 0; i < maxDepth; i++ {
+	for i := range maxDepth {
 		if result != "" {
 			result = "." + result
 		}
@@ -184,14 +193,25 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 	return result
 }
 
-func (dn *DNSNode) evictImageTag(imageTagID uint64, DNSNames *utils.StringKeys) bool {
-	IsNodeEmpty := dn.EvictImageTag(imageTagID)
-	if IsNodeEmpty {
-		return true
-	}
-	// reconstruct the list of all DNS requests
-	if len(dn.Requests) > 0 {
-		DNSNames.Insert(dn.Requests[0].Question.Name)
-	}
-	return false
+// evictBefore runs the eviction tick on the requests of the DNS node: each one loses the image tags whose last seen
+// is before the given timestamp, and is removed once it has none left. Returns whether the DNS node has to be
+// removed, because it holds no request anymore, and the bytes freed by the requests it removed: when the node has to
+// be removed, the caller adds the size it has left.
+func (dn *DNSNode) evictBefore(before time.Time) (bool, int64) {
+	sizeBefore := dn.size()
+	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
+		return req.evictLeafBefore(before)
+	})
+	return len(dn.Requests) == 0, sizeBefore - dn.size()
+}
+
+// evictImageTag removes the image tag from the requests of the DNS node. Returns whether the DNS node has to be
+// removed, because it holds no request anymore, and the bytes freed by the requests it removed: when the node has to
+// be removed, the caller adds the size it has left.
+func (dn *DNSNode) evictImageTag(imageTagID uint64) (bool, int64) {
+	sizeBefore := dn.size()
+	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
+		return req.EvictImageTag(imageTagID)
+	})
+	return len(dn.Requests) == 0, sizeBefore - dn.size()
 }

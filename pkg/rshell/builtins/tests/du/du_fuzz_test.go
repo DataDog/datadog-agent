@@ -217,7 +217,7 @@ func FuzzDuTreeShape(f *testing.F) {
 		defer cleanup()
 
 		// Materialise the spec.
-		for _, tok := range strings.Split(spec, ",") {
+		for tok := range strings.SplitSeq(spec, ",") {
 			parts := strings.SplitN(tok, ":", 3)
 			if len(parts) != 3 {
 				continue

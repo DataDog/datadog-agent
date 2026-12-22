@@ -300,9 +300,9 @@ type expansionLimitError struct {
 
 func (e *expansionLimitError) Error() string { return e.message }
 
-// mvdan.cc/sh/v3 does not expose a typed error for its brace expansion cap.
+// mvdan.cc/sh/v3 does not expose a typed error for its expansion caps.
 // Keep the text dependency isolated; nested-limit tests pin fatal propagation.
-const braceExpansionLimitErrorPrefix = "brace expansion would exceed "
+const expansionLimitErrorPrefix = "expansion would exceed "
 
 type fieldCollector struct {
 	r         *Runner
@@ -432,7 +432,7 @@ func (c *fieldCollector) add(words ...*syntax.Word) (ok bool) {
 
 		for field, err := range expand.FieldsSeq(c.r.ecfg, word) {
 			if err != nil {
-				if strings.HasPrefix(err.Error(), braceExpansionLimitErrorPrefix) {
+				if strings.HasPrefix(err.Error(), expansionLimitErrorPrefix) {
 					err = &expansionLimitError{message: err.Error()}
 				}
 				c.r.expandErr(err)
