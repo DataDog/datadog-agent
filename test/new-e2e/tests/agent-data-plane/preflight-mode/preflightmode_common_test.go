@@ -105,6 +105,10 @@ var (
 	preflightModeDurationTagKeys        = []string{"emitter"}
 )
 
+// preflightModeWarningKey is the setting TestFindingTagsInAgentTelemetry sets to make ADP log a
+// warning that the pre-flight reports.
+const preflightModeWarningKey = "dogstatsd_telemetry_enabled_listener_id"
+
 // preflightModeSuite is the platform-agnostic body of the suite.
 //
 // Each platform gets its own suite and its own CI job rather than one suite parameterized
@@ -286,20 +290,23 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 // reach the agent telemetry payload with the labels the profile preserves that are set for that
 // finding, and without those that are empty for it.
 //
-// min_tls_version is a partially supported key in ADP's schema overlay, so ADP's configuration
-// compatibility check logs a warning for it when it is set. tlsv1.0 is not the default, so it
-// warns even in ADP versions that skip keys set to their default value, and the pre-flight does
-// not expect it (expectedWarnings in comp/dataplane/preflightmode/impl/capture.go). This
-// guarantees at least one warnings_in_log finding even once the pre-flight's own false positives
-// are fixed. With the bundled ADP 1.8.1, healthy runs already report such findings (see
-// acceptableHealthyResults), so this test checks the finding tag set end to end, not that this
-// particular warning arrived. The Core Agent itself only lowers its TLS floor, which does not
-// affect its connection to the intake.
+// dogstatsd_telemetry_enabled_listener_id is an unsupported key in ADP's schema overlay, at medium
+// severity and not planned, so ADP's configuration compatibility check logs a warning for it when
+// it is set, with the key in config_key. true is not the default, so it warns even in ADP versions
+// that skip keys set to their default value. It is in neither expectedWarnings nor
+// expectedAdvisories in comp/dataplane/preflightmode/impl/capture.go, so it is a warnings_in_log
+// finding: the advisory for forwarder_low_prio_buffer_size matches the same message, but only
+// for that key. This guarantees at least one warnings_in_log finding even once the pre-flight's
+// own false positives are fixed. Healthy runs
+// can report other such findings (see acceptableHealthyResults), so this test checks the finding
+// tag set end to end, and that this warning is one of the findings. The Core Agent itself only
+// adds a listener_id tag to its own DogStatsD telemetry, which does not affect what it sends to
+// the intake.
 func (s *preflightModeSuite) TestFindingTagsInAgentTelemetry() {
 	host := s.Env().RemoteHost
 
-	restore, err := s.appendAgentConfig(host, "min_tls_version: tlsv1.0")
-	require.NoError(s.T(), err, "could not add min_tls_version to datadog.yaml")
+	restore, err := s.appendAgentConfig(host, preflightModeWarningKey+": true")
+	require.NoError(s.T(), err, "could not add %s to datadog.yaml", preflightModeWarningKey)
 	s.T().Cleanup(func() {
 		// Leave the host as the other tests expect it, whatever order they run in.
 		assert.NoError(s.T(), restore(), "could not restore datadog.yaml")
@@ -314,17 +321,20 @@ func (s *preflightModeSuite) TestFindingTagsInAgentTelemetry() {
 	assert.Equal(s.T(), "warnings_in_log", metrics[preflightModeResultMetric][0].Tags["result"],
 		"unexpected pre-flight result")
 
-	// The run logs other warnings too (with ADP 1.8.1, the pre-flight's known false positives),
-	// each its own series, so check every warnings_in_log series rather than requiring exactly one.
-	// Their locations are ADP's file!() and line!(), which move between ADP versions, so only check
-	// that they are present.
+	// The run can log other warnings too, each its own series, so check every warnings_in_log
+	// series rather than requiring exactly one. Their locations are ADP's file!() and line!(), which
+	// move between ADP versions, so only check that they are present.
 	var warnings []atelMetric
+	var keyWarned bool
 	for _, f := range metrics[preflightModeFindingMetric] {
 		if f.Tags["finding"] == "warnings_in_log" {
 			warnings = append(warnings, f)
+			keyWarned = keyWarned || f.Tags["config_key"] == preflightModeWarningKey
 		}
 	}
 	require.NotEmpty(s.T(), warnings, "no warnings_in_log finding was reported: %v", metrics[preflightModeFindingMetric])
+	assert.True(s.T(), keyWarned, "no warnings_in_log finding has config_key %s: %v",
+		preflightModeWarningKey, warnings)
 	for _, w := range warnings {
 		assert.NotEmpty(s.T(), w.Tags["source_file"], "warnings_in_log finding has no source_file: %v", w.Tags)
 		assert.NotEmpty(s.T(), w.Tags["source_line"], "warnings_in_log finding has no source_line: %v", w.Tags)
