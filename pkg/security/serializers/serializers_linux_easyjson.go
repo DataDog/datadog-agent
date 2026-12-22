@@ -3389,6 +3389,37 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 					in.Delim(']')
 				}
 			}
+		case "blocked_syscalls":
+			if in.IsNull() {
+				in.Skip()
+				out.BlockedSyscalls = nil
+			} else {
+				if out.BlockedSyscalls == nil {
+					out.BlockedSyscalls = new(SyscallsEventSerializer)
+				}
+				if in.IsNull() {
+					in.Skip()
+					*out.BlockedSyscalls = nil
+				} else {
+					in.Delim('[')
+					if *out.BlockedSyscalls == nil {
+						if !in.IsDelim(']') {
+							*out.BlockedSyscalls = make(SyscallsEventSerializer, 0, 2)
+						} else {
+							*out.BlockedSyscalls = SyscallsEventSerializer{}
+						}
+					} else {
+						*out.BlockedSyscalls = (*out.BlockedSyscalls)[:0]
+					}
+					for !in.IsDelim(']') {
+						var v27 SyscallSerializer
+						easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(in, &v27)
+						*out.BlockedSyscalls = append(*out.BlockedSyscalls, v27)
+						in.WantComma()
+					}
+					in.Delim(']')
+				}
+			}
 		case "aws_security_credentials":
 			if in.IsNull() {
 				in.Skip()
@@ -3405,21 +3436,21 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 					out.AWSSecurityCredentials = (out.AWSSecurityCredentials)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v27 *AWSSecurityCredentialsSerializer
+					var v28 *AWSSecurityCredentialsSerializer
 					if in.IsNull() {
 						in.Skip()
-						v27 = nil
+						v28 = nil
 					} else {
-						if v27 == nil {
-							v27 = new(AWSSecurityCredentialsSerializer)
+						if v28 == nil {
+							v28 = new(AWSSecurityCredentialsSerializer)
 						}
 						if in.IsNull() {
 							in.Skip()
 						} else {
-							(*v27).UnmarshalEasyJSON(in)
+							(*v28).UnmarshalEasyJSON(in)
 						}
 					}
-					out.AWSSecurityCredentials = append(out.AWSSecurityCredentials, v27)
+					out.AWSSecurityCredentials = append(out.AWSSecurityCredentials, v28)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -3554,11 +3585,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v28, v29 := range in.CapsAttempted {
-				if v28 > 0 {
+			for v29, v30 := range in.CapsAttempted {
+				if v29 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v29))
+				out.String(string(v30))
 			}
 			out.RawByte(']')
 		}
@@ -3568,11 +3599,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v30, v31 := range in.CapsUsed {
-				if v30 > 0 {
+			for v31, v32 := range in.CapsUsed {
+				if v31 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v31))
+				out.String(string(v32))
 			}
 			out.RawByte(']')
 		}
@@ -3582,11 +3613,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v32, v33 := range in.CapsAttemptedHostUserNS {
-				if v32 > 0 {
+			for v33, v34 := range in.CapsAttemptedHostUserNS {
+				if v33 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v33))
+				out.String(string(v34))
 			}
 			out.RawByte(']')
 		}
@@ -3596,11 +3627,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v34, v35 := range in.CapsUsedHostUserNS {
-				if v34 > 0 {
+			for v35, v36 := range in.CapsUsedHostUserNS {
+				if v35 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v35))
+				out.String(string(v36))
 			}
 			out.RawByte(']')
 		}
@@ -3640,11 +3671,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v36, v37 := range in.Args {
-				if v36 > 0 {
+			for v37, v38 := range in.Args {
+				if v37 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v37))
+				out.String(string(v38))
 			}
 			out.RawByte(']')
 		}
@@ -3659,11 +3690,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v38, v39 := range in.Envs {
-				if v38 > 0 {
+			for v39, v40 := range in.Envs {
+				if v39 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v39))
+				out.String(string(v40))
 			}
 			out.RawByte(']')
 		}
@@ -3710,11 +3741,27 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v40, v41 := range *in.Syscalls {
-				if v40 > 0 {
+			for v41, v42 := range *in.Syscalls {
+				if v41 > 0 {
 					out.RawByte(',')
 				}
-				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v41)
+				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v42)
+			}
+			out.RawByte(']')
+		}
+	}
+	if in.BlockedSyscalls != nil {
+		const prefix string = ",\"blocked_syscalls\":"
+		out.RawString(prefix)
+		if *in.BlockedSyscalls == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
+			out.RawString("null")
+		} else {
+			out.RawByte('[')
+			for v43, v44 := range *in.BlockedSyscalls {
+				if v43 > 0 {
+					out.RawByte(',')
+				}
+				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v44)
 			}
 			out.RawByte(']')
 		}
@@ -3724,14 +3771,14 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers21(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v42, v43 := range in.AWSSecurityCredentials {
-				if v42 > 0 {
+			for v45, v46 := range in.AWSSecurityCredentials {
+				if v45 > 0 {
 					out.RawByte(',')
 				}
-				if v43 == nil {
+				if v46 == nil {
 					out.RawString("null")
 				} else {
-					(*v43).MarshalEasyJSON(out)
+					(*v46).MarshalEasyJSON(out)
 				}
 			}
 			out.RawByte(']')
@@ -3928,13 +3975,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers23(
 					out.CapEffective = (out.CapEffective)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v44 string
+					var v47 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v44 = string(in.String())
+						v47 = string(in.String())
 					}
-					out.CapEffective = append(out.CapEffective, v44)
+					out.CapEffective = append(out.CapEffective, v47)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -3955,13 +4002,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers23(
 					out.CapPermitted = (out.CapPermitted)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v45 string
+					var v48 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v45 = string(in.String())
+						v48 = string(in.String())
 					}
-					out.CapPermitted = append(out.CapPermitted, v45)
+					out.CapPermitted = append(out.CapPermitted, v48)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -4069,11 +4116,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers23(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v46, v47 := range in.CapEffective {
-				if v46 > 0 {
+			for v49, v50 := range in.CapEffective {
+				if v49 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v47))
+				out.String(string(v50))
 			}
 			out.RawByte(']')
 		}
@@ -4085,11 +4132,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers23(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v48, v49 := range in.CapPermitted {
-				if v48 > 0 {
+			for v51, v52 := range in.CapPermitted {
+				if v51 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v49))
+				out.String(string(v52))
 			}
 			out.RawByte(']')
 		}
@@ -4621,13 +4668,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers28(
 					out.Flags = (out.Flags)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v50 string
+					var v53 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v50 = string(in.String())
+						v53 = string(in.String())
 					}
-					out.Flags = append(out.Flags, v50)
+					out.Flags = append(out.Flags, v53)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -4727,11 +4774,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers28(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v51, v52 := range in.Flags {
-				if v51 > 0 {
+			for v54, v55 := range in.Flags {
+				if v54 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v52))
+				out.String(string(v55))
 			}
 			out.RawByte(']')
 		}
@@ -4798,13 +4845,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers29(
 					out.Argv = (out.Argv)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v53 string
+					var v56 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v53 = string(in.String())
+						v56 = string(in.String())
 					}
-					out.Argv = append(out.Argv, v53)
+					out.Argv = append(out.Argv, v56)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -4852,11 +4899,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers29(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v54, v55 := range in.Argv {
-				if v54 > 0 {
+			for v57, v58 := range in.Argv {
+				if v57 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v55))
+				out.String(string(v58))
 			}
 			out.RawByte(']')
 		}
@@ -5105,13 +5152,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers32(
 					out.K8SGroups = (out.K8SGroups)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v56 string
+					var v59 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v56 = string(in.String())
+						v59 = string(in.String())
 					}
-					out.K8SGroups = append(out.K8SGroups, v56)
+					out.K8SGroups = append(out.K8SGroups, v59)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -5129,34 +5176,34 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers32(
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v57 []string
+					var v60 []string
 					if in.IsNull() {
 						in.Skip()
-						v57 = nil
+						v60 = nil
 					} else {
 						in.Delim('[')
-						if v57 == nil {
+						if v60 == nil {
 							if !in.IsDelim(']') {
-								v57 = make([]string, 0, 4)
+								v60 = make([]string, 0, 4)
 							} else {
-								v57 = []string{}
+								v60 = []string{}
 							}
 						} else {
-							v57 = (v57)[:0]
+							v60 = (v60)[:0]
 						}
 						for !in.IsDelim(']') {
-							var v58 string
+							var v61 string
 							if in.IsNull() {
 								in.Skip()
 							} else {
-								v58 = string(in.String())
+								v61 = string(in.String())
 							}
-							v57 = append(v57, v58)
+							v60 = append(v60, v61)
 							in.WantComma()
 						}
 						in.Delim(']')
 					}
-					(out.K8SExtra)[key] = v57
+					(out.K8SExtra)[key] = v60
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -5211,11 +5258,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers32(
 		}
 		{
 			out.RawByte('[')
-			for v59, v60 := range in.K8SGroups {
-				if v59 > 0 {
+			for v62, v63 := range in.K8SGroups {
+				if v62 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v60))
+				out.String(string(v63))
 			}
 			out.RawByte(']')
 		}
@@ -5230,24 +5277,24 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers32(
 		}
 		{
 			out.RawByte('{')
-			v61First := true
-			for v61Name, v61Value := range in.K8SExtra {
-				if v61First {
-					v61First = false
+			v64First := true
+			for v64Name, v64Value := range in.K8SExtra {
+				if v64First {
+					v64First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v61Name))
+				out.String(string(v64Name))
 				out.RawByte(':')
-				if v61Value == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
+				if v64Value == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
 					out.RawString("null")
 				} else {
 					out.RawByte('[')
-					for v62, v63 := range v61Value {
-						if v62 > 0 {
+					for v65, v66 := range v64Value {
+						if v65 > 0 {
 							out.RawByte(',')
 						}
-						out.String(string(v63))
+						out.String(string(v66))
 					}
 					out.RawByte(']')
 				}
@@ -5419,13 +5466,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers33(
 					out.Flags = (out.Flags)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v64 string
+					var v67 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v64 = string(in.String())
+						v67 = string(in.String())
 					}
-					out.Flags = append(out.Flags, v64)
+					out.Flags = append(out.Flags, v67)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -5536,13 +5583,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers33(
 					out.Hashes = (out.Hashes)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v65 string
+					var v68 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v65 = string(in.String())
+						v68 = string(in.String())
 					}
-					out.Hashes = append(out.Hashes, v65)
+					out.Hashes = append(out.Hashes, v68)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -5767,11 +5814,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers33(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v66, v67 := range in.Flags {
-				if v66 > 0 {
+			for v69, v70 := range in.Flags {
+				if v69 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v67))
+				out.String(string(v70))
 			}
 			out.RawByte(']')
 		}
@@ -5831,11 +5878,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers33(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v68, v69 := range in.Hashes {
-				if v68 > 0 {
+			for v71, v72 := range in.Hashes {
+				if v71 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v69))
+				out.String(string(v72))
 			}
 			out.RawByte(']')
 		}
@@ -6240,13 +6287,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers35(
 					out.Flags = (out.Flags)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v70 string
+					var v73 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v70 = string(in.String())
+						v73 = string(in.String())
 					}
-					out.Flags = append(out.Flags, v70)
+					out.Flags = append(out.Flags, v73)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -6357,13 +6404,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers35(
 					out.Hashes = (out.Hashes)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v71 string
+					var v74 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v71 = string(in.String())
+						v74 = string(in.String())
 					}
-					out.Hashes = append(out.Hashes, v71)
+					out.Hashes = append(out.Hashes, v74)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -6628,11 +6675,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers35(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v72, v73 := range in.Flags {
-				if v72 > 0 {
+			for v75, v76 := range in.Flags {
+				if v75 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v73))
+				out.String(string(v76))
 			}
 			out.RawByte(']')
 		}
@@ -6692,11 +6739,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers35(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v74, v75 := range in.Hashes {
-				if v74 > 0 {
+			for v77, v78 := range in.Hashes {
+				if v77 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v75))
+				out.String(string(v78))
 			}
 			out.RawByte(']')
 		}
@@ -6783,13 +6830,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers36(
 					out.Permitted = (out.Permitted)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v76 string
+					var v79 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v76 = string(in.String())
+						v79 = string(in.String())
 					}
-					out.Permitted = append(out.Permitted, v76)
+					out.Permitted = append(out.Permitted, v79)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -6810,13 +6857,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers36(
 					out.Inheritable = (out.Inheritable)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v77 string
+					var v80 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v77 = string(in.String())
+						v80 = string(in.String())
 					}
-					out.Inheritable = append(out.Inheritable, v77)
+					out.Inheritable = append(out.Inheritable, v80)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -6854,11 +6901,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers36(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v78, v79 := range in.Permitted {
-				if v78 > 0 {
+			for v81, v82 := range in.Permitted {
+				if v81 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v79))
+				out.String(string(v82))
 			}
 			out.RawByte(']')
 		}
@@ -6870,11 +6917,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers36(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v80, v81 := range in.Inheritable {
-				if v80 > 0 {
+			for v83, v84 := range in.Inheritable {
+				if v83 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v81))
+				out.String(string(v84))
 			}
 			out.RawByte(']')
 		}
@@ -7242,9 +7289,9 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers37(
 						*out.SyscallsEventSerializer = (*out.SyscallsEventSerializer)[:0]
 					}
 					for !in.IsDelim(']') {
-						var v82 SyscallSerializer
-						easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(in, &v82)
-						*out.SyscallsEventSerializer = append(*out.SyscallsEventSerializer, v82)
+						var v85 SyscallSerializer
+						easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(in, &v85)
+						*out.SyscallsEventSerializer = append(*out.SyscallsEventSerializer, v85)
 						in.WantComma()
 					}
 					in.Delim(']')
@@ -7430,6 +7477,37 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers37(
 					in.Skip()
 				} else {
 					(*out.UnshareEventSerializer).UnmarshalEasyJSON(in)
+				}
+			}
+		case "blocked_syscalls":
+			if in.IsNull() {
+				in.Skip()
+				out.BlockedSyscalls = nil
+			} else {
+				if out.BlockedSyscalls == nil {
+					out.BlockedSyscalls = new(SyscallsEventSerializer)
+				}
+				if in.IsNull() {
+					in.Skip()
+					*out.BlockedSyscalls = nil
+				} else {
+					in.Delim('[')
+					if *out.BlockedSyscalls == nil {
+						if !in.IsDelim(']') {
+							*out.BlockedSyscalls = make(SyscallsEventSerializer, 0, 2)
+						} else {
+							*out.BlockedSyscalls = SyscallsEventSerializer{}
+						}
+					} else {
+						*out.BlockedSyscalls = (*out.BlockedSyscalls)[:0]
+					}
+					for !in.IsDelim(']') {
+						var v86 SyscallSerializer
+						easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(in, &v86)
+						*out.BlockedSyscalls = append(*out.BlockedSyscalls, v86)
+						in.WantComma()
+					}
+					in.Delim(']')
 				}
 			}
 		case "evt":
@@ -7724,11 +7802,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers37(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v83, v84 := range *in.SyscallsEventSerializer {
-				if v83 > 0 {
+			for v87, v88 := range *in.SyscallsEventSerializer {
+				if v87 > 0 {
 					out.RawByte(',')
 				}
-				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v84)
+				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v88)
 			}
 			out.RawByte(']')
 		}
@@ -7862,6 +7940,27 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers37(
 			out.RawString(prefix)
 		}
 		(*in.UnshareEventSerializer).MarshalEasyJSON(out)
+	}
+	if in.BlockedSyscalls != nil {
+		const prefix string = ",\"blocked_syscalls\":"
+		if first {
+			first = false
+			out.RawString(prefix[1:])
+		} else {
+			out.RawString(prefix)
+		}
+		if *in.BlockedSyscalls == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
+			out.RawString("null")
+		} else {
+			out.RawByte('[')
+			for v89, v90 := range *in.BlockedSyscalls {
+				if v89 > 0 {
+					out.RawByte(',')
+				}
+				easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers22(out, v90)
+			}
+			out.RawByte(']')
+		}
 	}
 	if true {
 		const prefix string = ",\"evt\":"
@@ -8043,13 +8142,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers38(
 					out.CapEffective = (out.CapEffective)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v85 string
+					var v91 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v85 = string(in.String())
+						v91 = string(in.String())
 					}
-					out.CapEffective = append(out.CapEffective, v85)
+					out.CapEffective = append(out.CapEffective, v91)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8070,13 +8169,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers38(
 					out.CapPermitted = (out.CapPermitted)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v86 string
+					var v92 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v86 = string(in.String())
+						v92 = string(in.String())
 					}
-					out.CapPermitted = append(out.CapPermitted, v86)
+					out.CapPermitted = append(out.CapPermitted, v92)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8167,11 +8266,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers38(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v87, v88 := range in.CapEffective {
-				if v87 > 0 {
+			for v93, v94 := range in.CapEffective {
+				if v93 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v88))
+				out.String(string(v94))
 			}
 			out.RawByte(']')
 		}
@@ -8183,11 +8282,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers38(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v89, v90 := range in.CapPermitted {
-				if v89 > 0 {
+			for v95, v96 := range in.CapPermitted {
+				if v95 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v90))
+				out.String(string(v96))
 			}
 			out.RawByte(']')
 		}
@@ -8240,13 +8339,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers39(
 					out.Hostnames = (out.Hostnames)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v91 string
+					var v97 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v91 = string(in.String())
+						v97 = string(in.String())
 					}
-					out.Hostnames = append(out.Hostnames, v91)
+					out.Hostnames = append(out.Hostnames, v97)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8283,11 +8382,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers39(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v92, v93 := range in.Hostnames {
-				if v92 > 0 {
+			for v98, v99 := range in.Hostnames {
+				if v98 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v93))
+				out.String(string(v99))
 			}
 			out.RawByte(']')
 		}
@@ -8339,13 +8438,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers40(
 					out.CapEffective = (out.CapEffective)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v94 string
+					var v100 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v94 = string(in.String())
+						v100 = string(in.String())
 					}
-					out.CapEffective = append(out.CapEffective, v94)
+					out.CapEffective = append(out.CapEffective, v100)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8366,13 +8465,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers40(
 					out.CapPermitted = (out.CapPermitted)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v95 string
+					var v101 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v95 = string(in.String())
+						v101 = string(in.String())
 					}
-					out.CapPermitted = append(out.CapPermitted, v95)
+					out.CapPermitted = append(out.CapPermitted, v101)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8398,11 +8497,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers40(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v96, v97 := range in.CapEffective {
-				if v96 > 0 {
+			for v102, v103 := range in.CapEffective {
+				if v102 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v97))
+				out.String(string(v103))
 			}
 			out.RawByte(']')
 		}
@@ -8414,11 +8513,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers40(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v98, v99 := range in.CapPermitted {
-				if v98 > 0 {
+			for v104, v105 := range in.CapPermitted {
+				if v104 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v99))
+				out.String(string(v105))
 			}
 			out.RawByte(']')
 		}
@@ -8465,13 +8564,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 					out.CapsAttempted = (out.CapsAttempted)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v100 string
+					var v106 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v100 = string(in.String())
+						v106 = string(in.String())
 					}
-					out.CapsAttempted = append(out.CapsAttempted, v100)
+					out.CapsAttempted = append(out.CapsAttempted, v106)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8492,13 +8591,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 					out.CapsUsed = (out.CapsUsed)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v101 string
+					var v107 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v101 = string(in.String())
+						v107 = string(in.String())
 					}
-					out.CapsUsed = append(out.CapsUsed, v101)
+					out.CapsUsed = append(out.CapsUsed, v107)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8519,13 +8618,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 					out.CapsAttemptedHostUserNS = (out.CapsAttemptedHostUserNS)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v102 string
+					var v108 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v102 = string(in.String())
+						v108 = string(in.String())
 					}
-					out.CapsAttemptedHostUserNS = append(out.CapsAttemptedHostUserNS, v102)
+					out.CapsAttemptedHostUserNS = append(out.CapsAttemptedHostUserNS, v108)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8546,13 +8645,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 					out.CapsUsedHostUserNS = (out.CapsUsedHostUserNS)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v103 string
+					var v109 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v103 = string(in.String())
+						v109 = string(in.String())
 					}
-					out.CapsUsedHostUserNS = append(out.CapsUsedHostUserNS, v103)
+					out.CapsUsedHostUserNS = append(out.CapsUsedHostUserNS, v109)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8577,11 +8676,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 		out.RawString(prefix[1:])
 		{
 			out.RawByte('[')
-			for v104, v105 := range in.CapsAttempted {
-				if v104 > 0 {
+			for v110, v111 := range in.CapsAttempted {
+				if v110 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v105))
+				out.String(string(v111))
 			}
 			out.RawByte(']')
 		}
@@ -8596,11 +8695,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 		}
 		{
 			out.RawByte('[')
-			for v106, v107 := range in.CapsUsed {
-				if v106 > 0 {
+			for v112, v113 := range in.CapsUsed {
+				if v112 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v107))
+				out.String(string(v113))
 			}
 			out.RawByte(']')
 		}
@@ -8615,11 +8714,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 		}
 		{
 			out.RawByte('[')
-			for v108, v109 := range in.CapsAttemptedHostUserNS {
-				if v108 > 0 {
+			for v114, v115 := range in.CapsAttemptedHostUserNS {
+				if v114 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v109))
+				out.String(string(v115))
 			}
 			out.RawByte(']')
 		}
@@ -8634,11 +8733,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers41(
 		}
 		{
 			out.RawByte('[')
-			for v110, v111 := range in.CapsUsedHostUserNS {
-				if v110 > 0 {
+			for v116, v117 := range in.CapsUsedHostUserNS {
+				if v116 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v111))
+				out.String(string(v117))
 			}
 			out.RawByte(']')
 		}
@@ -8847,13 +8946,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers44(
 					out.Helpers = (out.Helpers)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v112 string
+					var v118 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v112 = string(in.String())
+						v118 = string(in.String())
 					}
-					out.Helpers = append(out.Helpers, v112)
+					out.Helpers = append(out.Helpers, v118)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -8918,11 +9017,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers44(
 		}
 		{
 			out.RawByte('[')
-			for v113, v114 := range in.Helpers {
-				if v113 > 0 {
+			for v119, v120 := range in.Helpers {
+				if v119 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v114))
+				out.String(string(v120))
 			}
 			out.RawByte(']')
 		}
@@ -9183,13 +9282,13 @@ func easyjsonDdc0fdbeDecodeGithubComDataDogDatadogAgentPkgSecuritySerializers48(
 					out.Hostnames = (out.Hostnames)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v115 string
+					var v121 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v115 = string(in.String())
+						v121 = string(in.String())
 					}
-					out.Hostnames = append(out.Hostnames, v115)
+					out.Hostnames = append(out.Hostnames, v121)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -9220,11 +9319,11 @@ func easyjsonDdc0fdbeEncodeGithubComDataDogDatadogAgentPkgSecuritySerializers48(
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v116, v117 := range in.Hostnames {
-				if v116 > 0 {
+			for v122, v123 := range in.Hostnames {
+				if v122 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v117))
+				out.String(string(v123))
 			}
 			out.RawByte(']')
 		}

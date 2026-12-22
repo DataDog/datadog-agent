@@ -1,5 +1,5 @@
-github.com/DataDog/agent-payload/v5 v5.0.219 h1:SYlhKs70BfVoYwlaOEvFO49EVwFcw2JmNOfN6L9/NPM=
-github.com/DataDog/agent-payload/v5 v5.0.219/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
+github.com/DataDog/agent-payload/v5 v5.0.220-0.20261221152428-9d0b9f1fba3d h1:kRjWv8hDiYRUJkVq6B62x3vHkgP5vBsM591GRCWhUTE=
+github.com/DataDog/agent-payload/v5 v5.0.220-0.20261221152428-9d0b9f1fba3d/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=

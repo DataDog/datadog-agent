@@ -14,12 +14,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -172,6 +174,82 @@ func TestWorkloadProfileDedicatedSyscalls(t *testing.T) {
 		chroot = chroot || strings.Contains(anomaly.json, `"chroot"`)
 	}
 	assert.True(t, chroot, "a new syscall should trigger an anomaly: %+v", anomalies)
+
+	// seccomp runs before the raw_syscalls tracepoints: a syscall that it blocks is reported apart from the syscalls used
+	t.Run("blocked-by-seccomp", func(t *testing.T) {
+		if missing, err := ksyms.VerifyKernelFuncs("__seccomp_filter"); err != nil || len(missing) > 0 {
+			t.Skipf("__seccomp_filter can't be hooked on this kernel: %v %v", missing, err)
+		}
+
+		dockerInstance, selector := startWorkloadProfileContainer(t, test, tagger, syscallTester, newWorkloadProfileImage(), "v1")
+		if out, err := dockerInstance.Command(execPath, []string{"seccomp-block-chroot"}, []string{}).CombinedOutput(); err != nil {
+			t.Fatalf("seccomp-block-chroot failed: %v (%s)", err, string(out))
+		}
+
+		_, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+			for _, node := range walkProfileProcesses(p, func(node *activity_tree.ProcessNode) bool {
+				return strings.HasSuffix(node.Process.FileEvent.PathnameStr, "/wp-exec-syscalls")
+			}) {
+				_, blocked := node.BlockedSyscalls[int(model.SysChroot)]
+				_, used := node.Syscalls[int(model.SysChroot)]
+				// installing the filter goes through prctl, which must be reported as used, not blocked
+				_, prctlUsed := node.Syscalls[int(model.SysPrctl)]
+				_, prctlBlocked := node.BlockedSyscalls[int(model.SysPrctl)]
+				if blocked && !used && prctlUsed && !prctlBlocked {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// the usual case: the container runtime applies a seccomp profile to the whole container
+	t.Run("blocked-by-docker-seccomp-profile", func(t *testing.T) {
+		if missing, err := ksyms.VerifyKernelFuncs("__seccomp_filter"); err != nil || len(missing) > 0 {
+			t.Skipf("__seccomp_filter can't be hooked on this kernel: %v %v", missing, err)
+		}
+
+		// everything is allowed but chroot, that docker would otherwise allow with its default CAP_SYS_CHROOT
+		seccompProfile := filepath.Join(t.TempDir(), "seccomp.json")
+		if err := os.WriteFile(seccompProfile, []byte(`{
+	"defaultAction": "SCMP_ACT_ALLOW",
+	"syscalls": [
+		{"names": ["chroot"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}
+	]
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// the wrapper runs its containers with seccomp=unconfined: docker keeps the last seccomp option
+		dockerInstance, selector := startWorkloadProfileContainerWithRunArgs(t, test, tagger, syscallTester, newWorkloadProfileImage(), "v1",
+			[]string{"--security-opt", "seccomp=" + seccompProfile})
+		out, err := dockerInstance.Command(execPath, []string{"chroot", "/"}, []string{}).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "Operation not permitted") {
+			t.Fatalf("chroot should be denied by the seccomp profile of the container: %v (%s)", err, string(out))
+		}
+
+		_, err = waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+			for _, node := range walkProfileProcesses(p, func(node *activity_tree.ProcessNode) bool {
+				return strings.HasSuffix(node.Process.FileEvent.PathnameStr, "/wp-exec-syscalls")
+			}) {
+				_, chrootBlocked := node.BlockedSyscalls[int(model.SysChroot)]
+				_, chrootUsed := node.Syscalls[int(model.SysChroot)]
+				// perror reports the denial with write, allowed by the profile
+				_, writeUsed := node.Syscalls[int(model.SysWrite)]
+				_, writeBlocked := node.BlockedSyscalls[int(model.SysWrite)]
+				if chrootBlocked && !chrootUsed && writeUsed && !writeBlocked {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedSyscallsReporting)

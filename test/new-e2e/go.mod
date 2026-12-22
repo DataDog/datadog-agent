@@ -3,7 +3,7 @@ module github.com/DataDog/datadog-agent/test/new-e2e
 go 1.27.0
 
 require (
-	github.com/DataDog/agent-payload/v5 v5.0.219
+	github.com/DataDog/agent-payload/v5 v5.0.220-0.20261221152428-9d0b9f1fba3d
 	github.com/DataDog/datadog-agent/cmd/agent/macos v0.0.0-00010101000000-000000000000
 	github.com/DataDog/datadog-agent/comp/core/tagger/tags v0.64.0-devel
 	github.com/DataDog/datadog-agent/comp/core/tagger/types v0.76.0-rc.4

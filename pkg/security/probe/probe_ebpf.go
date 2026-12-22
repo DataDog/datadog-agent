@@ -507,6 +507,15 @@ func (p *EBPFProbe) sanityChecks() error {
 		p.config.Probe.CapabilitiesMonitoringPeriod = 1 * time.Second
 	}
 
+	// without the __seccomp_filter hooks, workload profiles still report the syscalls used, but none of the syscalls blocked by seccomp
+	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+		if missing, err := ksyms.VerifyKernelFuncs("__seccomp_filter"); err != nil {
+			seclog.Warnf("Unable to tell whether workload profiles can report the syscalls blocked by seccomp: %v", err)
+		} else if len(missing) > 0 {
+			seclog.Warnf("Workload profiles cannot report the syscalls blocked by seccomp on this kernel: %v not available", slices.Sorted(maps.Keys(missing)))
+		}
+	}
+
 	// without these capable and netlink_capable hooks, the initial/host user ns capabilities fields stay empty
 	// which reads like a process that uses no capability in this user namespace rather than missing data, so better warn about this
 	if p.config.Probe.CapabilitiesMonitoringEnabled {
@@ -2882,7 +2891,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 		activatedProbes = append(activatedProbes, probes.SyscallMonitorSelectors()...)
 	}
 	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-		activatedProbes = append(activatedProbes, probes.SyscallUsageSelectors()...)
+		activatedProbes = append(activatedProbes, probes.SyscallUsageSelectors(p.useFentry)...)
 	}
 
 	// Print the list of unique probe identification IDs that are registered
@@ -3828,7 +3837,7 @@ func (p *EBPFProbe) initManagerOptionsExcludedFunctions() error {
 	}
 
 	if !p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.SyscallUsageFunctionNames()...)
+		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.SyscallUsageFunctionNames(p.useFentry)...)
 	}
 
 	// on kernel before 4.15, you can only attach one eBPF program per tracepoint
@@ -3848,7 +3857,7 @@ func (p *EBPFProbe) initManagerOptionsActivatedProbes() {
 		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallMonitorSelectors()...)
 	}
 	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallUsageSelectors()...)
+		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallUsageSelectors(p.useFentry)...)
 	}
 	p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SnapshotSelectors(p.useFentry)...)
 

@@ -110,6 +110,7 @@ var bpfMapNames = []string{
 	"raw_packet_filt",
 	"raw_packet_rout",
 	"register_netdev",
+	"seccomp_filter_",
 	"secprofs_syscal",
 	"security_profil",
 	"selinux_enforce",

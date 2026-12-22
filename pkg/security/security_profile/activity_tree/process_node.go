@@ -171,10 +171,12 @@ type ProcessNode struct {
 	IMDSEvents     map[IMDSInfo]*IMDSNode
 	NetworkDevices map[model.NetworkDeviceContext]*NetworkDeviceNode
 
-	Sockets      []*SocketNode
-	Syscalls     map[int]*SyscallNode
-	Capabilities []*CapabilityNode
-	Children     []*ProcessNode
+	Sockets  []*SocketNode
+	Syscalls map[int]*SyscallNode
+	// BlockedSyscalls are the syscalls that the seccomp filters of the process prevented from running
+	BlockedSyscalls map[int]*SyscallNode
+	Capabilities    []*CapabilityNode
+	Children        []*ProcessNode
 
 	filesIndex *childIndex
 }
@@ -200,13 +202,14 @@ func (pn *ProcessNode) size() int64 {
 	s += fixedKeyMapBytes(pn.IMDSEvents)
 	s += fixedKeyMapBytes(pn.NetworkDevices)
 	s += fixedKeyMapBytes(pn.Syscalls)
+	s += fixedKeyMapBytes(pn.BlockedSyscalls)
 	return s
 }
 
 // hasActivity reports whether the node holds activity of its own, beside its process and children
 func (pn *ProcessNode) hasActivity() bool {
 	return len(pn.Files) > 0 || len(pn.DNSNames) > 0 || len(pn.IMDSEvents) > 0 || len(pn.NetworkDevices) > 0 ||
-		len(pn.Sockets) > 0 || len(pn.Syscalls) > 0 || len(pn.Capabilities) > 0
+		len(pn.Sockets) > 0 || len(pn.Syscalls) > 0 || len(pn.BlockedSyscalls) > 0 || len(pn.Capabilities) > 0
 }
 
 // NewProcessNode returns a new ProcessNode instance
@@ -374,17 +377,27 @@ func (pi *ProcessInfo) matches(pathnameStr, argv0 string, argv []string, matchAr
 	return true
 }
 
-// InsertSyscalls inserts the syscalls of the process in the dump. The returned nodes are the
-// syscall nodes the event matched or created, in event order, including nodes that already
-// existed. A dry run returns no nodes and stops at the first syscall that is not already present.
+// InsertSyscalls inserts the syscalls used and the syscalls blocked by seccomp of the process in the dump.
+// The returned nodes are the syscall nodes the event matched or created, in event order (used syscalls
+// first), including nodes that already existed. A dry run returns no nodes and stops at the first syscall
+// that is not already present.
 func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool) (bool, []*NodeBase) {
+	hasNewSyscalls, nodes := insertSyscallNodes(&pn.Syscalls, e.Syscalls.Syscalls, e.ResolveEventTime(), imageTagID, syscallMask, stats, dryRun, nil)
+	if hasNewSyscalls && dryRun {
+		return true, nil
+	}
+	// the syscalls mask lists the syscalls that the workload runs, blocked syscalls don't belong there
+	hasNewBlockedSyscalls, nodes := insertSyscallNodes(&pn.BlockedSyscalls, e.Syscalls.BlockedSyscalls, e.ResolveEventTime(), imageTagID, nil, stats, dryRun, nodes)
+	return hasNewSyscalls || hasNewBlockedSyscalls, nodes
+}
+
+func insertSyscallNodes(syscallNodes *map[int]*SyscallNode, syscalls []model.Syscall, timestamp time.Time, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool, nodes []*NodeBase) (bool, []*NodeBase) {
 	var hasNewSyscalls bool
-	var nodes []*NodeBase
-	for _, newSyscall := range e.Syscalls.Syscalls {
+	for _, newSyscall := range syscalls {
 		syscallID := int(newSyscall)
-		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
+		if existingSyscall, ok := (*syscallNodes)[syscallID]; ok {
 			if !dryRun {
-				if existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats) {
+				if existingSyscall.refreshImageTag(imageTagID, timestamp, stats) {
 					stats.markTagAdded()
 				}
 				nodes = append(nodes, &existingSyscall.NodeBase)
@@ -397,12 +410,14 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 			// exit early
 			break
 		}
-		sn := NewSyscallNode(syscallID, e.ResolveEventTime(), imageTagID, Runtime)
-		if pn.Syscalls == nil {
-			pn.Syscalls = make(map[int]*SyscallNode)
+		sn := NewSyscallNode(syscallID, timestamp, imageTagID, Runtime)
+		if *syscallNodes == nil {
+			*syscallNodes = make(map[int]*SyscallNode)
 		}
-		pn.Syscalls[syscallID] = sn
-		syscallMask[syscallID] = syscallID
+		(*syscallNodes)[syscallID] = sn
+		if syscallMask != nil {
+			syscallMask[syscallID] = syscallID
+		}
 		stats.SyscallNodes++
 		stats.SizeBytes += sn.size()
 		nodes = append(nodes, &sn.NodeBase)
@@ -737,6 +752,9 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 	for _, scall := range pn.Syscalls {
 		delta += pn.syncSeenFrom(&scall.NodeBase)
 	}
+	for _, scall := range pn.BlockedSyscalls {
+		delta += pn.syncSeenFrom(&scall.NodeBase)
+	}
 	for _, capabilityNode := range pn.Capabilities {
 		delta += pn.syncSeenFrom(&capabilityNode.NodeBase)
 	}
@@ -787,6 +805,9 @@ func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
 		}
 	}
 	for _, scall := range pn.Syscalls {
+		scall.AppendImageTagID(imageTagID, timestamp)
+	}
+	for _, scall := range pn.BlockedSyscalls {
 		scall.AppendImageTagID(imageTagID, timestamp)
 	}
 	for _, imds := range pn.IMDSEvents {
@@ -868,10 +889,12 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 	}
 	pn.Sockets = newSockets
 
-	for id, scall := range pn.Syscalls {
-		if shouldRemove := scall.EvictImageTag(imageTagID); shouldRemove {
-			removed += scall.size()
-			delete(pn.Syscalls, id)
+	for _, syscallNodes := range []map[int]*SyscallNode{pn.Syscalls, pn.BlockedSyscalls} {
+		for id, scall := range syscallNodes {
+			if shouldRemove := scall.EvictImageTag(imageTagID); shouldRemove {
+				removed += scall.size()
+				delete(syscallNodes, id)
+			}
 		}
 	}
 
@@ -931,6 +954,9 @@ func (pn *ProcessNode) clearSubtreeSeen() {
 		}
 	}
 	for _, scall := range pn.Syscalls {
+		scall.clearSeen()
+	}
+	for _, scall := range pn.BlockedSyscalls {
 		scall.clearSeen()
 	}
 	for _, capabilityNode := range pn.Capabilities {
@@ -1046,10 +1072,12 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		}
 		return remove
 	})
-	for id, syscallNode := range pn.Syscalls {
-		if syscallNode.evictLeafBefore(before) {
-			removed += syscallNode.size()
-			delete(pn.Syscalls, id)
+	for _, syscallNodes := range []map[int]*SyscallNode{pn.Syscalls, pn.BlockedSyscalls} {
+		for id, syscallNode := range syscallNodes {
+			if syscallNode.evictLeafBefore(before) {
+				removed += syscallNode.size()
+				delete(syscallNodes, id)
+			}
 		}
 	}
 	pn.Capabilities = slices.DeleteFunc(pn.Capabilities, func(capabilityNode *CapabilityNode) bool {
@@ -1089,6 +1117,9 @@ func (pn *ProcessNode) eachNodeBase(fn func(*NodeBase)) {
 		}
 	}
 	for _, scall := range pn.Syscalls {
+		fn(&scall.NodeBase)
+	}
+	for _, scall := range pn.BlockedSyscalls {
 		fn(&scall.NodeBase)
 	}
 	for _, capabilityNode := range pn.Capabilities {

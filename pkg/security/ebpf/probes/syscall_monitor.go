@@ -21,17 +21,33 @@ const (
 	SyscallUsageSysEnterFunctionName = "sys_enter_syscall_usage"
 	// SyscallUsageTickerFunctionName is the program that periodically sends the syscalls sampled per process
 	SyscallUsageTickerFunctionName = "syscall_usage_ticker"
+	// SyscallUsageSeccompFilterEntryFunctionName is the program that keeps the syscall checked by the seccomp filters of a thread
+	SyscallUsageSeccompFilterEntryFunctionName = "hook_seccomp_filter"
+	// SyscallUsageSeccompFilterExitFunctionName is the program that samples the syscalls blocked by seccomp per process
+	SyscallUsageSeccompFilterExitFunctionName = "rethook_seccomp_filter"
 )
 
+// seccompFilterFunctionNames returns the programs that sample the syscalls blocked by seccomp. fexit programs
+// read the syscall number themselves, kretprobes need an entry hook to keep it.
+func seccompFilterFunctionNames(fentry bool) []string {
+	if fentry {
+		return []string{SyscallUsageSeccompFilterExitFunctionName}
+	}
+	return []string{SyscallUsageSeccompFilterEntryFunctionName, SyscallUsageSeccompFilterExitFunctionName}
+}
+
 // SyscallUsageFunctionNames returns the programs of the workload profiles v2 syscall sampler
-func SyscallUsageFunctionNames() []string {
-	return []string{SyscallUsageSysEnterFunctionName, SyscallUsageTickerFunctionName}
+func SyscallUsageFunctionNames(fentry bool) []string {
+	return append([]string{
+		SyscallUsageSysEnterFunctionName,
+		SyscallUsageTickerFunctionName,
+	}, seccompFilterFunctionNames(fentry)...)
 }
 
 // syscallMonitorProbes holds the list of probes used to track syscall events
 
-func getSyscallMonitorProbes() []*manager.Probe {
-	return []*manager.Probe{
+func getSyscallMonitorProbes(fentry bool) []*manager.Probe {
+	syscallMonitorProbes := []*manager.Probe{
 		{
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				UID:          SecurityAgentUID,
@@ -55,20 +71,33 @@ func getSyscallMonitorProbes() []*manager.Probe {
 			PerfEventCPUCount: 1,
 		},
 	}
-}
-
-// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
-func SyscallUsageSelectors() []manager.ProbesSelector {
-	var selectors []manager.ProbesSelector
-	for _, funcName := range SyscallUsageFunctionNames() {
-		selectors = append(selectors, &manager.ProbeSelector{
+	for _, funcName := range seccompFilterFunctionNames(fentry) {
+		syscallMonitorProbes = append(syscallMonitorProbes, &manager.Probe{
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				UID:          SecurityAgentUID,
 				EBPFFuncName: funcName,
 			},
 		})
 	}
-	return selectors
+	return syscallMonitorProbes
+}
+
+// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
+func SyscallUsageSelectors(fentry bool) []manager.ProbesSelector {
+	var seccompFilterSelectors []manager.ProbesSelector
+	for _, funcName := range seccompFilterFunctionNames(fentry) {
+		seccompFilterSelectors = append(seccompFilterSelectors, hookFunc(funcName))
+	}
+
+	return []manager.ProbesSelector{
+		hookFunc(SyscallUsageSysEnterFunctionName),
+		hookFunc(SyscallUsageTickerFunctionName),
+		// __seccomp_filter is static and can be inlined: the syscalls used are still sampled without it,
+		// only the syscalls blocked by seccomp are missing
+		&manager.BestEffort{Selectors: []manager.ProbesSelector{
+			&manager.AllOf{Selectors: seccompFilterSelectors},
+		}},
+	}
 }
 
 func getSyscallTableMap() *manager.Map {

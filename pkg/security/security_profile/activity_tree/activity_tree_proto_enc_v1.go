@@ -115,6 +115,8 @@ func unattributedActivityToProto(at *ActivityTree, enc tagEncoding) *adproto.Una
 		SyscallNodes:    pan.SyscallNodes,
 		NetworkDevices:  pan.NetworkDevices,
 		CapabilityNodes: pan.CapabilityNodes,
+
+		BlockedSyscallNodes: pan.BlockedSyscallNodes,
 	}
 }
 
@@ -170,6 +172,9 @@ func processActivityNodeToProto(pan *ProcessNode, enc tagEncoding) *adproto.Proc
 		NetworkDevices:  make([]*adproto.NetworkDeviceNode, 0, len(pan.NetworkDevices)),
 		CapabilityNodes: make([]*adproto.CapabilityNode, 0, len(pan.Capabilities)),
 	}
+	if len(pan.BlockedSyscalls) > 0 {
+		ppan.BlockedSyscallNodes = make([]*adproto.SyscallNode, 0, len(pan.BlockedSyscalls))
+	}
 
 	for _, rule := range pan.MatchedRules {
 		ppan.MatchedRules = append(ppan.MatchedRules, matchedRuleToProto(rule))
@@ -206,16 +211,8 @@ func processActivityNodeToProto(pan *ProcessNode, enc tagEncoding) *adproto.Proc
 		}
 	}
 
-	syscallIDs := make([]int, 0, len(pan.Syscalls))
-	for id := range pan.Syscalls {
-		syscallIDs = append(syscallIDs, id)
-	}
-	slices.Sort(syscallIDs)
-	for _, id := range syscallIDs {
-		if keepNode(&pan.Syscalls[id].NodeBase, enc) {
-			ppan.SyscallNodes = append(ppan.SyscallNodes, syscallNodeToProto(pan.Syscalls[id], enc))
-		}
-	}
+	ppan.SyscallNodes = appendSyscallNodesToProto(ppan.SyscallNodes, pan.Syscalls, enc)
+	ppan.BlockedSyscallNodes = appendSyscallNodesToProto(ppan.BlockedSyscallNodes, pan.BlockedSyscalls, enc)
 
 	// a network device without any flow of the image tag carries no activity of it, as a socket without bind or connect
 	for _, networkDevice := range pan.NetworkDevices {
@@ -289,6 +286,21 @@ func networkStatsToProto(stats *model.NetworkStats) *adproto.NetworkStats {
 		DataSize:    stats.DataSize,
 		PacketCount: stats.PacketCount,
 	}
+}
+
+// appendSyscallNodesToProto appends the syscall nodes of the image tag, sorted by syscall number
+func appendSyscallNodesToProto(psns []*adproto.SyscallNode, syscallNodes map[int]*SyscallNode, enc tagEncoding) []*adproto.SyscallNode {
+	syscallIDs := make([]int, 0, len(syscallNodes))
+	for id := range syscallNodes {
+		syscallIDs = append(syscallIDs, id)
+	}
+	slices.Sort(syscallIDs)
+	for _, id := range syscallIDs {
+		if keepNode(&syscallNodes[id].NodeBase, enc) {
+			psns = append(psns, syscallNodeToProto(syscallNodes[id], enc))
+		}
+	}
+	return psns
 }
 
 func syscallNodeToProto(sysc *SyscallNode, enc tagEncoding) *adproto.SyscallNode {
