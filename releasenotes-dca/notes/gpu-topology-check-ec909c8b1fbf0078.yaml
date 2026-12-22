@@ -12,12 +12,12 @@ features:
     ``topologyName`` but no GPU nodes still sends
     ``gpu.scheduling.topology.nodes`` at 0, tagged ``gpu_resource:none``.
 
-    Enable it with ``gpu.topology.enabled``, which requires
+    Enable it with ``gpu.schedulers.topology.enabled``, which requires
     ``cluster_agent.kueue.enabled`` or ``cluster_agent.kai_scheduler.enabled``,
     and ``leader_election``: only the leader sends the metrics, once its pods,
     nodes, ResourceFlavors and Topologies are listed. KAI node pools are read
-    from the ``gpu.topology.kai.node_pool_label`` node label. KAI has no flavor
+    from the ``gpu.schedulers.topology.kai.node_pool_label`` node label. KAI has no flavor
     tolerations: list the taints that the KAI jobs of a node pool tolerate in
-    ``gpu.topology.assumed_tolerations``, or those nodes are reported as
-    tainted. ``gpu.topology.max_domains_per_level`` (default 500) limits the
+    ``gpu.schedulers.topology.assumed_tolerations``, or those nodes are reported as
+    tainted. ``gpu.schedulers.topology.max_domains_per_level`` (default 500) limits the
     per-domain series.
