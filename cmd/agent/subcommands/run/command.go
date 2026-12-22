@@ -40,6 +40,7 @@ import (
 	fxinstrumentation "github.com/DataDog/datadog-agent/comp/core/fxinstrumentation/fx"
 	doqueryactionsfx "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/fx"
 	dataplanepreflightmodefx "github.com/DataDog/datadog-agent/comp/dataplane/preflightmode/fx"
+	dataplaneregistrationcheckfx "github.com/DataDog/datadog-agent/comp/dataplane/registrationcheck/fx"
 	haagentfx "github.com/DataDog/datadog-agent/comp/haagent/fx"
 	intakeroutingfx "github.com/DataDog/datadog-agent/comp/intakerouting/fx"
 	logondurationfx "github.com/DataDog/datadog-agent/comp/logonduration/fx"
@@ -624,6 +625,7 @@ func getSharedFxOption() fx.Option {
 		networkpath.Bundle(),
 		syntheticsTestsfx.Module(),
 		remoteagentregistryfx.Module(),
+		dataplaneregistrationcheckfx.Module(),
 		haagentfx.Module(),
 		doqueryactionsfx.Module(),
 		metricscompressorfx.Module(),
