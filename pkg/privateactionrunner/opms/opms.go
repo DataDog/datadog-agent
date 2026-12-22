@@ -89,11 +89,20 @@ type SystemsOutput struct {
 	SealedOAuth2Tokens []byte `json:"sealed_oauth2_tokens"`
 }
 
-func newSystemsOutput(sealedOAuth2Tokens []byte) *SystemsOutput {
+// NewSystemsOutput returns nil when there is nothing to send.
+func NewSystemsOutput(sealedOAuth2Tokens []byte) *SystemsOutput {
 	if len(sealedOAuth2Tokens) == 0 {
 		return nil
 	}
 	return &SystemsOutput{SealedOAuth2Tokens: sealedOAuth2Tokens}
+}
+
+// GetSealedOAuth2Tokens is nil-safe.
+func (o *SystemsOutput) GetSealedOAuth2Tokens() []byte {
+	if o == nil {
+		return nil
+	}
+	return o.SealedOAuth2Tokens
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -153,7 +162,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
-		sealedOAuth2Tokens []byte,
+		systemsOutput *SystemsOutput,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -164,7 +173,7 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
-		sealedOAuth2Tokens []byte,
+		systemsOutput *SystemsOutput,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
@@ -254,7 +263,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
-	sealedOAuth2Tokens []byte,
+	systemsOutput *SystemsOutput,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -280,7 +289,7 @@ func (c *client) PublishSuccess(
 			Payload: &PublishTaskUpdateJSONRequestPayload{
 				Branch:        branch,
 				Outputs:       asMap,
-				SystemsOutput: newSystemsOutput(sealedOAuth2Tokens),
+				SystemsOutput: systemsOutput,
 			},
 			JobId: jobID,
 		},
@@ -306,7 +315,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
-	sealedOAuth2Tokens []byte,
+	systemsOutput *SystemsOutput,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -318,8 +327,7 @@ func (c *client) PublishFailure(
 			Payload: &PublishTaskUpdateJSONRequestPayload{
 				ErrorCode:     errorCode,
 				ErrorDetails:  errorDetails,
-				APIError:      apiError,
-				SystemsOutput: newSystemsOutput(sealedOAuth2Tokens),
+				SystemsOutput: systemsOutput,
 			},
 			JobId: jobID,
 		},

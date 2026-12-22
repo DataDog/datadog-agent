@@ -307,7 +307,7 @@ func (n *WorkflowRunner) publishFailure(ctx context.Context, task *types.Task, e
 			inputError.ErrorCode,
 			inputError.Message,
 			inputError.ExternalMessage,
-			task.SealedOAuth2Tokens(),
+			opms.NewSystemsOutput(task.SealedOAuth2Tokens()),
 		)
 	})
 	if err != nil {
@@ -330,7 +330,7 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 			task.GetFQN(),
 			output,
 			"",
-			task.SealedOAuth2Tokens(),
+			opms.NewSystemsOutput(task.SealedOAuth2Tokens()),
 		)
 	})
 	if err != nil {
