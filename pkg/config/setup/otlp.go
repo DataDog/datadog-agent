@@ -32,8 +32,6 @@ const (
 	DataPlaneOTLPSection = DataPlaneSection + ".otlp"
 	DataPlaneOTLPEnabled = DataPlaneOTLPSection + ".enabled"
 
-	DataPlanePreflightMode = DataPlaneSection + ".preflight_mode"
-
 	DataPlaneExperimentalOTLPProxySection                   = DataPlaneSection + ".experimental.otlp.proxy"
 	DataPlaneExperimentalOTLPProxyAgentReceiverGRPCEndpoint = DataPlaneExperimentalOTLPProxySection + ".agent_receiver_grpc_endpoint"
 	DataPlaneExperimentalOTLPProxyAgentReceiverHTTPEndpoint = DataPlaneExperimentalOTLPProxySection + ".agent_receiver_http_endpoint"
