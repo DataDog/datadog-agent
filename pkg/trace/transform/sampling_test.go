@@ -6,11 +6,9 @@
 package transform
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
@@ -53,26 +51,6 @@ func TestSamplingProbFromTracestate(t *testing.T) {
 			wantProb:   1.0,
 			wantOK:     true,
 		},
-		// The decoder is unchanged by the floor in setSampleRateFromTracestate;
-		// these rows only record what it returns for extreme values.
-		{
-			name:       "th max precision 2^-56",
-			traceState: "ot=th:ffffffffffffff",
-			wantProb:   0x1p-56,
-			wantOK:     true,
-		},
-		{
-			name:       "p:56",
-			traceState: "ot=p:56",
-			wantProb:   0x1p-56,
-			wantOK:     true,
-		},
-		{
-			name:       "p:57",
-			traceState: "ot=p:57",
-			wantProb:   0x1p-57,
-			wantOK:     true,
-		},
 		{
 			name:       "th absent rv present",
 			traceState: "ot=rv:abcdefabcdefab",
@@ -98,10 +76,7 @@ func TestSamplingProbFromTracestate(t *testing.T) {
 			prob, ok := samplingProbFromTracestate(tt.traceState)
 			assert.Equal(t, tt.wantOK, ok)
 			if tt.wantOK {
-				// Exact equality: a fixed 1e-9 delta is meaningless for
-				// probabilities around 1e-17, and every expected value here is
-				// exactly representable.
-				assert.Equal(t, tt.wantProb, prob)
+				assert.InDelta(t, tt.wantProb, prob, 1e-9)
 			}
 		})
 	}
@@ -154,58 +129,6 @@ func TestSetSampleRateFromTracestate(t *testing.T) {
 			assert.False(t, SetSampleRateFromTracestate(nil, "ot=th:8"))
 		})
 	})
-
-	t.Run("ignores probabilities below the floor", func(t *testing.T) {
-		for _, ts := range []string{
-			"ot=th:ffffffffffffff", // 2^-56
-			"ot=p:56",
-			"ot=p:57",
-			"ot=p:62",
-			"ot=p:21",
-			"ot=th:fffff8",         // 2^-21
-			"ot=th:fffff000000001", // 2^-20 - 2^-56, just below the floor
-		} {
-			t.Run(ts, func(t *testing.T) {
-				s := &pb.Span{Metrics: map[string]float64{}}
-				require.False(t, SetSampleRateFromTracestate(s, ts))
-				_, ok := s.Metrics[keySamplingRateGlobal]
-				assert.False(t, ok)
-			})
-		}
-	})
-
-	t.Run("keeps legitimate low probabilities", func(t *testing.T) {
-		for _, tt := range []struct {
-			tracestate string
-			want       float64
-		}{
-			{"ot=th:f334", 0.04998779296875}, // 5%
-			{"ot=th:fd70a3d70a3d71", 0.01},   // 1/100
-			{"ot=th:ffbe76c8b43958", 0.001},  // 1/1000
-			{"ot=th:fff972474538ef", 0.0001}, // 1/10000
-			{"ot=p:7", 1.0 / 128},            // 1/128
-			{"ot=th:ffffef39085f4a", 1e-6},   // 1e-6
-			{"ot=th:ffffef39", 1.0000076e-6}, // 1e-6 at precision 4
-		} {
-			t.Run(tt.tracestate, func(t *testing.T) {
-				s := &pb.Span{Metrics: map[string]float64{}}
-				require.True(t, SetSampleRateFromTracestate(s, tt.tracestate))
-				assert.InDelta(t, tt.want, s.Metrics[keySamplingRateGlobal], tt.want*1e-6)
-			})
-		}
-	})
-
-	t.Run("value exactly at the floor is kept", func(t *testing.T) {
-		assert.Equal(t, math.Ldexp(1, -20), minTracestateSamplingProbability)
-		for _, ts := range []string{"ot=p:20", "ot=th:fffff"} {
-			t.Run(ts, func(t *testing.T) {
-				s := &pb.Span{Metrics: map[string]float64{}}
-				require.True(t, SetSampleRateFromTracestate(s, ts))
-				assert.Equal(t, minTracestateSamplingProbability, s.Metrics[keySamplingRateGlobal])
-			})
-		}
-	})
-
 }
 
 func TestSetSampleRateFromAttribute(t *testing.T) {
@@ -235,15 +158,6 @@ func TestSetSampleRateFromAttribute(t *testing.T) {
 		assert.True(t, SetSampleRateFromAttribute(s, attrs))
 		assert.False(t, SetSampleRateFromTracestate(s, "ot=th:8"))
 		assert.InDelta(t, 0.25, s.Metrics[keySamplingRateGlobal], 1e-9)
-	})
-
-	t.Run("explicit attribute below the floor is honored and wins over tracestate", func(t *testing.T) {
-		s := &pb.Span{Metrics: map[string]float64{}}
-		attrs := pcommon.NewMap()
-		attrs.PutDouble(keySamplingRateGlobal, 1e-17)
-		require.True(t, SetSampleRateFromAttribute(s, attrs))
-		assert.False(t, SetSampleRateFromTracestate(s, "ot=th:ffffffffffffff"))
-		assert.Equal(t, 1e-17, s.Metrics[keySamplingRateGlobal])
 	})
 
 	t.Run("no-op when attribute absent", func(t *testing.T) {

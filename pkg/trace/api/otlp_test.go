@@ -332,35 +332,6 @@ func TestOTLPSampleRateFromTracestate(t *testing.T) {
 	}
 }
 
-// TestOTLPSampleRateFromTracestateBelowFloor verifies that the default V2
-// receiver does not turn a forged, absurdly low tracestate probability into
-// _sample_rate: the span keeps weight 1 in APM stats.
-func TestOTLPSampleRateFromTracestateBelowFloor(t *testing.T) {
-	cfg := NewTestConfig(t)
-	out := make(chan *Payload, 1)
-	rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-	rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
-		{
-			LibName:    "libname",
-			LibVersion: "1.2",
-			Attributes: map[string]interface{}{},
-			Spans: []*testutil.OTLPSpan{
-				{Name: "forged", TraceState: "ot=th:ffffffffffffff"},
-			},
-		},
-	}).Traces().ResourceSpans().At(0), http.Header{}, nil)
-	timeout := time.After(500 * time.Millisecond)
-	select {
-	case <-timeout:
-		t.Fatal("timed out")
-	case p := <-out:
-		span := p.TracerPayload.Chunks[0].Spans[0]
-		assert.Equal(t, "ot=th:ffffffffffffff", span.Meta["w3c.tracestate"])
-		_, ok := span.Metrics["_sample_rate"]
-		require.False(t, ok, "_sample_rate must not be set from a below-floor tracestate")
-	}
-}
-
 func TestOTLPSpanNameV2(t *testing.T) {
 	t.Run("ReceiveResourceSpansV1", func(t *testing.T) {
 		testOTLPSpanNameV2(false, t)

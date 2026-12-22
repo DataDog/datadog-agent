@@ -762,8 +762,8 @@ func TestSamplingWeightFromTracestate(t *testing.T) {
 	// no tracestate
 
 	// Trace C: single root Server span with a forged ot=th:ffffffffffffff
-	// (probability 2^-56). It is below the tracestate floor, so _sample_rate is
-	// not set and weight stays 1.
+	// (probability 2^-56). It is below the minimum sample rate used for stats,
+	// so weight stays 1.
 	traceC := ptrace.NewTraces()
 	resC := traceC.ResourceSpans().AppendEmpty().Resource()
 	resC.Attributes().PutStr("service.name", "weight-test-svc")
@@ -832,7 +832,7 @@ func TestSamplingWeightFromTracestate(t *testing.T) {
 	assert.Equal(t, uint64(2), hitsByResource["sampled-op"], "span with th:8 tracestate should have Hits=2 (weight=2)")
 	// Trace B root has no tracestate → weight=1 → Hits=1.
 	assert.Equal(t, uint64(1), hitsByResource["unsampled-op"], "span with no tracestate should have Hits=1 (weight=1)")
-	// Trace C root has th below the floor → _sample_rate not set → weight=1 → Hits=1.
+	// Trace C root has th below the floor → weight=1 → Hits=1.
 	assert.Equal(t, uint64(1), hitsByResource["forged-op"], "span with th below floor should have Hits=1, not 2^56")
 	// Trace D root has p:20, exactly at the floor → weight=2^20 → Hits=1048576.
 	assert.Equal(t, uint64(1048576), hitsByResource["floor-op"], "span with p:20 (at the floor) should have Hits=2^20")
