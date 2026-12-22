@@ -3,9 +3,6 @@
 Snapshot of the license texts for the licenses allowed in Agent dependencies, so that Bazel
 can use them without network access to S3.
 
-The allowed licenses are 0BSD, Apache-2.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, ISC,
-LGPL-2.0, LGPL-2.1, LGPL-3.0, MIT, MPL-2.0, Public Domain and UPL-1.0.
-
 - `text/<name>`: one file per license, copied byte for byte on 2026-11-09 from the object of the
   same name in `https://dd-agent-omnibus.s3.amazonaws.com/licenses/` (except
   `BSD-2-Clause-Views`, see below). `text/Python-2.0` is used directly by `deps/cpython.BUILD.bazel`.
