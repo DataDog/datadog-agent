@@ -30,6 +30,7 @@ const (
 	KeyType_KEY_TYPE_UNKNOWN KeyType = 0
 	KeyType_X509_RSA         KeyType = 1
 	KeyType_ED25519          KeyType = 2
+	KeyType_ECDSA_P256       KeyType = 3
 )
 
 // Enum value maps for KeyType.
@@ -38,11 +39,13 @@ var (
 		0: "KEY_TYPE_UNKNOWN",
 		1: "X509_RSA",
 		2: "ED25519",
+		3: "ECDSA_P256",
 	}
 	KeyType_value = map[string]int32{
 		"KEY_TYPE_UNKNOWN": 0,
 		"X509_RSA":         1,
 		"ED25519":          2,
+		"ECDSA_P256":       3,
 	}
 )
 
@@ -1261,11 +1264,13 @@ const file_datadog_privateactionrunner_private_actions_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x1a\x1e\n" +
 	"\bYamlFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04pathB\r\n" +
-	"\vtoken_value*:\n" +
+	"\vtoken_value*J\n" +
 	"\aKeyType\x12\x14\n" +
 	"\x10KEY_TYPE_UNKNOWN\x10\x00\x12\f\n" +
 	"\bX509_RSA\x10\x01\x12\v\n" +
-	"\aED25519\x10\x02*-\n" +
+	"\aED25519\x10\x02\x12\x0e\n" +
+	"\n" +
+	"ECDSA_P256\x10\x03*-\n" +
 	"\bHashType\x12\x15\n" +
 	"\x11HASH_TYPE_UNKNOWN\x10\x00\x12\n" +
 	"\n" +

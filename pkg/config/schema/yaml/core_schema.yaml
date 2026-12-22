@@ -450,6 +450,13 @@ properties:
     - count
     items:
       type: string
+      enum:
+      - min
+      - max
+      - median
+      - avg
+      - sum
+      - count
     visibility: public
     description: |-
       Configure which aggregated value to compute.
@@ -794,6 +801,8 @@ properties:
     node_type: setting
     type: integer
     default: 100
+    minimum: 1
+    maximum: 100000
     visibility: public
     description: |-
       Defines the size of the high prio buffer.
@@ -1062,67 +1071,6 @@ properties:
     - full-agent-only:true
   gpu:
     $ref: gpu.yaml
-  gpu_topology:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-        description: |-
-          Collect in the Cluster Agent the data needed to report how GPUs are used across the
-          Kueue or KAI Scheduler topology levels (block, rack, host...): Kueue Topologies and
-          ResourceFlavors, KAI Scheduler Topologies, node GPU capacity, and the pods with their
-          GPU requests. Requires cluster_agent.kueue.enabled or
-          cluster_agent.kai_scheduler.enabled, and leader_election: only the leader reports.
-        comment: |-
-          Cluster Agent only. It reuses the pod store that cluster_agent.kueue.enabled or
-          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each
-          container. Without leader election no replica is the leader, as for the
-          job_scheduler_events check.
-      assumed_tolerations:
-        node_type: setting
-        type: array
-        default: []
-        env_parser: json
-        items:
-          type: object
-          unevaluatedProperties: false
-          properties:
-            key:
-              type: string
-            operator:
-              type: string
-            value:
-              type: string
-            effect:
-              type: string
-            tolerationSeconds:
-              type: integer
-        description: |-
-          Tolerations that the GPU topology assumes every workload has, in addition to the
-          tolerations of the Kueue ResourceFlavor (with Kueue). Nodes with taints that are not tolerated
-          are not counted as available. Uses the Kubernetes toleration format, for example:
-            - key: nvidia.com/gpu
-              operator: Exists
-              effect: NoSchedule
-          DD_GPU_TOPOLOGY_ASSUMED_TOLERATIONS is a JSON-encoded list of objects.
-        comment: Read by the Cluster Agent gpu_topology check.
-      kai:
-        node_type: section
-        type: object
-        description: GPU topology settings for the KAI Scheduler.
-        properties:
-          node_pool_label:
-            node_type: setting
-            type: string
-            default: kai.scheduler/node-pool
-            description: |-
-              Node label key that assigns nodes to KAI Scheduler node pools (KAI's
-              nodePoolLabelKey). The GPU topology is reported per KAI Topology and node pool.
-              Nodes without this label belong to the default node pool.
-            comment: Read by the Cluster Agent gpu_topology check.
   azure_metadata_timeout:
     node_type: setting
     type: integer
@@ -1390,6 +1338,7 @@ properties:
           use_v3_api:
             node_type: section
             type: object
+            description: Configuration for using the v3 metrics API.
             properties:
               series:
                 node_type: setting
@@ -2085,6 +2034,25 @@ properties:
               additionalProperties:
                 type: string
               type: object
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - include
+                  - exclude
+                  description: Filter action type.
+                match_domain:
+                  type: string
+                  description: Domain pattern to match against.
+                match_domain_strategy:
+                  type: string
+                  enum:
+                  - wildcard
+                  - regex
+                  description: Strategy for domain matching. Defaults to wildcard.
+                match_ip:
+                  type: string
+                  description: IP address or CIDR range to match against.
             visibility: public
             description: |-
               Custom filters to include or exclude specific destinations from network path collection.
@@ -3371,6 +3339,7 @@ properties:
     banner: Logging Configuration
     type: string
     default: info
+    pattern: ^(?i:off|disabled|critical|error|warn|warning|info|debug|trace)(,.*)?$
     visibility: public
     description: |-
       Minimum log level of the Datadog Agent.
@@ -5521,7 +5490,7 @@ properties:
           anomaly_reordering_window:
             node_type: setting
             type: string
-            default: 0s
+            default: 10m
             format: duration
             description: >
               How far back late anomalies can revise the score. Use whole
@@ -5779,6 +5748,8 @@ properties:
           bocpd:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.bocpd
             properties:
               enabled:
                 node_type: setting
@@ -5803,6 +5774,8 @@ properties:
           holt_residual:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.linear.holt_residual
             properties:
               enabled:
                 node_type: setting
@@ -5870,6 +5843,8 @@ properties:
           scanmw:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanmw
             properties:
               enabled:
                 node_type: setting
@@ -5886,6 +5861,8 @@ properties:
           scanwelch:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanwelch
             properties:
               enabled:
                 node_type: setting
@@ -5914,6 +5891,8 @@ properties:
           tukey_biweight:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, the metric pipeline no longer uses standalone TukeyBiweight
             properties:
               enabled:
                 node_type: setting
@@ -6305,7 +6284,7 @@ properties:
               enabled:
                 node_type: setting
                 type: boolean
-                default: false
+                default: true
                 comment: Enable the LINEAR metric route in MetricPipeline.
               min_relative_change:
                 node_type: setting
@@ -6350,14 +6329,33 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
-            comment: Run only the kind-routed metric pipeline. Legacy detectors remain the
-              default.
+            default: true
+            comment: Run the kind-routed metric pipeline by default when Anomaly
+              Detection is enabled. Legacy metric detectors are deprecated and ignored.
           anomaly_cutoff:
             node_type: setting
             type: boolean
             default: true
             comment: Suppress reactivated-series anomalies until a fresh point is observed.
+          kind_matcher:
+            node_type: section
+            type: object
+            properties:
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Minimum number of metric points required before classifying a series kind.
+              max_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Maximum number of recent metric points inspected when classifying a series kind.
+              transition_confirmations:
+                node_type: setting
+                type: integer
+                default: 3
+                comment: Consecutive classifications required before switching an already classified series kind.
     tags:
     - full-agent-only:true
   appsec:
@@ -7171,6 +7169,21 @@ properties:
                       Proxy OTLP traces from the data plane to the Agent. Temporary; will be removed in the future.
 
                       WARNING: In development and NOT SAFE. Do not use.
+      forwarder:
+        node_type: section
+        type: object
+        properties:
+          max_idle_connections_per_host:
+            node_type: setting
+            type: integer
+            default: 1
+            comment: |-
+              Maximum number of idle HTTP connections that the ADP intake forwarders keep open to each
+              intake host. 0 disables idle connection retention. This setting doesn't change request
+              concurrency.
+              ADP treats a value whose source is the default as unset and falls back to
+              forwarder_num_workers, so this default doesn't apply to ADP. The schema requires a
+              default; 1 matches the forwarder_num_workers default.
       log_file:
         node_type: setting
         type: string
@@ -7251,6 +7264,7 @@ properties:
   data_security:
     node_type: section
     type: object
+    description: Configuration for Data Security.
     properties:
       enabled:
         node_type: setting
@@ -8102,6 +8116,7 @@ properties:
   enable_payloads:
     node_type: section
     type: object
+    description: Configuration for enabling or disabling specific payload types.
     properties:
       events:
         node_type: setting
@@ -8620,6 +8635,14 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      remote_poll_interval:
+        node_type: setting
+        type: string
+        default: 30s
+        format: duration
+        comment: Interval between remote agent health report polls.
+        tags:
+        - golang_type:duration
       forwarder:
         node_type: section
         type: object
@@ -10404,6 +10427,7 @@ properties:
   shared_library_check:
     node_type: section
     type: object
+    description: Configuration for shared library checks.
     properties:
       enabled:
         node_type: setting

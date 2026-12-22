@@ -2,7 +2,7 @@
     "base_branch": "main",
     "current_milestone": "7.88.0",
     "dependencies": {
-        "INTEGRATIONS_CORE_VERSION": "ad34e56114a060d02163e05f931cb1bf30f6d490",
+        "INTEGRATIONS_CORE_VERSION": "7e724c63f66d77d6afdbc3382a26680a16986c36",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
         "OMNIBUS_RUBY_VERSION": "193ae1b048691c61ce36b0e7c55d5d30684ee44f",
         "SECURITY_AGENT_POLICIES_SHA256": "3c3c092f77f251e2310ed170c1b641d35638ce6e61206b2ef31e86462de7a270",
@@ -16,6 +16,6 @@
     },
     "last_stable": {
         "6": "6.53.1",
-        "7": "7.86.3"
+        "7": "7.87.0"
     }
 }

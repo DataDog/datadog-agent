@@ -18,11 +18,6 @@ unless do_repackage?
 
   dependency 'datadog-agent-integrations-py3'
 
-  host_distribution = ""
-  if not Omnibus::Config.host_distribution().nil?
-      host_distribution = "--//packages/agent:host_distribution=#{Omnibus::Config.host_distribution()}"
-  end
-
   dependencies_install_target = heroku_target? ? "//packages/heroku:install_dependencies" : "//packages/agent/dependencies:install"
   build do
       command "bazel run #{omnibazel_flags} -- #{dependencies_install_target} --destdir=#{install_dir}",
@@ -226,29 +221,7 @@ build do
 
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
-    if linux_target?
-      command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
-      command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
-      unless fips_mode?
-        # embedded/lib is owned by dd-agent; system-probe runs as root, so a DT_RPATH/DT_RUNPATH
-        # on that directory would load a library planted there as root. FIPS builds keep it to
-        # dlopen the embedded OpenSSL.
-        command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
-      end
-      copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
-    end
-
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-  end
-
-  # System-probe eBPF files
-  if sysprobe_enabled?
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
-
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_ebpf -- --destdir=\"#{install_dir}\"", env: env
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_llvm_bpf -- --destdir=\"#{install_dir}\"", env: env
-    copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
+    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   # sd-agent (service discovery agent)
@@ -277,16 +250,6 @@ build do
   if cws_inst_support
     command "dda inv -- -e cws-instrumentation.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
-  end
-
-# Secret Generic Connector
-  if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
-    if windows_target?
-      copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
-    else
-      copy 'bin/secret-generic-connector/secret-generic-connector', "#{install_dir}/embedded/bin"
-    end
   end
 
   if osx_target?
