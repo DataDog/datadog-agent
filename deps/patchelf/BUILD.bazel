@@ -111,5 +111,9 @@ dd_agent_go_test(
         "EXPECTED_LONG_RPATH": _RPATH_LONG,
     },
     target_compatible_with = ["@platforms//os:linux"],
-    deps = ["@rules_go//go/runfiles"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@rules_go//go/runfiles",
+    ],
 )

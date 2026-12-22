@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func isBazelTest() bool {
@@ -26,25 +28,19 @@ func isBazelTest() bool {
 func runfilePath(t *testing.T, envVar string) string {
 	t.Helper()
 	rloc := os.Getenv(envVar)
-	if rloc == "" {
-		t.Fatalf("missing required env var %s", envVar)
-	}
+	require.NotEmpty(t, rloc, "missing required env var %s", envVar)
 	if filepath.IsAbs(rloc) {
 		return rloc
 	}
 	p, err := runfiles.Rlocation(rloc)
-	if err != nil {
-		t.Fatalf("runfiles.Rlocation(%q): %v", rloc, err)
-	}
+	require.NoError(t, err, "runfiles.Rlocation(%q)", rloc)
 	return p
 }
 
 func minLoadVaddr(t *testing.T, path string) uint64 {
 	t.Helper()
 	f, err := elf.Open(path)
-	if err != nil {
-		t.Fatalf("open %s: %v", path, err)
-	}
+	require.NoError(t, err, "open %s", path)
 	defer f.Close()
 
 	var minVaddr uint64
@@ -55,9 +51,7 @@ func minLoadVaddr(t *testing.T, path string) uint64 {
 			found = true
 		}
 	}
-	if !found || minVaddr == 0 {
-		t.Fatalf("%s: expected non-zero PT_LOAD vaddr, got found=%v min=0x%x", path, found, minVaddr)
-	}
+	require.True(t, found && minVaddr > 0, "%s: expected non-zero PT_LOAD vaddr, got found=%v min=0x%x", path, found, minVaddr)
 	return minVaddr
 }
 
@@ -65,9 +59,7 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 	t.Helper()
 
 	f, err := elf.Open(patched)
-	if err != nil {
-		t.Fatalf("open %s: %v", patched, err)
-	}
+	require.NoError(t, err, "open %s", patched)
 	defer f.Close()
 
 	var firstLoad, phdrProg, dynProg *elf.Prog
@@ -77,29 +69,23 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 			if firstLoad == nil {
 				firstLoad = p
 			}
-			if p.Vaddr < origMin {
-				t.Errorf("PT_LOAD vaddr 0x%x < original min 0x%x", p.Vaddr, origMin)
-			}
+			assert.GreaterOrEqualf(t, p.Vaddr, origMin, "PT_LOAD vaddr 0x%x < original min 0x%x", p.Vaddr, origMin)
 			// Reject patchelf's W+X fallback of marking the R-X text LOAD writable.
-			if p.Flags&(elf.PF_W|elf.PF_X) == (elf.PF_W | elf.PF_X) {
-				t.Errorf("W+X PT_LOAD at 0x%x (%v)", p.Vaddr, p.Flags)
-			}
+			assert.NotEqualf(t, elf.PF_W|elf.PF_X, p.Flags&(elf.PF_W|elf.PF_X), "W+X PT_LOAD at 0x%x (%v)", p.Vaddr, p.Flags)
 		case elf.PT_PHDR:
 			phdrProg = p
 		case elf.PT_DYNAMIC:
 			dynProg = p
 		}
 	}
-	if firstLoad == nil {
-		t.Fatalf("missing PT_LOAD")
-	}
+	require.NotNil(t, firstLoad, "missing PT_LOAD")
 	// Linux kernels < 5.18 require PT_PHDR to stay in the first PT_LOAD.
-	if phdrProg == nil || phdrProg.Vaddr < firstLoad.Vaddr || phdrProg.Vaddr+phdrProg.Memsz > firstLoad.Vaddr+firstLoad.Memsz {
-		t.Errorf("PT_PHDR (%+v) is not covered by first PT_LOAD [0x%x, 0x%x)", phdrProg, firstLoad.Vaddr, firstLoad.Vaddr+firstLoad.Memsz)
-	}
-	if dynProg == nil || dynProg.Memsz == 0 {
-		t.Fatalf("missing PT_DYNAMIC")
-	}
+	assert.Truef(t,
+		phdrProg != nil && phdrProg.Vaddr >= firstLoad.Vaddr && phdrProg.Vaddr+phdrProg.Memsz <= firstLoad.Vaddr+firstLoad.Memsz,
+		"PT_PHDR (%+v) is not covered by first PT_LOAD [0x%x, 0x%x)", phdrProg, firstLoad.Vaddr, firstLoad.Vaddr+firstLoad.Memsz,
+	)
+	require.NotNil(t, dynProg, "missing PT_DYNAMIC")
+	require.NotZero(t, dynProg.Memsz, "empty PT_DYNAMIC")
 
 	// ld.so writes DT_DEBUG into .dynamic at startup; PT_DYNAMIC's own flags
 	// don't control mmap permissions, so a writable PT_LOAD must cover it (NixOS/patchelf#146).
@@ -112,29 +98,18 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 			break
 		}
 	}
-	if !writable {
-		t.Errorf("PT_DYNAMIC [0x%x, 0x%x) is not covered by a writable PT_LOAD", dynStart, dynEnd)
-	}
+	assert.Truef(t, writable, "PT_DYNAMIC [0x%x, 0x%x) is not covered by a writable PT_LOAD", dynStart, dynEnd)
 
 	vals, err := f.DynString(elf.DT_RPATH)
-	if err != nil {
-		t.Fatalf("DynString(DT_RPATH): %v", err)
-	}
-	if len(vals) != 1 || vals[0] != wantRpath {
-		t.Errorf("DT_RPATH = %q, want %q", vals, wantRpath)
-	}
+	require.NoError(t, err, "DynString(DT_RPATH)")
+	assert.Equal(t, []string{wantRpath}, vals)
 
 	out, err := exec.Command(patched).Output()
-	if err != nil {
-		var stderr []byte
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr = exitErr.Stderr
-		}
-		t.Fatalf("execution failed: %v (stdout: %q, stderr: %q)", err, string(out), string(stderr))
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		require.NoErrorf(t, err, "execution failed (stdout: %q, stderr: %q)", string(out), string(exitErr.Stderr))
 	}
-	if strings.TrimSpace(string(out)) != "ok" {
-		t.Errorf("output = %q, want %q", string(out), "ok")
-	}
+	require.NoErrorf(t, err, "execution failed (stdout: %q)", string(out))
+	assert.Equal(t, "ok", strings.TrimSpace(string(out)))
 }
 
 func TestLowVaddrExecPatched(t *testing.T) {
@@ -159,9 +134,7 @@ func TestPureGoBuildInfoPreserved(t *testing.T) {
 	patched := runfilePath(t, "PURE_GO_PATCHED_BIN")
 
 	origInfo, err := buildinfo.ReadFile(orig)
-	if err != nil {
-		t.Fatalf("buildinfo.ReadFile(orig): %v", err)
-	}
+	require.NoError(t, err, "buildinfo.ReadFile(orig)")
 
 	origMin := minLoadVaddr(t, orig)
 	verifyPatchedBinary(t, origMin, patched, os.Getenv("EXPECTED_RPATH"))
@@ -171,10 +144,6 @@ func TestPureGoBuildInfoPreserved(t *testing.T) {
 	// before PT_LOAD triggers an integer underflow in Go's
 	// elfExe.DataReader and breaks buildinfo parsing.
 	patchedInfo, err := buildinfo.ReadFile(patched)
-	if err != nil {
-		t.Fatalf("buildinfo.ReadFile(patched) failed (go version -m broken): %v", err)
-	}
-	if patchedInfo.GoVersion != origInfo.GoVersion {
-		t.Errorf("GoVersion = %q, want %q", patchedInfo.GoVersion, origInfo.GoVersion)
-	}
+	require.NoError(t, err, "buildinfo.ReadFile(patched) failed (go version -m broken)")
+	assert.Equal(t, origInfo.GoVersion, patchedInfo.GoVersion)
 }
