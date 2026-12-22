@@ -129,7 +129,7 @@ func TestCounterNegativeMonotonicDoesNotEvictValidSeries(t *testing.T) {
 }
 
 func newCounterTestEngine(t testing.TB) *engine {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	return mustNewEngine(engineConfig{
 		storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}},
@@ -156,7 +156,8 @@ func TestCounterPipelineStableDetection(t *testing.T) {
 			case "bocpd":
 				cfg.BOCPD = &StableBOCPDConfig{}
 			}
-			pipeline, err := newDefaultMetricPipeline(&cfg, nil, true)
+			linearOff := LinearPipelineConfig{Enabled: false}
+			pipeline, err := newDefaultMetricPipeline(&cfg, &linearOff, nil, true)
 			require.NoError(t, err)
 			require.Len(t, pipeline.registrations, 1)
 			e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})
@@ -395,7 +396,7 @@ func TestCounterLiveIngestionDoesNotRetainObservationHistory(t *testing.T) {
 }
 
 func TestCounterPipelineTiming(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	pipeline.registrations[0].timing.record(10 * time.Nanosecond)
 	pipeline.registrations[0].timing.record(20 * time.Nanosecond)
@@ -460,7 +461,7 @@ func TestCounterNormalizationTypeAndRetention(t *testing.T) {
 }
 
 func TestCounterPipelineSkipsExcludedNamespacesInAdvanceKinds(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	e := mustNewEngine(engineConfig{
 		storage: newDetectorTestStorage(),
