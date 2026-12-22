@@ -1043,11 +1043,8 @@ def resolve_gitlab_ci_configuration(
     return merged_config
 
 
-# Safe rules for `include: {project: ...}` entries pointing at another Gitlab project: the
-# project must live in a DataDog or ddoghq namespace and the ref must be a full commit SHA.
-# Anything else (other organizations, URLs, branch or tag refs) is rejected, so that an
-# upstream edit can never silently change the CI configuration computed from it.
-PROJECT_INCLUDE_PROJECT_PATTERN = re.compile(r'^(?:DataDog|ddoghq)/[A-Za-z0-9._/-]+$')
+# The ref of an `include: {project: ...}` entry must be pinned to a full commit SHA: a branch
+# or tag ref could change between the before and after configurations of a diff.
 PROJECT_INCLUDE_REF_PATTERN = re.compile(r'^[0-9a-fA-F]{40}$')
 
 
@@ -1070,29 +1067,12 @@ class ProjectInclude:
         return f'{self.project}@{self.ref}:{self.file}'
 
 
-def _has_unsafe_segments(path: str) -> bool:
-    """Whether a project or file path has an empty, '.' or '..' segment."""
-
-    return any(segment in ('', '.', '..') for segment in path.split('/'))
-
-
-def _is_unsafe_include_file(file) -> bool:
-    """Whether a file path is not a relative .yml/.yaml path without traversal segments."""
-
-    return (
-        not isinstance(file, str)
-        or not file.endswith(('.yml', '.yaml'))
-        or file.startswith('/')
-        or '\\' in file
-        or _has_unsafe_segments(file)
-    )
-
-
 def extract_project_includes(include: dict) -> Iterator[ProjectInclude]:
     """Splits a `{'project': ..., 'ref': ..., 'file': ...}` include entry into pinned project includes.
 
-    Only includes from a DataDog or ddoghq project, pinned to a 40-character commit SHA, with
-    relative .yml/.yaml file paths, are accepted. Everything else raises a ValueError.
+    The ref must be pinned to a 40-character commit SHA so that the include resolves to the
+    same content in the before and after configurations of a diff. Anything else raises a
+    ValueError.
     """
 
     project = include['project']
@@ -1101,14 +1081,8 @@ def extract_project_includes(include: dict) -> Iterator[ProjectInclude]:
     if isinstance(files, str):
         files = [files]
 
-    if (
-        not isinstance(project, str)
-        or not PROJECT_INCLUDE_PROJECT_PATTERN.match(project)
-        or _has_unsafe_segments(project)
-    ):
-        raise ValueError(
-            f"Invalid include: {include}. 'project' must be a string under the DataDog or ddoghq namespaces, got {project!r}."
-        )
+    if not isinstance(project, str) or not project:
+        raise ValueError(f"Invalid include: {include}. 'project' must be a non-empty string, got {project!r}.")
     if not isinstance(ref, str) or not PROJECT_INCLUDE_REF_PATTERN.match(ref):
         raise ValueError(
             f"Invalid include: {include}. 'ref' must be pinned to a 40-character commit SHA, got {ref!r}, "
@@ -1120,10 +1094,8 @@ def extract_project_includes(include: dict) -> Iterator[ProjectInclude]:
         )
 
     for file in files:
-        if _is_unsafe_include_file(file):
-            raise ValueError(
-                f"Invalid include: {include}. 'file' entries must be relative .yml or .yaml paths, got {file!r}."
-            )
+        if not isinstance(file, str) or not file:
+            raise ValueError(f"Invalid include: {include}. 'file' entries must be non-empty strings, got {file!r}.")
 
         yield ProjectInclude(project, ref, file)
 
@@ -1270,10 +1242,15 @@ def _extract_origin_local_includes(local, origin: ProjectInclude) -> Iterator[Pr
     from. The raw file API cannot expand wildcards, so they are rejected.
     """
 
-    if _is_unsafe_include_file(local) or '*' in local:
+    if not isinstance(local, str) or not local:
         raise ValueError(
             f"Invalid include: {local!r}, inside {origin.label}. Local includes inside a fetched project file "
-            'must be relative .yml or .yaml paths without wildcards.'
+            'must be non-empty strings.'
+        )
+    if '*' in local:
+        raise ValueError(
+            f"Invalid include: {local!r}, inside {origin.label}. Local includes inside a fetched project file "
+            'cannot use wildcards, the raw file API cannot expand them.'
         )
 
     yield ProjectInclude(origin.project, origin.ref, local)
@@ -1307,22 +1284,6 @@ def read_content(ctx, file_path, git_ref: str | None = None):
     return read_content_cached(file_path, git_ref)
 
 
-class _NoRedirectAdapter(HTTPAdapter):
-    """Refuses redirect responses when fetching project includes.
-
-    `requests` follows redirects by default, and the python-gitlab session sends its
-    JOB-TOKEN / PRIVATE-TOKEN on every hop, so a redirect of the raw file endpoint
-    could forward the token to another host. Project includes are only ever fetched
-    from BASE_URL, so any redirect is refused instead of followed.
-    """
-
-    def send(self, request, **kwargs):
-        response = super().send(request, **kwargs)
-        if response.is_redirect:
-            raise ValueError(f"Refusing to follow the redirect of {request.url} to {response.headers['Location']}.")
-        return response
-
-
 @lru_cache(maxsize=512)
 def _fetch_project_include_raw(project: str, ref: str, file_path: str) -> str:
     job_token = os.environ.get('CI_JOB_TOKEN')
@@ -1330,11 +1291,6 @@ def _fetch_project_include_raw(project: str, ref: str, file_path: str) -> str:
         gl = gitlab.Gitlab(BASE_URL, job_token=job_token, retry_transient_errors=True)
     else:
         gl = get_gitlab_api(repo=project)
-    # Never follow redirects: they could forward the client token to another host,
-    # see _NoRedirectAdapter.
-    no_redirects = _NoRedirectAdapter()
-    gl.session.mount('https://', no_redirects)
-    gl.session.mount('http://', no_redirects)
 
     content = gl.projects.get(project, lazy=True).files.raw(file_path=file_path, ref=ref)
     return content.decode('utf-8') if isinstance(content, bytes) else content

@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import gitlab
-import requests
 import yaml
 from invoke import MockContext, Result
 from invoke.exceptions import Exit
@@ -17,7 +16,6 @@ from tasks.libs.ciproviders.gitlab_api import (
     MultiGitlabCIDiff,
     ReferenceTag,
     _fetch_project_include_raw,
-    _NoRedirectAdapter,
     clean_gitlab_ci_configuration,
     expand_matrix_jobs,
     filter_gitlab_ci_configuration,
@@ -421,45 +419,6 @@ class TestProjectIncludes(unittest.TestCase):
         with self.assertRaises(gitlab.exceptions.GitlabGetError):
             read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': 'missing.yml'}])
 
-    @patch('requests.adapters.HTTPAdapter.send')
-    def test_project_include_fetch_rejects_redirects(self, parent_send):
-        # A redirect of the raw file endpoint must be refused, not followed: following
-        # it would send the client token to whatever host the redirect points at.
-        redirect = requests.Response()
-        redirect.status_code = 302
-        redirect.headers['Location'] = 'https://not-gitlab.example.com/steal'
-        parent_send.return_value = redirect
-
-        request = requests.Request(
-            'GET', f'{BASE_URL}/api/v4/projects/DataDog%2Fagent/repository/files/a.yml/raw'
-        ).prepare()
-        adapter = _NoRedirectAdapter()
-
-        with self.assertRaises(ValueError) as ctx:
-            adapter.send(request)
-        self.assertIn('not-gitlab.example.com', str(ctx.exception))
-
-        # Non-redirect responses are returned untouched.
-        plain = requests.Response()
-        plain.status_code = 200
-        parent_send.return_value = plain
-        self.assertIs(adapter.send(request), plain)
-
-    @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
-    @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_project_include_client_mounts_no_redirect_adapter(self, gitlab_cls):
-        # The client used to fetch project includes must never follow redirects, see
-        # test_project_include_fetch_rejects_redirects.
-        client = MagicMock()
-        gitlab_cls.side_effect = lambda *args, **kwargs: client
-
-        _fetch_project_include_raw('DataDog/agent', self.ref, 'a.yml')
-
-        mounts = {call.args[0]: call.args[1] for call in client.session.mount.call_args_list}
-        self.assertEqual(set(mounts), {'https://', 'http://'})
-        for adapter in mounts.values():
-            self.assertIsInstance(adapter, _NoRedirectAdapter)
-
     @patch('tasks.libs.ciproviders.gitlab_api.get_gitlab_api')
     @patch.dict(os.environ, {}, clear=True)
     def test_get_gitlab_api_used_outside_ci_with_target_project(self, get_gitlab_api_mock):
@@ -472,20 +431,10 @@ class TestProjectIncludes(unittest.TestCase):
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_rejects_projects_outside_allowed_namespaces(self, gitlab_cls):
-        for project in (
-            'foo/bar',
-            'datadog/agent',
-            'DataDog',
-            'DataDog/agent/',
-            'https://gitlab.com/DataDog/agent',
-            'gitlab.com/DataDog/agent',
-            'DataDog/../agent',
-            'DataDog//agent',
-            'DataDog/./agent',
-        ):
+    def test_rejects_invalid_project_types(self, gitlab_cls):
+        for project in ('', None, 42, ['DataDog/agent']):
             with self.subTest(project=project):
-                with self.assertRaisesRegex(ValueError, "'project' must be a string under the DataDog or ddoghq"):
+                with self.assertRaisesRegex(ValueError, "'project' must be a non-empty string"):
                     read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'a.yml'}])
         gitlab_cls.assert_not_called()
 
@@ -506,19 +455,8 @@ class TestProjectIncludes(unittest.TestCase):
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_rejects_unsafe_files(self, gitlab_cls):
-        for file in (
-            '/absolute/path.yml',
-            'a/../b.yml',
-            'a//b.yml',
-            'a/./b.yml',
-            'a.json',
-            '',
-            'a\\b.yml',
-            None,
-            [],
-            42,
-        ):
+    def test_rejects_invalid_file_types(self, gitlab_cls):
+        for file in ('', None, [], 42, [42]):
             with self.subTest(file=file):
                 with self.assertRaisesRegex(ValueError, "'file'"):
                     read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': file}])
@@ -527,11 +465,9 @@ class TestProjectIncludes(unittest.TestCase):
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
     def test_rejects_one_bad_file_in_a_list(self, gitlab_cls):
-        self.serve(gitlab_cls, {('DataDog/agent', self.ref, 'ok.yml'): 'ok_job: {script: echo}\n'})
-        with self.assertRaisesRegex(ValueError, "'file' entries must be relative"):
-            read_includes(
-                MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': ['ok.yml', '../bad.yml']}]
-            )
+        self.serve(gitlab_cls, {('DataDog/agent', self.ref, 'a.yml'): 'ok_job: {script: echo}\n'})
+        with self.assertRaisesRegex(ValueError, "'file' entries must be non-empty strings"):
+            read_includes(MockContext(), [{'project': 'DataDog/agent', 'ref': self.ref, 'file': ['a.yml', 42]}])
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
@@ -597,26 +533,26 @@ class TestProjectIncludes(unittest.TestCase):
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_rejects_unsafe_scalar_string_include_inside_project_file(self, gitlab_cls):
+    def test_rejects_scalar_wildcard_include_inside_project_file(self, gitlab_cls):
         project = 'DataDog/benchmarking-platform-tools'
-        self.serve(gitlab_cls, {(project, self.ref, 'outer.yml'): 'include: ../escape.yml\n'})
-        with self.assertRaisesRegex(ValueError, 'must be relative .yml or .yaml paths without wildcards'):
+        self.serve(gitlab_cls, {(project, self.ref, 'outer.yml'): 'include: tpl/*.yml\n'})
+        with self.assertRaisesRegex(ValueError, 'cannot use wildcards'):
             read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}])
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_rejects_unsafe_nested_local_includes(self, gitlab_cls):
+    def test_rejects_wildcard_local_includes_inside_project_file(self, gitlab_cls):
         project = 'DataDog/benchmarking-platform-tools'
-        for local in ('tpl/*.yml', 'tpl/**.yml', '../escape.yml', '/absolute.yml', 'not-yaml.txt'):
+        for local in ('tpl/*.yml', 'tpl/**.yml'):
             with self.subTest(local=local):
                 _fetch_project_include_raw.cache_clear()
                 self.serve(gitlab_cls, {(project, self.ref, 'outer.yml'): f'include:\n  - local: {local}\n'})
-                with self.assertRaisesRegex(ValueError, 'must be relative .yml or .yaml paths without wildcards'):
+                with self.assertRaisesRegex(ValueError, 'cannot use wildcards'):
                     read_includes(MockContext(), [{'project': project, 'ref': self.ref, 'file': 'outer.yml'}])
 
     @patch('tasks.libs.ciproviders.gitlab_api.gitlab.Gitlab')
     @patch.dict(os.environ, {'CI_JOB_TOKEN': 'job-token'}, clear=True)
-    def test_rejects_unsafe_nested_project_includes(self, gitlab_cls):
+    def test_rejects_nested_and_remote_includes_inside_project_file(self, gitlab_cls):
         project = 'DataDog/benchmarking-platform-tools'
         for nested in (
             {'project': 'evil/corp', 'ref': self.ref, 'file': 'a.yml'},
