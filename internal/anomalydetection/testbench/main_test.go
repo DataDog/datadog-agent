@@ -245,13 +245,16 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 		verifyResolved func(*testing.T, *bench.EffectiveConfig)
 	}{
 		{
-			name:      "legacy streaming defaults",
+			name:      "metric pipeline streaming defaults",
 			extraArgs: []string{"--baseline-duration=60s"},
 			verifyResolved: func(t *testing.T, eff *bench.EffectiveConfig) {
-				require.False(t, eff.UseMetricPipeline)
-				require.Nil(t, eff.AnomalyCutoff)
-				require.Nil(t, eff.Stable)
-				require.Nil(t, eff.Linear)
+				require.True(t, eff.UseMetricPipeline)
+				require.NotNil(t, eff.AnomalyCutoff)
+				require.True(t, *eff.AnomalyCutoff)
+				require.NotNil(t, eff.Stable)
+				require.NotNil(t, eff.Linear)
+				require.True(t, eff.Linear.Enabled)
+				require.NotNil(t, eff.KindMatcher)
 				require.False(t, eff.Replay.RetainParquet)
 				require.Greater(t, eff.Storage.PointRetentionSecs, int64(0))
 				require.Equal(t, int64(60), eff.Baseline.DurationSec)
