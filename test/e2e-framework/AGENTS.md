@@ -229,7 +229,12 @@ and the standalone driver — keep them in sync.
 Reference consumer: `cmd/ai-sandbox/main.go` (provisions a host, runs an AI agent on it,
 retrieves a directory), wrapped by the `dda inv ai-sandbox.run` invoke task.
 
-`kindvm.RunWithEnv` also exports its VM
+`cmd/staging-lite` (run with `dda experimental -- staging-lite <command>`;
+`dda experimental -- staging-lite help` lists every command and flag) shows the warm-environment variant.
+The DDA extension forwards all arguments to the Bazel target and records usage through DDA's standard telemetry;
+keep stdout (JSON reports), stderr (progress) and exit codes intact when changing the wrapper.
+`up` provisions once and saves the outputs as a `StaticStackProvisioner` file, and later commands
+reload the environment from it without running Pulumi. `kindvm.RunWithEnv` also exports its VM
 when the environment implements `RemoteHostOutput()`.
 
 ## GCP authentication
