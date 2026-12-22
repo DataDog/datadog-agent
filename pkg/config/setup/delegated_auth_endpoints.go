@@ -142,6 +142,7 @@ func providerConfigForOrg(defaultProviderConfig common.ProviderConfig, orgUUID s
 
 // oidcTokenFileUsers records the settings that resolve to each oidc token file.
 type oidcTokenFileUsers struct {
+	mu     sync.Mutex
 	paths  []string
 	byPath map[string]*oidcTokenFileUse
 }
@@ -156,6 +157,23 @@ func newOIDCTokenFileUsers() *oidcTokenFileUsers {
 	return &oidcTokenFileUsers{byPath: map[string]*oidcTokenFileUse{}}
 }
 
+// A resolved directive leaves the config, so a rescan only sees it through the users kept for its component.
+var (
+	oidcTokenFileUsersByComponentMu sync.Mutex
+	oidcTokenFileUsersByComponent   = map[delegatedauth.Component]*oidcTokenFileUsers{}
+)
+
+func oidcTokenFileUsersFor(delegatedAuthComp delegatedauth.Component) *oidcTokenFileUsers {
+	oidcTokenFileUsersByComponentMu.Lock()
+	defer oidcTokenFileUsersByComponentMu.Unlock()
+	users := oidcTokenFileUsersByComponent[delegatedAuthComp]
+	if users == nil {
+		users = newOIDCTokenFileUsers()
+		oidcTokenFileUsersByComponent[delegatedAuthComp] = users
+	}
+	return users
+}
+
 // record notes that user (a config key, never an org UUID) reads orgUUID's token file.
 func (u *oidcTokenFileUsers) record(defaultProviderConfig common.ProviderConfig, orgUUID, user string) {
 	oidcConfig, ok := defaultProviderConfig.(*cloudauthconfig.OIDCProviderConfig)
@@ -167,6 +185,8 @@ func (u *oidcTokenFileUsers) record(defaultProviderConfig common.ProviderConfig,
 		return
 	}
 	path = filepath.Clean(path)
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	source := "delegated_auth.oidc.token_file"
 	if fromMap {
 		source = "delegated_auth.oidc.token_files"
@@ -196,6 +216,8 @@ var loggedOIDCTokenFileConflicts sync.Map
 // logConflicts logs one error per token file that different orgs would share. A token has a
 // single audience, so all but one of them would keep failing its scope check.
 func (u *oidcTokenFileUsers) logConflicts() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	for _, path := range u.paths {
 		use := u.byPath[path]
 		if len(use.orgs) < 2 {
@@ -493,8 +515,7 @@ func ConfigureDelegatedAuthEndpoints(ctx context.Context, config pkgconfigmodel.
 	startupCtx, cancelStartup := delegatedAuthStartupContext(ctx, config)
 	defer cancelStartup()
 
-	// Already-registered settings are recorded too, so a directive merged late that shares their token file is flagged.
-	oidcUsers := newOIDCTokenFileUsers()
+	oidcUsers := oidcTokenFileUsersFor(delegatedAuthComp)
 	recordDelegatedAuthPrefixes(config, providerConfig, oidcUsers)
 	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
 	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)

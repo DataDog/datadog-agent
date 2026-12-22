@@ -8,7 +8,9 @@ package delegatedauthimpl
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -80,6 +82,8 @@ type endpointRegistration struct {
 	listEntryIndex                   int
 	// additionalEndpointIdentity binds list writeback to the original route.
 	additionalEndpointIdentity string
+	// credentialInputs lets a rescan replace a pending registration once a merge fixes its credentials.
+	credentialInputs string
 }
 
 func endpointRegistrationFor(params delegatedauth.InstanceParams) endpointRegistration {
@@ -93,7 +97,24 @@ func endpointRegistrationFor(params delegatedauth.InstanceParams) endpointRegist
 		additionalEndpointsListConfigKey: params.AdditionalEndpointsListConfigKey,
 		listEntryIndex:                   params.ListEntryIndex,
 		additionalEndpointIdentity:       params.AdditionalEndpointIdentity,
+		credentialInputs:                 credentialInputsFor(params),
 	}
+}
+
+func credentialInputsFor(params delegatedauth.InstanceParams) string {
+	var provider string
+	switch cfg := params.ProviderConfig.(type) {
+	case *cloudauthconfig.AWSProviderConfig:
+		provider = cloudauthconfig.ProviderAWS + "|" + cfg.Region
+	case *cloudauthconfig.OIDCProviderConfig:
+		provider = cloudauthconfig.ProviderOIDC + "|" + cfg.TokenFile
+	}
+	if params.FallbackAPIKey == "" {
+		return provider
+	}
+	// Hashed so the fallback key is not kept in another readable field.
+	fallback := sha256.Sum256([]byte(params.FallbackAPIKey))
+	return provider + "|fallback:" + hex.EncodeToString(fallback[:])
 }
 
 // credentialKey identifies an intake-key exchange. Two instances with the same key send an
@@ -495,7 +516,7 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 }
 
 // hasEquivalentEndpointRegistration reports whether an instance or startup recovery is already
-// registered under the same key with the same routing and writeback identity.
+// registered under the same key with the same routing, writeback and credential inputs.
 func (d *delegatedAuthComponent) hasEquivalentEndpointRegistration(params delegatedauth.InstanceParams) bool {
 	if params.AdditionalEndpointDirective == "" {
 		return false

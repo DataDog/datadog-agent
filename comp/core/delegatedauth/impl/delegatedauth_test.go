@@ -2444,6 +2444,13 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 			p.AdditionalEndpointsListConfigKey = "compliance_config.endpoints.additional_endpoints"
 		}},
 		{"directive", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointDirective = "DELA[test-org, aws:us-west-2]" }},
+		{"fallback api key", func(p *delegatedauth.InstanceParams) { p.FallbackAPIKey = "fallback-key" }},
+		{"aws region", func(p *delegatedauth.InstanceParams) {
+			p.ProviderConfig = &cloudauthconfig.AWSProviderConfig{Region: "us-west-2"}
+		}},
+		{"oidc token file", func(p *delegatedauth.InstanceParams) {
+			p.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/fixed"}
+		}},
 	}
 	for _, state := range []string{"active", "recovery", "recovery with older instance"} {
 		for _, tt := range tests {

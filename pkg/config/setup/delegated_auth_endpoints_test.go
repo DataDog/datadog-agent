@@ -941,6 +941,35 @@ additional_endpoints:
 	assert.Contains(t, output.String(), "additional_endpoints[https://app.datadoghq.com][0], additional_endpoints[https://app.datadoghq.eu][0] read the same oidc token file (from delegated_auth.oidc.token_file and delegated_auth.oidc.token_files)")
 }
 
+func TestOIDCLateDirectiveConflictingWithResolvedDirectiveLogsError(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := oidcConfFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  oidc:
+    token_file: /tokens/default
+`)
+	cwsKey := "runtime_security_config.endpoints.additional_endpoints"
+	complianceKey := "compliance_config.endpoints.additional_endpoints"
+	config.SetInTest(cwsKey, []any{map[string]any{"host": "org1.datadoghq.com", "api_key": "DELA[org-uuid-1, oidc]"}})
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+	require.Empty(t, output.String())
+
+	// The resolved key replaces the directive, so the rescan no longer sees org-uuid-1 in config.
+	config.SetInTest(cwsKey, []any{map[string]any{"host": "org1.datadoghq.com", "api_key": "resolved-api-key"}})
+	config.SetInTest(complianceKey, []any{map[string]any{"host": "org2.datadoghq.com", "api_key": "DELA[org-uuid-2, oidc]"}})
+	ConfigureDelegatedAuthEndpoints(context.Background(), config, rec)
+	require.Len(t, rec.recorded, 2)
+	assert.Contains(t, output.String(), complianceKey+"[0], "+cwsKey+"[0] read the same oidc token file")
+
+	// Another component has its own registrations and does not inherit these.
+	output.Reset()
+	loggedOIDCTokenFileConflicts.Clear()
+	ConfigureDelegatedAuthEndpoints(context.Background(), config, newRecordingComponent())
+	assert.Empty(t, output.String())
+}
+
 func TestOIDCLateDirectiveConflictingWithPrimaryOrgLogsError(t *testing.T) {
 	output := captureErrorLogs(t)
 	config := oidcConfFromYAML(t, `
