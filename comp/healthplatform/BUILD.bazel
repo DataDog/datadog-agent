@@ -119,6 +119,7 @@ dd_agent_go_test(
         "//pkg/proto/pbgo/healthprovider",
         "//pkg/tagset",
         "//pkg/util/common",
+        "//pkg/util/defaultpaths",
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/uuid",

@@ -55,6 +55,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/common"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	fakeintakeclient "github.com/DataDog/datadog-agent/test/fakeintake/client"
 	fakeintakeserver "github.com/DataDog/datadog-agent/test/fakeintake/server"
@@ -264,7 +265,7 @@ func runInvalidConfigScenario(t *testing.T, name string) sysprobeconfig.Componen
 	configmock.InitAgentConfigs(t)
 	// The parameters of NewAgentParams, which would initialize the configurations again (setup.InitConfigObjects),
 	// replacing the ones InitAgentConfigs created and registering their override functions again
-	agentParams := config.NewParams(config.DefaultConfPath, config.WithFleetPoliciesDirPath(fleetPoliciesDir))
+	agentParams := config.NewParams(defaultpaths.GetDefaultConfPath(), config.WithFleetPoliciesDirPath(fleetPoliciesDir))
 	agentParams.ConfFilePath = datadogYAML
 
 	secretResolver := secretsmock.New(t)
