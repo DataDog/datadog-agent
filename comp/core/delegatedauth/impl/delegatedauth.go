@@ -82,8 +82,6 @@ type endpointRegistration struct {
 	listEntryIndex                   int
 	// additionalEndpointIdentity binds list writeback to the original route.
 	additionalEndpointIdentity string
-	// credentialInputs lets a rescan replace a pending registration once a merge fixes its credentials.
-	credentialInputs string
 }
 
 func endpointRegistrationFor(params delegatedauth.InstanceParams) endpointRegistration {
@@ -97,10 +95,10 @@ func endpointRegistrationFor(params delegatedauth.InstanceParams) endpointRegist
 		additionalEndpointsListConfigKey: params.AdditionalEndpointsListConfigKey,
 		listEntryIndex:                   params.ListEntryIndex,
 		additionalEndpointIdentity:       params.AdditionalEndpointIdentity,
-		credentialInputs:                 credentialInputsFor(params),
 	}
 }
 
+// credentialInputsFor lets a rescan replace a pending recovery once a merge fixes its credentials.
 func credentialInputsFor(params delegatedauth.InstanceParams) string {
 	var provider string
 	switch cfg := params.ProviderConfig.(type) {
@@ -250,6 +248,7 @@ type startupRecovery struct {
 	lastError           error
 	nextRetry           time.Time
 	registration        endpointRegistration
+	credentialInputs    string
 }
 
 // detectAWSCredentialSource is a seam for tests. The real detection probes IMDS as its last step,
@@ -500,7 +499,15 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 	}
 
 	if err := d.stopStartupRecovery(ctx, params.APIKeyConfigKey); err != nil {
-		return err
+		if !params.AllowAsyncStartup || errors.Is(err, context.Canceled) {
+			return err
+		}
+		// The old recovery is already cancelled; keep retrying under the new registration.
+		d.startStartupRecovery(params, err)
+		return nil
+	}
+	if d.hasKeyedEndpointInstance(params) {
+		return nil
 	}
 
 	err := d.tryAddInstance(ctx, params)
@@ -516,7 +523,7 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 }
 
 // hasEquivalentEndpointRegistration reports whether an instance or startup recovery is already
-// registered under the same key with the same routing, writeback and credential inputs.
+// registered under the same key with the same routing and writeback identity.
 func (d *delegatedAuthComponent) hasEquivalentEndpointRegistration(params delegatedauth.InstanceParams) bool {
 	if params.AdditionalEndpointDirective == "" {
 		return false
@@ -526,12 +533,24 @@ func (d *delegatedAuthComponent) hasEquivalentEndpointRegistration(params delega
 	defer d.mu.RUnlock()
 	// A pending recovery owns the latest registration, even if an older instance remains.
 	if recovery := d.startupRecoveries[params.APIKeyConfigKey]; recovery != nil {
-		return recovery.registration == registration
+		return recovery.registration == registration && recovery.credentialInputs == credentialInputsFor(params)
 	}
+	// New credentials only replace a pending recovery; a running instance keeps its delegated key.
 	if existing := d.instances[params.APIKeyConfigKey]; existing != nil {
 		return existing.endpointRegistration == registration
 	}
 	return false
+}
+
+// hasKeyedEndpointInstance reports whether a just-stopped recovery already obtained a key on the same route.
+func (d *delegatedAuthComponent) hasKeyedEndpointInstance(params delegatedauth.InstanceParams) bool {
+	if params.AdditionalEndpointDirective == "" {
+		return false
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	existing := d.instances[params.APIKeyConfigKey]
+	return existing != nil && existing.apiKey != nil && existing.endpointRegistration == endpointRegistrationFor(params)
 }
 
 func (d *delegatedAuthComponent) tryAddInstance(ctx context.Context, params delegatedauth.InstanceParams) error {
@@ -666,6 +685,7 @@ func (d *delegatedAuthComponent) startStartupRecovery(params delegatedauth.Insta
 		consecutiveFailures: 1,
 		lastError:           initialErr,
 		registration:        endpointRegistrationFor(params),
+		credentialInputs:    credentialInputsFor(params),
 	}
 
 	d.mu.Lock()
