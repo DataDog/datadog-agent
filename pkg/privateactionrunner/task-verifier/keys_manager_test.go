@@ -314,3 +314,42 @@ func TestKeysManagerECDSAP256DecodeErrors(t *testing.T) {
 		})
 	}
 }
+
+// A certificate carrying a non-RSA public key must be rejected, not panic the
+// Remote Config update callback.
+func TestKeysManagerX509RSARejectsNonRSACertificate(t *testing.T) {
+	const targetPath = "datadog/42/AP_RUNNER_KEYS/bad-rsa/config"
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test-par-ecdsa"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	require.NoError(t, err)
+	rawKey, err := json.Marshal(types.RawKey{
+		KeyType: types.KeyTypeX509RSA,
+		Key:     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}),
+	})
+	require.NoError(t, err)
+
+	manager := NewKeyManager(rcmock.New()).(*keysManager)
+	var gotStatus state.ApplyStatus
+	require.NotPanics(t, func() {
+		manager.AgentConfigUpdateCallback(map[string]state.RawConfig{
+			targetPath: {
+				Config:   rawKey,
+				Metadata: state.Metadata{ID: "bad-rsa", Product: state.ProductActionPlatformRunnerKeys},
+			},
+		}, func(_ string, status state.ApplyStatus) {
+			gotStatus = status
+		})
+	})
+
+	assert.Equal(t, state.ApplyStateError, gotStatus.State)
+	assert.Contains(t, gotStatus.Error, "failed to cast to *rsa.PublicKey")
+	key, _ := manager.GetKey("bad-rsa")
+	assert.Nil(t, key)
+}

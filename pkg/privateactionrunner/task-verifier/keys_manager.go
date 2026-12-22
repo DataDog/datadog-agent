@@ -165,9 +165,13 @@ func decodeX509RSA(k types.RawKey) (*types.X509RSAKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse certificate: %w", err)
 	}
+	keyRSA, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("failed to cast to *rsa.PublicKey")
+	}
 	return &types.X509RSAKey{
 		KeyType: k.KeyType,
-		Key:     cert.PublicKey.(*rsa.PublicKey),
+		Key:     keyRSA,
 	}, nil
 }
 
