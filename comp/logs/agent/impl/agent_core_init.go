@@ -160,13 +160,10 @@ func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]ro
 			if err != nil {
 				return nil, fmt.Errorf("invalid Logs endpoint OTTL selector for %s: %w", id, err)
 			}
-			evaluator = routing.EvaluatorFunc(func(v routing.RecordView) (bool, error) {
-				matched, err := match(v.Content(), v.LocalTags(), v.Source(), v.Service())
-				if err != nil {
-					logsEndpointSelectorFailures.Add(1)
-				}
-				return matched, err
-			})
+			evaluator = routing.OTTLEvaluator{
+				Condition: match,
+				OnError:   func() { logsEndpointSelectorFailures.Add(1) },
+			}
 		}
 		stream := *endpoints
 		stream.Main = endpoint

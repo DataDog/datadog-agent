@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
+
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
@@ -99,9 +101,20 @@ func (d *EndpointDefinitions) Targets() []EndpointTarget {
 // splits matching endpoint IDs into reliable and optional lists.
 // Selector errors do not cancel matches on other endpoints.
 func (d *EndpointDefinitions) Evaluate(view RecordView) (reliable, optional []string, reliableError bool, err error) {
+	var context *ottl.EndpointContext
 	for _, id := range d.order {
 		target := d.targets[id]
-		matched, matchErr := target.Evaluator.Match(view)
+		var matched bool
+		var matchErr error
+		if evaluator, ok := target.Evaluator.(OTTLEvaluator); ok {
+			if context == nil {
+				context = view.endpointContext()
+				defer ottl.ReleaseEndpointContext(context)
+			}
+			matched, matchErr = evaluator.matchContext(context)
+		} else {
+			matched, matchErr = target.Evaluator.Match(view)
+		}
 		if matchErr != nil {
 			// An evaluator error can contain log content. Report only the endpoint ID.
 			err = errors.Join(err, fmt.Errorf("%w: endpoint %q selector failed", ErrInvalidSelection, id))

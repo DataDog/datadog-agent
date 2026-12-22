@@ -70,6 +70,7 @@ type OTTLContext struct {
 	body            string
 	bodySet         bool
 	localTags       []string
+	loadTags        func() []string
 	source, service string
 
 	// Scalar edits are shared by later conditions/statements. Serialization is deferred until bytes are needed.
@@ -111,6 +112,7 @@ func (c *OTTLContext) Reset(content []byte) {
 	c.body = ""
 	c.bodySet = false
 	c.localTags = nil
+	c.loadTags = nil
 	c.source, c.service = "", ""
 	c.jsonDirty = false
 	c.revision = 0
@@ -273,18 +275,26 @@ func compileConditionWithPath(pattern string, parsePath func(upstreamottl.Path[*
 	return parser.ParseCondition(pattern)
 }
 
+// EndpointContext holds the read-only evaluation state for one record.
+type EndpointContext = OTTLContext
+
+// AcquireEndpointContext borrows content until ReleaseEndpointContext. Conditions do not change it.
+func AcquireEndpointContext(content []byte, loadTags func() []string, source, service string) *EndpointContext {
+	c := AcquireOTTLContext(content)
+	c.loadTags, c.source, c.service = loadTags, source, service
+	return c
+}
+
+// ReleaseEndpointContext clears the borrowed record and returns the context to its pool.
+func ReleaseEndpointContext(c *EndpointContext) { ReleaseOTTLContext(c) }
+
 // CompileEndpointCondition compiles a read-only condition for a Logs destination.
-func CompileEndpointCondition(pattern string) (func([]byte, []string, string, string) (bool, error), error) {
+func CompileEndpointCondition(pattern string) (func(*EndpointContext) (bool, error), error) {
 	condition, err := compileConditionWithPath(pattern, parseEndpointPath)
 	if err != nil {
 		return nil, err
 	}
-	return func(content []byte, tags []string, source, service string) (bool, error) {
-		c := AcquireOTTLContext(content)
-		defer ReleaseOTTLContext(c)
-		c.localTags, c.source, c.service = tags, source, service
-		return condition.Eval(context.Background(), c)
-	}, nil
+	return func(c *EndpointContext) (bool, error) { return condition.Eval(context.Background(), c) }, nil
 }
 
 func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSetter[*OTTLContext], error) {
@@ -311,6 +321,10 @@ func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSe
 			return nil, fmt.Errorf("expected a literal Agent tag")
 		}
 		get = func(_ context.Context, c *OTTLContext) (any, error) {
+			if c.loadTags != nil {
+				c.localTags = c.loadTags()
+				c.loadTags = nil
+			}
 			for _, local := range c.localTags {
 				if local == *tag {
 					return true, nil

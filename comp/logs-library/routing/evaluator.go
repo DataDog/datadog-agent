@@ -5,7 +5,10 @@
 
 package routing
 
-import "github.com/DataDog/datadog-agent/pkg/logs/message"
+import (
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
+)
 
 // RecordView provides read-only access to a processed log record before rendering
 // and encoding. LocalTags returns unfiltered local Agent tags, including tags that
@@ -28,12 +31,12 @@ func (v RecordView) LocalTags() []string {
 	return v.msg.Origin.Tags()
 }
 
-// Content returns a copy of the processed content before encoding.
-func (v RecordView) Content() []byte {
-	if v.msg == nil {
-		return nil
+func (v RecordView) endpointContext() *ottl.EndpointContext {
+	var content []byte
+	if v.msg != nil {
+		content = v.msg.GetContent()
 	}
-	return append([]byte(nil), v.msg.GetContent()...)
+	return ottl.AcquireEndpointContext(content, v.LocalTags, v.Source(), v.Service())
 }
 
 // Source returns the effective source of the record.
@@ -72,6 +75,27 @@ type EvaluatorFunc func(view RecordView) (bool, error)
 // Match invokes the underlying predicate function.
 func (f EvaluatorFunc) Match(view RecordView) (bool, error) {
 	return f(view)
+}
+
+// OTTLEvaluator runs one compiled endpoint condition.
+type OTTLEvaluator struct {
+	Condition func(*ottl.EndpointContext) (bool, error)
+	OnError   func()
+}
+
+// Match evaluates one record without sharing state across records.
+func (e OTTLEvaluator) Match(view RecordView) (bool, error) {
+	c := view.endpointContext()
+	defer ottl.ReleaseEndpointContext(c)
+	return e.matchContext(c)
+}
+
+func (e OTTLEvaluator) matchContext(c *ottl.EndpointContext) (bool, error) {
+	matched, err := e.Condition(c)
+	if err != nil && e.OnError != nil {
+		e.OnError()
+	}
+	return matched, err
 }
 
 // MatchAllEvaluator matches every record with zero allocations.

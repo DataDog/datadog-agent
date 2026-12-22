@@ -20,8 +20,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
+// EndpointContext is unused in builds without endpoint OTTL.
+type EndpointContext struct{}
+
+// AcquireEndpointContext returns the no-op endpoint context for this build.
+func AcquireEndpointContext([]byte, func() []string, string, string) *EndpointContext {
+	return &EndpointContext{}
+}
+
+// ReleaseEndpointContext has no state to clear in this build.
+func ReleaseEndpointContext(*EndpointContext) {}
+
 // CompileEndpointCondition rejects endpoint OTTL in this build.
-func CompileEndpointCondition(string) (func([]byte, []string, string, string) (bool, error), error) {
+func CompileEndpointCondition(string) (func(*EndpointContext) (bool, error), error) {
 	return nil, fmt.Errorf("OTTL endpoint selectors are not supported in this Agent build")
 }
 

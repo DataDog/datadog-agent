@@ -515,6 +515,8 @@ func (suite *EndpointsTestSuite) TestAdditionalEndpointSelectors() {
 	}{
 		{"decoded YAML", []map[string]any{{"host": "a", "api_key": "1", "experimental": map[string]any{"include_if": map[string]any{"ottl": `body == "notice"`}}}}, false},
 		{"JSON", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":"body == \"notice\""}}}]`, false},
+		{"empty experimental block", `[{"host":"a","api_key":"1","experimental":{}}]`, true},
+		{"misspelled selector", `[{"host":"a","api_key":"1","experimental":{"includeIf":{"ottl":"true"}}}]`, true},
 		{"null selector", `[{"host":"a","api_key":"1","experimental":{"include_if":null}}]`, true},
 		{"non-string expression", `[{"host":"a","api_key":"1","experimental":{"include_if":{"ottl":true}}}]`, true},
 	} {

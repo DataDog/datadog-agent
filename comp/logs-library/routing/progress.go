@@ -63,6 +63,7 @@ type record struct {
 
 type sourceProgress struct {
 	currentGeneration uint64
+	bound             bool            // Bound producers must register before admission.
 	seenGenerations   map[uint64]bool // true after that producer retires
 	queue             []*record
 	invalidSelection  bool // Checkpoints cannot advance past an invalid barrier.
@@ -106,6 +107,15 @@ func (p *Progress) forward() {
 // accepted. This includes producers with no valid records yet. A new generation
 // becomes current here; older registered producers may continue draining.
 func (p *Progress) RegisterSource(identifier string, generation uint64) error {
+	return p.registerSource(identifier, generation, false)
+}
+
+// RegisterBoundSource registers a provider-owned generation for ReserveBound.
+func (p *Progress) RegisterBoundSource(identifier string, generation uint64) error {
+	return p.registerSource(identifier, generation, true)
+}
+
+func (p *Progress) registerSource(identifier string, generation uint64, bound bool) error {
 	if identifier == "" || generation == 0 {
 		return ErrInvalidSelection
 	}
@@ -116,6 +126,12 @@ func (p *Progress) RegisterSource(identifier string, generation uint64) error {
 	}
 	source := p.sources[identifier]
 	if source != nil {
+		if source.bound != bound && (source.currentGeneration != 0 || len(source.seenGenerations) != 0) {
+			return ErrObsoleteGeneration
+		}
+		if bound && generation <= source.currentGeneration {
+			return ErrObsoleteGeneration
+		}
 		if retired, seen := source.seenGenerations[generation]; seen {
 			if retired {
 				return ErrObsoleteGeneration
@@ -131,12 +147,13 @@ func (p *Progress) RegisterSource(identifier string, generation uint64) error {
 		p.sources[identifier] = source
 	}
 	source.currentGeneration = generation
+	source.bound = bound
 	source.seenGenerations[generation] = false
 	p.histories++
 	return nil
 }
 
-func (p *Progress) reserve(ctx context.Context, msg *message.Message, generation uint64, validSource bool) (uint64, error) {
+func (p *Progress) reserve(ctx context.Context, msg *message.Message, generation uint64, validSource, bound bool) (uint64, error) {
 	if msg == nil || msg.Origin == nil {
 		return 0, fmt.Errorf("%w: missing source metadata", ErrInvalidSelection)
 	}
@@ -151,7 +168,21 @@ func (p *Progress) reserve(ctx context.Context, msg *message.Message, generation
 			return 0, ErrStopped
 		}
 		source := p.sources[identifier]
+		if identifier != "" && validSource && bound {
+			if source == nil || !source.bound {
+				p.mu.Unlock()
+				return 0, ErrObsoleteGeneration
+			}
+			if _, active := source.seenGenerations[generation]; !active {
+				p.mu.Unlock()
+				return 0, ErrObsoleteGeneration
+			}
+		}
 		if identifier != "" && validSource && source != nil {
+			if source.bound != bound {
+				p.mu.Unlock()
+				return 0, ErrObsoleteGeneration
+			}
 			if retired, seen := source.seenGenerations[generation]; seen && retired {
 				p.mu.Unlock()
 				return 0, fmt.Errorf("%w: %d", ErrObsoleteGeneration, generation)
@@ -214,7 +245,7 @@ func (p *Progress) HoldInvalid(ctx context.Context, msg *message.Message) error 
 	if msg == nil || msg.Origin == nil || msg.Origin.Identifier == "" {
 		return nil
 	}
-	_, err := p.reserve(ctx, msg, 0, false)
+	_, err := p.reserve(ctx, msg, 0, false, false)
 	return err
 }
 
@@ -223,7 +254,12 @@ func (p *Progress) HoldInvalid(ctx context.Context, msg *message.Message) error 
 // checkpointed source must supply a nonzero generation; older, unretired
 // producers can drain without reclaiming current checkpoint ownership.
 func (p *Progress) Reserve(ctx context.Context, msg *message.Message, generation uint64) (uint64, error) {
-	return p.reserve(ctx, msg, generation, true)
+	return p.reserve(ctx, msg, generation, true, false)
+}
+
+// ReserveBound admits a record without implicitly registering its generation.
+func (p *Progress) ReserveBound(ctx context.Context, msg *message.Message, generation uint64) (uint64, error) {
+	return p.reserve(ctx, msg, generation, true, true)
 }
 
 // AtCapacity reports pressure on the source window and aggregate record budget.
@@ -448,9 +484,10 @@ func (p *Progress) advance(r *record) {
 
 // RetireSource marks one producer stopped after all its decoder output has
 // been admitted. A drained queue alone is insufficient evidence of this. Old
-// generation retirement does not release newer ownership; history is released
-// only when every generation for the identifier has retired and the queue is
-// empty. Invalid-selection barriers do not prevent producer retirement.
+// generation retirement does not release newer ownership. Bound sources can
+// discard retired generations because ReserveBound cannot register them again.
+// Other sources keep history until all generations retire and the queue drains.
+// Invalid-selection barriers do not prevent producer retirement.
 // Callers must not retire an active producer.
 func (p *Progress) RetireSource(identifier string, generation uint64) error {
 	if identifier == "" {
@@ -497,6 +534,15 @@ func (p *Progress) retireSource(identifier string, generation uint64) error {
 		if record.generation == generation && !record.done {
 			return ErrSourcePending
 		}
+	}
+	if source.bound {
+		delete(source.seenGenerations, generation)
+		p.histories--
+		if len(source.seenGenerations) == 0 && len(source.queue) == 0 {
+			delete(p.sources, identifier)
+		}
+		p.notifySpace()
+		return nil
 	}
 	source.seenGenerations[generation] = true
 	for _, retired := range source.seenGenerations {

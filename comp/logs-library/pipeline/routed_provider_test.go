@@ -629,6 +629,54 @@ func TestRoutedProviderRetiresSourceAfterSelectorError(t *testing.T) {
 	}
 }
 
+func TestBoundSourceRetirementDrainsAndReclaimsInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		endpoint := config.NewEndpoint("key", "", "localhost", 12345, "", false)
+		endpoints := config.NewEndpointsWithBatchSettings(endpoint, nil, false, true, time.Second, 1, 1, 1024, 2)
+		sink := &routedTestSink{ch: make(chan *message.Payload, 1)}
+		p := newRoutedTestProvider(t, RoutedOptions{
+			NumberOfPipelines: 1, Sink: sink,
+			Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: excludeAllEndpoints}},
+		})
+		p.Start()
+		defer p.Stop()
+		input, release, err := p.BindSource("file:bound")
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := sources.NewLogSource("test", &config.LogsConfig{})
+		msg := message.NewMessageWithSource([]byte("skip"), "info", source, time.Now().UnixNano())
+		msg.Origin.Identifier, msg.Origin.Offset = "file:bound", "4"
+		input <- msg
+		release()
+		release()
+		select {
+		case checkpoint := <-sink.ch:
+			if got := checkpoint.MessageMetas[0].Origin.Offset; got != "4" {
+				t.Fatalf("checkpoint = %s", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("retirement did not drain the record")
+		}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.After(time.Second)
+		for {
+			p.lifecycle.RLock()
+			_, retained := p.inputKeys[input]
+			p.lifecycle.RUnlock()
+			if !retained {
+				break
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline:
+				t.Fatal("retirement did not release the input")
+			}
+		}
+	})
+}
+
 func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		endpoint := config.NewEndpoint("test-key", "", "localhost", 12345, "", false)
@@ -813,7 +861,7 @@ func TestRoutedProviderRetirementCancelsSaturatedAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.lifecycle.RLock()
-				retained := p.sourceInputs[sourceInputKey{"file:test", 1}] == input
+				retained := p.sourceInputs[sourceInputKey{identifier: "file:test", generation: 1}] == input
 				p.lifecycle.RUnlock()
 				if !retained {
 					t.Fatal("cancelled retirement closed the producer input")
@@ -952,7 +1000,7 @@ func TestRoutedProviderRetirementRetriesBlockedAuditor(t *testing.T) {
 			t.Fatal("retirement waited for its deadline")
 		}
 		p.lifecycle.RLock()
-		retained := p.sourceInputs[sourceInputKey{"file:retire", 1}] == input
+		retained := p.sourceInputs[sourceInputKey{identifier: "file:retire", generation: 1}] == input
 		p.lifecycle.RUnlock()
 		if !retained {
 			t.Fatal("busy retirement closed the producer input")

@@ -157,10 +157,7 @@ func (e unmarshalEndpoint) selectorConfig() *endpointSelector {
 	if !ok {
 		return &endpointSelector{}
 	}
-	if selector, configured := block["include_if"]; configured {
-		return &endpointSelector{value: selector}
-	}
-	return nil
+	return &endpointSelector{value: block["include_if"]}
 }
 
 const primaryEndpointSelectorKey = "logs_config.primary_endpoint"

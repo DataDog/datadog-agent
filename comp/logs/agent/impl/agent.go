@@ -257,7 +257,11 @@ func (a *logAgent) setupAgent() error {
 		return err
 	}
 
-	return a.SetupPipeline(processingRules, tagFilters, a.wmeta, a.integrationsLogs, *fingerprintConfig)
+	if err := a.SetupPipeline(processingRules, tagFilters, a.wmeta, a.integrationsLogs, *fingerprintConfig); err != nil {
+		status.AddGlobalError(invalidEndpoints, err.Error())
+		return err
+	}
+	return nil
 }
 
 func (a *logAgent) reportTagFilterWarnings() {

@@ -113,10 +113,15 @@ func (s *routedSourceDispatch) wait(ctx, providerCtx context.Context, target uin
 type sourceInputKey struct {
 	identifier string
 	generation uint64
+	managed    bool
 }
 
 type RoutedProvider struct {
-	nextSourceGeneration atomic.Uint64
+	nextSourceGeneration uint64 // guarded by lifecycle
+	retireMu             sync.Mutex
+	retirePending        map[sourceInputKey]chan struct{}
+	retireWake           chan struct{}
+	retireDone           sync.WaitGroup
 	opts                 RoutedOptions
 	destinationsCtx      *client.DestinationsContext
 	endpointDefs         *routing.EndpointDefinitions
@@ -150,6 +155,7 @@ type RoutedProvider struct {
 	started              bool
 	stopped              bool
 	pressureFlush        bool
+	selectorWarnings     *log.Limit
 }
 
 // NewRoutedProvider validates injected endpoints before constructing workers.
@@ -180,11 +186,14 @@ func NewRoutedProvider(opts RoutedOptions) (*RoutedProvider, error) {
 		endpointInputs:  make(map[string]chan *message.Payload),
 		endpointSinks:   make(map[string]*routing.EndpointSink),
 		ctx:             ctx, cancel: cancel,
-		sourceDispatch: make(map[string]*routedSourceDispatch),
-		sourceInputs:   make(map[sourceInputKey]chan *message.Message),
-		inputKeys:      make(map[chan *message.Message]sourceInputKey),
-		processedDone:  make(chan struct{}),
-		stopRequested:  make(chan struct{}),
+		sourceDispatch:   make(map[string]*routedSourceDispatch),
+		sourceInputs:     make(map[sourceInputKey]chan *message.Message),
+		inputKeys:        make(map[chan *message.Message]sourceInputKey),
+		retirePending:    make(map[sourceInputKey]chan struct{}),
+		retireWake:       make(chan struct{}, 1),
+		selectorWarnings: log.NewLogLimit(1, time.Minute),
+		processedDone:    make(chan struct{}),
+		stopRequested:    make(chan struct{}),
 	}
 	p.inputs = append(p.inputs, p.ingress)
 	targets := endpointDefs.Targets()
@@ -270,6 +279,8 @@ func (p *RoutedProvider) Start() {
 	}
 	p.destinationsCtx.StartWithContext(p.ctx)
 	p.started = true
+	p.retireDone.Add(1)
+	go p.runRetirements()
 	go func() {
 		select {
 		case <-p.opts.DestinationsContext.Context().Done():
@@ -338,7 +349,11 @@ func (p *RoutedProvider) admit(input <-chan *message.Message, bound *sourceInput
 			err = fmt.Errorf("%w: checkpointed source %q must use SourceInput", routing.ErrInvalidSelection, msg.Origin.Identifier)
 		}
 		if err == nil {
-			_, err = p.progress.Reserve(p.ctx, msg, generation)
+			if bound != nil && bound.managed {
+				_, err = p.progress.ReserveBound(p.ctx, msg, generation)
+			} else {
+				_, err = p.progress.Reserve(p.ctx, msg, generation)
+			}
 		}
 		if err != nil {
 			p.report(err)
@@ -436,7 +451,7 @@ func (p *RoutedProvider) flushSource(identifier string) {
 // selectProcessed never waits for delivery or allocates a second reservation.
 func (p *RoutedProvider) selectProcessed(msg *message.Message) bool {
 	reliable, optional, _, err := p.endpointDefs.Evaluate(routing.NewRecordView(msg))
-	if err != nil {
+	if err != nil && (p.opts.OnError != nil || p.selectorWarnings.ShouldLog()) {
 		p.report(err)
 	}
 	token := msg.RoutingToken()
@@ -784,6 +799,7 @@ func (p *RoutedProvider) Stop() {
 		close(input)
 	}
 	p.lifecycle.Unlock()
+	p.retireDone.Wait()
 	p.ingressDone.Wait()
 	for _, proc := range p.processors {
 		proc.Stop()
@@ -827,17 +843,24 @@ func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan
 	}
 	p.lifecycle.Lock()
 	defer p.lifecycle.Unlock()
+	return p.sourceInputLocked(sourceInputKey{identifier: identifier, generation: generation})
+}
+
+func (p *RoutedProvider) sourceInputLocked(key sourceInputKey) (chan *message.Message, error) {
 	if p.stopped {
 		return nil, routing.ErrStopped
 	}
-	key := sourceInputKey{identifier, generation}
 	if input := p.sourceInputs[key]; input != nil {
 		return input, nil
 	}
 	if len(p.sourceInputs) >= routedProgressCapacity {
 		return nil, errors.New("too many routed source inputs")
 	}
-	if err := p.progress.RegisterSource(identifier, generation); err != nil {
+	register := p.progress.RegisterSource
+	if key.managed {
+		register = p.progress.RegisterBoundSource
+	}
+	if err := register(key.identifier, key.generation); err != nil {
 		return nil, err
 	}
 	input := make(chan *message.Message, 1)
@@ -854,31 +877,73 @@ func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan
 // BindSource opens a generation for a checkpointed producer and returns its release function.
 // Call release only after the producer stops writing to the returned channel.
 func (p *RoutedProvider) BindSource(identifier string) (chan *message.Message, func(), error) {
-	generation := p.nextSourceGeneration.Add(1)
-	input, err := p.SourceInput(identifier, generation)
+	p.lifecycle.Lock()
+	p.nextSourceGeneration++
+	key := sourceInputKey{identifier: identifier, generation: p.nextSourceGeneration, managed: true}
+	input, err := p.sourceInputLocked(key)
+	p.lifecycle.Unlock()
 	if err != nil {
 		return nil, nil, err
 	}
 	var once sync.Once
 	return input, func() {
-		once.Do(func() { go p.releaseSource(identifier, generation) })
+		once.Do(func() {
+			p.retireMu.Lock()
+			defer p.retireMu.Unlock()
+			select {
+			case <-p.stopRequested:
+				return
+			default:
+			}
+			wake := len(p.retirePending) == 0
+			p.retirePending[key] = nil
+			if wake {
+				select {
+				case p.retireWake <- struct{}{}:
+				default:
+				}
+			}
+		})
 	}, nil
 }
 
-func (p *RoutedProvider) releaseSource(identifier string, generation uint64) {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
+// runRetirements uses one retry timer for all stopped producers. It sends one
+// admission barrier per producer, even if delivery takes several retries.
+func (p *RoutedProvider) runRetirements() {
+	defer p.retireDone.Done()
+	var retry <-chan time.Time
 	for {
-		ctx, cancel := context.WithTimeout(p.ctx, 100*time.Millisecond)
-		err := p.RetireSource(ctx, identifier, generation)
-		cancel()
-		if !errors.Is(err, routing.ErrSourcePending) && !errors.Is(err, context.DeadlineExceeded) {
-			return
-		}
 		select {
 		case <-p.stopRequested:
+			p.retireMu.Lock()
+			clear(p.retirePending)
+			p.retireMu.Unlock()
 			return
-		case <-ticker.C:
+		case <-p.retireWake:
+		case <-retry:
+			retry = nil
+		}
+		p.retireMu.Lock()
+		for key, ack := range p.retirePending {
+			if ack == nil {
+				ack, _ = p.tryRetirementBarrier(key)
+				if ack == nil {
+					continue
+				}
+				p.retirePending[key] = ack
+			}
+			select {
+			case <-ack:
+				if err := p.finishRetirement(p.ctx, key); !errors.Is(err, routing.ErrSourcePending) {
+					delete(p.retirePending, key)
+				}
+			default:
+			}
+		}
+		pending := len(p.retirePending) != 0
+		p.retireMu.Unlock()
+		if pending && retry == nil {
+			retry = time.After(100 * time.Millisecond)
 		}
 	}
 }
@@ -897,33 +962,11 @@ func (p *RoutedProvider) RetireSource(ctx context.Context, identifier string, ge
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	key := sourceInputKey{identifier, generation}
-	if !p.lifecycle.TryRLock() {
-		return routing.ErrSourcePending
+	key := sourceInputKey{identifier: identifier, generation: generation}
+	admitted, err := p.tryRetirementBarrier(key)
+	if err != nil {
+		return err
 	}
-	if p.stopped {
-		p.lifecycle.RUnlock()
-		return routing.ErrStopped
-	}
-	var admitted chan struct{}
-	if input := p.sourceInputs[key]; input != nil {
-		if p.started {
-			admitted = make(chan struct{})
-			marker := &message.Message{}
-			marker.SetRoutingBarrier(admitted)
-			select {
-			case input <- marker:
-			default:
-				p.lifecycle.RUnlock()
-				return routing.ErrSourcePending
-			}
-		} else if len(input) != 0 {
-			p.lifecycle.RUnlock()
-			return routing.ErrSourcePending
-		}
-	}
-	// Waiting for admission must not block replacement producers or shutdown.
-	p.lifecycle.RUnlock()
 	if admitted != nil {
 		select {
 		case <-admitted:
@@ -935,6 +978,36 @@ func (p *RoutedProvider) RetireSource(ctx context.Context, identifier string, ge
 			return routing.ErrStopped
 		}
 	}
+	return p.finishRetirement(ctx, key)
+}
+
+func (p *RoutedProvider) tryRetirementBarrier(key sourceInputKey) (chan struct{}, error) {
+	if !p.lifecycle.TryRLock() {
+		return nil, routing.ErrSourcePending
+	}
+	defer p.lifecycle.RUnlock()
+	if p.stopped {
+		return nil, routing.ErrStopped
+	}
+	var admitted chan struct{}
+	if input := p.sourceInputs[key]; input != nil {
+		if p.started {
+			admitted = make(chan struct{})
+			marker := &message.Message{}
+			marker.SetRoutingBarrier(admitted)
+			select {
+			case input <- marker:
+			default:
+				return nil, routing.ErrSourcePending
+			}
+		} else if len(input) != 0 {
+			return nil, routing.ErrSourcePending
+		}
+	}
+	return admitted, nil
+}
+
+func (p *RoutedProvider) finishRetirement(ctx context.Context, key sourceInputKey) error {
 	// Acquire every cleanup lock before changing ownership. A busy coordinator
 	// must remain retryable, including when its auditor queue is backpressured.
 	if !p.lifecycle.TryLock() {
@@ -951,12 +1024,12 @@ func (p *RoutedProvider) RetireSource(ctx context.Context, identifier string, ge
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	owned, err := p.progress.TryRetireSource(identifier, generation)
+	owned, err := p.progress.TryRetireSource(key.identifier, key.generation)
 	if err != nil {
 		return err
 	}
 	if !owned {
-		key := "\x01" + identifier
+		key := "\x01" + key.identifier
 		if lane := p.sourceDispatch[key]; lane != nil {
 			close(lane.input)
 			delete(p.sourceDispatch, key)
@@ -969,6 +1042,7 @@ func (p *RoutedProvider) RetireSource(ctx context.Context, identifier string, ge
 		for i, candidate := range p.inputs {
 			if candidate == input {
 				p.inputs[i] = p.inputs[len(p.inputs)-1]
+				p.inputs[len(p.inputs)-1] = nil
 				p.inputs = p.inputs[:len(p.inputs)-1]
 				break
 			}
