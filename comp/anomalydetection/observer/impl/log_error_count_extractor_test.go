@@ -38,8 +38,7 @@ func TestLogErrorCountSeverity(t *testing.T) {
 			require.Len(t, out.Metrics, 1)
 			require.Equal(t, 1.0, out.Metrics[0].Value)
 			require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:api" }))
-			require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
-			require.Equal(t, 2, out.Metrics[0].Tags.Len())
+			require.Equal(t, 1, out.Metrics[0].Tags.Len())
 		})
 	}
 }
@@ -151,14 +150,14 @@ func TestLogErrorCountMetricHeartbeatSharesSeriesWithLogErrors(t *testing.T) {
 		})
 		e.Advance(sec + 4)
 	}
-	// Now an error log arrives for the same (host, service, env) scope.
+	// Now an error log arrives for the same (host, service) scope without an env: tag.
 	e.IngestLog("logs", &logObs{
 		source:      "containerd",
 		hostname:    "node-1",
 		timestampMs: 201_000,
 		status:      "error",
 		content:     `{"level":"error","msg":"db timeout"}`,
-		tags:        []string{"service:checkout", "env:prod", "container_id:xyz"},
+		tags:        []string{"service:checkout", "container_id:xyz"},
 	})
 	e.Advance(204)
 
@@ -255,7 +254,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	const idleTTLBuckets = defaultLogCountIdleTTLSeconds / defaultLogCountBucketSeconds
 
 	for i := range errorCountMaxPendingSeries {
-		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
 		require.True(t, throttle.allow(key, 20))
 		throttle.record(key, 20)
 	}
@@ -263,7 +262,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	require.Equal(t, int64(20), throttle.minBucket)
 
 	// Overflow while all tracked scopes are fresh rejects immediately without scanning.
-	overflow := errorCountKey{host: "h1", service: "overflow", env: "prod"}
+	overflow := errorCountKey{host: "h1", service: "overflow"}
 	require.False(t, throttle.allow(overflow, 20))
 	require.False(t, throttle.allow(overflow, 20+idleTTLBuckets))
 
@@ -271,7 +270,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// until pruneBefore advances past 20, at which point one prune scan raises
 	// minBucket to 50 so subsequent overflow checks stay O(1) until bucket 50+idleTTL+1.
 	for i := range errorCountMaxPendingSeries {
-		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
 		require.True(t, throttle.allow(key, 50))
 		throttle.record(key, 50)
 	}
@@ -283,7 +282,7 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// Keep all scopes except svc-0 alive at bucket 100; once svc-0 expires past
 	// idle TTL, pruning reclaims its slot and advances minBucket to 100.
 	for i := 1; i < errorCountMaxPendingSeries; i++ {
-		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i), env: "prod"}
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
 		require.True(t, throttle.allow(key, 100))
 		throttle.record(key, 100)
 	}
@@ -295,10 +294,10 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// Engine overflow heartbeats reject before allocating tags/context keys.
 	e := newErrorCountTestEngine()
 	for i := range errorCountMaxPendingSeries {
-		e.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), "prod", 100)
+		e.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), 100)
 	}
 	allocs := testing.AllocsPerRun(50, func() {
-		e.recordErrorCountHeartbeat("h1", "overflow", "prod", 100)
+		e.recordErrorCountHeartbeat("h1", "overflow", 100)
 	})
 	require.Zero(t, allocs, "saturated heartbeat throttle must fast-reject overflow scopes without allocating")
 
@@ -306,20 +305,20 @@ func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
 	// for that evicted scope must stay throttled for the bucket instead of deleting
 	// the throttle entry and re-allocating on every observation.
 	e2 := newErrorCountTestEngine()
-	e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 95)
+	e2.recordErrorCountHeartbeat("h1", "svc-0", 95)
 	for i := 1; i < errorCountMaxPendingSeries; i++ {
-		e2.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), "prod", 100)
+		e2.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), 100)
 	}
 	e2.IngestLog("logs", &logObs{
 		source:      "datadog-agent",
 		hostname:    "h1",
 		status:      "error",
 		timestampMs: 100_000,
-		tags:        []string{"service:err-0", "env:prod"},
+		tags:        []string{"service:err-0"},
 	})
-	e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 105)
+	e2.recordErrorCountHeartbeat("h1", "svc-0", 105)
 	evictedAllocs := testing.AllocsPerRun(50, func() {
-		e2.recordErrorCountHeartbeat("h1", "svc-0", "prod", 105)
+		e2.recordErrorCountHeartbeat("h1", "svc-0", 105)
 	})
 	require.Zero(t, evictedAllocs, "capacity-rejected heartbeat must stay throttled for the bucket")
 }
@@ -507,6 +506,32 @@ func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	observe(`{"severity":50,"msg":"write failed"}`)
 	require.Len(t, logsCh, 1, "numeric levels under any supported key pass the pre-check")
 	require.Equal(t, "error", (<-logsCh).log.status)
+
+	// Throttled below-minimum logs with GetService() set never call Tags().
+	view := &tagsCountingLogView{logObs: logObs{
+		source:      "docker",
+		service:     "checkout",
+		status:      "info",
+		content:     `2026-11-16 10:00:00 INFO routine request`,
+		timestampMs: 100_000,
+		tags:        []string{"service:checkout", "env:prod"},
+	}}
+	for range 5 {
+		h.ObserveLog(view)
+	}
+	require.Len(t, logsCh, 1)
+	require.Equal(t, "checkout", (<-logsCh).errorHeartbeat.service)
+	require.Zero(t, view.tagsCalls, "below-minimum heartbeat with GetService() must not read Tags()")
+}
+
+type tagsCountingLogView struct {
+	logObs
+	tagsCalls int
+}
+
+func (v *tagsCountingLogView) Tags() []string {
+	v.tagsCalls++
+	return v.logObs.Tags()
 }
 
 // TestErrorLevelPreCheckMatchesReferenceRegexp keeps the scan equivalent to the
@@ -580,7 +605,7 @@ func TestJSONLevelMatchesMapDecoding(t *testing.T) {
 	}
 }
 
-func TestLogErrorCountHostAndEnvironmentIsolation(t *testing.T) {
+func TestLogErrorCountHostIsolation(t *testing.T) {
 	e := newErrorCountTestEngine()
 	for _, input := range []struct{ host, env, source string }{
 		{"host-a", "prod", "logs"}, {"host-b", "prod", "logs"},
@@ -591,23 +616,17 @@ func TestLogErrorCountHostAndEnvironmentIsolation(t *testing.T) {
 	}
 	e.Advance(104)
 	series := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
-	// Canonical (host, service, env) identity omits observer_source so logs and
-	// metric heartbeats share one series; host-a/prod pools across logs + agent_logs.
-	require.Len(t, series, 3)
+	// Canonical (host, service) identity omits observer_source and env so logs
+	// and metric heartbeats share one series per host and service.
+	require.Len(t, series, 2)
 	totals := make(map[string]float64, len(series))
 	for _, s := range series {
-		env := ""
-		s.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "env:") {
-				env = tag
-			}
-		})
-		totals[s.Host+"|"+env] = s.Points[0].Value
+		require.False(t, s.Tags.Find(func(tag string) bool { return strings.HasPrefix(tag, "env:") }))
+		totals[s.Host] = s.Points[0].Value
 	}
 	require.Equal(t, map[string]float64{
-		"host-a|env:prod":    2,
-		"host-b|env:prod":    1,
-		"host-a|env:staging": 1,
+		"host-a": 3,
+		"host-b": 1,
 	}, totals)
 }
 
@@ -643,8 +662,9 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 	require.Equal(t, LogErrorCountExtractorName, out.Metrics[0].Context.Source)
 	require.Equal(t, "checkout", out.Metrics[0].Context.Service)
 	require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:checkout" }))
-	require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
+	require.Equal(t, 1, out.Metrics[0].Tags.Len())
 	require.False(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:legacy" }))
+	require.False(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
 
 	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
 	e := newErrorCountTestEngine(NewLogFailureDetector())

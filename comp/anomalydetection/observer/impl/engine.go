@@ -275,7 +275,7 @@ type engine struct {
 	sourceTagCache atomic.Pointer[map[string]cachedSourceTag]
 
 	// errorCountHeartbeats throttles active-service zero heartbeats to at most
-	// one per five-second bucket per canonical (host, service, env) scope.
+	// one per five-second bucket per canonical (host, service) scope.
 	// Single-goroutine access from the engine run loop.
 	errorCountHeartbeats errorCountHeartbeatThrottle
 
@@ -503,8 +503,8 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
 	if e.errorCounts != nil {
-		if service, env := extractServiceAndEnvComposite(m.tags); service != "" {
-			e.recordErrorCountHeartbeat(m.host, service, env, m.timestamp)
+		if service := extractErrorCountServiceComposite(m.tags); service != "" {
+			e.recordErrorCountHeartbeat(m.host, service, m.timestamp)
 		}
 	}
 	// Track points that arrive after their timestamp was already analyzed.
@@ -523,25 +523,25 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 // IngestErrorCountHeartbeat records a zero-count liveness heartbeat for a
 // below-minimum log dropped by handle admission, advancing data time and
 // scheduler state identically to a non-error log ingested during replay.
-func (e *engine) IngestErrorCountHeartbeat(host, service, env string, timestamp int64) []advanceRequest {
-	e.recordErrorCountHeartbeat(host, service, env, timestamp)
+func (e *engine) IngestErrorCountHeartbeat(host, service string, timestamp int64) []advanceRequest {
+	e.recordErrorCountHeartbeat(host, service, timestamp)
 	e.trackLatestDataTime(timestamp)
 	return e.scheduler.onObservation(timestamp, e.schedulerState())
 }
 
-// recordErrorCountHeartbeat keeps an active (host, service, env) scope's
+// recordErrorCountHeartbeat keeps an active (host, service) scope's
 // log.errors.count series alive with zero-compressed buckets so statistical
 // changepoint detectors have baseline history before the first error arrives.
-func (e *engine) recordErrorCountHeartbeat(host, service, env string, timestamp int64) {
+func (e *engine) recordErrorCountHeartbeat(host, service string, timestamp int64) {
 	if e.errorCounts == nil || !e.isMetricTypeAllowed(metrics.CountType) {
 		return
 	}
 	bucket := timestamp / defaultLogCountBucketSeconds
-	key := errorCountKey{host: host, service: service, env: env}
+	key := errorCountKey{host: host, service: service}
 	if !e.errorCountHeartbeats.allow(key, bucket) {
 		return
 	}
-	tags := errorCountTags(service, env)
+	tags := errorCountTags(service)
 	contextKey := e.contextKeyForLogComposite(logErrorCountMetric, host, tags)
 	seriesKey := storageKeyForContextKey(LogErrorCountExtractorName, contextKey)
 	if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
@@ -644,8 +644,8 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	}
 	dataTimeSec := l.timestampMs / 1000
 	if e.errorCounts != nil && !errorCountObserved {
-		service, env := extractServiceAndEnv(l.service, l.tags)
-		e.recordErrorCountHeartbeat(l.hostname, service, env, dataTimeSec)
+		service := extractErrorCountService(l.service, l.tags)
+		e.recordErrorCountHeartbeat(l.hostname, service, dataTimeSec)
 	}
 	for _, lo := range e.logObservers {
 		lo.ProcessLog(l)

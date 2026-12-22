@@ -75,13 +75,12 @@ type observation struct {
 	flush chan struct{}
 }
 
-// errorCountHeartbeat notifies the engine that an active (host, service, env)
-// scope produced a below-minimum log so its zero-compressed log.errors.count
-// series stays populated without admitting the log into pattern extractors.
+// errorCountHeartbeat notifies the engine that an active (host, service) scope
+// produced a below-minimum log so its zero-compressed log.errors.count series
+// stays populated without admitting the log into pattern extractors.
 type errorCountHeartbeat struct {
 	host      string
 	service   string
-	env       string
 	timestamp int64
 }
 
@@ -1142,7 +1141,7 @@ func (o *observerImpl) run() {
 			if !o.skipAnalysis {
 				o.replayMu.Lock()
 				hb := obs.errorHeartbeat
-				requests := o.engine.IngestErrorCountHeartbeat(hb.host, hb.service, hb.env, hb.timestamp)
+				requests := o.engine.IngestErrorCountHeartbeat(hb.host, hb.service, hb.timestamp)
 				for _, req := range requests {
 					_ = o.engine.advanceWithReason(req.upToSec, req.reason)
 				}
@@ -2235,8 +2234,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 }
 
 // maybeSendErrorCountHeartbeat forwards at most one zero-count heartbeat per
-// five-second bucket per (host, service, env) when a below-minimum log is
-// dropped by min_severity while error-count extraction is active.
+// five-second bucket per (host, service) when a below-minimum log is dropped
+// by min_severity while error-count extraction is active.
 func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource, service string, hasService bool, rawTags []string, hasRawTags bool) {
 	if h.logFilter == nil || !h.logFilter.admitDeclaredErrors {
 		return
@@ -2244,17 +2243,21 @@ func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource
 	if !hasService {
 		service = msg.GetService()
 	}
-	if !hasRawTags {
-		rawTags = msg.Tags()
+	scopeService := service
+	if scopeService == "" {
+		if !hasRawTags {
+			rawTags = msg.Tags()
+			hasRawTags = true
+		}
+		scopeService = extractErrorCountService("", rawTags)
 	}
-	scopeService, env := extractServiceAndEnv(service, rawTags)
 	host := msg.GetHostname()
 	ts := msg.GetTimestampUnixMilli() / 1000
 	if ts == 0 {
 		ts = time.Now().Unix()
 	}
 	bucket := ts / defaultLogCountBucketSeconds
-	key := errorCountKey{host: host, service: scopeService, env: env}
+	key := errorCountKey{host: host, service: scopeService}
 
 	h.heartbeatMu.Lock()
 	allowed := h.errorCountHeartbeats.allow(key, bucket)
@@ -2266,6 +2269,9 @@ func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource
 		return
 	}
 	if h.logFilter.rules != nil {
+		if !hasRawTags {
+			rawTags = msg.Tags()
+		}
 		if !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
 			return
 		}
@@ -2284,7 +2290,6 @@ func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource
 		errorHeartbeat: &errorCountHeartbeat{
 			host:      host,
 			service:   scopeService,
-			env:       env,
 			timestamp: ts,
 		},
 	}:

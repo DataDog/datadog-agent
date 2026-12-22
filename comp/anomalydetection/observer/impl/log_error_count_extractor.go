@@ -23,17 +23,16 @@ const LogErrorCountExtractorName = "log_error_count_extractor"
 const logErrorCountMetric = "log.errors.count"
 
 // LogErrorCountExtractor counts error-or-higher logs into zero-compressed
-// five-second log.errors.count series per (host, service, env).
+// five-second log.errors.count series per (host, service).
 type LogErrorCountExtractor struct{}
 
 // Name returns the extractor's storage namespace and catalog identifier.
 func (*LogErrorCountExtractor) Name() string { return LogErrorCountExtractorName }
 
-// errorCountKey identifies a (host, service, env) log.errors.count series for throttling.
+// errorCountKey identifies a (host, service) log.errors.count series for throttling.
 type errorCountKey struct {
 	host    string
 	service string
-	env     string
 }
 
 const errorCountMaxPendingSeries = 256
@@ -95,75 +94,52 @@ func (t *errorCountHeartbeatThrottle) reset() {
 	t.hasMinBucket = false
 }
 
-func extractServiceAndEnv(originService string, tags []string) (service, env string) {
-	service = originService
+func extractErrorCountService(originService string, tags []string) string {
+	if originService != "" {
+		return originService
+	}
 	for _, tag := range tags {
-		if service == "" {
-			if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
-				service = value
-				if env != "" {
-					break
-				}
-				continue
-			}
-		}
-		if env == "" {
-			if value, ok := strings.CutPrefix(tag, "env:"); ok && value != "" {
-				env = value
-				if service != "" {
-					break
-				}
-			}
+		if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+			return value
 		}
 	}
-	return service, env
+	return ""
 }
 
-func extractServiceAndEnvComposite(tags tagset.CompositeTags) (service, env string) {
+func extractErrorCountServiceComposite(tags tagset.CompositeTags) string {
+	var service string
 	tags.Find(func(tag string) bool {
-		if service == "" {
-			if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
-				service = value
-				return env != ""
-			}
-		}
-		if env == "" {
-			if value, ok := strings.CutPrefix(tag, "env:"); ok && value != "" {
-				env = value
-				return service != ""
-			}
+		if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+			service = value
+			return true
 		}
 		return false
 	})
-	return service, env
+	return service
 }
 
-func errorCountTags(service, env string) tagset.CompositeTags {
-	if service == "" && env == "" {
+func errorCountTags(service string) tagset.CompositeTags {
+	if service == "" {
 		return tagset.CompositeTags{}
 	}
-	tags := make([]string, 0, 2)
-	if service != "" {
-		tags = append(tags, "service:"+service)
-	}
-	if env != "" {
-		tags = append(tags, "env:"+env)
-	}
-	return tagset.CompositeTagsFromSlice(tags)
+	return tagset.CompositeTagsFromSlice([]string{"service:" + service})
 }
 
 // ProcessLog resolves service from GetService (falling back to service: tags),
-// sets MetricContext.Service, and preserves canonical service and env tags.
+// sets MetricContext.Service, and preserves the canonical service tag.
 func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
 	severity, known := applicationLogSeverity(log)
 	if !known || logsfilter.BucketForStatus(severity) < logsfilter.ErrorPriority {
 		return observerdef.LogMetricsExtractorOutput{}
 	}
-	service, env := extractServiceAndEnv(log.GetService(), log.Tags())
+	service := log.GetService()
+	if service == "" {
+		service = extractErrorCountService("", log.Tags())
+	}
 	return observerdef.LogMetricsExtractorOutput{Metrics: []observerdef.MetricOutput{{
 		Name:       logErrorCountMetric,
 		Value:      1,
-		Tags:       errorCountTags(service, env),
+		Tags:       errorCountTags(service),
 		MetricType: metrics.CountType,
 		HasContext: true,
 		Context: observerdef.MetricContext{
