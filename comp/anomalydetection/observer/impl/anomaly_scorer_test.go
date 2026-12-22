@@ -2482,7 +2482,6 @@ func TestPendingEvents_EpisodeStartedIncludesContributors(t *testing.T) {
 	require.Equal(t, float64(3), contributors[0].Weight)
 	require.Equal(t, float64(1), contributors[0].Share)
 	require.Equal(t, "holt_residual", contributors[0].DetectorName)
-	require.True(t, contributors[0].HasValues)
 	require.Equal(t, float64(12), contributors[0].Baseline)
 	require.Equal(t, float64(48), contributors[0].Current)
 

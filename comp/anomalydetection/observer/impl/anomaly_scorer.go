@@ -264,7 +264,6 @@ type topAnomaly struct {
 	detector  string
 	baseline  float64
 	current   float64
-	hasValues bool
 	isSlope   bool
 }
 
@@ -306,23 +305,22 @@ func (b *topAnomalyBuffer) consider(sec int64, anomaly observerdef.Anomaly, cfg 
 	if anomaly.LevelChange != nil {
 		entry.baseline = anomaly.LevelChange.BeforeMedian
 		entry.current = anomaly.LevelChange.AfterMedian
-		entry.hasValues = true
 		entry.isSlope = anomaly.DebugInfo != nil && anomaly.DebugInfo.IsSlope
-	} else if anomaly.DebugInfo != nil {
-		if anomaly.DebugInfo.Forecast != 0 || anomaly.DebugInfo.Residual != 0 {
-			entry.baseline = anomaly.DebugInfo.Forecast
-			entry.current = anomaly.DebugInfo.CurrentValue
-			entry.hasValues = true
-			entry.isSlope = anomaly.DebugInfo.IsSlope
-		} else if anomaly.DebugInfo.BaselineMedian != 0 || anomaly.DebugInfo.BaselineMean != 0 {
-			if anomaly.DebugInfo.BaselineMedian != 0 {
-				entry.baseline = anomaly.DebugInfo.BaselineMedian
-			} else {
-				entry.baseline = anomaly.DebugInfo.BaselineMean
-			}
-			entry.current = anomaly.DebugInfo.CurrentValue
-			entry.hasValues = true
-			entry.isSlope = anomaly.DebugInfo.IsSlope
+	} else if d := anomaly.DebugInfo; d != nil {
+		var baseline float64
+		var ok bool
+		switch {
+		case d.Forecast != 0 || d.Residual != 0:
+			baseline, ok = d.Forecast, true
+		case d.BaselineMedian != 0:
+			baseline, ok = d.BaselineMedian, true
+		case d.BaselineMean != 0:
+			baseline, ok = d.BaselineMean, true
+		}
+		if ok {
+			entry.baseline = baseline
+			entry.current = d.CurrentValue
+			entry.isSlope = d.IsSlope
 		}
 	}
 	b.insert(entry)
@@ -432,7 +430,6 @@ func (b *topAnomalyBuffer) contributors(maxItems int) ([]observerdef.ScorerContr
 			DetectorName: agg.best.detector,
 			Baseline:     agg.best.baseline,
 			Current:      agg.best.current,
-			HasValues:    agg.best.hasValues,
 			IsSlope:      agg.best.isSlope,
 		})
 	}

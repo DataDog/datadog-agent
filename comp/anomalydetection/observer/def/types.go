@@ -236,7 +236,6 @@ type ScorerContributor struct {
 	DetectorName string  `json:",omitempty"`
 	Baseline     float64 `json:",omitempty"`
 	Current      float64 `json:",omitempty"`
-	HasValues    bool    `json:",omitempty"`
 	IsSlope      bool    `json:",omitempty"`
 }
 

@@ -194,8 +194,8 @@ func resolveScorerContributors(contributors []observerdef.ScorerContributor, sto
 		if logName := logDerivedContributorName(meta.Namespace, ctx); logName != "" {
 			rc.isLog = true
 			rc.baseName = logName
-			if ctx != nil && strings.TrimSpace(ctx.Example) != "" {
-				rc.logExample = strings.TrimSpace(ctx.Example)
+			if example := strings.TrimSpace(ctx.Example); example != "" {
+				rc.logExample = example
 			}
 		} else {
 			rc.baseName = meta.Name
@@ -262,9 +262,7 @@ func (rc *resolvedContributor) extractIdentity() {
 	addIfPresent("service", rc.service)
 	addIfPresent("kube_namespace", rc.namespace)
 	addIfPresent("pod_name", rc.pod)
-	if rc.container != "" {
-		addIfPresent("container", rc.container)
-	}
+	addIfPresent("container", rc.container)
 	if rc.pod == "" {
 		for _, ownerKey := range []string{"kube_deployment", "kube_stateful_set", "kube_daemon_set"} {
 			if v := tagValues[ownerKey]; v != "" {
@@ -306,11 +304,7 @@ func formatCompactFloat(v float64) string {
 		return "0"
 	case abs < 0.001 || abs >= 1e6:
 		return strconv.FormatFloat(v, 'g', 3, 64)
-	case abs >= 100 && math.Abs(v-math.Round(v)) < 1e-6:
-		return strconv.FormatFloat(math.Round(v), 'f', 0, 64)
-	case abs >= 10 && math.Abs(v-math.Round(v)) < 1e-6:
-		return strconv.FormatFloat(math.Round(v), 'f', 0, 64)
-	case abs < 1 && math.Abs(v-math.Round(v)) < 1e-6:
+	case math.Abs(v-math.Round(v)) < 1e-6:
 		return strconv.FormatFloat(math.Round(v), 'f', 0, 64)
 	default:
 		return strconv.FormatFloat(v, 'g', 3, 64)
@@ -319,7 +313,7 @@ func formatCompactFloat(v float64) string {
 
 func formatContributorChange(c observerdef.ScorerContributor) string {
 	var parts []string
-	if c.HasValues {
+	if c.Baseline != 0 || c.Current != 0 {
 		unit := ""
 		if c.IsSlope {
 			unit = "/s"
@@ -385,26 +379,6 @@ func formatResolvedContributorMessage(header string, resolved []resolvedContribu
 		lines[i] = compactLines[i]
 	}
 	return truncateScorerContributorLines(prefix, lines)
-}
-
-// scorerContributorDisplayName returns the human-readable identifier for a
-// single contributor series using its concise identity tags.
-func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, _ observerdef.Aggregate) string {
-	rc := resolvedContributor{
-		meta:    *meta,
-		context: context,
-	}
-	if logName := logDerivedContributorName(meta.Namespace, context); logName != "" {
-		rc.isLog = true
-		rc.baseName = logName
-	} else {
-		rc.baseName = meta.Name
-	}
-	rc.extractIdentity()
-	if len(rc.identityTags) == 0 {
-		return rc.baseName
-	}
-	return rc.baseName + " (" + strings.Join(rc.identityTags, ", ") + ")"
 }
 
 // logDerivedContributorName returns the human-readable name for a log-derived
@@ -617,7 +591,7 @@ func buildEpisodeContributorMetadata(resolved []resolvedContributor) []map[strin
 		if rc.contributor.DetectorName != "" {
 			entry["detector"] = rc.contributor.DetectorName
 		}
-		if rc.contributor.HasValues {
+		if rc.contributor.Baseline != 0 || rc.contributor.Current != 0 {
 			entry["baseline"] = rc.contributor.Baseline
 			entry["current"] = rc.contributor.Current
 			if rc.contributor.IsSlope {
@@ -670,7 +644,7 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 
 	ts := time.Unix(evt.Timestamp, 0).UTC().Format(time.RFC3339)
 	aggKey := "observer:scorer:" + evt.CorrelatorName + ":" + evt.Correlation.Pattern
-	msg := formatResolvedEpisodeMessage(evt, resolved, direction)
+	msg := formatScorerEpisodeMessage(evt, resolved, direction)
 
 	var host string
 	if s.hostname != nil {
@@ -737,9 +711,8 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 		"change_metadata": changeMeta,
 	}
 	if len(services) > 0 {
-		limit := min(len(services), impactedResourcesMaxItems)
-		impacted := make([]map[string]any, 0, limit)
-		for _, svc := range services[:limit] {
+		impacted := make([]map[string]any, 0, len(services))
+		for _, svc := range services {
 			impacted = append(impacted, map[string]any{
 				"name": truncateChars(svc, changedResourceNameMaxLen),
 				"type": "service",
@@ -748,23 +721,24 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 		innerAttrs["impacted_resources"] = impacted
 	}
 
-	payload := map[string]any{
-		"data": map[string]any{
-			"type": "event",
-			"attributes": map[string]any{
-				"title":           title,
-				"message":         msg,
-				"category":        "change",
-				"integration_id":  changeEventIntegrationID,
-				"tags":            tags,
-				"timestamp":       ts,
-				"aggregation_key": aggKey,
-				"attributes":      innerAttrs,
-			},
-		},
+	attrs := map[string]any{
+		"title":           title,
+		"message":         msg,
+		"category":        "change",
+		"integration_id":  changeEventIntegrationID,
+		"tags":            tags,
+		"timestamp":       ts,
+		"aggregation_key": aggKey,
+		"attributes":      innerAttrs,
 	}
 	if host != "" {
-		payload["data"].(map[string]any)["attributes"].(map[string]any)["host"] = host
+		attrs["host"] = host
+	}
+	payload := map[string]any{
+		"data": map[string]any{
+			"type":       "event",
+			"attributes": attrs,
+		},
 	}
 
 	body, err := json.Marshal(payload)
@@ -794,11 +768,7 @@ func buildEpisodeHeader(evt observerdef.CorrelatorEvent) string {
 	return strings.Join(parts, " | ")
 }
 
-func formatScorerEpisodeMessage(evt observerdef.CorrelatorEvent, storage observerdef.StorageReader, direction string) string {
-	return formatResolvedEpisodeMessage(evt, resolveScorerContributors(evt.Contributors, storage), direction)
-}
-
-func formatResolvedEpisodeMessage(evt observerdef.CorrelatorEvent, resolved []resolvedContributor, direction string) string {
+func formatScorerEpisodeMessage(evt observerdef.CorrelatorEvent, resolved []resolvedContributor, direction string) string {
 	message := formatResolvedContributorMessage(buildEpisodeHeader(evt), resolved)
 	if message == "" {
 		var details []string

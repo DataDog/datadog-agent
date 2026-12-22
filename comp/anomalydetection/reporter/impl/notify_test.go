@@ -57,7 +57,7 @@ func TestFormatScorerContributorMessage(t *testing.T) {
 	}}
 
 	message := formatScorerContributorMessage([]observerdef.ScorerContributor{
-		{Handle: observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage}, Weight: 4.2, Share: 0.42, DetectorName: "scanmw", Baseline: 10, Current: 40, HasValues: true},
+		{Handle: observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage}, Weight: 4.2, Share: 0.42, DetectorName: "scanmw", Baseline: 10, Current: 40},
 		{Handle: observerdef.QueryHandle{Ref: 99, Aggregate: observerdef.AggregateSum}, Weight: 3.3, Share: 0.33}, // evicted
 		{Handle: observerdef.QueryHandle{Ref: 7, Aggregate: observerdef.AggregateCount}, Weight: 2.5, Share: 0.25},
 	}, storage)
@@ -100,7 +100,6 @@ func TestFormatScorerContributorMessageStripsNoisyContainerTags(t *testing.T) {
 			DetectorName: "bocpd",
 			Baseline:     0.12,
 			Current:      0.48,
-			HasValues:    true,
 		}
 	}
 
@@ -136,16 +135,24 @@ func TestFormatScorerContributorMessageUsesLogDerivedDisplay(t *testing.T) {
 }
 
 func TestScorerContributorDisplayNameUsesBothCompositeTagSegments(t *testing.T) {
-	meta := &observerdef.SeriesMeta{
-		Namespace: logMetricsExtractorNamespace,
-		Host:      "web-1",
-		Tags:      tagset.NewCompositeTags([]string{"service:api"}, []string{"env:prod"}),
+	storage := &sumRangeStorage{
+		metas: map[observerdef.SeriesRef]observerdef.SeriesMeta{
+			1: {
+				Ref:       1,
+				Namespace: logMetricsExtractorNamespace,
+				Host:      "web-1",
+				Tags:      tagset.NewCompositeTags([]string{"service:api"}, []string{"env:prod"}),
+			},
+		},
+		contexts: map[observerdef.SeriesRef]*observerdef.MetricContext{
+			1: {Example: "ERROR <*>"},
+		},
 	}
 
-	assert.Equal(t,
-		"log: ERROR <*> (service:api, env:prod)",
-		scorerContributorDisplayName(meta, &observerdef.MetricContext{Example: "ERROR <*>"}, observerdef.AggregateCount),
-	)
+	message := formatScorerContributorMessage([]observerdef.ScorerContributor{
+		{Handle: observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateCount}, Share: 1},
+	}, storage)
+	assert.Equal(t, "Top contributions:\n1. 100% — log: ERROR <*> (service:api, env:prod)", message)
 }
 
 func TestFormatScorerEpisodeMessageFallsBackWithoutContributors(t *testing.T) {
@@ -207,9 +214,9 @@ func TestSendEpisodeEvent_EnrichedStartedAndEndedPayloads(t *testing.T) {
 			LastUpdated: 1700000100,
 		},
 		Contributors: []observerdef.ScorerContributor{
-			{Handle: observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, Share: 0.60, DetectorName: "scanmw", Baseline: 0.1, Current: 0.4, HasValues: true, IsSlope: true},
-			{Handle: observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateSum}, Share: 0.35, DetectorName: "bocpd", Baseline: 2, Current: 15, HasValues: true},
-			{Handle: observerdef.QueryHandle{Ref: 3, Aggregate: observerdef.AggregateAverage}, Share: 0.05, DetectorName: "holt_residual", Baseline: 100, Current: 120, HasValues: true},
+			{Handle: observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, Share: 0.60, DetectorName: "scanmw", Baseline: 0.1, Current: 0.4, IsSlope: true},
+			{Handle: observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateSum}, Share: 0.35, DetectorName: "bocpd", Baseline: 2, Current: 15},
+			{Handle: observerdef.QueryHandle{Ref: 3, Aggregate: observerdef.AggregateAverage}, Share: 0.05, DetectorName: "holt_residual", Baseline: 100, Current: 120},
 		},
 	})
 	require.NoError(t, err)
