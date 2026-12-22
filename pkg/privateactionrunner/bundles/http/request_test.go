@@ -231,7 +231,7 @@ func TestRequestRendersOnlyConnectionHeaders(t *testing.T) {
 			Headers: []privateconnection.PrivateCredentialsToken{{Name: "Authorization", Value: "Bearer {{ token }}"}},
 		},
 	}
-	run := func(t *testing.T, headers map[string]string) http.Header {
+	run := func(t *testing.T, credential *privateconnection.PrivateCredentials, headers map[string]string) http.Header {
 		t.Helper()
 		var requestHeaders []map[string]interface{}
 		for key, value := range headers {
@@ -247,12 +247,12 @@ func TestRequestRendersOnlyConnectionHeaders(t *testing.T) {
 	}
 
 	t.Run("connection header is rendered and overrides action header", func(t *testing.T) {
-		got := run(t, map[string]string{"Authorization": "action-value"})
+		got := run(t, credential, map[string]string{"Authorization": "action-value"})
 		require.Equal(t, "Bearer connection-value-7f3a", got.Get("Authorization"))
 	})
 
 	t.Run("action header values are sent as given", func(t *testing.T) {
-		got := run(t, map[string]string{"X-Token": "{{ token }}", "X-Credentials": "{{ Credentials }}", "X-Dollar": "{{ $credentials }}"})
+		got := run(t, credential, map[string]string{"X-Token": "{{ token }}", "X-Credentials": "{{ Credentials }}", "X-Dollar": "{{ $credentials }}"})
 		require.Equal(t, "{{ token }}", got.Get("X-Token"))
 		require.Equal(t, "{{ Credentials }}", got.Get("X-Credentials"))
 		require.Equal(t, "{{ $credentials }}", got.Get("X-Dollar"))
@@ -260,7 +260,30 @@ func TestRequestRendersOnlyConnectionHeaders(t *testing.T) {
 	})
 
 	t.Run("unterminated action template is sent as given", func(t *testing.T) {
-		got := run(t, map[string]string{"X-Literal": "{{ token"})
+		got := run(t, credential, map[string]string{"X-Literal": "{{ token"})
 		require.Equal(t, "{{ token", got.Get("X-Literal"))
+	})
+
+	t.Run("replaced connection header values are not rendered", func(t *testing.T) {
+		basicAuth := &privateconnection.PrivateCredentials{
+			Type: privateconnection.BasicAuthType,
+			Tokens: []privateconnection.PrivateCredentialsToken{
+				{Name: privateconnection.UsernameTokenName, Value: "user"},
+				{Name: privateconnection.PasswordTokenName, Value: "pass"},
+			},
+			HttpDetails: privateconnection.HttpDetails{
+				BaseURL: server.URL,
+				Headers: []privateconnection.PrivateCredentialsToken{
+					{Name: "Authorization", Value: "{{ password"},
+					{Name: "User-Agent", Value: "{{ username"},
+					{Name: "X-Dup", Value: "{{ username"},
+					{Name: "X-Dup", Value: "user={{ username }}"},
+				},
+			},
+		}
+		got := run(t, basicAuth, nil)
+		require.Equal(t, "Basic dXNlcjpwYXNz", got.Get("Authorization"))
+		require.Equal(t, "Datadog", got.Get("User-Agent"))
+		require.Equal(t, "user=user", got.Get("X-Dup"))
 	})
 }

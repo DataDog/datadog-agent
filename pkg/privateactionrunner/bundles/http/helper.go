@@ -61,21 +61,10 @@ func buildHeaders(
 		headers[header.Key] = strings.Join(header.Value, ",")
 	}
 
-	// Headers configured in the connection override headers in the action.
-	// Only connection headers are rendered; action header values are sent as given.
-	if credentials != nil {
-		for _, header := range credentials.HttpDetails.Headers {
-			value, err := EvaluateVariable(credentials, header.Value)
-			if err != nil {
-				return nil, errors.New("cannot evaluate variables in header")
-			}
-			headers[header.Name] = value
-		}
+	fixedHeaders := map[string]string{
+		"User-Agent":     "Datadog",
+		DdSecurityHeader: secDatadogHeaderValue,
 	}
-
-	headers["User-Agent"] = "Datadog"
-	headers[DdSecurityHeader] = secDatadogHeaderValue
-
 	if credentials != nil {
 		switch credentials.Type {
 		case privateconnection.BasicAuthType:
@@ -86,9 +75,26 @@ func buildHeaders(
 			creds := fmt.Sprintf("%s:%s", username, password)
 			// Encode to base64
 			encodedCreds := base64.StdEncoding.EncodeToString([]byte(creds))
-			headers["Authorization"] = fmt.Sprintf("%s %s", "Basic", encodedCreds)
+			fixedHeaders["Authorization"] = fmt.Sprintf("%s %s", "Basic", encodedCreds)
 		}
 	}
+
+	// Headers configured in the connection override headers in the action.
+	// Only connection header values that are sent are rendered; action header values are sent as given.
+	if credentials != nil {
+		connectionHeaders := make(map[string]string)
+		for _, header := range credentials.HttpDetails.Headers {
+			if _, fixed := fixedHeaders[header.Name]; !fixed {
+				connectionHeaders[header.Name] = header.Value
+			}
+		}
+		rendered, err := evaluateHeaders(connectionHeaders, credentials)
+		if err != nil {
+			return nil, errors.New("cannot evaluate variables in header")
+		}
+		maps.Copy(headers, rendered)
+	}
+	maps.Copy(headers, fixedHeaders)
 	return headers, nil
 }
 
