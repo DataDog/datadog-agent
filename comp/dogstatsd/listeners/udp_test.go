@@ -9,13 +9,16 @@ package listeners
 import (
 	"errors"
 	"net"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -169,6 +172,78 @@ func TestNewUDPListenerWhenBusyWithSoRcvBufSet(t *testing.T) {
 	s, err := NewUDPListener(nil, newPacketPoolManagerUDP(deps.Config, packetsTelemetryStore), deps.Config, nil, telemetryStore, packetsTelemetryStore)
 	assert.Nil(t, s)
 	assert.NotNil(t, err)
+}
+
+// dupFD returns a duplicate of the descriptor of the given connection, as a child process would inherit it.
+func dupFD(t *testing.T, conn interface{ File() (*os.File, error) }) string {
+	f, err := conn.File()
+	require.NoError(t, err)
+	defer f.Close()
+	fd, err := unix.Dup(int(f.Fd()))
+	require.NoError(t, err)
+	return strconv.Itoa(fd)
+}
+
+func TestUDPListenerInheritedSocket(t *testing.T) {
+	// The parent process keeps the socket open for the whole test
+	parentConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer parentConn.Close()
+
+	client, err := net.Dial("udp", parentConn.LocalAddr().String())
+	require.NoError(t, err)
+	defer client.Close()
+
+	deps := fulfillDepsWithConfig(t, map[string]interface{}{"dogstatsd_port": RandomPortName})
+	telemetryStore := NewTelemetryStore(nil, deps.Telemetry)
+	packetsTelemetryStore := packets.NewTelemetryStore(nil, deps.Telemetry)
+
+	// Each iteration is one Agent run. The packet is sent while no Agent is running.
+	for _, contents := range []string{"first:1|c", "second:1|c"} {
+		_, err = client.Write([]byte(contents))
+		require.NoError(t, err)
+
+		t.Setenv(udpReceiverFDEnvVar, dupFD(t, parentConn))
+		packetChannel := make(chan packets.Packets, 1)
+		s, err := NewUDPListener(packetChannel, newPacketPoolManagerUDP(deps.Config, packetsTelemetryStore), deps.Config, nil, telemetryStore, packetsTelemetryStore)
+		require.NoError(t, err)
+		assert.Equal(t, parentConn.LocalAddr().String(), s.LocalAddr())
+		s.Listen()
+
+		select {
+		case pkts := <-packetChannel:
+			require.Len(t, pkts, 1)
+			assert.Equal(t, contents, string(pkts[0].Contents))
+		case <-time.After(2 * time.Second):
+			assert.Fail(t, "Timeout on receive channel")
+		}
+		s.Stop()
+	}
+}
+
+func TestUDPListenerInheritedSocketFallback(t *testing.T) {
+	tcpListener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer tcpListener.Close()
+
+	for name, fdStr := range map[string]string{
+		"empty":        "",
+		"not a number": "abc",
+		"negative":     "-1",
+		"not open":     "1000000",
+		"not UDP":      dupFD(t, tcpListener),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(udpReceiverFDEnvVar, fdStr)
+			deps := fulfillDepsWithConfig(t, map[string]interface{}{"dogstatsd_port": RandomPortName})
+			telemetryStore := NewTelemetryStore(nil, deps.Telemetry)
+			packetsTelemetryStore := packets.NewTelemetryStore(nil, deps.Telemetry)
+			s, err := NewUDPListener(nil, newPacketPoolManagerUDP(deps.Config, packetsTelemetryStore), deps.Config, nil, telemetryStore, packetsTelemetryStore)
+			require.NoError(t, err)
+			defer s.Stop()
+			assert.NotEqual(t, tcpListener.Addr().String(), s.LocalAddr())
+		})
+	}
 }
 
 // getLocalIP returns the first non loopback local IPv4 on that host
