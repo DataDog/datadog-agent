@@ -747,3 +747,39 @@ func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
 		})
 	}
 }
+
+// A message the processor cannot render or encode goes to the encode-loss
+// callback, so the main logs pipeline can record it as dropped. A message that
+// goes through does not.
+func TestEncodeLossReportsRenderAndEncodeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		failEncoding, failRendering bool
+		losses, outputs             int
+	}{
+		{name: "delivered", outputs: 1},
+		{name: "encoding fails", failEncoding: true, losses: 1},
+		{name: "rendering fails", failRendering: true, losses: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := &routingTestEncoder{}
+			if tc.failEncoding {
+				enc.err = errors.New("test encoding failure")
+			}
+			output := make(chan *message.Message, 1)
+			p := New(configmock.New(t), nil, output, nil, nil, enc, routingTestDiagnostic{}, nil, metrics.NewNoopPipelineMonitor(""), "")
+			var lost []*message.Message
+			p.SetEncodeLoss(func(m *message.Message) { lost = append(lost, m) })
+
+			content := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "hello"}}
+			if tc.failRendering {
+				content.Data["unserializable"] = func() {}
+			}
+			m := message.NewStructuredMessage(content, message.NewOrigin(sources.NewLogSource("test", &config.LogsConfig{})), "info", 0)
+			p.processMessage(m)
+
+			require.Len(t, lost, tc.losses)
+			require.Len(t, output, tc.outputs)
+		})
+	}
+}

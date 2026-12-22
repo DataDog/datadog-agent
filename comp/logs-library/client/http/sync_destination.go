@@ -48,6 +48,11 @@ func (d *SyncDestination) IsMRF() bool {
 	return d.destination.isMRF
 }
 
+// DropTarget names this destination in the dropped-logs health issue.
+func (d *SyncDestination) DropTarget() metrics.DropTarget {
+	return d.destination.drops.Target()
+}
+
 // Target is the address of the destination.
 func (d *SyncDestination) Target() string {
 	return d.destination.url

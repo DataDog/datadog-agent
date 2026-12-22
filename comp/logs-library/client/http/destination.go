@@ -25,6 +25,7 @@ import (
 	secretsnoopimpl "github.com/DataDog/datadog-agent/comp/core/secrets/noop-impl"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
+	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
@@ -90,6 +91,9 @@ type Destination struct {
 	protocol            config.IntakeProtocol
 	origin              config.IntakeOrigin
 	isMRF               bool
+	// drops records what this destination gives up on for the dropped-logs health
+	// issue.
+	drops *droppedlogs.Recorder
 
 	// Concurrency
 	workerPool *workerPool
@@ -220,6 +224,7 @@ func newDestination(endpoint config.Endpoint,
 		expVars:             expVars,
 		destMeta:            destMeta,
 		isMRF:               endpoint.IsMRF,
+		drops:               droppedlogs.NewRecorder(droppedlogs.TargetFor(&endpoint)),
 		pipelineMonitor:     pipelineMonitor,
 		utilization:         pipelineMonitor.MakeUtilizationMonitor(destMeta.MonitorTag(), instanceID),
 		instanceID:          instanceID,
@@ -234,6 +239,11 @@ func errorToTag(err error) string {
 		return "retryable"
 	}
 	return "non-retryable"
+}
+
+// DropTarget names this destination in the dropped-logs health issue.
+func (d *Destination) DropTarget() metrics.DropTarget {
+	return d.drops.Target()
 }
 
 // IsMRF indicates that this destination is a Multi-Region Failover destination.
@@ -309,7 +319,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 		}
 
 		start := time.Now()
-		err := d.unconditionalSend(payload)
+		accepted, err := d.sendOnce(d.destinationsContext.Context(), payload)
 		latency := time.Since(start)
 		result := destinationResult{
 			latency: latency,
@@ -320,6 +330,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 				// Unreliable destinations don't feed the auditor: drop this copy.
 				metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 				metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
+				d.drops.Drop(payload, metrics.DropReasonAuth)
 				output <- payload
 				return destinationResult{latency: latency}
 			}
@@ -343,6 +354,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 			// this copy without acking rather than hold it forever.
 			metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
+			d.drops.Drop(payload, metrics.DropReasonAuth)
 			return destinationResult{latency: latency}
 		}
 
@@ -372,6 +384,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 			// Permanent error, increment the logs dropped metric
 			metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
+			d.drops.Drop(payload, dropReasonFor(err))
 			if d.terminalLossOutput != nil {
 				d.terminalLossOutput <- payload
 				return result
@@ -379,6 +392,9 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 		} else {
 			metrics.LogsSent.Add(payload.Count())
 			metrics.TlmLogsSent.Add(float64(payload.Count()))
+			if accepted {
+				d.drops.Delivered()
+			}
 		}
 
 		output <- payload
@@ -387,18 +403,21 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 }
 
 func (d *Destination) unconditionalSend(payload *message.Payload) error {
-	return d.unconditionalSendWithContext(d.destinationsContext.Context(), payload)
+	_, err := d.sendOnce(d.destinationsContext.Context(), payload)
+	return err
 }
 
-func (d *Destination) unconditionalSendWithContext(ctx context.Context, payload *message.Payload) (err error) {
+// sendOnce makes one request. accepted is true only when the intake answered 2xx: a 3xx
+// without an error is not an acceptance and must not end an open refusal.
+func (d *Destination) sendOnce(ctx context.Context, payload *message.Payload) (accepted bool, err error) {
 	// Check shutdown first: a destination waiting for a credential would otherwise keep
 	// retrying after the context is cancelled.
 	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	apiKey, ready := d.endpoint.GetAPIKeyIfReady()
 	if !ready {
-		return client.NewRetryableError(errCredentialNotReady)
+		return false, client.NewRetryableError(errCredentialNotReady)
 	}
 	defer func() {
 		tlmSend.Inc(d.host, errorToTag(err))
@@ -427,7 +446,7 @@ func (d *Destination) unconditionalSendWithContext(ctx context.Context, payload 
 	if err != nil {
 		// the request could not be built,
 		// this can happen when the method or the url are valid.
-		return err
+		return false, err
 	}
 
 	req.Header.Set("DD-API-KEY", apiKey)
@@ -459,10 +478,10 @@ func (d *Destination) unconditionalSendWithContext(ctx context.Context, payload 
 
 	if err != nil {
 		if ctx.Err() == context.Canceled {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 		// most likely a network or a connect error, the callee should retry.
-		return client.NewRetryableError(err)
+		return false, client.NewRetryableError(err)
 	}
 
 	defer resp.Body.Close()
@@ -472,14 +491,14 @@ func (d *Destination) unconditionalSendWithContext(ctx context.Context, payload 
 			// Preserve exact pre-existing legacy and base-group behavior outside
 			// routed endpoint-filtering outcome mode.
 			log.Debugf("Server closed or terminated the connection after serving the request with err %v", err)
-			return err
+			return false, err
 		}
 		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
-			return context.Canceled
+			return false, context.Canceled
 		}
 		if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 			log.Debugf("Server closed or terminated the connection after serving the request with err %v", err)
-			return client.NewRetryableError(err)
+			return false, client.NewRetryableError(err)
 		}
 		log.Debugf("Response body read failed for HTTP status %d: %v", resp.StatusCode, err)
 	}
@@ -494,20 +513,20 @@ func (d *Destination) unconditionalSendWithContext(ctx context.Context, payload 
 	if resp.StatusCode == http.StatusForbidden &&
 		d.secrets.IsValueFromSecret(d.endpoint.GetAPIKey()) &&
 		d.secrets.Refresh() {
-		return client.NewRetryableError(fmt.Errorf("%w: %s", errServer, resp.Status))
+		return false, client.NewRetryableError(newStatusError(errServer, resp))
 	} else if resp.StatusCode == http.StatusBadRequest ||
 		resp.StatusCode == http.StatusUnauthorized ||
 		resp.StatusCode == http.StatusForbidden ||
 		resp.StatusCode == http.StatusRequestEntityTooLarge {
 		tlmDropped.Inc()
-		return fmt.Errorf("%w: %s", errClient, resp.Status)
+		return false, newStatusError(errClient, resp)
 	} else if d.terminalLossOutput != nil && (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) {
-		return client.NewRetryableError(fmt.Errorf("%w: %s", errServer, resp.Status))
+		return false, client.NewRetryableError(newStatusError(errServer, resp))
 	} else if resp.StatusCode > http.StatusBadRequest {
-		return client.NewRetryableError(fmt.Errorf("%w: %s", errServer, resp.Status))
+		return false, client.NewRetryableError(newStatusError(errServer, resp))
 	}
 	d.pipelineMonitor.ReportComponentEgress(payload, d.destMeta.MonitorTag(), d.instanceID)
-	return nil
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices, nil
 }
 
 // markWaitingForCredential reports this destination as retrying without growing the backoff. It

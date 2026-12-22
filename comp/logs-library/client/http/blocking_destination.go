@@ -38,17 +38,21 @@ func NewBlockingDestination(endpoint config.Endpoint, contentType string, destMe
 
 // Send sends payload, bound to ctx, and returns once the intake answered or ctx is done.
 func (d *BlockingDestination) Send(ctx context.Context, payload *message.Payload) error {
-	err := d.destination.unconditionalSendWithContext(ctx, payload)
+	accepted, err := d.destination.sendOnce(ctx, payload)
 	if err != nil {
 		metrics.DestinationErrors.Add(1)
 		metrics.TlmDestinationErrors.Inc()
 		if errors.Is(err, errClient) {
 			metrics.DestinationLogsDropped.Add(d.destination.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.destination.host)
+			d.destination.drops.Drop(payload, dropReasonFor(err))
 		}
 		return err
 	}
 	metrics.LogsSent.Add(payload.Count())
 	metrics.TlmLogsSent.Add(float64(payload.Count()))
+	if accepted {
+		d.destination.drops.Delivered()
+	}
 	return nil
 }
