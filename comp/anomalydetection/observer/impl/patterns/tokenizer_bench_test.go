@@ -41,7 +41,6 @@ func BenchmarkTokenize(b *testing.B) {
 
 func BenchmarkTokenizePerShape(b *testing.B) {
 	for idx, line := range benchLines {
-		line := line
 		b.Run(fmt.Sprintf("shape=%d", idx), func(b *testing.B) {
 			t := NewTokenizer()
 			b.ReportAllocs()

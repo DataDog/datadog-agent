@@ -850,7 +850,7 @@ func TestInsertFileEvent_PatternAbsorbsVariants(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	count := stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
 		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
 	}
@@ -1100,7 +1100,7 @@ func TestInsertFileEvent_ReturnsLiveNodeAfterMerge(t *testing.T) {
 
 	count := stats.PathPatternConfig().MaxChildren + 1
 	var last *NodeBase
-	for i := 0; i < count; i++ {
+	for i := range count {
 		ev := newTestEvent("/data/" + strconv.Itoa(1000+i))
 		_, last = pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, nil, nil)
 	}
@@ -1123,7 +1123,7 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 	assert.False(t, stats.PathPatternConfig().Enabled)
 
 	count := DefaultPathPatternConfig().MaxChildren + 5
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
 		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
 	}
@@ -1151,7 +1151,7 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 func TestPathPatterns_InvalidUTF8Names(t *testing.T) {
 	at, pn := newPatternTestTree()
 	count := at.Stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
+	for i := range count {
 		insertTestPath(pn, "/tmp/\xff-"+strconv.Itoa(i), at.Stats, false)
 	}
 	at.FinalizePatterns()
@@ -1241,7 +1241,7 @@ func TestInsertFileEvent_MergesInRounds(t *testing.T) {
 	insert := func(name string) { insertTestPath(pn, "/data/"+name, at.Stats, false) }
 	firstRound := at.Stats.PathPatternConfig().MaxChildren + 1
 
-	for i := 0; i < firstRound; i++ {
+	for i := range firstRound {
 		insert(fixedAlnumName(i))
 	}
 	data := pn.Files["data"]
@@ -1391,8 +1391,12 @@ func newTestEvent(path string) *model.Event {
 
 // reloadFileNode round-trips fn through the profile protobuf encoding.
 func reloadFileNode(fn *FileNode) *FileNode {
-	encoded := fileActivityNodeToProto(fn, func(uint64) string { return "" })
-	return protoDecodeFileActivityNode(encoded, func(string) uint64 { return 0 })
+	// round-trip the image tag IDs, as the encoding of the whole tree
+	encoded := fileActivityNodeToProto(fn, tagEncoding{tagName: func(id uint64) string { return strconv.FormatUint(id, 10) }})
+	return protoDecodeFileActivityNode(encoded, func(tag string) uint64 {
+		id, _ := strconv.ParseUint(tag, 10, 64)
+		return id
+	})
 }
 
 func newTestDirOpen(path string) *model.Event {

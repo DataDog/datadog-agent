@@ -154,7 +154,7 @@ func (w *timeSamplerWorker) processBatch(ms []metrics.MetricSample) {
 	tlmProcessed.Add(float64(len(ms)), shard, "dogstatsd_metrics")
 	t := timeNowNano()
 
-	for i := 0; i < len(ms); i++ {
+	for i := range ms {
 		w.sampler.sample(&ms[i], t, w.tagFilterList)
 	}
 	w.metricSamplePool.PutBatch(ms)

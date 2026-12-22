@@ -133,13 +133,12 @@ pub(crate) fn resolve_ipc_cert_file_path(
 
 /// Matches `IsEnc` in `comp/core/secrets/utils`.
 fn reject_secret_handle(setting: &str, value: Option<String>) -> Result<Option<String>> {
-    if let Some(value) = &value {
-        let trimmed = value.trim_matches([' ', '\t']);
-        if trimmed.starts_with("ENC[") && trimmed.ends_with(']') {
-            anyhow::bail!(
-                "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
-            );
-        }
+    if let Some(value) = &value
+        && crate::agent_yaml::is_secret_handle(value)
+    {
+        anyhow::bail!(
+            "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
+        );
     }
     Ok(value)
 }
@@ -389,6 +388,26 @@ LANG=en_US.UTF-8
             ],
         );
         assert_eq!(path.unwrap(), cert_in(&config_dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_cert_refuses_a_fifo_config_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("datadog.yaml");
+        crate::test_helpers::make_fifo(&config);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(resolve_ipc_cert_file_path(&config, |_| None));
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reading a FIFO config must not wait for a writer")
+            .expect_err("a FIFO config must not guess the path");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::InvalidInput),
+            "{err:#}"
+        );
     }
 
     #[test]

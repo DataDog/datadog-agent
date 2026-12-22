@@ -43,6 +43,8 @@ go_library(
         "pod_service_watcher.go",
         "scheduler.go",
         "scoped_anomaly_scorer.go",
+        "scoped_anomaly_scorer_hooks_prod.go",
+        "scoped_anomaly_scorer_hooks_test_support.go",
         "service_cache.go",
         "stable_pipeline.go",
         "stateview.go",

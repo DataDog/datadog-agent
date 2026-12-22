@@ -48,7 +48,7 @@ import (
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
 	auditorfx "github.com/DataDog/datadog-agent/comp/logs/auditor/fx"
 	integrationsimpl "github.com/DataDog/datadog-agent/comp/logs/integrations/impl"
-	"github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
+	inventoryagent "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
 	inventoryagentmock "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/mock"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	compressionfx "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
@@ -212,7 +212,7 @@ func (suite *AgentTestSuite) TestTruncateLogOriginAndService() {
 	defer fd.Close()
 
 	// Write 10 long lines that exceed the max_message_size
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		fd.WriteString("1235678912345\n")
 	}
 	suite.NoError(fd.Sync())

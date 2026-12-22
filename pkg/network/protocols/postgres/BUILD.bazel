@@ -6,28 +6,15 @@ go_library(
     srcs = [
         "model_linux.go",
         "operations.go",
-        "pgx_testclient.go",
         "protocol.go",
-        "server.go",
         "stats_linux.go",
         "statskeeper.go",
         "telemetry.go",
-        "testutils.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres",
     tags = ["manual"],
     visibility = ["//visibility:public"],
-    deps = [
-        "//pkg/network/protocols/http/testutil",
-        "//pkg/util/testutil",
-        "//pkg/util/testutil/docker",
-        "@com_github_jackc_pgx_v5//:pgx",
-        "@com_github_jackc_pgx_v5//pgxpool",
-        "@com_github_stretchr_testify//require",
-        "@com_github_uptrace_bun//:bun",
-        "@com_github_uptrace_bun_dialect_pgdialect//:pgdialect",
-        "@com_github_uptrace_bun_driver_pgdriver//:pgdriver",
-    ] + select({
+    deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
             "//pkg/network/config",

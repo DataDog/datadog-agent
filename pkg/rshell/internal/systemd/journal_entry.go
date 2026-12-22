@@ -74,7 +74,7 @@ func (f *journalFileView) entryObjectAt(offset uint64) (journalEntryObject, erro
 		items:         make([]journalEntryItem, 0, int(itemCount)),
 	}
 	copy(entry.bootID[:], contents[40:56])
-	for index := uint64(0); index < itemCount; index++ {
+	for index := range itemCount {
 		position := uint64(journalEntryHeaderSize) + index*itemSize
 		item := journalEntryItem{}
 		if f.header.compact() {
@@ -225,10 +225,7 @@ func (f *journalFileView) entryOffsetsForData(data journalDataObject) (*journalE
 		if err != nil {
 			return nil, err
 		}
-		count := array.capacity
-		if count > remaining {
-			count = remaining
-		}
+		count := min(array.capacity, remaining)
 		iterator.segments = append(iterator.segments, journalEntryArraySegment{array: array, count: count})
 		remaining -= count
 		if remaining == 0 {

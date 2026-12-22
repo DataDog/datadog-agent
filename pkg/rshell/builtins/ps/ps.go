@@ -194,7 +194,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 func parsePIDs(s string) ([]int, error) {
 	// Reject empty comma-separated segments: consecutive commas, leading or
 	// trailing comma (e.g. "1,,2", ",1", "1,") are invalid PID lists.
-	for _, seg := range strings.Split(s, ",") {
+	for seg := range strings.SplitSeq(s, ",") {
 		if strings.TrimSpace(seg) == "" {
 			return nil, fmt.Errorf("invalid PID list: %s", s)
 		}

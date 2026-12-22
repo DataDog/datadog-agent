@@ -233,7 +233,7 @@ func TestMakeFxAwareProvides(t *testing.T) {
 	require.Equal(t, expectFields, getFieldNames(provides))
 
 	// make a struct that adds the fx.Out field
-	fxAwareProv := makeFxAwareProvides(reflect.ValueOf(provides), reflect.TypeOf(fxProvides1{})).Interface()
+	fxAwareProv := makeFxAwareProvides(reflect.ValueOf(provides), reflect.TypeFor[fxProvides1]()).Interface()
 	expectFields = []string{"Out", "First"}
 	require.Equal(t, expectFields, getFieldNames(fxAwareProv))
 }
@@ -267,39 +267,39 @@ func TestMakeFxAwareProvidesForCompoundResult(t *testing.T) {
 }
 
 func TestConstructFxAwareStruct(t *testing.T) {
-	typ, err := constructFxAwareStruct(reflect.TypeOf(requires1{}), false)
+	typ, err := constructFxAwareStruct(reflect.TypeFor[requires1](), false)
 	require.NoError(t, err)
 	expectFields := []string{"In", "First"}
 	require.Equal(t, expectFields, getFieldNames(typ))
 
-	typ, err = constructFxAwareStruct(reflect.TypeOf(provides1{}), true)
+	typ, err = constructFxAwareStruct(reflect.TypeFor[provides1](), true)
 	require.NoError(t, err)
 	expectFields = []string{"Out", "First"}
 	require.Equal(t, expectFields, getFieldNames(typ))
 }
 
 func TestConstructFxAwareStructCompoundResult(t *testing.T) {
-	typ, err := constructFxAwareStruct(reflect.TypeOf(provides3{}), true)
+	typ, err := constructFxAwareStruct(reflect.TypeFor[provides3](), true)
 	require.NoError(t, err)
 	expectFields := []string{"Out", "A", "B", "C"}
 	require.Equal(t, expectFields, getFieldNames(typ))
 }
 
 func TestConstructFxAwareStructWithScalarField(t *testing.T) {
-	typ, err := constructFxAwareStruct(reflect.TypeOf(provides4{}), true)
+	typ, err := constructFxAwareStruct(reflect.TypeFor[provides4](), true)
 	require.NoError(t, err)
 	expectFields := []string{"Out", "C", "F"}
 	require.Equal(t, expectFields, getFieldNames(typ))
 }
 
 func TestConstructFxAwareStructWithLifecycle(t *testing.T) {
-	typ, err := constructFxAwareStruct(reflect.TypeOf(requiresLc{}), false)
+	typ, err := constructFxAwareStruct(reflect.TypeFor[requiresLc](), false)
 	require.NoError(t, err)
 	expectFields := []string{"In", "Lc"}
 	require.Equal(t, expectFields, getFieldNames(typ))
 	// ensure the fx-aware struct uses fx types
-	require.Equal(t, typ.Field(0).Type, reflect.TypeOf(fx.In{}))
-	require.Equal(t, typ.Field(1).Type, reflect.TypeOf((*compdef.Lifecycle)(nil)).Elem())
+	require.Equal(t, typ.Field(0).Type, reflect.TypeFor[fx.In]())
+	require.Equal(t, typ.Field(1).Type, reflect.TypeFor[compdef.Lifecycle]())
 }
 
 func TestInvalidPrivateOutput(t *testing.T) {
@@ -577,8 +577,8 @@ func getFieldNames(it interface{}) []string {
 		return nil
 	}
 	fields := make([]string, 0, typ.NumField())
-	for i := 0; i < typ.NumField(); i++ {
-		fields = append(fields, typ.Field(i).Name)
+	for field := range typ.Fields() {
+		fields = append(fields, field.Name)
 	}
 	return fields
 }

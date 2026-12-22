@@ -2,6 +2,1776 @@
 Release Notes
 =============
 
+.. _Release Notes_7.87.0:
+
+7.87.0
+======
+
+.. _Release Notes_7.87.0_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-22
+
+- Please refer to the `7.87.0 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7870>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.87.0_Upgrade Notes:
+
+Upgrade Notes
+-------------
+
+- Autodiscovery check and logs configs that use ``%%env_*%%`` to reference an
+  environment variable bound to an Agent setting holding credentials, such as
+  ``%%env_DD_API_KEY%%``, are now rejected. Other environment variables,
+  including ones bound to non-sensitive Agent settings like
+  ``DD_KUBERNETES_KUBELET_HOST``, resolve as before. To keep resolving a
+  sensitive one, list it in ``ad_allowed_env_vars`` along with every other
+  environment variable your configs use, since that list then becomes the
+  only one allowed.
+
+- Agent version 7.88.0 will re-enable hybrid post-quantum TLS key exchange
+  (ML-KEM) by default. The larger TLS ClientHello can span several TCP
+  segments, and some firewalls and intrusion prevention systems block it
+  when a ``drop`` or ``reject`` rule applies to the first segment before
+  the complete ClientHello is received. On affected networks, the upgraded
+  Agent cannot connect to Datadog. Before you upgrade, see
+  `Post-quantum TLS key exchange <https://docs.datadoghq.com/agent/configuration/network/#post-quantum-tls-key-exchange>`__.
+
+- APM: ``apm_config.replace_tags`` (``DD_APM_REPLACE_TAGS``) rules can no longer
+  change the ``env`` of a span, because the Agent uses it for sampling and stats.
+  Rules named ``env`` are ignored, with an error logged at startup, and ``*``
+  rules skip the span ``env``. If you set or renamed the env with a replace
+  rule, set the env in the tracer instead.
+
+- DDOT (Datadog Distribution of OpenTelemetry Collector): when the
+  OpenTelemetry Agent runs in standalone mode (``DD_OTEL_STANDALONE=true``)
+  on Kubernetes, it now collects the pods used for Kubernetes tag
+  enrichment from the Kubernetes API server by default, watching only the
+  pods scheduled on its own node, instead of from the kubelet. Its service
+  account needs ``get``, ``list`` and ``watch`` on ``pods``, and one of the
+  ``K8S_NODE_NAME``, ``DD_KUBERNETES_KUBELET_NODENAME`` or
+  ``OTEL_K8S_NODE_NAME`` environment variables must hold the node name,
+  which the OpenTelemetry and Datadog Helm charts and the Operator
+  populate. The kubelet is no longer contacted by default for anything
+  else either: without ``DD_HOSTNAME``, the hostname no longer falls back to
+  the kubelet when none of these environment variables is set, and the
+  cluster name, the Kubernetes distribution tag and the node annotation host
+  aliases are no longer looked up from the node, which the OpenTelemetry
+  Agent only reads through the Cluster Agent (``cluster_agent.enabled``).
+  ``DD_CLUSTER_NAME``, the
+  cloud provider, and the ``k8s.cluster.name`` attribute of the collector's
+  telemetry resource still give the cluster name. To keep the previous
+  behavior, set ``use_kubelet_collector: true`` in the ``dogtel`` extension
+  (``otelcollector.standalone.use_kubelet_collector`` in ``datadog.yaml``).
+
+- GPU Monitoring: when ``gpu_monitoring.configure_cgroup_perms`` is enabled, system-probe now
+  re-applies the GPU device permissions of the Agent every ``gpu_monitoring.cgroup_reapply_interval``
+  (30 seconds by default), instead of at startup and once more 30 seconds later, so that the Agent
+  regains access to the GPUs after its container restarts or after a ``systemctl daemon-reload``.
+  ``gpu_monitoring.cgroup_reapply_infinitely`` now defaults to ``true``; set it to ``false`` for the
+  previous behavior. On cgroup v1, only the NVIDIA device major 195 is allowed, as before.
+
+- GPU Monitoring: with ``gpu_monitoring.configure_cgroup_perms``, system-probe now only configures the
+  device permissions of the Agent next to it (for example the Agent container of the same pod), not of
+  every Agent process on the node.
+
+- GPU: XID events no longer have the ``nvlink_link_id`` tag; use ``nvlink_port`` (1-based).
+  The ``memory_location`` tag on XID 94 and 95 events is now ``sram`` or ``device_memory``.
+
+- The ``statsd_metric_blocklist`` and ``statsd_metric_blocklist_match_prefix`` settings are
+  now formally deprecated in favor of ``metric_filterlist`` and
+  ``metric_filterlist_match_prefix``. Configurations using only the deprecated names continue
+  to work. If both old and new names are configured, ``metric_filterlist`` takes precedence;
+  keep only ``metric_filterlist`` to avoid ambiguity.
+
+- Container image SBOM scans read the image layers in place by default:
+  ``sbom.container_image.overlayfs_direct_scan`` now defaults to ``true``.
+  This affects Agents with ``sbom.container_image.enabled`` that left the
+  setting unset. The Agent reads the layer directories of the Docker
+  ``overlay2`` storage driver, the containerd snapshotter and CRI-O, which
+  a containerized Agent finds under ``/host``, or ``HOST_ROOT``, when the
+  runtime storage is mounted there read-only, for example
+  ``/var/lib/containerd`` at ``/host/var/lib/containerd``. The Datadog Helm
+  chart and Operator mount it when ``uncompressedLayersSupport`` is enabled,
+  the Helm chart's default. The Agent exports a Docker or containerd image
+  whose layers it cannot read, or a containerd image that neither the
+  default snapshotter nor nydus unpacked, to a temporary file and scans the
+  export, as it did before, and logs a warning once. CRI-O images, which
+  only the in-place scan reads, get SBOMs without further configuration.
+  The SBOMs of images scanned in place carry ``scan_method:overlayfs`` in
+  place of ``scan_method:tarball``. Queries, monitors and dashboards that
+  filter these SBOMs on ``scan_method:tarball`` stop matching them. To
+  export every Docker and containerd image as before, set
+  ``sbom.container_image.overlayfs_direct_scan`` to ``false``.
+
+- Container image SBOM scans read containerd images in place, from the
+  snapshotter directories, where ``sbom.container_image.use_mount`` mounted
+  each image. Earlier Agents ran this mount scan where the Datadog Helm
+  chart or the Datadog Operator set ``use_mount``: the chart sets it with
+  container image SBOMs enabled and its default
+  ``uncompressedLayersSupport``, and the Operator when
+  ``uncompressedLayersSupport`` is enabled, unless ``overlayFSDirectScan``
+  is set. The Agent reads the snapshotter directories under
+  ``/host/var/lib/containerd``, which both mount read-only. The SBOMs of
+  these images carry ``scan_method:overlayfs`` in place of
+  ``scan_method:filesystem``, and record the image layer of each package.
+  Queries, monitors and dashboards that filter these SBOMs on
+  ``scan_method:filesystem`` stop matching them.
+  When ``sbom.container_image.overlayfs_direct_scan`` is ``false``, the
+  Agent exports these images instead.
+
+- On Windows, an MSI upgrade or repair run without ``DDAGENTUSER_NAME`` now
+  stops with an error when the Agent account recorded by the previous
+  installation is not the account the Datadog Agent service runs as. This
+  affects hosts where the service account was changed outside the installer,
+  for example with ``sc.exe config datadogagent obj= LocalSystem``.
+  Pass ``DDAGENTUSER_NAME`` on the ``msiexec`` command line with the account
+  the service should run as. For hosts whose recorded account contains an
+  old computer name, the error now identifies a possible rename and suggests
+  which ``DDAGENTUSER_NAME`` to pass.
+  Fleet Automation upgrades are not affected.
+
+- If you maintain a custom Windows integration that writes data under
+  ``HKLM\SOFTWARE\Datadog\Datadog Agent``, update it before upgrading:
+  the Agent user is no longer granted write access to that registry key.
+  Check your integration for writes to this location and store persistent
+  state using the `Agent persistent cache <https://datadoghq.dev/integrations-core/base/persistent-cache/>`_ instead.
+
+
+.. _Release Notes_7.87.0_New Features:
+
+New Features
+------------
+
+- Added the ``postgresql``, ``mysql``, ``nginx``, ``kafkametrics``,
+  ``sqlserver``, ``apache``, ``iis``, ``haproxy`` and ``apachespark``
+  receivers to the Datadog OpenTelemetry Collector (DDOT) manifest, enabling
+  collection of infrastructure metrics from these databases, web servers,
+  message brokers and application frameworks in standalone DDOT deployments.
+  The ``iis`` receiver only collects on Windows.
+
+- GPU monitoring: the ``amd_gpu`` check now reports the ECC errors of AMD
+  GPUs, counted since the amdgpu driver loaded (on a virtual function, the
+  counts come from the host and survive guest driver reloads):
+  ``gpu.errors.ecc.uncorrected.total``, ``gpu.errors.ecc.corrected.total``
+  and the new AMD-only ``gpu.errors.ecc.deferred.total``, which match the
+  totals of ``amd-smi metric --ecc``.
+
+- GPU monitoring: on AMD Instinct GPUs (Linux 6.19+ or a recent
+  amdgpu-dkms), the ``amd_gpu`` check now reports XGMI throughput
+  (``gpu.xgmi.throughput.data.*``), PCIe replays
+  (``gpu.pci.replay_counter``) and the ``sw_power_cap``,
+  ``sw_thermal_slowdown`` and ``hw_slowdown`` throttle reasons, as
+  the fraction of the interval spent throttled.
+  ``gpu.gr_engine_active``, ``gpu.sm_active`` and ``gpu.dram_active``
+  become averages over the collection interval.
+
+- GPU monitoring: on AMD Instinct GPUs (Linux 6.19+ or a recent
+  amdgpu-dkms), the ``amd_gpu`` check now reports VR and HBM thermal
+  throttling (``gpu.clock.throttle_reasons.vr_thermal_slowdown`` and
+  ``gpu.clock.throttle_reasons.hbm_thermal_slowdown``), as the fraction
+  of the interval spent throttled, and the PCIe link recovery and NAK
+  counts (``gpu.pci.recovery_counter``, ``gpu.pci.nak_sent_counter``
+  and ``gpu.pci.nak_received_counter``).
+
+- APM: The trace-agent adds an ``/ai_guard/proxy/`` endpoint that forwards AI Guard
+  SDK evaluations to ``api.<site>`` with the Agent's API key and application key.
+  It is only registered, and listed in ``/info``, when both the Agent's API key and
+  ``app_key`` are set, and only
+  accepts ``GET`` and ``POST`` requests to the AI Guard API (``/api/v2/ai-guard/``).
+  This lets services instrumented with Single Step Instrumentation use AI Guard
+  without any Datadog credential. A rotated ``app_key`` is picked up without restarting
+  the Agent; adding one to an Agent that started without it still requires a restart.
+
+- APM : native v1 trace chunks can now override the payload-level ``env`` and
+  ``app_version`` through the string chunk attributes ``env`` and ``version``.
+  When set, the Agent uses the chunk-level values for that chunk in sampling and
+  stats. Before forwarding, it normalizes the chunk ``env`` and drops empty or
+  non-string ``env`` and ``version`` attributes. Chunks without these
+  attributes, and payloads converted from older formats, keep using the
+  payload-level values.
+
+- ``metric_tag_filterlist`` now also filters tags from count, monotonic count
+  and histogram bucket metrics submitted by checks.
+
+- Add delegated authentication (Workload Identity Federation) support for cluster-agent
+  dual shipping. A ``DELA[...]`` directive can now be used in place of a static API key in
+  ``orchestrator_explorer.orchestrator_additional_endpoints`` (or the backward-compatible
+  ``process_config.orchestrator_additional_endpoints``) and in the event-platform
+  ``additional_endpoints`` settings (container image, container lifecycle, kubeactions,
+  event management, config-files discovery, SBOM, software inventory, and the other
+  event-platform pipelines); the agent resolves it to an auto-refreshed intake key and
+  dual-ships those payloads once the credential is available. This also enables delegated
+  authentication for the event-platform settings in any agent that runs those pipelines,
+  not only the cluster-agent.
+
+- CNM: Add ``network_config.enable_netns_container_attribution`` (disabled by default, Linux
+  only). When enabled, a socket that an allowlisted proxy, such as Istio ambient's ``ztunnel``,
+  creates inside another pod's network namespace is attributed to the container that owns that
+  namespace instead of the proxy, and loses the proxy's service, env, version, and process tags.
+  Only sockets on the mesh tunnel's ports are moved, set with
+  ``network_config.netns_container_attribution_ports`` (default ``15008``, Istio's HBONE port;
+  an empty or invalid list falls back to the default); the proxy's other legs inside the pod
+  duplicate the application's own sockets and stay on the proxy. Owners are matched by image
+  short name, set with ``network_config.netns_container_attribution_owner_images`` (default
+  ``ztunnel``). A socket is moved only when the namespace has exactly one application
+  container, so pods with several stay on the proxy. Helper containers, matched by Kubernetes
+  container name and set with ``network_config.netns_container_attribution_ignored_containers``
+  (default ``vault-agent``, ``vault-agent-init``, and ``cloud-sql-proxy``), don't count as
+  application containers, but a helper running alone in its pod is the target. Helpers' own
+  sockets keep their container. The feature requires process event monitoring; without it,
+  system-probe logs a warning and does nothing.
+
+- Workload Protection now exposes executable file capabilities in Linux
+  execution events and process contexts. The permitted and inheritable sets
+  and the file effective bit are reported separately from capabilities used
+  by the process, helping identify binaries that can be affected by dropping
+  container capabilities. Kernel-side collection is best effort on kernels
+  4.14 and later. Processes already running at startup, or resolved through
+  the procfs fallback, report the executable's current file capabilities.
+
+- CWS: SECL rules can now read an environment variable of a process by name
+  with the new ``process.env`` field, also available as ``exec.env``,
+  ``process.parent.env`` and ``process.ancestors.env``. For example,
+  ``exec.env["LD_PRELOAD"] != ""`` matches a variable set to a value, and
+  ``"LD_PRELOAD" in exec.env`` matches a variable that is set, even to an
+  empty value. Linux only.
+
+- Support DELA directives in Agent self-telemetry and network packet capture
+  additional endpoints. Destinations use resolved and rotated API keys without
+  restarting the Agent. Telemetry skips pending destinations; packet capture
+  retains its existing upload error behavior for pending reliable destinations.
+
+- The Agent can now collect container logs on Amazon ECS Managed Instances
+  when it runs as a managed daemon. It reads the logs of containers that use the
+  ``json-file`` log driver from the log driver volume mounted into the Agent
+  container at ``/var/log/ecs/json-file``, and tags them with the container's
+  ECS task, service, and cluster information. To enable it, set
+  ``logs_enabled`` and ``logs_config.container_collect_all`` to ``true``, or
+  configure the logs of each container with Autodiscovery labels.
+
+- Fleet Automation can now deploy configuration changes to macOS hosts. A configuration
+  deployment can be started, promoted and stopped from Fleet Automation, and is reverted
+  automatically if the Agent fails with the new configuration or the deployment is not
+  promoted in time. Agent upgrades through Fleet Automation are not yet supported on macOS.
+
+- On macOS, the Fleet installer daemon runs when ``remote_updates`` (default ``true``) and remote
+  configuration are enabled. To turn it off, set ``remote_updates: false`` in ``datadog.yaml``
+  and restart the ``com.datadoghq.installer`` LaunchDaemon.
+
+- GPU monitoring: AMD GPU metrics now carry the ``gpu_index`` tag, the
+  GPU index that ``amd-smi`` reports. A GPU split into compute
+  partitions takes the index of its first partition, since
+  ``amd-smi`` numbers every partition. The tag is omitted when the KFD
+  topology (``/sys/class/kfd``) is not fully readable.
+
+- GPU monitoring: add preliminary support for Google Cloud TPUs. A new ``tpu``
+  check reads TensorCore, memory bandwidth, duty cycle and HBM metrics and
+  reports them with the GPU metric names: on GKE from the TPU device plugin,
+  tagged with the pods using each chip, and on TPU VMs from the TPU host
+  services. Enable it with
+  ``gpu.tpu.enabled: true`` alongside ``gpu.enabled: true``; the Agent does not
+  need a RuntimeClass or device access on TPU nodes. Hosts with TPUs get the
+  ``gpu_host:true`` host tag only when TPU collection is enabled, and the
+  NVIDIA GPU check stays idle on them.
+
+- The NDM connectivity check now runs over the shared network device probing
+  implementation. One unreachable address no longer discards the results of
+  the addresses probed alongside it.
+
+- Added network device discovery, which sweeps the IP ranges it is given and
+  reports the devices it finds to Network Device Monitoring. The ranges are
+  delivered over Remote Configuration, so no Agent configuration change is
+  needed, and each range names the protocols to scan it with. Discovery is
+  report-only: it never schedules a check, so discovered devices are surfaced
+  for review rather than monitored automatically. It is disabled by default
+  and turned on with ``network_devices.discovery.enabled``.
+
+- A network device discovery range can be swept on request through the
+  ``triggerNdmDiscovery`` private action, rather than waiting for its next
+  scheduled run.
+
+- [netflow] Add per-interface traffic entropy for NetFlow. It is off by default and
+  still under development. When ``network_devices.netflow.entropy.enabled`` is true,
+  the Agent computes the Shannon entropy of each exporter interface's traffic across
+  peers (source IPs for ingress, destination IPs for egress) in fixed windows, and
+  sends it as ``datadog.netflow.entropy.*`` metrics weighted by bytes, packets and
+  records, each with a normalized version from 0 to 1.
+
+- On Windows and macOS, the ``network`` check now reports the
+  ``system.net.iface.up``, ``system.net.iface.speed`` and
+  ``system.net.iface.mtu`` gauges for each network interface.
+  ``system.net.iface.speed`` is the negotiated link speed of Ethernet
+  interfaces, in Mbps. It is not reported for other interfaces, such as Wi-Fi,
+  whose link rate is ``system.wlan.txrate``.
+  The gauges are tagged with ``iface``, ``iface_type`` (``ethernet``,
+  ``wifi``, ``cellular``, ``loopback``, ``tunnel``, ``virtual`` or
+  ``other``), and with ``vlan_id`` when the interface reports it.
+  ``system.net.iface.speed`` is also tagged with ``duplex`` when the
+  interface reports it. The check also adds an
+  ``interfaces`` entry to its inventory metadata with each interface's type,
+  MAC address, MTU, duplex and VLAN ID, its description, permanent MAC
+  address and driver, and on macOS whether it is built in and its vendor and
+  model.
+
+- On macOS, the Go version of the ``network`` check can now be enabled with
+  ``use_networkv2_check: true``. It reports the same metrics as the Python
+  check, plus ``system.net.packets_in.drop`` and ``system.net.packets_out.drop``
+  and the interface gauges above. With ``collect_connection_state``, it also
+  counts the TCP connections in the ``SYN_RCVD``, ``FIN_WAIT_1``,
+  ``FIN_WAIT_2`` and ``CLOSED`` states, which the Python check left out.
+
+- [oracle] Add Oracle database schema collection for Oracle 12.2 and later.
+  The Agent can now collect metadata about containers/PDBs, schemas, tables,
+  views, columns, indexes, and constraints of the Oracle databases it
+  monitors, and emits it for Datadog products to consume. Schema collection
+  is disabled by default: set ``collect_schemas.enabled: true`` on an instance that
+  also has ``dbm: true`` or ``data_observability.enabled: true``.
+  Collection can be tuned and scoped down through additional ``collect_schemas.*``
+  options, such as table/column limits and include/exclude filters.
+
+- Support WIF enrollment for new Cluster Agent Private Action Runners.
+  Enrollment uses the primary intake WIF identity and requires PAR enrollment
+  permission on its mapping. Replicas share the runner identity through the
+  existing Kubernetes Secret.
+
+- Node Agent Private Action Runners can enroll using their primary intake
+  Workload Identity Federation (WIF) identity. When PAR self-enrollment and
+  primary intake WIF are configured, enrollment uses the matched intake mapping's
+  PAR permission instead of the intake API key. Failed enrollment does not fall
+  back to API-key enrollment.
+
+- Add Private Action Runner actions for Kubernetes HorizontalPodAutoscalers
+  (autoscaling/v2), Roles, ClusterRoles, and their bindings. Include their read
+  actions in the Cluster Agent default allowlist.
+
+- Add the opt-in ``private_action_runner.kubernetes_remediations_enabled`` setting to enable
+  a predefined set of Kubernetes remediation actions in the Agent's
+  Private Action Runner. The setting defaults to false and requires the
+  corresponding Kubernetes RBAC permissions.
+
+- Add delegated authentication (Workload Identity Federation) support for
+  process-agent dual shipping. A ``DELA[...]`` directive can now be used in
+  ``process_config.additional_endpoints`` in place of a static API key; the
+  process-agent resolves it to an auto-refreshed intake key and sends process
+  data to the second destination once the credential is available. System-probe
+  sends that use the same setting fail fast at startup when a directive cannot
+  be resolved by that process.
+
+- Add opt-in physical NVIDIA GPU inventory publication with
+  ``gpu.resources.enabled``. Inventory retention can be configured with
+  ``gpu.resources.ttl`` and defaults to 15 minutes.
+
+- Add delegated authentication (Workload Identity Federation) support for security-agent
+  dual shipping. A ``DELA[...]`` directive can now be used in place of a static API key in
+  ``runtime_security_config.endpoints.additional_endpoints`` (CWS events),
+  ``compliance_config.endpoints.additional_endpoints`` (compliance events), and
+  ``runtime_security_config.activity_dump.remote_storage.endpoints.additional_endpoints``
+  (activity-dump remote storage); the security-agent resolves it to an auto-refreshed intake
+  key and dual-ships those payloads to the second destination once the credential is
+  available. Directives placed in ``security-agent.yaml`` or delivered through fleet
+  policies are now picked up as well. When ``runtime_security_config.direct_send_from_system_probe``
+  or ``compliance_config.run_in_system_probe`` moves shipping into the system-probe process,
+  the agent warns at startup that delegated-auth directives in the affected settings cannot
+  be resolved by that process, and activity dumps skip a destination still waiting for its
+  key instead of sending it with an empty one.
+
+- Adds ``DD_SERVERLESS_AAS_EXTENSION_METADATA_ENABLED`` (default ``false``)
+  to opt the Azure App Services Extension into reporting cloud resource
+  metadata to Datadog.
+
+- When ``DD_SERVERLESS_INIT_METADATA_ENABLED`` is set, serverless-init
+  reports metadata for the resource it runs in. The supported resources are
+  Cloud Run services, Cloud Run (gen2) functions, Cloud Run jobs, Azure App
+  Service, Azure Function Apps, Azure Container Apps, and AWS Lambda MicroVM
+  instances. On AWS Lambda MicroVM, it also reports metadata each time an
+  instance resumes from a snapshot. serverless-init sends its first payload
+  when the resource identity is known, and it ignores
+  ``inventories_first_run_delay``. The new
+  ``DD_SERVERLESS_INIT_METADATA_RUNTIME`` setting
+  (``serverless.metadata_runtime``) sets the reported application runtime. It
+  takes priority over the detected runtime.
+
+- Add delegated authentication (Workload Identity Federation) support for trace-agent dual
+  shipping. A ``DELA[...]`` directive can now be used in place of a static API key in
+  ``apm_config.additional_endpoints``; the trace agent resolves it to an auto-refreshed
+  intake key and dual-ships traces and stats to the second destination once the credential
+  is available, adopting rotated keys as they are refreshed. Payloads for a destination
+  still waiting for its key are held while its queue has room, and dropped with a metric
+  once it is full, so the primary destination keeps shipping while the credential is
+  pending. Startup validation accepts a pending delegated-auth destination, so
+  ``apm_config.traces_send_to_main_endpoint: false`` with only delegated-auth additional
+  endpoints no longer fails the trace agent at startup.
+
+
+.. _Release Notes_7.87.0_Enhancement Notes:
+
+Enhancement Notes
+-----------------
+
+- Add datadog_requests_inflight and datadog_requests_parallel_limit for 
+  inflight datadog metric requests
+
+- GPU monitoring: the ``amd_gpu`` check now tags AMD GPU metrics with the
+  pods and containers using each GPU when the GPU is allocated through
+  Kubernetes Dynamic Resource Allocation (DRA) with the AMD GPU DRA driver
+  (``gpu.amd.com``), in addition to the AMD GPU device plugin.
+
+- APM: More efficient peer and primary tag extraction when calculating OTLP span metrics.
+
+- APM: The trace-agent error ``Cannot decode <version> traces payload`` now includes
+  the language, tracer version and Content-Length of the rejected request, to help
+  diagnose oversized, truncated or slow payloads.
+
+- APM : OTLP spans now carry the ``eks_cluster_arn`` tag when the resource sets
+  ``aws.eks.cluster.arn``, and the ``tablename`` tag when a span's
+  ``aws.dynamodb.table_names`` attribute names exactly one table. These are the
+  tag names used by Datadog tracers, so both kinds of spans can be queried with
+  the same tag. The OpenTelemetry attributes are unchanged. The ``tablename`` tag
+  also lets the ``peer.aws.dynamodb.table`` peer tag, used by APM stats, resolve
+  for OTLP DynamoDB spans.
+
+- Agents are now built with Go ``1.26.11``.
+
+- Agents are now built with Go ``1.26.12``.
+
+- Cloud Network Monitoring now resolves the packet tuples of NAT'd
+  connections for protocol classification from the eBPF conntracker's map,
+  instead of recording them on every egress packet, which lowers per-packet
+  overhead on hosts where the eBPF conntracker loads and protocol
+  classification is supported. Sharing is turned off automatically when
+  classification is unsupported or disabled, or when Cilium or Calico eBPF
+  maps are found, and can be turned off with
+  ``network_config.share_conntrack_nat_map: false``. While the map is
+  shared, conntrack entries of closed NAT'd connections are deleted one
+  collection later, so the other end of a connection between two processes
+  on the same host still finds its NAT translation when it closes; without
+  sharing, entries are deleted as soon as the first end's close is seen,
+  as before. The
+  conntracker's map holds every NAT'd flow on the host, so under heavy NAT
+  churn a connection's entry can be evicted, and that connection is then no
+  longer classified under its NAT'd tuple until it closes.
+
+- CSM Misconfigurations: the Kubernetes node configuration of an AKS node now
+  reports the ownership and permissions of ``/etc/kubernetes/azure.json``, for
+  the CIS AKS benchmark controls 3.1.3 and 3.1.4. Only the file's metadata is
+  collected, since the file holds the cluster credentials.
+
+- CSM Misconfigurations: the Kubernetes node configuration now reports the
+  ownership and permissions of the kubelet drop-in directory given to
+  ``--config-dir``, and of each ``.conf`` file the kubelet reads from it, for
+  the CIS Kubernetes benchmark control 4.1.11.
+
+- Workload Protection events from ECS Fargate tasks now include the ECS task
+  ID, which can also be used in rules with ``process.container.ecs_task_id``.
+
+- When Workload Protection is disabled, for example on hosts that only run
+  Cloud Network Monitoring, system-probe's event monitor now keeps in-flight
+  syscall context in an LRU hash map instead of task storage by default,
+  which lowers the per-syscall cost of its hooks. An explicit
+  ``event_monitoring_config.event_stream.use_syscall_task_storage`` setting is kept.
+
+- CWS: ``setsockopt`` events no longer hook ``release_sock``. The socket
+  family and protocol are now read in ``security_socket_setsockopt`` and the
+  attached filter in ``sk_attach_filter``, removing a kprobe/kretprobe pair
+  that ran on every socket lock release and lowering overhead on hosts with
+  high TCP traffic.
+
+- Data Streams Monitoring: the Data Streams event pipeline now buffers up to
+  500 messages by default instead of 100, so short bursts of events are less
+  likely to be dropped. A ``data_streams.forwarder.input_chan_size`` value
+  above 100 still sets the buffer size. When the buffer of any event platform
+  pipeline is full, the error now suggests setting ``input_chan_size`` above
+  the reported channel capacity.
+
+- The standalone ``otel-agent`` (DDOT) container image now includes the
+  ``secret-generic-connector``, so ``ENC[]`` secret handles can be resolved
+  with ``secret_backend_type`` (for example ``hashicorp.vault``,
+  ``aws.secrets`` or ``k8s.secrets``) without adding the binary to the
+  container yourself.
+
+- With the ``datadog.serializerexporter.NativeOTelHistograms`` feature gate on, DDOT
+  logs a warning at startup when ``metrics::histograms::mode`` is ``counters`` or
+  ``nobuckets``, or when ``metrics::histograms::send_aggregation_metrics`` is enabled.
+  With the gate on, OpenTelemetry histograms are sent as native histograms, so these
+  settings have no effect and no ``.bucket``, ``.count``, ``.sum``, ``.min`` or ``.max``
+  metrics are sent for histograms. Query the count, sum, min and max of the histogram
+  metric instead.
+
+- Added the ``dogstatsd_set_timing_unit`` setting (default ``false``).
+  Set it to ``true`` to attach the ``millisecond`` unit to
+  DogStatsD timing (``ms``) metrics.
+
+- Stop submitting individual zombie processes that are not using a GPU in standard and realtime process payloads.
+  Zombie processes remain included in parent-level zombie counts and rates unless zombie collection is disabled.
+
+- Add the ``process_config.enable_all_zombie_processes`` option, disabled by default.
+  When enabled, zombie processes that are not using a GPU are again submitted individually in process payloads, so existing monitors that rely on them keep working.
+  Use it for backward compatibility only, and only enable it when needed.
+  Setting ``process_config.ignore_zombie_processes`` to ``true`` takes precedence and excludes every zombie process.
+
+- Enable jemalloc by default in Linux Agent container images, including JMX
+  and FIPS variants, to reduce native memory fragmentation. To disable
+  jemalloc, override ``LD_PRELOAD`` with ``/opt/lib/nosys.so``.
+
+- gpu: Add the ``gpu.nvlink.link_up`` metric, which reports whether each NVLink port is up.
+
+- gpu: Send events when an NVLink port goes up or down, and when a GPU becomes available or unavailable.
+
+- The Agent now detects NVIDIA GPUs shared by the device plugin through
+  replication (time-slicing, MPS) on Kubernetes: the ``gpu_sharing_mode``
+  tag gains the ``time-slicing``, ``mps`` and ``unknown`` values on GPU
+  series, and the new ``gpu.device.sharing_replicas`` and
+  ``gpu.device.sharing_replicas_used`` metrics report the sharing factor
+  of each device and the number of replicas each container holds.
+
+- Add Agent Health telemetry for active issue instances, report delivery outcomes,
+  and resolved issues, grouped by issue type where applicable.
+
+- Reduce the Helm check's memory usage by retaining compact release summaries
+  instead of full Kubernetes ConfigMap and Secret payloads in its informer caches.
+
+- Host metadata payloads are now sent with jitter: each collection interval varies by up to 20%, and never
+  exceeds the configured interval. Agents that start at the same time no longer send their host metadata in
+  lockstep.
+
+- Reduce node Agent startup time by skipping endpoint slice checks in Autodiscovery
+  registration which is solely used by DCA.
+
+- Metadata payloads are now sent with jitter. After the first payload, or one triggered by a
+  refresh, the next one comes after a random delay between ``inventories_min_interval`` and
+  ``inventories_max_interval``; later payloads come up to 20% earlier than ``inventories_max_interval``.
+  Agents that start or are reconfigured at the same time no longer send their payloads in lockstep.
+  Payloads are never further apart than ``inventories_max_interval``.
+
+- The inventory checks metadata payload now reports at most 1000 logs sources per
+  logs source name (for example ``container_collect_all``), preferring sources that
+  are not in error. The number of sources left out is reported in the new
+  ``logs_metadata_truncated`` field. This limits the payload size on hosts with a
+  very large number of logs sources sharing the same name. The cap is set with
+  ``inventories_checks_max_logs_metadata_entries``.
+
+- The Agent inventory metadata payload now includes the
+  ``feature_infra_enabled`` and ``feature_autoscaling_cluster_enabled``
+  fields, reflecting the ``enable_payloads.series`` and
+  ``autoscaling.cluster.enabled`` configuration options.
+
+- Reduce the CPU and memory usage of the ``kubernetes_state_core`` check by
+  deriving the metric families it forwards from its configuration, instead
+  of filtering them through a hand-maintained deny list. The families the
+  check consumes, forwards, or uses for label joins are unchanged.
+
+- Reduce the CPU and memory usage of the ``kubernetes_state_core`` check by
+  pre-sizing the metric store result map and its family slices, which
+  removes repeated slice growth and map resizing during metric collection.
+
+- Reduce the CPU and memory usage of the ``kubernetes_state_core`` check by
+  caching the tag strings it builds from metric labels, so identical label
+  pairs are resolved only once per check run.
+
+- The macOS ``.dmg`` now ships the Datadog installer binary and uses it to write and load the
+  Agent's LaunchDaemons (process manager, Agent, system-probe and Agent Data Plane) on install
+  and upgrade. If the installer is missing or fails, the install fails, and running it again
+  picks up from there. The ``.plist.example`` copies of these LaunchDaemons are no longer
+  shipped under ``/opt/datadog-agent/etc``. The Agent LaunchDaemon now passes its configuration
+  directory, system-probe configuration path and PID file explicitly.
+  On upgrade, the ``.dmg`` now has the installed version's installer unload and remove the
+  LaunchDaemons it installed before the new version replaces it, and the macOS uninstall script
+  does the same before removing the Agent.
+
+- The macOS ``.dmg`` now also installs the Datadog installer daemon as the
+  ``com.datadoghq.installer`` LaunchDaemon, and links the installer as
+  ``/usr/local/bin/datadog-installer``. The daemon runs as root, keeps its
+  socket and task database in ``/opt/datadog-agent/run`` and logs to
+  ``/opt/datadog-agent/logs``. The macOS uninstall script removes it, along
+  with ``/opt/datadog-packages``.
+
+- On macOS 12.1 and later, network connections collected by Cloud Network
+  Monitoring with the NStat backend now carry the domain name each
+  connection was opened for, as recorded by macOS. Domains appear even
+  when the system's DNS traffic is encrypted or handled by a DNS proxy,
+  which packet capture cannot read. Applications that resolve names
+  themselves, such as a browser using its own secure DNS, are not covered.
+  Domains are reported only while DNS inspection is enabled.
+
+- On macOS, DNS monitoring now also reads the domain names in the DNS
+  traffic of the system's DNS servers on ports other than 53, such as
+  servers set by a file in ``/etc/resolver`` or by a VPN. The servers are
+  read from ``scutil --dns`` every 30 seconds. DNS statistics still cover
+  only the ports in ``network_config.dns_monitoring_ports``.
+
+- On macOS, DNS monitoring now captures the ports listed in
+  ``network_config.dns_monitoring_ports``. It previously captured port 53
+  only.
+
+- Agent metadata submissions now carry a ``DD-Payload-Type`` HTTP header
+  identifying the kind of payload (for example ``agent_metadata`` or
+  ``host_v5``), allowing intake to attribute payload sizes and errors
+  without decompressing the body.
+
+- Automatically extract the ``org.opencontainers.image.revision`` and
+  ``org.opencontainers.image.source`` container image annotations into the
+  ``git.commit.sha`` and ``git.repository_url`` tags, without requiring
+  ``container_image_annotations_as_tags``. The tags apply to container image
+  entities and to the containers using the image. Existing mappings of these
+  annotations to ``git.commit.sha`` and ``git.repository_url`` can be removed;
+  keeping them is harmless because duplicate tags are deduplicated.
+
+- Oracle monitoring reuses its main connection pool to collect full SQL text,
+  removing the extra connection previously used by the default driver.
+
+- Add the optional ``private_action_runner.domain_allowlist`` setting, a list
+  of hostnames, IP addresses and ``*.domain`` patterns that Private Action
+  Runner actions may reach, checked on every request and redirect. When it is
+  set, even to an empty list, requests to other domains fail and
+  ``private_action_runner.http_allowlist`` is ignored. When it is unset, HTTP
+  actions use ``http_allowlist`` and other actions reach any domain, as
+  before. GitLab, MongoDB and Temporal actions do not enforce it yet.
+
+- On startup with primary intake WIF and PAR self-enrollment enabled, the
+  Cluster Agent leader enrolls a replacement runner if the saved identity's
+  WIF organization or site differs from the configuration or is missing.
+  Followers wait for a matching identity in the shared Secret. Subsequent
+  restarts reuse that identity without depending on the intake API key.
+
+- When primary intake WIF and Private Action Runner self-enrollment are enabled,
+  the node Agent replaces a saved runner with a new WIF runner on startup if its
+  enrollment organization or site differs from the configuration or is missing.
+  The new identity is saved after successful enrollment and reused across restarts
+  and intake API-key rotations. Failed enrollment leaves the saved identity intact.
+
+- Add ``private_action_runner.api_key`` and ``private_action_runner.site`` to
+  enroll and run Private Action Runner against a different Datadog site from
+  the main Agent.
+
+- On Debian hosts that use SysV init, and on hosts that use Upstart, the Agent now starts ``dd-procmgrd`` with the core Agent. When the DDOT extension is installed, ``dd-procmgrd`` also runs it.
+  
+  The process manager is on by default. To turn it off at install or upgrade, set ``DD_PROCESS_MANAGER_ENABLED=false``. An upgrade that does not set the variable turns it back on. To keep it off across upgrades, set ``DATADOG_ENABLED=no`` in ``/etc/default/datadog-agent-procmgr``.
+
+- Reduced Log Agent CPU usage.
+
+- Release ``datadog-apm-library-httpd`` in the fleet installer, with
+  default version ``1``. When APM instrumentation is enabled, it is
+  installed if ``DD_APM_INSTRUMENTATION_LIBRARIES`` lists ``httpd``,
+  is ``all``, or is empty.
+
+- The restricted shell is now maintained and built in the Agent repository.
+  It remains available to Go consumers as
+  ``github.com/DataDog/datadog-agent/pkg/rshell``.
+
+- The restricted shell library can preview local and remote script
+  authorization without executing the script.
+
+- Host SBOMs now carry a ``ccrid`` field holding the Canonical Cloud Resource
+  ID of the host. The CCRID is left empty when the host does not run on a
+  supported cloud provider or when ``collect_ccrid`` is disabled.
+
+- The check that the disk holds 20% more than the size of a container image
+  now runs right before an SBOM scan exports the image, and measures the
+  filesystem that receives the export. Scans that read the image layers in
+  place skip it.
+
+- SBOMs report the licenses that JAR files declare in their embedded
+  ``pom.xml``, and the versions of Go binaries built with ``-trimpath``,
+  which they read from the symbol table of the binary.
+
+- The SBOMs of Bottlerocket hosts give package versions with their release,
+  such as ``1:1.7.25-1.1740525475.e3a5862c.br1`` for containerd.
+
+- SBOMs report the vendor of each Java runtime, which they read from the
+  ``release`` file of its Java home, as the component supplier. They mark
+  the JDK packages of Adoptium, Azul, Corretto, BellSoft and Oracle as
+  third-party, and report the runtime and the jars these packages install
+  under ``/usr/lib/jvm``.
+
+- serverless-init now adds the ``env``, ``service``, and ``version`` tags to
+  the enhanced instance and replica metrics, such as
+  ``gcp.run.container.enhanced.instance``. You can now group dashboards and
+  route alerts on these metrics by service, the same as other enhanced metrics.
+
+- [snmp-traps] The bundled traps database now resolves nine more FortiGate traps
+  from FORTINET-FORTIGATE-MIB, such as ``fgTrapBfd``, ``fgTrapIppool`` and
+  ``fgTrapInterface``, so these traps are reported with their trap and variable
+  names instead of raw OIDs.
+
+- [snmp-traps] The bundled traps database now resolves traps from HUAWEI-PORT-MIB,
+  HUAWEI-GTL-MIB, and HUAWEI-IMA-MIB, so these Huawei traps are reported with
+  their trap and variable names instead of raw OIDs.
+
+- Support container metrics for gVisor (runsc) containers using containerd.
+  Their stats are now collected from containerd or the kubelet instead of
+  the host cgroups, which gVisor leaves empty.
+
+- YAML errors in ``datadog.yaml`` are now reported in a dedicated
+  ``Config File Error`` section of ``agent status`` and in the Datadog Agent
+  Manager, instead of only appearing as a single line above the output. The
+  message names the offending file, quotes the offending line with surrounding
+  context, and states explicitly when the file could not be parsed at all and
+  none of its settings are in effect. Files that parse only because duplicate
+  keys were resolved to the last value are also reported.
+
+- Reduced the CPU usage and memory allocations of the Agent on Linux.
+  The Agent no longer rescans the cgroup filesystem, up to once per second,
+  when tagging metrics, service checks and events that carry no container
+  information, such as those sent by checks.
+
+- Upgrade OpenTelemetry Collector dependencies from v0.163.0 to v0.164.0
+  (core v1.69.0 to v1.70.0, k8sattributesprocessor v1.2.0 to v1.3.1).
+  
+  See the full upstream changelogs:
+  
+  - collector-contrib
+    `v0.164.0 <https://github.com/open-telemetry/opentelemetry-collector-contrib/releases/tag/v0.164.0>`__
+  - collector core
+    `v0.164.0 <https://github.com/open-telemetry/opentelemetry-collector/releases/tag/v0.164.0>`__
+
+- Upgrade OpenTelemetry Collector dependencies from v0.164.0 to v0.165.0
+  (contrib v0.164.1 to v0.165.1, core v1.70.0 to v1.71.0,
+  k8sattributesprocessor v1.3.1 to v1.4.1).
+  
+  See the full upstream changelogs:
+  
+  - collector-contrib
+    `v0.165.1 <https://github.com/open-telemetry/opentelemetry-collector-contrib/releases/tag/v0.165.1>`__
+  - collector core
+    `v0.165.0 <https://github.com/open-telemetry/opentelemetry-collector/releases/tag/v0.165.0>`__
+
+- The ``workloadmeta.notifications_sent`` telemetry counter is now collected by
+  default in agent telemetry (COAT) and gains a ``dropped_event`` boolean tag.
+  Together with the existing ``subscriber_name`` and ``status`` tags, this makes
+  it possible to tell apart subscribers experiencing genuine data loss (events
+  dropped because the subscriber was not reading its channel) from those that
+  only acknowledged slowly, so issues such as missed Autodiscovery
+  configurations on busy nodes can be pinpointed directly from reported telemetry.
+
+
+.. _Release Notes_7.87.0_Known Issues:
+
+Known Issues
+------------
+
+- On Windows nodes, the kubelet check reports ``kubernetes.memory.usage`` only
+  when the container runtime provides container memory usage to the kubelet,
+  which containerd does from version 2.2. With older runtimes, use
+  ``container.memory.usage``, which the Agent reads from the container runtime.
+
+- ``otel-agent flare`` has these known limitations:
+  
+  - In the gateway deployment of the Datadog Helm chart, the ``ddflare`` and
+    ``health_check`` extensions are not enabled, so the flare can't read the
+    running collector. It falls back to the configuration files, and without
+    ``--config`` it has no configuration and no ``pprof``, ``zpages``, or
+    ``health_check`` data. It still has the collector log and the environment.
+  - When ``--config`` has a Datadog exporter, the ``dd_url`` of the Datadog
+    configuration file doesn't decide where the flare is uploaded to. Use
+    ``DD_DD_URL``.
+
+
+.. _Release Notes_7.87.0_Deprecation Notes:
+
+Deprecation Notes
+-----------------
+
+- The legacy GPU host metadata payload is deprecated and disabled by default.
+  To continue sending it, set ``gpu.legacy_host_metadata`` to ``true``
+  (or set ``DD_GPU_LEGACY_HOST_METADATA=true``). Inventory metadata collection
+  must also be enabled.
+
+- ``private_action_runner.http_allowlist`` is deprecated in favor of
+  ``private_action_runner.domain_allowlist``, which replaces it when set.
+  ``http_allowlist`` still applies to Private Action Runner HTTP actions while
+  ``domain_allowlist`` is unset.
+
+- The SBOM setting ``sbom.container_image.use_mount``, and its environment
+  variable ``DD_SBOM_CONTAINER_IMAGE_USE_MOUNT``, are deprecated and
+  ignored. ``sbom.container_image.overlayfs_direct_scan``, enabled by
+  default, scans containerd images in place, from the snapshotter
+  directories. When SBOM collection is enabled, the Agent logs a warning
+  when the setting is set. Remove it from your configuration. The Datadog
+  Operator, and the Datadog Helm chart before 3.283.1, set it when
+  ``uncompressedLayersSupport`` is enabled and ``overlayFSDirectScan`` is
+  not. Later chart releases set it for images with
+  ``agents.image.doNotCheckTag``, and for the tags ``7`` and ``latest``
+  until their default Agent is 7.87.0 or later. Upgrade the Helm chart,
+  or set ``datadog.sbom.containerImage.overlayFSDirectScan`` or
+  ``features.sbom.containerImage.overlayFSDirectScan`` to ``true``, which
+  also drops the ``SYS_ADMIN`` capability. A future release deletes the
+  setting.
+
+
+.. _Release Notes_7.87.0_Security Notes:
+
+Security Notes
+--------------
+
+- Autodiscovery no longer resolves ``%%env_*%%`` template variables that
+  reference environment variables bound to Agent settings holding
+  credentials, such as ``DD_API_KEY`` or ``DD_CLUSTER_AGENT_AUTH_TOKEN``.
+  This prevents configs from less trusted sources, like pod annotations,
+  from reading the Agent's credentials.
+
+- CSM Misconfigurations: the Kubernetes node configuration now reports
+  ``<redacted>`` in place of a kubeconfig server or proxy URL that holds an
+  ``@``, such as one with user information, and of the arguments of a
+  kubeconfig exec plugin, and reports only the path, ownership and
+  permissions of the file given to ``--image-credential-provider-config``.
+  These can hold credentials, and the node configuration carried them
+  unredacted.
+
+- CSM Misconfigurations: the Kubernetes node configuration now reports
+  ``<redacted>`` in place of the static pod URL of the kubelet, given with
+  ``--manifest-url`` or ``staticPodURL``, and of the HTTP headers the
+  kubelet sends there, given with ``--manifest-url-header`` or
+  ``staticPodURLHeader``. Both can hold credentials, and the node
+  configuration carried them as given.
+
+- CWS: the system-probe runtime security command API is no longer served over vsock.
+  When ``runtime_security_config.socket`` is a vsock address, the command socket now
+  defaults to a local unix socket (``<install_path>/run/cmd-runtime-security.sock``)
+  instead of the next vsock port, and a vsock ``runtime_security_config.cmd_socket``
+  is refused. Previously, any micro VM guest could reach the unauthenticated command API.
+
+- When sent with security signals, CWS rule variables that were set out of a process environment field (``*.envp``)
+  no longer bypass the ``envs_with_value`` allowlist. Variables that copy environment
+  entries as-is include only the value of the environment variables listed
+  in ``envs_with_value``, like the ``*.envs`` fields. Signals do not include variables that extract
+  part of an entry with ``capture``, which are computed out of an ``*.envp`` field by
+  an expression or read from such a variable. You can still use them to chain rules. When a rule matches ``*.envp`` values, it filters them the same way in the rule context of the security signals.
+
+- On Windows, Workload Protection now hides the value of ``/p`` and
+  ``/rp`` when the argument before the option matches a sensitive word,
+  as the user name does in ``tasklist /s host /u svc_secret /p <password>``.
+  It showed that value.
+
+- Network Config Management: The default Cisco IOS profile now redacts
+  more secrets from collected configs. ``key`` lines under ``radius server``
+  and ``tacacs server`` blocks are now redacted (previously that rule never
+  matched), as are RADIUS server keys, ``server-private`` keys, IKEv2
+  pre-shared keys, NTP authentication keys, and passwords and secrets that are
+  written without an encryption-type digit (e.g. ``enable secret <value>``).
+
+- NetFlow v9 and IPFIX listeners now limit the number of templates they retain
+  per listener, evicting the least recently used template once the limit is
+  reached. The limit is set with ``network_devices.netflow.template_cache_max_size``
+  (default 10000). Previously the template cache could grow without bound.
+
+- ``otel-agent flare`` now scrubs credentials, such as the API key, from the
+  flare archive, and only keeps the environment variables that are safe to
+  share, like the core Agent flare does.
+
+- Process argument scrubbing now hides the values of the kubelet flags
+  ``--manifest-url`` and ``--manifest-url-header``, which can hold
+  credentials. Process discovery, Live Processes and Workload Protection
+  sent them unredacted. A value is hidden up to its first space, so the
+  token of an ``Authorization:Bearer <token>`` header stays visible. On
+  Windows, a value that opens with a quote is hidden up to its closing
+  quote, and the value of a flag inside quotes, as in
+  ``"--manifest-url-header=<headers>"``, stays visible. To keep
+  credentials off the command line, move the URL to ``staticPodURL``
+  and every header to ``staticPodURLHeader`` in the kubelet
+  configuration file, and remove both flags.
+
+- On macOS, and in containers that run ``dd-procmgrd`` as root, only a root
+  client can create, start, stop, or reload processes over the process manager
+  socket. Other clients that can open the socket can still make read-only
+  requests. Linux packages are unchanged, because ``dd-procmgrd`` runs as
+  ``dd-agent`` there.
+
+- On Windows, processes created at runtime through the process manager API now use the Agent
+  account, even when their name matches a privileged Agent component. The privileged LocalSystem
+  profile remains limited to matching process definitions loaded from processes.d.
+
+- On Linux and macOS, dd-procmgrd no longer writes a managed process's stdout or
+  stderr to a path whose last component is a symbolic link, a FIFO or a block
+  device, or to a regular file observed after opening to have a link count other
+  than one. Such a path, including /dev/stdout and /dev/stderr, falls back to
+  inherit, with a warning in the dd-procmgrd log.
+
+- The Private Action Runner's restricted shell (rshell) now authorizes
+  ``<`` input redirection as an implicit ``cat``. A ``< file`` redirect is
+  refused unless ``rshell:cat`` is in the allowed command list, matching
+  the existing rule for the ``$(<file)`` shortcut. The platform's null
+  device (``/dev/null`` on Unix, ``NUL`` on Windows) is exempt.
+
+
+.. _Release Notes_7.87.0_Bug Fixes:
+
+Bug Fixes
+---------
+
+- AMD GPU check: pods with several AMD GPUs allocated through one DRA claim
+  are now attributed each GPU instead of all to the first one; a
+  runtime-suspended GPU no longer logs a ``gpu_metrics`` read error on every
+  run; and the XGMI throughput plausibility bound no longer exceeds its
+  maximum on fast links.
+
+- GPU monitoring: the ``amd_gpu`` check now reads ``gpu.clock.speed.graphics``
+  and ``gpu.clock.speed.memory`` from hwmon, on AMD Instinct GPUs the current
+  clocks that ``amd-smi`` also reports, rather than the marked level of
+  ``pp_dpm_sclk`` and ``pp_dpm_mclk``, which it only uses without hwmon
+  clocks. With Linux 7.0 and later or recent amdgpu-dkms releases, AMD
+  Instinct GPUs under load can mark no level, so these metrics were missing.
+
+- APM: When the spans of a trace chunk carry different sampling decision makers (``_dd.p.dm``),
+  the Agent now promotes the first one that isn't ``-0`` (the tracer's startup default) as the
+  chunk's sampling mechanism, whatever the position of the ``-0`` spans. Previously, this could result in
+  some trace payloads during tracer startup not being marked with the correct decision maker.
+
+- APM : Spans received over OTLP now carry their span links in the native span
+  links field instead of a JSON-encoded ``_dd.span_links`` tag. This fixes span
+  links being dropped by the backend when the tag was invalid JSON (unescaped
+  characters in the tracestate or attributes, or truncation of large values), and
+  now preserves the link's W3C trace flags. Array and map attribute values are
+  flattened into ``key.0``, ``key.1``, ... and ``key.subkey`` entries, matching
+  Datadog tracers. The link's dropped attributes count is no longer reported.
+
+- On SELinux hosts, the installer now restores the default SELinux labels
+  of the APM injector files when it enables host injection and when it
+  starts an APM injector upgrade experiment. Before, the
+  injector library kept the ``usr_t`` label, which confined programs cannot
+  load. On some systems, such as RHEL 8.2, this broke password logins.
+
+- APM: Fix the default SQL obfuscator leaving part of some literals in the
+  obfuscated query. Oracle alternative quoted strings (``q'[...]'``),
+  binary and octal integers (``0b1010``, ``0o755``) and numbers with digit
+  separators (``1_500_000``) are now replaced with ``?`` as a whole.
+
+- APM : Preserve MessagePack-encoded structured span attributes under recognized
+  report keys in OTLP exports when forwarding traces through the Agent or DDOT.
+  This restores structured reports such as App and API Protection and IAST findings.
+
+- APM : Spans received over OTLP now carry their span events in the native span
+  events field instead of a JSON-encoded ``events`` tag. This fixes span events
+  being lost when the tag was cut by the 25,000 character tag value limit, and
+  lets the agent's credit card obfuscation and ``replace_tags`` rules apply to span
+  event attributes. String, boolean, integer and double attributes, and empty arrays
+  or arrays of one of these types, keep their type. Byte values are base64 encoded,
+  empty values and empty maps are dropped, and other array and map values are
+  flattened into ``key.0``, ``key.1``, ... and ``key.subkey`` entries, as for span
+  links. The event's dropped attributes count is no longer reported.
+
+- APM: The Agent no longer logs a ``profiling proxy error`` warning when a
+  profiler closes its connection before Datadog answers the profile upload.
+  This message is now logged at debug level. Timeouts and network errors
+  are still logged as warnings.
+
+- APM: Fix Redis obfuscation of ``BITFIELD`` commands that contain more than
+  one ``SET`` sub-command. Only the value of the first ``SET`` was obfuscated,
+  so the values of the following ones were left in the span tag.
+
+- APM: Fix gaps in Redis and Valkey command obfuscation that could expose
+  sensitive argument values in span tags.
+
+- APM: Fix Redis obfuscation of ``LPUSHX`` and ``RPUSHX`` commands that push
+  more than one element. Only the first element was obfuscated, so the
+  following ones were left in the span tag.
+
+- APM: Fix a trace-agent crash when an ``apm_config.replace_tags`` rule turns the
+  value of a numeric span metric into text and the span has no string tags.
+
+- APM: When the Agent drops a trace payload after its last retry, it now logs
+  only the ``Dropping Payload after N retries`` warning. Before, it also logged
+  a duplicate ``Retried payload N times`` warning.
+
+- APM: Spans whose ``_sample_rate`` is NaN, or so small that its inverse is
+  infinite, now count once in APM stats and in trace sampler throughput,
+  like other ``_sample_rate`` values outside (0, 1]. Previously they produced
+  incorrect hit and duration counts. Stats counts outside the ``uint64``
+  range are now clamped to it instead of converting to an
+  architecture-dependent value.
+
+- The Agent no longer logs ``unable to find this provider in the catalog: gpu`` at startup on hosts with NVML. The GPU config provider was removed in 7.70.0, but the Agent still tried to load it when NVML was detected.
+
+- Autoexit now treats ``trace-loader`` and ``par-control`` as excluded processes, so a container with no traces or split private action runner work can still exit when ``auto_exit.noprocess.enabled`` is set.
+
+- Bump ``go-sqllexer`` to v0.2.7 so SQL obfuscation no longer leaves literal
+  values in truncated dollar-quoted strings, Oracle ``q'[...]'`` and
+  ``nq'[...]'`` strings, or binary, octal, and signed prefixed numbers.
+  Lexing also continues after a ``$`` that is not a dollar quote, and
+  PostgreSQL dollar quotes with a non-ASCII tag now close correctly.
+  
+  When SQL aliases are removed, ``CAST(... AS type)`` and
+  ``WITH ... AS MATERIALIZED`` are preserved. Normalized query text changes
+  for those statements, so query signatures derived from it can change.
+
+- Fix an issue where a cgroup directory disappearing while the Agent was
+  discovering cgroups at startup (for example, a short-lived systemd session
+  scope) could permanently disable container ID resolution for PIDs and inodes.
+  This caused APM traces to be missing container tags.
+
+- Fix data loss when ``metric_tag_filterlist`` removes the tags that
+  distinguish the sources of a check metric, such as the pod of each check
+  instance.
+
+- Fixed Cloud Network Monitoring and Universal Service Monitoring protocol
+  classification for TCP connections whose source and destination ports are
+  equal. The end of such a connection that only received data was reported
+  with an unknown protocol.
+
+- Cloud Network Monitoring no longer reports TCP retransmit counts near
+  4.29 billion (2^32) for some connections when system-probe uses the
+  CO-RE or runtime-compiled kprobe tracer. Retransmits are now counted
+  from the segments each retransmission sends.
+
+- Fixed Cloud Network Monitoring reporting ``<missing>`` resolv.conf data for a
+  container when the first process event seen for that container came from a
+  process that was already exiting. The value was cached for the lifetime of
+  the container, so its connections kept reporting ``<missing>`` instead of
+  the container's actual resolv.conf.
+
+- System-probe no longer logs an unknown configuration key warning for
+  ``compliance_config.run_in_system_probe`` at startup. The Remote
+  Configuration client no longer logs an error, or reports a failed update,
+  when an update is cancelled because the client is shutting down.
+
+- The configuration warnings no longer report "Unknown environment variable"
+  for ``DD_*`` variables that Agent processes read directly, without a
+  configuration setting: ``DD_ENTITY_ID``, the process manager variables
+  (``DD_PM_CONFIG_DIR``, ``DD_PM_INHERIT_ENV_NAMES``,
+  ``DD_PM_INHERIT_ENV_PREFIXES``, ``DD_PM_IPC_CERT_FILE_PATH`` and
+  ``DD_PM_SOCKET_PATH``), ``DD_PRIVATE_ACTION_RUNNER_EXTRA_CONFIG_PATH``, and
+  the variables of the ``secret-generic-connector`` secret backend
+  (``DD_SECRETS_IMPLICIT_AUTH``, ``DD_SECRETS_SA_TOKEN_PATH``,
+  ``DD_SECRETS_VAULT_AUTH_PATH`` and ``DD_SECRETS_VAULT_ROLE``).
+
+- CSM Misconfigurations: the Kubernetes node configuration now reads the
+  files that a containerized Kubernetes component names in its flags, such
+  as its certificates and keys, at the host path its container mounts them
+  from. On OpenShift, etcd, the controller manager and the scheduler name
+  such files by paths that exist only in their containers, and the node
+  configuration reported them without ownership or permissions. The node
+  configuration now also reports the ownership, permissions and content of
+  the kube-proxy configuration file, which kubeadm mounts from a ConfigMap.
+
+- CSM Misconfigurations: the Kubernetes node configuration now reports the
+  etcd server when an ``etcd grpc-proxy`` or ``etcd gateway`` process runs
+  beside it, as on OpenShift control plane nodes. It used to describe the
+  etcd process the agent read last, often the proxy on OpenShift, and the
+  rules on etcd client and peer certificate authentication failed.
+
+- CSM Misconfigurations: a Kubernetes component flag spelled with
+  underscores, such as ``--read_only_port=10255``, is now read as the same
+  flag spelled with dashes, as the components themselves read it. Such a
+  flag used to go to the ``skippedFlags`` of the Kubernetes node
+  configuration, which reported the flag's default value in its place.
+
+- CSM Misconfigurations: a Kubernetes component flag that takes its value
+  from the next argument, such as ``--config /etc/default/kubeletconfig.json``,
+  now keeps that value to itself. The value also appeared as a flag of its
+  own, set to ``true``, in the ``skippedFlags`` of the Kubernetes node
+  configuration. AKS and Bottlerocket nodes, among others, start the kubelet
+  this way.
+
+- CSM Misconfigurations: the Kubernetes node configuration leaves out the
+  content of the kubelet systemd service file, which it reported as the
+  name of the unit's first section, such as ``["Unit"]``.
+
+- CSM Misconfigurations: on OpenShift control plane nodes, the Kubernetes
+  node configuration now reports the kube-apiserver settings that OpenShift
+  keeps in the file given to ``--openshift-config``, such as the
+  authorization modes, the admission plugins, the audit log settings, the
+  service account keys and the TLS certificates. It reported the defaults
+  of these settings in their place, and the rules on them failed on every
+  OpenShift control plane node.
+
+- CSM Misconfigurations: on OpenShift control plane nodes, the Kubernetes
+  node configuration now reports the static pod manifests, which OpenShift
+  names after their pod, such as ``kube-apiserver-pod.yaml``. The rules on
+  the ownership and permissions of the pod specification files skipped
+  these nodes.
+
+- CSM Misconfigurations: the Kubernetes node configuration now reads the
+  kubelet drop-ins of ``--config-dir`` as the kubelet does. A drop-in
+  directory given as a symbolic link is read only when the flag ends with a
+  slash, and a ``.conf`` file given as the directory is its single drop-in.
+
+- The core Agent SBOM collector now uses the same command socket as system-probe
+  when ``runtime_security_config.socket`` is not a unix socket path, and connects
+  to a TCP command socket with TLS, as system-probe requires.
+
+- Workload Protection in eBPF-less mode no longer makes the system-probe
+  exit when it receives a message that lacks the data expected for its
+  type, such as a syscall message with no syscall details. Such messages
+  are now dropped and logged. A hello message without container context
+  is still accepted.
+
+- CWS: policy reloads no longer fail with ``couldn't find program``
+  when containers exit during the reload, which kept the previous
+  policies in effect. Containers started during a reload also no
+  longer lose network monitoring.
+
+- Workload Protection in-kernel filters on ``bpf.cmd``, ``bind.addr.family``,
+  ``connect.addr.family``, ``prctl.option``, ``setsockopt.level``,
+  ``setsockopt.optname``, ``socket.domain`` and ``socket.protocol`` now
+  match values of 32 and above. Previously, events with such values could be
+  dropped before rule evaluation, or kept for an unrelated value.
+
+- Workload Protection kill actions now reach their target when the Agent
+  cannot signal the process itself and asks the kernel to do it. Before,
+  the kernel was given the signal number as the process ID, so the process
+  kept running while the kill was reported as performed.
+
+- CWS: network namespaces created with ``ip netns add`` or by a container runtime are now monitored as soon as they are mounted, instead of only once a process inside them emits an event.
+
+- CWS: mount events of namespace files are no longer dropped on kernels older than 5.2.
+
+- [DBM] Preserve the PostgreSQL 18+ ``Disabled`` field during SQL execution plan obfuscation and normalization, and preserve ``Inner Unique`` and ``Operation`` in obfuscated plan definitions without changing existing plan signatures.
+
+- The DDOT converter now recognizes the ``cumulative_to_delta`` processor and
+  the ``host_metrics`` receiver under their current names, not only their
+  deprecated aliases. A pipeline that already lists ``cumulative_to_delta`` no
+  longer gets a second, auto-injected copy, and the connected-mode warning
+  for a ``host_metrics`` receiver shows in the logs and in ``agent status``.
+  The auto-injected processor is now named
+  ``cumulative_to_delta/dd-autoconfigured``, so DDOT no longer logs a
+  deprecated-alias warning for it. In the DaemonSet+Gateway setup, a DaemonSet
+  exporting through ``load_balancing`` now gets the processor too.
+
+- Fix the standalone ``otel-agent`` (DDOT) FIPS container image failing to
+  start when ``secret_backend_type`` is set: the ``secret-generic-connector``
+  could not enable FIPS mode, so ``ENC[]`` secret handles were not resolved.
+
+- The OTel Agent (DDOT) no longer prints a startup warning claiming that metric series stay
+  on the v2 intake. Series routing is unchanged and follows ``use_v3_api.series.enabled``:
+  with the default ``datadog_only``, series sent to Datadog use the v3 intake, with or
+  without a proxy, as in the core Agent.
+
+- In standalone mode (``DD_OTEL_STANDALONE=true``), the OTel Agent now reports the
+  host aliases of its host, as the core Agent does, so that its own telemetry and the
+  telemetry it forwards land on the same host. For example, on EKS Auto Mode nodes
+  the OTel Agent named its host ``<instance ID>-<cluster name>`` while the telemetry
+  of the node was named after the instance ID alone, showing each node as two hosts.
+  The ``dogtel`` extension sends only the hostname, its aliases and, on EC2, the
+  instance ID and EC2 hostname, and sends nothing while a core Agent deployed by the
+  Datadog Helm chart or Operator runs and is ready on the same Kubernetes node, since
+  that Agent reports them. Only node collectors should use the ``dogtel`` extension.
+  Set ``enable_metadata_collection: false`` in it to turn this off.
+
+- On Docker hosts, a pull of an image the Agent has already scanned
+  now keeps its SBOM. Each such pull made the Agent scan the image
+  again, and export it again unless the scan read its layers in place.
+
+- DogStatsD now returns numeric buffers to the pool when a metric with multiple
+  values has an invalid sample rate or timestamp, preserving buffer reuse and
+  accurate pool usage telemetry.
+
+- Cloud Network Monitoring no longer stops tracking connections in eBPF-less
+  mode, and on macOS, after it captures a packet it cannot decode. Such
+  packets are now skipped and counted in the
+  ``network_tracer__ebpfless__skipped_packets`` metric with
+  ``reason:decode_error``, or ``reason:ipv6_big_tcp`` for IPv6 BIG TCP
+  packets larger than 64KiB, which cannot be decoded. Errors reading the
+  packet socket are now counted in
+  ``network_tracer__ebpfless__packet_source_errors`` and retried with a
+  backoff. Packet capture stops after 10 errors in a row with no packet
+  read in between, or at once if the socket can no longer be polled.
+  Before, the system-probe had to be restarted to resume connection
+  tracking.
+
+- The ``endpointschecks`` config provider is now registered even if the
+  node name can't be resolved when the Agent starts, for example because
+  the kubelet isn't reachable yet. It retries until the node name is known.
+  Previously, the Agent never loaded the endpoint checks dispatched to that
+  node until it was restarted.
+
+- Fix a leak where, with ``logs_config.container_collect_all`` enabled, removing a
+  Kubernetes pod that defines logs configuration through annotations could leave a
+  ``container_collect_all`` logs source behind for its containers. On nodes with a
+  high pod churn, these sources accumulated in error state until the Agent
+  restarted, and inflated the inventory checks metadata payload.
+
+- Fix unstable log configuration names when multiple checks are configured
+  for a Kubernetes container through Autodiscovery v2 annotations, preventing
+  unnecessary rescheduling of log collection.
+
+- Fix an Autodiscovery scheduling race that could cause container log collection to stop after configuration updates.
+
+- CWS: ``name:`` rules in ``runtime_security_config.container_include`` and
+  ``runtime_security_config.container_exclude`` now apply to Kubernetes
+  containers. The filter read the ``container_name`` tag, which is not part of
+  the orchestrator cardinality tags CWS resolves, so ``name:`` rules never
+  matched and events, security profiles and anomaly detection were not
+  filtered. The filter now falls back to the ``kube_container_name`` tag.
+
+- CWS: Loading a rule that uses ``combine: override`` with the ``tags``
+  override field no longer panics when the rule it overrides has no
+  ``tags``; the override's tags are now applied to that rule.
+
+- CWS: A Remote Configuration policy that cannot be decoded as YAML no
+  longer makes the process exit during policy reload. The policy is
+  reported with an error apply status and the remaining policies are
+  loaded.
+
+- CWS: Custom events (``ruleset_loaded``, heartbeats, self-tests) sent by a
+  system-probe through another system-probe's remote event server, for
+  instance from a micro VM over vsock, now keep the hostname of the
+  system-probe that produced them instead of taking the relay's.
+
+- CWS: Transcoding an activity dump whose metadata holds a container ID but
+  no ``image_name`` tag (or a cgroup ID but no ``service`` tag) no longer
+  makes system-probe exit. The request now fails with an error, as it does
+  for dumps with neither a container ID nor a cgroup ID, and such dumps are
+  no longer stored locally or forwarded.
+
+- Fix fetching the trace-agent expvar files in flares.
+
+- Fixes an issue where in-flight HTTP payloads canceled during Agent shutdown were
+  dropped instead of being persisted to disk when forwarder storage is enabled. The
+  Datadog intake may have already accepted a payload before cancellation, so this
+  fix changes to at-least-once delivery rather than silently dropping payloads.
+
+- Fix Go Live Debugger line probes missing events when compiler-generated
+  branch setup instructions are attributed to the requested source line.
+
+- Fix a race in container logs collection where a container stopping right after
+  it started could leave its file-based logs source behind until the Agent
+  restarted.
+
+- Restore support for running the Network Configuration Management check with
+  ``agent check network_config_management`` in Agents built with NCM support.
+
+- The restricted shell (``rshell``) now limits how deeply ``find -exec``,
+  ``find -execdir``, and ``xargs`` may nest commands to 16 levels. A command
+  past that depth is refused with an error instead of running, where a
+  command chain that kept nesting previously ended the process.
+
+- Fix serverless-init sometimes dropping the last log lines a process writes
+  before it exits, including crash tracebacks. On exit, serverless-init now
+  waits for the final batch of logs to be sent, for up to 1.5 seconds.
+
+- Fix Windows Agent setup failing when an unrelated installed product has a
+  damaged Windows Installer registration. Setup can still detect and reject
+  attempts to install the standard Agent over a FIPS Agent installation, or
+  vice versa.
+
+- Windows Fleet Automation config experiments no longer roll back from a
+  partially deleted backup after promotion. Rollbacks also preserve config
+  file permissions and unmanaged configuration files, and remove check
+  directories created by the failed experiment.
+
+- GPU Monitoring: re-applying the GPU device permissions no longer adds the same ``DeviceAllow`` lines
+  to the systemd configuration of the Agent container every time, and a persistent failure to apply
+  them is logged as a warning once instead of on every attempt.
+
+- GPU Monitoring: fix ``gpu.memory.limit`` and ``gpu.core.limit`` for NVIDIA MIG.
+  For GPUs in MIG mode, they now report the largest memory and the largest core count
+  that any GPU instance profile provides, instead of the capacity of the smallest profile
+  times its instance count, so no MIG device reports more than its GPU. The GPU inventory
+  reports the same capacity. ``gpu.core.limit`` is now also reported for MIG devices and
+  GPUs in MIG mode.
+
+- gpu: ``gpu.pci.link.{width,speed}.degraded`` no longer report a degraded PCIe link
+  on GPUs attached to their host CPU over NVLink-C2C (Grace Hopper, Grace Blackwell),
+  where PCIe is a sideband that the driver negotiates down by design.
+
+- GPU metrics are now attributed to pods whose GPU is shared by the
+  NVIDIA device plugin (time-slicing, MPS).
+
+- GPU Monitoring: The GPU check no longer logs a warning at startup for each
+  metric that a GPU does not support, such as some NVLink metrics. These
+  expected messages are now logged at debug level.
+
+- System-probe now downloads kernel headers on Debian hosts running a kernel
+  whose headers Debian has removed from its mirrors. When the official Debian
+  repositories configured on the host, ``deb.debian.org`` and
+  ``security.debian.org``, no longer provide them, system-probe looks them up
+  in the ``snapshot.debian.org`` copies of these repositories, authenticated
+  with the same Debian archive keys.
+
+- Origin detection based on a pod UID and container name now finds the
+  container regardless of whether it is a regular, ephemeral or init
+  container, instead of relying on the init container flag to pick one.
+  This fixes missing ``container.id`` and container tags on OTLP data sent
+  from Kubernetes native sidecars (init containers with
+  ``restartPolicy: Always``). The ``datadog.container.is_init`` resource
+  attribute is no longer needed for these containers and has no effect.
+
+- Improve required-input validation for Kubernetes actions, returning clear
+  errors for missing names, namespaces, or request bodies.
+
+- The ``trace-loader`` binary shipped in FIPS builds of the Agent is now built
+  with the FIPS build tags, so it runs in FIPS mode like the other Agent binaries.
+
+- When several log configs match the same file, for instance two configs in the
+  same container's ``ad.datadoghq.com/<container>.logs`` annotation, the Agent now
+  consistently applies the most recently added one. Previously the config in effect
+  could change after a log rotation, so some containers kept their logs while others
+  dropped them. The Agent now logs a warning and shows a message in ``agent status``
+  on each config that is ignored for that file.
+
+- The logs agent status now warns when several tailers read the same file,
+  which sends its logs more than once.
+
+- With the ``datadog.serializerexporter.NativeOTelHistograms`` feature gate on, DDOT now
+  drops histogram data points that have a bucket holding more than 2,147,483,647
+  observations, as the OTLP metrics intake does. This includes the zero bucket of
+  exponential histograms. DDOT logs a rate-limited warning when it drops such a point.
+
+- Network Config Management now computes a config hash from the unredacted
+  configuration even when rollbacks are disabled, so a change to only a
+  redacted value (such as a password) is detectable.
+
+- Fixes Cloud Network Monitoring sometimes counting a UDP datagram that
+  an application peeks at (``MSG_PEEK``) as received bytes, on kernels
+  older than 4.13. This inflated the received bytes of the connection.
+  A similar overcount of TCP data read with ``MSG_PEEK`` is also fixed,
+  on kernels where Cloud Network Monitoring uses kprobes instead of
+  fentry.
+
+- Fix Oracle ``query_timeout`` enforcement. The timeout (default 20 seconds) is
+  now enforced on every database operation, including result fetching and
+  cleanup. Queries that previously exceeded the timeout without error may now
+  fail, so you may see new timeout errors after upgrading. If so, increase
+  ``query_timeout``. With the default Go driver, the socket timeout fallback is
+  now twice ``query_timeout``, and sockets are released after failed connection
+  attempts. Recovery from timeouts, canceled operations, cursor exhaustion, and
+  protocol errors is also improved.
+
+- Skip idle zero-delta rows during Oracle Database Monitoring statement metrics collection to reduce database load and payload size, enforce ``query_metrics.max_run_time`` before every execution plan lookup, and baseline the statement metrics cache on the first run.
+
+- ``otel-agent flare`` now collects the effective configuration and the
+  pprof, zpages, and health_check data of the running collector through its
+  ddflare extension, like the core Agent flare does. It falls back to the
+  configuration files when the collector can't be reached, and records why in
+  ``otel-agent.log``.
+
+- ``otel-agent flare`` now uploads the flare with the API key and site of the
+  Datadog exporter configuration when ``DD_API_KEY`` isn't set, and keeps the
+  customer configuration when it contains ``${env:...}`` or ``${...}``
+  environment references.
+
+- ``otel-agent flare`` now collects the log file of the collector, and the
+  files its rotation keeps next to it, like the core Agent flare does.
+
+- ``otel-agent flare`` now resolves the ``ENC[...]`` secrets of the Datadog
+  configuration with the configured secret backend, like the core Agent flare
+  does, so the flare is uploaded with the resolved API key instead of the
+  ``ENC[...]`` handle.
+
+- ``otel-agent flare`` now applies the proxy and the ``scrubber.additional_keys``
+  that environment variables give, like ``otel-agent run`` does, even when
+  there is no ``datadog.yaml``. Unless the collector is standalone, it also
+  loads the default ``datadog.yaml`` of the Agent when ``--core-config`` is
+  not given, like ``otel-agent run`` does, and it no longer stops when that
+  file can't be loaded.
+
+- When the collector can't be reached, ``otel-agent flare`` now keeps the
+  ``${env:NAME}`` references of the collector configuration as they are, like
+  the live flare does, instead of writing the values of the variables, which
+  can be secrets that no scrubber recognizes. Its ``env-config.yaml`` only has
+  the settings that come from the environment.
+
+- ``otel-agent flare`` now scrubs the JSON files of the archive as JSON, so
+  ``otel-response.json`` stays valid and keeps the whole configuration when
+  the configuration has a key that the scrubber hides, like ``password``,
+  instead of being cut at that key.
+
+- ``otel-agent flare`` now keeps ``DD_PROXY_HTTP``, ``DD_PROXY_HTTPS``,
+  ``DD_PROXY_NO_PROXY``, ``DD_AUTH_TOKEN_FILE_PATH``, and ``HOSTNAME`` in the
+  environment of the flare, like the core Agent flare does for the proxy, with
+  the password of a proxy URL masked. It also scrubs the credentials in the
+  value of an environment variable that is JSON, like
+  ``DD_SECRET_BACKEND_CONFIG``.
+
+- ``otel-agent flare`` no longer stops with a panic when it reads the
+  configuration files and the ``endpoint`` of a ``pprof``, ``zpages``, or
+  ``health_check`` extension is empty or is not a string. It skips that
+  extension, with a warning.
+
+- ``otel-agent flare`` now reports an error when it can't write the end of the
+  archive, for example when the disk is full, instead of saying that the
+  archive was created. It also removes its temporary directory when the
+  archive can't be created, and once the upload removed the archive.
+
+- ``otel-agent flare`` now bounds what it reads into memory. It keeps the end
+  of each log file of the collector, at most 10 MiB per file and 50 MiB for all
+  of them, newest first, and a log file that was cut starts with a line that
+  says so. It keeps at most 32 MiB of each debug response and 128 MiB for all
+  of them, and records an error entry instead of a response that is larger.
+
+- ``otel-agent flare`` now adds ``flare-info.txt`` to the archive. It says when
+  and on which host the flare was made, by which version, whether its data
+  came from the running collector or from the configuration files, and lists
+  the warnings of the run, which were only printed on the console before. The
+  files of the archive also have the time they were written at, instead of a
+  date in 1980.
+
+- ``otel-agent flare`` no longer uploads the flare to the metrics endpoint of
+  the Datadog exporter, which can be a relay, with the API key. Like the core
+  Agent flare, it uploads to the flare endpoint of the site, unless
+  ``DD_DD_URL`` says otherwise.
+
+- The OTel Agent now gives a user-declared ``datadog`` extension the Agent
+  API key when its ``api.key`` is unset, empty or an unresolved ``ENC[]``
+  secret handle, as it already did for the Datadog exporter. An unset or
+  empty ``api.site`` is likewise filled from the Agent ``site``
+  (``datadoghq.com`` when the Agent has none). In
+  standalone mode, a ``DD-API-KEY`` header of an ``opamp`` extension that
+  holds the same ``ENC[]`` handle as ``DD_API_KEY`` now gets the key
+  resolved from it; a handle to any other secret is left unchanged.
+
+- The Agent and the DDOT Collector no longer exit with a panic on OTLP ingest when a
+  cumulative histogram ``<name>`` that reports min and max arrives alongside another
+  cumulative metric named ``<name>.min`` or ``<name>.max`` with the same attributes.
+  Cumulative metrics whose derived series overlap, such as a monotonic sum
+  ``<name>.count`` and a histogram or summary ``<name>``, also no longer report
+  incorrect deltas.
+
+- Private Action Runner credential allowlists now automatically allow
+  connection tests and supporting actions, matching the root action allowlist.
+
+- Private Action Runner Jenkins actions no longer follow HTTP redirects to
+  a different scheme, host or port than the Jenkins connection's domain.
+  Redirects on the same host, including an upgrade from ``http`` to
+  ``https`` on default ports, are still followed. A redirect to another
+  origin now fails the action instead of being followed.
+
+- The Private Action Runner ``com.datadoghq.http.request`` and
+  ``com.datadoghq.http.testConnection`` actions now reject HTTP verbs other
+  than ``HEAD``, ``GET``, ``PUT``, ``POST``, ``DELETE`` and ``PATCH``, the
+  values the action documents. Verbs are matched case-insensitively and sent
+  in uppercase; an empty verb is still sent as ``GET``.
+
+- Private Action Runner: the ``runCommand`` rshell action no longer logs a
+  "path not found" warning for each allowed path on every command. That
+  warning also reported every path error, for example a permission error,
+  as "not found". The action now logs one warning per command with the
+  number of sandbox allowlist warnings and the exact text of the first
+  five. When there are more, the full list is logged at debug level. The
+  action output still returns the full list.
+
+- The private action runner now runs each task at most once before the task
+  expires, and refuses a task ID it has already accepted. When ``run_path`` is
+  writable, accepted task IDs are kept under
+  ``<run_path>/private-action-runner/accepted-tasks`` so they are remembered
+  across runner and executor restarts. The runner also refuses a task whose
+  signed envelope has expired.
+
+- Private Action Runner script actions now report a timeout when the
+  deadline expires while background processes started by an already-exited
+  script still hold its output. Previously, such runs could be reported as
+  successful with exit code 0.
+
+- The Private Action Runner now rejects signed tasks that lack connection
+  info instead of crashing the runner or the Cluster Agent that embeds it.
+
+- Fix Windows Agent MSI upgrades corrupting existing secret-backed API keys
+  containing semicolons when no API key override is provided.
+
+- Reject Windows Fleet Automation upgrades when the selected Agent variant
+  differs from the installed variant, before making any changes to the
+  installation. When upgrading a FIPS Agent installed with a version earlier
+  than 7.85, Fleet could automatically select the standard Agent variant,
+  causing an upgrade and rollback failure that could leave Agent services
+  stopped.
+
+- API key updates, such as a rotated secret or a resolved delegated-auth key, now reach the
+  process, connections, network and orchestrator forwarders when the
+  ``process_config.additional_endpoints`` or ``orchestrator_additional_endpoints`` entry has a
+  path or trailing slash, or is relative to ``orchestrator_dd_url``. If two entries send to the
+  same host, an update only keeps the keys of the entry written exactly as the host until the
+  agent restarts, and the agent logs a warning about it.
+
+- Process collection and real-time updates continue reaching healthy endpoints
+  when another configured process endpoint is slow or unreachable. Connections
+  submissions retain their ordered delivery.
+
+- The Private Action Runner's restricted shell (rshell) now rejects a word
+  before brace expansion when its ``{`` nesting depth beyond the first level
+  times its size exceeds 1,048,576, when the brace expressions on one
+  alternative's path times that alternative's parts exceeds 1,048,576, or
+  when that product, plus the expanded size of its largest alternative, all
+  times the number of words brace expansion would build exceeds 33,554,432. Such a word, for example thousands of chained
+  ``{a..a}`` ranges, unclosed ``{`` characters, or many brace alternatives
+  that expand to no arguments, could run past the task timeout and use large
+  amounts of memory. The script stops with
+  ``brace expansion exceeds maximum word complexity``.
+
+- The Private Action Runner ``runCommand`` action now stops reading a named
+  pipe used as ``< file`` input or in ``$(< file)`` when the task times out
+  or is cancelled, instead of waiting for a writer indefinitely.
+
+- Restricted shell redirects now expand their targets and reject ambiguous
+  targets. The ``sed`` builtin now uses leftmost-longest regular expression
+  matching.
+
+- Fixed SBOM scans with the ``languages`` analyzer failing on a directory
+  whose name is invalid UTF-8, such as a Latin-1 name, and on a damaged
+  inode of a file that the scan skips.
+
+- Fixed SBOM scans with the ``os`` analyzer alone reporting the packages or
+  OS release of the filesystem the Agent runs in when the scanned container
+  or host links a package database or OS release file to an absolute path,
+  and failing when such a link loops.
+
+- Container image SBOMs scanned in place leave out the packages of a
+  directory that a later image layer replaced with an opaque whiteout
+  (``.wh..wh..opq``), as the export does. The Agent reads these whiteouts
+  from the layer metadata of Docker and CRI-O, in ``image/overlay2/layerdb``
+  under the Docker data root and in ``overlay-layers`` under the CRI-O
+  storage root, which the Agent container must mount with the layers. On
+  containerd, it reads them from the layer directories, which needs the
+  ``SYS_ADMIN`` capability: the Datadog Helm chart grants it with
+  container image SBOMs enabled, and the Datadog Operator when
+  ``uncompressedLayersSupport`` is enabled. Setting
+  ``overlayFSDirectScan`` to ``true`` drops it.
+
+- Fixed SBOM scans with the ``languages`` analyzer missing the Java archives
+  that neither a ``pom.properties`` nor the main section of their manifest
+  names, such as ``axis-1.4.jar``. An archive named after its artifact and
+  version is now reported under that name, with the SHA-1 that identifies
+  it.
+
+- The SBOM resolver of system-probe scans a container again when its scan
+  found no process on the root of the container, as when the container has
+  just started. Such containers kept no package index until a package
+  database change, and their runtime usage went unreported.
+
+- Fixed SBOMs reporting the Java runtimes of JDK 21 and later, and every
+  arm64 Java runtime, without a version.
+
+- Fixed SBOMs of distroless images reporting the files of their Debian
+  packages, such as ``/usr/bin/python3.11``, as packages of their own.
+
+- Fixed SBOMs cutting the names of JAR files whose manifest continues the
+  name on a second line.
+
+- Fixed SBOMs reporting the Go modules that a ``go.mod`` at Go 1.17 or later
+  lists only in its ``go.sum``.
+
+- Fixed SBOMs reporting Go standard library versions with their
+  GOEXPERIMENT suffix, such as ``v1.26.10-X:loopvar`` for ``v1.26.10``.
+
+- With runtime usage enrichment (``sbom.enrichment.usage.enabled``) in the
+  eBPF-less mode of CWS, as in a Fargate sidecar, the first SBOM of an image
+  or of the host now goes out at once, where it waited two minutes for a
+  usage that the eBPF-less probe never records. system-probe leaves out its
+  usage service there, and logs a warning.
+
+- Fix the runtime usage enrichment of the host SBOM, which stopped
+  recording the host files that processes open once one of those files
+  was a FIFO or a device with no data to read.
+
+- With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+  packages of host and container image SBOMs could read ``RunningAsRoot``
+  as true after a process the probe could not resolve opened one of their
+  code files: such a process stands as a placeholder with zero
+  credentials. Usage now counts for the processes the probe resolves alone.
+
+- With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+  core agent warns once when system-probe answers without the usage
+  service, where it warned at each reconnect.
+
+- With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+  first SBOM of an image or of the host waits for its runtime usage only
+  while system-probe can serve it. The SBOMs waiting go out at once when
+  system-probe answers without the usage service, or once system-probe
+  has been out of reach for five minutes in all since its last report,
+  instead of each new SBOM waiting two minutes for usage that never comes.
+  An open stream from system-probe counts as within reach, so a first
+  SBOM still waits up to two minutes while system-probe starts.
+
+- The ``resource_id`` and ``aca.resource.id`` tags are omitted when the Azure
+  Container App name is unavailable, instead of being reported with an empty
+  trailing path segment.
+
+- serverless-init no longer reports ``unknown`` for GCP metadata values it
+  could not retrieve. Failed lookups, non-``200`` responses, and timed-out
+  requests now omit the corresponding tags.
+
+- The ``gcr.resource_name``, ``gcrfx.resource_name``, and
+  ``gcrj.resource_name`` tags are omitted when a required component
+  (project, region, service, job, or function target) is unavailable,
+  instead of being reported with empty path segments.
+
+- Fix a regression in serverless-init 1.10.0 where metrics (including runtime
+  metrics sent by tracers) and sketches ignored ``DD_PROXY_HTTP`` and
+  ``DD_PROXY_HTTPS`` and were sent directly to Datadog. In environments where
+  the only egress path is a proxy, these metrics were dropped.
+
+- Fix ``serverless-init`` on AWS Lambda MicroVMs losing the last 20 to 30
+  seconds of APM trace stats when a suspended MicroVM is terminated, for
+  example when ``suspendedDurationSeconds`` expires. AWS does not call the
+  ``/terminate`` hook in that case, so the ``/suspend`` hook now sends all
+  pending trace stats.
+
+- Fix ``serverless-init`` on AWS Lambda MicroVMs dropping the last 20 to 30
+  seconds of APM trace stats (hits, errors, and latency) when a MicroVM is
+  terminated. The ``/terminate`` lifecycle hook now stops the trace agent so
+  all pending trace stats are sent before the MicroVM is destroyed.
+
+- Fix SNMP autodiscovery with ``use_deduplication: true`` polling the same device
+  under several IPs. This happened to devices loaded from the autodiscovery cache
+  (for example a cache built before deduplication was enabled), and to devices
+  whose lowest IP answered only after a higher IP was already monitored. Duplicate
+  IPs are now unscheduled and removed from the cache once deduplication finds the
+  device under a lower IP.
+
+- SNMP traps rejected for an unknown community string no longer tag the
+  ``datadog.snmp_traps.received`` and ``datadog.snmp_traps.invalid_packet``
+  metrics with ``snmp_device``. This keeps the number of metric contexts
+  fixed when traps arrive from many source addresses. Accepted traps keep
+  the ``snmp_device`` tag.
+
+- System-probe's ``/telemetry`` endpoint now reports the network tracer's eBPF
+  counters, such as ``network_tracer__ebpf__tcp_done_missing_pid``,
+  ``network_tracer__ebpf__udp_dropped_conns`` and
+  ``network_tracer__ebpf_conntracker__registers_total``, as running totals
+  since the tracer loaded. Previously, each reader of ``/telemetry``, such as
+  a flare or another scraper, received only the counts since the previous read
+  by any reader, so scrapers saw a fraction of the counts. Scrapers that
+  graph the raw values of these counters, rather than their rate, now see
+  running totals.
+
+- System-probe no longer fails to load prebuilt and CO-RE eBPF programs when
+  ``system_probe_config.bpf_debug`` is enabled. These programs now always use
+  the regular object files, and ``bpf_debug`` only enables debug logging in
+  runtime-compiled programs.
+
+- The metric tag filter list (``metric_tag_filterlist``) now matches metric
+  names and tag keys the way Datadog stores them, so rules written with the
+  names and tag keys shown in Datadog apply to metrics submitted in other
+  forms. For example, a rule for ``my_metric`` with the tag key ``pod_name``
+  now applies to the tag ``Pod Name:web`` on ``my-metric``. Metric names keep
+  their case, so ``My_Metric`` does not match ``my_metric``, while tag keys
+  are lowercased. As a result:
+  
+  - Existing rules can match more tags than before, such as ``ENV:prod`` for
+    the key ``env``: ``exclude`` rules can remove more tags, and ``include``
+    rules can keep more, which can increase the number of tags sent.
+  - Entries whose metric names normalize to the same name are merged. If they
+    configure both ``include`` and ``exclude``, only the ``exclude`` entries
+    are kept, and the Agent logs a warning.
+  - An entry without an ``action`` counts as ``exclude`` when merged with
+    other entries for the same metric, whatever their order. An ``include``
+    rule followed by such an entry used to stay ``include``, and now becomes
+    ``exclude``, which can increase the number of tags sent.
+  - Entries for metric names Datadog never stores, such as ``123``, and tag
+    keys containing ``:``, are ignored with a warning.
+
+- Fixed an issue where ``system-probe`` could use one or more CPU cores
+  indefinitely when inspecting a binary that contains the Go build
+  information marker at an unaligned offset, during Universal Service
+  Monitoring Go TLS monitoring or language detection. While this happened,
+  Go TLS monitoring stopped attaching to newly started processes. In some
+  cases Go TLS monitoring was also skipped for a valid Go binary.
+
+- USM: ``service_monitoring_config.http.max_stats_buffered`` now limits the
+  total number of partial HTTP transactions system-probe buffers while
+  pairing requests with responses, instead of only the number of client
+  connections. A request or response that pairs with an already-buffered
+  counterpart is still accepted at the limit (bounding the total at twice
+  the configured limit). Previously, a single connection could buffer an
+  unlimited number of partial transactions between stats collections.
+
+- On Windows, when the Datadog Installer temporary directory exists, the
+  APM inject driver installer now writes its log there instead of the
+  ``TEMP`` directory of the calling process. Installing the
+  ``datadog-apm-inject`` package then no longer fails when ``TEMP``
+  points to a missing directory.
+
+- On Windows, reinstalling a package whose previous version directory
+  could not be fully removed no longer fails on extra files left in that
+  directory, such as a DLL still loaded by a process.
+
+- Disable Windows Agent services during MSI removal while configuration and
+  permissions change. Installation and removal rollback enable the package's
+  active services using default startup settings. Upgrade removal protection
+  applies when the installed version already contains this fix.
+
+- Fix Fleet Automation configuration updates on Windows installations whose
+  existing Agent configuration directory has a custom or unexpected owner.
+
+- Keep Windows Agent services disabled between Fleet package removals and
+  reinstalls. Explicit installer purge removes the retained services.
+
+- On Windows, an upgrade or repair run without ``DDAGENTUSER_NAME`` no longer
+  switches the Agent services to the account recorded by the previous
+  installation and resets its password when that account is not the account
+  the Datadog Agent service runs as.
+
+- On Windows, Python checks that are reloaded while the Agent is running,
+  for example when Data Observability query actions change a SQL Server
+  check's configuration, no longer fail to load with
+  ``Cannot change thread mode after it is set``. Previously the check
+  stayed unscheduled until the Agent restarted.
+
+- Move ``agentcrashdetect`` and ``wincrashdetect`` crash-report persistence
+  from the Windows registry to files in the Agent's ``run`` directory.
+
+- The kubelet and node-filter workloadmeta collectors no longer expand
+  a container's environment variable past the largest value a process can
+  be started with on the node (32 memory pages, 128 KiB on most Linux
+  nodes). A pod spec that repeats a self-referencing variable, such as
+  ``DD_ENV=$(DD_ENV)$(DD_ENV)``, could otherwise make the Agent allocate an
+  unbounded amount of memory. Such a variable is now ignored.
+
+
+.. _Release Notes_7.87.0_Other Notes:
+
+Other Notes
+-----------
+
+- Add the KurrentDB integration to the Metrics Origins mapping.
+
+- Use origin service 541 for the llm_d metric origin, matching its registration in the backend.
+
+- Register the crossplane metric origin for Agent-side serialization.
+
+- Register the dynamo metric origin for Agent-side serialization.
+
+- Register the kai_scheduler metric origin for Agent-side serialization.
+
+- Register the llm_d metric origin for Agent-side serialization.
+
+- Register the tensorrt_llm metric origin for Agent-side serialization.
+
+- The PURLs in SBOMs follow the character encoding of the package URL
+  specification: a colon is written as is, where it was written ``%3A``,
+  and a space in a qualifier is written ``%20``, where it was written
+  ``+``. This changes the PURL of container images, such as
+  ``pkg:oci/golang@sha256:91eda977...``, the ``distro`` qualifier of
+  Amazon Linux 1 and 2 packages, such as ``distro=amazon-2%20%28Karoo%29``,
+  and the ``modularitylabel`` qualifier of modular RPM packages.
+
+- Update ``security-agent-policies`` to v0.87.0.
+
+
+.. _Release Notes_7.86.3:
+
+7.86.3
+======
+
+.. _Release Notes_7.86.3_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-18
+
+- Please refer to the `7.86.3 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7863>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.3_Bug Fixes:
+
+Bug Fixes
+---------
+
+- The Agent now scans each Docker container image by its ID. On the
+  classic image store, and on the containerd image store before
+  Docker 28, an image whose only reference is a repository digest (an
+  image pulled by digest, or, on the classic store, the previous image
+  of a tag that a newer pull moved) was scanned through the image
+  tagged ``latest`` in its repository, when there was one. Its SBOM
+  listed the packages of that image. When the export held several
+  images, the scan failed instead, and retried with a backoff that
+  grows to an hour, exporting the images again each time. On both
+  image stores, an image whose tag moved to a newer image before its
+  scan ran was scanned as that newer image.
+
+
 .. _Release Notes_7.86.2:
 
 7.86.2
