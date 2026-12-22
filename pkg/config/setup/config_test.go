@@ -2151,3 +2151,15 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 func boolPtr(b bool) *bool {
 	return &b
 }
+
+// gpu.kai_scheduler.enabled moved to gpu.schedulers.kai.gpu_sharing.enabled; the former name must keep working.
+func TestGPUKAISchedulerRenamedFromYAML(t *testing.T) {
+	cfg := confFromYAML(t, "gpu:\n  kai_scheduler:\n    enabled: true\n")
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
+}
+
+func TestGPUKAISchedulerRenamedFromEnv(t *testing.T) {
+	t.Setenv("DD_GPU_KAI_SCHEDULER_ENABLED", "true")
+	cfg := newTestConf(t)
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
+}
