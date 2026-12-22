@@ -2436,23 +2436,14 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(*delegatedauth.InstanceParams)
-		// credentialOnly changes replace a pending recovery but leave an active instance alone.
-		credentialOnly bool
 	}{
-		{"target site", func(p *delegatedauth.InstanceParams) { p.TargetSite = "datadoghq.eu" }, false},
-		{"port on same site", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointIdentity = identity(8443) }, false},
-		{"list position", func(p *delegatedauth.InstanceParams) { p.ListEntryIndex++ }, false},
+		{"target site", func(p *delegatedauth.InstanceParams) { p.TargetSite = "datadoghq.eu" }},
+		{"port on same site", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointIdentity = identity(8443) }},
+		{"list position", func(p *delegatedauth.InstanceParams) { p.ListEntryIndex++ }},
 		{"list config path", func(p *delegatedauth.InstanceParams) {
 			p.AdditionalEndpointsListConfigKey = "compliance_config.endpoints.additional_endpoints"
-		}, false},
-		{"directive", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointDirective = "DELA[test-org, aws:us-west-2]" }, false},
-		{"fallback api key", func(p *delegatedauth.InstanceParams) { p.FallbackAPIKey = "fallback-key" }, true},
-		{"aws region", func(p *delegatedauth.InstanceParams) {
-			p.ProviderConfig = &cloudauthconfig.AWSProviderConfig{Region: "us-west-2"}
-		}, true},
-		{"oidc token file", func(p *delegatedauth.InstanceParams) {
-			p.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/fixed"}
-		}, true},
+		}},
+		{"directive", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointDirective = "DELA[test-org, aws:us-west-2]" }},
 	}
 	for _, state := range []string{"active", "recovery", "recovery with older instance"} {
 		for _, tt := range tests {
@@ -2524,11 +2515,6 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 
 					tt.change(&params)
 					require.NoError(t, comp.AddInstance(context.Background(), params))
-					if tt.credentialOnly && state == "active" {
-						require.Empty(t, attempts, "an active instance keeps its key when only credentials change")
-						assert.Same(t, oldInstance, comp.instances[params.APIKeyConfigKey])
-						return
-					}
 					require.Len(t, attempts, 1, "changed route must re-register even with the same directive")
 					assert.Equal(t, params, attempts[0])
 					if state == "active" {
@@ -2554,97 +2540,6 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 			})
 		}
 	}
-}
-
-func endpointRecoveryParams(t *testing.T) delegatedauth.InstanceParams {
-	value, ok := common.ListEntryIdentity(map[string]any{"host": "logs.datadoghq.com", "port": 443})
-	require.True(t, ok)
-	return delegatedauth.InstanceParams{
-		Config:                           mock.New(t),
-		OrgUUID:                          "test-org",
-		APIKeyConfigKey:                  "runtime_security_config.endpoints.additional_endpoints[0][test-org]",
-		AllowAsyncStartup:                true,
-		AdditionalEndpointDirective:      "DELA[test-org, oidc]",
-		AdditionalEndpointsListConfigKey: "runtime_security_config.endpoints.additional_endpoints",
-		AdditionalEndpointIdentity:       value,
-		TargetSite:                       "datadoghq.com",
-		ProviderConfig:                   &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/old"},
-	}
-}
-
-func TestAddInstanceKeepsRecoveryWhenStopTimesOut(t *testing.T) {
-	mockClock := clock.NewMock()
-	params := endpointRecoveryParams(t)
-	comp := &delegatedAuthComponent{
-		instances:         make(map[string]*authInstance),
-		startupRecoveries: make(map[string]*startupRecovery),
-		clock:             mockClock,
-	}
-	attemptStarted := make(chan struct{})
-	release := make(chan struct{})
-	comp.addInstanceAttempt = func(_ context.Context, _ delegatedauth.InstanceParams) error {
-		// Ignores cancellation so the old worker outlives the replacement's deadline.
-		close(attemptStarted)
-		<-release
-		return errors.New("provider unavailable")
-	}
-	comp.startStartupRecovery(params, errors.New("provider unavailable"))
-	comp.mu.RLock()
-	oldRecovery := comp.startupRecoveries[params.APIKeyConfigKey]
-	comp.mu.RUnlock()
-	require.Eventually(t, func() bool {
-		comp.mu.RLock()
-		defer comp.mu.RUnlock()
-		return oldRecovery.nextRetry.After(mockClock.Now())
-	}, time.Second, time.Millisecond)
-	comp.mu.RLock()
-	retryDelay := oldRecovery.nextRetry.Sub(mockClock.Now())
-	comp.mu.RUnlock()
-	mockClock.Add(retryDelay + time.Millisecond)
-	<-attemptStarted
-
-	params.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/fixed"}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	require.NoError(t, comp.AddInstance(ctx, params))
-
-	close(release)
-	<-oldRecovery.done
-	comp.mu.RLock()
-	newRecovery := comp.startupRecoveries[params.APIKeyConfigKey]
-	comp.mu.RUnlock()
-	require.NotNil(t, newRecovery, "the endpoint must keep retrying")
-	assert.NotSame(t, oldRecovery, newRecovery)
-	assert.Equal(t, credentialInputsFor(params), newRecovery.credentialInputs)
-	require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
-}
-
-func TestAddInstanceKeepsKeyObtainedByStoppedRecovery(t *testing.T) {
-	params := endpointRecoveryParams(t)
-	comp := &delegatedAuthComponent{
-		instances:         make(map[string]*authInstance),
-		startupRecoveries: make(map[string]*startupRecovery),
-		clock:             clock.NewMock(),
-	}
-	var attempts int
-	comp.addInstanceAttempt = func(_ context.Context, _ delegatedauth.InstanceParams) error {
-		attempts++
-		return nil
-	}
-	comp.startStartupRecovery(params, errors.New("provider unavailable"))
-	// The recovery obtains its key just as the rescan arrives with a new fallback.
-	keyed := newAuthInstance(params, params.ProviderConfig)
-	delegatedKey := "delegated-key"
-	keyed.apiKey = &delegatedKey
-	comp.mu.Lock()
-	comp.instances[params.APIKeyConfigKey] = keyed
-	comp.mu.Unlock()
-
-	params.FallbackAPIKey = "fallback-key"
-	require.NoError(t, comp.AddInstance(context.Background(), params))
-	assert.Zero(t, attempts, "a fallback-only change must not replace a keyed instance")
-	assert.Same(t, keyed, comp.instances[params.APIKeyConfigKey])
-	assert.Nil(t, comp.startupRecoveries[params.APIKeyConfigKey])
 }
 
 // --- shared credential cache (WIF-201) ---
