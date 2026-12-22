@@ -58,6 +58,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/runner/parameters",
         "//test/new-e2e/tests/agent-platform/common",
         "//test/new-e2e/tests/agent-platform/common/bound-port",
+        "//test/new-e2e/tests/fleet/framework/daemon",
         "//test/new-e2e/tests/windows/common",
         "//test/new-e2e/tests/windows/common/agent",
         "//test/new-e2e/tests/windows/install-test/service-test",

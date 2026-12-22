@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,70 +31,6 @@ const (
 	thirdPartyIntegration = "datadog-ping==1.0.2"
 	pipPackage            = "grpcio==1.80.0"
 )
-
-// installerStatusSnapshot is the Agent package state visible from installer status and
-// the package repository. The upgrade-test MSI can embed the same package version as
-// the current MSI, so the cached MSI hash is what tells the two builds apart.
-type installerStatusSnapshot struct {
-	StableTarget           string
-	PackageVersion         string
-	InstallerBinaryVersion string
-	StableMSIHash          string
-}
-
-func getInstallerStatusSnapshot(host *components.RemoteHost, installPath, configRoot string) (installerStatusSnapshot, error) {
-	installerPath := filepath.Join(installPath, "bin", "datadog-installer.exe")
-	status, err := host.Execute(fmt.Sprintf("& '%s' status", installerPath))
-	if err != nil {
-		return installerStatusSnapshot{}, err
-	}
-
-	snapshot := installerStatusSnapshot{}
-	for _, line := range strings.Split(status, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "Datadog Agent installer v") {
-			snapshot.InstallerBinaryVersion = strings.TrimPrefix(line, "Datadog Agent installer v")
-			continue
-		}
-		fields := strings.Fields(line)
-		for i, field := range fields {
-			if field == "datadog-agent" && i+1 < len(fields) {
-				snapshot.PackageVersion = strings.TrimPrefix(fields[i+1], "v")
-				break
-			}
-		}
-	}
-	if snapshot.PackageVersion == "" || snapshot.InstallerBinaryVersion == "" {
-		return installerStatusSnapshot{}, fmt.Errorf("could not parse datadog-agent state from installer status: %s", status)
-	}
-
-	stablePath := filepath.Join(configRoot, "Installer", "packages", "datadog-agent", "stable")
-	target, err := host.Execute(fmt.Sprintf("(Get-Item -Force -LiteralPath '%s').Target", stablePath))
-	if err != nil {
-		return installerStatusSnapshot{}, err
-	}
-	snapshot.StableTarget = filepath.Base(strings.TrimSpace(target))
-	if snapshot.StableTarget == "." || snapshot.StableTarget == string(filepath.Separator) {
-		return installerStatusSnapshot{}, fmt.Errorf("could not read stable installer target from %s", stablePath)
-	}
-	hash, err := host.Execute(fmt.Sprintf("(Get-ChildItem -LiteralPath '%s' -Filter *.msi | Select-Object -First 1 | Get-FileHash -Algorithm SHA256).Hash", stablePath))
-	if err != nil {
-		return installerStatusSnapshot{}, err
-	}
-	snapshot.StableMSIHash = strings.TrimSpace(hash)
-	if snapshot.StableMSIHash == "" {
-		return installerStatusSnapshot{}, fmt.Errorf("could not find the cached MSI in %s", stablePath)
-	}
-	return snapshot, nil
-}
-
-func assertInstallerVersionDirectory(t *testing.T, host *components.RemoteHost, configRoot, version string, exists bool) {
-	t.Helper()
-	versionPath := filepath.Join(configRoot, "Installer", "packages", "datadog-agent", version)
-	output, err := host.Execute(fmt.Sprintf("Test-Path -LiteralPath '%s'", versionPath))
-	require.NoError(t, err, "should check installer version directory %s", versionPath)
-	assert.Equal(t, strings.ToLower(strconv.FormatBool(exists)), strings.ToLower(strings.TrimSpace(output)), "unexpected existence of installer version directory %s", versionPath)
-}
 
 // TestPersistingIntegrations tests upgrading the agent from the current version to the upgrade-test version
 func TestPersistingIntegrations(t *testing.T) {
@@ -419,52 +354,30 @@ type testIntegrationRollback struct {
 func (s *testIntegrationRollback) TestIntegrationRollback() {
 	vm := s.Env().RemoteHost
 
-	// Start from the previous stable release, then install this build so the MSI
-	// being removed by the failing upgrade contains its own direct-restore action.
-	previousAgentPackage := s.installAndTestLastStable(vm, windowsAgent.WithIntegrationsPersistence("1"))
-	s.Require().NotEqual(previousAgentPackage.Version, s.AgentPackage.Version, "stable and current package versions must differ")
-	if !s.Run("upgrade to "+s.AgentPackage.AgentVersion(), func() {
+	// install current version
+	if !s.Run("install "+s.AgentPackage.AgentVersion(), func() {
 		_, err := s.InstallAgent(vm,
 			windowsAgent.WithPackage(s.AgentPackage),
-			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "current-upgrade.log")),
+			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "install.log")),
 			windowsAgent.WithValidAPIKey(),
 			windowsAgent.WithIntegrationsPersistence("1"),
 		)
-		s.Require().NoError(err, "should upgrade to current agent %s", s.AgentPackage.AgentVersion())
+		s.Require().NoError(err, "Agent should be %s", s.AgentPackage.AgentVersion())
 	}) {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
 	}
-	RequireAgentVersionRunningWithNoErrors(s.T(), s.NewTestClientForHost(vm), s.AgentPackage.AgentVersion())
 
 	// install third party integration
 	err := s.installThirdPartyIntegration(vm, thirdPartyIntegration)
 	s.Require().NoError(err, "should install third party integration")
 
-	installPath, err := windowsAgent.GetInstallPathFromRegistry(vm)
-	s.Require().NoError(err, "should get install path")
-	configRoot, err := windowsAgent.GetConfigRootFromRegistry(vm)
-	s.Require().NoError(err, "should get config root")
-	priorInstallerStatus, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
-	s.Require().NoError(err, "should capture previous installer status")
-	s.Require().Equal(priorInstallerStatus.StableTarget, priorInstallerStatus.PackageVersion, "status package version should match the stable target")
-	s.Require().Equal(s.AgentPackage.Version, priorInstallerStatus.StableTarget)
-	assertInstallerVersionDirectory(s.T(), vm, configRoot, priorInstallerStatus.StableTarget, true)
-
 	// add package to .post_python_installed_packages.txt to check for(this will be still there on rollback)
 	folderPath := "C:\\ProgramData\\Datadog\\protected"
 	filePath := filepath.Join(folderPath, ".post_python_installed_packages.txt")
 
-	// Back up the file before appending the marker. Older stable packages may not create it.
-	var fileContent []byte
-	fileExists, err := vm.FileExists(filePath)
-	s.Require().NoError(err, "should check whether the package list exists")
-	if fileExists {
-		fileContent, err = vm.ReadFile(filePath)
-		s.Require().NoError(err, "should read file")
-	} else {
-		_, err = vm.WriteFile(filePath, fileContent)
-		s.Require().NoError(err, "should create package list")
-	}
+	// read file to make to back it up before we append
+	fileContent, err := vm.ReadFile(filePath)
+	s.Require().NoError(err, "should read file")
 
 	// append to file
 	_, err = vm.AppendFile("windows", filePath, []byte("test==1.0.0\n"))
@@ -483,13 +396,6 @@ func (s *testIntegrationRollback) TestIntegrationRollback() {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
 	}
 
-	// The Agent package should return to the previous MSI: the same stable target,
-	// status, and cached MSI contents as before the failed upgrade.
-	restoredInstallerStatus, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
-	s.Require().NoError(err, "should read restored installer status")
-	s.Assert().Equal(priorInstallerStatus, restoredInstallerStatus, "failed upgrade should restore the previous Agent package")
-	assertInstallerVersionDirectory(s.T(), vm, configRoot, priorInstallerStatus.StableTarget, true)
-
 	// verify that test==1.0.0 is still in .post_python_installed_packages.txt
 	out, err := vm.ReadFile(filePath)
 	s.Require().NoError(err, "should read file")
@@ -500,7 +406,7 @@ func (s *testIntegrationRollback) TestIntegrationRollback() {
 	err = windowsCommon.StartService(vm, "DatadogAgent")
 	s.Require().NoError(err, "agent service should start after rollback")
 
-	// the current build should be functional after rollback
+	// the previous version should be functional
 	RequireAgentVersionRunningWithNoErrors(s.T(), s.NewTestClientForHost(vm), s.AgentPackage.AgentVersion())
 
 	// Ensure services are still installed
@@ -529,34 +435,6 @@ func (s *testIntegrationRollback) TestIntegrationRollback() {
 	}
 
 	s.checkIntegrationInstall(vm, thirdPartyIntegration, filepath.Join(s.SessionOutputDir(), "upgrade.log"))
-	upgradedInstallerStatus, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
-	s.Require().NoError(err, "should read installer status after upgrade")
-	s.Assert().Equal(upgradedInstallerStatus.StableTarget, upgradedInstallerStatus.PackageVersion, "status package version should match the stable target")
-	s.Assert().NotEqual(priorInstallerStatus.StableMSIHash, upgradedInstallerStatus.StableMSIHash, "stable package should cache the upgrade MSI")
-	assertInstallerVersionDirectory(s.T(), vm, configRoot, upgradedInstallerStatus.StableTarget, true)
-	if priorInstallerStatus.StableTarget != upgradedInstallerStatus.StableTarget {
-		// setup-installer replaces the Agent package, removing the prior version directory.
-		assertInstallerVersionDirectory(s.T(), vm, configRoot, priorInstallerStatus.StableTarget, false)
-	}
-	RequireAgentVersionRunningWithNoErrors(s.T(), s.NewTestClientForHost(vm), s.upgradeAgentPackge.AgentVersion())
-
-	// A failed uninstall rolls the MSI back too. Its rollback action reruns
-	// setup-installer with the restored MSI, so the Agent package directory, record, and links are recreated.
-	productVersionBeforeUninstall, err := windowsAgent.GetDatadogProductVersion(vm)
-	s.Require().NoError(err, "should read product version before uninstall rollback test")
-	productCode, err := windowsAgent.GetDatadogAgentProductCode(vm)
-	s.Require().NoError(err, "should read product code before uninstall rollback test")
-	uninstallLog := filepath.Join(s.SessionOutputDir(), "uninstall-rollback.log")
-	err = windowsCommon.UninstallMSI(vm, productCode, "WIXFAILWHENDEFERRED=1", uninstallLog)
-	s.Require().Error(err, "uninstall should fail after rollback data is prepared")
-
-	productVersionAfterUninstall, err := windowsAgent.GetDatadogProductVersion(vm)
-	s.Require().NoError(err, "Agent MSI should remain registered after uninstall rollback")
-	s.Assert().Equal(productVersionBeforeUninstall, productVersionAfterUninstall, "failed uninstall should restore the removed MSI")
-	uninstallRollbackStatus, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
-	s.Require().NoError(err, "should read installer status after uninstall rollback")
-	s.Assert().Equal(upgradedInstallerStatus, uninstallRollbackStatus, "failed uninstall should restore the Agent package")
-	assertInstallerVersionDirectory(s.T(), vm, configRoot, upgradedInstallerStatus.StableTarget, true)
 
 	s.uninstallAgent()
 
