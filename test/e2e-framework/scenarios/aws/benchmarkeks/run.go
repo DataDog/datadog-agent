@@ -21,6 +21,7 @@ import (
 	awsEks "github.com/pulumi/pulumi-aws/sdk/v7/go/aws/eks"
 	"github.com/pulumi/pulumi-eks/sdk/v4/go/eks"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
+	"github.com/samber/lo"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
@@ -325,11 +326,11 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 					"podLabelsAsTags": map[string]any{
 						"app": "app",
 					},
-					"kubeStateMetricsCore": map[string]any{
+					"kubeStateMetricsCore": lo.Assign(params.ksm.helmValues(), map[string]any{
 						// Replaces the tags of the e2e framework defaults, which the benchmark doesn't use.
 						"tags":             []string{AgentVariantTag + ":" + param.variant},
 						"collectCrMetrics": ksmCustomResources,
-					},
+					}),
 					"envDict": internalProfilingEnv,
 					"checksd": map[string]string{
 						"simple_check.py": simpleCheckPy,
@@ -402,7 +403,8 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resourcesAws.Environment, env output
 					},
 				},
 				"clusterChecksRunner": map[string]any{
-					// A single runner, which runs the KSM check.
+					// A single runner, which runs every KSM instance of the configuration
+					// (see KSMConfig).
 					"replicas": 1,
 					"envDict":  clusterProfilingEnv,
 					"volumes": append(slices.Clone(apmSocketVolumes), map[string]any{

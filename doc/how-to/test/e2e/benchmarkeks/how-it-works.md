@@ -201,26 +201,40 @@ The other containers of the node Agent pods, such as `trace-agent` and `system-p
 A check is a small part of the CPU usage of its container: a check twice as slow can barely show in the CPU usage. So the benchmark also compares the run times of two checks:
 
 - `kubelet`, on the node Agents;
-- `kubernetes_state_core`, on the cluster checks runners.
+- `kubernetes_state_core`, on the cluster checks runners, and on the node Agents too with the `sharded-aggregates` [KSM configuration](#ksm-configurations).
 
-The run times come from the check telemetry of the Agents, queried from dddev like the CPU and memory usage. After each run of a check instance, the Agent sets the `checks.execution_time` gauge of its telemetry endpoint to the duration of that run, in milliseconds, tagged with `check_name`, and with `check_id` since the e2e framework sets `DD_TELEMETRY_CHECKS_INSTANCE_ID`. An openmetrics check scrapes the gauge, which the endpoint names `checks__execution_time`, and reports it as `datadog.agent.checks_execution_time`, with a single underscore:
+The run times come from the check telemetry of the Agents, queried from dddev like the CPU and memory usage. After each run of a check instance, the Agent sets the `checks.execution_time` gauge of its telemetry endpoint to the duration of that run, in milliseconds, tagged with `check_name`, and with `check_id` since the e2e framework sets `DD_TELEMETRY_CHECKS_INSTANCE_ID`. Agents without that setting, which [#61061](https://github.com/DataDog/datadog-agent/pull/61061) added to `main` and no release has yet (7.87.x included), report no `check_id`: the instances of a check on one Agent then share a single series, holding the run time of whichever ran last, so the sharded [KSM configurations](#ksm-configurations) need an Agent that has it, such as a nightly `agent-dev` image of `main`. An openmetrics check scrapes the gauge, which the endpoint names `checks__execution_time`, and reports it as `datadog.agent.checks_execution_time`, with a single underscore:
 
 - On the node Agents, the openmetrics check of the e2e framework defaults, scheduled on the `agent` container through its AD annotations, scrapes the whole telemetry of the Agent, with the tags of the container.
 - The cluster checks runner serves its telemetry on `127.0.0.1` only, so it must scrape itself, as in the production deployments. It runs an openmetrics check of its own `conf.d` (see `runnerTelemetryCheck` in the scenario), from a ConfigMap the scenario creates with the `WithConfigMap` option of the E2E framework, so that every runner scrapes itself. A cluster check of the Cluster Agent would only run on one runner, and any `clusterAgent.confd` makes the chart take the KSM configuration for a user-supplied one, leaving out its `pod_collection_mode`. The check isn't scheduled on a container, so it sets `kube_cluster_name` (from `DD_CLUSTER_NAME`), `kube_namespace`, `kube_app_component:clusterchecks-agent` and `agent_variant` itself.
 
-For example, the run time of the KSM check of installation a comes from:
+On the node Agents, the run time of a check is the average over its instances, one per node Agent: the cost of the check for an Agent. On the cluster checks runner, it is the sum over its instances: the total work of the instances a [KSM configuration](#ksm-configurations) splits the check into, which is the run time of the only instance in the default configuration. For example, the run time of the KSM check of installation a comes from:
 
 ```text
-avg:datadog.agent.checks_execution_time{kube_cluster_name:<cluster>,
+sum:datadog.agent.checks_execution_time{kube_cluster_name:<cluster>,
     kube_namespace:datadog-a,kube_app_component:clusterchecks-agent,
     check_name:kubernetes_state_core}.rollup(avg, 60)
 ```
 
-Each point is the average, over the instances of the check and the scrapes of the minute, of the duration of their last run. A scrape and a run both happen every 15 seconds, so this is close to the mean duration of the runs, without being exactly it: a run can be scraped twice, or not at all. Each block then contributes the mean of its points, like for the other metrics.
+Each point is the average over the scrapes of the minute of the sum, or of the average, over the instances of the check of the duration of their last run. A scrape and a run both happen every 15 seconds, so this is close to the mean duration of the runs, without being exactly it: a run can be scraped twice, or not at all. Each block then contributes the mean of its points, like for the other metrics.
 
-That mean dilutes an instance slower than the others, such as the `kubelet` check on one node. So the report also shows the spread of the run time of each check over its instances, for each version: the test queries the same series by `host,check_id`, as the instances of a check on several node Agents can share a configuration, hence a `check_id`. It takes the mean of each instance within each phase, and averages their minimum, median and maximum over the phases. The spread is only informational: the verdict still compares the mean, and a spread the test can't compute is only logged.
+That mean dilutes an instance slower than the others, such as the `kubelet` check on one node. So the report also shows the spread of the run time of each check over its instances, for each version: the test queries the same series by `host,check_id` on the node Agents, as the instances of a check on several node Agents can share a configuration, hence a `check_id`, and by `check_id` on the cluster checks runner. It takes the mean of each instance within each phase, and averages their minimum, median and maximum over the phases. The spread is only informational: the verdict still compares the average or the sum, and a spread the test can't compute is only logged. The same series also count the instances of the KSM check on the cluster checks runner: the comparison is an error when an installation reported, in a phase, fewer instances than its KSM configuration runs, since a sum missing an instance would pass for an improvement.
 
 The `container` and `containerd` checks aren't timed. They share a 2-second cache of the container stats that whichever runs first fills, and that order changes at each start of the Agent, so their run times swung by up to 97% between the two installations in runs whose profiles showed no change. Their cost still shows in the CPU usage of the node Agents, and their metric samples are still compared.
+
+### KSM configurations
+
+`E2E_BENCHMARKEKS_KSM_CONFIG` selects how both installations run the `kubernetes_state_core` check, the same way, for the whole run (see `KSMConfigs` in the scenario):
+
+| Configuration | Helm values of `datadog.kubeStateMetricsCore` | KSM instances on the cluster checks runner | On the node Agents |
+|---|---|--:|---|
+| `single`, the default | | 1 | |
+| `sharded` | `shardingEnabled: true` | 3: pods, nodes and others | |
+| `sharded-aggregates` | `shardingEnabled: true`, `podCollectionMode: node_kubelet` | 4: the 3 shards, which leave the scheduled pods to the node Agents, and the `cluster_aggregates_only` instance, attached to the pods shard | A pods-only instance each, for the pods of its node |
+
+Each installation keeps a single cluster checks runner, on a node of its own, which runs all the instances. The Cluster Agent shards the check whatever the number of runners, so a single runner measures the cost of the sharded check, and leaves no placement of the shards to differ between the installations, nor any rebalancing to move a shard during a phase. What it doesn't measure is the spread of the shards over several runners.
+
+`Test00ChecksRun` requires exactly the number of instances of the configuration, so that a change of the sharding shows. The image swaps keep the configuration. The report names it.
 
 ## The guards
 
@@ -228,7 +242,7 @@ A broken check costs nothing: it must never pass for a performance improvement. 
 
 | Test | What it verifies |
 |---|---|
-| `Test00ChecksRun` | On both installations, the `kubelet`, `container` and `containerd` checks of the node Agents and `kubernetes_state_core` on the cluster checks runners each ran at least twice, without errors and emitting metrics. At least one `simple_check` instance ran once that way |
+| `Test00ChecksRun` | On both installations, the `kubelet`, `container` and `containerd` checks of the node Agents and `kubernetes_state_core` on the cluster checks runners each ran at least twice, without errors and emitting metrics, `kubernetes_state_core` with exactly the instances of the [KSM configuration](#ksm-configurations). At least one `simple_check` instance ran once that way |
 | `Test01ChecksMatchBaseline` | The checks of the comparison, except `simple_check`, emit as many metric samples per run as those of the baseline, within 25% |
 | `Test02DataInDDDev` | The data of both installations reaches dddev, including that of every query `Test10Performance` compares, the run times of the checks included |
 | `Test10Performance` | From the time the Agents are ready, before the warm-up, to the end of each phase, no measured container restarts and no measured pod is replaced: a restart skews the measurement, and hints at a crash or an OOM kill. The churn orchestrator doesn't restart either: a restart could leave the workload frozen. The checks still run after each swap |

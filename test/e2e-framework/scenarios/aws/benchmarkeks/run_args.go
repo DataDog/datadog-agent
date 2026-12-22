@@ -34,10 +34,12 @@ func (p *Images) merge(o Images) {
 }
 
 // RunParams collects the parameters of the benchmarkeks scenario: the images of the
-// installations of VariantA and VariantB.
+// installations of VariantA and VariantB, and the configuration of their KSM check.
 type RunParams struct {
 	a Images
 	b Images
+	// ksm is the configuration of the KSM check of both installations.
+	ksm KSMConfig
 }
 
 // RunOption is a function that modifies the RunParams.
@@ -45,7 +47,7 @@ type RunOption = func(*RunParams) error
 
 // GetRunParams returns the scenario parameters set by opts, without reading the config keys.
 func GetRunParams(opts ...RunOption) *RunParams {
-	params := &RunParams{}
+	params := &RunParams{ksm: KSMConfigs[0]}
 	if err := optional.ApplyOptions(params, opts); err != nil {
 		panic(fmt.Errorf("unable to apply RunOption, err: %w", err))
 	}
@@ -66,6 +68,7 @@ func ParamsFromEnvironment(e aws.Environment, opts ...RunOption) *RunParams {
 	return GetRunParams(append([]RunOption{
 		WithVariantA(imagesFromConfig(e, "baseline")),
 		WithVariantB(imagesFromConfig(e, "comparison")),
+		WithKSMConfig(e.AgentConfig.Get(KSMConfigParamName)),
 	}, opts...)...)
 }
 
@@ -95,6 +98,24 @@ func WithVariantA(images Images) RunOption {
 func WithVariantB(images Images) RunOption {
 	return func(params *RunParams) error {
 		params.b.merge(images)
+		return nil
+	}
+}
+
+// KSMConfigParamName is the ddagent config key selecting the KSM configuration of a direct
+// Pulumi run of the scenario, e.g. -c ddagent:benchmarkeksKSMConfig=sharded. The RunOptions of
+// a provisioner take precedence over it.
+const KSMConfigParamName = "benchmarkeksKSMConfig"
+
+// WithKSMConfig sets the configuration of the KSM check of both installations, by name (see
+// KSMConfigs). An empty name keeps the default one.
+func WithKSMConfig(name string) RunOption {
+	return func(params *RunParams) error {
+		config, err := GetKSMConfig(name)
+		if err != nil {
+			return err
+		}
+		params.ksm = config
 		return nil
 	}
 }

@@ -35,6 +35,7 @@ scenario_name = "aws/benchmarkeks"
         "helm_config": doc.helm_config,
         "local_chart_path": doc.local_chart_path,
         "kube_version": doc.kubernetes_version,
+        "ksm_config": "The configuration of the KSM check of both installations: single (default), sharded or sharded-aggregates",
         "interactive": doc.interactive,
     }
 )
@@ -61,6 +62,7 @@ def create_benchmarkeks(
     helm_config: str | None = None,
     local_chart_path: str | None = None,
     kube_version: str | None = None,
+    ksm_config: str | None = None,
     interactive: bool | None = True,
 ):
     """
@@ -92,6 +94,7 @@ def create_benchmarkeks(
         "ddagent:localChartPath": local_chart_path,
         "ddtestworkload:deployArgoRollout": install_argorollout,
         "ddinfra:kubernetesVersion": kube_version,
+        "ddagent:benchmarkeksKSMConfig": ksm_config,
         # Benchmarkeks-specific parameters for the baseline version, deployed on variant a
         "ddagent:baselineVersion": baseline_version,
         "ddagent:baselineFullImagePath": baseline_full_image_path,

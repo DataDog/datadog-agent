@@ -111,6 +111,23 @@ func TestReportMarkdown(t *testing.T) {
 	assert.NotContains(t, markdown, "https://dddev.datadoghq.com/dashboard/abc-def-ghi")
 	// No spread section without spreads
 	assert.NotContains(t, markdown, "Check run times by instance")
+	// No KSM configuration line without one
+	assert.NotContains(t, markdown, "KSM configuration")
+}
+
+func TestReportMarkdownKSMConfig(t *testing.T) {
+	report := testReport(VerdictUnchanged)
+	report.KSMConfig = "sharded"
+	report.KSMConfigDescription = "`kubernetes_state_core` sharded into pods, nodes and others instances"
+	markdown := report.Markdown()
+
+	assert.Contains(t, markdown, "in 2 phases.\n\n"+
+		"KSM configuration `sharded`: `kubernetes_state_core` sharded into pods, nodes and others instances.\n\n"+
+		"Between the phases")
+
+	data, err := json.Marshal(report)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"ksm_config":"sharded"`)
 }
 
 func TestReportMarkdownSpreads(t *testing.T) {

@@ -160,6 +160,10 @@ func (r *Result) Fail(err error) {
 // Report is the result of the benchmark.
 type Report struct {
 	ClusterName string `json:"cluster_name"`
+	// KSMConfig names the configuration of the KSM check of both installations, and
+	// KSMConfigDescription describes it, in Markdown.
+	KSMConfig            string `json:"ksm_config,omitempty"`
+	KSMConfigDescription string `json:"ksm_config_description,omitempty"`
 	// Phases are the windows of the phases of the measurement, in order (see SwapInPhase for
 	// the images each installation runs in each of them).
 	Phases       []Window `json:"phases"`
@@ -208,6 +212,9 @@ func (r *Report) Markdown() string {
 
 	openDetails(&b, r.verdictSummary())
 	fmt.Fprintf(&b, "Resource usage of the comparison Agent against the baseline Agent, on the EKS cluster `%s`, in %d phases.\n\n", r.ClusterName, len(r.Phases))
+	if r.KSMConfig != "" {
+		fmt.Fprintf(&b, "KSM configuration `%s`: %s.\n\n", r.KSMConfig, r.KSMConfigDescription)
+	}
 	b.WriteString("Between the phases, installations a and b, each with node pools of its own, swap their images:\n\n")
 	for i, phase := range r.Phases {
 		baselineOn, comparisonOn := SwapInPhase(i, "a", "b")

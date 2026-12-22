@@ -1,8 +1,10 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "benchmarkeks",
     srcs = [
+        "ksm_configs.go",
         "run.go",
         "run_args.go",
     ],
@@ -24,5 +26,16 @@ go_library(
         "@com_github_pulumi_pulumi_aws_sdk_v7//go/aws/eks",
         "@com_github_pulumi_pulumi_eks_sdk_v4//go/eks",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
+        "@com_github_samber_lo//:lo",
+    ],
+)
+
+dd_agent_go_test(
+    name = "benchmarkeks_test",
+    srcs = ["ksm_configs_test.go"],
+    embed = [":benchmarkeks"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

@@ -62,6 +62,9 @@ const (
 	benchmarkBaselineAgentImageEnvVar        = "E2E_BENCHMARKEKS_BASELINE_AGENT_IMAGE"
 	benchmarkBaselineClusterAgentImageEnvVar = "E2E_BENCHMARKEKS_BASELINE_CLUSTER_AGENT_IMAGE"
 	benchmarkBaselineCommitEnvVar            = "E2E_BENCHMARKEKS_BASELINE_SHA"
+	// benchmarkKSMConfigEnvVar selects the configuration of the KSM check of both
+	// installations (see scenbenchmarkeks.KSMConfigs), the first one by default.
+	benchmarkKSMConfigEnvVar = "E2E_BENCHMARKEKS_KSM_CONFIG"
 
 	// With the defaults, the test lasts about 110 minutes once the Agents are ready: four
 	// phases of warm-up and measurement, and the swaps of the images in between. Why four:
@@ -138,16 +141,34 @@ type benchmarkComponent struct {
 	// checkScope are the tags selecting the check telemetry of the checks of the component in
 	// dddev, besides those of the cluster, of the namespace of the variant and of the check.
 	checkScope []string
+	// runTimeAggregation is the space aggregation of the run times of the instances of a check
+	// of the component: avg for a cost per Agent, over Agents doing the same work, sum for the
+	// total work of the instances a check is split into.
+	runTimeAggregation string
+	// instanceKey are the tags telling the instances of a check of the component apart.
+	instanceKey string
 	// image returns the image of the measured container among images.
 	image  func(images scenbenchmarkeks.Images) string
 	checks []benchmark.CheckRequirement
 }
 
-// benchmarkComponents are the Agent workloads whose resource usage is compared, and whose
-// checks the functional tests verify. The run times of their checks with a stable set of
-// instances are compared too, but for untimedChecks (see stableChecks).
-var benchmarkComponents = []benchmarkComponent{
-	{
+// benchmarkComponents returns the Agent workloads whose resource usage is compared, and whose
+// checks the functional tests verify, with the KSM configuration ksm. The run times of their
+// checks with a stable set of instances are compared too, but for untimedChecks (see
+// stableChecks).
+func benchmarkComponents(ksm scenbenchmarkeks.KSMConfig) []benchmarkComponent {
+	nodeAgentChecks := []benchmark.CheckRequirement{
+		{Name: "kubelet", MinRuns: 2},
+		{Name: "container", MinRuns: 2},
+		{Name: "containerd", MinRuns: 2},
+		// Scheduled through the AD annotations of the churning sleeper pods.
+		{Name: "simple_check", MinRuns: 1, AnyInstance: true},
+	}
+	if ksm.NodeAgentKSM() {
+		// The pods-only instance of the pods of its node.
+		nodeAgentChecks = append(nodeAgentChecks, benchmark.CheckRequirement{Name: "kubernetes_state_core", MinRuns: 2, Instances: 1})
+	}
+	return []benchmarkComponent{{
 		name: nodeAgentComponent,
 		workload: func(agent *components.KubernetesAgent) kubeComp.KubernetesObjRefOutput {
 			return agent.LinuxNodeAgent
@@ -157,41 +178,45 @@ var benchmarkComponents = []benchmarkComponent{
 		container: "agent",
 		scope:     []string{"kube_container_name:agent", "kube_app_component:agent", scenbenchmarkeks.RoleTag + ":" + scenbenchmarkeks.RoleNodeAgent},
 		// Scraped by an openmetrics check scheduled on the Agent container itself.
-		checkScope: []string{"kube_container_name:agent", "kube_app_component:agent", scenbenchmarkeks.RoleTag + ":" + scenbenchmarkeks.RoleNodeAgent},
-		image:      agentImage,
-		checks: []benchmark.CheckRequirement{
-			{Name: "kubelet", MinRuns: 2},
-			{Name: "container", MinRuns: 2},
-			{Name: "containerd", MinRuns: 2},
-			// Scheduled through the AD annotations of the churning sleeper pods.
-			{Name: "simple_check", MinRuns: 1, AnyInstance: true},
-		},
+		checkScope:         []string{"kube_container_name:agent", "kube_app_component:agent", scenbenchmarkeks.RoleTag + ":" + scenbenchmarkeks.RoleNodeAgent},
+		runTimeAggregation: "avg",
+		// The instances of a check in the node Agents share their configuration, hence their
+		// check_id.
+		instanceKey: "host,check_id",
+		image:       agentImage,
+		checks:      nodeAgentChecks,
 	},
-	{
-		name: clusterAgentComponent,
-		workload: func(agent *components.KubernetesAgent) kubeComp.KubernetesObjRefOutput {
-			return agent.LinuxClusterAgent
+		{
+			name: clusterAgentComponent,
+			workload: func(agent *components.KubernetesAgent) kubeComp.KubernetesObjRefOutput {
+				return agent.LinuxClusterAgent
+			},
+			container: "cluster-agent",
+			scope:     []string{"kube_container_name:cluster-agent"},
+			image:     clusterAgentImage,
 		},
-		container: "cluster-agent",
-		scope:     []string{"kube_container_name:cluster-agent"},
-		image:     clusterAgentImage,
-	},
-	{
-		name: clusterChecksComponent,
-		workload: func(agent *components.KubernetesAgent) kubeComp.KubernetesObjRefOutput {
-			return agent.LinuxClusterChecks
-		},
-		container: "agent",
-		scope:     []string{"kube_container_name:agent", "kube_app_component:clusterchecks-agent"},
-		// Scraped by a cluster check, whose metrics carry no container tags but those it sets.
-		checkScope: []string{"kube_app_component:clusterchecks-agent"},
-		// The cluster checks runner runs the image of the node Agent (see the Helm values of
-		// components/datadog/agent/kubernetes_helm.go): the swaps can't set it apart.
-		image: agentImage,
-		checks: []benchmark.CheckRequirement{
-			{Name: "kubernetes_state_core", MinRuns: 2},
-		},
-	},
+		{
+			name: clusterChecksComponent,
+			workload: func(agent *components.KubernetesAgent) kubeComp.KubernetesObjRefOutput {
+				return agent.LinuxClusterChecks
+			},
+			container: "agent",
+			scope:     []string{"kube_container_name:agent", "kube_app_component:clusterchecks-agent"},
+			// Scraped by an openmetrics check of the conf.d of the runner, not scheduled on a
+			// container: its metrics carry no container tags but those it sets.
+			checkScope: []string{"kube_app_component:clusterchecks-agent"},
+			// The total work of the KSM instances the runner runs, which the KSM configuration
+			// splits the check into.
+			runTimeAggregation: "sum",
+			// The instances of a cluster check have configurations, hence check_ids, of their own.
+			instanceKey: "check_id",
+			// The cluster checks runner runs the image of the node Agent (see the Helm values of
+			// components/datadog/agent/kubernetes_helm.go): the swaps can't set it apart.
+			image: agentImage,
+			checks: []benchmark.CheckRequirement{
+				{Name: "kubernetes_state_core", MinRuns: 2, Instances: ksm.RunnerInstances},
+			},
+		}}
 }
 
 // agentImage returns the image of the node Agent among images.
@@ -220,8 +245,12 @@ var benchmarkMetrics = []struct {
 type stableCheck struct {
 	component string
 	check     string
-	// checkScope is the checkScope of the component.
-	checkScope []string
+	// checkScope, runTimeAggregation and instanceKey are those of the component.
+	checkScope         []string
+	runTimeAggregation string
+	instanceKey        string
+	// instances is the expected number of instances of the check in an Agent, if not 0.
+	instances int
 }
 
 // runTimeScope returns the tags selecting the run times of stable in dddev, besides those of
@@ -231,19 +260,26 @@ func (stable stableCheck) runTimeScope() []string {
 }
 
 // timedChecks returns the stable checks whose run times are compared.
-func timedChecks() []stableCheck {
-	return slices.DeleteFunc(stableChecks(), func(stable stableCheck) bool {
+func (s *benchmarkEKSSuite) timedChecks() []stableCheck {
+	return slices.DeleteFunc(s.stableChecks(), func(stable stableCheck) bool {
 		return slices.Contains(untimedChecks, stable.check)
 	})
 }
 
-// stableChecks returns the stable checks of benchmarkComponents, whose metric samples and,
-// but for untimedChecks, run times are compared. A check is a small part of the CPU usage of
-// its container, so a large change of its cost can barely show in the container metrics.
-func stableChecks() []stableCheck {
-	return lo.FlatMap(benchmarkComponents, func(component benchmarkComponent, _ int) []stableCheck {
+// stableChecks returns the stable checks of the components, whose metric samples and, but for
+// untimedChecks, run times are compared. A check is a small part of the CPU usage of its
+// container, so a large change of its cost can barely show in the container metrics.
+func (s *benchmarkEKSSuite) stableChecks() []stableCheck {
+	return lo.FlatMap(s.components, func(component benchmarkComponent, _ int) []stableCheck {
 		return lo.FilterMap(component.checks, func(check benchmark.CheckRequirement, _ int) (stableCheck, bool) {
-			return stableCheck{component: component.name, check: check.Name, checkScope: component.checkScope}, !check.AnyInstance
+			return stableCheck{
+				component:          component.name,
+				check:              check.Name,
+				checkScope:         component.checkScope,
+				runTimeAggregation: component.runTimeAggregation,
+				instanceKey:        component.instanceKey,
+				instances:          check.Instances,
+			}, !check.AnyInstance
 		})
 	})
 }
@@ -264,6 +300,10 @@ type benchmarkEKSSuite struct {
 	baseSuite[environments.BenchmarkEKS]
 
 	dddev *dddevClient
+	// ksm is the configuration of the KSM check of both installations, and components the
+	// Agent workloads it gives.
+	ksm        scenbenchmarkeks.KSMConfig
+	components []benchmarkComponent
 	// readyAt is the time all the Agents were ready, from which the warm-up is counted.
 	readyAt time.Time
 	// readyRestarts are the restart counts of the containers of the measured pods at readyAt.
@@ -280,11 +320,16 @@ type benchmarkEKSSuite struct {
 }
 
 func TestBenchmarkEKSSuite(t *testing.T) {
-	e2e.Run(t, &benchmarkEKSSuite{}, e2e.WithProvisioner(provbenchmarkeks.Provisioner(
-		provbenchmarkeks.WithRunOptions(scenbenchmarkeks.WithVariantA(scenbenchmarkeks.Images{
-			AgentFullImagePath:        os.Getenv(benchmarkBaselineAgentImageEnvVar),
-			ClusterAgentFullImagePath: os.Getenv(benchmarkBaselineClusterAgentImageEnvVar),
-		})),
+	ksm, err := scenbenchmarkeks.GetKSMConfig(os.Getenv(benchmarkKSMConfigEnvVar))
+	require.NoError(t, err)
+	e2e.Run(t, &benchmarkEKSSuite{ksm: ksm, components: benchmarkComponents(ksm)}, e2e.WithProvisioner(provbenchmarkeks.Provisioner(
+		provbenchmarkeks.WithRunOptions(
+			scenbenchmarkeks.WithVariantA(scenbenchmarkeks.Images{
+				AgentFullImagePath:        os.Getenv(benchmarkBaselineAgentImageEnvVar),
+				ClusterAgentFullImagePath: os.Getenv(benchmarkBaselineClusterAgentImageEnvVar),
+			}),
+			scenbenchmarkeks.WithKSMConfig(ksm.Name),
+		),
 	)))
 }
 
@@ -358,7 +403,7 @@ func (s *benchmarkEKSSuite) checksRun(variant benchmarkVariant) bool {
 		require.NoError(c, err)
 
 		var errs []error
-		for _, component := range benchmarkComponents {
+		for _, component := range s.components {
 			for _, pod := range slices.Sorted(maps.Keys(stats[component.name])) {
 				for _, check := range component.checks {
 					if err := check.Verify(stats[component.name][pod]); err != nil {
@@ -394,7 +439,7 @@ func (s *benchmarkEKSSuite) checksMatchBaseline() bool {
 		var errs []error
 		// stableChecks leaves out the checks whose instances come and go with the churning
 		// pods: their number at the time of a snapshot varies between installations.
-		for _, stable := range stableChecks() {
+		for _, stable := range s.stableChecks() {
 			baselineSamples := totalMetricSamples(stats[scenbenchmarkeks.VariantA][stable.component], stable.check)
 			comparisonSamples := totalMetricSamples(stats[scenbenchmarkeks.VariantB][stable.component], stable.check)
 			lines = append(lines, fmt.Sprintf("%s check %s: baseline %d, comparison %d", stable.component, stable.check, baselineSamples, comparisonSamples))
@@ -432,17 +477,19 @@ func (s *benchmarkEKSSuite) dataInDDDev(variant benchmarkVariant) bool {
 	queries := []string{
 		// Kubelet check of the node Agents, whose host tags include the variant
 		fmt.Sprintf("avg:kubernetes.cpu.usage.total{%s,%s:%s}", s.clusterTag(), scenbenchmarkeks.VariantTag, variant.name),
-		// KSM check of the cluster checks runner
-		fmt.Sprintf("sum:kubernetes_state.pod.count{%s,%s:%s}", s.clusterTag(), scenbenchmarkeks.AgentVariantTag, variant.name),
+		// KSM check of the cluster checks runner. Not the pod count: with the
+		// sharded-aggregates configuration, the node Agents count the pods, without the
+		// variant tag, and the runner only the pods bound to no node.
+		fmt.Sprintf("sum:kubernetes_state.node.count{%s,%s:%s}", s.clusterTag(), scenbenchmarkeks.AgentVariantTag, variant.name),
 	}
 	// The queries the performance test compares, so that one selecting no data, e.g. for lack
 	// of a tag, fails now rather than after the measurement.
-	for _, component := range benchmarkComponents {
+	for _, component := range s.components {
 		for _, metric := range benchmarkMetrics {
 			queries = append(queries, s.benchmarkQuery(metric.name, variant.name, component.scope))
 		}
 	}
-	for _, timed := range timedChecks() {
+	for _, timed := range s.timedChecks() {
 		queries = append(queries, s.benchmarkQuery(checkRunTimeMetric, variant.name, timed.runTimeScope()))
 	}
 	return s.EventuallyWithTf(func(c *assert.CollectT) {
@@ -465,15 +512,14 @@ func (s *benchmarkEKSSuite) measurementIngested(windows []benchmark.Window) bool
 		// querying the earlier ones, ingested long ago.
 		for _, window := range slices.Backward(windows) {
 			for _, variant := range s.variants() {
-				for _, component := range benchmarkComponents {
+				for _, component := range s.components {
 					for _, metric := range benchmarkMetrics {
 						s.requireLastBucket(ctx, c, s.benchmarkQueryBy(metric.name, variant.name, component.scope, "container_id"), window)
 					}
 				}
-				// By host too: the instances of a check in the node Agents can share their
-				// configuration, hence their check_id.
-				for _, timed := range timedChecks() {
-					s.requireLastBucket(ctx, c, s.benchmarkQueryBy(checkRunTimeMetric, variant.name, timed.runTimeScope(), "host,check_id"), window)
+				// By instance (see benchmarkComponent.instanceKey).
+				for _, timed := range s.timedChecks() {
+					s.requireLastBucket(ctx, c, s.benchmarkQueryBy(checkRunTimeMetric, variant.name, timed.runTimeScope(), timed.instanceKey), window)
 				}
 			}
 		}
@@ -541,7 +587,12 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 	baselineEventImages := []string{baselineImages.AgentFullImagePath, baselineImages.ClusterAgentFullImagePath}
 	comparisonEventImages := []string{comparisonImages.AgentFullImagePath, comparisonImages.ClusterAgentFullImagePath}
 
-	report := benchmark.Report{ClusterName: s.clusterName, Phases: make([]benchmark.Window, phases)}
+	report := benchmark.Report{
+		ClusterName:          s.clusterName,
+		KSMConfig:            s.ksm.Name,
+		KSMConfigDescription: s.ksm.Description,
+		Phases:               make([]benchmark.Window, phases),
+	}
 	readyAt, readyRestarts := s.readyAt, s.readyRestarts
 	for phase := range phases {
 		if phase > 0 {
@@ -586,11 +637,11 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 	profiles := benchmark.Window{From: first.From, To: last.To}
 	report.DashboardURL = s.dashboardURL(s.readyAt, last.To, profiles)
 	report.ProfileComparisons = s.profileComparisons(baselineImages, comparisonImages, profiles)
-	checks := timedChecks()
+	checks := s.timedChecks()
 	// Bonferroni correction: the probability of a false verdict among all the compared metrics
 	// stays below benchmark.SignificanceLevel.
-	significance := benchmark.SignificanceLevel / float64(len(benchmarkComponents)*len(benchmarkMetrics)+len(checks))
-	for _, component := range benchmarkComponents {
+	significance := benchmark.SignificanceLevel / float64(len(s.components)*len(benchmarkMetrics)+len(checks))
+	for _, component := range s.components {
 		for _, metric := range benchmarkMetrics {
 			thresholds := metric.thresholds
 			thresholds.Significance = significance
@@ -614,8 +665,8 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 			thresholds.Relative = relative
 		}
 		thresholds.Significance = significance
-		// The average over the instances of the check of the duration of their last run, at
-		// each scrape of the telemetry.
+		// The average or the sum over the instances of the check of the duration of their last
+		// run, at each scrape of the telemetry.
 		scope := timed.runTimeScope()
 		result := benchmark.Result{
 			Component:   timed.component,
@@ -623,12 +674,24 @@ func (s *benchmarkEKSSuite) Test10Performance() {
 			Check:       timed.check,
 			Unit:        benchmark.UnitMilliseconds,
 			Thresholds:  thresholds,
-			QueryA:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantA, scope),
-			QueryB:      s.benchmarkQuery(checkRunTimeMetric, scenbenchmarkeks.VariantB, scope),
-			ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, checkRunTimeMetric, append([]string{s.clusterTag()}, scope...), []string{"kube_namespace", "host", "check_id"}, first.From, last.To),
+			QueryA:      s.benchmarkQueryWith(timed.runTimeAggregation, checkRunTimeMetric, scenbenchmarkeks.VariantA, scope, ""),
+			QueryB:      s.benchmarkQueryWith(timed.runTimeAggregation, checkRunTimeMetric, scenbenchmarkeks.VariantB, scope, ""),
+			ExplorerURL: benchmark.MetricsExplorerURL(dddevAppURL, checkRunTimeMetric, append([]string{s.clusterTag()}, scope...), append([]string{"kube_namespace"}, strings.Split(timed.instanceKey, ",")...), first.From, last.To),
 		}
 		result = s.compareQueries(ctx, result, report.Phases)
-		result.BaselineSpread, result.ComparisonSpread = s.runTimeSpreads(ctx, timed, report.Phases)
+		instances, err := s.runTimeInstances(ctx, timed, report.Phases)
+		if err != nil {
+			s.T().Logf("No run times by instance of %s on the %s: %v", timed.check, timed.component, err)
+			// Missing data is never taken for a lack of change.
+			if timed.instances > 0 && result.Error == "" {
+				result.Fail(fmt.Errorf("the instances of the check couldn't be counted: %w", err))
+			}
+		} else {
+			if err := timed.missingInstances(instances); err != nil && result.Error == "" {
+				result.Fail(err)
+			}
+			result.BaselineSpread, result.ComparisonSpread = s.runTimeSpreads(timed, report.Phases, instances)
+		}
 		report.Results = append(report.Results, result)
 	}
 
@@ -667,6 +730,8 @@ func (s *benchmarkEKSSuite) swapImages(ctx context.Context, imagesA, imagesB sce
 	s.UpdateEnv(provbenchmarkeks.Provisioner(provbenchmarkeks.WithRunOptions(
 		scenbenchmarkeks.WithVariantA(imagesA),
 		scenbenchmarkeks.WithVariantB(imagesB),
+		// Without it, the swap would also go back to the default KSM configuration.
+		scenbenchmarkeks.WithKSMConfig(s.ksm.Name),
 	)))
 	s.Require().True(s.EventuallyWithTf(func(c *assert.CollectT) {
 		images, err := s.installationImages(ctx, s.variantA())
@@ -718,29 +783,49 @@ func (s *benchmarkEKSSuite) compareQueries(ctx context.Context, result benchmark
 	})
 }
 
-// runTimeSpreads returns the spreads of the run times of timed over its instances for the
-// baseline and the comparison images, over the phases of windows, or nil for a version whose
-// spread is unknown. A failure is only logged: the spreads only inform, the verdict compares the
-// mean.
-func (s *benchmarkEKSSuite) runTimeSpreads(ctx context.Context, timed stableCheck, windows []benchmark.Window) (*benchmark.Spread, *benchmark.Spread) {
-	// The instances of a check in the node Agents can share their configuration, hence their
-	// check_id: an instance is a check_id on a host.
+// runTimeInstances returns the timeseries of the run times of each instance of timed, by
+// installation, then by phase of windows.
+func (s *benchmarkEKSSuite) runTimeInstances(ctx context.Context, timed stableCheck, windows []benchmark.Window) (map[string][][][]benchmark.Point, error) {
 	byVariant := map[string][][][]benchmark.Point{}
 	for _, variant := range []string{scenbenchmarkeks.VariantA, scenbenchmarkeks.VariantB} {
-		query := s.benchmarkQueryBy(checkRunTimeMetric, variant, timed.runTimeScope(), "host,check_id")
+		query := s.benchmarkQueryBy(checkRunTimeMetric, variant, timed.runTimeScope(), timed.instanceKey)
 		for _, window := range windows {
 			series, err := s.dddev.querySeries(ctx, query, window.From, window.To)
 			if err != nil {
-				s.T().Logf("No spread of the run times of %s on the %s: %v", timed.check, timed.component, err)
-				return nil, nil
+				return nil, err
 			}
 			byVariant[variant] = append(byVariant[variant], series)
 		}
 	}
+	return byVariant, nil
+}
 
+// missingInstances returns an error if an installation reported, in a phase, the run times of
+// fewer instances of stable than an Agent runs, from instances (see runTimeInstances): the sum
+// of the run times of the instances would pass for an improvement.
+func (stable stableCheck) missingInstances(instances map[string][][][]benchmark.Point) error {
+	if stable.instances == 0 {
+		return nil
+	}
+	var errs []error
+	for _, variant := range []string{scenbenchmarkeks.VariantA, scenbenchmarkeks.VariantB} {
+		for i, series := range instances[variant] {
+			if len(series) < stable.instances {
+				errs = append(errs, fmt.Errorf("phase %d: installation %s reported the run times of %d instance(s) of the check, want at least %d", i+1, variant, len(series), stable.instances))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// runTimeSpreads returns the spreads of the run times of timed over its instances for the
+// baseline and the comparison images, over the phases of windows, from instances (see
+// runTimeInstances), or nil for a version whose spread is unknown. A failure is only logged:
+// the spreads only inform, the verdict compares the average or the sum.
+func (s *benchmarkEKSSuite) runTimeSpreads(timed stableCheck, windows []benchmark.Window, instances map[string][][][]benchmark.Point) (*benchmark.Spread, *benchmark.Spread) {
 	var baselinePhases, comparisonPhases [][][]benchmark.Point
 	for i := range windows {
-		baseline, comparison := benchmark.SwapInPhase(i, byVariant[scenbenchmarkeks.VariantA][i], byVariant[scenbenchmarkeks.VariantB][i])
+		baseline, comparison := benchmark.SwapInPhase(i, instances[scenbenchmarkeks.VariantA][i], instances[scenbenchmarkeks.VariantB][i])
 		baselinePhases = append(baselinePhases, baseline)
 		comparisonPhases = append(comparisonPhases, comparison)
 	}
@@ -768,7 +853,7 @@ func (s *benchmarkEKSSuite) reportVersion(ctx context.Context, name string, vari
 // baseline, running baselineImages, with those of the comparison, running comparisonImages,
 // over window.
 func (s *benchmarkEKSSuite) profileComparisons(baselineImages, comparisonImages scenbenchmarkeks.Images, window benchmark.Window) []benchmark.ProfileComparison {
-	return lo.Map(benchmarkComponents, func(component benchmarkComponent, _ int) benchmark.ProfileComparison {
+	return lo.Map(s.components, func(component benchmarkComponent, _ int) benchmark.ProfileComparison {
 		return benchmark.ProfileComparison{
 			Component: component.name,
 			URL:       benchmark.ProfileComparisonURL(dddevAppURL, s.profileQuery(component, baselineImages), s.profileQuery(component, comparisonImages), window.From, window.To),
@@ -843,8 +928,8 @@ func (s *benchmarkEKSSuite) snapshot(ctx context.Context) (map[string]installati
 // installationImages returns the images the installation of variant runs, as set in the
 // specs of the pods of its components.
 func (s *benchmarkEKSSuite) installationImages(ctx context.Context, variant benchmarkVariant) (scenbenchmarkeks.Images, error) {
-	images := make(map[string]string, len(benchmarkComponents))
-	for _, component := range benchmarkComponents {
+	images := make(map[string]string, len(s.components))
+	for _, component := range s.components {
 		pods, err := s.pods(ctx, component.workload(variant.agent), "")
 		if err != nil {
 			return scenbenchmarkeks.Images{}, err
@@ -869,7 +954,7 @@ func (s *benchmarkEKSSuite) installationImages(ctx context.Context, variant benc
 	}
 	// The swaps set the images of an installation as a whole: each component must run the one
 	// of them it is meant to, e.g. the cluster checks runner that of the node Agent.
-	for _, component := range benchmarkComponents {
+	for _, component := range s.components {
 		if expected := component.image(installation); images[component.name] != expected {
 			return scenbenchmarkeks.Images{}, fmt.Errorf("the %s of installation %s runs %s instead of %s", component.name, variant.name, images[component.name], expected)
 		}
@@ -913,7 +998,7 @@ func (s *benchmarkEKSSuite) waitForWorkload(timeout time.Duration) error {
 func (s *benchmarkEKSSuite) restarts(ctx context.Context) (map[string]int32, error) {
 	restarts := make(map[string]int32)
 	for _, variant := range s.variants() {
-		for _, component := range benchmarkComponents {
+		for _, component := range s.components {
 			pods, err := s.pods(ctx, component.workload(variant.agent), component.role)
 			if err != nil {
 				return nil, err
@@ -971,7 +1056,7 @@ func (s *benchmarkEKSSuite) runnerStats(ctx context.Context, variant benchmarkVa
 		pod       corev1.Pod
 	}
 	var agentPods []agentPod
-	for _, component := range benchmarkComponents {
+	for _, component := range s.components {
 		if len(component.checks) == 0 {
 			continue
 		}
@@ -1035,7 +1120,7 @@ func totalMetricSamples(stats map[string]benchmark.RunnerStats, check string) in
 // images returns the images the measured containers of the components of variant run.
 func (s *benchmarkEKSSuite) images(ctx context.Context, variant benchmarkVariant) ([]benchmark.Image, error) {
 	var images []benchmark.Image
-	for _, component := range benchmarkComponents {
+	for _, component := range s.components {
 		pods, err := s.pods(ctx, component.workload(variant.agent), "")
 		if err != nil {
 			return nil, err
@@ -1112,7 +1197,12 @@ func (s *benchmarkEKSSuite) benchmarkQuery(metric, variant string, scope []strin
 // benchmarkQueryBy is benchmarkQuery, with a timeseries per value of the tag groupBy if not
 // empty.
 func (s *benchmarkEKSSuite) benchmarkQueryBy(metric, variant string, scope []string, groupBy string) string {
-	query := fmt.Sprintf("avg:%s{%s}", metric, strings.Join(append(s.variantScope(variant), scope...), ","))
+	return s.benchmarkQueryWith("avg", metric, variant, scope, groupBy)
+}
+
+// benchmarkQueryWith is benchmarkQueryBy, with the space aggregation aggregation instead of avg.
+func (s *benchmarkEKSSuite) benchmarkQueryWith(aggregation, metric, variant string, scope []string, groupBy string) string {
+	query := fmt.Sprintf("%s:%s{%s}", aggregation, metric, strings.Join(append(s.variantScope(variant), scope...), ","))
 	if groupBy != "" {
 		query += " by {" + groupBy + "}"
 	}

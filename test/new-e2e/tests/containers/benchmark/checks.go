@@ -75,6 +75,10 @@ type CheckRequirement struct {
 	// all of them, for a check scheduled on churning pods: its instances come and go, and
 	// the newest ones may not have run yet.
 	AnyInstance bool
+	// Instances, if not 0, is the exact number of instances of the check, e.g. of the shards
+	// the Cluster Agent splits a check into: a missing instance would pass for an improvement
+	// of the run time of the check.
+	Instances int
 }
 
 // Verify returns an error if the check doesn't meet the requirement in stats.
@@ -82,6 +86,9 @@ func (r CheckRequirement) Verify(stats RunnerStats) error {
 	instances := stats[r.Name]
 	if len(instances) == 0 {
 		return fmt.Errorf("check %s isn't running", r.Name)
+	}
+	if r.Instances > 0 && len(instances) != r.Instances {
+		return fmt.Errorf("check %s has %d instance(s), want %d: %s", r.Name, len(instances), r.Instances, strings.Join(slices.Sorted(maps.Keys(instances)), ", "))
 	}
 
 	var failures []string

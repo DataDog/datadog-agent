@@ -148,10 +148,11 @@ The test reads these environment variables, whose defaults are set in <<<repo("t
 | `E2E_BENCHMARKEKS_REPORT_DIR` | The output directory of the suite | Where the reports are written |
 | `E2E_BENCHMARKEKS_BASELINE_AGENT_IMAGE`, `E2E_BENCHMARKEKS_BASELINE_CLUSTER_AGENT_IMAGE` | None | The node Agent and Cluster Agent images of the baseline, set by the CI jobs. They take precedence over the `ddagent:baseline*` parameters, so unset them to use those |
 | `E2E_BENCHMARKEKS_BASELINE_SHA` | None | The commit of the baseline images, shown in the report |
+| `E2E_BENCHMARKEKS_KSM_CONFIG` | `single` | The [configuration of the KSM check](how-it-works.md#ksm-configurations) of both installations: `single`, `sharded` or `sharded-aggregates`. A manual CI run takes it as a pipeline variable. The sharded configurations need node Agent images that tag their check telemetry with `check_id`, which no release does yet, such as a nightly `agent-dev` image of `main` (see [check run times](how-it-works.md#check-run-times)) |
 
 Shorter durations, or 2 phases, make a quick try possible, at the cost of a less sensitive comparison: the [blocks](statistics.md#blocks) then shrink, down to 1 minute, so that each phase still holds at least 3 of them, and fewer phases average fewer Agent processes (see [why four phases](how-it-works.md#why-four-phases)).
 
-To look around the cluster without running the test, `dda inv aws.create-benchmarkeks` deploys the same scenario, and `dda inv aws.destroy-benchmarkeks` deletes it: see <<<repo("tasks/e2e_framework/aws/benchmarkeks.py")>>> for their options, and the [stack lifecycle](../../manual-qa/index.md#stack-lifecycle) of manual QA.
+To look around the cluster without running the test, `dda inv aws.create-benchmarkeks` deploys the same scenario, and `dda inv aws.destroy-benchmarkeks` deletes it: see <<<repo("tasks/e2e_framework/aws/benchmarkeks.py")>>> for their options, and the [stack lifecycle](../../manual-qa/index.md#stack-lifecycle) of manual QA. `--ksm-config` selects the [KSM configuration](how-it-works.md#ksm-configurations), as the `ddagent:benchmarkeksKSMConfig` parameter of the stack.
 
 ## Where the code lives
 

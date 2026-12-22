@@ -98,6 +98,23 @@ func TestCheckRequirementVerify(t *testing.T) {
 			err:         "check kubelet isn't running",
 		},
 		{
+			name:        "expected instances",
+			requirement: CheckRequirement{Name: "kubernetes_state_core", MinRuns: 2, Instances: 3},
+			stats:       RunnerStats{"kubernetes_state_core": {"ksm:pods": healthy, "ksm:nodes": healthy, "ksm:others": healthy}},
+		},
+		{
+			name:        "missing instance",
+			requirement: CheckRequirement{Name: "kubernetes_state_core", MinRuns: 2, Instances: 3},
+			stats:       RunnerStats{"kubernetes_state_core": {"ksm:pods": healthy, "ksm:nodes": healthy}},
+			err:         "check kubernetes_state_core has 2 instance(s), want 3: ksm:nodes, ksm:pods",
+		},
+		{
+			name:        "extra instance",
+			requirement: CheckRequirement{Name: "kubernetes_state_core", MinRuns: 2, Instances: 1},
+			stats:       RunnerStats{"kubernetes_state_core": {"ksm:pods": healthy, "ksm:nodes": healthy}},
+			err:         "check kubernetes_state_core has 2 instance(s), want 1: ksm:nodes, ksm:pods",
+		},
+		{
 			name:        "not enough runs",
 			requirement: CheckRequirement{Name: "kubelet", MinRuns: 2},
 			stats:       RunnerStats{"kubelet": {"kubelet:1": {TotalRuns: 1, MetricSamples: 10}}},
