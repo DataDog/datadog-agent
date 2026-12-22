@@ -23,6 +23,7 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
@@ -274,6 +275,7 @@ func TestReaderTaggedFromPreRemovalEventIsRetaggedFromIt(t *testing.T) {
 // the pod's owner as the event had it.
 func TestPodTaggedFromPreRemovalEventIsRetaggedFromItLater(t *testing.T) {
 	h := newDependencyTestHarness(t)
+	h.collector.collectsAutoscalers = true
 	podID := workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"}
 	// The PodGroup annotation and the owner only come from the kubelet.
 	fromKubelet := &workloadmeta.KubernetesPod{
@@ -321,6 +323,7 @@ func TestPodTaggedFromPreRemovalEventIsRetaggedFromItLater(t *testing.T) {
 // arrives, and gets the autoscaler's tags.
 func TestContainerMissingOnAutoscalerRetagRetagsThePodOnArrival(t *testing.T) {
 	h := newDependencyTestHarness(t)
+	h.collector.collectsAutoscalers = true
 	pod := &workloadmeta.KubernetesPod{
 		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"},
 		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
@@ -343,6 +346,53 @@ func TestContainerMissingOnAutoscalerRetagRetagsThePodOnArrival(t *testing.T) {
 	}
 	require.NotNil(t, fromPod, "the container's arrival didn't re-tag the pod")
 	assert.Contains(t, append(fromPod.LowCardTags, fromPod.OrchestratorCardTags...), "kube_autoscaler_kind:horizontalpodautoscaler")
+}
+
+func TestPodTaggedBeforeItsAutoscalerInTheSameBundle(t *testing.T) {
+	h := newDependencyTestHarness(t)
+	h.collector.collectsAutoscalers = true
+
+	got := h.add(
+		newTestAutoscaledPod("pod-a", "default", "web"),
+		newTestAutoscaler(workloadmeta.AutoscalerKindHPA, "default", "hpa", workloadmeta.AutoscalerTargetDeployment, "web"),
+	)
+	assert.Contains(t, mustTagInfo(t, got, podTaggerID("pod-a")).LowCardTags, "kube_autoscaler_kind:horizontalpodautoscaler")
+}
+
+func TestAutoscalerKeyOnlyRecordedWhereAutoscalersAreCollected(t *testing.T) {
+	tests := []struct {
+		name     string
+		flavor   string
+		enabled  bool
+		expected bool
+	}{
+		{name: "cluster agent", flavor: flavor.ClusterAgent, enabled: true, expected: true},
+		{name: "cluster agent with autoscaler tags disabled", flavor: flavor.ClusterAgent},
+		{name: "node agent", flavor: flavor.DefaultAgent, enabled: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			flavor.SetTestFlavor(t, test.flavor)
+			cfg := configmock.New(t)
+			cfg.SetInTest("cluster_agent.autoscaler_tags.enabled", test.enabled)
+			h := newDependencyTestHarness(t)
+			h.collector = NewWorkloadMetaCollector(context.Background(), cfg, h.store, nil)
+
+			pod := newTestAutoscaledPod("pod-a", "default", "web")
+			pod.AutoscalerKinds = []workloadmeta.AutoscalerKind{workloadmeta.AutoscalerKindHPA}
+			podTags := mustTagInfo(t, h.add(pod), podTaggerID("pod-a"))
+			assert.Contains(t, podTags.LowCardTags, "kube_autoscaler_kind:horizontalpodautoscaler")
+
+			if test.expected {
+				key := keyDependency(workloadmeta.KindKubernetesAutoscaler, "deployment/default/web")
+				assert.Equal(t, []workloadmeta.EntityID{pod.EntityID}, h.collector.dependencies.readersOf(key))
+			} else {
+				assert.Empty(t, h.collector.dependencies.reads)
+				assert.Empty(t, h.collector.lastEvents)
+			}
+		})
+	}
 }
 
 // A container arriving after a partial unset of its pod re-tags the pod from
