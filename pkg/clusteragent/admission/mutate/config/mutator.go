@@ -94,7 +94,7 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, _ string, _ dynamic.Interface) (boo
 
 		agentHostServiceEnvVar = corev1.EnvVar{
 			Name:  agentHostEnvVarName,
-			Value: i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc.cluster.local",
+			Value: i.config.localServiceName + "." + namespace.GetMyNamespace() + ".svc.cluster.local.",
 		}
 
 		defaultDdEntityIDEnvVar = corev1.EnvVar{
