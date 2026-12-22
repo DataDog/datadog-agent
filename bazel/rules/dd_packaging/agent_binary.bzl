@@ -4,7 +4,7 @@ This macro centralizes the standard treatment a binary gets on its way into
 a distributable package.  For one binary it generates a three-target chain:
 
     <binary>
-      -> <name>_rpath      rewrite_rpath (enabled on linux_fips unless overridden)
+      -> <name>_rpath      rewrite_rpath (always enabled on linux_fips; opt-in via patch_rpath elsewhere)
       -> <name>_stripped   dd_strip_symbols: split into a stripped binary and
                            a debug-symbols file
       -> <name>            pkg_files installing the stripped binary
@@ -104,7 +104,7 @@ When False (the default), rewriting is still enabled on //packages/agent:linux_f
             configurable = False,
         ),
         "use_relative_rpaths": attr.bool(
-            doc = """Forwarded to rewrite_rpath; only used when patch_rpath is True.""",
+            doc = """Forwarded to rewrite_rpath; only used when rpath rewriting is enabled.""",
             default = False,
         ),
         "target_compatible_with": attr.label_list(
