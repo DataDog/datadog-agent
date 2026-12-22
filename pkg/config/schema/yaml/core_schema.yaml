@@ -7818,15 +7818,7 @@ properties:
             node_type: setting
             type: string
             default: ''
-            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange.
-          token_files:
-            node_type: setting
-            type: object
-            default: {}
-            env_parser: json
-            additionalProperties:
-              type: string
-            comment: Map of org UUID to the absolute path of that org's workload JWT, for an Agent using oidc for several orgs. Orgs not listed use token_file.
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange. {org_uuid} in the path is replaced by the lowercase org UUID, so that each org can have its own file.
       org_uuid:
         node_type: setting
         type: string

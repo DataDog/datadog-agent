@@ -9,6 +9,8 @@ package oidc
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"path/filepath"
 	"time"
 
@@ -30,10 +32,10 @@ var _ common.Provider = (*OIDCAuth)(nil)
 // NewOIDCAuth validates the configuration and returns a provider for it.
 func NewOIDCAuth(config *cloudauthconfig.OIDCProviderConfig) (*OIDCAuth, error) {
 	if config == nil || config.TokenFile == "" {
-		return nil, errors.New("the oidc provider requires a token file in delegated_auth.oidc.token_files or delegated_auth.oidc.token_file")
+		return nil, errors.New("delegated_auth.oidc.token_file is required for the oidc provider")
 	}
 	if !filepath.IsAbs(config.TokenFile) {
-		return nil, errors.New("the oidc token file from delegated_auth.oidc.token_files or delegated_auth.oidc.token_file must be an absolute path")
+		return nil, errors.New("delegated_auth.oidc.token_file must be an absolute path")
 	}
 	return &OIDCAuth{tokenFile: config.TokenFile, now: time.Now}, nil
 }
@@ -55,6 +57,11 @@ func proof(tokenFile, orgUUID string, now time.Time) (string, error) {
 	}
 	content, err := oidctoken.ReadFile(tokenFile)
 	if err != nil {
+		// The path can contain the org UUID, which must stay out of logs and flares.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = fmt.Errorf("reading the workload token file set by delegated_auth.oidc.token_file: %w", pathErr.Err)
+		}
 		return "", err
 	}
 	token, err := oidctoken.Normalize(string(content))

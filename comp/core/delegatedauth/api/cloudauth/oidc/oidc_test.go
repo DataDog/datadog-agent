@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,10 +65,10 @@ func newTestAuth(t *testing.T, token string) (*OIDCAuth, string) {
 
 func TestNewOIDCAuthValidatesConfig(t *testing.T) {
 	_, err := NewOIDCAuth(nil)
-	assert.ErrorContains(t, err, "requires a token file")
+	assert.ErrorContains(t, err, "token_file is required")
 
 	_, err = NewOIDCAuth(&cloudauthconfig.OIDCProviderConfig{})
-	assert.ErrorContains(t, err, "requires a token file")
+	assert.ErrorContains(t, err, "token_file is required")
 
 	_, err = NewOIDCAuth(&cloudauthconfig.OIDCProviderConfig{TokenFile: "relative/token"})
 	assert.ErrorContains(t, err, "absolute path")
@@ -181,8 +182,11 @@ func TestProofRefusals(t *testing.T) {
 	}
 
 	t.Run("missing file", func(t *testing.T) {
-		_, err := proof(filepath.Join(dir, "absent"), testOrgUUID, now)
-		assert.ErrorContains(t, err, "opening workload token file: ")
+		_, err := proof(filepath.Join(dir, testOrgUUID), testOrgUUID, now)
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+		assert.ErrorContains(t, err, "delegated_auth.oidc.token_file")
+		assert.NotContains(t, err.Error(), dir)
+		assert.NotContains(t, err.Error(), testOrgUUID)
 	})
 	t.Run("directory", func(t *testing.T) {
 		_, err := proof(dir, testOrgUUID, now)

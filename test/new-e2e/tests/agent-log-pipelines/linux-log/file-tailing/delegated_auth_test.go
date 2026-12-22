@@ -40,13 +40,12 @@ const (
 	delegatedEUAPIHost   = "api.datadoghq.eu"
 	delegatedEULogsHost  = "agent-http-intake.logs.datadoghq.eu"
 	delegatedEUOrgUUID   = "00000000-0000-0000-0000-000000000002"
-	delegatedEUTokenFile = "/etc/datadog-agent/dela-oidc-token-eu"
 	delegatedLogFile     = "dela-dual-shipping.log"
 	delegatedLogPath     = utils.LinuxLogsFolderPath + "/" + delegatedLogFile
 	delegatedLogMessage  = "delegated-auth-log-delivered"
 	delegatedServerPath  = "/tmp/dela_auth_server.py"
 	delegatedOrgUUID     = "00000000-0000-0000-0000-000000000001"
-	delegatedTokenFile   = "/etc/datadog-agent/dela-oidc-token"
+	delegatedTokenPrefix = "/etc/datadog-agent/dela-oidc-token-"
 	delegatedTrustedCert = "dela-auth-e2e.crt"
 	delegatedLogConfig   = `logs:
   - type: file
@@ -56,10 +55,9 @@ const (
 
 // The OIDC run also adds a third org whose token file never exists, so only its fallback key ships.
 const (
-	delegatedFallbackLogsHost  = "agent-http-intake.logs.us3.datadoghq.com"
-	delegatedFallbackOrgUUID   = "00000000-0000-0000-0000-000000000003"
-	delegatedFallbackTokenFile = "/etc/datadog-agent/dela-oidc-token-missing"
-	delegatedFallbackAPIKey    = "dela-e2e-fallback-api-key"
+	delegatedFallbackLogsHost = "agent-http-intake.logs.us3.datadoghq.com"
+	delegatedFallbackOrgUUID  = "00000000-0000-0000-0000-000000000003"
+	delegatedFallbackAPIKey   = "dela-e2e-fallback-api-key"
 )
 
 //go:embed fixtures/delegated_auth_server.py
@@ -117,7 +115,7 @@ func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 		s.Env().RemoteHost.Execute("sudo sed -i '/# dela-dual-shipping-e2e$/d' /etc/hosts")
 	}
 	if s.provider == "oidc" {
-		_, err := s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenFile + " " + delegatedEUTokenFile)
+		_, err := s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenPrefix + delegatedOrgUUID + " " + delegatedTokenPrefix + delegatedEUOrgUUID)
 		assert.NoError(s.T(), err, "remove the OIDC token files")
 		_, err = s.Env().RemoteHost.Execute(trustStoreCommand("sudo rm -f %s"))
 		assert.NoError(s.T(), err, "remove the test CA and refresh the trust store")
@@ -159,15 +157,13 @@ func (s *delegatedAuthDualShippingSuite) TestResolvedCredentialShipsLogs() {
 	providerConfig := ""
 	wantAPIKeys := []string{"dela-e2e-api-key"}
 	if s.provider == "oidc" {
-		s.writeOIDCToken(delegatedOrgUUID, delegatedTokenFile)
-		s.writeOIDCToken(delegatedEUOrgUUID, delegatedEUTokenFile)
+		s.writeOIDCToken(delegatedOrgUUID)
+		s.writeOIDCToken(delegatedEUOrgUUID)
 		endpoints = endpoint("DELA["+delegatedOrgUUID+", oidc]", delegatedLogsHost) +
 			endpoint("DELA["+delegatedEUOrgUUID+", oidc]", delegatedEULogsHost) +
 			endpoint("DELA["+delegatedFallbackOrgUUID+", oidc]", delegatedFallbackLogsHost)
-		// The US org falls back to token_file; the EU org has its own entry in token_files.
-		providerConfig = fmt.Sprintf("  provider: oidc\n  oidc:\n    token_file: %s\n    token_files:\n      %q: %s\n      %q: %s\n  fallback_api_keys:\n    %q: %s\n",
-			delegatedTokenFile, delegatedEUOrgUUID, delegatedEUTokenFile, delegatedFallbackOrgUUID, delegatedFallbackTokenFile,
-			delegatedFallbackOrgUUID, delegatedFallbackAPIKey)
+		providerConfig = fmt.Sprintf("  provider: oidc\n  oidc:\n    token_file: %s{org_uuid}\n  fallback_api_keys:\n    %q: %s\n",
+			delegatedTokenPrefix, delegatedFallbackOrgUUID, delegatedFallbackAPIKey)
 		wantAPIKeys = []string{"dela-e2e-oidc-api-key", "dela-e2e-oidc-eu-api-key", delegatedFallbackAPIKey}
 	}
 	config := fmt.Sprintf(`skip_ssl_validation: true
@@ -242,7 +238,8 @@ func trustStoreCommand(action string) string {
 }
 
 // writeOIDCToken installs an unsigned workload token: the Agent only checks its Datadog scope, the fake API checks the rest.
-func (s *delegatedAuthDualShippingSuite) writeOIDCToken(orgUUID, path string) {
+func (s *delegatedAuthDualShippingSuite) writeOIDCToken(orgUUID string) {
+	path := delegatedTokenPrefix + orgUUID
 	encode := func(v any) string {
 		b, err := json.Marshal(v)
 		require.NoError(s.T(), err)

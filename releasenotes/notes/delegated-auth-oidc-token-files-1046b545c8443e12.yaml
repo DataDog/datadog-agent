@@ -2,25 +2,25 @@
 features:
   - |
     The custom OIDC delegated authentication provider can now authenticate to
-    several organizations from one Agent. Set ``delegated_auth.oidc.token_files``
-    to a map of org UUID to the absolute path of that organization's workload
-    identity token (env ``DD_DELEGATED_AUTH_OIDC_TOKEN_FILES`` as JSON); orgs that
-    are not listed use ``delegated_auth.oidc.token_file``. On Kubernetes, one
+    several organizations from one Agent. Put ``{org_uuid}`` in
+    ``delegated_auth.oidc.token_file``, for example
+    ``/var/run/secrets/datadog/{org_uuid}/token``, and the Agent replaces it with
+    the lowercase UUID of each organization it authenticates to. On Kubernetes, one
     projected volume can hold a service account token per organization, each with
-    audience ``datadog/<org_uuid>``. When different organizations would share one
-    token file, the Agent logs an error at startup naming the settings involved.
+    audience ``datadog/<org_uuid>``. A path without the placeholder is shared by
+    every organization, so it only works for the one its token is scoped to.
   - |
     Set ``delegated_auth.fallback_api_keys`` to a map of org UUID to a static API
     key (env ``DD_DELEGATED_AUTH_FALLBACK_API_KEYS`` as JSON) so that a
     ``DELA[...]`` additional endpoint for that org keeps shipping data with the
     static key until delegated authentication obtains its first key. Values may
     use secret handles such as ``ENC[...]``. The fallback does not apply to a
-    directive the Agent rejects at startup, such as an ``oidc`` directive whose
-    org has no token file; that endpoint sends no data and the Agent logs an
-    error.
+    directive the Agent rejects at startup, such as an ``oidc`` directive when
+    ``delegated_auth.oidc.token_file`` is not set; that endpoint sends no data and
+    the Agent logs an error.
 fixes:
   - |
-    A delegated authentication setting whose org has no OIDC token file, or whose
-    token file path is not absolute, now logs one error at startup and keeps its
+    When ``delegated_auth.oidc.token_file`` is missing or is not an absolute path, a
+    delegated authentication setting now logs one error at startup and keeps its
     statically configured API key, instead of retrying and logging an error
     indefinitely.

@@ -385,11 +385,8 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 	WarnDirectSendDelegatedAuthDirectives(config)
 
 	// Register directives embedded in the supported additional endpoint settings.
-	oidcUsers := oidcTokenFileUsersFor(delegatedAuthComp)
-	recordDelegatedAuthPrefixes(config, providerConfig, oidcUsers)
-	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
-	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig, oidcUsers)
-	oidcUsers.logConflicts()
+	configureAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
+	configureListShapeAdditionalEndpointsDelegatedAuth(startupCtx, config, delegatedAuthComp, providerConfig)
 
 	return ctx.Err()
 }
