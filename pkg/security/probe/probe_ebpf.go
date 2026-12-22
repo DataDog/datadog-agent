@@ -64,6 +64,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dns"
@@ -939,6 +940,13 @@ func (p *EBPFProbe) applyAllowFiltersOnRouterBuffer(allowFilters []rawpacket.Fil
 		return err
 	}
 
+	// required, unlike the drop stats map, since nothing else limits the packets sent to user space
+	rateLimitersMap, err := managerhelper.Map(p.Manager.Get(), "raw_packet_filter_rate_limiters")
+	if err != nil {
+		return err
+	}
+	opts.WithRateLimiter(rateLimitersMap.FD(), p.config.Probe.NetworkRawPacketLimiterRate)
+
 	var progSpecs []*lib.ProgramSpec
 	if len(allowFilters) > 0 {
 		progSpecs, err = rawpacket.FiltersToProgramSpecs(rawPacketEventMap.FD(), routerMap.FD(), allowFilters, opts)
@@ -966,7 +974,21 @@ func (p *EBPFProbe) applyAllowFiltersToBothRouterBuffers(allowFilters []rawpacke
 	if err := p.applyAllowFiltersOnRouterBuffer(allowFilters, true); err != nil {
 		return err
 	}
-	return p.applyAllowFiltersOnRouterBuffer(allowFilters, false)
+	if err := p.applyAllowFiltersOnRouterBuffer(allowFilters, false); err != nil {
+		return err
+	}
+
+	// slots are numbered per load, so a rule could otherwise inherit the budget that another rule spent
+	rateLimitersMap, err := managerhelper.Map(p.Manager.Get(), "raw_packet_filter_rate_limiters")
+	if err != nil {
+		return err
+	}
+	for slot := range rateLimitersMap.MaxEntries() {
+		if err := rateLimitersMap.Put(slot, uint64(0)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *EBPFProbe) setupRawPacketFiltersOnNewRuleset(rs *rules.RuleSet) error {
@@ -2575,7 +2597,7 @@ func (p *EBPFProbe) GetEventTags(containerID containerutils.ContainerID) []strin
 
 // ShouldEvaluateDiscarders returns whether discarder evaluation should proceed for the given event
 func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
-	if !p.config.Probe.EnableDiscarders {
+	if !p.config.Probe.EnableDiscarders || replayedRemovedFile(ev) {
 		return false
 	}
 	if p.isRuntimeDiscarded {
@@ -2585,6 +2607,14 @@ func (p *EBPFProbe) ShouldEvaluateDiscarders(ev *model.Event) bool {
 		}
 	}
 	return true
+}
+
+// replayedRemovedFile reports whether ev is the open that the replay of the
+// process snapshot gives for a mapping of a removed file, whose path procfs
+// suffixes. Its inode, and those of its directories, can go to other files,
+// so ShouldEvaluateDiscarders skips it.
+func replayedRemovedFile(ev *model.Event) bool {
+	return ev.IsEventFromReplay() && ev.GetEventType() == model.FileOpenEventType && strings.HasSuffix(ev.Open.File.PathnameStr, procmaps.DeletedSuffix)
 }
 
 // OnNewDiscarder handles new discarders
@@ -3539,10 +3569,6 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			Name:  "tracing_helpers_in_cgroup_sysctl",
 			Value: utils.BoolTouint64(p.kernelVersion.HasTracingHelpersInCgroupSysctlPrograms()),
-		},
-		manager.ConstantEditor{
-			Name:  "raw_packet_limiter_rate",
-			Value: uint64(p.config.Probe.NetworkRawPacketLimiterRate),
 		},
 		manager.ConstantEditor{
 			Name:  "raw_packet_filter",

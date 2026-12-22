@@ -63,8 +63,10 @@ def omnibus_run_task(
             "overrides": overrides,
         }
 
+        run_env = {**env, "OMNIBUS_HOST_DISTRIBUTION": host_distribution} if host_distribution else env
+
         with gitlab_section(f"Running omnibus task {task}", collapsed=True):
-            ctx.run(cmd.format(**args), env=env, replace_env=True, err_stream=sys.stdout)
+            ctx.run(cmd.format(**args), env=run_env, replace_env=True, err_stream=sys.stdout)
 
 
 def _clear_agent_install_directory(agent_path):
@@ -160,7 +162,7 @@ def get_omnibus_env(
             env[key] = sha1
 
     if sys.platform == 'darwin':
-        env['MACOSX_DEPLOYMENT_TARGET'] = '12.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
+        env['MACOSX_DEPLOYMENT_TARGET'] = '13.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
 
         if not skip_sign:
             env['SIGN_MAC'] = 'true'

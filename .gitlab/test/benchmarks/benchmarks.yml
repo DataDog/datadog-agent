@@ -1,6 +1,9 @@
 benchmark:
   stage: benchmarks
-  # This base image is created here: https://gitlab.ddbuild.io/DataDog/apm-reliability/benchmarking-platform
+  # This base image is built from container/Dockerfile on the trace-agent-microbenchmarks branch of:
+  # https://github.com/DataDog/benchmarking-platform/tree/trace-agent-microbenchmarks
+  # After merging changes there, trigger the manual `build-benchmark-ci-images` GitLab job to rebuild
+  # and push the image (see #apm-benchmarking-platform for help).
   image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/ci/benchmarking-platform:trace-agent_microbenchmarks
   timeout: 1h
   rules: !reference [.on_trace_agent_changes_or_manual]
@@ -16,6 +19,10 @@ benchmark:
     # the GoBench output the analyzer parses. Set here rather than only in tasks/trace_agent.py
     # so it also applies to the baseline run, which is executed from a BASE_BRANCH checkout.
     DD_LOG_LEVEL: "off"
+    # The image is based on the official golang image, which sets GOTOOLCHAIN=local, so the job
+    # breaks whenever go.work requires a newer Go than the image ships. `auto` lets each checkout
+    # (current and BASE_BRANCH baseline) download the toolchain its own go.work requires.
+    GOTOOLCHAIN: auto
   script:
     - export ARTIFACTS_DIR="$(pwd)/artifacts" && mkdir -p $ARTIFACTS_DIR
     - export BUILDIMAGES_COMMIT="${CI_IMAGE_LINUX#*-}"

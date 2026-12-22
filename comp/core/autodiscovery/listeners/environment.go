@@ -55,6 +55,8 @@ func (l *EnvironmentListener) createServices() {
 		"kube_orchestrator":           env.KubeOrchestratorExplorer,
 		"kubelet_config_orchestrator": env.KubeletConfigOrchestratorCheck,
 		"job_scheduler_events":        env.JobSchedulerEvents,
+		"gpu_topology":                env.GPUTopology,
+		"job_scheduler_goodput":       env.JobSchedulerGoodput,
 		"ecs_orchestrator":            env.ECSOrchestratorExplorer,
 	}
 
