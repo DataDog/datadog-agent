@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/constantfetch"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
@@ -550,25 +550,17 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 			defer f.Close()
 			rawFD := int(f.Fd())
 
-			errCh := make(chan error, 1)
-			go func(fd int) {
-				// Leave the OS thread locked when the goroutine returns so the Go runtime
-				// terminates the thread instead of returning a uid=1 thread to the pool.
-				runtime.LockOSThread()
+			return utils.RunOnDisposableOSThread(func() error {
 				if _, _, errno := unix.Syscall(unix.SYS_SETRESUID, 1, 1, 1); errno != 0 {
-					errCh <- errno
-					return
+					return errno
 				}
 
-				callErr := unix.FinitModule(fd, "", 0)
+				callErr := unix.FinitModule(rawFD, "", 0)
 				if !errors.Is(callErr, unix.EPERM) {
-					errCh <- fmt.Errorf("expected EPERM, got: %w", callErr)
-					return
+					return fmt.Errorf("expected EPERM, got: %w", callErr)
 				}
-				errCh <- nil
-			}(rawFD)
-
-			return <-errCh
+				return nil
+			})
 		}, func(event *model.Event, r *rules.Rule) {
 			assert.Equal(t, "test_finit_module_eperm", r.ID, "wrong rule triggered")
 			assertFieldEqual(t, event, "load_module.name", "fake_eperm_mod")
@@ -613,23 +605,17 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 				wg.Wait()
 			}()
 
-			errCh := make(chan error, 1)
-			go func(fd int) {
-				runtime.LockOSThread()
+			return utils.RunOnDisposableOSThread(func() error {
 				if _, _, errno := unix.Syscall(unix.SYS_SETRESUID, 1, 1, 1); errno != 0 {
-					errCh <- errno
-					return
+					return errno
 				}
 
-				callErr := unix.FinitModule(fd, "eperm_close", 0)
+				callErr := unix.FinitModule(slotFD, "eperm_close", 0)
 				if !errors.Is(callErr, unix.EPERM) {
-					errCh <- fmt.Errorf("expected EPERM, got: %w", callErr)
-					return
+					return fmt.Errorf("expected EPERM, got: %w", callErr)
 				}
-				errCh <- nil
-			}(slotFD)
-
-			return <-errCh
+				return nil
+			})
 		}, func(event *model.Event, r *rules.Rule) {
 			assert.Equal(t, "test_finit_module_eperm_close", r.ID, "wrong rule triggered")
 			inodeVal, err := event.GetFieldValue("load_module.file.inode")

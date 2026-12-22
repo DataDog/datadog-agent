@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -895,11 +894,7 @@ func TestMountBindSubdirPivotRoot(t *testing.T) {
 	}
 
 	test.WaitSignalFromRule(t, func() error {
-		done := make(chan error, 1)
-		go func() {
-			// the thread is left in the pivoted mount namespace, the runtime terminates it when the goroutine exits
-			runtime.LockOSThread()
-
+		return utils.RunOnDisposableOSThread(func() error {
 			steps := []func() error{
 				func() error { return unix.Unshare(unix.CLONE_NEWNS | unix.CLONE_FS) },
 				func() error { return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
@@ -921,13 +916,11 @@ func TestMountBindSubdirPivotRoot(t *testing.T) {
 			}
 			for _, step := range steps {
 				if err := step(); err != nil {
-					done <- err
-					return
+					return err
 				}
 			}
-			done <- nil
-		}()
-		return <-done
+			return nil
+		})
 	}, func(event *model.Event, _ *rules.Rule) {
 		assertFieldEqual(t, event, "exec.file.path", "/mnt-bind-subdir-pivot-root")
 	}, "test_mount_bind_subdir_pivot_root")
