@@ -328,7 +328,7 @@ func resolveTokenAuthTokens(ctx context.Context, tokens []*privateactionspb.Conn
 func resolveYamlFileToken(ctx context.Context, path string) (string, error) {
 	data, err := validateAndReadFile(ctx, path)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, path, err)
 	}
 	// TODO: this should probably also do the yaml parsing and validation but for now we're using runtimepb.Credential_TokenCredential_Token which only supports strings
 	// so its the responsibility of the action to desarialize the yaml and validate it
@@ -373,7 +373,7 @@ func getSecretFromDockerLocation(
 ) (secret string, err error) {
 	privateCredentialConfig, err := loadConnectionCredentials(ctx, dockerSecretPath)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, dockerSecretPath, err)
 	}
 	switch privateCredentialConfig.AuthType {
 	case privateconnection.TokenAuthType:
@@ -389,7 +389,7 @@ func getSecretFromDockerLocation(
 			}
 		}
 	default:
-		return "", fmt.Errorf("the credential provided in the config file is not supported: invalid auth_type \"%s\"", privateCredentialConfig.AuthType)
+		return "", credentialsFileError(ctx, dockerSecretPath, fmt.Errorf("the credential provided in the config file is not supported: invalid auth_type \"%s\"", privateCredentialConfig.AuthType))
 	}
 	log.FromContext(ctx).Warn("credential not found in file", log.String("path", dockerSecretPath), log.String("secretName", secretName))
 	return "", nil
@@ -430,11 +430,20 @@ func loadConnectionCredentials(ctx context.Context, path string) (config *Privat
 	if err != nil {
 		return config, err
 	}
-	err = json.Unmarshal(data, &config)
+	err = json.Unmarshal(data, config)
 	if err != nil {
 		return config, fmt.Errorf("could not unmarshal credentials file: %v", err)
 	}
 	return config, nil
+}
+
+// errCredentialsFile is returned for every credentials file failure because task
+// errors are reported to Datadog and the details describe the runner host.
+var errCredentialsFile = errors.New("could not load credentials file; see the Agent log for details")
+
+func credentialsFileError(ctx context.Context, path string, err error) error {
+	log.FromContext(ctx).Warn("could not load credentials file", log.String("path", path), log.ErrorField(err))
+	return errCredentialsFile
 }
 
 func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
