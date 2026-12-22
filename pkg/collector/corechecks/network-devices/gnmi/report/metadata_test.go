@@ -61,7 +61,7 @@ func TestBuildDeviceMetadata(t *testing.T) {
 		{Key: client.CacheKey{Path: defaultMetadata.Device.SoftwareVersion}, Entry: client.CacheEntry{Value: "7.3.2"}},
 		{
 			Key:   client.CacheKey{Path: defaultMetadata.Device.HardwareVersion, Keys: map[string]string{"name": "Chassis"}},
-			Entry: client.CacheEntry{Value: "Sim Part No."},
+			Entry: client.CacheEntry{Value: "V02"},
 		},
 		{
 			Key:   client.CacheKey{Path: defaultMetadata.Device.HardwareVersion, Keys: map[string]string{"name": "FanTray3"}},
@@ -77,7 +77,7 @@ func TestBuildDeviceMetadata(t *testing.T) {
 	assert.Equal(t, "Cisco", device.Vendor)
 	assert.Equal(t, "ABC123", device.SerialNumber)
 	assert.Equal(t, "ASR9000", device.ProductName)
-	assert.Equal(t, "Sim Part No.", device.Version)
+	assert.Equal(t, "V02", device.Version)
 	assert.Equal(t, "7.3.2", device.OsVersion)
 	assert.Equal(t, "gnmi", device.Integration)
 }
