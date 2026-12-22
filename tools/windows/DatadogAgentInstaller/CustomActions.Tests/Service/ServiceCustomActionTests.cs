@@ -16,6 +16,30 @@ namespace CustomActions.Tests.Service
     {
         public ServiceCustomActionsTestSetup Test { get; } = new();
 
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData(0, false)]
+        [InlineData(1, true)]
+        [InlineData(2, false)]
+        [InlineData(0L, false)]
+        [InlineData(1L, true)]
+        [InlineData("invalid", true)]
+        public void TerminatePolicyMatchesFleetDefaults(object value, bool enabled)
+        {
+            Assert.Equal(enabled, Datadog.CustomActions.Native.ServiceController.TerminatePolicyEnabled(value));
+        }
+
+        [Theory]
+        [InlineData(0x10u, 123u, 321u, true)] // dedicated process, including pending states
+        [InlineData(0x20u, 123u, 321u, false)] // shared process
+        [InlineData(0x01u, 123u, 321u, false)] // kernel driver
+        [InlineData(0x10u, 0u, 321u, false)] // no PID to verify
+        [InlineData(0x10u, 321u, 321u, false)] // current MSI process
+        public void OnlyCaptureDedicatedServiceProcessWithNonzeroPid(uint type, uint pid, uint ownPid, bool expected)
+        {
+            Assert.Equal(expected, Datadog.CustomActions.Native.ServiceController.CanTerminate(type, pid, ownPid));
+        }
+
         [Fact]
         public void ReturnsTrue_ForWin32Exception1060()
         {
