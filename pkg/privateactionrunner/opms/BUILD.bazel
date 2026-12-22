@@ -51,6 +51,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/adapters/modes",
         "//pkg/privateactionrunner/libs/par",
         "//pkg/privateactionrunner/libs/runnerkey",
+        "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
         "//pkg/proto/pbgo/privateactionrunner/errorcode",
