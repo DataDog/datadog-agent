@@ -23,7 +23,7 @@ and intact Go providers.
 
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
-load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "rewrite_rpath")
+load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "EMBEDDED_LIB_DIR", "rewrite_rpath")
 
 def _agent_binary_for_package_impl(
         name,
@@ -38,10 +38,6 @@ def _agent_binary_for_package_impl(
 
     The chain is: rpath rewrite -> strip/symbol-split -> pkg_files.
     """
-    enabled = True if patch_rpath else select({
-        "//packages/agent:linux_fips": True,
-        "//conditions:default": False,
-    })
 
     # pkg_files places the binary at <prefix>/<binary basename> (its
     # strip_prefix defaults to files_only), so the directory it installs
@@ -50,10 +46,18 @@ def _agent_binary_for_package_impl(
     rewrite_rpath(
         name = name + "_rpath",
         destination = "{install_dir}/" + prefix,
-        enabled = enabled,
+        enabled = True if patch_rpath else select({
+            "//packages/agent:linux_fips": True,
+            "//conditions:default": False,
+        }),
         inputs = [target],
+        rpath = select({
+            "//packages/agent:linux_fips": "{EMBEDDED_LIB_DIRS}",
+            "//conditions:default": EMBEDDED_LIB_DIR,
+        }),
         tags = ["manual"],
         target_compatible_with = target_compatible_with,
+        toolchains = ["@@//bazel/rules/variables"],
         use_relative_rpaths = use_relative_rpaths,
     )
 
