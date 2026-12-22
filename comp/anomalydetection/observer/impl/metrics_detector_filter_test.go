@@ -100,9 +100,7 @@ func filterTestState(detector observer.Detector) map[observer.QueryHandle]string
 
 type filterTestStorage struct {
 	*timeSeriesStorage
-	listCalls       int
-	averageOnly     bool
-	aggregateChecks []observer.QueryHandle
+	listCalls int
 }
 
 func (s *filterTestStorage) ListSeries(filter observer.SeriesFilter) []observer.SeriesMeta {
@@ -112,10 +110,6 @@ func (s *filterTestStorage) ListSeries(filter observer.SeriesFilter) []observer.
 func (s *filterTestStorage) ListSeriesRefsInto(filter observer.SeriesFilter, dst []observer.SeriesRef) []observer.SeriesRef {
 	s.listCalls++
 	return s.timeSeriesStorage.ListSeriesRefsInto(filter, dst)
-}
-func (s *filterTestStorage) SupportsAggregate(ref observer.SeriesRef, agg observer.Aggregate) bool {
-	s.aggregateChecks = append(s.aggregateChecks, observer.QueryHandle{Ref: ref, Aggregate: agg})
-	return (!s.averageOnly || agg == observer.AggregateAverage) && s.timeSeriesStorage.SupportsAggregate(ref, agg)
 }
 
 func addFilterTestSeries(s *filterTestStorage, key uint64, namespace string, mt metrics.MetricType, kind observer.MetricKind) observer.SeriesRef {
@@ -146,46 +140,30 @@ func TestDetectorFilterSelection(t *testing.T) {
 	for name, factory := range filterTestDetectors() {
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range []struct {
-				name        string
-				filter      observer.DetectionFilter
-				indices     []int
-				aggs        []observer.Aggregate
-				averageOnly bool
+				name    string
+				filter  observer.DetectionFilter
+				indices []int
+				aggs    []observer.Aggregate
 			}{
-				{"zero", observer.DetectionFilter{}, []int{0, 1, 2, 3}, []observer.Aggregate{avg, cnt}, false},
-				{"kind", observer.DetectionFilter{MetricKind: &stable}, []int{0, 2}, []observer.Aggregate{avg, cnt}, false},
-				{"type", observer.DetectionFilter{MetricType: &gauge}, []int{0, 1}, []observer.Aggregate{avg, cnt}, false},
-				{"combined", observer.DetectionFilter{MetricKind: &stable, MetricType: &count}, []int{2}, []observer.Aggregate{avg, cnt}, false},
-				{"unset", observer.DetectionFilter{MetricKind: &unset}, []int{3}, []observer.Aggregate{avg, cnt}, false},
-				{"unknown type", observer.DetectionFilter{MetricType: &unknownType}, []int{3}, []observer.Aggregate{avg, cnt}, false},
-				{"no series", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil, nil, false},
-				{"sum and average", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum, avg, avg}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum, avg}, false},
-				{"sum", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum}, false},
-				{"order and duplicates", observer.DetectionFilter{MetricKind: &linear, Aggregations: []observer.Aggregate{cnt, avg, cnt}}, []int{1}, []observer.Aggregate{cnt, avg}, false},
-				{"invalid", observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateNone, -1, 100}}, nil, nil, false},
-				{"empty aggregations", observer.DetectionFilter{Aggregations: []observer.Aggregate{}}, []int{0, 1, 2, 3}, []observer.Aggregate{avg, cnt}, false},
-				{"unsupported aggregate", observer.DetectionFilter{Aggregations: []observer.Aggregate{cnt}}, nil, nil, true},
+				{"zero", observer.DetectionFilter{}, []int{0, 1, 2, 3}, []observer.Aggregate{avg}},
+				{"kind", observer.DetectionFilter{MetricKind: &stable}, []int{0, 2}, []observer.Aggregate{avg}},
+				{"type", observer.DetectionFilter{MetricType: &gauge}, []int{0, 1}, []observer.Aggregate{avg}},
+				{"combined", observer.DetectionFilter{MetricKind: &stable, MetricType: &count}, []int{2}, []observer.Aggregate{avg}},
+				{"unset", observer.DetectionFilter{MetricKind: &unset}, []int{3}, []observer.Aggregate{avg}},
+				{"unknown type", observer.DetectionFilter{MetricType: &unknownType}, []int{3}, []observer.Aggregate{avg}},
+				{"no series", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil, nil},
+				{"sum and average", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum, avg, avg}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum, avg}},
+				{"sum", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum}},
+				{"order and duplicates", observer.DetectionFilter{MetricKind: &linear, Aggregations: []observer.Aggregate{cnt, avg, cnt}}, []int{1}, []observer.Aggregate{cnt, avg}},
+				{"invalid", observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateNone, -1, 100}}, nil, nil},
+				{"empty aggregations", observer.DetectionFilter{Aggregations: []observer.Aggregate{}}, []int{0, 1, 2, 3}, []observer.Aggregate{avg}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					s, refs := newFilterTestStorage()
-					s.averageOnly = tc.averageOnly
 					d := factory()
 					borrowed := append([]observer.Aggregate{}, tc.filter.Aggregations...)
 					result := d.Detect(s, 20, tc.filter)
 					require.Equal(t, borrowed, append([]observer.Aggregate{}, tc.filter.Aggregations...))
-					if !tc.averageOnly {
-						for _, ref := range refs {
-							var order []observer.Aggregate
-							for _, check := range s.aggregateChecks {
-								if check.Ref == ref {
-									order = append(order, check.Aggregate)
-								}
-							}
-							if len(order) > 0 {
-								require.Equal(t, tc.aggs, order)
-							}
-						}
-					}
 					var want, got []observer.QueryHandle
 					for _, index := range tc.indices {
 						for _, agg := range tc.aggs {
@@ -287,7 +265,7 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 			newRef := addFilterTestSeries(s, 6, "work", metrics.GaugeType, observer.STABLE)
 			d.Detect(s, 20, filter)
 			require.Equal(t, calls+3, s.listCalls)
-			require.Len(t, filterTestState(d), 8, "newly eligible series must be processed")
+			require.Len(t, filterTestState(d), 4, "newly eligible series must be processed")
 			before := filterTestState(d)
 			s.SetSeriesKind(refs[0], observer.LINEAR)
 			s.AddWithKeyAndHostComposite("work", "metric_1", "", 110, 21, tagset.CompositeTags{}, 1, metrics.GaugeType)
@@ -301,12 +279,12 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 			}
 			require.Equal(t, 20, s.PointCountUpTo(newRef, 20), "detector cleanup retains storage history")
 			d.Detect(s, 20, filter)
-			require.Len(t, filterTestState(d), 8, "reactivation can reuse stored observations")
+			require.Len(t, filterTestState(d), 4, "reactivation can reuse stored observations")
 			d.(interface{ Reset() }).Reset()
 			require.Empty(t, filterTestState(d))
 			require.False(t, d.Ready())
 			d.Detect(s, 20, filter)
-			require.Len(t, filterTestState(d), 6, "reset must rebuild the current selection")
+			require.Len(t, filterTestState(d), 3, "reset must rebuild the current selection")
 			calls = s.listCalls
 			s.RemoveSeriesByRefs([]observer.SeriesRef{newRef})
 			d.Detect(s, 21, filter)
@@ -314,7 +292,7 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 			d.Detect(s, 21, filter)
 			require.Equal(t, calls+1, s.listCalls, "unchanged membership reuses selection")
 			d.(observer.SeriesRemover).RemoveSeries([]observer.SeriesRef{newRef})
-			require.Len(t, filterTestState(d), 4)
+			require.Len(t, filterTestState(d), 2)
 		})
 	}
 }
@@ -446,10 +424,6 @@ func TestDetectorMetricAggregations(t *testing.T) {
 				d.Detect(s, 20, filter)
 				require.Equal(t, calls, s.listCalls, "mixed-type selection must remain cached")
 				require.Equal(t, states, filterTestState(d), "unchanged inputs must not advance any series")
-				s.averageOnly = true
-				s.AddWithKeyAndHostComposite("work", "metric_3", "", 100, 21, tagset.CompositeTags{}, 3, metrics.CountType)
-				d.Detect(s, 21, filter)
-				require.Equal(t, states, filterTestState(d), "representation restrictions must be checked even when the catalog is cached")
 			}
 		})
 	}

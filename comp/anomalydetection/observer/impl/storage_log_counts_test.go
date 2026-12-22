@@ -37,7 +37,6 @@ func flushMaterializedLogCountReference(b *materializedLogCountBucketizer, stora
 					storage.SetContext(result.Ref, state.context)
 				}
 				state.storageRef = result.Ref
-				storage.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 				storage.SetSeriesRetention(result.Ref, b.config.RetentionSeconds)
 				storage.SetSeriesActivityTimestamp(result.Ref, state.lastObserved)
 				delete(state.values, next)
@@ -95,7 +94,6 @@ func appendReferenceLogCount(s *timeSeriesStorage, sparse bool, key uint64, valu
 		width = 5
 	}
 	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width, false)
-	s.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 	return result.Ref
 }
 

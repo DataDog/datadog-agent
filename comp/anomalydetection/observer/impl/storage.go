@@ -254,10 +254,6 @@ type seriesStats struct {
 	ref                  observer.SeriesRef      // compact numeric ID assigned on creation
 	metricNameIdx        int                     // slot index in timeSeriesStorage.seriesByMetricName
 	context              *observer.MetricContext // optional; set by extractors for anomaly enrichment
-	// supportedAggregations is a bit mask. Zero means all aggregations are
-	// supported; materialized log count buckets set Average and Sum because each
-	// stored point is already one aggregated window count.
-	supportedAggregations uint8
 	// retentionOverrideSecs, when positive, replaces the storage-wide point
 	// retention for this series. Zero uses the storage default.
 	retentionOverrideSecs int64
@@ -276,10 +272,6 @@ type seriesStats struct {
 	// logCounts stores completed interval spans for bucketized logs. Their
 	// buckets slice contains only nonzero values; readers expose logical zeros.
 	logCounts *logCountHistory
-}
-
-func aggregateMask(agg observer.Aggregate) uint8 {
-	return 1 << uint8(agg)
 }
 
 // pointCount returns the number of retained logical points.
@@ -1222,33 +1214,6 @@ func (s *timeSeriesStorage) GetContext(ref observer.SeriesRef) (observer.MetricC
 		return *stats.context, true
 	}
 	return observer.MetricContext{}, false
-}
-
-// SetSupportedAggregations limits which interpretations detectors should use
-// for a series. An empty list restores the default of supporting all.
-func (s *timeSeriesStorage) SetSupportedAggregations(ref observer.SeriesRef, aggregations ...observer.Aggregate) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stats := s.resolveByID(ref)
-	if stats == nil {
-		return
-	}
-	var mask uint8
-	for _, agg := range aggregations {
-		mask |= aggregateMask(agg)
-	}
-	stats.supportedAggregations = mask
-}
-
-// SupportsAggregate implements the optional detector aggregate policy.
-func (s *timeSeriesStorage) SupportsAggregate(ref observer.SeriesRef, agg observer.Aggregate) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	stats := s.resolveByID(ref)
-	if stats == nil || stats.supportedAggregations == 0 {
-		return true
-	}
-	return stats.supportedAggregations&aggregateMask(agg) != 0
 }
 
 // SetSeriesRetention overrides point retention for one series. Zero restores

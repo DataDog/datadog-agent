@@ -1270,9 +1270,6 @@ func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTi
 			if !a.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			key := observerdef.QueryHandle{Ref: ref, Aggregate: agg}
 			if prev, ok := a.lastVisibleCount[key]; ok && prev == visibleCount {
 				continue

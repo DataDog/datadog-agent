@@ -792,7 +792,7 @@ type DetectionFilter struct {
 	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
-	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average.
 	// MetricAggregations optionally selects one aggregate per supported input type.
 	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
 	MetricAggregations map[metrics.MetricType]Aggregate
