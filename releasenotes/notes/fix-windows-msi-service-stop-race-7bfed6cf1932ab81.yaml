@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix Windows Agent MSI upgrades and uninstalls failing when a dependent service
+    stops while the installer is stopping Agent services.
