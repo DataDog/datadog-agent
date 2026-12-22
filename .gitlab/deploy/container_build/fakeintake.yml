@@ -19,18 +19,19 @@ docker_build_fakeintake:
         echo "Unexpected image reference from push: '${ref}'" >&2
         exit 1
       fi
-      repository="${ref%@*}"
 
       # Turnstile checks each platform digest separately from the index.
-      index_manifest="$(bazel run //:crane -- manifest "${ref}")"
-      child_digests="$(jq -er '
-        .manifests | map(.digest) | unique |
-        if length > 0 and all(.[]; test("^sha256:[0-9a-f]{64}$")) then .[]
-        else error("Invalid Fakeintake manifest digests") end
-      ' <<<"${index_manifest}")"
+      child_digests="$(
+        bazel run //:crane -- manifest "${ref}" |
+          jq -er '
+            [.manifests[].digest] | unique[] |
+            if test("^sha256:[0-9a-f]{64}$") then .
+            else error("Invalid Fakeintake manifest digest") end
+          '
+      )"
 
       ddsign sign "${ref}"
       while IFS= read -r digest; do
-        ddsign sign "${repository}@${digest}"
+        ddsign sign "${ref%@*}@${digest}"
       done <<<"${child_digests}"
   retry: 2
