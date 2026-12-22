@@ -54,7 +54,7 @@ phf = { version = "0.14", features = ["macros"] }
 rawzip = "0.5.0"
 reqwest = { version = "0.13.0", default-features = false, features = ["rustls-no-provider"] }
 # Same source as @rules_rust//rust/runfiles, published so cargo builds resolve it too.
-runfiles = "0.4.0"
+runfiles = "0.5.0"
 rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12"] }
 rustls-native-certs = { version = "0.8", default-features = false }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
