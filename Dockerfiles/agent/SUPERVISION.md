@@ -48,8 +48,9 @@ not bundled in the image.
 instead of listening itself. In a container, the default only holds when the entrypoint starts ADP
 next to the core Agent. The entrypoints that do (the default s6 `/init`, `ENTRYPOINT=s6-all-in-one`,
 `ENTRYPOINT=simple-all-in-one` and `ENTRYPOINT=procmgr-all-in-one`) export
-`DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every process they start, unless
-`/etc/services.d/data-plane/down` holds the `data-plane` service stopped. Without that variable, as
+`DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every process they start. The s6 and procmgr entrypoints
+don't when the image has no `data-plane` service or `/etc/services.d/data-plane/down` holds it
+stopped; `simple-all-in-one` ignores down files and always starts ADP. Without that variable, as
 with `ENTRYPOINT=agent` or a custom `agent run` command, `data_plane.enabled` defaults to false and
 the core Agent keeps DogStatsD. An explicit `data_plane.enabled` (for example
 `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container) always wins.
