@@ -8,6 +8,7 @@
 package analyzelogs
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -26,5 +27,5 @@ func TestCoreConfigNamedPipeFails(t *testing.T) {
 
 	err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", pipe, logConfigPath)
 	require.ErrorContains(t, err, "not a regular file")
-	require.ErrorContains(t, err, pipe)
+	require.ErrorContains(t, err, fmt.Sprintf("%q", pipe))
 }

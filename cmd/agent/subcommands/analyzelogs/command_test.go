@@ -196,11 +196,16 @@ func TestCoreConfigInvalidPathFails(t *testing.T) {
 
 	t.Run("not a yaml file name", func(t *testing.T) {
 		// The config component would search such a path as a directory and could load another file.
-		notYAML := filepath.Join(t.TempDir(), "datadog.conf")
+		name := "datadog.conf"
+		if runtime.GOOS != "windows" {
+			// A backslash, as in every Windows path, is escaped when the error quotes the path.
+			name = `back\slash-datadog.conf`
+		}
+		notYAML := filepath.Join(t.TempDir(), name)
 		require.NoError(t, os.WriteFile(notYAML, []byte("{}"), 0o600))
 		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", notYAML, logConfigPath)
 		require.ErrorContains(t, err, ".yaml or .yml")
-		require.ErrorContains(t, err, notYAML)
+		require.ErrorContains(t, err, fmt.Sprintf("%q", notYAML))
 	})
 }
 
