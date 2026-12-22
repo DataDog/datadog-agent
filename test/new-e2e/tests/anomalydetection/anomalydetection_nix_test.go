@@ -41,6 +41,9 @@ func TestAnomalyDetectionMetricsTriggered(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   reporting:
     events:
@@ -181,6 +184,9 @@ logs:
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 logs_config:
   file_scan_period: 1
 anomaly_detection:
