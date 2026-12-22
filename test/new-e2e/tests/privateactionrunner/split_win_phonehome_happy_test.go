@@ -141,11 +141,20 @@ func (s *windowsPARPhoneHomeHappyPathSuite) TestGateStartsParControl() {
 	// The provisioned Agent points at the fake intake, which is not loopback, so the
 	// gate stays closed.
 	// Every observation must succeed: a failing dd-procmgr call must not look like "not running".
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+	// Never stops at the first observation that is Running or cannot be made.
+	var observeErr error
+	observations := 0
+	s.Require().Never(func() bool {
 		state, err := s.parControlState()
-		s.Require().NoError(err)
-		s.Require().NotEqual("Running", state, "par-control must wait for the startup gate")
-	}
+		if err != nil {
+			observeErr = err
+			return true
+		}
+		observations++
+		return state == "Running"
+	}, 30*time.Second, 5*time.Second, "par-control must wait for the startup gate")
+	s.Require().NoError(observeErr)
+	s.Require().NotZero(observations, "the closed-gate check never observed par-control")
 
 	// Register the cleanup before the first change, so that a failure half way still restores the host.
 	s.T().Cleanup(s.restoreHostState)
