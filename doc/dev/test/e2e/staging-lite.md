@@ -264,5 +264,5 @@ KUBECONFIG=/tmp/my-sbx.kubeconfig kubectl -n datadog get pods
 kind runs its nodes as containers on one VM, so the environment doesn't reproduce everything a real cluster does:
 the nodes share the VM's kernel, cgroups are nested one level deeper, the kubelet certificate isn't verified,
 and there is no cloud provider (instance metadata, node IAM roles, cloud tags). Use an
-[EKS environment](../manual-qa/aws-eks.md) for those, and the dogfooding fleet for problems that only show
+[EKS environment](../qa/aws/eks.md) for those, and the dogfooding fleet for problems that only show
 at scale.
