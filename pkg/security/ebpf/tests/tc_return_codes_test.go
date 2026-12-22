@@ -89,7 +89,6 @@ func (env tcTestEnv) constants() map[string]uint64 {
 	return map[string]uint64{
 		"netns":                                 tcTestNetns,
 		"dns_port":                              uint64(utils.HostToNetworkShort(53)),
-		"raw_packet_limiter_rate":               10,
 		"raw_packet_filter":                     enabled,
 		"sched_cls_has_current_pid_tgid_helper": enabled,
 		"sk_lookup_pid_enabled":                 enabled,
@@ -297,6 +296,7 @@ func (r *tcTestRun) addRawPacketPrograms() {
 
 	filterOpts := rawpacket.DefaultProgOpts()
 	filterOpts.WithProgPrefix("raw_packet_filter_")
+	filterOpts.WithRateLimiter(r.loadMap("raw_packet_filter_rate_limiters").FD(), 10)
 	filters, err := rawpacket.FiltersToProgramSpecs(eventMap.FD(), router.FD(), tcTestRawPacketFilters, filterOpts)
 	require.NoError(r.t, err)
 
