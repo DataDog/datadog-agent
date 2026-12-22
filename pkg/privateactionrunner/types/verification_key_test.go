@@ -62,3 +62,22 @@ func TestNewTaskVerificationKeyAcceptsValidKeys(t *testing.T) {
 		})
 	}
 }
+
+// Verify must not panic on a key that was never validated at decode time.
+func TestVerifyRejectsMissingKeysWithoutPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  DecodedKey
+	}{
+		{name: "RSA with nil key", key: X509RSAKey{KeyType: KeyTypeX509RSA}},
+		{name: "ED25519 with empty key", key: ED25519Key{KeyType: KeyTypeED25519}},
+		{name: "ED25519 with short key", key: ED25519Key{KeyType: KeyTypeED25519, Key: ed25519.PublicKey{1, 2, 3}}},
+		{name: "ECDSA P-256 with nil key", key: ECDSAP256Key{KeyType: KeyTypeECDSA_P256}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				assert.EqualError(t, tc.key.Verify([]byte("data"), []byte("signature")), "invalid signature")
+			})
+		})
+	}
+}

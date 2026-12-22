@@ -79,6 +79,9 @@ func (key ED25519Key) GetKeyType() KeyType   { return key.KeyType }
 func (key ECDSAP256Key) GetKeyType() KeyType { return key.KeyType }
 
 func (key X509RSAKey) Verify(data, signature []byte) error {
+	if key.Key == nil {
+		return errors.New("invalid signature")
+	}
 	err := rsa.VerifyPSS(key.Key, crypto.SHA256, data, signature, nil)
 	if err != nil {
 		return errors.New("invalid signature")
@@ -87,6 +90,10 @@ func (key X509RSAKey) Verify(data, signature []byte) error {
 }
 
 func (key ED25519Key) Verify(data, signature []byte) error {
+	// ed25519.Verify panics on a key of the wrong size.
+	if len(key.Key) != ed25519.PublicKeySize {
+		return errors.New("invalid signature")
+	}
 	valid := ed25519.Verify(key.Key, data, signature)
 	if !valid {
 		return errors.New("invalid signature")
