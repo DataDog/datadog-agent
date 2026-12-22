@@ -22,11 +22,13 @@ type fakeEventPlatformForwarder struct {
 	errors        []error
 	calls         int
 	blockingCalls int
+	messages      []*message.Message
 }
 
-func (f *fakeEventPlatformForwarder) SendEventPlatformEvent(_ *message.Message, _ string) error {
+func (f *fakeEventPlatformForwarder) SendEventPlatformEvent(m *message.Message, _ string) error {
 	call := f.calls
 	f.calls++
+	f.messages = append(f.messages, m)
 	if call < len(f.errors) {
 		return f.errors[call]
 	}

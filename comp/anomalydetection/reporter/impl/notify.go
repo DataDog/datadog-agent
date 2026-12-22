@@ -74,14 +74,22 @@ const (
 // log series, matching log_tagged_pattern_clusterer in observer/impl.
 var splitTagKeyOrder = []string{"source", "service", "env", "host"}
 
+const maxOpenEpisodeCache = 64
+
+type openEpisodeContext struct {
+	extraTags []string
+	services  []string
+}
+
 // eventSender formats and dispatches one Datadog change event per correlation
 // through the event-platform forwarder (event-management intake). Events are
 // sent as raw JSON matching the v2 Events API shape so we don't have to depend
 // on the heavyweight datadog-api-client-go module.
 type eventSender struct {
-	forwarder eventplatform.Forwarder
-	storage   observerdef.StorageReader
-	hostname  hostname.Component
+	forwarder    eventplatform.Forwarder
+	storage      observerdef.StorageReader
+	hostname     hostname.Component
+	openEpisodes map[string]openEpisodeContext
 }
 
 // newEventSender creates an eventSender backed by the given forwarder.
@@ -472,27 +480,197 @@ func (s *eventSender) send(c observerdef.ActiveCorrelation) error {
 	return s.forwarder.SendEventPlatformEvent(epMsg, eventplatform.EventTypeEventManagement)
 }
 
+const (
+	// dominantTagMinShare is the minimum combined contributor share required
+	// before a service, namespace, or team is promoted to top-level event tags,
+	// title, or impacted_resources. This avoids tag soup on multi-tenant nodes.
+	dominantTagMinShare  = 0.20
+	dominantTagMaxValues = 3
+)
+
+func dominantTagValues(resolved []resolvedContributor, extract func(resolvedContributor) string) []string {
+	shares := make(map[string]float64, len(resolved))
+	for _, rc := range resolved {
+		val := extract(rc)
+		if val == "" {
+			continue
+		}
+		shares[val] += rc.contributor.Share
+	}
+	type item struct {
+		val   string
+		share float64
+	}
+	var qualified []item
+	for val, share := range shares {
+		if share >= dominantTagMinShare {
+			qualified = append(qualified, item{val: val, share: share})
+		}
+	}
+	sort.Slice(qualified, func(i, j int) bool {
+		if qualified[i].share != qualified[j].share {
+			return qualified[i].share > qualified[j].share
+		}
+		return qualified[i].val < qualified[j].val
+	})
+	if len(qualified) > dominantTagMaxValues {
+		qualified = qualified[:dominantTagMaxValues]
+	}
+	result := make([]string, len(qualified))
+	for i, q := range qualified {
+		result[i] = q.val
+	}
+	return result
+}
+
+func buildEpisodeTitle(evt observerdef.CorrelatorEvent, services []string) (title, direction string, err error) {
+	switch evt.Kind {
+	case observerdef.CorrelatorEventEpisodeStarted:
+		direction = "started"
+		if len(services) == 0 {
+			return fmt.Sprintf("Anomaly scorer: episode started (%s → %s)",
+				evt.FromLevel.String(), evt.ToLevel.String()), direction, nil
+		}
+		return fmt.Sprintf("Anomaly episode started (%s → %s): %s",
+			evt.FromLevel.String(), evt.ToLevel.String(), strings.Join(services, ", ")), direction, nil
+	case observerdef.CorrelatorEventEpisodeEnded:
+		direction = "ended"
+		durSec := evt.Correlation.LastUpdated - evt.Correlation.FirstSeen
+		if durSec > 0 {
+			return fmt.Sprintf("Anomaly scorer: episode ended (%s → %s, %s)",
+				evt.FromLevel.String(), evt.ToLevel.String(), (time.Duration(durSec) * time.Second).String()), direction, nil
+		}
+		return fmt.Sprintf("Anomaly scorer: episode ended (%s → %s)",
+			evt.FromLevel.String(), evt.ToLevel.String()), direction, nil
+	default:
+		return "", "", fmt.Errorf("unsupported CorrelatorEventKind %d", evt.Kind)
+	}
+}
+
+func distinctTagValues(resolved []resolvedContributor, extract func(resolvedContributor) string, maxValues int) []string {
+	seen := make(map[string]struct{}, maxValues)
+	var vals []string
+	for _, rc := range resolved {
+		val := extract(rc)
+		if val == "" {
+			continue
+		}
+		if _, ok := seen[val]; ok {
+			continue
+		}
+		seen[val] = struct{}{}
+		vals = append(vals, val)
+	}
+	sort.Strings(vals)
+	if len(vals) > maxValues {
+		vals = vals[:maxValues]
+	}
+	return vals
+}
+
+func buildEpisodeExtraTags(resolved []resolvedContributor, services []string) []string {
+	extra := make(map[string]struct{})
+	for _, svc := range services {
+		extra["service:"+svc] = struct{}{}
+	}
+	for _, ns := range dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.namespace }) {
+		extra["kube_namespace:"+ns] = struct{}{}
+	}
+	for _, team := range dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.team }) {
+		extra["team:"+team] = struct{}{}
+	}
+	for _, env := range distinctTagValues(resolved, func(rc resolvedContributor) string { return rc.env }, dominantTagMaxValues) {
+		extra["env:"+env] = struct{}{}
+	}
+	extraSlice := make([]string, 0, len(extra))
+	for t := range extra {
+		extraSlice = append(extraSlice, t)
+	}
+	sort.Strings(extraSlice)
+	return extraSlice
+}
+
+func buildEpisodeContributorMetadata(resolved []resolvedContributor) []map[string]any {
+	items := make([]map[string]any, 0, len(resolved))
+	for _, rc := range resolved {
+		kind := "metric"
+		if rc.isLog {
+			kind = "log"
+		}
+		entry := map[string]any{
+			"name":  rc.baseName,
+			"kind":  kind,
+			"share": math.Round(rc.contributor.Share*1000) / 1000,
+		}
+		if rc.service != "" {
+			entry["service"] = rc.service
+		}
+		if rc.namespace != "" {
+			entry["kube_namespace"] = rc.namespace
+		}
+		if rc.pod != "" {
+			entry["pod_name"] = rc.pod
+		}
+		if rc.container != "" {
+			entry["container"] = rc.container
+		}
+		if rc.contributor.DetectorName != "" {
+			entry["detector"] = rc.contributor.DetectorName
+		}
+		if rc.contributor.HasValues {
+			entry["baseline"] = rc.contributor.Baseline
+			entry["current"] = rc.contributor.Current
+			if rc.contributor.IsSlope {
+				entry["is_slope"] = true
+			}
+		}
+		if rc.logExample != "" {
+			entry["log_example"] = rc.logExample
+		}
+		items = append(items, entry)
+	}
+	return items
+}
+
 // sendEpisodeEvent sends a v2 change event for a scorer EpisodeStarted or EpisodeEnded
 // lifecycle event. Unlike send(), this path is driven by the correlator's own PendingEvents
 // and requires no reporter-side deduplication.
 func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
-	var title, direction string
+	resolved := resolveScorerContributors(evt.Contributors, s.storage)
+	var services []string
+	var extraTags []string
+
 	switch evt.Kind {
 	case observerdef.CorrelatorEventEpisodeStarted:
-		title = fmt.Sprintf("Anomaly scorer: episode started (%s → %s)",
-			evt.FromLevel.String(), evt.ToLevel.String())
-		direction = "started"
+		services = dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.service })
+		extraTags = buildEpisodeExtraTags(resolved, services)
+		if len(services) > 0 || len(extraTags) > 0 {
+			if s.openEpisodes == nil {
+				s.openEpisodes = make(map[string]openEpisodeContext)
+			} else if len(s.openEpisodes) >= maxOpenEpisodeCache {
+				clear(s.openEpisodes)
+			}
+			s.openEpisodes[evt.Correlation.Pattern] = openEpisodeContext{
+				extraTags: extraTags,
+				services:  services,
+			}
+		}
 	case observerdef.CorrelatorEventEpisodeEnded:
-		title = fmt.Sprintf("Anomaly scorer: episode ended (%s → %s)",
-			evt.FromLevel.String(), evt.ToLevel.String())
-		direction = "ended"
-	default:
-		return fmt.Errorf("unsupported CorrelatorEventKind %d", evt.Kind)
+		if ctx, ok := s.openEpisodes[evt.Correlation.Pattern]; ok {
+			services = ctx.services
+			extraTags = ctx.extraTags
+			delete(s.openEpisodes, evt.Correlation.Pattern)
+		}
+	}
+
+	title, direction, err := buildEpisodeTitle(evt, services)
+	if err != nil {
+		return err
 	}
 
 	ts := time.Unix(evt.Timestamp, 0).UTC().Format(time.RFC3339)
 	aggKey := "observer:scorer:" + evt.CorrelatorName + ":" + evt.Correlation.Pattern
-	msg := formatScorerEpisodeMessage(evt, s.storage, direction)
+	msg := formatResolvedEpisodeMessage(evt, resolved, direction)
 
 	var host string
 	if s.hostname != nil {
@@ -502,12 +680,74 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 	logging.Infof("reporter sending scorer episode event: pattern=%s direction=%s aggKey=%s timestamp=%s",
 		evt.Correlation.Pattern, direction, aggKey, ts)
 
-	tags := []string{
-		"source:edge-intelligence",
-		"pattern:" + evt.Correlation.Pattern,
-		"scorer:" + evt.CorrelatorName,
-		"episode_direction:" + direction,
+	severity := evt.ToLevel.String()
+	if evt.Kind == observerdef.CorrelatorEventEpisodeEnded {
+		severity = evt.FromLevel.String()
 	}
+	tags := append([]string{
+		"source:edge-intelligence",
+		"episode_direction:" + direction,
+		"severity:" + severity,
+	}, extraTags...)
+	changeMeta := map[string]any{
+		"episode_pattern":   evt.Correlation.Pattern,
+		"episode_direction": direction,
+		"from_level":        evt.FromLevel.String(),
+		"to_level":          evt.ToLevel.String(),
+		"first_seen":        time.Unix(evt.Correlation.FirstSeen, 0).UTC().Format(time.RFC3339),
+		"last_updated":      time.Unix(evt.Correlation.LastUpdated, 0).UTC().Format(time.RFC3339),
+	}
+	if evt.Kind == observerdef.CorrelatorEventEpisodeStarted {
+		if evt.EWMA > 0 {
+			changeMeta["ewma"] = evt.EWMA
+		}
+		if evt.Threshold > 0 {
+			changeMeta["threshold"] = evt.Threshold
+		}
+		if evt.ActiveSeriesCount > 0 {
+			changeMeta["active_series_count"] = evt.ActiveSeriesCount
+		}
+		if evt.HistoricalTimestamp > 0 && evt.HistoricalTimestamp < evt.Timestamp {
+			changeMeta["historical_first_seen"] = time.Unix(evt.HistoricalTimestamp, 0).UTC().Format(time.RFC3339)
+		}
+		if len(resolved) > 0 {
+			changeMeta["contributors"] = buildEpisodeContributorMetadata(resolved)
+		}
+	} else if evt.Kind == observerdef.CorrelatorEventEpisodeEnded {
+		if durSec := evt.Correlation.LastUpdated - evt.Correlation.FirstSeen; durSec > 0 {
+			changeMeta["duration_seconds"] = durSec
+		}
+		if evt.EWMA > 0 {
+			changeMeta["peak_ewma"] = evt.EWMA
+		}
+		if evt.Threshold > 0 {
+			changeMeta["threshold"] = evt.Threshold
+		}
+	}
+
+	innerAttrs := map[string]any{
+		"changed_resource": map[string]any{
+			"name": truncateChars(evt.Correlation.Pattern, changedResourceNameMaxLen),
+			"type": changedResourceType,
+		},
+		"author": map[string]any{
+			"name": "datadog-agent-observer",
+			"type": "automation",
+		},
+		"change_metadata": changeMeta,
+	}
+	if len(services) > 0 {
+		limit := min(len(services), impactedResourcesMaxItems)
+		impacted := make([]map[string]any, 0, limit)
+		for _, svc := range services[:limit] {
+			impacted = append(impacted, map[string]any{
+				"name": truncateChars(svc, changedResourceNameMaxLen),
+				"type": "service",
+			})
+		}
+		innerAttrs["impacted_resources"] = impacted
+	}
+
 	payload := map[string]any{
 		"data": map[string]any{
 			"type": "event",
@@ -519,24 +759,7 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 				"tags":            tags,
 				"timestamp":       ts,
 				"aggregation_key": aggKey,
-				"attributes": map[string]any{
-					"changed_resource": map[string]any{
-						"name": truncateChars(evt.Correlation.Pattern, changedResourceNameMaxLen),
-						"type": changedResourceType,
-					},
-					"author": map[string]any{
-						"name": "datadog-agent-observer",
-						"type": "automation",
-					},
-					"change_metadata": map[string]any{
-						"episode_pattern":   evt.Correlation.Pattern,
-						"episode_direction": direction,
-						"from_level":        evt.FromLevel.String(),
-						"to_level":          evt.ToLevel.String(),
-						"first_seen":        time.Unix(evt.Correlation.FirstSeen, 0).UTC().Format(time.RFC3339),
-						"last_updated":      time.Unix(evt.Correlation.LastUpdated, 0).UTC().Format(time.RFC3339),
-					},
-				},
+				"attributes":      innerAttrs,
 			},
 		},
 	}
