@@ -6934,11 +6934,6 @@
           "version": "v0.3.2"
         },
         {
-          "importpath": "mvdan.cc/sh/v3",
-          "sha256": "95c0b4d2dab2c59a017949cec731d3ba685666802ca283133415adf2932ff8d2",
-          "version": "v3.14.1"
-        },
-        {
           "importpath": "sigs.k8s.io/apiserver-network-proxy/konnectivity-client",
           "sha256": "d0555cbcd1a3cca6a045ba780ea46e422b2746f8299753098740475658c85af6",
           "version": "v0.36.0"
