@@ -13,7 +13,7 @@ Two suites live in this directory:
 
 ## The CI image
 
-The `benchmark` job runs on the image pinned in `TRACE_AGENT_BENCHMARKS_CI_IMAGE` in `benchmarks.yml`. The image is built in-repo from `container/` by the manual `build-benchmark-ci-images` job in `benchmarks.yml`, inlined from the Benchmarking Platform's shared `build-ci-images` GitLab template rather than included cross-project: the CI config validation job runs with a token that cannot resolve private cross-project includes. It is a multi-stage build: the first stage is the Benchmarking Platform's own base image (`registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu`), from which `pyenv`'s Python 3.9 and the preinstalled `benchmark_analyzer` are copied; the final image is based on the standard agent CI image, `registry.ddbuild.io/ci/datadog-agent-buildimages/linux` (the tag pinned in `container/Dockerfile`; keep it in sync with `CI_IMAGE_LINUX` in `.gitlab-ci.yml`), which already carries the Go matching `go.work`, `dda`, python, git, curl and `awscli`. On top of the base image it carries:
+The `benchmark` job runs on the image pinned in `TRACE_AGENT_BENCHMARKS_CI_IMAGE` in `benchmarks.yml`. The image is built in-repo from `container/` by the manual `build-benchmark-ci-images` job in `benchmarks.yml`, inlined from the Benchmarking Platform's shared `build-ci-images` GitLab template rather than included cross-project: the CI config validation job runs with a token that cannot resolve private cross-project includes. It is a multi-stage build: the first stage is the Benchmarking Platform's own base image (`registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu`), from which `pyenv`'s Python 3.9 and the preinstalled `benchmark_analyzer` are copied; the final image is based on the standard agent CI image, `registry.ddbuild.io/ci/datadog-agent-buildimages/linux` (passed via `--build-arg CI_IMAGE_LINUX=$CI_IMAGE_LINUX` from `.gitlab-ci.yml`), which already carries the Go matching `go.work`, `dda`, python, git, curl and `awscli`. On top of the base image it carries:
 
 - `hwinfo`, `jq`, `procps` and `util-linux` for the `apm_scripts` hardware and software capture.
 - The Benchmarking Platform's `benchmark_analyzer`, copied from the platform's base image: the wrapper runs from a self-contained Python 3.9 venv whose interpreter lives under `/pyenv`.
@@ -41,7 +41,7 @@ Then inside, from a checkout of this repo, mimic the job script:
 ```bash
 export ARTIFACTS_DIR="$(pwd)/artifacts" && mkdir -p "$ARTIFACTS_DIR"
 export BASE_BRANCH="$(cat release.json | jq '.base_branch' | tr -d '\"')"
-git fetch origin "$BASE_BRANCH"
+git fetch origin "$BASE_BRANCH" && export BASE_BRANCH="origin/$BASE_BRANCH"
 # run-benchmarks.sh and analyze-results.sh check out CI_COMMIT_REF_NAME after running
 # the baseline; without it the checkout fails and the repo stays on the baseline.
 export CI_COMMIT_REF_NAME="$(git rev-parse --abbrev-ref HEAD)"
