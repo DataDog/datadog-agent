@@ -2201,11 +2201,6 @@
           "version": "v0.2.1"
         },
         {
-          "importpath": "github.com/spiffe/go-spiffe/v2",
-          "sum": "h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTiDl/E=",
-          "version": "v2.8.1"
-        },
-        {
           "importpath": "github.com/tetratelabs/func-e",
           "sum": "h1:TlTVVCSX/I+SBg6NWtU8On7EjrGz2/kxHQUtOo5tl1U=",
           "version": "v1.6.0"
@@ -4004,8 +3999,8 @@
         },
         {
           "importpath": "google.golang.org/grpc",
-          "sha256": "cefeec472544b4affa46dcf08a02af961f421f57d4514373713a2d7fd54dcaed",
-          "version": "v1.85.1"
+          "sha256": "3e7f38564bf228902ed215bf57ae448c5c40ee22ba66eb2961a8d44b85fa4375",
+          "version": "v1.86.0"
         },
         {
           "importpath": "google.golang.org/grpc/examples",
@@ -4695,7 +4690,7 @@
         {
           "importpath": "github.com/envoyproxy/go-control-plane/envoy",
           "sha256": "3120b6fee81a1bf1a5aa13e632387a41fd3645ba43aa4daee02a079f4262212c",
-          "version": "v1.40.0"
+          "version": "v1.40.1-0.20261014170222-9c4befd3c419"
         },
         {
           "importpath": "github.com/envoyproxy/protoc-gen-validate",
