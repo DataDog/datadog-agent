@@ -107,6 +107,13 @@ func resourceRegistry() []Resource {
 		// KubeAI resources
 		resource(orchestrator.K8sCR, KubeAIAPIGroup, "models", "v1", enabledBy(ootbEnabled)),
 
+		// Dynamic Resource Allocation resources link a pod to the devices that it uses, like the UUID and model of a GPU.
+		// Only v1 is collected: earlier versions describe the devices differently. There is a ResourceSlice for each
+		// node and driver: a run that lists more than the custom resource quota sends none of them.
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceclaims", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceslices", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "deviceclasses", "v1", enabledBy(ootbEnabled)),
+
 		// KServe resources
 		resource(orchestrator.K8sCR, KServeAPIGroup, "clusterstoragecontainers", "v1alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, KServeAPIGroup, "llminferenceserviceconfigs", "v1alpha2", enabledBy(ootbEnabled), withExtraVersions("v1alpha1")),

@@ -460,6 +460,11 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 		// KubeAI
 		"kubeai.org/v1/models",
 
+		// Dynamic Resource Allocation
+		"resource.k8s.io/v1/resourceclaims",
+		"resource.k8s.io/v1/resourceslices",
+		"resource.k8s.io/v1/deviceclasses",
+
 		// KServe
 		"serving.kserve.io/v1alpha1/clusterstoragecontainers",
 		"serving.kserve.io/v1alpha2/llminferenceserviceconfigs",
@@ -576,6 +581,65 @@ func TestBuiltinGAIECollector(t *testing.T) {
 				} else {
 					require.Empty(t, crCollectors)
 				}
+			}
+		})
+	}
+}
+
+func TestBuiltinDRACollectors(t *testing.T) {
+	draResources := []string{"resourceclaims", "resourceslices", "deviceclasses"}
+	for _, testCase := range []struct {
+		name      string
+		disabled  bool
+		version   string
+		collected bool
+	}{
+		{name: "v1 collected by default", version: "v1", collected: true},
+		{name: "global OOTB disabled", disabled: true, version: "v1"},
+		{name: "API group absent"},
+		// v1beta2 describes the devices differently, so it is not collected.
+		{name: "unsupported version", version: "v1beta2"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := mockconfig.New(t)
+			if testCase.disabled {
+				cfg.SetInTest("orchestrator_explorer.custom_resources.ootb.enabled", false)
+			}
+
+			cache := discovery.DiscoveryCache{
+				CollectorForVersion: map[discovery.CollectorVersion]struct{}{},
+			}
+			if testCase.version != "" {
+				groupVersion := registry.DRAAPIGroup + "/" + testCase.version
+				for _, resource := range draResources {
+					cache.CollectorForVersion[discovery.CollectorVersion{GroupVersion: groupVersion, Kind: resource}] = struct{}{}
+				}
+				cache.Groups = []*v1.APIGroup{{
+					Name:     registry.DRAAPIGroup,
+					Versions: []v1.GroupVersionForDiscovery{{GroupVersion: groupVersion, Version: testCase.version}},
+				}}
+			}
+			collectorDiscovery := &discovery.DiscoveryCollector{}
+			collectorDiscovery.SetCache(cache)
+			cb := CollectorBundle{collectorDiscovery: collectorDiscovery, inventory: inventory.NewCollectorInventory(cfg, nil, nil)}
+
+			var names []string
+			for _, config := range newBuiltinCRDConfigs() {
+				if config.group != registry.DRAAPIGroup {
+					continue
+				}
+				for _, collector := range cb.collectorsForBuiltinCRD(config) {
+					names = append(names, collector.Metadata().FullName())
+				}
+			}
+			if testCase.collected {
+				require.ElementsMatch(t, []string{
+					"resource.k8s.io/v1/resourceclaims",
+					"resource.k8s.io/v1/resourceslices",
+					"resource.k8s.io/v1/deviceclasses",
+				}, names)
+			} else {
+				require.Empty(t, names)
 			}
 		})
 	}

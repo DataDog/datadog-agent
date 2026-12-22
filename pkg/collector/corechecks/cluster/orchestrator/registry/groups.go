@@ -25,6 +25,9 @@ const (
 	KubeAIAPIGroup         = "kubeai.org"
 	KServeAPIGroup         = "serving.kserve.io"
 	GAIEAPIGroup           = "inference.networking.k8s.io"
+	// DRAAPIGroup is the built-in Dynamic Resource Allocation group. The backend has no type for its kinds, so the
+	// check sends them as custom resources.
+	DRAAPIGroup = "resource.k8s.io"
 
 	// Gateway API
 	GatewayAPIGroup = "gateway.networking.k8s.io"
