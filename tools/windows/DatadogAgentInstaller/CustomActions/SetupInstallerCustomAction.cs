@@ -59,9 +59,10 @@ namespace Datadog.CustomActions
         /// Rollback action of the MSI being removed, during an upgrade or a full uninstall.
         /// </summary>
         /// <remarks>
-        /// Runs after Windows restores this MSI's files, and reruns setup-installer with this
-        /// MSI's cached database. That recreates the Agent package directory, package record,
+        /// Runs after Windows restores this MSI's files, and reruns setup-installer --rollback with
+        /// this MSI's cached database. That recreates the Agent package directory, package record,
         /// and links that the newer MSI's setup-installer or purge replaced or removed.
+        /// setup-installer decides when not to restore, for example during a Fleet experiment.
         /// </remarks>
         public static ActionResult SetupInstallerRollback(Session s)
         {
@@ -85,7 +86,7 @@ namespace Datadog.CustomActions
             var installerPath = Path.Combine(session.Property("PROJECTLOCATION"), "bin", "datadog-installer.exe");
             try
             {
-                using (var proc = session.RunCommand(installerPath, $"setup-installer \"{msiPath}\""))
+                using (var proc = session.RunCommand(installerPath, $"setup-installer --rollback \"{msiPath}\""))
                 {
                     if (proc.ExitCode != 0)
                     {

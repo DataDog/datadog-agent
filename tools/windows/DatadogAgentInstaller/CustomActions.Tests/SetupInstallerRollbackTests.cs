@@ -63,7 +63,7 @@ namespace CustomActions.Tests
             SetupInstallerCustomAction.SetupInstallerRollback(session.Object).Should().Be(ActionResult.Success);
 
             executable.Should().Be(Path.Combine(_installDir, "bin", "datadog-installer.exe"));
-            command.Should().Be($"setup-installer \"{_msiPath}\"");
+            command.Should().Be($"setup-installer --rollback \"{_msiPath}\"");
         }
 
         [Fact]

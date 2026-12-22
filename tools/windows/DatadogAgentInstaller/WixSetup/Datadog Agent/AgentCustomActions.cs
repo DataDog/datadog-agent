@@ -835,9 +835,11 @@ namespace WixSetup.Datadog_Agent
 
             // Rollback for the MSI being removed. It is scheduled before PurgeOciPackages so that a
             // failure during or after purge still rolls back through it. It runs after Windows
-            // restores the MSI files and reruns setup-installer with the restored MSI, rebuilding
-            // the Agent package directory, package record, and links. Other OCI packages and
-            // Agent extensions removed by purge or the pre-remove hook are not restored here.
+            // restores the MSI files and reruns setup-installer --rollback with the restored MSI,
+            // rebuilding the Agent package directory, package record, and links. setup-installer
+            // skips the restore while an Agent experiment is in progress, leaving recovery to Fleet.
+            // Other OCI packages and Agent extensions removed by purge or the pre-remove hook are
+            // not restored here.
             SetupInstallerRemovalRollback = new CustomAction<CustomActions>(
                     new Id(nameof(SetupInstallerRemovalRollback)),
                     CustomActions.SetupInstallerRollback,
