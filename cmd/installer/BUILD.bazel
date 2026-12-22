@@ -47,9 +47,13 @@ dd_agent_go_binary(
     visibility = ["//visibility:public"],
 )
 
-# The packages of msgo's Linux (OpenSSL) and Windows (CNG) crypto backends, which FIPS builds link.
-# A successful build is not sufficient proof that the FIPS code path was actually compiled
+# The versioned FIPS 140-3 module snapshot packages (crypto/internal/fips140/v<version>) are
+# only linked by a GOFIPS140 build; plain builds use the unversioned in-tree packages.
+# A successful build is not sufficient proof that the FIPS module was actually compiled
 # in -- this checks the binary's symbol table.
+_FIPS140_SNAPSHOT_PACKAGE = "crypto/internal/fips140/v"
+
+# Microsoft Go's crypto backends, which no build may link anymore.
 _LINUX_FIPS_PACKAGE = "vendor/github.com/microsoft/go-crypto-openssl/openssl"
 
 _WINDOWS_FIPS_PACKAGE = "github.com/microsoft/go-crypto-winnative"
@@ -58,18 +62,14 @@ check_for_symbols_test(
     name = "installer_fips_symbols_test",
     binary = ":installer",
     must_include = select({
-        "//packages/agent:linux_fips": [_LINUX_FIPS_PACKAGE],
-        "//packages/agent:windows_x86_64_fips": [_WINDOWS_FIPS_PACKAGE],
+        "//packages/agent:linux_fips": [_FIPS140_SNAPSHOT_PACKAGE],
+        "//packages/agent:windows_x86_64_fips": [_FIPS140_SNAPSHOT_PACKAGE],
         "//conditions:default": [],
     }),
-    must_not_include = select({
-        "//packages/agent:linux_fips": [_WINDOWS_FIPS_PACKAGE],
-        "//packages/agent:windows_x86_64_fips": [_LINUX_FIPS_PACKAGE],
-        "//conditions:default": [
-            _LINUX_FIPS_PACKAGE,
-            _WINDOWS_FIPS_PACKAGE,
-        ],
-    }),
+    must_not_include = [
+        _LINUX_FIPS_PACKAGE,
+        _WINDOWS_FIPS_PACKAGE,
+    ],
 )
 
 dd_agent_go_test(

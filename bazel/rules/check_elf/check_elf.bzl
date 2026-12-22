@@ -15,13 +15,6 @@ LINUX_MAX_GLIBC = select({
     "//conditions:default": "2.17",
 })
 
-# Forbids DT_RPATH/DT_RUNPATH on non-FIPS Linux builds; FIPS builds keep RPATH
-# to dlopen embedded OpenSSL.
-FORBID_RPATH_NON_FIPS = select({
-    "//packages/agent:linux_fips": False,
-    "//conditions:default": True,
-})
-
 def _register_check_elf(ctx, binary):
     if not ctx.attr.max_glibc and not ctx.attr.forbid_rpath:
         fail("check_elf requires at least one of max_glibc or forbid_rpath")

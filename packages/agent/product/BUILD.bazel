@@ -12,7 +12,7 @@ load(
     "pkg_files",
     "pkg_mkdirs",
 )
-load("//bazel/rules/check_elf:check_elf.bzl", "FORBID_RPATH_NON_FIPS", "LINUX_MAX_GLIBC", "check_elf_gate")
+load("//bazel/rules/check_elf:check_elf.bzl", "LINUX_MAX_GLIBC", "check_elf_gate")
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//packages/rules:agent_path.bzl", "ETC_DIR_SELECTOR", "etc_dir")
@@ -332,7 +332,7 @@ agent_binary_for_package(
 check_elf_gate(
     name = "system_probe_binary",
     srcs = ":system_probe_binary_unvalidated",
-    forbid_rpath = FORBID_RPATH_NON_FIPS,
+    forbid_rpath = True,
     max_glibc = LINUX_MAX_GLIBC,
 )
 

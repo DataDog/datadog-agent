@@ -20,7 +20,7 @@ def _check(src_path, is_fips):
 
 class BuildTagsTest(unittest.TestCase):
     def test_reads_go_build_tags(self):
-        self.assertEqual(fips.build_tags(_FIPS_TAGGED, _GO), ["goexperiment.systemcrypto", "requirefips"])
+        self.assertEqual(fips.build_tags(_FIPS_TAGGED, _GO), ["fips140"])
 
     def test_reads_go_binary_without_tags(self):
         self.assertEqual(fips.build_tags(_PLAIN, _GO), [])
@@ -37,7 +37,7 @@ class CheckTest(unittest.TestCase):
     def test_fips_build_requires_fips_tags(self):
         self.assertEqual(
             _check(_PLAIN, True),
-            ["embedded/bin/fixture: missing FIPS build tags goexperiment.systemcrypto, requirefips"],
+            ["embedded/bin/fixture: missing FIPS build tags fips140"],
         )
 
     def test_fips_build_accepts_fips_tags(self):
@@ -46,7 +46,7 @@ class CheckTest(unittest.TestCase):
     def test_regular_build_rejects_fips_tags(self):
         self.assertEqual(
             _check(_FIPS_TAGGED, False),
-            ["embedded/bin/fixture: unexpected FIPS build tags goexperiment.systemcrypto, requirefips"],
+            ["embedded/bin/fixture: unexpected FIPS build tags fips140"],
         )
 
     def test_regular_build_accepts_plain_binary(self):

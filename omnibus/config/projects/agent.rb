@@ -316,9 +316,9 @@ if windows_target?
   end
 
   raise_if_fips_symbol_not_found = Proc.new { |symbols|
-    count = symbols.scan("crypto/internal/fips140").count()
+    count = symbols.scan("crypto/internal/fips140/v").count()
     if count == 0
-      raise FIPSSymbolsNotFound.new("Expected to find symbol 'crypto/internal/fips140' but no symbol was found.")
+      raise FIPSSymbolsNotFound.new("Expected to find symbol 'crypto/internal/fips140/v' but no symbol was found.")
     end
   }
 

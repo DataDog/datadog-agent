@@ -19,8 +19,7 @@ go_binary(
     name = "fips_tagged",
     embed = [":gofixture_lib"],
     gotags = [
-        "goexperiment.systemcrypto",
-        "requirefips",
+        "fips140",
     ],
     visibility = ["//bazel/tools/healthcheck/tests:__pkg__"],
 )

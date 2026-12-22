@@ -7,8 +7,10 @@ require './lib/ostools.rb'
 def fips_check_binary_for_expected_symbol(path)
   fips_check_binary_build_tags(path)
 
-  # The module is statically embedded on every OS; msgo dlopened embedded OpenSSL instead.
-  symbol = "crypto/internal/fips140"
+  # The versioned snapshot packages (crypto/internal/fips140/v<version>) are only
+  # linked by a GOFIPS140 build; plain builds route through the unversioned
+  # in-tree crypto/internal/fips140 packages, so they prove nothing.
+  symbol = "crypto/internal/fips140/v"
 
   inspector = Proc.new{ |symbols|
     count = symbols.scan(symbol).count

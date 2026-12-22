@@ -11,7 +11,7 @@ import subprocess
 import file_type
 from manifest import Manifest
 
-FIPS_TAGS = ("goexperiment.systemcrypto", "requirefips")
+FIPS_TAGS = ("fips140",)
 
 _NOT_GO = "not a Go executable"
 _RELOCATABLE_RE = re.compile(r"^\s*Type:\s+REL\b", re.MULTILINE)

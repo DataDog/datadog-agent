@@ -60,7 +60,7 @@ You can give more info about your build context using the `-b`, `-f` and `-p` fl
 dda inv print-default-build-tags -b otel-agent -p windows
 > otlp,zlib
 dda inv print-default-build-tags -f fips
-> bundle_installer,datadog.no_waf,ec2,fargateprocess,goexperiment.systemcrypto,grpcnotrace,jmx,kubeapiserver,kubelet,kvstore,ncm,oracle,otlp,python,requirefips,trivy_no_javadb,zlib
+> cel,containerd,cri,crio,datadog.no_waf,docker,ec2,fargateprocess,fips140,grpcnotrace,jmx,kubeapiserver,kubelet,kvstore,ncm,ndm,netcgo,nvml,oracle,otlp,podman,python,retrynotrace,sharedlibrarycheck,systemd,systemprobechecks,trivy,trivy_no_javadb,zlib
 ```
 Run `dda inv print-default-build-tags --help` for more details.
 ///
