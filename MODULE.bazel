@@ -122,6 +122,7 @@ bazel_dep(name = "rules_wine", version = "0.1.3")
 bazel_dep(name = "tar.bzl", version = "0.10.10")
 bazel_dep(name = "toml.bzl", version = "0.6.1")
 bazel_dep(name = "toolchains_msvc", version = "0.1.0")
+bazel_dep(name = "windows_support", version = "0.4.1")
 bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
 
 bazel_dep(name = "pigz", version = "2.8.bcr.3", dev_dependency = True)
@@ -550,6 +551,9 @@ winlibs_mingw_repository(
         "https://downloads.sourceforge.net/project/winlibs-mingw/14.2.0posix-19.1.7-12.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-14.2.0-mingw-w64msvcrt-12.0.0-r3.zip",
     ],
 )
+
+msvc_runtime = use_extension("@windows_support//windows:extensions.bzl", "msvc_runtime")
+use_repo(msvc_runtime, "msvc_runtime")
 
 # Hermetic MSVC + Windows SDK + MSBuild for CPython and DatadogInterop
 # (see deps/cpython/build_python.bat, tools/windows/DatadogInterop). MinGW stays

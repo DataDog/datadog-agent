@@ -1,6 +1,7 @@
 load("@//bazel/rules:foreign_cc_shared_wrapper.bzl", "foreign_cc_shared_wrapper")
 load("@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@@//deps/openssl:windows_gnu.bzl", "windows_gnu_cc_library", "windows_gnu_filegroup")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@openssl_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//licenses/rules:license.bzl", "license")
@@ -152,6 +153,22 @@ configure_make(
 foreign_cc_shared_wrapper(
     name = "openssl_shared",
     input = ":openssl",
+)
+
+# Bridge MinGW-built OpenSSL headers, COFF import libraries, and runtime DLLs into Windows MSVC consumers (CPython).
+windows_gnu_cc_library(
+    name = "openssl_msvc",
+    dep = ":openssl",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+windows_gnu_filegroup(
+    name = "windows_dlls",
+    srcs = [
+        ":libcrypto_shared_file",
+        ":libssl_shared_file",
+    ],
+    target_compatible_with = ["@platforms//os:windows"],
 )
 
 # Unix packaging consumes one library per wrapper. Windows packages the DLLs directly.
