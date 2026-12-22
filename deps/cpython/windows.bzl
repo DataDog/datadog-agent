@@ -1,6 +1,7 @@
 """Windows x64 MSVC source lists, rules, and transitions for the native CPython build."""
 
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//deps/cpython:srcs.bzl", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS")
 
 _PLATFORMS = "//command_line_option:platforms"
@@ -93,6 +94,50 @@ windows_msvc_exec_tool = rule(
             cfg = _to_windows_msvc_plain,
             executable = True,
             mandatory = True,
+        ),
+    },
+)
+
+def _windows_msvc_plain_shared_library_impl(ctx):
+    dep = ctx.attr.target[0]
+    return [dep[DefaultInfo], dep[CcSharedLibraryInfo]]
+
+windows_msvc_plain_shared_library = rule(
+    implementation = _windows_msvc_plain_shared_library_impl,
+    doc = "Forwards a CcSharedLibraryInfo target built on windows_x86_64_msvc (non-FIPS) so FIPS and non-FIPS share one PGO-trained python313.dll.",
+    attrs = {
+        "target": attr.label(
+            cfg = _to_windows_msvc_plain,
+            mandatory = True,
+            providers = [CcSharedLibraryInfo],
+        ),
+    },
+    provides = [CcSharedLibraryInfo],
+)
+
+def _cc_shared_library_files_impl(ctx):
+    info = ctx.attr.dep[CcSharedLibraryInfo]
+    kind = ctx.attr.kind
+    files = []
+    for lib in info.linker_input.libraries:
+        f = getattr(lib, kind, None)
+        if f != None:
+            files.append(f)
+    if not files:
+        fail("No %s found in CcSharedLibraryInfo of %s" % (kind, ctx.attr.dep.label))
+    return [DefaultInfo(files = depset(files))]
+
+cc_shared_library_files = rule(
+    implementation = _cc_shared_library_files_impl,
+    doc = "Exposes dynamic_library or interface_library files from a CcSharedLibraryInfo target (including llvm_fdo_shared_library).",
+    attrs = {
+        "dep": attr.label(
+            mandatory = True,
+            providers = [CcSharedLibraryInfo],
+        ),
+        "kind": attr.string(
+            mandatory = True,
+            values = ["dynamic_library", "interface_library"],
         ),
     },
 )
