@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package provisioners
+package provisioner
 
 import (
 	"context"
@@ -39,9 +39,7 @@ func NewFileProvisioner(id string, fs fs.FS) *FileProvisioner {
 }
 
 // ID returns the ID of the provisioner.
-func (fp *FileProvisioner) ID() string {
-	return fp.id
-}
+func (fp *FileProvisioner) ID() string { return fp.id }
 
 // Provision reads JSON files from the filesystem and returns them as raw resources.
 func (fp *FileProvisioner) Provision(context.Context, string, io.Writer) (RawResources, error) {
