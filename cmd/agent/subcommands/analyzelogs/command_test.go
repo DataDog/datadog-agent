@@ -55,12 +55,17 @@ func TestCommand(t *testing.T) {
 }
 
 func TestCommandCfgpathWithoutCoreConfig(t *testing.T) {
+	// The app built by TestOneShotSubcommand loads the config component, which fails when an explicit
+	// --cfgpath holds no datadog.yaml, so the directory must not depend on the host's Agent install.
+	confDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(confDir, "datadog.yaml"), []byte("{}"), 0o600))
+
 	fxutil.TestOneShotSubcommand(t,
-		Commands(&command.GlobalParams{ConfFilePath: "/etc/custom-datadog"}),
+		Commands(&command.GlobalParams{ConfFilePath: confDir}),
 		[]string{"analyze-logs", "path/to/log/config.yaml"},
 		runAnalyzeLogs,
 		func(params core.BundleParams) {
-			require.Equal(t, "/etc/custom-datadog", params.ConfigParams.ConfFilePath)
+			require.Equal(t, confDir, params.ConfigParams.ConfFilePath)
 		})
 }
 
