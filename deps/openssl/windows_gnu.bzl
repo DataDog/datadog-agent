@@ -1,6 +1,6 @@
 """Forwards CcInfo across a platform transition (platform_transition_filegroup only forwards DefaultInfo)."""
 
-load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("@rules_cc//cc:defs.bzl", "CcInfo", "cc_common")
 
 _PLATFORMS = "//command_line_option:platforms"
 
@@ -12,7 +12,28 @@ _to_target_platform = transition(
 
 def _windows_gnu_cc_library_impl(ctx):
     dep = ctx.attr.dep[0]
-    return [dep[DefaultInfo], dep[CcInfo]]
+    src_cc = dep[CcInfo]
+
+    # Re-own linker_inputs to ctx.label so cc_shared_library's graph_structure_aspect
+    # matches them instead of dropping inputs owned by the pre-transition target.
+    reowned = [
+        cc_common.create_linker_input(
+            owner = ctx.label,
+            libraries = depset(li.libraries),
+            user_link_flags = li.user_link_flags,
+            additional_inputs = depset(li.additional_inputs),
+        )
+        for li in src_cc.linking_context.linker_inputs.to_list()
+    ]
+    return [
+        dep[DefaultInfo],
+        CcInfo(
+            compilation_context = src_cc.compilation_context,
+            linking_context = cc_common.create_linking_context(
+                linker_inputs = depset(reowned, order = "topological"),
+            ),
+        ),
+    ]
 
 windows_gnu_cc_library = rule(
     implementation = _windows_gnu_cc_library_impl,
