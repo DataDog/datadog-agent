@@ -120,9 +120,9 @@ agent_ipc:
   grpc_warning_message_size: 33554432  # 32 MiB (default)
 ```
 
-`agent_ipc.grpc_metadata_max_message_size` caps the metadata streams (4 MiB by
-default); the agent gRPC server uses the larger of it and
-`agent_ipc.grpc_max_message_size`.
+`agent_ipc.max_stream_event_size` (4 MiB by default) sizes the events of the
+tagger and workloadmeta streams, not configstream snapshots. The agent gRPC
+server limit is the larger of it and `agent_ipc.grpc_max_message_size`.
 
 ## Telemetry
 

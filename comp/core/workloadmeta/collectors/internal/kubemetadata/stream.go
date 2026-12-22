@@ -784,7 +784,7 @@ func dialDCA(ctx context.Context, cfg configmodel.Reader) (*grpc.ClientConn, err
 	}
 
 	// Same max message size as the cluster agent gRPC server (cluster-agent/api/server.go).
-	maxMsgSize := cfg.GetInt("agent_ipc.grpc_metadata_max_message_size")
+	maxMsgSize := cfg.GetInt("agent_ipc.max_stream_event_size")
 
 	return grpc.DialContext( //nolint:staticcheck // TODO: use NewClient when ready
 		ctx,

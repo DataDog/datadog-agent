@@ -202,7 +202,7 @@ func TestMaxMessageSize(t *testing.T) {
 			t.Cleanup(server.Stop)
 
 			cfg := configmock.New(t)
-			cfg.SetInTest("agent_ipc.grpc_metadata_max_message_size", tc.maxMessageSize)
+			cfg.SetInTest("agent_ipc.max_stream_event_size", tc.maxMessageSize)
 
 			params := tagger.NewRemoteParams(
 				tagger.WithRemoteTarget(func(config.Component) (string, error) { return lis.Addr().String(), nil }),

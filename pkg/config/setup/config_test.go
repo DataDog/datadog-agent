@@ -290,9 +290,9 @@ func TestRelativePathResolvedByDefault(t *testing.T) {
 	assert.Equal(t, filepath.Join(defaultpaths.GetDefaultRunPath(), "sbom-agent"), config.GetString("sbom.cache_directory"))
 }
 
-func TestGRPCMetadataMaxMessageSize(t *testing.T) {
+func TestMaxStreamEventSize(t *testing.T) {
 	const (
-		key    = "agent_ipc.grpc_metadata_max_message_size"
+		key    = "agent_ipc.max_stream_event_size"
 		oldKey = "cluster_agent.cluster_tagger.grpc_max_message_size"
 		oldEnv = "DD_CLUSTER_AGENT_CLUSTER_TAGGER_GRPC_MAX_MESSAGE_SIZE"
 	)
@@ -304,12 +304,12 @@ func TestGRPCMetadataMaxMessageSize(t *testing.T) {
 	})
 
 	t.Run("new YAML key", func(t *testing.T) {
-		cfg := confFromYAML(t, "agent_ipc:\n  grpc_metadata_max_message_size: 1234\n")
+		cfg := confFromYAML(t, "agent_ipc:\n  max_stream_event_size: 1234\n")
 		assert.Equal(t, 1234, cfg.GetInt(key))
 	})
 
 	t.Run("new env var", func(t *testing.T) {
-		t.Setenv("DD_AGENT_IPC_GRPC_METADATA_MAX_MESSAGE_SIZE", "1234")
+		t.Setenv("DD_AGENT_IPC_MAX_STREAM_EVENT_SIZE", "1234")
 		assert.Equal(t, 1234, newTestConf(t).GetInt(key))
 	})
 

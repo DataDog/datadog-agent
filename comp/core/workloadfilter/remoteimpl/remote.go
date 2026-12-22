@@ -137,7 +137,7 @@ func (r *remoteFilterStore) start(_ context.Context) error {
 	r.ctx, r.cancel = context.WithCancel(mainCtx)
 
 	// Same max message size as the core agent AgentSecure gRPC server (impl-agent.BuildServer).
-	maxMsgSize := r.Config.GetInt("agent_ipc.grpc_metadata_max_message_size")
+	maxMsgSize := r.Config.GetInt("agent_ipc.max_stream_event_size")
 
 	var err error
 	r.conn, err = grpc.DialContext( //nolint:staticcheck // TODO (ASC) fix grpc.DialContext is deprecated

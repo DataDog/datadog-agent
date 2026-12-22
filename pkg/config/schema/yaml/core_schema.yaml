@@ -5417,19 +5417,6 @@ properties:
         node_type: setting
         type: integer
         default: 134217728
-      grpc_metadata_max_message_size:
-        node_type: setting
-        type: integer
-        default: 4194304
-        renamed_from:
-          cluster_agent.cluster_tagger.grpc_max_message_size: "7.88.0"
-        comment: |-
-          Maximum gRPC message size, in bytes, for the metadata streams: remote tagger, remote workloadmeta,
-          Kubernetes metadata and workload filter. It caps those clients and the whole Cluster Agent gRPC server.
-
-          Half of this value is the chunk size of the messages sent by the tagger and workloadmeta servers.
-
-          If this value is larger than `agent_ipc.grpc_max_message_size`, the core Agent gRPC server uses it instead.
       grpc_warning_message_size:
         node_type: setting
         type: integer
@@ -5438,6 +5425,21 @@ properties:
         node_type: setting
         type: string
         default: localhost
+      max_stream_event_size:
+        node_type: setting
+        type: integer
+        default: 4194304
+        renamed_from:
+          cluster_agent.cluster_tagger.grpc_max_message_size: "7.88.0"
+        comment: |-
+          Maximum size, in bytes, of one event on the internal metadata streams. The tagger and workloadmeta servers
+          batch their updates into events of up to half this size.
+
+          It is also the gRPC message size limit of the remote tagger, remote workloadmeta, Kubernetes metadata and
+          workload filter clients, and of the whole Cluster Agent gRPC server. Kubernetes metadata and workload filter
+          messages are not batched.
+
+          The core Agent gRPC server limit is the larger of this value and `agent_ipc.grpc_max_message_size`.
       port:
         node_type: setting
         type: integer

@@ -113,7 +113,7 @@ func StartServer(ctx context.Context, w workloadmeta.Component, taggerComp tagge
 		return struct{}{}, nil
 	})
 
-	maxMessageSize := cfg.GetInt("agent_ipc.grpc_metadata_max_message_size")
+	maxMessageSize := cfg.GetInt("agent_ipc.max_stream_event_size")
 
 	// Use the convenience function that chains metrics and auth interceptors
 	opts := grpcutil.ServerOptionsWithMetricsAndAuth(

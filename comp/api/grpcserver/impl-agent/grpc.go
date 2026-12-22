@@ -87,12 +87,10 @@ type server struct {
 }
 
 func (s *server) BuildServer() http.Handler {
-	// `agent_ipc.grpc_max_message_size` caps every service on this server, and
-	// `agent_ipc.grpc_metadata_max_message_size` the metadata streams. Use the larger of
-	// the two so neither setting can silently shrink the limit.
+	// The frame cap must fit the largest stream event, so use the larger of the two settings.
 	ipcMaxMessageSize := s.configComp.GetInt("agent_ipc.grpc_max_message_size")
-	metadataMaxMessageSize := s.configComp.GetInt("agent_ipc.grpc_metadata_max_message_size")
-	maxMessageSize := max(ipcMaxMessageSize, metadataMaxMessageSize)
+	maxStreamEventSize := s.configComp.GetInt("agent_ipc.max_stream_event_size")
+	maxMessageSize := max(ipcMaxMessageSize, maxStreamEventSize)
 
 	// Use the convenience function that combines metrics and auth interceptors
 	opts := grpcutil.ServerOptionsWithMetricsAndAuth(
@@ -116,12 +114,9 @@ func (s *server) BuildServer() http.Handler {
 		)
 	}
 
-	// The tagger and workloadmeta servers chunk their batches up to a per-event size cap.
-	// They are tuned around `agent_ipc.grpc_metadata_max_message_size`
-	// (4 MiB by default), so derive the chunk size from that key and not the much larger
-	// `agent_ipc.grpc_max_message_size` introduced for configstream — bumping the server
-	// frame size shouldn't silently grow tagger/wmeta batch sizes.
-	maxEventSize := s.configComp.GetInt("agent_ipc.grpc_metadata_max_message_size") / 2
+	// Batch size of the tagger and workloadmeta streams. Clients reject events above
+	// `agent_ipc.max_stream_event_size`, so half of it leaves headroom.
+	maxEventSize := maxStreamEventSize / 2
 	grpcServer := googleGrpc.NewServer(opts...)
 	pb.RegisterAgentServer(grpcServer, &agentServer{hostname: s.hostname})
 	pb.RegisterAgentSecureServer(grpcServer, &serverSecure{
