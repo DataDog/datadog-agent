@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "impl",
-    srcs = ["clusterchecks.go"],
+    srcs = [
+        "clusterchecks.go",
+        "split.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/metadata/clusterchecks/impl",
     visibility = ["//visibility:public"],
     deps = [
@@ -16,6 +19,7 @@ go_library(
         "//pkg/collector/check/id",
         "//pkg/serializer",
         "//pkg/serializer/marshaler",
+        "//pkg/serializer/sizeguard",
         "//pkg/util/kubernetes/clustername",
         "//pkg/util/scrubber",
         "//pkg/util/uuid",
@@ -24,7 +28,10 @@ go_library(
 
 dd_agent_go_test(
     name = "impl_test",
-    srcs = ["clusterchecks_test.go"],
+    srcs = [
+        "clusterchecks_test.go",
+        "split_test.go",
+    ],
     embed = [":impl"],
     gotags_sets = [[
         "cel",
@@ -35,6 +42,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/clusteragent/clusterchecks/types",
+        "//pkg/serializer/sizeguard",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
