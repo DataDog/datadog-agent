@@ -40,7 +40,7 @@ type warnRecorder struct {
 	warnings []string
 }
 
-func (w *warnRecorder) Warnf(format string, params ...interface{}) {
+func (w *warnRecorder) Warnf(format string, _ ...interface{}) {
 	w.warnings = append(w.warnings, format)
 }
 
