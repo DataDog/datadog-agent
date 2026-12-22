@@ -558,6 +558,16 @@ func getScrubCases() map[string]struct {
 				Command: []string{"mysql", "--password", "********"},
 			},
 		},
+		"sensitive flag after a sensitive word in args": {
+			input: v1.Container{
+				Command: []string{"mysql"},
+				Args:    []string{"--password", "--api_key", "KEY"},
+			},
+			expected: v1.Container{
+				Command: []string{"mysql"},
+				Args:    []string{"--password", "********", "********"},
+			},
+		},
 		"empty container": {
 			input:    v1.Container{},
 			expected: v1.Container{},

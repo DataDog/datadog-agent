@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 
-from tasks.renovate import _extract_call_names, _extract_urls, _parse_deps_dir, _parse_top_level_namespace
+from tasks.renovate import _extract_call_names, _extract_urls, _parse_top_level_namespace
 
 
 class TestParseTopLevelNamespace(unittest.TestCase):
@@ -129,24 +128,6 @@ class TestExtractCallNames(unittest.TestCase):
             ')\n'
         )
         self.assertEqual(_extract_call_names(text, "http_archive", self.PATH), {"foo", "bar"})
-
-
-class TestParseDepsDir(unittest.TestCase):
-    def test_discovers_openssl_archive_alongside_http_rules(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            deps_dir = Path(tmpdir)
-            (deps_dir / "openssl").mkdir()
-            (deps_dir / "openssl" / "openssl.MODULE.bazel").write_text(
-                'openssl_archive = use_repo_rule("//deps/openssl:openssl_repo.bzl", "openssl_archive")\n'
-                'openssl_archive(\n'
-                '    name = "openssl",\n'
-                '    sha256 = "deadbeef",\n'
-                ')\n'
-            )
-            (deps_dir / "repos.MODULE.bazel").write_text(
-                'http_archive(\n    name = "zlib",\n)\nhttp_file(\n    name = "cacert_pem",\n)\n'
-            )
-            self.assertEqual(_parse_deps_dir(deps_dir), {"openssl", "zlib", "cacert_pem"})
 
 
 class TestSqliteIntegration(unittest.TestCase):

@@ -17,9 +17,10 @@ for lib_relpath in "${libs[@]}"; do
         FAILED=1
         continue
     fi
-    # Match the directory component, not the repository name (+http_archive+openssl)
-    # or the libssl object names recorded in compiler debug information.
-    bad_paths=$(strings "$lib" | grep -E "(bazel-out|execroot|build_tmpdir).*/(ssl|lib/ossl-modules|lib/engines-[0-9]+)(/|$)" || true)
+    # Only flag strings that combine a Bazel sandbox indicator with an OpenSSL
+    # runtime path suffix. This avoids false positives from the compiler
+    # command line that OpenSSL embeds in the binary for `openssl version -a`.
+    bad_paths=$(strings "$lib" | grep -E "(bazel-out|execroot|build_tmpdir).*/?(ssl|lib/ossl-modules|lib/engines-[0-9]+)" || true)
     if [[ -n "$bad_paths" ]]; then
         echo "FAIL: Bazel sandbox path found in $lib:"
         echo "$bad_paths"
