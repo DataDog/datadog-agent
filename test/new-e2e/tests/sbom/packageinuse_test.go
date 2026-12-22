@@ -51,6 +51,9 @@ const (
 	propLastSeenRunning = "LastSeenRunning"
 	propHasSetSuidBit   = "HasSetSuidBit"
 	propRunningAsRoot   = "RunningAsRoot"
+	// propRunningReplaced names the purl of a replaced build of a host
+	// package that a process still runs.
+	propRunningReplaced = "datadog:usage:RunningReplaced"
 )
 
 // propUsageObservedSince names the metadata property of an enriched SBOM holding

@@ -55,7 +55,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
 	protocolsmongo "github.com/DataDog/datadog-agent/pkg/network/protocols/mongo"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/mysql"
-	pgutils "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
+	pgutils "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
 	protocolsUtils "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
@@ -2705,7 +2706,7 @@ func testPostgresSketches(t *testing.T, tr *tracer.Tracer) {
 	require.NoError(t, pg.RunInsertQuery(2))
 	require.NoError(t, pg.RunSelectQuery())
 
-	var insertRequestStats, selectRequestsStats *pgutils.RequestStat
+	var insertRequestStats, selectRequestsStats *postgres.RequestStat
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
 		// Calling cleanup will restore the requestStats to a pool, and can modify/empty it.
@@ -2722,11 +2723,11 @@ func testPostgresSketches(t *testing.T, tr *tracer.Tracer) {
 				break
 			}
 
-			if key.Parameters == "dummy" && key.Operation == pgutils.SelectOP {
+			if key.Parameters == "dummy" && key.Operation == postgres.SelectOP {
 				selectRequestsStats = stats
 				continue
 			}
-			if key.Parameters == "dummy" && key.Operation == pgutils.InsertOP {
+			if key.Parameters == "dummy" && key.Operation == postgres.InsertOP {
 				insertRequestStats = stats
 				continue
 			}

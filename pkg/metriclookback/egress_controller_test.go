@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -145,31 +146,33 @@ func TestEgressControllerDoesNotRetrySeriesAfterSketchFailure(t *testing.T) {
 }
 
 func TestEgressControllerAppliesMonitorDecisions(t *testing.T) {
-	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
-	serializer := serializermocks.NewMetricSerializer(t)
-	controller := NewEgressController(retention, serializer, EgressControllerOptions{
-		Now: func() time.Time { return time.Unix(100, 0) },
-	})
+	synctest.Test(t, func(t *testing.T) {
+		retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
+		serializer := serializermocks.NewMetricSerializer(t)
+		controller := NewEgressController(retention, serializer, EgressControllerOptions{
+			Now: func() time.Time { return time.Unix(100, 0) },
+		})
 
-	require.Equal(t, EgressSuppressed, controller.Mode())
+		require.Equal(t, EgressSuppressed, controller.Mode())
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Breach,
-		WindowFrom: time.Unix(60, 0),
-		WindowTo:   time.Unix(90, 0),
-	})
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressForwarding
-	}, time.Second, time.Millisecond)
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Breach,
+			WindowFrom: time.Unix(60, 0),
+			WindowTo:   time.Unix(90, 0),
+		})
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressForwarding
+		}, time.Second, time.Millisecond)
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(90, 0),
-		WindowTo:   time.Unix(120, 0),
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(90, 0),
+			WindowTo:   time.Unix(120, 0),
+		})
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressSuppressed
+		}, time.Second, time.Millisecond)
 	})
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressSuppressed
-	}, time.Second, time.Millisecond)
 }
 
 func TestEgressControllerStopInterruptsEgressInterval(t *testing.T) {
@@ -194,36 +197,38 @@ func TestEgressControllerStopInterruptsEgressInterval(t *testing.T) {
 }
 
 func TestEgressControllerDryRunStartsForwardingAndIgnoresMonitorDecisions(t *testing.T) {
-	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
-	serializer := serializermocks.NewMetricSerializer(t)
-	controller := NewEgressController(retention, serializer, EgressControllerOptions{
-		DryRun: true,
-		Now:    func() time.Time { return time.Unix(100, 0) },
-	})
+	synctest.Test(t, func(t *testing.T) {
+		retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
+		serializer := serializermocks.NewMetricSerializer(t)
+		controller := NewEgressController(retention, serializer, EgressControllerOptions{
+			DryRun: true,
+			Now:    func() time.Time { return time.Unix(100, 0) },
+		})
 
-	require.Equal(t, EgressForwarding, controller.Mode())
-	require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+		require.Equal(t, EgressForwarding, controller.Mode())
+		require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(60, 0),
-		WindowTo:   time.Unix(90, 0),
-	})
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(90, 0),
-		WindowTo:   time.Unix(120, 0),
-	})
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Breach,
-		WindowFrom: time.Unix(120, 0),
-		WindowTo:   time.Unix(150, 0),
-	})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(60, 0),
+			WindowTo:   time.Unix(90, 0),
+		})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(90, 0),
+			WindowTo:   time.Unix(120, 0),
+		})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Breach,
+			WindowFrom: time.Unix(120, 0),
+			WindowTo:   time.Unix(150, 0),
+		})
 
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressForwarding
-	}, time.Second, time.Millisecond)
-	require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressForwarding
+		}, time.Second, time.Millisecond)
+		require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+	})
 }
 
 func TestEgressControllerLogsMonitorStateTransitionsRegardlessOfDryRun(t *testing.T) {

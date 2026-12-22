@@ -8,6 +8,7 @@ package interp
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -53,25 +54,26 @@ func TestStartTimeSetByRun(t *testing.T) {
 // TestStartTimeUpdatesOnSubsequentRun verifies that each Run call captures a
 // fresh timestamp, so commands in different runs do not share a stale time.
 func TestStartTimeUpdatesOnSubsequentRun(t *testing.T) {
-	r, err := New(allowAllCommandsOpt())
-	require.NoError(t, err)
-	t.Cleanup(func() { r.Close() })
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(allowAllCommandsOpt())
+		require.NoError(t, err)
+		t.Cleanup(func() { r.Close() })
 
-	prog := parseScript(t, "true")
+		prog := parseScript(t, "true")
 
-	err = r.Run(t.Context(), prog)
-	require.NoError(t, err)
-	first := r.startTime
+		err = r.Run(context.Background(), prog)
+		require.NoError(t, err)
+		first := r.startTime
 
-	// Sleep to ensure the wall clock advances between runs. Windows default
-	// timer resolution is ~15 ms, so 50 ms provides a safe margin.
-	time.Sleep(50 * time.Millisecond)
+		// Advance virtual time to ensure the timestamp moves between runs.
+		time.Sleep(50 * time.Millisecond)
 
-	err = r.Run(t.Context(), prog)
-	require.NoError(t, err)
-	second := r.startTime
+		err = r.Run(context.Background(), prog)
+		require.NoError(t, err)
+		second := r.startTime
 
-	assert.True(t, second.After(first), "startTime should advance between Run calls")
+		assert.True(t, second.After(first), "startTime should advance between Run calls")
+	})
 }
 
 // TestStartTimePropagatedToSubshell verifies that a child runner created by

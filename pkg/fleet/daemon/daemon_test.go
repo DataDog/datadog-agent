@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -487,156 +488,160 @@ func TestRemoteRequestClientIDCheckDisabled(t *testing.T) {
 }
 
 func TestRefreshStateRunningVersions(t *testing.T) {
-	// Setup test state
-	testPackageStates := map[string]repository.State{
-		"datadog-agent": {
-			Stable:     "7.50.0",
-			Experiment: "7.51.0",
-		},
-	}
-	testConfigStates := map[string]repository.State{
-		"datadog-agent": {
-			Stable:     "config-stable-1",
-			Experiment: "config-exp-1",
-		},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// Setup test state
+		testPackageStates := map[string]repository.State{
+			"datadog-agent": {
+				Stable:     "7.50.0",
+				Experiment: "7.51.0",
+			},
+		}
+		testConfigStates := map[string]repository.State{
+			"datadog-agent": {
+				Stable:     "config-stable-1",
+				Experiment: "config-exp-1",
+			},
+		}
 
-	// Create test components with our custom mocks
-	bm := &testBoostrapper{}
-	installExperimentFunc = bm.InstallExperiment
-	pm := &testPackageManager{}
-	pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
-	pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
-		States:       testPackageStates,
-		ConfigStates: testConfigStates,
-	}, nil)
-	rcc := newTestRemoteConfigClient(t)
-	rc := &remoteConfig{client: rcc}
-	taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
-	require.NoError(t, err)
-	secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
-	require.NoError(t, err)
+		// Create test components with our custom mocks
+		bm := &testBoostrapper{}
+		installExperimentFunc = bm.InstallExperiment
+		pm := &testPackageManager{}
+		pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
+		pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
+			States:       testPackageStates,
+			ConfigStates: testConfigStates,
+		}, nil)
+		rcc := newTestRemoteConfigClient(t)
+		rc := &remoteConfig{client: rcc}
+		taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
+		require.NoError(t, err)
+		secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
+		require.NoError(t, err)
 
-	testEnv := &env.Env{
-		RemoteUpdates: true,
-		ConfigID:      "test-config-id-123",
-	}
-	daemon := newDaemon(
-		rc,
-		func(_ *env.Env) installer.Installer { return pm },
-		testEnv,
-		taskDB,
-		30*time.Second,
-		1*time.Hour,
-		secretsPubKey,
-		secretsPrivKey,
-	)
-	i := &testInstaller{
-		daemonImpl: daemon,
-		rcc:        rcc,
-		pm:         pm,
-		bm:         bm,
-	}
-	i.Start(t.Context())
-	defer i.Stop(t.Context())
+		testEnv := &env.Env{
+			RemoteUpdates: true,
+			ConfigID:      "test-config-id-123",
+		}
+		daemon := newDaemon(
+			rc,
+			func(_ *env.Env) installer.Installer { return pm },
+			testEnv,
+			taskDB,
+			30*time.Second,
+			1*time.Hour,
+			secretsPubKey,
+			secretsPrivKey,
+		)
+		i := &testInstaller{
+			daemonImpl: daemon,
+			rcc:        rcc,
+			pm:         pm,
+			bm:         bm,
+		}
+		i.Start(context.Background())
+		defer i.Stop()
 
-	// Call refreshState to trigger the state update
-	i.daemonImpl.refreshState(t.Context())
+		// Call refreshState to trigger the state update
+		i.daemonImpl.refreshState(context.Background())
 
-	// Wait a bit for the state to be set
-	require.Eventually(t, func() bool {
+		// Wait a bit for the state to be set
+		require.Eventually(t, func() bool {
+			state := i.rcc.GetInstallerState()
+			return state != nil && len(state.Packages) > 0
+		}, 1*time.Second, 10*time.Millisecond)
+
+		// Get the state and verify RunningVersion and RunningConfigVersion are set correctly
 		state := i.rcc.GetInstallerState()
-		return state != nil && len(state.Packages) > 0
-	}, 1*time.Second, 10*time.Millisecond)
+		require.NotNil(t, state)
+		require.Len(t, state.Packages, 1)
 
-	// Get the state and verify RunningVersion and RunningConfigVersion are set correctly
-	state := i.rcc.GetInstallerState()
-	require.NotNil(t, state)
-	require.Len(t, state.Packages, 1)
+		pkg := state.Packages[0]
+		assert.Equal(t, "datadog-agent", pkg.Package)
+		assert.Equal(t, "7.50.0", pkg.StableVersion)
+		assert.Equal(t, "7.51.0", pkg.ExperimentVersion)
+		assert.Equal(t, "config-stable-1", pkg.StableConfigVersion)
+		assert.Equal(t, "config-exp-1", pkg.ExperimentConfigVersion)
+		assert.Equal(t, version.AgentPackageVersion, pkg.RunningVersion, "RunningVersion should be set to AgentPackageVersion")
+		// Every platform runs the experiment's configuration in a daemon of its own, so the config_id
+		// the daemon read at startup is the configuration it runs, on macOS too.
+		assert.Equal(t, "test-config-id-123", pkg.RunningConfigVersion, "RunningConfigVersion should be set to env.ConfigID")
+		assert.Equal(t, coat.ProcessStateUnknown, pkg.ProcessStates[coat.ServiceIDDDOT], "ddot process state should report unknown without a procmgr collector")
+		assert.Equal(t, state.SecretsPubKey, base64.StdEncoding.EncodeToString(secretsPubKey[:]))
 
-	pkg := state.Packages[0]
-	assert.Equal(t, "datadog-agent", pkg.Package)
-	assert.Equal(t, "7.50.0", pkg.StableVersion)
-	assert.Equal(t, "7.51.0", pkg.ExperimentVersion)
-	assert.Equal(t, "config-stable-1", pkg.StableConfigVersion)
-	assert.Equal(t, "config-exp-1", pkg.ExperimentConfigVersion)
-	assert.Equal(t, version.AgentPackageVersion, pkg.RunningVersion, "RunningVersion should be set to AgentPackageVersion")
-	// Every platform runs the experiment's configuration in a daemon of its own, so the config_id
-	// the daemon read at startup is the configuration it runs, on macOS too.
-	assert.Equal(t, "test-config-id-123", pkg.RunningConfigVersion, "RunningConfigVersion should be set to env.ConfigID")
-	assert.Equal(t, coat.ProcessStateUnknown, pkg.ProcessStates[coat.ServiceIDDDOT], "ddot process state should report unknown without a procmgr collector")
-	assert.Equal(t, state.SecretsPubKey, base64.StdEncoding.EncodeToString(secretsPubKey[:]))
-
-	pm.AssertExpectations(t)
+		pm.AssertExpectations(t)
+	})
 }
 
 func TestRefreshStateRunningConfigVersion(t *testing.T) {
-	// No experiment running. The second package has no config on disk.
-	testPackageStates := map[string]repository.State{
-		"datadog-agent":      {Stable: "7.50.0"},
-		"datadog-apm-inject": {Stable: "0.10.0"},
-	}
-	testConfigStates := map[string]repository.State{
-		"datadog-agent": {Stable: "config-stable-1"},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// No experiment running. The second package has no config on disk.
+		testPackageStates := map[string]repository.State{
+			"datadog-agent":      {Stable: "7.50.0"},
+			"datadog-apm-inject": {Stable: "0.10.0"},
+		}
+		testConfigStates := map[string]repository.State{
+			"datadog-agent": {Stable: "config-stable-1"},
+		}
 
-	bm := &testBoostrapper{}
-	installExperimentFunc = bm.InstallExperiment
-	pm := &testPackageManager{}
-	pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
-	pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
-		States:       testPackageStates,
-		ConfigStates: testConfigStates,
-	}, nil)
-	rcc := newTestRemoteConfigClient(t)
-	rc := &remoteConfig{client: rcc}
-	taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
-	require.NoError(t, err)
-	secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
-	require.NoError(t, err)
+		bm := &testBoostrapper{}
+		installExperimentFunc = bm.InstallExperiment
+		pm := &testPackageManager{}
+		pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
+		pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
+			States:       testPackageStates,
+			ConfigStates: testConfigStates,
+		}, nil)
+		rcc := newTestRemoteConfigClient(t)
+		rc := &remoteConfig{client: rcc}
+		taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
+		require.NoError(t, err)
+		secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
+		require.NoError(t, err)
 
-	testEnv := &env.Env{
-		RemoteUpdates: true,
-		ConfigID:      "empty",
-	}
-	daemon := newDaemon(
-		rc,
-		func(_ *env.Env) installer.Installer { return pm },
-		testEnv,
-		taskDB,
-		30*time.Second,
-		1*time.Hour,
-		secretsPubKey,
-		secretsPrivKey,
-	)
-	i := &testInstaller{
-		daemonImpl: daemon,
-		rcc:        rcc,
-		pm:         pm,
-		bm:         bm,
-	}
-	i.Start(t.Context())
-	defer i.Stop(t.Context())
+		testEnv := &env.Env{
+			RemoteUpdates: true,
+			ConfigID:      "empty",
+		}
+		daemon := newDaemon(
+			rc,
+			func(_ *env.Env) installer.Installer { return pm },
+			testEnv,
+			taskDB,
+			30*time.Second,
+			1*time.Hour,
+			secretsPubKey,
+			secretsPrivKey,
+		)
+		i := &testInstaller{
+			daemonImpl: daemon,
+			rcc:        rcc,
+			pm:         pm,
+			bm:         bm,
+		}
+		i.Start(context.Background())
+		defer i.Stop()
 
-	daemon.refreshState(t.Context())
+		daemon.refreshState(context.Background())
 
-	require.Eventually(t, func() bool {
+		require.Eventually(t, func() bool {
+			state := i.rcc.GetInstallerState()
+			return state != nil && len(state.Packages) > 0
+		}, 1*time.Second, 10*time.Millisecond)
+
 		state := i.rcc.GetInstallerState()
-		return state != nil && len(state.Packages) > 0
-	}, 1*time.Second, 10*time.Millisecond)
+		require.NotNil(t, state)
+		require.Len(t, state.Packages, 2)
+		running := map[string]string{}
+		for _, p := range state.Packages {
+			running[p.Package] = p.RunningConfigVersion
+		}
+		// The startup config_id on every platform; packages other than the Agent report none.
+		assert.Equal(t, "empty", running["datadog-agent"])
+		assert.Equal(t, "", running["datadog-apm-inject"])
 
-	state := i.rcc.GetInstallerState()
-	require.NotNil(t, state)
-	require.Len(t, state.Packages, 2)
-	running := map[string]string{}
-	for _, p := range state.Packages {
-		running[p.Package] = p.RunningConfigVersion
-	}
-	// The startup config_id on every platform; packages other than the Agent report none.
-	assert.Equal(t, "empty", running["datadog-agent"])
-	assert.Equal(t, "", running["datadog-apm-inject"])
-
-	pm.AssertExpectations(t)
+		pm.AssertExpectations(t)
+	})
 }
 
 func TestDecryptSecrets(t *testing.T) {

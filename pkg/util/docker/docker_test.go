@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
@@ -81,6 +82,26 @@ func TestResolveImageNameMissingImage(t *testing.T) {
 		require.NoErrorf(t, err, "call %d", i)
 		assert.Equalf(t, image, name, "call %d", i)
 	}
+}
+
+// TestImageInspectMissingImage checks that ImageInspect returns, for an image
+// the daemon is missing, an error that cerrdefs.IsNotFound reports.
+func TestImageInspectMissingImage(t *testing.T) {
+	const image = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/images/"+image+"/json") {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	cli, err := client.New(client.WithHost(dockerHostFromTestServer(srv.URL)), client.WithAPIVersion("1.54"))
+	require.NoError(t, err)
+	d := &DockerUtil{cli: cli, queryTimeout: 30 * time.Second, imageNameBySha: make(map[string]string)}
+
+	_, err = d.ImageInspect(t.Context(), image)
+	assert.Truef(t, cerrdefs.IsNotFound(err), "error %v", err)
 }
 
 func TestResolveImageNameFromContainer(t *testing.T) {

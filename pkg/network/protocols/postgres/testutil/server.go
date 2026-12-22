@@ -5,8 +5,8 @@
 
 //go:build test
 
-// Package postgres provides a simple wrapper around 3rd party postgres client.
-package postgres
+// Package testutil provides a Postgres server and clients for USM tests.
+package testutil
 
 import (
 	"io"
@@ -35,7 +35,8 @@ func RunServer(t testing.TB, serverAddr, serverPort string, enableTLS bool) erro
 	require.NoError(t, err)
 
 	dir, _ := testutil.CurDir()
-	testDataDir := filepath.Join(dir, "testdata")
+	// The docker-compose file and runner script stay in the parent package's testdata.
+	testDataDir := filepath.Join(dir, "..", "testdata")
 	if err := linkFile(t, key, filepath.Join(testDataDir, "server.key")); err != nil {
 		return err
 	}

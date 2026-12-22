@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -89,27 +90,29 @@ func TestMaxExecutionTimeStopsForLoop(t *testing.T) {
 }
 
 func TestMaxExecutionTimeIsRefreshedPerRun(t *testing.T) {
-	r := newTimeoutRunner(t, MaxExecutionTime(100*time.Millisecond))
-	var deadlines []time.Time
-	r.execHandler = func(ctx context.Context, _ []string) error {
-		deadline, ok := ctx.Deadline()
-		require.True(t, ok, "expected deadline on exec handler context")
-		deadlines = append(deadlines, deadline)
-		return nil
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r := newTimeoutRunner(t, MaxExecutionTime(100*time.Millisecond))
+		var deadlines []time.Time
+		r.execHandler = func(ctx context.Context, _ []string) error {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok, "expected deadline on exec handler context")
+			deadlines = append(deadlines, deadline)
+			return nil
+		}
 
-	prog := parseScript(t, "slowcmd")
+		prog := parseScript(t, "slowcmd")
 
-	err := r.Run(t.Context(), prog)
-	require.NoError(t, err)
+		err := r.Run(context.Background(), prog)
+		require.NoError(t, err)
 
-	time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 
-	err = r.Run(t.Context(), prog)
-	require.NoError(t, err)
+		err = r.Run(context.Background(), prog)
+		require.NoError(t, err)
 
-	require.Len(t, deadlines, 2)
-	assert.True(t, deadlines[1].After(deadlines[0]), "expected a fresh deadline on each Run")
+		require.Len(t, deadlines, 2)
+		assert.True(t, deadlines[1].After(deadlines[0]), "expected a fresh deadline on each Run")
+	})
 }
 
 // raceCtx reports a deadline but never fires: it reproduces the window where a

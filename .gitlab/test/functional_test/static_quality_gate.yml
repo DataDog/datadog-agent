@@ -47,11 +47,9 @@ static_quality_gates:
     - dogstatsd_deb-arm64
     - dogstatsd_rpm-x64
     - dogstatsd_suse-x64
-    - iot_agent_deb-x64
-    - iot_agent_deb-arm64
-    - iot_agent_deb-armhf
-    - iot_agent_rpm-x64
-    - iot_agent_suse-x64
+    - iot-agent-x64
+    - iot-agent-arm64
+    - iot-agent-armhf
     - job: windows_msi_and_bosh_zip_x64-a7
       optional: true
   before_script:

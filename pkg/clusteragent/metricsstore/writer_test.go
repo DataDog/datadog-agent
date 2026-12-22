@@ -10,6 +10,7 @@ package metricsstore
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -119,36 +120,38 @@ func TestWriteAll_GlobalTagsAppended(t *testing.T) {
 }
 
 func TestWriteAllPeriodically_CancelsOnContext(t *testing.T) {
-	mockSender := mocksender.NewMockSender(t, "")
-	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockSender.On("Commit").Return()
+	synctest.Test(t, func(t *testing.T) {
+		mockSender := mocksender.NewMockSender(t, "")
+		mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+		mockSender.On("Commit").Return()
 
-	store := NewMetricsStore(func(_ interface{}) StructuredMetrics {
-		return StructuredMetrics{
-			{Name: "test.metric", Type: MetricTypeGauge, Value: 1.0, Tags: []string{"test:tag"}},
+		store := NewMetricsStore(func(_ interface{}) StructuredMetrics {
+			return StructuredMetrics{
+				{Name: "test.metric", Type: MetricTypeGauge, Value: 1.0, Tags: []string{"test:tag"}},
+			}
+		}, mockSender, func() bool { return true }, nil)
+
+		store.Add("key1", nil)
+
+		ctx, cancel := context.WithCancel(context.Background())
+
+		done := make(chan bool)
+		go func() {
+			store.WriteAllPeriodically(ctx, 100*time.Millisecond)
+			done <- true
+		}()
+
+		// Wait a bit to let it run at least once
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+
+		select {
+		case <-done:
+			// Success
+		case <-time.After(2 * time.Second):
+			t.Fatal("WriteAllPeriodically did not stop after context cancellation")
 		}
-	}, mockSender, func() bool { return true }, nil)
 
-	store.Add("key1", nil)
-
-	ctx, cancel := context.WithCancel(t.Context())
-
-	done := make(chan bool)
-	go func() {
-		store.WriteAllPeriodically(ctx, 100*time.Millisecond)
-		done <- true
-	}()
-
-	// Wait a bit to let it run at least once
-	time.Sleep(150 * time.Millisecond)
-	cancel()
-
-	select {
-	case <-done:
-		// Success
-	case <-time.After(2 * time.Second):
-		t.Fatal("WriteAllPeriodically did not stop after context cancellation")
-	}
-
-	assert.GreaterOrEqual(t, len(mockSender.Calls), 1)
+		assert.GreaterOrEqual(t, len(mockSender.Calls), 1)
+	})
 }
