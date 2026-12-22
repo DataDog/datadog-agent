@@ -177,16 +177,13 @@ func TestServerV3KeepsListeningAfterMalformedHeader(t *testing.T) {
 		PrivacyPassphrase:        "password",
 		PrivacyProtocol:          gosnmp.AES,
 	}
-	// SNMPv3 message whose element after the version is not a SEQUENCE.
-	malformed := []byte{0x30, 0x05, 0x02, 0x01, 0x03, 0x04, 0x00}
-
 	conn, err := net.Dial("udp", cfg.Addr())
 	require.NoError(t, err)
 	defer conn.Close()
 
 	// A second round checks the listener survives more than one restart.
 	for round := 1; round <= 2; round++ {
-		_, err = conn.Write(malformed)
+		_, err = conn.Write(malformedV3Header)
 		require.NoError(t, err)
 
 		// Traps sent while the listener restarts can be dropped, so resend until one arrives.
@@ -206,7 +203,53 @@ func TestServerV3KeepsListeningAfterMalformedHeader(t *testing.T) {
 			}
 		}
 	}
+
+	start := time.Now()
+	require.NoError(t, s.Listener.(*trapListener).stop())
+	assert.Less(t, time.Since(start), time.Second)
+	released, err := net.ListenPacket("udp", cfg.Addr())
+	require.NoError(t, err)
+	released.Close()
 }
+
+func TestStopAfterRestartFailsToBind(t *testing.T) {
+	port := ndmtestutils.UniqueTestPort(t.Name())
+	userV3 := config.UserV3{Username: "user", AuthKey: "password", AuthProtocol: "sha", PrivKey: "password", PrivProtocol: "aes"}
+	cfg := &config.TrapsConfig{Port: port, BindHost: "127.0.0.1", Users: []config.UserV3{userV3}}
+	s := listenerTestSetup(t, cfg)
+	l := s.Listener.(*trapListener)
+
+	// Hold the restart until the port is taken, so the restarted Listen fails to bind.
+	l.mu.Lock()
+	conn, err := net.Dial("udp", cfg.Addr())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.Write(malformedV3Header)
+	require.NoError(t, err)
+	taken := make(chan net.PacketConn, 1)
+	require.Eventually(t, func() bool {
+		c, err := net.ListenPacket("udp", cfg.Addr())
+		if err != nil {
+			return false
+		}
+		taken <- c
+		return true
+	}, 2*time.Second, 10*time.Millisecond)
+	defer (<-taken).Close()
+	l.mu.Unlock()
+
+	select {
+	case <-l.runDone:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "listener still running after failing to bind")
+	}
+	start := time.Now()
+	require.NoError(t, l.stop())
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+// SNMPv3 message whose element after the version is not a SEQUENCE.
+var malformedV3Header = []byte{0x30, 0x05, 0x02, 0x01, 0x03, 0x04, 0x00}
 
 var users = []config.UserV3{
 	{Username: "user", AuthKey: "password", AuthProtocol: "sha", PrivKey: "password", PrivProtocol: "aes"},
