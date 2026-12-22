@@ -8,6 +8,7 @@
 package kubelet
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -838,6 +840,65 @@ func (suite *KubeletTestSuite) TestPodListExpire() {
 		podNames = append(podNames, p.Metadata.Name)
 	}
 	assert.Equal(suite.T(), expectedNames, podNames)
+}
+
+// paddedPodList returns a one-pod list whose top-level metadata holds about
+// paddingSize bytes, as 1 KiB strings, that no reader keeps.
+func paddedPodList(paddingSize int) []byte {
+	chunk := `"` + strings.Repeat("x", 1024) + `"`
+	var b bytes.Buffer
+	b.WriteString(`{"kind":"PodList","apiVersion":"v1","metadata":{"padding":[` + chunk)
+	for range paddingSize / 1024 {
+		b.WriteString("," + chunk)
+	}
+	b.WriteString(`]},"items":[{"metadata":{"name":"pod","namespace":"default","uid":"pod-uid"},"status":{"phase":"Running"}}]}`)
+	return b.Bytes()
+}
+
+// startKubeletWithPodList serves podList from a dummy kubelet and returns a
+// KubeUtil pointed at it.
+func startKubeletWithPodList(t *testing.T, podList []byte) *KubeUtil {
+	t.Helper()
+	mockConfig := configmock.New(t)
+	kubelet := &dummyKubelet{Requests: make(chan *http.Request, 3), PodsBody: podList}
+	ts, kubeletPort, err := kubelet.Start()
+	require.NoError(t, err)
+	t.Cleanup(ts.Close)
+
+	mockConfig.SetInTest("kubernetes_kubelet_host", "localhost")
+	mockConfig.SetInTest("kubernetes_http_kubelet_port", kubeletPort)
+	mockConfig.SetInTest("kubernetes_https_kubelet_port", -1)
+	mockConfig.SetInTest("kubelet_tls_verify", false)
+	mockConfig.SetInTest("kubelet_auth_token_path", "")
+
+	kubeutil, err := GetKubeUtil()
+	require.NoError(t, err)
+	kubelet.dropRequests()
+	return kubeutil.(*KubeUtil)
+}
+
+// allocatedBytes returns the bytes allocated by the process while running f.
+func allocatedBytes(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func (suite *KubeletTestSuite) TestGetLocalPodListDoesNotBufferBody() {
+	podList := paddedPodList(32 << 20)
+	kubeutil := startKubeletWithPodList(suite.T(), podList)
+
+	var pods *PodList
+	var err error
+	allocated := allocatedBytes(func() {
+		pods, err = kubeutil.GetLocalPodListWithMetadata(context.Background())
+	})
+	require.NoError(suite.T(), err)
+	require.Len(suite.T(), pods.Items, 1)
+	assert.Equal(suite.T(), "pod-uid", pods.Items[0].Metadata.UID)
+	assert.Less(suite.T(), allocated, uint64(len(podList)/4))
 }
 
 func TestKubeletTestSuite(t *testing.T) {
