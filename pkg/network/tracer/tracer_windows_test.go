@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -50,6 +51,8 @@ func TestTracerSuite(t *testing.T) {
 // parsing and the Agent's conversion of its version bits into shared TLS tags.
 func (s *TracerSuite) TestTLSOfferedVersions() {
 	t := s.T()
+	// Keep the loopback fixture small: Go 1.28 adds a dummy ECH extension by default.
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",tlsechgrease=0")
 	cfg := testConfig()
 	cfg.NPMEnabled = true
 	cfg.CollectTCPv4Conns = true
