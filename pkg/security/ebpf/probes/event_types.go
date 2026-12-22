@@ -835,6 +835,9 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 		},
 	}
 
+	// vfs_open, always attached, defers the resolution of the opens to these probes in fentry mode
+	selectorsPerEventTypeStore["*"] = append(selectorsPerEventTypeStore["*"], getOpenDeferredResolutionSelectors(hasFentry)...)
+
 	// Register the network event types so they are correctly reflected in the enabled_events map when
 	// requested by rules, activity dumps, security profiles or event sampling. The probes that track
 	// network interfaces and sockets are activated in updateProbes whenever the network

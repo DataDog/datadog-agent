@@ -64,6 +64,8 @@ struct syscall_cache_t {
             struct dentry *dentry;
             struct file_t file;
             u64 pid_tgid;
+            // the dentry resolution waits for security_file_open, or for the exit of vfs_open
+            u8 resolution_deferred;
         } open;
 
         struct {
