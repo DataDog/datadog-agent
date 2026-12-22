@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix Windows Agent MSI upgrades and uninstalls so that, when they fail and roll back,
+    the Agent package's installer state is restored and the existing Agent remains usable.

@@ -9,6 +9,23 @@ namespace WixSetup.Tests
     public class ServiceStartupSequenceTests
     {
         [Fact]
+        public void RemovedMsiOwnsInstallerRollbackDuringUninstallAndUpgradeRemoval()
+        {
+            var actions = new AgentCustomActions();
+            var removalCondition = (Conditions.Uninstalling | Conditions.RemovingForUpgrade) & Conditions.NOT_FleetManagedInstall;
+
+            actions.SetupInstallerRemovalRollback.Execute.Should().Be(Execute.rollback);
+            actions.SetupInstallerRemovalRollback.Return.Should().Be(Return.check);
+            // Scheduled between the pre-remove hook and purge so a failure in purge or any
+            // later removal step rolls back through this action.
+            actions.SetupInstallerRemovalRollback.When.Should().Be(When.After);
+            actions.SetupInstallerRemovalRollback.Step.ToString().Should().Be(actions.RunPreRemoveHook.Id.ToString());
+            actions.RunPreRemoveHook.When.Should().Be(When.Before);
+            actions.RunPreRemoveHook.Step.ToString().Should().Be(actions.PurgeOciPackages.Id.ToString());
+            actions.SetupInstallerRemovalRollback.Condition.ToString().Should().Be(removalCondition.ToString());
+        }
+
+        [Fact]
         public void ServiceProtectionUsesTheExistingStopAndStartPositions()
         {
             var actions = new AgentCustomActions();

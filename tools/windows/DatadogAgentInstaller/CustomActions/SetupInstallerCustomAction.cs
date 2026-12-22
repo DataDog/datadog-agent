@@ -54,5 +54,52 @@ namespace Datadog.CustomActions
             proc.Close();
             return ActionResult.Success;
         }
+
+        /// <summary>
+        /// Rollback action of the MSI being removed, during an upgrade or a full uninstall.
+        /// </summary>
+        /// <remarks>
+        /// Runs after Windows restores this MSI's files, and reruns setup-installer with this
+        /// MSI's cached database. That recreates the Agent package directory, package record,
+        /// and links that the newer MSI's setup-installer or purge replaced or removed.
+        /// </remarks>
+        public static ActionResult SetupInstallerRollback(Session s)
+        {
+            return SetupInstallerRollback(new SessionWrapper(s));
+        }
+
+        internal static ActionResult SetupInstallerRollback(ISession session)
+        {
+            if (session.Property("FLEET_INSTALL") == "1")
+            {
+                return ActionResult.Success;
+            }
+
+            var msiPath = session.Property("DATABASE");
+            if (string.IsNullOrEmpty(msiPath) || !File.Exists(msiPath))
+            {
+                session.Log($"The restored MSI is unavailable for installer setup: {msiPath}");
+                return ActionResult.Failure;
+            }
+
+            var installerPath = Path.Combine(session.Property("PROJECTLOCATION"), "bin", "datadog-installer.exe");
+            try
+            {
+                using (var proc = session.RunCommand(installerPath, $"setup-installer \"{msiPath}\""))
+                {
+                    if (proc.ExitCode != 0)
+                    {
+                        session.Log($"setup-installer for the restored MSI exited with code: {proc.ExitCode}");
+                        return ActionResult.Failure;
+                    }
+                }
+                return ActionResult.Success;
+            }
+            catch (Exception ex)
+            {
+                session.Log($"Failed to set up the restored MSI: {ex}");
+                return ActionResult.Failure;
+            }
+        }
     }
 }

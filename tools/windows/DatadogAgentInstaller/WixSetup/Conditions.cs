@@ -13,6 +13,11 @@ namespace WixSetup
 
         public static readonly Condition HasUpgradingProductCode = Condition.Create("UPGRADINGPRODUCTCODE");
 
+        public static readonly Condition FleetManagedInstall = Condition.Create("FLEET_INSTALL=\"1\"");
+
+        // ReSharper disable once InconsistentNaming
+        public static readonly Condition NOT_FleetManagedInstall = Condition.NOT(FleetManagedInstall);
+
         public static readonly Condition WixUpgradeDetected = Condition.Create("WIX_UPGRADE_DETECTED");
 
         // ReSharper disable once InconsistentNaming
