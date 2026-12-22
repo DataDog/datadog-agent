@@ -527,7 +527,7 @@ require (
 	pgregory.net/rapid v1.3.0
 	sigs.k8s.io/custom-metrics-apiserver v1.37.0
 	sigs.k8s.io/gateway-api v1.7.0
-	sigs.k8s.io/karpenter v1.15.2
+	sigs.k8s.io/karpenter v1.15.3
 	sigs.k8s.io/yaml v1.6.0
 )
 
