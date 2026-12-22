@@ -16,6 +16,7 @@ func TestDefaultOpenConfigMetadata(t *testing.T) {
 	metadata := DefaultOpenConfigMetadata()
 	assert.Equal(t, "/openconfig/components/component/state/type", metadata.Device.ComponentType)
 	assert.Equal(t, "/openconfig/system/state/hostname", metadata.Device.Hostname)
+	assert.Equal(t, "/openconfig/components/component/state/hardware-version", metadata.Device.HardwareVersion)
 	assert.Equal(t, "/openconfig/interfaces/interface/state/ifindex", metadata.Interface.IfIndex)
 	assert.Equal(t, map[string]string{"interface": "name"}, metadata.Interface.Keys)
 }

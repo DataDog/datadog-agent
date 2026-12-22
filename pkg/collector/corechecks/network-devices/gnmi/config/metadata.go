@@ -78,7 +78,7 @@ func DefaultOpenConfigMetadata() MetadataConfig {
 			SerialNumber:    "/openconfig/components/component/state/serial-no",
 			Platform:        "/openconfig/components/component/state/model-name",
 			SoftwareVersion: "/openconfig/system/state/software-version",
-			HardwareVersion: "/openconfig/components/component/state/part-no",
+			HardwareVersion: "/openconfig/components/component/state/hardware-version",
 			UpTime:          "/openconfig/system/state/up-time",
 			BootTime:        "/openconfig/system/state/boot-time",
 		},
