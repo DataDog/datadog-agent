@@ -521,11 +521,9 @@ func TestObserverAppliesMetricFilterBySource(t *testing.T) {
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("dogstatsd"), &metricObs{
@@ -728,11 +726,9 @@ func TestDefaultFilterAsyncPathIngestsAgentMetricsAndFiltersObserverTelemetry(t 
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("dogstatsd"), &metricObs{
@@ -888,11 +884,9 @@ func TestMixedAgentRulesAsyncPathKeepsIncludedMetricAndCountsDroppedMetric(t *te
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	h := obs.GetHandle("dogstatsd")
@@ -945,11 +939,9 @@ func TestAsyncAndSyncFilteringForCheckSourceRemainConsistent(t *testing.T) {
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	testObserveMetric(obs.GetHandle("check"), &metricObs{
@@ -1163,7 +1155,7 @@ func TestParseAllowedMetricTypes(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, ValidateAllowedMetricTypes(nil))
 		assert.True(t, filter.isTypeAllowed(observerdef.UnknownType))
-		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		for mt := range metrics.NumMetricTypes {
 			assert.True(t, filter.isTypeAllowed(mt), "expected %s to be allowed", mt)
 		}
 	})
@@ -1374,10 +1366,10 @@ func TestHandleFilteredMetricArbitrarySourceAndAgentSourceRemainSeparate(t *test
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		h.recordFilteredMetric("kubelet", 0)
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	}
 	publishFilteredMetricsForTest(h)
@@ -1457,10 +1449,10 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 	const perGoroutine = 100
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < perGoroutine; j++ {
+			for j := range perGoroutine {
 				key := uint64(i*perGoroutine + j)
 				h.recordFilteredMetric("check", key)
 				h.recordFilteredMetric(observerdef.AgentNamespace, key)
@@ -1634,7 +1626,7 @@ anomaly_detection:
 }
 
 func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	pipelineMask := pipeline.supportedMetricTypes()
 
@@ -1695,7 +1687,7 @@ anomaly_detection:
 		filter.setPipelineTypeFilter(pipelineMask)
 
 		assert.False(t, filter.isMetricTypeAllowed(observerdef.UnknownType))
-		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+		for mt := range metrics.NumMetricTypes {
 			assert.False(t, filter.isMetricTypeAllowed(mt), "expected %s to be dropped", mt)
 		}
 	})
@@ -1712,7 +1704,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	filter.setPipelineTypeFilter(pipeline.supportedMetricTypes())
 

@@ -37,6 +37,10 @@ type Config interface {
 	// KubernetesAllowedCustomResources returns nil for CRD compatibility mode.
 	// An empty list denies all resources.
 	KubernetesAllowedCustomResources() []string
+
+	// ManagedScriptsMaxCacheBytes returns the managed-script artifact cache budget.
+	// Zero disables eviction.
+	ManagedScriptsMaxCacheBytes() int64
 	RShellAllowedPaths() []string
 	RShellAllowedCommands() []string
 

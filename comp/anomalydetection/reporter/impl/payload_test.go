@@ -130,7 +130,7 @@ func TestBuildChangeEventPayload_TruncatesAtRuneBoundary(t *testing.T) {
 	// Build a pattern of 200 three-byte runes; any byte-indexed truncation at
 	// changedResourceNameMaxLen would land inside a rune.
 	var b strings.Builder
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		b.WriteRune('☃') // U+2603, 3 bytes
 	}
 	c := observerdef.ActiveCorrelation{Pattern: b.String(), Title: "t"}
@@ -312,4 +312,23 @@ func TestClassifySubCategory_LogDerivedWithBaselineStaysAsSpikeOrDrop(t *testing
 
 func TestClassifySubCategory_EmptyCorrelationDefaultsToSpike(t *testing.T) {
 	assert.Equal(t, subCategorySpike, classifyCorrelationSubCategory(observerdef.ActiveCorrelation{}))
+}
+
+func TestBuildChangeMessage_SlopeUnits(t *testing.T) {
+	c := observerdef.ActiveCorrelation{
+		Pattern: "slope_freeze",
+		Anomalies: []observerdef.Anomaly{{
+			Type:         observerdef.AnomalyTypeMetric,
+			DetectorName: "linear_pipeline:scanmw",
+			Source:       observerdef.SeriesDescriptor{Name: "redis.aof.size", Aggregate: observerdef.AggregateAverage},
+			DebugInfo: &observerdef.AnomalyDebugInfo{
+				BaselineMedian: 10.0,
+				CurrentValue:   0.0,
+				DeviationSigma: 8.5,
+				IsSlope:        true,
+			},
+		}},
+	}
+	msg := BuildChangeMessage(c, nil)
+	assert.Contains(t, msg, "slope 0.0000/s (baseline slope median: 10.0000/s, 8.5 MADs)")
 }

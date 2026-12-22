@@ -32,11 +32,14 @@ import (
 )
 
 // hostInstallUsageAgentConfig turns on the host SBOM and its runtime usage
-// enrichment, which system-probe runs with CWS off.
+// enrichment, which system-probe runs with CWS off. The os analyzer alone keeps
+// the host scans to static paths: a languages scan logs /root as unreadable,
+// and its opens of executables count as runs.
 const hostInstallUsageAgentConfig = `sbom:
   enabled: true
   host:
     enabled: true
+    analyzers: ["os"]
   enrichment:
     usage:
       enabled: true
@@ -69,6 +72,10 @@ const hostInstallUsageWindow = 3 * time.Minute
 // installedPackage is the dpkg package TestHostUsage installs once the Agent
 // runs. Its binary of the same name is a copy of true.
 const installedPackage = "sbom-installed-test"
+
+// runningPackage is the dpkg package the upgraded-while-running subtest
+// installs and upgrades while a daemon runs its binary, a copy of sleep.
+const runningPackage = "sbom-running-test"
 
 // interpreterPackage is the dpkg package the shebang subtest installs. Its
 // binary of the same name, a copy of true, is the interpreter of shebangScript
@@ -275,7 +282,7 @@ func startReplacedDaemon(_ *aws.Environment, host *remote.Host) (pulumi.Resource
 // mapsExecutable reports whether maps, the content of /proc/<pid>/maps, maps
 // the file at path with execute permission.
 func mapsExecutable(maps, path string) bool {
-	for _, line := range strings.Split(maps, "\n") {
+	for line := range strings.SplitSeq(maps, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 6 && strings.Contains(fields[1], "x") && strings.HasSuffix(line, " "+path) {
 			return true
@@ -395,8 +402,8 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 	})
 
 	// dpkg installs a package once the Agent runs, and root runs its binary
-	// right away, before system-probe indexes the package. system-probe
-	// checks the package databases every minute, and the scan that indexes
+	// right away, before a host scan of the core agent indexes the package.
+	// system-probe records the run all the same, and the scan that indexes
 	// the package credits it the run.
 	s.T().Cleanup(func() {
 		_, _ = host.Execute("sudo dpkg --purge " + installedPackage)
@@ -422,8 +429,9 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s in use", installedPackage)
 	})
 
-	// The upgrade of the package carries its usage over to the new version,
-	// which system-probe indexes within a minute.
+	// The upgrade of the package renames its new binary over the one that ran,
+	// whose usage stays with the build that ran: once the host scans list
+	// 2.0, it reads unused until it runs.
 	s.Run("upgraded", func() {
 		s.Require().Positivef(ranAt, "%s never ran", installedPackage)
 		deb := strings.TrimSpace(host.MustExecute(buildDeb(installedPackage, "2.0", "/usr/bin/true", "/usr/bin/"+installedPackage)))
@@ -436,11 +444,73 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), installedPackage)
 			require.NotNilf(c, comp, "no %s in the host SBOM", installedPackage)
 			require.Equalf(c, "2.0", comp.GetVersion(), "%s version in the host SBOM", installedPackage)
+			ts, stamped := lastSeenRunning(comp)
+			s.T().Logf("PKG-IN-USE[host] upgraded: %s %s LastSeenRunning=%d, 1.0 ran at %d", installedPackage, comp.GetVersion(), ts, ranAt)
+			require.Truef(c, stamped, "%s 2.0 carries no %s", installedPackage, propLastSeenRunning)
+			assert.Zerof(c, ts, "%s 2.0 LastSeenRunning %d, with 1.0 alone run", installedPackage, ts)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 unused", installedPackage)
+
+		rerunAt := s.hostInt("date +%s")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			_, err := host.Execute("sudo " + installedPackage)
+			require.NoErrorf(c, err, "sudo %s", installedPackage)
+
+			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), installedPackage)
+			require.NotNilf(c, comp, "no %s in the host SBOM", installedPackage)
+			require.Equalf(c, "2.0", comp.GetVersion(), "%s version in the host SBOM", installedPackage)
 			ts, _ := lastSeenRunning(comp)
-			s.T().Logf("PKG-IN-USE[host] upgraded: %s %s LastSeenRunning=%d, ranAt=%d", installedPackage, comp.GetVersion(), ts, ranAt)
-			assert.GreaterOrEqualf(c, ts, ranAt, "%s %s LastSeenRunning %d predates the run at %d", installedPackage, comp.GetVersion(), ts, ranAt)
+			s.T().Logf("PKG-IN-USE[host] upgraded: %s 2.0 LastSeenRunning=%d, rerun at %d", installedPackage, ts, rerunAt)
+			assert.GreaterOrEqualf(c, ts, rerunAt, "%s 2.0 LastSeenRunning %d predates its run at %d", installedPackage, ts, rerunAt)
 			assert.Equalf(c, []string{"true"}, propertyValues(comp.GetProperties(), propRunningAsRoot), "%s %s, root ran it", installedPackage, propRunningAsRoot)
-		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 in use", installedPackage)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 in use after its run", installedPackage)
+	})
+
+	// A daemon keeps running the binary that an upgrade of its package
+	// replaces. The installed build names the replaced one in RunningReplaced
+	// until the daemon stops, and reads unused, as it never ran. The host
+	// scans list 1.0 before the upgrade, which names the replaced build.
+	s.Run("upgraded-while-running", func() {
+		s.T().Cleanup(func() {
+			_, _ = host.Execute("sudo systemctl stop " + runningPackage + "; sudo dpkg --purge " + runningPackage)
+		})
+		install := func(version string) {
+			deb := strings.TrimSpace(host.MustExecute(buildDeb(runningPackage, version, "/usr/bin/sleep", "/usr/bin/"+runningPackage)))
+			s.EventuallyWithTf(func(c *assert.CollectT) {
+				_, err := host.Execute("sudo dpkg -i " + deb)
+				require.NoErrorf(c, err, "dpkg -i %s", deb)
+			}, 10*time.Minute, 10*time.Second, "dpkg never installed %s %s", runningPackage, version)
+		}
+		component := func(c require.TestingT, version string) *cyclonedx_v1_4.Component {
+			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), runningPackage)
+			require.NotNilf(c, comp, "no %s in the host SBOM", runningPackage)
+			require.Equalf(c, version, comp.GetVersion(), "%s version in the host SBOM", runningPackage)
+			return comp
+		}
+
+		install("1.0")
+		startedAt := s.hostInt("date +%s")
+		host.MustExecute("sudo systemd-run --unit=" + runningPackage + " /usr/bin/" + runningPackage + " 3600")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			ts, _ := lastSeenRunning(component(c, "1.0"))
+			assert.GreaterOrEqualf(c, ts, startedAt, "%s 1.0 LastSeenRunning %d predates its start at %d", runningPackage, ts, startedAt)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 1.0 in use", runningPackage)
+
+		install("2.0")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			comp := component(c, "2.0")
+			replaced := propertyValues(comp.GetProperties(), propRunningReplaced)
+			ts, stamped := lastSeenRunning(comp)
+			s.T().Logf("PKG-IN-USE[host] upgraded-while-running: %s 2.0 LastSeenRunning=%d RunningReplaced=%v", runningPackage, ts, replaced)
+			require.Lenf(c, replaced, 1, "%s 2.0 %s", runningPackage, propRunningReplaced)
+			assert.Truef(c, strings.HasPrefix(replaced[0], "pkg:deb/ubuntu/"+runningPackage+"@1.0"), "%s 2.0 names %s as its replaced build", runningPackage, replaced[0])
+			require.Truef(c, stamped, "%s 2.0 carries no %s", runningPackage, propLastSeenRunning)
+			assert.Zerof(c, ts, "%s 2.0 LastSeenRunning %d, a build that never ran", runningPackage, ts)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never named the running build of %s 1.0", runningPackage)
+
+		host.MustExecute("sudo systemctl stop " + runningPackage)
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			assert.Emptyf(c, propertyValues(component(c, "2.0").GetProperties(), propRunningReplaced), "%s 2.0 names a replaced build after the daemon stopped", runningPackage)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM kept naming the replaced build of %s after the daemon stopped", runningPackage)
 	})
 
 	// The kernel runs a script through the interpreter its #! line names, and
@@ -645,9 +715,9 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 // RapidFort analyzer, one of the OS analyzers, from dd-agent.
 const hiddenStaticDir = "/usr/share/rapidfort"
 
-// TestUnreadableStaticPath checks that the host scan names the directory that
-// hides a static path of the OS analyzers, and keeps /root quiet, which hides
-// root/buildinfo/content_manifests on every host.
+// TestUnreadableStaticPath checks that an OS-only host scan names the directory
+// that hides a static path of the OS analyzers, and keeps /root quiet, which
+// hides root/buildinfo/content_manifests from dd-agent.
 func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 	host := s.Env().RemoteHost
 	host.MustExecute(fmt.Sprintf("sudo install -d -m 0700 %[1]s && sudo touch %[1]s/curated.json", hiddenStaticDir))
@@ -659,53 +729,89 @@ func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		last := lines[len(lines)-1]
 		assert.Contains(c, last, strconv.Quote(hiddenStaticDir))
-		assert.NotContains(c, last, strconv.Quote("/root"))
-	}, 10*time.Minute, 15*time.Second, "the Agent never logged %s as unreadable", hiddenStaticDir)
+		assert.NotRegexp(c, `"/root[/"]`, last)
+	}, 10*time.Minute, 15*time.Second, "no host scan logged %s as unreadable with /root quiet", hiddenStaticDir)
 }
 
 // The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a
 // container, so a drop-in of its unit sets both to scan another root.
 const hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
 
-// TestZZHostRootEmpty checks that a host scan of an empty root, as a /host
-// whose mount failed, fails, so that the inventory of the host stays as it was.
+// TestZZHostRootEmpty checks that a host scan of an empty root fails, keeping
+// the inventory of the host, and that a flare notes the wait for a host SBOM.
 func (s *hostInstallUsageSuite) TestZZHostRootEmpty() {
-	s.hostRootFails("/srv/sbom-empty", "0755", "holds no os-release file")
+	const root = "/srv/sbom-empty"
+	hostname, stopped := s.restartOnHostRoot(root, "sudo install -d -m 0755 "+root)
+	if !s.hostScansFail(hostname, root, "holds no os-release file", stopped) {
+		return
+	}
+	s.assertFlareBeforeFirstSBOM(root, stopped)
 }
 
 // TestZZHostRootUnreadable checks that a host scan of a root the Agent cannot
-// read fails, so that the inventory of the host stays as it was.
+// read fails, and that a flare keeps the host SBOM sent before the failed scan.
 func (s *hostInstallUsageSuite) TestZZHostRootUnreadable() {
-	s.hostRootFails("/srv/sbom-closed", "0700", "permission denied")
+	const root = "/srv/sbom-closed"
+	hostname, stopped := s.restartOnHostRoot(root, fmt.Sprintf(`sudo install -d -m 0755 %[1]s %[1]s/etc %[1]s/var/lib/dpkg
+sudo cp /etc/os-release %[1]s/etc/
+sudo cp /var/lib/dpkg/status %[1]s/var/lib/dpkg/`, root))
+	if !s.EventuallyWithTf(func(c *assert.CollectT) {
+		agg := fetchSBOMs(c, s.Fakeintake)
+		scanned := false
+		for _, id := range agg.GetNames() {
+			for _, p := range agg.GetPayloadsByName(id) {
+				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(stopped) || p.Status != sbom.SBOMStatus_SUCCESS || p.GetCyclonedx() == nil {
+					continue
+				}
+				assert.Equalf(c, hostname, id, "the Agent changed hostnames as a container")
+				scanned = true
+			}
+		}
+		assert.Truef(c, scanned, "no host SBOM of %s since the restart yet", root)
+	}, 6*time.Minute, 15*time.Second, "the host scan of %s never went out in full", root) {
+		return
+	}
+	// A scan can start in the second of the chmod, so the cutoff is the next.
+	closed := time.Unix(s.hostInt("sudo chmod 0700 "+root+" && date +%s")+1, 0)
+	if !s.hostScansFail(hostname, root, "permission denied", closed) {
+		return
+	}
+	s.assertFlareKeepsSBOMAfterFailure(root)
 }
 
-// hostRootFails checks that host scans fail with want under HOST_ROOT=root,
-// a new directory of mode, then restores the Agent. TestZZ callers run last.
-func (s *hostInstallUsageSuite) hostRootFails(root, mode, want string) {
+// restartOnHostRoot restarts the Agent on HOST_ROOT=root, which the shell
+// lines of setup make, until the test ends. It returns the hostname, and the
+// time on the host clock while the Agent is stopped. TestZZ callers run last.
+func (s *hostInstallUsageSuite) restartOnHostRoot(root, setup string) (hostname string, stopped time.Time) {
 	host := s.Env().RemoteHost
 	// The hostname comes last: the command first warns when the Agent, which
 	// the test before restarted, is still starting.
 	out := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
-	hostname := out[strings.LastIndexByte(out, '\n')+1:]
+	hostname = out[strings.LastIndexByte(out, '\n')+1:]
 	s.T().Cleanup(func() {
 		host.MustExecute("sudo rm -rf " + root + " " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
 	})
 	host.MustExecute(fmt.Sprintf(`set -e
-sudo install -d -m %[4]s %[1]s
+%[4]s
 sudo mkdir -p %[2]s
 printf '[Service]\nEnvironment=DOCKER_DD_AGENT=true\nEnvironment=HOST_ROOT=%[1]s\n' | sudo tee %[3]s >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDropIn, mode))
+sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDropIn, setup))
 	// The SBOMs carry the time of their scan, on the clock of the host.
-	stopped := time.Unix(s.hostInt("date +%s"), 0)
+	stopped = time.Unix(s.hostInt("date +%s"), 0)
 	host.MustExecute("sudo systemctl start datadog-agent")
+	return hostname, stopped
+}
 
-	s.EventuallyWithTf(func(c *assert.CollectT) {
+// hostScansFail checks that the host scans of root at since or later fail, the
+// first with an error naming root and want, and reports whether they did.
+func (s *hostInstallUsageSuite) hostScansFail(hostname, root, want string, since time.Time) bool {
+	return s.EventuallyWithTf(func(c *assert.CollectT) {
 		agg := fetchSBOMs(c, s.Fakeintake)
 		var failed []string
 		for _, id := range agg.GetNames() {
 			for _, p := range agg.GetPayloadsByName(id) {
-				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(stopped) {
+				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(since) {
 					continue
 				}
 				if !assert.Equalf(c, sbom.SBOMStatus_FAILED, p.Status, "the host SBOM of %s scanned at %s went out as %s", id, p.GetGeneratedAt().AsTime(), p.Status) {
@@ -715,7 +821,7 @@ sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDrop
 				failed = append(failed, p.GetError())
 			}
 		}
-		require.NotEmptyf(c, failed, "no failed host SBOM since the restart yet")
+		require.NotEmptyf(c, failed, "no failed host SBOM of %s since %s yet", root, since)
 		assert.Contains(c, failed[0], root)
 		assert.Contains(c, failed[0], want)
 	}, 5*time.Minute, 15*time.Second, "the host scan of %s never failed", root)

@@ -84,7 +84,7 @@ func (s *Scrubber) ScrubCommand(cmdline []string) []string {
 	for i, arg := range cmdline {
 		args[i] = scrubKeyValues(arg)
 	}
-	// procutil patterns only match a key preceded by a space, and callers pass argv without argv[0]
+	// procutil patterns only match a key preceded by a space, and the first argument can be a key
 	if scrubbed, changed := maskSensitiveValues(s.procScrubber.SensitivePatterns, " "+strings.Join(args, " ")); changed {
 		args = strings.Split(scrubbed[1:], " ")
 	}
@@ -123,13 +123,13 @@ func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) 
 	return matches
 }
 
-// sensitiveValueSpans drops keys already masked as a value unless they are flags, so
-// `--password secret -al` keeps `-al` while `secrets.py --token abc` still masks `abc`
+// sensitiveValueSpans drops keys already masked as a value unless they are flags (-x, or /x on
+// Windows), so `--password secret -al` keeps `-al` while `secrets.py --token abc` still masks `abc`
 func sensitiveValueSpans(line string, matches []sensitiveMatch) [][2]int {
 	var spans [][2]int
 	for _, m := range matches {
 		masked := slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] <= m.key && m.key < s[1] })
-		if masked && line[m.key] != '-' {
+		if masked && line[m.key] != '-' && line[m.key] != '/' {
 			continue
 		}
 		spans = append(spans, [2]int{m.valueStart, m.valueEnd})

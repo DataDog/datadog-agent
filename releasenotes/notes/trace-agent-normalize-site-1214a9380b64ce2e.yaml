@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: The trace-agent now trims whitespace from and lowercases the configured ``site``. The EVP
+    proxy and the AI Guard proxy previously failed when ``site`` had surrounding whitespace.
+    The Org Propagation Marker fetch now calls the site's API host when ``dd_url`` points to a
+    Datadog site, for example ``app.datadoghq.eu``.

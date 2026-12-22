@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -154,6 +155,14 @@ func SetupDatabricks(s *common.Setup) error {
 		s.Out.WriteString("Enabling Datadog Profiler on DD_PROFILING_ENABLED=true\n")
 		profilingEnabled := "true"
 		tracerConfigDatabricks.ProfilingEnabled = &profilingEnabled
+	}
+	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
+		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
+		tracerConfigDatabricks.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(enabled)
+	}
+	if idleTimeout := os.Getenv("DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS"); idleTimeout != "" {
+		s.Out.WriteString("Propagating variable DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS=" + idleTimeout + " to tracer configuration\n")
+		tracerConfigDatabricks.DataJobsDatabricksIdleTimeout = idleTimeout
 	}
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigDatabricks,

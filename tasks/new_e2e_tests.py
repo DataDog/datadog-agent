@@ -285,7 +285,7 @@ def _compute_go_test_timeout(explicit: str | None, now: datetime.datetime | None
         "osdescriptors": "Restrict the run to these OS descriptors, comma-separated (e.g. 'ubuntu:22.04')",
         "agent_image": 'Full image path for the agent image (e.g. "repository:tag") to run the e2e tests with',
         "cluster_agent_image": 'Full image path for the cluster agent image (e.g. "repository:tag") to run the e2e tests with',
-        "local_package": "Directory holding a locally built Agent package (under pkg/) to install instead of a published one; build one with `bazel build //packages/agent/linux:debian`, see doc/how-to/test/e2e/running.md",
+        "local_package": "Directory holding a locally built Agent package (under pkg/) to install instead of a published one; build one with `bazel build //packages/agent/linux:debian`, see doc/dev/test/e2e/run.md",
         "flavor": 'Agent package flavor to install (e.g. "datadog-agent")',
         "stack_name_suffix": "Suffix to add to the stack name, it can be useful when your stack is stuck in a weird state and you need to run the tests again",
         "max_retries": "Maximum number of retries for failed tests (except Go test timeouts), only in e2e CI jobs where the job after_script cleans up the stacks",
@@ -672,7 +672,7 @@ def clean(ctx, locks=True, stacks=False, output=False, skip_destroy=False):
     By default removes only lock files.
     """
     if not (_get_pulumi_backend_url() or "").startswith("file://"):
-        print("Cleanup supported for local state only, run `bazel run @pulumi -- login --local` to switch to it")
+        print("Cleanup supported for local state only, run `bazel run @pulumi logout` to switch to it")
         return
 
     if locks:

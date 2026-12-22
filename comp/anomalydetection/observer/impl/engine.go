@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -469,9 +470,7 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 		old := e.sourceTagCache.Load()
 		newMap := make(map[string]cachedSourceTag, 4)
 		if old != nil {
-			for k, v := range *old {
-				newMap[k] = v
-			}
+			maps.Copy(newMap, *old)
 		}
 		newMap[source] = tag
 		if e.sourceTagCache.CompareAndSwap(old, &newMap) {
@@ -1557,6 +1556,10 @@ func (e *engine) resetFreshnessSamplingLocked() {
 // If scorer is non-nil it is appended to correlators so it participates in
 // the normal correlator loop.
 func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []observerdef.Correlator, scorer *anomalyScorer, extractors []observerdef.LogMetricsExtractor, storageCfg StorageConfig, baselineCfg BaselineConfig) error {
+	return e.resetForReplayWithScoped(detectors, correlators, scorer, nil, extractors, storageCfg, baselineCfg)
+}
+
+func (e *engine) resetForReplayWithScoped(detectors []detectorRegistration, correlators []observerdef.Correlator, scorer *anomalyScorer, scopedScorer *scopedAnomalyScorer, extractors []observerdef.LogMetricsExtractor, storageCfg StorageConfig, baselineCfg BaselineConfig) error {
 	// Validate before mutating any state so a rejection leaves the engine as-is.
 	if err := validateUniqueExtractorNames(extractors); err != nil {
 		return err
@@ -1566,10 +1569,13 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 	if scorer != nil {
 		allCorrelators = append(allCorrelators, scorer)
 	}
+	if scopedScorer != nil {
+		allCorrelators = append(allCorrelators, scopedScorer)
+	}
 	e.SetCorrelators(allCorrelators)
 	e.mu.Lock()
 	e.scorer = scorer
-	e.scopedScorer = nil
+	e.scopedScorer = scopedScorer
 	e.mu.Unlock()
 	if err := e.SetExtractors(extractors); err != nil {
 		return err
@@ -1795,12 +1801,12 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			}
 			for j := range p.registrations {
 				inner := &p.registrations[j]
-				if stable, ok := inner.detector.(*StablePipeline); ok {
+				if gated, ok := inner.detector.(gatedPipelineDetector); ok {
 					t.recordGatedDetections(
 						inner.detector.Name(),
 						inner.kind.String(),
 						relativeChangeGateName,
-						stable.drainGatedRejections(),
+						gated.drainGatedRejections(),
 					)
 				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())

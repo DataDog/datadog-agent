@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -154,22 +155,24 @@ func TestNCMSender_SendNCMCheckMetrics(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockSender := mocksender.NewMockSender(t, "test")
-			mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+			synctest.Test(t, func(t *testing.T) {
+				mockSender := mocksender.NewMockSender(t, "test")
+				mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+				mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
-			mockClock := clock.NewMock()
-			mockClock.Set(tt.startTime)
-			mockClock.Add(5 * time.Second)
+				mockClock := clock.NewMock()
+				mockClock.Set(tt.startTime)
+				mockClock.Add(5 * time.Second)
 
-			sender := NewNCMSender(mockSender, "test-namespace", mockClock, "test-agent-host")
-			sender.SetDeviceTags(tt.tags)
+				sender := NewNCMSender(mockSender, "test-namespace", mockClock, "test-agent-host")
+				sender.SetDeviceTags(tt.tags)
 
-			sender.SendNCMCheckMetrics(tt.startTime, tt.lastCheckTime, tt.success)
+				sender.SendNCMCheckMetrics(tt.startTime, tt.lastCheckTime, tt.success)
 
-			for _, metric := range tt.expectedMetrics {
-				mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", metric.tags)
-			}
+				for _, metric := range tt.expectedMetrics {
+					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", metric.tags)
+				}
+			})
 		})
 	}
 }
@@ -204,16 +207,18 @@ func TestNCMSender_SendMetricsFromExtractedMetadata(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockSender := mocksender.NewMockSender(t, "test")
-			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+			synctest.Test(t, func(t *testing.T) {
+				mockSender := mocksender.NewMockSender(t, "test")
+				mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
-			sender := NewNCMSender(mockSender, "test-namespace", clock.NewMock(), "test-agent-host")
-			sender.SetDeviceTags(tt.tags)
-			sender.SendMetricsFromExtractedMetadata(tt.extractedMetadata, tt.configType)
+				sender := NewNCMSender(mockSender, "test-namespace", clock.NewMock(), "test-agent-host")
+				sender.SetDeviceTags(tt.tags)
+				sender.SendMetricsFromExtractedMetadata(tt.extractedMetadata, tt.configType)
 
-			for _, metric := range tt.expectedMetrics {
-				mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", tt.tags)
-			}
+				for _, metric := range tt.expectedMetrics {
+					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", tt.tags)
+				}
+			})
 		})
 	}
 }

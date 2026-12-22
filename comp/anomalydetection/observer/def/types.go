@@ -331,6 +331,9 @@ type AnomalyDebugInfo struct {
 	PValue        float64 `json:"-"`
 	EffectSize    float64 `json:"-"`
 	TestStatistic float64 `json:"-"` // ScanWelch's absolute Welch t statistic
+	// IsSlope is true when BaselineMedian, CurrentValue, and BaselineMAD
+	// represent per-second slopes (change per second) rather than raw values.
+	IsSlope bool `json:"-"`
 
 	// BOCPD retains both trigger measurements because either one can open an
 	// alert. BOCPDTrigger identifies which threshold caused this anomaly.
@@ -643,12 +646,12 @@ type KindTransition struct {
 // MetricKindMatcherConfig configures the metric kind matcher window and transition confirmation threshold.
 type MetricKindMatcherConfig struct {
 	// MinPoints is the minimum number of visible points before classification runs.
-	MinPoints int
+	MinPoints int `json:"min_points"`
 	// MaxPoints bounds the history window used for classification.
-	MaxPoints int
+	MaxPoints int `json:"max_points"`
 	// TransitionConfirmations is the number of consecutive fresh-data-backed
 	// predictions required to replace an already-assigned kind.
-	TransitionConfirmations int
+	TransitionConfirmations int `json:"transition_confirmations"`
 }
 
 // MetricKindMatcher evaluates series windows and manages transition confirmation state.

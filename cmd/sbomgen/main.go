@@ -9,15 +9,22 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	stdslog "log/slog"
 	"os"
 	"runtime/pprof"
 	"strings"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/log/slog"
+	"github.com/DataDog/datadog-agent/pkg/util/log/slog/formatters"
+	"github.com/DataDog/datadog-agent/pkg/util/log/slog/handlers"
+	xos "github.com/aquasecurity/trivy/pkg/x/os"
 	"github.com/spf13/cobra"
 )
 
@@ -27,6 +34,7 @@ func main() {
 	var usageIndex bool
 
 	var cpuprofile string
+	var logLevel string
 	var closers []io.Closer
 
 	var rootCmd = &cobra.Command{
@@ -37,7 +45,14 @@ func main() {
 	rootCmd.PersistentFlags().StringSliceVar(&analyzers, "analyzers", nil, "analyzers to use")
 	rootCmd.PersistentFlags().StringVar(&cpuprofile, "cpuprofile", "", "write cpu profile to file")
 	rootCmd.PersistentFlags().BoolVar(&usageIndex, "usage-index", false, "build the usage index of the SBOM and print its size on stderr")
-	rootCmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", "info", "print the log messages of the scan at this level and above on stderr")
+	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		// Cobra checks the command line before it runs this hook, so only
+		// the errors it finds there print the usage.
+		cmd.SilenceUsage = true
+		if err := setupLogger(logLevel); err != nil {
+			return err
+		}
 		if cpuprofile != "" {
 			f, err := os.Create(cpuprofile)
 			if err != nil {
@@ -50,18 +65,6 @@ func main() {
 		}
 		return nil
 	}
-	rootCmd.PersistentPostRunE = func(_ *cobra.Command, _ []string) error {
-		if cpuprofile != "" {
-			pprof.StopCPUProfile()
-		}
-		for _, c := range closers {
-			if err := c.Close(); err != nil {
-				return fmt.Errorf("error closing: %w", err)
-			}
-		}
-		return nil
-	}
-
 	var fsCmd = &cobra.Command{
 		Use:  "fs",
 		Args: cobra.MinimumNArgs(1),
@@ -118,9 +121,38 @@ func main() {
 	}
 	rootCmd.AddCommand(crioCmd)
 
-	if err := rootCmd.Execute(); err != nil {
-		panic(err)
+	err := rootCmd.Execute()
+	// Cobra skips the post-run hooks after an error, so the profile
+	// stops here.
+	pprof.StopCPUProfile()
+	for _, c := range closers {
+		if cerr := c.Close(); cerr != nil {
+			fmt.Fprintln(os.Stderr, "Error: error closing:", cerr)
+			err = errors.Join(err, cerr)
+		}
 	}
+	// Trivy writes the temporary files of the scan to a directory of the
+	// process and leaves its removal to the caller.
+	if cerr := xos.Cleanup(); cerr != nil {
+		fmt.Fprintln(os.Stderr, "Error: error removing the temporary files:", cerr)
+		err = errors.Join(err, cerr)
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+}
+
+// setupLogger sets up the logger to print the log messages of the scan at
+// level and above on stderr, apart from the SBOM on stdout.
+func setupLogger(level string) error {
+	if _, err := log.ValidateLogLevel(level); err != nil {
+		return err
+	}
+	handler := handlers.NewFormat(func(_ context.Context, r stdslog.Record) string {
+		return formatters.UppercaseLevel(r.Level) + " " + r.Message + "\n"
+	}, os.Stderr)
+	log.SetupLogger(slog.NewWrapper(handler), level)
+	return nil
 }
 
 func unmarshalImageMetadata(metaPath string) (*workloadmeta.ContainerImageMetadata, error) {
@@ -129,8 +161,8 @@ func unmarshalImageMetadata(metaPath string) (*workloadmeta.ContainerImageMetada
 	}
 
 	var metaContent []byte
-	if strings.HasPrefix(metaPath, "@") {
-		content, err := os.ReadFile(strings.TrimPrefix(metaPath, "@"))
+	if after, ok := strings.CutPrefix(metaPath, "@"); ok {
+		content, err := os.ReadFile(after)
 		if err != nil {
 			return nil, fmt.Errorf("error reading image metadata: %w", err)
 		}

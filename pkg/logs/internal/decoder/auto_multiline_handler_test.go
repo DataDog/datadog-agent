@@ -62,7 +62,7 @@ func TestAutoMultilineHandler_FlushWithPendingJSON(t *testing.T) {
 
 	// Verify both messages were output
 	count := 0
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		<-outputChan
 		count++
 	}
@@ -108,7 +108,7 @@ func TestAutoMultilineHandler_FlushAfterInvalidJSON(t *testing.T) {
 
 	// Verify both messages were output
 	messages := make([]*message.Message, 0, 2)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		messages = append(messages, <-outputChan)
 	}
 

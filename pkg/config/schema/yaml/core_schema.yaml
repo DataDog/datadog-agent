@@ -72,6 +72,23 @@ properties:
     - cloud_cost_only
     - none
     - null
+  vdi:
+    node_type: section
+    type: object
+    visibility: public
+    description: Privileged provider inventory configuration for Windows VDI integrations.
+    tags:
+    - platform_only:windows
+    - template_section:Common
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        visibility: public
+        description: |-
+          Start system-probe and enable its read-only VDI provider inventory module.
+          Configure metric collection separately in conf.d/vdi.d/conf.yaml.
   dd_url:
     node_type: setting
     type: string
@@ -433,6 +450,13 @@ properties:
     - count
     items:
       type: string
+      enum:
+      - min
+      - max
+      - median
+      - avg
+      - sum
+      - count
     visibility: public
     description: |-
       Configure which aggregated value to compute.
@@ -777,6 +801,8 @@ properties:
     node_type: setting
     type: integer
     default: 100
+    minimum: 1
+    maximum: 100000
     visibility: public
     description: |-
       Defines the size of the high prio buffer.
@@ -1312,6 +1338,7 @@ properties:
           use_v3_api:
             node_type: section
             type: object
+            description: Configuration for using the v3 metrics API.
             properties:
               series:
                 node_type: setting
@@ -1833,12 +1860,14 @@ properties:
       type: array
     visibility: public
     description: |-
-      When using `k8s_secret@` notation to pull secrets from Kubernetes, you can fully control which Kubernetes secret can
-      be access by which image. Any secrets using the `k8s_secret@` prefix not listed for the image being monitored will
-      not be resolved.
-      The limitation will only apply integration's config and secret using `k8s_secret@` secrets.
+      Map container image short names (for example `webserver` for `registry.example/team/webserver:1.2`) to the secret
+      handles that integration configurations discovered on those containers can resolve, on Kubernetes or not.
+      While this setting is non-empty, a handle not listed for the container's image is not resolved, whatever the
+      secret backend, and configurations of containers without an image name resolve no handle.
+      Configurations that are not attached to a container, such as datadog.yaml or integration configuration files,
+      are not restricted.
 
-      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_image_to_handle'
+      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_allowed_k8s_namespace'
 
       See https://docs.datadoghq.com/agent/configuration/secrets-management for more information on using Kubernetes
       secrets in your configuration.
@@ -1847,7 +1876,7 @@ properties:
         webserver:
           - "k8s_secret@prod/weserver/db_password"
           - "k8s_secret@prod/weserver/db_password"
-        <Kubernetes image name>:
+        <container image short name>:
           - "<full secret handle>"
           - ...
     tags:
@@ -2005,6 +2034,25 @@ properties:
               additionalProperties:
                 type: string
               type: object
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - include
+                  - exclude
+                  description: Filter action type.
+                match_domain:
+                  type: string
+                  description: Domain pattern to match against.
+                match_domain_strategy:
+                  type: string
+                  enum:
+                  - wildcard
+                  - regex
+                  description: Strategy for domain matching. Defaults to wildcard.
+                match_ip:
+                  type: string
+                  description: IP address or CIDR range to match against.
             visibility: public
             description: |-
               Custom filters to include or exclude specific destinations from network path collection.
@@ -3291,6 +3339,7 @@ properties:
     banner: Logging Configuration
     type: string
     default: info
+    pattern: ^(?i:off|disabled|critical|error|warn|warning|info|debug|trace)(,.*)?$
     visibility: public
     description: |-
       Minimum log level of the Datadog Agent.
@@ -5441,7 +5490,7 @@ properties:
           anomaly_reordering_window:
             node_type: setting
             type: string
-            default: 0s
+            default: 10m
             format: duration
             description: >
               How far back late anomalies can revise the score. Use whole
@@ -5699,6 +5748,8 @@ properties:
           bocpd:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.bocpd
             properties:
               enabled:
                 node_type: setting
@@ -5723,6 +5774,8 @@ properties:
           holt_residual:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.linear.holt_residual
             properties:
               enabled:
                 node_type: setting
@@ -5790,6 +5843,8 @@ properties:
           scanmw:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanmw
             properties:
               enabled:
                 node_type: setting
@@ -5806,6 +5861,8 @@ properties:
           scanwelch:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanwelch
             properties:
               enabled:
                 node_type: setting
@@ -5834,6 +5891,8 @@ properties:
           tukey_biweight:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, the metric pipeline no longer uses standalone TukeyBiweight
             properties:
               enabled:
                 node_type: setting
@@ -6165,6 +6224,7 @@ properties:
                 default: 0.05
                 comment: Minimum relative change between pre/post medians required for
                   stable-series ScanMW anomalies. 0 disables the gate.
+                minimum: 0
               scanmw:
                 node_type: section
                 type: object
@@ -6173,14 +6233,17 @@ properties:
                     node_type: setting
                     type: integer
                     default: 30
+                    minimum: 1
                   max_points:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
                   min_segment:
                     node_type: setting
                     type: integer
                     default: 12
+                    minimum: 1
               scanwelch:
                 node_type: section
                 type: object
@@ -6189,14 +6252,17 @@ properties:
                     node_type: setting
                     type: integer
                     default: 30
+                    minimum: 1
                   max_points:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
                   min_segment:
                     node_type: setting
                     type: integer
                     default: 12
+                    minimum: 1
               bocpd:
                 node_type: section
                 type: object
@@ -6205,10 +6271,12 @@ properties:
                     node_type: setting
                     type: integer
                     default: 60
+                    minimum: 1
                   max_run_length:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
           linear:
             node_type: section
             type: object
@@ -6216,8 +6284,34 @@ properties:
               enabled:
                 node_type: setting
                 type: boolean
-                default: false
+                default: true
                 comment: Enable the LINEAR metric route in MetricPipeline.
+              min_relative_change:
+                node_type: setting
+                type: number
+                default: 0.25
+                comment: Minimum relative change in slope required for slope ScanMW linear
+                  anomalies. Zero disables the gate. Ignored when holt_residual is set.
+                minimum: 0
+              scanmw:
+                node_type: section
+                type: object
+                properties:
+                  min_points:
+                    node_type: setting
+                    type: integer
+                    default: 30
+                    minimum: 1
+                  max_points:
+                    node_type: setting
+                    type: integer
+                    default: 120
+                    minimum: 1
+                  min_segment:
+                    node_type: setting
+                    type: integer
+                    default: 12
+                    minimum: 1
               holt_residual:
                 node_type: section
                 type: object
@@ -6226,21 +6320,42 @@ properties:
                     node_type: setting
                     type: integer
                     default: 24
+                    minimum: 1
                   residual_window:
                     node_type: setting
                     type: integer
                     default: 60
+                    minimum: 1
           enabled:
             node_type: setting
             type: boolean
-            default: false
-            comment: Run only the kind-routed metric pipeline. Legacy detectors remain the
-              default.
+            default: true
+            comment: Run the kind-routed metric pipeline by default when Anomaly
+              Detection is enabled. Legacy metric detectors are deprecated and ignored.
           anomaly_cutoff:
             node_type: setting
             type: boolean
             default: true
             comment: Suppress reactivated-series anomalies until a fresh point is observed.
+          kind_matcher:
+            node_type: section
+            type: object
+            properties:
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Minimum number of metric points required before classifying a series kind.
+              max_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Maximum number of recent metric points inspected when classifying a series kind.
+              transition_confirmations:
+                node_type: setting
+                type: integer
+                default: 3
+                comment: Consecutive classifications required before switching an already classified series kind.
     tags:
     - full-agent-only:true
   appsec:
@@ -7054,6 +7169,21 @@ properties:
                       Proxy OTLP traces from the data plane to the Agent. Temporary; will be removed in the future.
 
                       WARNING: In development and NOT SAFE. Do not use.
+      forwarder:
+        node_type: section
+        type: object
+        properties:
+          max_idle_connections_per_host:
+            node_type: setting
+            type: integer
+            default: 1
+            comment: |-
+              Maximum number of idle HTTP connections that the ADP intake forwarders keep open to each
+              intake host. 0 disables idle connection retention. This setting doesn't change request
+              concurrency.
+              ADP treats a value whose source is the default as unset and falls back to
+              forwarder_num_workers, so this default doesn't apply to ADP. The schema requires a
+              default; 1 matches the forwarder_num_workers default.
       log_file:
         node_type: setting
         type: string
@@ -7134,6 +7264,7 @@ properties:
   data_security:
     node_type: section
     type: object
+    description: Configuration for Data Security.
     properties:
       enabled:
         node_type: setting
@@ -7985,6 +8116,7 @@ properties:
   enable_payloads:
     node_type: section
     type: object
+    description: Configuration for enabling or disabling specific payload types.
     properties:
       events:
         node_type: setting
@@ -8503,6 +8635,14 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      remote_poll_interval:
+        node_type: setting
+        type: string
+        default: 30s
+        format: duration
+        comment: Interval between remote agent health report polls.
+        tags:
+        - golang_type:duration
       forwarder:
         node_type: section
         type: object
@@ -10287,6 +10427,7 @@ properties:
   shared_library_check:
     node_type: section
     type: object
+    description: Configuration for shared library checks.
     properties:
       enabled:
         node_type: setting
@@ -10305,6 +10446,30 @@ properties:
     node_type: section
     type: object
     properties:
+      additional_paths:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+            max_depth:
+              type: integer
+          required:
+          - path
+        description: |-
+          Extra directories to scan for software on macOS and Windows, in addition to
+          the built-in sources. Each entry has a `path` (an absolute directory or glob
+          pattern) and an optional `max_depth` (1 to 16, default 4). macOS reports
+          `.app` bundles and Mach-O executables; Windows reports `.exe` files. Items
+          that a built-in source already reports are skipped.
+          Paths are scanned in order, with a shared time budget of about 25 seconds.
+          The scan examines at most 100,000 directory entries and reports at most
+          2,000 software entries across all paths. At any limit, the scan stops
+          with a warning and keeps the results found so far. These limits are fixed.
       enabled:
         node_type: setting
         type: boolean
@@ -10451,6 +10616,16 @@ properties:
         default: []
         items:
           type: string
+      checks_instance_id:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Tag the checks.execution_time and checks.first_execution_time telemetry with an
+          opaque check instance identifier (check_id: the configuration digest at the end of
+          the check ID), so instances of the same check can be told apart. It changes whenever
+          an Autodiscovery check is rescheduled on a new container, so this can create many
+          short-lived series.
       dogstatsd:
         node_type: section
         type: object

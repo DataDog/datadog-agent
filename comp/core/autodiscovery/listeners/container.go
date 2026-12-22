@@ -140,6 +140,7 @@ func (l *ContainerListener) createContainerService(entity workloadmeta.Entity) {
 		metricsExcluded:   l.metricsFilter.IsExcluded(filterableContainer),
 		logsExcluded:      l.logsFilter.IsExcluded(filterableContainer),
 		tagger:            l.tagger,
+		imageName:         containerImg.ShortName,
 		wmeta:             l.Store(),
 		staticConfigIndex: l.staticConfigIndex,
 	}
