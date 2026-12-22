@@ -21,9 +21,9 @@ import (
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
-	logsconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/flare"
-	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
+	auditornone "github.com/DataDog/datadog-agent/comp/logs/auditor/impl-none"
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers"
 	containerLauncher "github.com/DataDog/datadog-agent/pkg/logs/launchers/container"
 	filelauncher "github.com/DataDog/datadog-agent/pkg/logs/launchers/file"
@@ -48,7 +48,6 @@ type Requires struct {
 	Hostname    hostname.Component
 	WMeta       option.Option[workloadmeta.Component]
 	Tagger      tagger.Component
-	Auditor     auditor.Component
 	Observer    option.Option[observer.Component]
 	FilterStore option.Option[workloadfilter.Component]
 
@@ -82,6 +81,8 @@ type logssourceComponent struct{}
 //   - anomaly_detection.logs.enabled is false and anomaly_detection.recording.enabled is false
 //   - only container sources are enabled and workloadmeta is unavailable
 //   - all source-specific gates are disabled
+//   - the global logs processing rules (logs_config.processing_rules) do not
+//     compile, which is logged as an error; startup is not failed
 //
 // The component itself has no build-tag constraints. Capability differences
 // across builds are handled transparently by the underlying launchers:
@@ -104,13 +105,18 @@ func NewComponent(deps Requires) (Provides, error) {
 	}
 	containerSourcesActive := logSourceSettings.containerSourcesEnabled && wmetaOk
 
-	observerHandle := obs.GetHandle("logs")
-
-	processingRules, err := logsconfig.GlobalProcessingRules(deps.Config)
+	// Compile the global rules before anything is registered or started. Running
+	// without them would hand the observer logs that the user's masks should have
+	// redacted, and one invalid rule (a bad OTTL statement beside a working regex
+	// mask) drops them all, so the component stays off instead. The logs agent
+	// rejects the same configuration at its own startup.
+	processingRules, err := ottl.GlobalProcessingRules(deps.Config)
 	if err != nil {
-		logging.Warnf("logssource invalid global processing rules, proceeding without them: %v", err)
-		processingRules = nil
+		logging.Errorf("logssource disabled: invalid global logs processing rules: %v", err)
+		return Provides{Comp: &logssourceComponent{}}, nil
 	}
+
+	observerHandle := obs.GetHandle("logs")
 
 	var pauseFilter workloadfilter.FilterBundle
 	var logsFilter workloadfilter.FilterBundle
@@ -124,19 +130,17 @@ func NewComponent(deps Requires) (Provides, error) {
 	}
 
 	pipeline := newObserverPipeline(deps.Config, processingRules, deps.Hostname, observerHandle)
-	logSources := sources.NewLogSources()
+	logSources := sources.NewLogSources(ottl.PrepareSource)
 	tracker := tailers.NewTailerTracker()
-	launchersMgr := launchers.NewLaunchers(logSources, pipeline, deps.Auditor, tracker)
+	launchersMgr := launchers.NewLaunchers(logSources, pipeline, auditornone.NewAuditor(), tracker)
 
 	var sp *sourceProvider
 	var adMgr *adSourceManager
 	var adScheduler schedulers.Scheduler
 
 	if containerSourcesActive {
-		fingerprintCfg, err := logsconfig.GlobalFingerprintConfig(deps.Config)
-		if err != nil {
-			logging.Warnf("logssource invalid fingerprint config, proceeding with defaults: %v", err)
-			fingerprintCfg = &types.FingerprintConfig{}
+		fingerprintCfg := types.FingerprintConfig{
+			FingerprintStrategy: types.FingerprintStrategyDisabled,
 		}
 		fileOpener := opener.NewFileOpener()
 		fileLauncher := filelauncher.NewLauncher(
@@ -148,7 +152,7 @@ func NewComponent(deps Requires) (Provides, error) {
 			flare.NewFlareController(),
 			deps.Tagger,
 			fileOpener,
-			fileTailer.NewFingerprinter(*fingerprintCfg, fileOpener),
+			fileTailer.NewFingerprinter(fingerprintCfg, fileOpener),
 		)
 		launchersMgr.AddLauncher(fileLauncher)
 		launchersMgr.AddLauncher(containerLauncher.NewLauncher(logSources, option.New(wmeta), deps.Tagger))

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 var (
@@ -802,7 +804,7 @@ func scrubAllLeafValues(data interface{}) interface{} {
 	case string:
 		// Preserve ENC[] secret-backend placeholders, matching ScrubDataObj's
 		// handling of ENC values elsewhere so flares keep useful diagnostics.
-		if IsEnc(v) {
+		if secret.IsEnc(v) {
 			return v
 		}
 		return defaultReplacement

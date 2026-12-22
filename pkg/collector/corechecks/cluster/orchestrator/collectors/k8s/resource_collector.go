@@ -43,6 +43,8 @@ type Collector interface {
 	GVR() schema.GroupVersionResource
 	// ClusterScoped reports whether the collected resource is cluster-scoped, when discovery knows it.
 	ClusterScoped() bool
+	// SetClusterScoped records the scope that discovery reports for the watched resource.
+	SetClusterScoped(clusterScoped bool)
 }
 
 // ResourceCollector collects one version of a resource of the registry, from its source.
@@ -61,22 +63,27 @@ type ResourceCollector struct {
 func NewResourceCollector(resource registry.Resource, version string, d registry.Dependencies) *ResourceCollector {
 	processing := resource.LegacyProcessing(d, version)
 	return &ResourceCollector{
-		resource: resource,
-		metadata: &collectors.CollectorMetadata{
-			IsDefaultVersion:                     slices.Index(resource.Versions, version) == 0,
-			IsStable:                             resource.IsEnabled(),
-			IsMetadataProducer:                   processing.IsMetadataProducer,
-			IsManifestProducer:                   true,
-			SupportsManifestBuffering:            !resource.IgnoreManifestBuffer,
-			SupportsTerminatedResourceCollection: !resource.IgnoreDeletions,
-			Group:                                resource.Group,
-			Version:                              version,
-			Name:                                 resource.Resource,
-			Kind:                                 resource.Kind,
-			NodeType:                             resource.NodeType,
-			MaxMessageBytes:                      resource.MaxMessageBytes,
-		},
+		resource:  resource,
+		metadata:  NewMetadata(resource, version, processing.IsMetadataProducer),
 		processor: processing.Processor,
+	}
+}
+
+// NewMetadata returns the metadata of the collector of a version of a resource of the registry.
+func NewMetadata(resource registry.Resource, version string, isMetadataProducer bool) *collectors.CollectorMetadata {
+	return &collectors.CollectorMetadata{
+		IsDefaultVersion:                     slices.Index(resource.Versions, version) == 0,
+		IsStable:                             resource.IsEnabled(),
+		IsMetadataProducer:                   isMetadataProducer,
+		IsManifestProducer:                   true,
+		SupportsManifestBuffering:            !resource.IgnoreManifestBuffer,
+		SupportsTerminatedResourceCollection: !resource.IgnoreDeletions,
+		Group:                                resource.Group,
+		Version:                              version,
+		Name:                                 resource.Resource,
+		Kind:                                 resource.Kind,
+		NodeType:                             resource.NodeType,
+		MaxMessageBytes:                      resource.MaxMessageBytes,
 	}
 }
 
@@ -103,6 +110,11 @@ func (c *ResourceCollector) GVR() schema.GroupVersionResource {
 // ClusterScoped reports whether the collected resource is cluster-scoped.
 func (c *ResourceCollector) ClusterScoped() bool {
 	return c.resource.ClusterScoped
+}
+
+// SetClusterScoped records the scope that discovery reports for the watched resource.
+func (c *ResourceCollector) SetClusterScoped(clusterScoped bool) {
+	c.resource.ClusterScoped = clusterScoped
 }
 
 // Source returns the informer or the event source of the resource.
@@ -192,7 +204,7 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			Cfg:                 rcfg.Config,
 			MsgGroupID:          rcfg.MsgGroupRef.Inc(),
 			NodeType:            metadata.NodeType,
-			ManifestProducer:    true,
+			ManifestProducer:    !rcfg.Config.ManifestPipelineEnabled, // The dedicated manifest pipeline sends the manifests.
 			ClusterID:           rcfg.ClusterID,
 			Kind:                metadata.Kind,
 			APIVersion:          metadata.GroupVersion(),

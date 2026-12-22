@@ -90,6 +90,11 @@ const (
 // and finding always, the others only when they apply (the log site and what it is about for a
 // log finding, the spawn stage and error for spawn_failed). See assertFindingTagSet.
 //
+// The same applies to the result series. The profile also preserves skip_reason on it, but
+// skip_reason is only set when the result is skipped. So preflightModeResultTagKeys, which is the
+// tag set of every other result, leaves skip_reason out. A skipped run is never a healthy result
+// (see acceptableHealthyResults), so these tests never expect it.
+//
 // preflightModeFindingTagKeys must match the preserve_tags of data_plane.preflight_mode_finding
 // in comp/core/agenttelemetry/impl/defaultProfiles.yaml exactly, so a label added to that list
 // must be added here too.
@@ -229,7 +234,8 @@ func (s *preflightModeSuite) TestProbeMetricReachesIntake() {
 
 // acceptableHealthyResults are the results TestOutcomeInAgentTelemetry accepts from a run on an
 // unmodified host. It is an allowlist so that any other result, including one added later, fails
-// the test.
+// the test. skipped is deliberately absent: the test hosts have a writable run_path, so a skip
+// means that the pre-flight did not run at all.
 //
 // TODO: require only "clean" once datadog-agent#61179 (the ADP 1.8.1 standalone-mode warning
 // target in expectedWarnings) has merged and the bundled ADP includes saluki#3391
@@ -263,7 +269,11 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 
 	switch result {
 	case "clean":
-		assert.Empty(s.T(), findings, "a clean run should report no findings")
+		// An advisory never becomes the result, so a clean run may still report config_advisory
+		// findings. Anything else alongside a clean result is a bug.
+		for _, f := range findings {
+			assert.Equalf(s.T(), "config_advisory", f.Tags["finding"], "a clean run reported a finding: %v", f.Tags)
+		}
 	case "warnings_in_log":
 		// Show which warnings fired, so a run can tell the known false positives from a new one.
 		for _, f := range findings {

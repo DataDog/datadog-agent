@@ -56,6 +56,12 @@ func (m *ManagerV2) EvictUnusedNodes() {
 	m.evictUnusedNodes()
 }
 
+// EvictUnusedNodesBefore runs one node eviction cycle that evicts the image tags last seen before the given time, as
+// the eviction ticker does once the node eviction timeout has passed since then
+func (m *ManagerV2) EvictUnusedNodesBefore(before time.Time) {
+	m.evictUnusedNodesBefore(before)
+}
+
 // ProfilingStartupDelayRemaining returns how long the manager keeps ignoring events because of the profiling
 // startup delay, or a negative duration once the delay is over
 func (m *ManagerV2) ProfilingStartupDelayRemaining() time.Duration {

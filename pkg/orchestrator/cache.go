@@ -7,6 +7,7 @@ package orchestrator
 
 import (
 	"expvar"
+	"sync"
 	"time"
 
 	"github.com/patrickmn/go-cache"
@@ -36,6 +37,10 @@ var (
 
 	// KubernetesResourceCache provides an in-memory key:value store similar to memcached for kubernetes resources.
 	KubernetesResourceCache = NewKubernetesResourceCache()
+
+	// KubernetesManifestCache returns the cache of sent resources of the dedicated manifest pipeline. It is created on
+	// first use, so that an agent without that pipeline does not run its cleanup.
+	KubernetesManifestCache = sync.OnceValue(NewKubernetesResourceCache)
 
 	// Telemetry
 	tlmCacheHits   = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_hits", []string{"orchestrator", "resource"}, "Number of cache hits")
@@ -75,6 +80,22 @@ func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgo
 	}
 	incCacheHit(nodeType)
 	return true
+}
+
+// IsManifestSent reports whether the dedicated manifest pipeline already sent the manifest of a resource with this
+// version. The entries are per resource, because the cluster and the kube-system namespace share a UID.
+func IsManifestSent(resource string, uid types.UID, resourceVersion string) bool {
+	value, hit := KubernetesManifestCache().Get(manifestKey(resource, uid))
+	return hit && value == resourceVersion
+}
+
+// SetManifestSent records the version of a sent manifest of a resource.
+func SetManifestSent(resource string, uid types.UID, resourceVersion string) {
+	KubernetesManifestCache().Set(manifestKey(resource, uid), resourceVersion, 0)
+}
+
+func manifestKey(resource string, uid types.UID) string {
+	return resource + "/" + string(uid)
 }
 
 func incCacheHit(nodeType pkgorchestratormodel.NodeType) {

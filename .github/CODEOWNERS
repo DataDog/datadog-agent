@@ -135,6 +135,7 @@
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/upgrade-python-patch-version.yml  @DataDog/agent-integrations @DataDog/agent-devx
 /.github/workflows/buildimages-update.yml            @DataDog/agent-build @DataDog/agent-runtimes @DataDog/agent-devx
+/.github/workflows/update-renovate-base-branches.yml @DataDog/agent-build
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
 /.github/workflows/update-kubernetes-versions.yml    @DataDog/container-integrations @DataDog/agent-devx
 /.github/workflows/update-changelog.yml              @DataDog/agent-delivery @DataDog/agent-devx
@@ -184,7 +185,6 @@
 /.gitlab/build/binary_build/cluster_agent_cloudfoundry.yml                @DataDog/agent-integrations @DataDog/agent-build
 /.gitlab/build/binary_build/cluster_agent.yml                             @DataDog/container-platform @DataDog/agent-build
 /.gitlab/build/binary_build/host_profiler.yml                             @DataDog/agent-build @DataDog/profiling-full-host
-/.gitlab/build/binary_build/system_probe.yml                              @DataDog/ebpf-platform @DataDog/agent-build
 /.gitlab/windows/build/binary_build/windows.yml                           @DataDog/agent-build @DataDog/windows-products
 /.gitlab/build/source_test/codeql_scan.yml                                @DataDog/sdlc-security
 /.gitlab/test/benchmarks/                                                 @DataDog/agent-devx @DataDog/apm-ecosystems-performance @DataDog/agent-apm
@@ -460,17 +460,13 @@
 /docs/dev/agent_api.md                                       @DataDog/agent-runtimes
 /docs/dev/checks/                                            @DataDog/agent-runtimes
 /docs/cloud-workload-security/                               @DataDog/documentation @DataDog/agent-security
-/doc/architecture/components/                                @DataDog/agent-runtimes
-/doc/tutorials/components/                                   @DataDog/agent-runtimes
-/doc/how-to/components/                                      @DataDog/agent-runtimes
+/doc/impl/framework/component/                               @DataDog/agent-runtimes
 /docs/public/how-to/components/                              @DataDog/agent-runtimes
-/doc/guidelines/components.md                                @DataDog/agent-runtimes
-/doc/reference/components/                                   @DataDog/agent-runtimes
-/doc/how-to/run-jmxfetch.md                                  @DataDog/agent-runtimes
-/doc/how-to/actions/                                        @DataDog/action-platform
+/doc/impl/check/jmxfetch.md                                  @DataDog/agent-runtimes
+/doc/impl/subsystem/action/                                 @DataDog/action-platform
 /docs/public/hostname/                                       @DataDog/agent-runtimes
-/doc/architecture/dogstatsd/                                 @DataDog/agent-metric-pipelines
-/doc/how-to/test/e2e/benchmarkeks/                           @DataDog/container-integrations
+/doc/impl/subsystem/telemetry/dogstatsd.*                    @DataDog/agent-metric-pipelines
+/doc/dev/test/e2e/benchmarkeks/                              @DataDog/container-integrations
 /docs/public/guidelines/deprecated-components-documentation/ @DataDog/agent-runtimes
 
 # These files are owned by all teams, but assigning them to @DataDog/agent-community-eng causes a lot of spam
@@ -486,6 +482,7 @@
 /deps/openscap/                                          @DataDog/agent-build @DataDog/agent-cspm @DataDog/agent-security
 /omnibus/config/software/datadog-agent-integrations-*.rb @DataDog/agent-integrations
 /deps/agent_integrations/                                @DataDog/agent-build @DataDog/agent-integrations
+/deps/libdd_rc/                                          @DataDog/agent-build @DataDog/remote-config
 
 /packages/                                               @DataDog/agent-build
 /packages/debian/                                        @DataDog/agent-build @DataDog/fleet
@@ -761,6 +758,9 @@
 /pkg/collector/corechecks/cluster/orchestrator/transformers/ecs/      @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/schedulerevents/                    @DataDog/accelerator-telemetry
 /Dockerfiles/cluster-agent/conf.d/job_scheduler_events.d/             @DataDog/accelerator-telemetry
+/Dockerfiles/cluster-agent/conf.d/gpu_topology.d/                     @DataDog/accelerator-telemetry
+/pkg/collector/corechecks/cluster/schedulergoodput/                   @DataDog/accelerator-telemetry
+/Dockerfiles/cluster-agent/conf.d/job_scheduler_goodput.d/            @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/containers/                                 @DataDog/container-integrations
 /pkg/collector/corechecks/containers/csi_driver/                      @DataDog/container-platform
 /pkg/collector/corechecks/containerimage/                             @DataDog/container-integrations
@@ -779,6 +779,7 @@
 /pkg/collector/corechecks/gpu/                                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/network-device-monitoring-integrations
 /pkg/collector/corechecks/network-devices/                            @DataDog/network-device-monitoring-integrations
+/pkg/collector/corechecks/network-devices/gnmi/                       @DataDog/network-device-monitoring-core
 /pkg/collector/corechecks/orchestrator/                               @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/orchestrator/ecs/                           @DataDog/ecs-experiences
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes
@@ -923,6 +924,7 @@
 /pkg/util/installinfo/                                                @DataDog/fleet-automation
 /pkg/util/kernel/                                                     @DataDog/ebpf-platform
 /pkg/util/safeelf/                                                    @DataDog/ebpf-platform
+/pkg/util/secret/                                                     @DataDog/fleet-automation
 /pkg/util/slices/                                                     @DataDog/ebpf-platform
 /pkg/util/ktime                                                       @DataDog/agent-security
 /pkg/util/kubelet/                                                    @DataDog/container-integrations @DataDog/container-platform @DataDog/kubernetes-experiences
@@ -1328,6 +1330,7 @@
 /**/go.mod            # do not notify anyone
 /**/go.sum            # do not notify anyone
 /deps/go.MODULE.bazel # do not notify anyone
+/MODULE.bazel.lock    # do not notify anyone
 
 # Add here modules that need explicit review from the team owning them
 

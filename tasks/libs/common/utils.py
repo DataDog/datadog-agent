@@ -208,6 +208,15 @@ def get_embedded_path():
     return get_repo_root() / "dev"
 
 
+def get_rc_x509_build_path():
+    """Where `dda inv` stages libdd-rc's static library for the cgo build.
+
+    A build directory in the checkout, like rtloader's, so the build-only inputs
+    never land in an install tree.
+    """
+    return get_repo_root() / "dev" / "rc-x509"
+
+
 def get_repo_root():
     """
     Get the root of the repository, where the .git directory is.
@@ -293,10 +302,14 @@ def get_build_flags(
     headless_mode=False,
     arch: Arch | None = None,
     include_python: bool = False,
+    include_rc_x509: bool = False,
     target_platform: str | None = None,
 ):
     """
     Build the common value for both ldflags and gcflags, and return an env accordingly.
+
+    include_rc_x509 links the Remote Config x509 client's native library, whose
+    static archive is staged under get_rc_x509_build_path()'s lib/.
 
     We need to invoke external processes here so this function need the
     Context object.
@@ -381,6 +394,21 @@ def get_build_flags(
     if sys.platform == 'linux' and target_platform == "win32":
         # fake the minimum windows version
         env['CGO_CFLAGS'] = env['CGO_CFLAGS'] + " -D_WIN32_WINNT=0x0A00"
+
+    if include_rc_x509:
+        # The libdd-rc Go module ships the header, so only the library is staged.
+        rc_x509_ldflags = f" -L{os.path.join(get_rc_x509_build_path(), 'lib')}"
+        if target_platform == 'win32':
+            # The Rust library needs MinGW's libgcc unwinder, which needs
+            # winpthread, and both would otherwise link as DLLs the Agent doesn't
+            # ship. Link just those statically, as rustc does for a static
+            # windows-gnu binary. They must follow -lrc_x509_ffi, so they go in
+            # -extldflags, which Go appends after every cgo LDFLAGS (CGO_LDFLAGS
+            # comes before them). Keep rc_x509_ffi_cc's linkopts in
+            # deps/libdd_rc/BUILD.bazel in sync.
+            # TODO(agent-build): drop with the invoke build once the Agent builds with Bazel.
+            extldflags += "-static-libgcc -lgcc_eh -l:libpthread.a "
+        env['CGO_LDFLAGS'] = env.get('CGO_LDFLAGS', os.environ.get('CGO_LDFLAGS', '')) + rc_x509_ldflags
 
     # if `static` was passed ignore setting rpath, even if `embedded_path` was passed as well
     if static:
