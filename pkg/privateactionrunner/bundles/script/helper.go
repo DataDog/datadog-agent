@@ -24,7 +24,7 @@ func buildEnv(allowedEnvVars []string) []string {
 }
 
 func NewShellScriptCommand(ctx context.Context, scriptFile string, args []string) (*exec.Cmd, error) {
-	cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", scriptFile}, args...)...)
+	cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{scriptFile}, args...)...)
 	cmd.Env = buildEnv(nil)
 	return cmd, nil
 }

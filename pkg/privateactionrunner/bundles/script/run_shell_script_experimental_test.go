@@ -43,3 +43,26 @@ func TestShellScriptHandlerExecutionErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestShellScriptHandlerOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		args         []interface{}
+		wantStdout   string
+	}{
+		{name: "script file has no group or other permissions", script: `ls -l "$0" | cut -c5-10`, wantStdout: "------"},
+		{name: "args are passed to the script", script: `printf '%s|' "$@"`, args: []interface{}{"a b", "c"}, wantStdout: "a b|c|"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &types.Task{}
+			task.Data.Attributes = &types.Attributes{Inputs: map[string]interface{}{
+				"script": tc.script, "args": tc.args,
+			}}
+			output, err := NewRunShellScriptHandler().Run(context.Background(), task, nil)
+			require.NoError(t, err)
+			out := output.(*RunShellScriptOutputs)
+			require.Equal(t, 0, out.ExitCode)
+			require.Equal(t, tc.wantStdout, out.Stdout)
+		})
+	}
+}
