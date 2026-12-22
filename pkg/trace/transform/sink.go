@@ -35,6 +35,8 @@ type spanSink interface {
 	// meta returns the Meta value of k and whether k is present in Meta.
 	meta(k string) (string, bool)
 	setMeta(k, v string)
+	// setMetaIfEmpty sets Meta[k] = v if k is not present in MetaStruct and Meta[k] is empty.
+	setMetaIfEmpty(k, v string)
 	// metric returns the Metrics value of k and whether k is present in Metrics.
 	metric(k string) (float64, bool)
 	setMetric(k string, v float64)
@@ -93,6 +95,16 @@ func (s *pbSpanSink) setMeta(k, v string) {
 		s.Meta = make(map[string]string)
 	}
 	s.Meta[k] = v
+}
+
+func (s *pbSpanSink) setMetaIfEmpty(k, v string) {
+	if _, ok := s.MetaStruct[k]; ok {
+		return
+	}
+	if s.Meta[k] != "" {
+		return
+	}
+	s.setMeta(k, v)
 }
 
 func (s *pbSpanSink) metric(k string) (float64, bool) {
