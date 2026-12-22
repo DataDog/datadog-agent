@@ -86,6 +86,21 @@ func TestTCProbesOrder(t *testing.T) {
 	}
 }
 
+func TestIsStaleLegacyFilterOurs(t *testing.T) {
+	// 4194305 is above PID_MAX_LIMIT
+	for name, stale := range map[string]bool{
+		"classifier_egress_security_classifier_egress_2_4026531840_4194305":              true,
+		"classifier_egress_security_classifier_raw_packet_egress_2_4026531840_4194305":   true,
+		"classifier_ingress_security_classifier_ingress_2_4026531840_4194305":            true,
+		"classifier_ingress_security_classifier_raw_packet_ingress_2_4026531840_4194305": true,
+		"classifier_egress_security_classifier_egress_2_4026531840_1":                    false,
+		"cil_to_netdev-eth0":       false,
+		"stale_classifier_4194305": false,
+	} {
+		assert.Equal(t, stale, isStaleLegacyFilterOurs(name), name)
+	}
+}
+
 func TestSendTCProgramsStats(t *testing.T) {
 	tcr := NewResolver(testConfig(true))
 	tcr.programs[ProgramKey{FuncName: "classifier_egress", IfIndex: 1}] = programEntry{attachMode: manager.TCAttachModeTCX}
