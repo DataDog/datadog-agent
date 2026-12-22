@@ -12,7 +12,6 @@ telemetry.checks: '*'
 
 dogstatsd_socket: '/tmp/dsd.socket'
 
-
 # Tag stripping is only applied when ADP is enabled unless this is turned off.
 metric_tag_filterlist_adp_only: false
 
