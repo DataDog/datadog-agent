@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build kubeapiserver
-
 package redact
 
 import (
@@ -572,6 +570,18 @@ func getScrubCases() map[string]struct {
 			expected: v1.Container{
 				Command: []string{},
 				Args:    []string{},
+			},
+		},
+		"command that grows when lowercased": {
+			input:    v1.Container{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword"}, Args: []string{"hunter2"}},
+			expected: v1.Container{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword"}, Args: []string{"********"}},
+		},
+		"probe command that grows when lowercased": {
+			input: v1.Container{
+				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}}},
+			},
+			expected: v1.Container{
+				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}}},
 			},
 		},
 		"non sensitive CLI": {

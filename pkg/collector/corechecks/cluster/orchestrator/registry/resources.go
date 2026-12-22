@@ -64,6 +64,7 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogpodautoscalerclusterprofiles", "v1alpha2", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogagents", "v2alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoginstrumentations", "v1alpha1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoggenericresources", "v1alpha1", enabledBy(ootbEnabled)),
 
 		// Argo resources
 		resource(orchestrator.K8sCR, ArgoAPIGroup, "rollouts", "v1alpha1", enabledBy(ootbEnabled)),
@@ -105,6 +106,11 @@ func resourceRegistry() []Resource {
 
 		// KubeAI resources
 		resource(orchestrator.K8sCR, KubeAIAPIGroup, "models", "v1", enabledBy(ootbEnabled)),
+
+		// Dynamic Resource Allocation resources
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceclaims", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "resourceslices", "v1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DRAAPIGroup, "deviceclasses", "v1", enabledBy(ootbEnabled)),
 
 		// KServe resources
 		resource(orchestrator.K8sCR, KServeAPIGroup, "clusterstoragecontainers", "v1alpha1", enabledBy(ootbEnabled)),
