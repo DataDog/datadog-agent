@@ -70,5 +70,6 @@ func (v *windowsStatusSuite) TestChecksMetadataWindows() {
 }
 
 func (v *windowsStatusSuite) TestDefaultInstallStatus() {
-	v.testDefaultInstallStatus(nil, []string{"Status: Not running or unreachable"}, false)
+	// ADP needs process_manager.enabled on Windows, which a default install does not set.
+	v.testDefaultInstallStatus(nil, []string{"Status: Not running or unreachable"}, false, false)
 }
