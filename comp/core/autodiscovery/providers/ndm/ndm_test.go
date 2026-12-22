@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
 	ndmsnmp "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/snmp"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -191,4 +192,41 @@ func TestADocumentWhoseInstancesAreAllUnresolvableSchedulesNothingAndErrors(t *t
 
 	errs := p.GetConfigErrors()
 	require.Contains(t, errs, path)
+}
+
+func TestRefreshSchedulesADeviceOnceItsCredentialArrives(t *testing.T) {
+	cfg := newTestConfig(t)
+	logComp := logmock.New(t)
+	p, err := NewProvider(logComp, []handler.Handler{ndmsnmp.NewHandler(cfg, logComp)})
+	require.NoError(t, err)
+
+	ch := p.Stream(context.Background())
+	const path = "datadog/2/NDM_CONFIG/ndm-1/config"
+	p.Update(map[string]state.RawConfig{path: rawConfig(`{"snmp":{"instances":[
+		{"ip_address":"10.0.0.2","cred_id":"id-new"}
+	]}}`)}, newRecorder().callback)
+	assert.Empty(t, drain(t, ch), "the device waits for its credential")
+	require.Contains(t, p.GetConfigErrors(), path)
+
+	require.NoError(t, credentials.NewStore(cfg).Save([]credentials.Credential{
+		{ID: "id-new", Name: "cred-new", SNMPVersion: "2c", CommunityString: "private"},
+	}))
+	p.Refresh()
+
+	changes := drain(t, ch)
+	require.Len(t, changes, 1)
+	require.Len(t, changes[0].Schedule, 1)
+	assert.Contains(t, string(changes[0].Schedule[0].Instances[0]), "community_string: private")
+	assert.Empty(t, p.GetConfigErrors())
+}
+
+func TestRefreshBeforeAnyUpdateEmitsNothing(t *testing.T) {
+	cfg := newTestConfig(t)
+	logComp := logmock.New(t)
+	p, err := NewProvider(logComp, []handler.Handler{ndmsnmp.NewHandler(cfg, logComp)})
+	require.NoError(t, err)
+
+	ch := p.Stream(context.Background())
+	p.Refresh()
+	assert.Empty(t, drain(t, ch))
 }

@@ -57,6 +57,8 @@ type Dependencies struct {
 	RCService     option.Option[rcservice.Component]
 	Factory       rcx509client.ClientFactory `optional:"true"`
 	DelegatedAuth delegatedauth.Component
+	// SecretsHandlers are the products' RC secrets delivery handlers.
+	SecretsHandlers []rcx509client.SecretsHandler `group:"rcx509SecretsHandler"`
 }
 
 // Provides defines the output of the x509 client component.
@@ -121,6 +123,11 @@ func New(deps Dependencies) Provides {
 			placeholderKeys{},
 			deps.Logger,
 		).prepare
+		for _, handler := range deps.SecretsHandlers {
+			if handler.URI != "" && handler.Handle != nil {
+				clientConfig.SecretsHandlers = append(clientConfig.SecretsHandlers, handler)
+			}
+		}
 	}
 
 	comp.factory = deps.Factory

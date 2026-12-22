@@ -60,6 +60,23 @@ type ClientConfig struct {
 	// PrepareSecretDelivery, when set, is registered as the handler for the RC
 	// secrets SecretsService/PrepareSecretDelivery RPC.
 	PrepareSecretDelivery func(ctx context.Context, correlationID uint64, payload []byte) ([]byte, error)
+
+	// SecretsHandlers are registered with PrepareSecretDelivery.
+	SecretsHandlers []SecretsHandler
+}
+
+// SecretsHandlerGroup is the Fx value group products provide their
+// SecretsHandler in.
+const SecretsHandlerGroup = `group:"rcx509SecretsHandler"`
+
+// SecretsHandler is a product's handler for the Magic Tunnel RPC rc-secrets
+// delivers its secrets to. A component provides it in SecretsHandlerGroup; a
+// zero value registers nothing.
+type SecretsHandler struct {
+	// URI is the RPC, as <package>.<Service>/<Method>.
+	URI string
+	// Handle receives the RPC's request, whose field 1 holds the secrets.
+	Handle func(ctx context.Context, correlationID uint64, payload []byte) ([]byte, error)
 }
 
 // ClientFactory constructs an x509 client.

@@ -50,8 +50,8 @@ func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 	// each handler is registered once, by the first client, and serves every
 	// client created after it (e.g. when the org status turns the client off
 	// and on again).
-	var registerPing, registerPrepare sync.Once
-	var registerPingErr, registerPrepareErr error
+	var registerPing, registerPrepare, registerSecretsHandlers sync.Once
+	var registerPingErr, registerPrepareErr, registerSecretsHandlersErr error
 
 	return func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
 		client, err := rcx509.NewClient(
@@ -88,6 +88,20 @@ func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 			if registerPrepareErr != nil {
 				_ = client.Close()
 				return nil, fmt.Errorf("register x509 secret preparation handler: %w", registerPrepareErr)
+			}
+
+			registerSecretsHandlers.Do(func() {
+				for _, handler := range config.SecretsHandlers {
+					if registerSecretsHandlersErr = client.RegisterHandler(handler.URI, handler.Handle); registerSecretsHandlersErr != nil {
+						registerSecretsHandlersErr = fmt.Errorf("%s: %w", handler.URI, registerSecretsHandlersErr)
+						return
+					}
+					logger.Infof("remote config x509 secrets handler enabled for %s", handler.URI)
+				}
+			})
+			if registerSecretsHandlersErr != nil {
+				_ = client.Close()
+				return nil, fmt.Errorf("register x509 secrets handler: %w", registerSecretsHandlersErr)
 			}
 		}
 

@@ -12,6 +12,7 @@ import (
 
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
 	ndmdisco "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/discovery"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
 	ndmsnmp "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/snmp"
@@ -22,6 +23,7 @@ import (
 	rcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	ndmdiscovery "github.com/DataDog/datadog-agent/comp/ndmdiscovery/def"
 	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
+	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -47,6 +49,8 @@ type Provides struct {
 
 	Listener rctypes.ListenerProvider
 	Devices  option.Option[rcconfig.Component]
+	// SecretsHandler receives the SNMP credentials delivered through RC secrets.
+	SecretsHandler rcx509client.SecretsHandler `group:"rcx509SecretsHandler"`
 }
 
 // NewComponent registers the provider and returns its Remote Configuration listener.
@@ -91,5 +95,6 @@ func newListener(lc compdef.Lifecycle, cfg config.Component, logComp log.Compone
 		data.ProductNDMConfig: provider.Update,
 	}
 	out.Devices = option.New[rcconfig.Component](provider)
+	out.SecretsHandler = newSecretsHandler(credentials.NewStore(cfg), provider, logComp)
 	return out, nil
 }

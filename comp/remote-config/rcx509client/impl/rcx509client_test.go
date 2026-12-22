@@ -428,3 +428,42 @@ func TestOldClientDoesNotFailItsReplacement(t *testing.T) {
 
 	require.NoError(t, comp.closeClient(context.Background()))
 }
+
+func TestSecretsHandlersAreRegisteredOnlyWithSecrets(t *testing.T) {
+	handler := rcx509client.SecretsHandler{
+		URI:    "rc.x509.magic_tunnel.team.secrets.v1.TeamSecretsService/DeliverSecrets",
+		Handle: func(context.Context, uint64, []byte) ([]byte, error) { return nil, nil },
+	}
+
+	for name, tc := range map[string]struct {
+		secretsEnabled bool
+		want           []string
+	}{
+		"secrets enabled":  {secretsEnabled: true, want: []string{handler.URI}},
+		"secrets disabled": {secretsEnabled: false, want: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var gotConfig rcx509client.ClientConfig
+			deps, _ := newDependencies(t, map[string]interface{}{
+				enabledSetting:        true,
+				secretsEnabledSetting: tc.secretsEnabled,
+			}, func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
+				gotConfig = config
+				return newFakeClient(), nil
+			})
+			// A component that does not deliver secrets provides a zero handler.
+			deps.SecretsHandlers = []rcx509client.SecretsHandler{handler, {}}
+
+			provided := New(deps)
+			require.Equal(t, rcx509client.StateInitialized, provided.Comp.State())
+			_, err := provided.Comp.(*component).factory(provided.Comp.(*component).config)
+			require.NoError(t, err)
+
+			var uris []string
+			for _, h := range gotConfig.SecretsHandlers {
+				uris = append(uris, h.URI)
+			}
+			require.Equal(t, tc.want, uris)
+		})
+	}
+}
