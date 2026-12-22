@@ -8,6 +8,7 @@
 package agentimpl
 
 import (
+	"errors"
 	"expvar"
 	"fmt"
 	"strings"
@@ -178,14 +179,14 @@ func endpointRoutingTargets(cfg model.Reader, endpoints *config.Endpoints) ([]ro
 func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, diagnosticMessageReceiver *diagnostic.BufferedMessageReceiver, destinationsCtx *client.DestinationsContext) (pipeline.Provider, error) {
 	if config.HasEndpointOTTLSelectors(a.config) {
 		if !a.endpoints.UseHTTP || a.endpoints.UseProto || a.config.GetBool("multi_region_failover.enabled") || a.config.GetBool("vector.logs.enabled") || a.config.GetBool("observability_pipelines_worker.logs.enabled") {
-			return nil, fmt.Errorf("OTTL endpoint selectors require normal HTTP Logs delivery without MRF or Observability Pipelines")
+			return nil, errors.New("OTTL endpoint selectors require normal HTTP Logs delivery without MRF or Observability Pipelines")
 		}
 		targets, selector, err := endpointRoutingTargets(a.config, a.endpoints)
 		if err != nil {
 			return nil, err
 		}
 		if len(targets) == 0 {
-			return nil, fmt.Errorf("no Logs endpoint selector resolved to a configured destination")
+			return nil, errors.New("no Logs endpoint selector resolved to a configured destination")
 		}
 		return pipeline.NewRoutedProvider(pipeline.RoutedOptions{
 			NumberOfPipelines: a.config.GetInt("logs_config.pipelines"),

@@ -757,8 +757,8 @@ func (s *Launcher) restartTailerAfterFileRotation(oldTailer *tailer.Tailer, file
 	log.Info("Log rotation happened to ", file.Path)
 	oldTailer.StopAfterFileRotation()
 
-	// Remove the rotated tailer from the active container so a fresh tailer can
-	// be created for the new file while this one finishes draining the old file.
+	// Track the draining tailer even if the replacement cannot start.
+	s.rotatedTailers = append(s.rotatedTailers, oldTailer)
 	s.tailers.Remove(oldTailer)
 
 	oldRegexPattern := oldTailer.GetDetectedPattern()
@@ -771,9 +771,6 @@ func (s *Launcher) restartTailerAfterFileRotation(oldTailer *tailer.Tailer, file
 		return false
 	}
 
-	// Since newTailer and oldTailer share the same ID, tailers.Add will replace the old tailer.
-	// We will keep track of the rotated tailer until it is finished.
-	s.rotatedTailers = append(s.rotatedTailers, oldTailer)
 	s.tailers.Add(newTailer)
 
 	return true

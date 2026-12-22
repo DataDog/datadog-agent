@@ -1874,6 +1874,47 @@ func (f *sequentialHandoffFixture) rotate(content string) {
 	require.NoError(f.t, rotated.Sync())
 }
 
+type failReplacementBindProvider struct {
+	pipeline.Provider
+	output chan *message.Message
+	binds  int
+}
+
+func (p *failReplacementBindProvider) BindSource(string) (chan *message.Message, func(), error) {
+	p.binds++
+	if p.binds > 1 {
+		return nil, nil, errors.New("no room for another source input")
+	}
+	return p.output, func() {}, nil
+}
+
+func TestFailedRotationBindKeepsDrainingTailerTracked(t *testing.T) {
+	fixture := newSequentialHandoffFixture(t, false, types.FingerprintStrategyLineChecksum, "")
+	launcher := fixture.launcher
+	provider := &failReplacementBindProvider{
+		Provider: launcher.pipelineProvider,
+		output:   make(chan *message.Message, 10),
+	}
+	launcher.pipelineProvider = provider
+	fixture.write("hello world\n")
+	fixture.scan()
+	oldTailer, found := launcher.tailers.Get(getScanKey(fixture.path, fixture.logSources[0]))
+	require.True(t, found)
+	t.Cleanup(oldTailer.Stop)
+
+	fixture.rotate("hello again\n")
+	files := launcher.fileProvider.FilesToTail(context.Background(), launcher.validatePodContainerID, launcher.activeSources, launcher.registry)
+	require.Len(t, files, 1)
+	require.False(t, launcher.restartTailerAfterFileRotation(oldTailer, files[0]))
+
+	require.Equal(t, 2, provider.binds)
+	require.Zero(t, launcher.tailers.Count())
+	require.Len(t, launcher.rotatedTailers, 1)
+	require.Same(t, oldTailer, launcher.rotatedTailers[0])
+	launcher.cleanup()
+	require.True(t, oldTailer.IsFinished())
+}
+
 func TestSequentialHandoffDefersReplacementUntilRotatedTailerFinishes(t *testing.T) {
 	fixture := newSequentialHandoffFixture(t, true, types.FingerprintStrategyLineChecksum, "")
 	launcher := fixture.launcher

@@ -47,10 +47,11 @@ type registrySaverWithInitialBookmark struct {
 	registry        auditor.Registry
 	identifier      string
 	currentBookmark string
+	seedOnly        bool
 }
 
 func (s *registrySaverWithInitialBookmark) Save(bookmarkXML string) error {
-	if s.registry != nil {
+	if !s.seedOnly || s.currentBookmark == "" {
 		s.registry.SetOffset(s.identifier, bookmarkXML)
 	}
 	// Update internal bookmark so subsequent Load() calls return the updated value
@@ -206,11 +207,9 @@ func (t *Tailer) tail(ctx context.Context, bookmark string) {
 		registry:        t.registry,
 		identifier:      t.Identifier(),
 		currentBookmark: bookmark,
-	}
-	if t.releaseOutput != nil {
-		// The subscription can keep a bookmark for reconnects. Only the
-		// routed auditor may persist the bookmark for restart.
-		bookmarkSaver.registry = nil
+		// Routed subscriptions may save their starting position. Only the
+		// routed auditor may advance the persisted bookmark after that.
+		seedOnly: t.releaseOutput != nil,
 	}
 	opts = append(opts, evtsubscribe.WithBookmarkSaver(bookmarkSaver))
 

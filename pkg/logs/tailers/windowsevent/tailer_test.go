@@ -274,6 +274,47 @@ func (s *ReadEventsSuite) TestBookmarkNewTailer() {
 	// if tailer started from bookmark correctly, there should only be s.numEvents
 }
 
+func (s *ReadEventsSuite) TestRoutedTailerResumesFromInitialBookmark() {
+	api := s.ti.API()
+	config := Config{ChannelPath: s.channelPath}
+	registry := auditormock.NewMockAuditor()
+	output := make(chan *message.Message, 16)
+	start := func() *Tailer {
+		source := sources.NewLogSource("", &logconfig.LogsConfig{})
+		tailer := NewTailer(api, source, &config, output, registry, publishermetadatacache.New(api))
+		tailer.BindOutput(output, func() {})
+		tailer.Start()
+		return tailer
+	}
+
+	s.Require().NoError(s.ti.GenerateEvents(s.eventSource, 1))
+	var baseline string
+	var identifier string
+	func() {
+		tailer := start()
+		defer tailer.Stop()
+		s.Require().Eventually(tailer.source.Status().IsSuccess, 5*time.Second, 20*time.Millisecond)
+		identifier = tailer.Identifier()
+		baseline = registry.GetOffset(identifier)
+		s.Require().Contains(baseline, "RecordId=")
+		s.Require().Empty(output)
+	}()
+
+	s.Require().NoError(s.ti.GenerateEvents(s.eventSource, 2))
+	tailer := start()
+	defer tailer.Stop()
+	deadline := time.After(5 * time.Second)
+	for range 2 {
+		select {
+		case msg := <-output:
+			s.Require().NotEqual(baseline, msg.Origin.Offset)
+		case <-deadline:
+			s.T().Fatal("tailer did not read events from the initial bookmark")
+		}
+	}
+	s.Require().Equal(baseline, registry.GetOffset(identifier), "only the routed auditor can advance delivery progress")
+}
+
 // TestInitialBookmarkSeeding verifies the fix for the amnesia bug:
 // When a tailer starts with no bookmark, it creates an initial bookmark
 // from the most recent event and saves it immediately, even if no events

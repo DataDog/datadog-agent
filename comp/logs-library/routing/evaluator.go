@@ -5,9 +5,7 @@
 
 package routing
 
-import (
-	"github.com/DataDog/datadog-agent/pkg/logs/message"
-)
+import "github.com/DataDog/datadog-agent/pkg/logs/message"
 
 // RecordView provides read-only access to a processed log record before rendering
 // and encoding. LocalTags returns unfiltered local Agent tags, including tags that

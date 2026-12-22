@@ -2,10 +2,11 @@
 
 An HTTP Logs endpoint can select records with an OTTL condition. The Agent applies common drops and masks first. A filtered endpoint matches only when its condition returns `true`. An error skips that endpoint and increments `LogsEndpointSelectorFailures`.
 
-Keep the existing URL, credentials, and reliability settings. Add a selector to the extra endpoint it controls:
+Keep the existing URL, credentials, and reliability settings. Set `force_use_http: true` when you add endpoints. Without it, the Agent can select TCP, which does not support selectors.
 
 ```yaml
 logs_config:
+  force_use_http: true
   additional_endpoints:
     - host: agent-http-intake.logs.us5.datadoghq.com
       api_key: ENC[us5_logs_api_key]

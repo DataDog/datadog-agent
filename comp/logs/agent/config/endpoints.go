@@ -8,6 +8,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -174,7 +175,7 @@ func PrimaryEndpointSelector(cfg model.Reader) (string, bool, error) {
 	block, _ := endpointSelectorObject(cfg.Get(primaryEndpointSelectorKey))
 	selector := (unmarshalEndpoint{Experimental: block["experimental"]}).selectorConfig()
 	if selector == nil {
-		return "", true, fmt.Errorf("primary_endpoint must contain experimental.include_if")
+		return "", true, errors.New("primary_endpoint must contain experimental.include_if")
 	}
 	return (Endpoint{selector: selector}).OTTLSelector()
 }
@@ -186,11 +187,11 @@ func (e Endpoint) OTTLSelector() (string, bool, error) {
 	}
 	block, ok := endpointSelectorObject(e.selector.value)
 	if !ok {
-		return "", true, fmt.Errorf("include_if must be an object with an ottl string")
+		return "", true, errors.New("include_if must be an object with an ottl string")
 	}
 	expression, ok := block["ottl"].(string)
 	if !ok || len(block) != 1 {
-		return "", true, fmt.Errorf("include_if must contain only an ottl string")
+		return "", true, errors.New("include_if must contain only an ottl string")
 	}
 	return expression, true, nil
 }

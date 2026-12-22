@@ -150,6 +150,7 @@ dd_agent_go_test(
         "//pkg/logs/sources",
         "//pkg/logs/status",
         "//pkg/logs/tailers",
+        "//pkg/logs/types",
         "//pkg/util/fxutil",
         "//pkg/util/option",
         "//pkg/util/testutil",

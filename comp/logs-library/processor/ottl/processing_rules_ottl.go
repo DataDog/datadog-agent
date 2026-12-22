@@ -303,11 +303,11 @@ func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSe
 	}
 	keys := path.Keys()
 	if path.Next() != nil || len(keys) == 0 || len(keys) > 2 {
-		return nil, fmt.Errorf("invalid Agent metadata path")
+		return nil, errors.New("invalid Agent metadata path")
 	}
 	field, err := keys[0].String(context.Background(), nil)
 	if err != nil || field == nil {
-		return nil, fmt.Errorf("expected a literal Agent metadata field")
+		return nil, errors.New("expected a literal Agent metadata field")
 	}
 	var get func(context.Context, *OTTLContext) (any, error)
 	switch {
@@ -318,7 +318,7 @@ func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSe
 	case *field == "tags" && len(keys) == 2:
 		tag, err := keys[1].String(context.Background(), nil)
 		if err != nil || tag == nil {
-			return nil, fmt.Errorf("expected a literal Agent tag")
+			return nil, errors.New("expected a literal Agent tag")
 		}
 		get = func(_ context.Context, c *OTTLContext) (any, error) {
 			if c.loadTags != nil {
@@ -333,10 +333,10 @@ func parseEndpointPath(path upstreamottl.Path[*OTTLContext]) (upstreamottl.GetSe
 			return false, nil
 		}
 	default:
-		return nil, fmt.Errorf("unsupported Agent metadata field")
+		return nil, errors.New("unsupported Agent metadata field")
 	}
 	return &ottlPath{get: get, set: func(context.Context, *OTTLContext, any) error {
-		return fmt.Errorf("Agent metadata is read-only")
+		return errors.New("Agent metadata is read-only")
 	}}, nil
 }
 
