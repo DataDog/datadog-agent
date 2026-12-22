@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
@@ -737,7 +739,7 @@ func TestDefaultProviderConfigForOIDCFromEnv(t *testing.T) {
 }
 
 func TestOIDCDirectiveRegistersInstanceWithTokenFile(t *testing.T) {
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   oidc:
@@ -750,7 +752,7 @@ additional_endpoints:
 	ConfigureDelegatedAuthEndpoints(context.Background(), config, rec)
 	require.Len(t, rec.recorded, 1)
 	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
-	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/var/run/secrets/datadog/token"}, rec.recorded[0].ProviderConfig)
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/var/run/secrets/datadog/token")}, rec.recorded[0].ProviderConfig)
 }
 
 func TestOIDCDirectiveRejectsMissingOrMismatchedConfig(t *testing.T) {
@@ -822,6 +824,20 @@ func TestOIDCTokenFileFor(t *testing.T) {
 	}
 }
 
+// absPath gives a Unix-style test path a drive on Windows, where filepath.IsAbs requires one.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
+// oidcConfFromYAML is confFromYAML with every "key: /path" value made absolute on this OS.
+func oidcConfFromYAML(t *testing.T, yaml string) pkgconfigmodel.BuildableConfig {
+	t.Helper()
+	return confFromYAML(t, strings.ReplaceAll(yaml, ": /", ": "+absPath("/")))
+}
+
 func captureErrorLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var output bytes.Buffer
@@ -847,7 +863,7 @@ func oidcProviderConfigsByOrg(rec *recordingComponent) map[string]common.Provide
 
 func TestOIDCInstancesUseTheirOrgTokenFile(t *testing.T) {
 	output := captureErrorLogs(t)
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   org_uuid: org-uuid-1
@@ -869,15 +885,15 @@ logs_config:
 
 	require.Len(t, rec.recorded, 3)
 	byOrg := oidcProviderConfigsByOrg(rec)
-	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/default"}, byOrg["org-uuid-1"])
-	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/org-2"}, byOrg["org-uuid-2"])
-	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/org-2"}, byOrg["ORG-UUID-2"])
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/default")}, byOrg["org-uuid-1"])
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-2")}, byOrg["org-uuid-2"])
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-2")}, byOrg["ORG-UUID-2"])
 	assert.Empty(t, output.String(), "orgs with their own token files do not conflict")
 }
 
 func TestOIDCSharedTokenFileLogsOneErrorAndKeepsInstances(t *testing.T) {
 	output := captureErrorLogs(t)
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   org_uuid: org-uuid-1
@@ -927,7 +943,7 @@ additional_endpoints:
 
 func TestOIDCLateDirectiveConflictingWithPrimaryOrgLogsError(t *testing.T) {
 	output := captureErrorLogs(t)
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   org_uuid: org-uuid-1
@@ -945,17 +961,17 @@ delegated_auth:
 func TestOIDCDirectiveWithoutTokenFileForItsOrg(t *testing.T) {
 	directive, ok := parseDelaDirective("DELA[org-uuid-2, oidc]")
 	require.True(t, ok)
-	_, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-1": "/tokens/org-1"}})
+	_, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-1": absPath("/tokens/org-1")}})
 	assert.ErrorContains(t, err, "requires a token file for the org")
 
-	cfg, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-2": "/tokens/org-2"}})
+	cfg, err := providerConfigForDirective(directive, &cloudauthconfig.OIDCProviderConfig{TokenFiles: map[string]string{"org-uuid-2": absPath("/tokens/org-2")}})
 	require.NoError(t, err)
-	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/tokens/org-2"}, cfg)
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-2")}, cfg)
 }
 
 func TestOIDCPrimaryWithoutTokenFileForItsOrgIsSkipped(t *testing.T) {
 	output := captureErrorLogs(t)
-	config := confFromYAML(t, `
+	config := oidcConfFromYAML(t, `
 delegated_auth:
   provider: oidc
   org_uuid: org-uuid-1
