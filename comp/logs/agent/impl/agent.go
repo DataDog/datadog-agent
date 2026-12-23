@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/pipeline"
+	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
 	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	agent "github.com/DataDog/datadog-agent/comp/logs/agent/def"
@@ -40,6 +41,7 @@ import (
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	integrationsimpl "github.com/DataDog/datadog-agent/comp/logs/integrations/impl"
 	"github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
+	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers"
@@ -94,6 +96,7 @@ type Provides struct {
 	StatusProvider statusComponent.InformationProvider
 	LogsReciever   option.Option[integrations.Component]
 	APIStreamLogs  api.AgentEndpointProvider
+	RCListener     rctypes.ListenerProvider
 }
 
 // logAgent represents the data pipeline that collects, decodes,
@@ -170,7 +173,7 @@ func NewComponent(deps Requires) Provides {
 			hostname:           deps.Hostname,
 			started:            atomic.NewUint32(status.StatusNotStarted),
 			auditor:            deps.Auditor,
-			sources:            sources.NewLogSources(),
+			sources:            sources.NewLogSources(ottl.PrepareSource),
 			services:           service.NewServices(),
 			tracker:            tailers.NewTailerTracker(),
 			flarecontroller:    flareController.NewFlareController(),
@@ -187,7 +190,15 @@ func NewComponent(deps Requires) Provides {
 			OnStop:  logsAgent.stop,
 		})
 
+		var rcListener rctypes.ListenerProvider
+		if config.QuotaEnforcementEnabled(deps.Config) {
+			qm := newQuotaManager(deps.Log, deps.Hostname)
+			deps.Lc.Append(compdef.Hook{OnStop: qm.stop})
+			rcListener = qm.rcListener()
+		}
+
 		return Provides{
+			RCListener:     rcListener,
 			Comp:           option.New[agent.Component](logsAgent),
 			StatusProvider: statusComponent.NewInformationProvider(NewStatusProvider()),
 			FlareProvider:  flaretypes.NewProvider(logsAgent.flarecontroller.FillFlare),
@@ -285,7 +296,7 @@ func (a *logAgent) configureAgent() ([]*config.ProcessingRule, *tagfilter.Filter
 	}
 
 	// setup global processing rules
-	processingRules, err := config.GlobalProcessingRules(a.config)
+	processingRules, err := ottl.GlobalProcessingRules(a.config)
 	if err != nil {
 		message := fmt.Sprintf("Invalid processing rules: %v", err)
 		status.AddGlobalError(invalidProcessingRules, message)

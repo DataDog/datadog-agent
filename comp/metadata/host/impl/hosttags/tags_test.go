@@ -23,6 +23,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/inventory/systeminfo"
+	"github.com/DataDog/datadog-agent/pkg/util/cache"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/azure"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/gce"
@@ -212,6 +213,29 @@ func TestGetOmitsInfraModeTag(t *testing.T) {
 	// Cached full set must still serve includeInfraMode=true callers.
 	cachedWithMark := Get(ctx, true, mockConfig, true)
 	assert.Contains(t, cachedWithMark.System, "infra_mode:cloud_cost_only")
+}
+
+func TestGetCached(t *testing.T) {
+	mockConfig, ctx := setupTest(t)
+	cache.Cache.Delete(tagsCacheKey)
+	t.Cleanup(func() { cache.Cache.Delete(tagsCacheKey) })
+	getProvidersDefinitionsFunc = func(context.Context, model.Reader) map[string]*providerDef {
+		t.Fatal("GetCached must not collect tags")
+		return nil
+	}
+	_, ok := GetCached(false)
+	assert.False(t, ok)
+
+	getProvidersDefinitionsFunc = getProvidersDefinitions
+	mockConfig.SetInTest("tags", []string{"tag1:value1"})
+	mockConfig.SetInTest("infrastructure_mode", "cloud_cost_only")
+	Get(ctx, false, mockConfig, true)
+
+	withMark, ok := GetCached(true)
+	assert.True(t, ok)
+	assert.Contains(t, withMark.System, "infra_mode:cloud_cost_only")
+	withoutMark, _ := GetCached(false)
+	assert.Equal(t, []string{"tag1:value1"}, withoutMark.System)
 }
 
 func TestGetWithEUDM(t *testing.T) {

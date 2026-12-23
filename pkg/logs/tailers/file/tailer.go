@@ -78,6 +78,8 @@ type Tailer struct {
 	// is called once for each log message.
 	tagProvider tag.Provider
 
+	tagSnapshots *message.TagSnapshotter
+
 	// outputChan is the channel to which fully-decoded messages are written.
 	outputChan chan *message.Message
 
@@ -214,6 +216,7 @@ func NewTailer(opts *TailerOptions) *Tailer {
 		outputChan:                   opts.OutputChan,
 		decoder:                      opts.Decoder,
 		tagProvider:                  tagProvider,
+		tagSnapshots:                 message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		lastReadOffset:               atomic.NewInt64(0),
 		decodedOffset:                atomic.NewInt64(0),
 		sleepDuration:                opts.SleepDuration,
@@ -514,7 +517,8 @@ func (t *Tailer) forwardMessages() {
 		if !output.HasContent() {
 			continue
 		}
-		origin := message.NewOrigin(t.file.Source.UnderlyingSource())
+		source := t.file.Source.UnderlyingSource()
+		origin := message.NewOrigin(source)
 		if !rotated {
 			origin.Identifier = t.Identifier()
 		}
@@ -528,7 +532,7 @@ func (t *Tailer) forwardMessages() {
 		copy(tags, t.tags)
 		tags = append(tags, providerTags...)
 		tags = append(tags, output.ParsingExtra.Tags...)
-		origin.SetTags(tags)
+		origin.SetTagsWithSnapshot(tags, t.tagSnapshots.Get(source, t.tags, providerTags), tags[len(t.tags)+len(providerTags):])
 
 		// Enrich the decoder output with the file-tailer origin.
 		// This mutates in-place to preserve the message's content state

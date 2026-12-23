@@ -4,7 +4,14 @@ security:
     Process argument scrubbing now hides the values of the kubelet flags
     ``--manifest-url`` and ``--manifest-url-header``, which can hold
     credentials. Process discovery, Live Processes and Workload Protection
-    sent them as given. A value is hidden up to its first space, so the
-    credential of an ``Authorization:Bearer <token>`` header stays visible.
-    Set ``staticPodURLHeader`` in the kubelet configuration file to keep it
-    off the command line.
+    sent them unredacted. On Linux, Live Processes and process discovery
+    hide the whole value when the kubelet receives the flag as its own
+    argument. Workload Protection hides a value up to its first space, as
+    do Live Processes and process discovery on Windows, so they show the
+    token of an ``Authorization:Bearer <token>`` header. On Windows, a
+    value that opens with a quote is hidden up to its closing
+    quote, and the value of a flag inside quotes, as in
+    ``"--manifest-url-header=<headers>"``, stays visible. To keep
+    credentials off the command line, move the URL to ``staticPodURL``
+    and every header to ``staticPodURLHeader`` in the kubelet
+    configuration file, and remove both flags.

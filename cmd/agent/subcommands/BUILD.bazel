@@ -43,5 +43,6 @@ go_library(
         "//cmd/agent/subcommands/version",
         "//cmd/agent/subcommands/workloadfilterlist",
         "//cmd/agent/subcommands/workloadlist",
+        "//comp/remote-config/rcx509client/fx",
     ],
 )

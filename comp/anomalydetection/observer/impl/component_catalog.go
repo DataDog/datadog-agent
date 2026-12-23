@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -107,15 +109,32 @@ type ComponentSettings struct {
 	// LinearPipeline optionally overrides the linear pipeline configuration.
 	// Nil selects defaults (linear route disabled).
 	LinearPipeline *LinearPipelineConfig
+	// KindMatcher optionally overrides the metric kind matcher configuration.
+	// Nil selects defaults.
+	KindMatcher *observerdef.MetricKindMatcherConfig
 	// MetricPipelineAnomalyCutoff controls whether reactivated-series anomalies
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
+
+	// ScopedScorer optionally enables the per-service scoped anomaly scorer during replay.
+	ScopedScorer *ScopedAnomalyScorerConfig
 
 	// configs is populated internally by readConfig functions on catalog
 	// entries (e.g. from agent config). It is not exported because the
 	// values must match the typed config expected by each component's
 	// factory — a wrong type would panic at instantiation time.
 	configs map[string]any
+}
+
+// AnomalyScorerCooldownSecs returns the configured anomaly_scorer CooldownSecs from settings,
+// falling back to DefaultAnomalyScorerConfig().CooldownSecs when unset.
+func AnomalyScorerCooldownSecs(settings ComponentSettings) int64 {
+	if raw, ok := settings.configs["anomaly_scorer"]; ok {
+		if cfg, ok := raw.(AnomalyScorerConfig); ok {
+			return cfg.CooldownSecs
+		}
+	}
+	return DefaultAnomalyScorerConfig().CooldownSecs
 }
 
 // ApplyTestbenchDefaults applies replay-specific defaults used by the offline
@@ -171,8 +190,7 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if _, explicitlyConfigured := settings.configs["anomaly_scorer"]; !explicitlyConfigured {
 		scorer := DefaultAnomalyScorerConfig()
 		scorer.CorrelationEvents = true
-		// Replay evaluation should recover late evidence: 10m reordering with
-		// clamping. Production defaults remain 0s + clamp.
+		// Replay evaluation matches the 10m reordering window with clamping.
 		scorer.ReorderingWindowSecs = 600
 		scorer.LateAnomalyBehavior = "clamp"
 		// Keep the live cooldown default; set cooldown_secs: 0 in --config
@@ -235,6 +253,16 @@ func defaultCatalog() *componentCatalog {
 				},
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(LogMetricsExtractorConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "include_fields") {
+						cfg.IncludeFields = nil
+					}
+					if hasJSONField(rawFields, "exclude_fields") {
+						cfg.ExcludeFields = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
 					}
@@ -273,136 +301,6 @@ func defaultCatalog() *componentCatalog {
 					return cfg, nil
 				},
 			},
-			// ---- Detectors ----
-			{
-				name:           "bocpd",
-				displayName:    "BOCPD",
-				kind:           componentDetector,
-				defaultConfig:  DefaultBOCPDConfig(),
-				factory:        func(cfg any) any { return NewBOCPDDetector(cfg.(BOCPDConfig)) },
-				defaultEnabled: true,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultBOCPDConfig()
-					if key := prefix + "warmup_points"; reader.IsConfigured(key) {
-						cfg.WarmupPoints = reader.GetInt(key)
-					}
-					if key := prefix + "max_run_length"; reader.IsConfigured(key) {
-						cfg.MaxRunLength = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(BOCPDConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("bocpd: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:        "scanmw",
-				displayName: "ScanMW",
-				kind:        componentDetector,
-				factory: func(cfg any) any {
-					return NewScanMWDetector(cfg.(ScanMWConfig))
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(ScanMWConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("scanmw: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-				defaultEnabled: false,
-				defaultConfig:  DefaultScanMWConfig(),
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultScanMWConfig()
-					if k := prefix + "min_points"; reader.IsConfigured(k) {
-						cfg.MinPoints = reader.GetInt(k)
-					}
-					if k := prefix + "max_points"; reader.IsConfigured(k) {
-						cfg.MaxPoints = reader.GetInt(k)
-					}
-					return cfg
-				},
-			},
-			{
-				name:           "scanwelch",
-				displayName:    "ScanWelch",
-				kind:           componentDetector,
-				factory:        func(cfg any) any { return NewScanWelchDetector(cfg.(ScanWelchConfig)) },
-				defaultEnabled: false,
-				defaultConfig:  DefaultScanWelchConfig(),
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultScanWelchConfig()
-					if k := prefix + "min_points"; reader.IsConfigured(k) {
-						cfg.MinPoints = reader.GetInt(k)
-					}
-					if k := prefix + "max_points"; reader.IsConfigured(k) {
-						cfg.MaxPoints = reader.GetInt(k)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(ScanWelchConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("scanwelch: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:           "holt_residual",
-				displayName:    "HoltResidual",
-				kind:           componentDetector,
-				defaultConfig:  DefaultHoltResidualConfig(),
-				factory:        func(cfg any) any { return NewHoltResidualDetector(cfg.(HoltResidualConfig)) },
-				defaultEnabled: false,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultHoltResidualConfig()
-					if key := prefix + "warmup_points"; reader.IsConfigured(key) {
-						cfg.WarmupPoints = reader.GetInt(key)
-					}
-					if key := prefix + "residual_window"; reader.IsConfigured(key) {
-						cfg.ResidualWindow = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(HoltResidualConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, err
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:          "tukey_biweight",
-				displayName:   "TukeyBiweight",
-				kind:          componentDetector,
-				defaultConfig: DefaultTukeyBiweightConfig(),
-				factory: func(cfg any) any {
-					return NewTukeyBiweightDetector(cfg.(TukeyBiweightConfig))
-				},
-				defaultEnabled: false,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultTukeyBiweightConfig()
-					if key := prefix + "min_points"; reader.IsConfigured(key) {
-						cfg.MinPoints = reader.GetInt(key)
-					}
-					if key := prefix + "window_size"; reader.IsConfigured(key) {
-						cfg.WindowSize = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(TukeyBiweightConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, err
-					}
-					return cfg, nil
-				},
-			},
 			// ---- Correlators ----
 			{
 				name:           "time_cluster",
@@ -430,6 +328,13 @@ func defaultCatalog() *componentCatalog {
 				defaultEnabled: false,
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(AnomalyScorerConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
+					}
+					if hasJSONField(rawFields, "detector_thresholds") {
+						cfg.DetectorThresholds = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
 					}
@@ -474,20 +379,18 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	// when the detector does and any explicit toggle is ignored. Copy the map
 	// rather than mutate the caller's settings.
 	enabled := make(map[string]bool, len(settings.Enabled)+1)
-	for name, value := range settings.Enabled {
-		enabled[name] = value
-	}
+	maps.Copy(enabled, settings.Enabled)
 	enabled[LogErrorCountExtractorName] = settings.Enabled[LogFailureDetectorName]
 	settings.Enabled = enabled
 
-	if settings.UseMetricPipeline {
+	{
 		logging.Info("metric pipeline enabled")
 		anomalyCutoff := settings.MetricPipelineAnomalyCutoff
 		if anomalyCutoff == nil {
 			enabled := true
 			anomalyCutoff = &enabled
 		}
-		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, *anomalyCutoff)
+		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, settings.KindMatcher, *anomalyCutoff)
 		if pipelineErr != nil {
 			return nil, nil, nil, nil, nil, pipelineErr
 		}
@@ -495,7 +398,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	}
 
 	for _, entry := range c.entries {
-		if settings.UseMetricPipeline && entry.kind == componentDetector && entry.name != LogFailureDetectorName {
+		if entry.kind == componentDetector && entry.name != LogFailureDetectorName {
 			continue
 		}
 
@@ -576,6 +479,17 @@ func parseLogFailureConfig(defaults LogFailureConfig, raw []byte) (LogFailureCon
 		return LogFailureConfig{}, fmt.Errorf("log_failure: %w", err)
 	}
 	return envelope.LogFailureConfig, envelope.LogFailureConfig.validate()
+}
+
+// hasJSONField matches encoding/json's case-insensitive key lookup so map
+// replacements clear inherited defaults regardless of field casing.
+func hasJSONField(fields map[string]json.RawMessage, name string) bool {
+	for key := range fields {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // CatalogEntry is a public view of a catalog component.

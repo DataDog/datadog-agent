@@ -1716,7 +1716,7 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 // collector requires, for the duration of the test.
 func withKAISchedulerEnabled(t *testing.T) {
 	t.Helper()
-	configmock.New(t).SetInTest("gpu.kai_scheduler.enabled", true)
+	configmock.New(t).SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 }
 
 func TestEmitSharingFractionPerContainer(t *testing.T) {
@@ -2099,8 +2099,6 @@ func TestNvlinkErrorCounterDedupPrefersStatelessCollector(t *testing.T) {
 		testutil.WithMockAllFunctions(),
 		testutil.WithArchitecture("hopper"),
 		testutil.WithCapabilities(testutil.Capabilities{GPM: true, NvLinkGenerationSupported: 6, NvLinkLinkCount: 2}),
-		// Blackwell-only field; otherwise it ties with ERROR_DL_RECOVERY at MediumLow.
-		testutil.WithUnsupportedFields(nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS),
 		testutil.WithCustomHook(func(d *testutil.MockDevice) {
 			d.GetNvLinkErrorCounterFunc = func(_ int, counter nvml.NvLinkErrorCounter) (uint64, nvml.Return) {
 				value, ok := counterValues[counter]

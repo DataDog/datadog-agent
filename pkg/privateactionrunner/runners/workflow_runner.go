@@ -215,12 +215,10 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 		}
 
 		n.sem <- struct{}{}
-		n.wg.Add(1)
-		go func() {
-			defer n.wg.Done()
+		n.wg.Go(func() {
 			defer func() { <-n.sem }()
 			n.handleTask(taskCtx, preparedTask)
-		}()
+		})
 	}
 }
 
@@ -296,6 +294,7 @@ func (n *WorkflowRunner) publishFailure(ctx context.Context, task *types.Task, e
 		inputError.ErrorCode,
 		inputError.Message,
 		inputError.ExternalMessage,
+		task.SystemsOutput(),
 	)
 	if err != nil {
 		logger.Error("publish failure error: unable to publish workflow task failure", log.ErrorField(err))
@@ -316,6 +315,7 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 		task.GetFQN(),
 		output,
 		"",
+		task.SystemsOutput(),
 	)
 	if err != nil {
 		logger.Error("publish success error: unable to publish workflow task success", log.ErrorField(err))
