@@ -36,7 +36,7 @@ static __always_inline u32 path_key_tag(struct path_key_t key) {
 
 struct process_path_key_t {
     u32 ppid;
-    u32 padding;
+    u32 nonblock; // the O_NONBLOCK flag of the open, which the scans of the Agent set
     struct path_key_t process_path_key;
     struct path_key_t file_path_key;
     char comm[TASK_COMM_LEN];
