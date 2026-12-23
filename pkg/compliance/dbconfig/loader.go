@@ -58,7 +58,7 @@ const (
 func GetProcResourceType(proc *process.Process) (types.ResourceType, bool) {
 	name, _ := proc.Name()
 	switch name {
-	case "postgres":
+	case "postgres", "postmaster":
 		return types.ResourceTypeDbPostgresql, true
 	case "mongod":
 		return types.ResourceTypeDbMongodb, true
@@ -72,12 +72,13 @@ func GetProcResourceType(proc *process.Process) (types.ResourceType, bool) {
 }
 
 // LoadConfiguration loads and returns an optional DBResource associated with the
-// given process PID.
+// given process PID. An empty rootPath is the root of the Agent itself.
 func LoadConfiguration(ctx context.Context, rootPath string, proc *process.Process) (types.ResourceType, *DBConfig, bool) {
 	resourceType, ok := GetProcResourceType(proc)
 	if !ok {
 		return "", nil, false
 	}
+	rootPath = cmp.Or(rootPath, "/")
 	var conf *DBConfig
 	switch resourceType {
 	case types.ResourceTypeDbPostgresql:
@@ -138,10 +139,13 @@ func LoadDBResourceFromPID(ctx context.Context, pid int32) (*DBResource, bool) {
 	}, true
 }
 
+// checkProcExe reports whether a process has the name of its program. postmaster
+// is a link to postgres.
 func checkProcExe(proc *process.Process) bool {
 	name, _ := proc.Name()
-	exe, _ := proc.Exe()
-	return name == filepath.Base(exe)
+	path, _ := proc.Exe()
+	exe := filepath.Base(path)
+	return name == exe || name == "postmaster" && exe == "postgres"
 }
 
 // LoadMongoDBConfig loads and extracts the MongoDB configuration data found
@@ -299,23 +303,23 @@ func checkNode(n *yaml.Node, aliases *int) error {
 func LoadPostgreSQLConfig(ctx context.Context, hostroot string, proc *process.Process) (*DBConfig, bool) {
 	result := newDBConfig(ctx, proc)
 
-	// Let's try to parse the -D command line argument containing the data
-	// directory of PG. Configuration file may be located in this directory.
-
-	var hintPath string
+	// The server reads the file that its last -c config_file= or --config_file=
+	// gives, or else postgresql.conf in the data directory of -D. A short option
+	// can be in one argument with its value.
+	var configFile, dataFile string
 	cmdline, _ := proc.CmdlineSlice()
 	for i, arg := range cmdline {
-		if arg == "-D" && i+1 < len(cmdline) {
-			hintPath = filepath.Join(cmdline[i+1], "postgresql.conf")
-			break
-		}
-		if arg == "--config-file" && i+1 < len(cmdline) {
-			hintPath = filepath.Clean(cmdline[i+1])
-			break
-		}
-		if after, ok := strings.CutPrefix(arg, "--config-file="); ok {
-			hintPath = filepath.Clean(after)
-			break
+		name, value, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-c"), "--"), "=")
+		dir, isDir := strings.CutPrefix(arg, "-D")
+		switch {
+		case isDir && dir != "":
+			dataFile = filepath.Join(dir, "postgresql.conf")
+		case isDir && i+1 < len(cmdline):
+			dataFile = filepath.Join(cmdline[i+1], "postgresql.conf")
+		case arg == "--config-file" && i+1 < len(cmdline):
+			configFile = filepath.Clean(cmdline[i+1])
+		case value != "" && (name == "config_file" || name == "config-file"):
+			configFile = filepath.Clean(value)
 		}
 	}
 
@@ -336,7 +340,7 @@ func LoadPostgreSQLConfig(ctx context.Context, hostroot string, proc *process.Pr
 		})
 	}
 
-	configPath, ok := locatePGConfigFile(ctx, root, proc, hintPath)
+	configPath, ok := locatePGConfigFile(ctx, root, proc, cmp.Or(configFile, dataFile))
 	if ctx.Err() != nil {
 		return nil, false
 	}
@@ -415,8 +419,9 @@ func locatePGConfigFile(ctx context.Context, root *os.Root, proc *process.Proces
 
 // parsePGConfig tries to load and parse the given configuration file path. It
 // does not try to infer the inner types of the configuration and keep them as
-// string just as configured in the document. The only applied transformation
-// is on boolean values that are all normalized to on / off nomenclature.
+// string just as configured in the document. The only applied transformations
+// are on names, which are folded to lower case, and on boolean values that are
+// all normalized to on / off nomenclature.
 // Integer, floats, durations or sizes are kept intact. files counts what the
 // configuration has read so far, against maxFiles.
 //
@@ -425,6 +430,9 @@ func locatePGConfigFile(ctx context.Context, root *os.Root, proc *process.Proces
 //   - https://github.com/postgres/postgres/blob/5abbd97fef6f18eef91bfed7d2057c39bd204702/src/backend/utils/misc/guc-file.l#L317-L349
 func parsePGConfig(ctx context.Context, proc *process.Process, root *os.Root, configPath string, config map[string]string, files *int, includeDepth int) (os.FileInfo, bool) {
 	if filepath.Ext(configPath) != ".conf" {
+		if includeDepth == 0 {
+			log.Warnf("cannot load the PostgreSQL configuration %.200q: its name does not end in .conf", configPath)
+		}
 		return nil, false
 	}
 
@@ -448,7 +456,11 @@ func parsePGConfig(ctx context.Context, proc *process.Process, root *os.Root, co
 			buf: s.Bytes(),
 		}
 		if key, ok := t.next(); ok {
+			key = strings.ToLower(key) // names are case-insensitive
 			val, _ := t.next()
+			if val == "=" { // skip optional equal token
+				val, _ = t.next()
+			}
 			// 'include' directive allows to import another configuration file
 			if key == "include" || key == "include_if_exists" {
 				includedPath := val
@@ -469,18 +481,13 @@ func parsePGConfig(ctx context.Context, proc *process.Process, root *os.Root, co
 				for _, name := range matchingNames(ctx, root, includedPath, "[^.]*.conf") {
 					_, _ = parsePGConfig(ctx, proc, root, filepath.Join(includedPath, name), config, files, includeDepth+1)
 				}
-			} else {
-				if val == "=" { // skip optional equal token
-					val, _ = t.next()
-				}
-				if _, ok := postgresKnownConfigKeys[key]; ok {
-					if val == "on" || val == "true" || val == "yes" {
-						config[key] = "on"
-					} else if val == "off" || val == "false" || val == "no" {
-						config[key] = "off"
-					} else {
-						config[key] = val
-					}
+			} else if _, ok := postgresKnownConfigKeys[key]; ok {
+				if val == "on" || val == "true" || val == "yes" {
+					config[key] = "on"
+				} else if val == "off" || val == "false" || val == "no" {
+					config[key] = "off"
+				} else {
+					config[key] = val
 				}
 			}
 		}
@@ -517,15 +524,23 @@ func rootGlob(ctx context.Context, root *os.Root, pattern string) []string {
 	return paths
 }
 
-func exists(root *os.Root, path string) bool {
-	_, err := root.Lstat(rootedPath(path))
+func exists(root *os.Root, name string) bool {
+	path, err := utils.PathInRoot(root, name)
+	if err != nil {
+		return false
+	}
+	_, err = root.Lstat(path)
 	return err == nil
 }
 
 // matchingNames returns the names of the directory dir of root that match
 // pattern, in order, up to maxFiles.
 func matchingNames(ctx context.Context, root *os.Root, dir, pattern string) []string {
-	d, err := root.Open(rootedPath(dir) + "/.") // "/." opens a directory alone
+	path, err := utils.PathInRoot(root, dir)
+	if err != nil {
+		return nil
+	}
+	d, err := root.Open(path + "/.") // "/." opens a directory alone
 	if err != nil {
 		return nil
 	}
@@ -545,12 +560,6 @@ func matchingNames(ctx context.Context, root *os.Root, dir, pattern string) []st
 		}
 	}
 	return matches
-}
-
-// rootedPath returns the absolute path name relative to its root, as os.Root
-// takes it.
-func rootedPath(name string) string {
-	return cmp.Or(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(name)), "/"), ".")
 }
 
 // Simple ASCII lexer for postgresql configuration files (aka. GUC)
@@ -658,7 +667,9 @@ func isIdentifierChar(c uint8) bool {
 		(c >= '0' && c <= '9') ||
 		c == '-' ||
 		c == '_' ||
-		c == '.'
+		c == '.' ||
+		c == ':' ||
+		c == '/'
 }
 
 func foreachFlags(cmdline []string, f func(k, v string)) {

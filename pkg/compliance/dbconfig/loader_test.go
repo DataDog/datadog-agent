@@ -102,12 +102,17 @@ func launchFakeProcess(ctx context.Context, t *testing.T, procname string, args 
 		}
 	}
 
-	binPath := filepath.Join(t.TempDir(), procname)
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, procname)
+	if procname == "postmaster" {
+		procname = "postgres"
+		require.NoError(t, os.Symlink(procname, binPath))
+	}
 	r, err := os.Open(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := os.OpenFile(binPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	w, err := os.OpenFile(filepath.Join(dir, procname), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,11 +777,6 @@ func TestPostgreSQLConfig_IncludeDirRoot(t *testing.T) {
 	assert.Equal(t, 6, files, "a configuration, three directories and a file in two of them")
 }
 
-func TestRootedPath(t *testing.T) {
-	assert.Equal(t, ".", rootedPath("/"))
-	assert.Equal(t, "etc/conf.d", rootedPath("/etc/../etc/conf.d/"))
-}
-
 // TestRootGlob checks the paths that match a pattern: those in the root alone, in
 // order.
 func TestRootGlob(t *testing.T) {
@@ -1020,6 +1020,175 @@ func TestPostgreSQLConfig_ManyIncludes(t *testing.T) {
 			assert.Equal(t, map[string]string{"max_connections": "100", "port": "5433"}, configData)
 		})
 	}
+}
+
+// TestPostgreSQLConfig_Equals checks the lines with an equal sign or without it,
+// and the case of their names.
+func TestPostgreSQLConfig_Equals(t *testing.T) {
+	const configPath = "/etc/postgresql/16/main/postgresql.conf"
+	proc, stop := launchFakeProcess(t.Context(), t, "postgres", "--config-file", configPath)
+	defer stop()
+	for _, tt := range []struct{ line, want string }{
+		{"include_dir = 'conf.d'", "8MB"}, // the default configuration of Debian
+		{"include_dir 'conf.d'", "8MB"},
+		{"include='conf.d/work.conf'", "8MB"},
+		{"include = conf.d/work.conf", "8MB"},
+		{"include_if_exists = 'conf.d/work.conf'", "8MB"},
+		{"Include_Dir = 'conf.d'", "8MB"},
+		{"Work_Mem = 16MB", "16MB"},
+		{"work_mem 16MB", "16MB"},
+		{"work_mem = a:b", "a:b"},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			hostroot := t.TempDir()
+			dir := filepath.Join(hostroot, filepath.Dir(configPath))
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "conf.d", "work.conf"), []byte("work_mem = 8MB\n"), 0644))
+			config := "log_connections = yes\nssl = no\nprimary_conninfo = 'password=x'\nwork_mem = 4MB\n" + tt.line + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte(config), 0644))
+
+			c, ok := LoadPostgreSQLConfig(t.Context(), hostroot, proc)
+			require.True(t, ok)
+			want := map[string]string{"log_connections": "on", "ssl": "off", "work_mem": tt.want}
+			assert.Equal(t, want, c.ConfigData, "the settings that the rules read")
+		})
+	}
+}
+
+// TestPostgreSQLConfig_Links checks the absolute links on the way to each file:
+// they stay in the root of the server.
+func TestPostgreSQLConfig_Links(t *testing.T) {
+	const configPath = "/var/lib/pgsql/data/postgresql.conf"
+	hostroot := t.TempDir()
+	for name, content := range map[string]string{
+		"mnt/pg/postgresql.conf": "work_mem = 4MB\ninclude_dir 'conf.d'\n",
+		"etc/pg/work.conf":       "work_mem = 8MB\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(hostroot, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(hostroot, name), []byte(content), 0644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(hostroot, "var/lib/pgsql"), 0755))
+	require.NoError(t, os.Symlink("/mnt/pg", filepath.Join(hostroot, "var/lib/pgsql/data")))
+	require.NoError(t, os.Symlink("/etc/pg", filepath.Join(hostroot, "mnt/pg/conf.d")))
+	for name, args := range map[string][]string{
+		"data directory": {"-D", filepath.Dir(configPath)},
+		"default path":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			proc, stop := launchFakeProcess(t.Context(), t, "postgres", args...)
+			defer stop()
+
+			c, ok := LoadPostgreSQLConfig(t.Context(), hostroot, proc)
+			require.True(t, ok)
+			assert.Equal(t, configPath, c.ConfigFilePath)
+			assert.Equal(t, map[string]string{"work_mem": "8MB"}, c.ConfigData)
+		})
+	}
+}
+
+// TestPostgreSQLConfig_Host checks the servers that run on the host of the Agent,
+// with the command lines that name their configuration file.
+func TestPostgreSQLConfig_Host(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"data/postgresql.conf": "work_mem = 4MB\n",
+		"etc/postgresql.conf":  "include_dir = 'conf.d'\n",
+		"etc/conf.d/work.conf": "work_mem = 8MB\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0644))
+	}
+	data, config := filepath.Join(dir, "data"), filepath.Join(dir, "etc/postgresql.conf")
+	for _, tt := range []struct {
+		name     string
+		root     string
+		args     []string
+		wantPath string
+		want     string
+	}{
+		{"Debian", "", []string{"-D", data, "-c", "config_file=" + config}, config, "8MB"},
+		{"root", "/", []string{"-D", data, "-c", "config_file=" + config}, config, "8MB"},
+		{"before the data directory", "", []string{"-c", "config_file=" + config, "-D", data}, config, "8MB"},
+		{"two configurations", "", []string{"-c", "config_file=/missing.conf", "-c", "config_file=" + config}, config, "8MB"},
+		{"one argument", "", []string{"-D" + data, "-cconfig_file=" + config}, config, "8MB"},
+		{"long option", "", []string{"-D", data, "--config_file=" + config}, config, "8MB"},
+		{"long option with a hyphen", "", []string{"-D", data, "--config-file=" + config}, config, "8MB"},
+		{"data directory", "", []string{"-D", data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"data directory in one argument", "", []string{"-D" + data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"two data directories", "", []string{"-D", "/missing", "-D", data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"empty configuration", "", []string{"-D", data, "-c", "config_file="}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"last option without its value", "", []string{"-D", data, "-D"}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"last long option without its value", "", []string{"-D", data, "--config-file"}, filepath.Join(data, "postgresql.conf"), "4MB"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			proc, stop := launchFakeProcess(t.Context(), t, "postgres", tt.args...)
+			defer stop()
+
+			_, c, ok := LoadConfiguration(t.Context(), tt.root, proc)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantPath, c.ConfigFilePath)
+			assert.Equal(t, map[string]string{"work_mem": tt.want}, c.ConfigData)
+		})
+	}
+}
+
+// TestPostgreSQLConfig_OtherName checks that the loader logs, at a bounded length,
+// a configuration file that it leaves out for its name, and that it logs nothing
+// for the files that a configuration includes.
+func TestPostgreSQLConfig_OtherName(t *testing.T) {
+	logs := captureWarnings(t)
+	dir := t.TempDir()
+	config := filepath.Join(dir, "postgresql.cfg")
+	for config, want := range map[string]string{
+		config:                          fmt.Sprintf("cannot load the PostgreSQL configuration %.200q", config),
+		strings.Repeat("/\x01", 50_000): "cannot load the PostgreSQL configuration",
+	} {
+		proc, stop := launchFakeProcess(t.Context(), t, "postgres", "--config-file="+config)
+		_, ok := LoadPostgreSQLConfig(t.Context(), "/", proc)
+		stop()
+		assert.False(t, ok)
+		assert.Contains(t, logs.String(), want)
+		assert.Less(t, logs.Len(), 1200)
+		logs.Reset()
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte("include 'postgresql.cfg'\n"), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "postgres", "-D", dir)
+	defer stop()
+	_, ok := LoadPostgreSQLConfig(t.Context(), "/", proc)
+	assert.True(t, ok)
+	assert.Empty(t, logs.String())
+}
+
+func TestMongoDBConfig_Host(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "mongod.conf")
+	require.NoError(t, os.WriteFile(configPath, []byte(mongodConfigSample), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "mongod", "--config", configPath)
+	defer stop()
+
+	resourceType, c, ok := LoadConfiguration(t.Context(), "", proc)
+	require.True(t, ok)
+	assert.Equal(t, types.ResourceTypeDbMongodb, resourceType)
+	assert.Equal(t, configPath, c.ConfigFilePath)
+}
+
+// TestPostgreSQLConfig_Postmaster checks a server that runs as postmaster, a link
+// to postgres in the package of RHEL 8.
+func TestPostgreSQLConfig_Postmaster(t *testing.T) {
+	data := t.TempDir()
+	configPath := filepath.Join(data, "postgresql.conf")
+	require.NoError(t, os.WriteFile(configPath, []byte("work_mem = 4MB\n"), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "postmaster", "-D", data)
+	defer stop()
+
+	resourceType, c, ok := LoadConfiguration(t.Context(), "", proc)
+	require.True(t, ok)
+	assert.Equal(t, types.ResourceTypeDbPostgresql, resourceType)
+	assert.Equal(t, configPath, c.ConfigFilePath)
+
+	res, ok := LoadDBResourceFromPID(t.Context(), proc.Pid)
+	require.True(t, ok)
+	assert.Equal(t, configPath, res.Config.ConfigFilePath)
 }
 
 func TestPostgreSQLConfig_IncludeIfExists(t *testing.T) {
@@ -2506,3 +2675,31 @@ net:
 
 #auditLog:
 `
+
+// TestLoadDBResourceFromPID_Program checks that a process gives its database when
+// it has the name of its program, and none under the name of another.
+func TestLoadDBResourceFromPID_Program(t *testing.T) {
+	dir := t.TempDir()
+	mongod := filepath.Join(dir, "mongod.conf")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte("work_mem = 4MB\n"), 0644))
+	require.NoError(t, os.WriteFile(mongod, []byte(mongodConfigSample), 0644))
+	for name, args := range map[string][]string{
+		"postgres": {"-D", dir},
+		"mongod":   {"--config", mongod},
+	} {
+		proc, stop := launchFakeProcess(t.Context(), t, name, args...)
+		_, ok := LoadDBResourceFromPID(t.Context(), proc.Pid)
+		assert.True(t, ok, name)
+		stop()
+	}
+
+	const comm = "/proc/self/comm"
+	old, err := os.ReadFile(comm)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, os.WriteFile(comm, old, 0)) }()
+	for _, name := range []string{"postgres", "postmaster"} { // which need no configuration file
+		require.NoError(t, os.WriteFile(comm, []byte(name), 0))
+		_, ok := LoadDBResourceFromPID(t.Context(), int32(os.Getpid()))
+		assert.False(t, ok, name)
+	}
+}
