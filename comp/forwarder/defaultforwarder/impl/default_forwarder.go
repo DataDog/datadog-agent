@@ -535,6 +535,7 @@ func (f *DefaultForwarder) createAdvancedHTTPTransactions(endpoint transaction.E
 				t.Kind = kind
 				t.StorableOnDisk = storableOnDisk
 				t.Destination = payload.Destination
+				t.ResponseHandler = payload.ResponseHandler
 				t.APIKeyIndex = uint(idx)
 				t.Resolver = dr
 				t.Headers.Set(versionHTTPHeaderKey, version.AgentVersion)

@@ -211,6 +211,34 @@ func TestSubmitIfStopped(t *testing.T) {
 	assert.NotNil(t, forwarder.SubmitV1CheckRuns(nil, make(http.Header)))
 }
 
+func TestCreateHTTPTransactionsCopiesResponseHandler(t *testing.T) {
+	mockConfig := mock.New(t)
+	log := logmock.New(t)
+	r, err := resolver.NewSingleDomainResolvers(keysPerDomains)
+	require.NoError(t, err)
+	options := NewOptionsWithResolvers(mockConfig, log, r)
+	options.Secrets = secretsmock.New(t)
+	forwarder := NewDefaultForwarder(mockConfig, log, options)
+
+	calls := 0
+	withHandler := transaction.NewBytesPayloadWithoutMetaData([]byte("with a handler"))
+	withHandler.ResponseHandler = func(*transaction.HTTPTransaction, int, http.Header) { calls++ }
+	withoutHandler := transaction.NewBytesPayloadWithoutMetaData([]byte("without a handler"))
+	payloads := transaction.BytesPayloads{withHandler, withoutHandler}
+
+	transactions := forwarder.createHTTPTransactions(endpoints.V1MetadataEndpoint, payloads, transaction.Metadata, make(http.Header))
+	require.Len(t, transactions, 4, "one transaction per payload and API key")
+	for _, txn := range transactions {
+		if txn.Payload == withHandler {
+			require.NotNil(t, txn.ResponseHandler)
+			txn.ResponseHandler(txn, http.StatusOK, nil)
+		} else {
+			assert.Nil(t, txn.ResponseHandler)
+		}
+	}
+	assert.Equal(t, 2, calls, "every API key's transaction gets the payload's handler")
+}
+
 func TestCreateHTTPTransactions(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
