@@ -20,7 +20,6 @@ from typing import Any, Protocol
 import yaml
 from invoke import Context
 
-from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.constants import ORIGIN_CATEGORY, ORIGIN_PRODUCT, ORIGIN_SERVICE
 from tasks.libs.common.datadog_api import create_gauge, send_metrics
@@ -462,8 +461,8 @@ class DockerArtifactMeasurer:
         with tempfile.TemporaryDirectory() as tmpdir:
             output_tar = os.path.join(tmpdir, "output.tar")
             # Pull image locally to get on disk size
-            crane_output = bazel("run", "//:crane", "pull", image_url, output_tar, ignore_errors=True)
-            if crane_output.returncode != 0:
+            crane_output = ctx.run(f"crane pull {image_url} {output_tar}", warn=True)
+            if crane_output.exited != 0:
                 raise InfraError(f"Crane pull failed to retrieve {image_url}. Retrying... (infra flake)")
 
             # Extract and calculate uncompressed size
