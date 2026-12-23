@@ -130,6 +130,7 @@ func limitPodMetadata(pod *Pod) {
 
 func (pu *PodUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.Iterator) {
 	p := (*PodList)(ptr)
+	*p = PodList{}
 	cutoffTime := pu.timeNowFunction().Add(-1 * pu.podExpirationDuration)
 
 	podCallback := func(iter *jsoniter.Iterator) bool {

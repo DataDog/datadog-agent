@@ -143,3 +143,31 @@ func TestPodUnmarshallerDecodeDocument(t *testing.T) {
 		})
 	}
 }
+
+func TestPodUnmarshallerReplacesPodList(t *testing.T) {
+	first := `{"items":[
+		{"metadata":{"uid":"old"},"status":{"phase":"Running"}},
+		{"metadata":{"uid":"done"},"status":{"phase":"Succeeded","containerStatuses":[{"state":{"terminated":{"finishedAt":"2018-02-14T14:57:17Z"}}}]}}
+	]}`
+	second := `{"items":[{"metadata":{"uid":"new"},"status":{"phase":"Running"}}]}`
+
+	mockConfig := configmock.New(t)
+	for _, expiration := range []int{0, 15 * 60} {
+		mockConfig.SetInTest("kubernetes_pod_expiration_duration", expiration)
+		pu := NewPodUnmarshaller()
+		for name, decode := range map[string]func(string, *PodList) error{
+			"Unmarshal": func(data string, v *PodList) error { return pu.Unmarshal([]byte(data), v) },
+			"Decode":    func(data string, v *PodList) error { return pu.Decode(strings.NewReader(data), v) },
+		} {
+			t.Run(fmt.Sprintf("expiration=%d/%s", expiration, name), func(t *testing.T) {
+				var podList PodList
+				require.NoError(t, decode(first, &podList))
+				require.NotEmpty(t, podList.Items)
+				require.NoError(t, decode(second, &podList))
+				require.Len(t, podList.Items, 1)
+				assert.Equal(t, "new", podList.Items[0].Metadata.UID)
+				assert.Zero(t, podList.ExpiredCount)
+			})
+		}
+	}
+}
