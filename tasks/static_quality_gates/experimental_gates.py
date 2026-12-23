@@ -19,7 +19,6 @@ from typing import Any, Protocol
 import yaml
 from invoke import Context
 
-from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.package.size import extract_package
 from tasks.static_quality_gates.gates import (
@@ -742,11 +741,9 @@ class DockerProcessor:
     def compute_wire_size(self, ctx: Context, artifact_ref: str) -> int:
         """Calculate Docker image compressed size using manifest inspection."""
         try:
-            manifest_output = bazel(
-                "run", "//:crane", "manifest", artifact_ref, capture_output=True, ignore_errors=True
-            )
+            manifest_output = ctx.run(f"crane manifest {artifact_ref}", hide=True, warn=True)
 
-            if manifest_output.returncode != 0:
+            if manifest_output.exited != 0:
                 raise RuntimeError(f"crane manifest failed for {artifact_ref}")
 
             # Sum config size + all layer sizes
@@ -788,10 +785,8 @@ class DockerProcessor:
 
             # Use OCI format which outputs directly to a directory
             with tempfile.TemporaryDirectory() as oci_dir:
-                save_result = bazel(
-                    "run", "//:crane", "--", "pull", "--format=oci", image_ref, oci_dir, ignore_errors=True
-                )
-                if save_result.returncode != 0:
+                save_result = ctx.run(f"crane pull --format=oci {image_ref} {oci_dir}", warn=True)
+                if save_result.exited != 0:
                     raise RuntimeError(f"crane pull failed for {image_ref}")
 
                 if debug:

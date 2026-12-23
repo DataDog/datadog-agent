@@ -16,7 +16,7 @@ static_quality_gates:
         compare_to: $COMPARE_TO_BRANCH
     - when: manual
       allow_failure: true
-  extends: [.dd_octo_sts, .bazel:defs:cache:progressive]
+  extends: .dd_octo_sts
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -96,7 +96,7 @@ manual_gate_threshold_update:
     - !reference [.on_dev_branches_with_artifact_changes_manual]
     - when: manual
       allow_failure: true
-  extends: [.dd_octo_sts, .bazel:defs:cache:progressive]
+  extends: .dd_octo_sts
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs:
