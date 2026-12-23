@@ -2090,6 +2090,30 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 	}
 }
 
+// ADP subscribes to the core Agent's config stream through the remote agent registry, so with the
+// registry disabled ADP can't start and a default-on data_plane.enabled would leave nothing serving
+// DogStatsD.
+func TestSanitizeDataPlaneConfigRegistryDisabled(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	installed := func() bool { return true }
+
+	t.Run("default turns off", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.False(t, cfg.GetBool("data_plane.enabled"))
+		assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+	})
+
+	t.Run("explicit true is kept", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.True(t, cfg.GetBool("data_plane.enabled"))
+	})
+}
+
 // TestSanitizeDataPlaneConfigNotRunnable covers installs that do not ship the ADP binary (IoT,
 // Heroku, standalone DogStatsD). A default-on data_plane.enabled there would hand DogStatsD to an
 // ADP that never starts.

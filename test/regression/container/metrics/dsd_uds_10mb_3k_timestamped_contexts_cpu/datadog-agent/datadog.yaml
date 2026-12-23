@@ -11,3 +11,7 @@ telemetry.enabled: true
 telemetry.checks: '*'
 
 dogstatsd_socket: '/tmp/dsd.socket'
+
+# Measure the core Agent's DogStatsD pipeline. The image's default entrypoint
+# otherwise turns data_plane.enabled on and hands DogStatsD to ADP.
+data_plane.enabled: false
