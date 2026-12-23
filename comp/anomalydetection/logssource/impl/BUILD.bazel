@@ -68,6 +68,7 @@ dd_agent_go_test(
     deps = [
         "//comp/anomalydetection/observer/def",
         "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/log/def",
         "//comp/core/log/mock",
         "//comp/core/workloadfilter/def",
