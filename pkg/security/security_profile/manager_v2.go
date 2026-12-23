@@ -300,7 +300,10 @@ func (h *cooldownExpiryHeap) Pop() any {
 
 const excludedCgroupRefreshInterval = time.Second
 
-var errWorkloadExcluded = errors.New("workload excluded")
+var (
+	errWorkloadExcluded          = errors.New("workload excluded")
+	errWorkloadExcludedTransient = errors.New("workload excluded pending pod tags")
+)
 
 type cgroupExclusionMap interface {
 	Put(key, value any) error
@@ -737,7 +740,15 @@ func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
 	if cgce == nil || m.syscallUsageMap == nil {
 		return
 	}
-	for _, pid := range cgce.GetPIDs() {
+	pids := cgce.GetPIDs()
+	if containerID := cgce.GetContainerID(); containerID != "" && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
+		for _, pid := range m.resolvers.CGroupResolver.GetContainerPIDs(containerID) {
+			if !slices.Contains(pids, pid) {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	for _, pid := range pids {
 		if err := m.syscallUsageMap.Delete(pid); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 			seclog.Debugf("couldn't reset syscall usage for pid %d: %v", pid, err)
 		}
@@ -2456,26 +2467,30 @@ func hasWorkloadInstance(prof *profile.Profile, workload *tags.Workload) bool {
 	return false
 }
 
-func (m *ManagerV2) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, event *model.Event) bool {
+func (m *ManagerV2) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (bool, bool) {
 	if event == nil || event.ProcessContext == nil || (m.containerFilters == nil && m.imageExcluder == nil) {
-		return false
+		return false, false
 	}
 
 	containerTags := event.ProcessContext.Process.ContainerContext.Tags
 	containerName, imageName, podNamespace := utils.GetContainerFilterTags(containerTags)
-	if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
-		seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
-		return true
-	}
-
 	if m.imageExcluder != nil {
 		imageTag := utils.GetTagValue("image_tag", containerTags)
 		if m.imageExcluder.IsExcluded(imageName, imageTag) {
 			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
-			return true
+			return true, true
 		}
 	}
-	return false
+
+	if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
+		seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
+		podUID := event.ProcessContext.Process.ContainerContext.PodUID
+		if podUID == "" && workload != nil && workload.GCroupCacheEntry != nil {
+			podUID = workload.GCroupCacheEntry.GetContainerContext().PodUID
+		}
+		return true, podUID == "" || podNamespace != ""
+	}
+	return false, false
 }
 
 // getOrCreateProfileLocked returns the profile of selector, and how it was created when the manager didn't track it yet.
@@ -2484,8 +2499,13 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 	defer m.profilesLock.Unlock()
 
 	secprof := m.profiles[selector]
-	if (m.containerFilters != nil || m.imageExcluder != nil) && !hasWorkloadInstance(secprof, workload) && m.isWorkloadExcluded(selector, event) {
-		return nil, false, profileCreation{}, errWorkloadExcluded
+	if (m.containerFilters != nil || m.imageExcluder != nil) && !hasWorkloadInstance(secprof, workload) {
+		if excluded, excludeCgroup := m.isWorkloadExcluded(selector, event, workload); excluded {
+			if excludeCgroup {
+				return nil, false, profileCreation{}, errWorkloadExcluded
+			}
+			return nil, false, profileCreation{}, errWorkloadExcludedTransient
+		}
 	}
 
 	var creation profileCreation

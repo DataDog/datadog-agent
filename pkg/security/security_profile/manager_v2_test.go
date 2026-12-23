@@ -3448,17 +3448,27 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		excl := newFakeExclusionMap()
 		usageMap := newFakeExclusionMap()
 		require.NoError(t, usageMap.Put(uint32(42), uint8(1)))
+		require.NoError(t, usageMap.Put(uint32(43), uint8(1)))
 		m.excludedCgroupsMap = excl
 		m.syscallUsageMap = usageMap
 		cgce := m.resolvers.CGroupResolver.GetCacheEntryContainerID(containerutils.ContainerID(testContainerID))
 		require.NotNil(t, cgce)
 		cgce.AddPID(42)
 
+		aliasCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + testContainerID),
+			CGroupPathKey: model.PathKey{Inode: 4243, MountID: 1},
+		})
+		require.NotNil(t, aliasCG)
+		aliasCG.AddPID(43)
+
 		earlyEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+		earlyEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4243
 		p, inserted, _ := m.insertEventIntoProfile(earlyEvt)
 		assert.Nil(t, p)
 		assert.False(t, inserted)
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4243])
 
 		lateEvt := newTestEventV2(model.ExecEventType, "v1", "known")
 		lateEvt.ProcessContext.Process.ContainerContext.Tags = append(lateEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:allowed-ns")
@@ -3466,7 +3476,89 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		require.NotNil(t, p)
 		assert.True(t, inserted)
 		assert.NotContains(t, excl.entries, uint64(4242))
+		assert.NotContains(t, excl.entries, uint64(4243))
 		assert.Empty(t, usageMap.entries)
+	})
+
+	t.Run("pod_pending_namespace_defers_kernel_exclusion", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		imgExcluder, err := newImageExcluder([]string{testImageName + ":debug"})
+		require.NoError(t, err)
+		m.imageExcluder = imgExcluder
+		m.containerFilters = fakeFilterBundle{
+			match: func(obj workloadfilter.Filterable) bool {
+				c, ok := obj.(*workloadfilter.Container)
+				return !ok || c.GetPod() == nil || c.GetPod().GetNamespace() != "allowed-ns"
+			},
+		}
+		excl := newFakeExclusionMap()
+		m.excludedCgroupsMap = excl
+
+		const (
+			podUID           = "48d25824-cbe2-4fdc-9928-5bb49e05473d"
+			allowedContainer = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567895"
+			deniedContainer  = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567896"
+			imgExclContainer = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567897"
+		)
+		allowedCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/kubepods/besteffort/pod" + podUID + "/" + allowedContainer),
+			CGroupPathKey: model.PathKey{Inode: 7373, MountID: 1},
+		})
+		require.NotNil(t, allowedCG)
+		require.Equal(t, podUID, allowedCG.GetContainerContext().PodUID)
+
+		earlyExec := newTestEventV2(model.ExecEventType, "v1", "known")
+		earlyExec.ProcessContext.Process.ContainerContext.ContainerID = allowedContainer
+		earlyExec.ProcessContext.Process.ContainerContext.PodUID = podUID
+		earlyExec.ProcessContext.Process.CGroup.CGroupID = allowedCG.GetCGroupID()
+		earlyExec.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 7373
+		p, inserted, _ := m.insertEventIntoProfile(earlyExec)
+		assert.Nil(t, p)
+		assert.False(t, inserted)
+		assert.NotContains(t, excl.entries, uint64(7373))
+
+		sampledBind := newTestEventV2(model.BindEventType, "v1", "known")
+		sampledBind.ProcessContext.Process.ContainerContext.ContainerID = allowedContainer
+		sampledBind.ProcessContext.Process.ContainerContext.PodUID = podUID
+		sampledBind.ProcessContext.Process.ContainerContext.Tags = append(sampledBind.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:allowed-ns")
+		sampledBind.ProcessContext.Process.CGroup.CGroupID = allowedCG.GetCGroupID()
+		sampledBind.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 7373
+		sampledBind.Bind.SampleCookie = 101
+		p, inserted, _ = m.insertEventIntoProfile(sampledBind)
+		require.NotNil(t, p)
+		assert.True(t, inserted)
+		assert.NotContains(t, excl.entries, uint64(7373))
+
+		deniedCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/kubepods/besteffort/pod" + podUID + "/" + deniedContainer),
+			CGroupPathKey: model.PathKey{Inode: 7474, MountID: 1},
+		})
+		require.NotNil(t, deniedCG)
+		deniedEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+		deniedEvt.ProcessContext.Process.ContainerContext.ContainerID = deniedContainer
+		deniedEvt.ProcessContext.Process.ContainerContext.PodUID = podUID
+		deniedEvt.ProcessContext.Process.ContainerContext.Tags = append(deniedEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:kube-system")
+		deniedEvt.ProcessContext.Process.CGroup.CGroupID = deniedCG.GetCGroupID()
+		deniedEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 7474
+		p, inserted, _ = m.insertEventIntoProfile(deniedEvt)
+		assert.Nil(t, p)
+		assert.False(t, inserted)
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[7474])
+
+		imgExclCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/kubepods/besteffort/pod" + podUID + "/" + imgExclContainer),
+			CGroupPathKey: model.PathKey{Inode: 7575, MountID: 1},
+		})
+		require.NotNil(t, imgExclCG)
+		imgExclEvt := newTestEventV2(model.ExecEventType, "debug", "known")
+		imgExclEvt.ProcessContext.Process.ContainerContext.ContainerID = imgExclContainer
+		imgExclEvt.ProcessContext.Process.ContainerContext.PodUID = podUID
+		imgExclEvt.ProcessContext.Process.CGroup.CGroupID = imgExclCG.GetCGroupID()
+		imgExclEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 7575
+		p, inserted, _ = m.insertEventIntoProfile(imgExclEvt)
+		assert.Nil(t, p)
+		assert.False(t, inserted)
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[7575])
 	})
 }
 
