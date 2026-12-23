@@ -1,6 +1,6 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit"],
+    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", ":semanticCommits"],
     "description": "No Renovate branch or PR creation from 07:00 to midnight (Europe/Paris), Monday to Friday. Every packageRules schedule must stay inside this window.",
     "timezone": "Europe/Paris",
     "schedule": ["* 0-6 * * 1-5", "* * * * 0,6"],
