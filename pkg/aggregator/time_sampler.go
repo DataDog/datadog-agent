@@ -8,7 +8,9 @@ package aggregator
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -178,11 +180,13 @@ func (s *TimeSampler) flushSeries(cutoffTime int64, series metrics.SerieSink, fi
 	contextMetricsFlusher := metrics.NewContextMetricsFlusher()
 
 	if len(s.metricsByTimestamp) > 0 {
-		for bucketTimestamp, contextMetrics := range s.metricsByTimestamp {
+		// Flush the oldest bucket first: a counter gets 0 samples only from the bucket of its first sample.
+		for _, bucketTimestamp := range slices.Sorted(maps.Keys(s.metricsByTimestamp)) {
 			// disregard when the timestamp is too recent
 			if s.isBucketStillOpen(bucketTimestamp, cutoffTime) && !forceFlushAll {
 				continue
 			}
+			contextMetrics := s.metricsByTimestamp[bucketTimestamp]
 
 			// Add a 0 sample to all the counters that are not expired.
 			// It is ok to add 0 samples to a counter that was already sampled for real in the bucket, since it won't change its value
@@ -340,6 +344,15 @@ func (s *TimeSampler) countersSampleZeroValue(timestamp int64, contextMetrics me
 	expirySeconds := pkgconfigsetup.Datadog().GetInt64("dogstatsd_expiry_seconds")
 	for counterContext, entry := range s.contextResolver.resolver.contextsByKey {
 		if entry.lastSeen+expirySeconds > timestamp && entry.context.mtype == metrics.CounterType {
+			if !entry.context.sampled {
+				// A 0 before the first sample could replace the value that another Agent, or this one before a restart,
+				// sent for the same bucket.
+				if _, ok := contextMetrics[counterContext]; !ok {
+					continue
+				}
+				entry.context.sampled = true
+			}
+
 			sample := &metrics.MetricSample{
 				Name:       "",
 				Value:      0.0,
