@@ -1980,6 +1980,10 @@ type KubernetesKAIPodGroup struct {
 	EntityID
 	EntityMeta
 	QueueName string
+	// RequiredTopologyLevel and PreferredTopologyLevel are the node label
+	// keys of spec.topologyConstraint, empty when the PodGroup sets none.
+	RequiredTopologyLevel  string
+	PreferredTopologyLevel string
 
 	// SchedulerEvents holds what the Cluster Agent needs to emit PodGroup
 	// events and compute their scheduling goodput, and is nil for any other
@@ -2018,6 +2022,8 @@ func (pg KubernetesKAIPodGroup) String(verbose bool) string {
 	_, _ = fmt.Fprint(&sb, pg.EntityMeta.String(verbose))
 	_, _ = fmt.Fprintln(&sb, "----------- KAI PodGroup -----------")
 	_, _ = fmt.Fprintln(&sb, "Queue:", pg.QueueName)
+	_, _ = fmt.Fprintln(&sb, "Required Topology Level:", pg.RequiredTopologyLevel)
+	_, _ = fmt.Fprintln(&sb, "Preferred Topology Level:", pg.PreferredTopologyLevel)
 	return sb.String()
 }
 

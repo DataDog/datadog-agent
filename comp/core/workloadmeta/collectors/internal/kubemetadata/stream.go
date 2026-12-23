@@ -1192,7 +1192,9 @@ func newKAIPodGroup(podGroupMetadata *pb.KAIPodGroup) *workloadmeta.KubernetesKA
 			Annotations: podGroupMetadata.Annotations,
 			UID:         podGroupMetadata.Uid,
 		},
-		QueueName: podGroupMetadata.Queue,
+		QueueName:              podGroupMetadata.Queue,
+		RequiredTopologyLevel:  podGroupMetadata.RequiredTopologyLevel,
+		PreferredTopologyLevel: podGroupMetadata.PreferredTopologyLevel,
 	}
 }
 

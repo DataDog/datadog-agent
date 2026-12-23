@@ -79,6 +79,8 @@ message KAIPodGroup {
   map<string, string> annotations = 5;
   string uid = 6;
   KubeMetadataEventType type = 7;
+  string required_topology_level = 8;
+  string preferred_topology_level = 9;
 }
 
 // KubernetesAutoscaler is an autoscaler (HPA, VPA, WPA, DPA, or an HPA managed

@@ -98,12 +98,14 @@ type kueueWorkloadEntry struct {
 }
 
 type kaiPodGroupEntry struct {
-	namespace   string
-	name        string
-	queueName   string
-	labels      map[string]string
-	annotations map[string]string
-	uid         string
+	namespace              string
+	name                   string
+	queueName              string
+	labels                 map[string]string
+	annotations            map[string]string
+	uid                    string
+	requiredTopologyLevel  string
+	preferredTopologyLevel string
 }
 
 // podRef is the node of a pod and the KAI PodGroup, Kueue Workload and owner
@@ -618,12 +620,14 @@ func (srv *KubeMetadataStreamServer) processKAIPodGroupEvent(eventType workloadm
 	switch eventType {
 	case workloadmeta.EventTypeSet:
 		entry := kaiPodGroupEntry{
-			namespace:   podGroup.Namespace,
-			name:        podGroup.Name,
-			queueName:   podGroup.QueueName,
-			labels:      podGroup.Labels,
-			annotations: podGroup.Annotations,
-			uid:         podGroup.UID,
+			namespace:              podGroup.Namespace,
+			name:                   podGroup.Name,
+			queueName:              podGroup.QueueName,
+			labels:                 podGroup.Labels,
+			annotations:            podGroup.Annotations,
+			uid:                    podGroup.UID,
+			requiredTopologyLevel:  podGroup.RequiredTopologyLevel,
+			preferredTopologyLevel: podGroup.PreferredTopologyLevel,
 		}
 		if prev, exists := srv.kaiPodGroups[key]; exists && kaiPodGroupEqual(prev, entry) {
 			return false
@@ -1296,13 +1300,15 @@ func protoKueueWorkload(entry kueueWorkloadEntry, eventType pb.KubeMetadataEvent
 
 func protoKAIPodGroup(entry kaiPodGroupEntry, eventType pb.KubeMetadataEventType) *pb.KAIPodGroup {
 	return &pb.KAIPodGroup{
-		Namespace:   entry.namespace,
-		Name:        entry.name,
-		Queue:       entry.queueName,
-		Labels:      entry.labels,
-		Annotations: entry.annotations,
-		Uid:         entry.uid,
-		Type:        eventType,
+		Namespace:              entry.namespace,
+		Name:                   entry.name,
+		Queue:                  entry.queueName,
+		Labels:                 entry.labels,
+		Annotations:            entry.annotations,
+		Uid:                    entry.uid,
+		Type:                   eventType,
+		RequiredTopologyLevel:  entry.requiredTopologyLevel,
+		PreferredTopologyLevel: entry.preferredTopologyLevel,
 	}
 }
 
@@ -1368,6 +1374,8 @@ func kaiPodGroupEqual(left, right kaiPodGroupEntry) bool {
 		left.name == right.name &&
 		left.queueName == right.queueName &&
 		left.uid == right.uid &&
+		left.requiredTopologyLevel == right.requiredTopologyLevel &&
+		left.preferredTopologyLevel == right.preferredTopologyLevel &&
 		maps.Equal(left.labels, right.labels) &&
 		maps.Equal(left.annotations, right.annotations)
 }

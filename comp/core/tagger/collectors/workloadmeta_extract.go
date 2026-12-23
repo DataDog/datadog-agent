@@ -1607,6 +1607,15 @@ func kueueQueueGroupResource(queueType workloadmeta.KueueQueueType) string {
 }
 
 func (c *WorkloadMetaCollector) extractTagsFromPodKueueInfo(pod *workloadmeta.KubernetesPod, tagList *taglist.TagList) {
+	// Kueue copies these from the pod template, so they are on the pod even
+	// before its Workload is admitted.
+	addRequestedTopologyTags(
+		pod.Annotations[kubernetes.KueuePodSetRequiredTopologyAnnotationKey],
+		pod.Annotations[kubernetes.KueuePodSetPreferredTopologyAnnotationKey],
+		pod.Annotations[kubernetes.KueuePodSetUnconstrainedTopologyAnnotationKey] == "true",
+		tagList,
+	)
+
 	// The associated workload object is the main source of information for Kueue. If it is available, we use it to extract the tags
 	// If not, we fall back to the pod labels and annotations to get the queue names and their tags
 	workload, err := c.store.GetKubernetesKueueWorkloadForPod(pod)
@@ -1690,12 +1699,29 @@ func (c *WorkloadMetaCollector) extractTagsFromPodKAIInfo(pod *workloadmeta.Kube
 		tagList.AddOrchestrator(tags.KAIPodGroup, podGroup.Name)
 		groupResource := kubernetes.KAIPodGroupResourceName + "." + kubernetes.KAIGroupName
 		c.addResourceLabelsAndAnnotationsAsTags(groupResource, podGroup.Labels, podGroup.Annotations, tagList)
+		addRequestedTopologyTags(podGroup.RequiredTopologyLevel, podGroup.PreferredTopologyLevel, false, tagList)
 		queueName = podGroup.QueueName
 	}
 
 	tagList.AddLow(tags.Scheduler, "kai")
 	tagList.AddLow(tags.SchedulerQueue, queueName)
 	tagList.AddLow(tags.KAIQueue, queueName)
+}
+
+// addRequestedTopologyTags adds the topology placement a pod asked its batch
+// scheduler for, if any. KAI accepts both a required and a preferred level, in
+// which case the required one is reported.
+func addRequestedTopologyTags(requiredLevel, preferredLevel string, unconstrained bool, tagList *taglist.TagList) {
+	switch {
+	case requiredLevel != "":
+		tagList.AddLow(tags.RequestedTopologyMode, "required")
+		tagList.AddLow(tags.RequestedTopologyLevel, requiredLevel)
+	case preferredLevel != "":
+		tagList.AddLow(tags.RequestedTopologyMode, "preferred")
+		tagList.AddLow(tags.RequestedTopologyLevel, preferredLevel)
+	case unconstrained:
+		tagList.AddLow(tags.RequestedTopologyMode, "unconstrained")
+	}
 }
 
 func (c *WorkloadMetaCollector) getKAIPodGroupForPod(pod *workloadmeta.KubernetesPod) *workloadmeta.KubernetesKAIPodGroup {

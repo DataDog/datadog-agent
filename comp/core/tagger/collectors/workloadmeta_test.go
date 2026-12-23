@@ -2501,6 +2501,105 @@ func TestKueueSchedulerTags(t *testing.T) {
 	}
 }
 
+func TestRequestedTopologyTags(t *testing.T) {
+	const (
+		containerID = "container-id"
+		rackLevel   = "cloud.provider.com/topology-rack"
+		blockLevel  = "cloud.provider.com/topology-block"
+	)
+	kaiPodGroup := func(required, preferred string) *workloadmeta.KubernetesKAIPodGroup {
+		return &workloadmeta.KubernetesKAIPodGroup{
+			EntityID: workloadmeta.EntityID{
+				Kind: workloadmeta.KindKubernetesKAIPodGroup,
+				ID:   workloadmeta.GenerateKAIPodGroupEntityID("default", "pg"),
+			},
+			EntityMeta:             workloadmeta.EntityMeta{Name: "pg", Namespace: "default"},
+			QueueName:              "queue",
+			RequiredTopologyLevel:  required,
+			PreferredTopologyLevel: preferred,
+		}
+	}
+	kaiPodAnnotations := map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"}
+
+	for _, tt := range []struct {
+		name        string
+		podGroup    *workloadmeta.KubernetesKAIPodGroup
+		annotations map[string]string
+		expected    []string
+	}{
+		{
+			name:        "Kueue required",
+			annotations: map[string]string{kubernetes.KueuePodSetRequiredTopologyAnnotationKey: rackLevel},
+			expected:    []string{"requested_topology_mode:required", "requested_topology_level:" + rackLevel},
+		},
+		{
+			name:        "Kueue preferred",
+			annotations: map[string]string{kubernetes.KueuePodSetPreferredTopologyAnnotationKey: blockLevel},
+			expected:    []string{"requested_topology_mode:preferred", "requested_topology_level:" + blockLevel},
+		},
+		{
+			name:        "Kueue unconstrained",
+			annotations: map[string]string{kubernetes.KueuePodSetUnconstrainedTopologyAnnotationKey: "true"},
+			expected:    []string{"requested_topology_mode:unconstrained"},
+		},
+		{
+			name:        "Kueue unconstrained set to false",
+			annotations: map[string]string{kubernetes.KueuePodSetUnconstrainedTopologyAnnotationKey: "false"},
+		},
+		{
+			name:        "KAI required and preferred reports required",
+			podGroup:    kaiPodGroup(blockLevel, rackLevel),
+			annotations: kaiPodAnnotations,
+			expected:    []string{"requested_topology_mode:required", "requested_topology_level:" + blockLevel},
+		},
+		{
+			name:        "KAI preferred",
+			podGroup:    kaiPodGroup("", rackLevel),
+			annotations: kaiPodAnnotations,
+			expected:    []string{"requested_topology_mode:preferred", "requested_topology_level:" + rackLevel},
+		},
+		{
+			name:        "KAI without a topology constraint",
+			podGroup:    kaiPodGroup("", ""),
+			annotations: kaiPodAnnotations,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				fx.Provide(func() log.Component { return logmock.New(t) }),
+				fx.Provide(func() config.Component { return config.NewMock(t) }),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+			store.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID}})
+			if tt.podGroup != nil {
+				store.Set(tt.podGroup)
+			}
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
+
+			tagInfos := collector.handleKubePod(workloadmeta.Event{
+				Type: workloadmeta.EventTypeSet,
+				Entity: &workloadmeta.KubernetesPod{
+					EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
+					EntityMeta: workloadmeta.EntityMeta{Name: "pod", Namespace: "default", Annotations: tt.annotations},
+					Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "app"}},
+				},
+				IsComplete: true,
+			})
+
+			require.Len(t, tagInfos, 2)
+			for _, tagInfo := range tagInfos {
+				var topologyTags []string
+				for _, tag := range tagInfo.LowCardTags {
+					if strings.HasPrefix(tag, "requested_topology_") {
+						topologyTags = append(topologyTags, tag)
+					}
+				}
+				assert.ElementsMatch(t, tt.expected, topologyTags, "tags of %s", tagInfo.EntityID)
+			}
+		})
+	}
+}
+
 func TestKAIPodGroupTagsPropagateToPodAndContainer(t *testing.T) {
 	const (
 		namespace    = "team-a"
