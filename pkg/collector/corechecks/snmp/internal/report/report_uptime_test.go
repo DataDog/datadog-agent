@@ -505,6 +505,49 @@ func TestSelectBestUptime_EngineOnlyPollSkipsBehindEngineAndPreservesWrapElapsed
 	assert.Equal(t, 4*sysUpTimeWrapPeriodCS, state.offsetCS)
 }
 
+func TestSelectBestUptime_PendingEngineResetDetectsPostWrapRebootAfterEngineOnlyPoll(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	state := NewUptimeState()
+
+	// Poll 1 (t0): 5s past third 2^32 wrap (~1,491 days).
+	prevSys := float64(500)
+	prevEngineSec := (3*sysUpTimeWrapPeriodCS + prevSys) / 100
+	val, ok := selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: prevSys},
+			checkconfig.SnmpEngineTimeOID: {Value: prevEngineSec},
+		},
+	}, state, t0)
+	assert.True(t, ok)
+	assert.Equal(t, prevEngineSec*100, val)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.offsetCS)
+
+	// Poll 2 (t0 + 15s): device rebooted; only snmpEngineTime = 6s is returned (sysUpTime missing).
+	// Emission is suppressed, and pendingEngineReset retains the reset evidence.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SnmpEngineTimeOID: {Value: float64(6)},
+		},
+	}, state, t0.Add(15*time.Second))
+	assert.False(t, ok)
+	assert.Equal(t, float64(0), val)
+	assert.True(t, state.pendingEngineReset)
+
+	// Poll 3 (t0 + 30s): both sysUpTime = 21s and snmpEngineTime = 21s return.
+	// Although snmpEngineTime increased from Poll 2 (6s -> 21s), pendingEngineReset triggers the
+	// elapsed-time advance check (16s advance vs 30s elapsed) -> real reboot detected, emits 21s.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(2100)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(21)},
+		},
+	}, state, t0.Add(30*time.Second))
+	assert.True(t, ok)
+	assert.Equal(t, float64(2100), val)
+	assert.Equal(t, float64(0), state.offsetCS)
+	assert.False(t, state.pendingEngineReset)
+}
+
 func TestReportMetrics_AutoUptime(t *testing.T) {
 	sender := mocksender.NewMockSender(t, "testID")
 	sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()

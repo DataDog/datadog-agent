@@ -39,12 +39,13 @@ const (
 // offset between them so uptime remains monotonic across an SNMP engine restart while real
 // hardware reboots are still detected accurately even near the 2^32 TimeTicks boundary.
 type UptimeState struct {
-	hasLastSysUpTime  bool
-	lastSysUpTimeCS   float64
-	lastSysUpTimeAt   time.Time
-	hasLastEngineTime bool
-	lastEngineTimeCS  float64
-	offsetCS          float64
+	hasLastSysUpTime   bool
+	lastSysUpTimeCS    float64
+	lastSysUpTimeAt    time.Time
+	hasLastEngineTime  bool
+	lastEngineTimeCS   float64
+	pendingEngineReset bool
+	offsetCS           float64
 }
 
 // NewUptimeState returns a new UptimeState.
@@ -52,12 +53,20 @@ func NewUptimeState() *UptimeState {
 	return &UptimeState{}
 }
 
+func hasEngineReset(state *UptimeState, engineTimeCS float64, hasEngineTime bool) bool {
+	if state == nil {
+		return false
+	}
+	return state.pendingEngineReset || (hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS)
+}
+
 func isPlausibleSysUpTimeWrap(state *UptimeState, sysUpTimeCS float64, engineTimeCS float64, hasEngineTime bool, now time.Time) bool {
 	if state == nil || !state.hasLastSysUpTime || state.lastSysUpTimeAt.IsZero() {
 		return false
 	}
-	// If both sysUpTime and snmpEngineTime dropped simultaneously, treat it as a real hardware reboot.
-	if hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS {
+	// If both sysUpTime and snmpEngineTime dropped (including an engine reset seen on an
+	// intervening engine-only poll), treat it as a real hardware reboot.
+	if hasEngineReset(state, engineTimeCS, hasEngineTime) {
 		return false
 	}
 	elapsedCS := now.Sub(state.lastSysUpTimeAt).Seconds() * 100.0
@@ -74,7 +83,7 @@ func effectiveSysUpTime(sysUpTimeCS float64, engineTimeCS float64, hasEngineTime
 		return sysUpTimeCS, 0
 	}
 	if !state.hasLastSysUpTime || sysUpTimeCS >= state.lastSysUpTimeCS {
-		if hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS &&
+		if hasEngineReset(state, engineTimeCS, hasEngineTime) &&
 			state.hasLastSysUpTime && !state.lastSysUpTimeAt.IsZero() {
 			elapsedCS := now.Sub(state.lastSysUpTimeAt).Seconds() * 100.0
 			if elapsedCS > 0 {
@@ -140,6 +149,7 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 				state.lastSysUpTimeAt = now
 				state.lastEngineTimeCS = engineTimeCS
 				state.hasLastEngineTime = true
+				state.pendingEngineReset = false
 			}
 			return engineTimeCS, true
 		}
@@ -150,6 +160,7 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.lastSysUpTimeAt = now
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
+			state.pendingEngineReset = false
 		}
 		return effectiveCS, true
 	}
@@ -161,11 +172,15 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.hasLastSysUpTime = true
 			state.lastSysUpTimeAt = now
 			state.hasLastEngineTime = false
+			state.pendingEngineReset = false
 		}
 		return effectiveCS, true
 	}
 	if hasEngineTime {
 		if state != nil {
+			if state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS {
+				state.pendingEngineReset = true
+			}
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
 			if state.hasLastSysUpTime && state.offsetCS > 0 &&
