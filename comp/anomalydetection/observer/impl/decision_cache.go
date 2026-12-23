@@ -9,7 +9,7 @@ import "time"
 
 const (
 	decisionCacheMinSize                  = 1 << 10
-	decisionCacheMaxSize                  = 1 << 18
+	decisionCacheMaxSize                  = 1 << 20
 	decisionCacheWindowSec                = int64(60)
 	decisionCacheBucketWays               = 4
 	decisionCacheMinShrinkSize            = 1 << 14
