@@ -17,6 +17,9 @@ Sending Security-Agent configuration can be disabled using `inventories_configur
 the configuration can't be fetched from the security-agent process, `security_agent_metadata` only contains
 `agent_version`. `full_configuration` is also omitted if it alone can't be fetched.
 
+The settings listed in `inventories_configuration_excluded_settings`, read from the core Agent configuration (`datadog.yaml`), are removed from every
+`*_configuration` field.
+
 # Format
 
 The payload is a JSON dict with the following fields

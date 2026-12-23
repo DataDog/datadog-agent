@@ -140,3 +140,20 @@ func TestWritePayload(t *testing.T) {
 
 	assertPayload(t, &p)
 }
+
+func TestGetPayloadExcludedSettings(t *testing.T) {
+	setupFetcher(t)
+	fetchSecurityAgentConfig = func(_ model.Reader, _ ipc.HTTPClient) (string, error) {
+		return "section:\n  excluded: 1\n  kept: 2\n", nil
+	}
+	fetchSecurityAgentConfigBySource = func(_ model.Reader, _ ipc.HTTPClient) (string, error) {
+		return `{"file": {"section": {"excluded": 1, "kept": 2}}, "provided": {"section": {"excluded": 1, "kept": 2}}}`, nil
+	}
+	sa := getSecurityAgentComp(t, true)
+	sa.conf.Set("inventories_configuration_excluded_settings", []string{"section.excluded"}, model.SourceFile)
+
+	metadata := sa.getPayload().(*Payload).Metadata
+	for _, layer := range []string{"full_configuration", "file_configuration", "provided_configuration"} {
+		assert.YAMLEq(t, "section:\n  kept: 2\n", metadata[layer].(string), layer)
+	}
+}

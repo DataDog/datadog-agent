@@ -26,6 +26,16 @@ section goes into more detail about what configuration is sent.
 
 Sending Agent configuration can be disabled using `inventories_configuration_enabled`.
 
+### Excluding settings
+
+`inventories_configuration_excluded_settings` is a list of full setting names (ex: `logs_config.use_http`) to remove from
+`full_configuration`, `provided_configuration` and the per-source layers (`file_configuration`,
+`environment_variable_configuration`, ...). Naming a section removes everything below it. Use the
+current name of a setting, as shown in the payload: deprecated names are not resolved. The setting is shared with all the
+payloads sending configuration layers: system-probe, security-agent, cluster-agent and serverless.
+
+No other field is affected: `agent_files_metadata` and `application_monitoring_config` still contain the excluded settings.
+
 ### Dropping `full_configuration`
 
 The `full_configuration` field can be omitted on its own by setting

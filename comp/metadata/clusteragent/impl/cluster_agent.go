@@ -189,12 +189,15 @@ func (dca *datadogclusteragent) getConfigs(data map[string]interface{}) {
 
 	for source, conf := range layers {
 		if layer, ok := layersName[source]; ok {
+			util.RemoveExcludedSettings(dca.conf, conf)
 			if yaml, err := dca.marshalAndScrub(conf); err == nil {
 				data[layer] = yaml
 			}
 		}
 	}
-	if yaml, err := dca.marshalAndScrub(dca.conf.AllSettingsWithoutSecrets()); err == nil {
+	settings := dca.conf.AllSettingsWithoutSecrets()
+	util.RemoveExcludedSettings(dca.conf, settings)
+	if yaml, err := dca.marshalAndScrub(settings); err == nil {
 		data["full_configuration"] = yaml
 	}
 }

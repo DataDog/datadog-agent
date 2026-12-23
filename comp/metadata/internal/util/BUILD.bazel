@@ -6,6 +6,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "util",
     srcs = [
+        "excluded_settings.go",
         "inventory_enabled.go",
         "inventory_payload.go",
     ],
@@ -21,6 +22,7 @@ go_library(
         "//pkg/serializer/marshaler",
         "//pkg/util/log",
         "//pkg/util/scrubber",
+        "@in_yaml_go_yaml_v3//:yaml",
         "@org_uber_go_atomic//:atomic",
     ],
 )
@@ -28,6 +30,7 @@ go_library(
 dd_agent_go_test(
     name = "util_test",
     srcs = [
+        "excluded_settings_test.go",
         "inventory_enabled_test.go",
         "inventory_payload_test.go",
     ],
