@@ -869,6 +869,27 @@ func TestRunPathPermissions(t *testing.T) {
 	}
 }
 
+func TestRunPathPermissionsSymlink(t *testing.T) {
+	cfg := configmock.New(t)
+	runPath := t.TempDir()
+	cfg.SetInTest("logs_config.run_path", runPath)
+
+	target := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.Mkdir(target, 0755))
+	require.NoError(t, os.Chmod(target, 0755))
+	if err := os.Symlink(target, filepath.Join(runPath, "integrations")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	before, err := os.Stat(target)
+	require.NoError(t, err)
+
+	NewLauncher(afero.NewOsFs(), sources.NewLogSources(), integrationsmock.Mock())
+
+	after, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, before.Mode(), after.Mode())
+}
+
 // TestCombinedDiskUsageFallback ensures the launcher falls back to the
 // logsTotalUsageSetting if there is an error in the logsUsageRatio
 func TestCombinedDiskUsageFallback(t *testing.T) {

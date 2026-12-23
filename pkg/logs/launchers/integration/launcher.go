@@ -115,7 +115,14 @@ func NewLauncher(fs afero.Fs, sources *sources.LogSources, integrationsLogsComp 
 // restrictRunPath removes other-user access from a directory left by an
 // earlier version, since MkdirAll keeps the mode of an existing directory.
 func restrictRunPath(fs afero.Fs, runPath string) {
-	info, err := fs.Stat(runPath)
+	var info os.FileInfo
+	var err error
+	// Lstat so a symlinked directory chosen by the operator keeps its mode.
+	if lfs, ok := fs.(afero.Lstater); ok {
+		info, _, err = lfs.LstatIfPossible(runPath)
+	} else {
+		info, err = fs.Stat(runPath)
+	}
 	if err != nil || !info.IsDir() {
 		return
 	}
