@@ -26,6 +26,8 @@ type Origin struct {
 	source       string
 	mappedSource string
 	tags         []string
+	shared       *TagSnapshot
+	messageTags  []string
 }
 
 // NewOrigin returns a new Origin
@@ -62,13 +64,27 @@ func (o *Origin) TransportTags() []string {
 }
 
 // TransportTagsLen returns len(strings.Join(o.TransportTags(), ",")) with each tag measured by tagLen, without
-// allocating.
+// allocating. The snapshot's share is cached on it, so tagLen must be the same on every call.
 func (o *Origin) TransportTagsLen(tagLen func(string) int) int {
 	if o == nil || o.LogSource == nil {
 		return 0
 	}
-	f, _ := o.LogSource.TagFilter()
-	total := sharedTagsLen(f, tagLen, o.LogSource.Config.SourceCategory, o.tags, o.LogSource.Config.Tags)
+	f, resolved := o.LogSource.TagFilter()
+	var total tagsLen
+	if shared, messageTags, ok := o.TagSnapshot(); ok {
+		if c := shared.transportLen.Load(); c != nil {
+			total = *c
+		} else {
+			total = sharedTagsLen(f, tagLen, shared.sourceCategory, shared.static, shared.dynamic, shared.configTags)
+			if resolved {
+				cached := total
+				shared.transportLen.Store(&cached)
+			}
+		}
+		total.add(f, tagLen, messageTags)
+	} else {
+		total = sharedTagsLen(f, tagLen, o.LogSource.Config.SourceCategory, o.tags, o.LogSource.Config.Tags)
+	}
 	if total.count > 1 {
 		total.n += total.count - 1
 	}
@@ -218,6 +234,24 @@ func (o *Origin) tagsToStringArray() []string {
 // SetTags sets the tags of the origin.
 func (o *Origin) SetTags(tags []string) {
 	o.tags = tags
+	o.shared = nil
+	o.messageTags = nil
+}
+
+// SetTagsWithSnapshot sets tags, which must contain exactly the tags of shared plus messageTags.
+func (o *Origin) SetTagsWithSnapshot(tags []string, shared *TagSnapshot, messageTags []string) {
+	o.tags = tags
+	o.shared = shared
+	o.messageTags = messageTags
+}
+
+// TagSnapshot returns the shared tags plus the message's own tags, which together hold the origin's tags. ok is
+// false when no snapshot was set or the source config changed since it was taken.
+func (o *Origin) TagSnapshot() (shared *TagSnapshot, messageTags []string, ok bool) {
+	if o == nil || o.shared == nil || o.LogSource == nil || !o.shared.describes(o.LogSource) {
+		return nil, nil, false
+	}
+	return o.shared, o.messageTags, true
 }
 
 // SetSource sets the source of the origin.

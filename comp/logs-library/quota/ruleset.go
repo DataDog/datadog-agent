@@ -9,6 +9,7 @@ package quota
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,10 +20,14 @@ type ruleSet struct {
 	hostname   string
 	hostTags   []string
 	nextExpiry time.Time
+	// gen tells rule sets apart for the tag snapshots that cache their named tags.
+	gen uint64
 }
 
+var ruleSetGen atomic.Uint64
+
 func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []string) *ruleSet {
-	rs := &ruleSet{hostname: hostname, hostTags: hostTags}
+	rs := &ruleSet{hostname: hostname, hostTags: hostTags, gen: ruleSetGen.Add(1)}
 	for _, q := range quotas {
 		if q.expired(now) {
 			continue

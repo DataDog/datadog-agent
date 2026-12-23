@@ -44,11 +44,13 @@ func andScope(elements ...string) string {
 	return strings.Join(elements, " AND ")
 }
 
-// tailer is a source with static tags, sending logs as a tailer does.
+// tailer is a source with static tags, sending logs through a tag snapshot or, as a source without one does,
+// through the fallback path.
 type tailer struct {
-	source     *sources.LogSource
-	static     []string
-	msgService string
+	source      *sources.LogSource
+	static      []string
+	snapshotter message.TagSnapshotter
+	msgService  string
 }
 
 func newTailer(configTags, static []string, category string) *tailer {
@@ -63,6 +65,14 @@ func newServiceTailer(configTags, static []string, category, service string) *ta
 }
 
 func (s *tailer) msg(dynamic, msgTags []string) *message.Message {
+	origin := message.NewOrigin(s.source)
+	tags := slices.Concat(s.static, dynamic, msgTags)
+	origin.SetTagsWithSnapshot(tags, s.snapshotter.Get(s.source, s.static, dynamic), msgTags)
+	origin.SetService(s.msgService)
+	return message.NewMessage([]byte("hello"), origin, "", 0)
+}
+
+func (s *tailer) fallbackMsg(dynamic, msgTags []string) *message.Message {
 	origin := message.NewOrigin(s.source)
 	origin.SetTags(slices.Concat(s.static, dynamic, msgTags))
 	origin.SetService(s.msgService)
@@ -147,7 +157,7 @@ func podQuotas(rng *rand.Rand, pods int) [][]string {
 }
 
 // TestMatchesReference checks match against referenceMatch on random quotas, tailers, tag filters, host tags and
-// hostnames.
+// hostnames: through the tag snapshot, again from its cache, and through the fallback path.
 func TestMatchesReference(t *testing.T) {
 	for i, c := range []struct {
 		name          string
@@ -225,10 +235,14 @@ func TestMatchesReference(t *testing.T) {
 					dynamic, msgTags := pick(3), pick(2)
 					hostname := oneOf(rng, "", "my-host", "MY-HOST", "other")
 					msg := src.msg(dynamic, msgTags)
+					_, _, ok := msg.Origin.TagSnapshot()
+					require.True(t, ok)
 					want := referenceMatch(rs, msg.Origin, hostname, "my-host", hostTags)
 					ctx := fmt.Sprintf("round %d step %d quotas %v host tags %v hostname %q tags %v",
 						round, step, tagLists, hostTags, hostname, msg.Origin.Tags())
-					require.Same(t, want, rs.match(msg.Origin, hostname), ctx)
+					require.Same(t, want, rs.match(msg.Origin, hostname), "snapshot "+ctx)
+					require.Same(t, want, rs.match(msg.Origin, hostname), "cached "+ctx)
+					require.Same(t, want, rs.match(src.fallbackMsg(dynamic, msgTags).Origin, hostname), "fallback "+ctx)
 				}
 			}
 		})
@@ -279,7 +293,8 @@ func TestMatchExamples(t *testing.T) {
 			if c.want >= 0 {
 				want = rs.quotas[c.want]
 			}
-			assert.Same(t, want, rs.match(src.msg(nil, c.msgTags).Origin, c.hostname))
+			assert.Same(t, want, rs.match(src.msg(nil, c.msgTags).Origin, c.hostname), "snapshot")
+			assert.Same(t, want, rs.match(src.fallbackMsg(nil, c.msgTags).Origin, c.hostname), "fallback")
 		})
 	}
 }
@@ -316,4 +331,48 @@ func TestIndexAnchors(t *testing.T) {
 	assert.Empty(t, anchored("env:prod"))
 	assert.Equal(t, []int{2}, anchored("region:us"))
 	assert.Equal(t, []int{3}, ix.always)
+}
+
+func TestSnapshotCacheFollowsFilter(t *testing.T) {
+	rs := ruleSetOf(t, []string{"team:a"})
+	src := newTailer(nil, []string{"team:a"}, "")
+	msg := src.msg(nil, nil)
+	require.Same(t, rs.quotas[0], rs.match(msg.Origin, ""))
+
+	setFilter(t, src.source, nil, []string{"team:*"})
+	assert.Nil(t, rs.match(msg.Origin, ""), "a filter resolved after the first log must not reuse the unfiltered tags")
+}
+
+func TestSnapshotCacheReusedUntilSnapshotOrRuleSetChanges(t *testing.T) {
+	rs := ruleSetOf(t, []string{"team:a"})
+	src := newTailer(nil, nil, "")
+	m1 := src.msg([]string{"team:a"}, nil)
+	m2 := src.msg([]string{"team:a"}, nil)
+	s1, _, _ := m1.Origin.TagSnapshot()
+	s2, _, _ := m2.Origin.TagSnapshot()
+	require.Same(t, s1, s2)
+	rs.match(m1.Origin, "")
+	cached := s1.Cached()
+	rs.match(m2.Origin, "")
+	assert.Same(t, cached, s1.Cached())
+
+	m3 := src.msg([]string{"team:b"}, nil)
+	assert.Nil(t, rs.match(m3.Origin, ""))
+	assert.Same(t, rs.quotas[0], rs.match(m1.Origin, ""), "queued message keeps its own snapshot")
+
+	rs2 := ruleSetOf(t, []string{"team:b"})
+	assert.Same(t, rs2.quotas[0], rs2.match(m3.Origin, ""))
+	assert.Nil(t, rs2.match(m1.Origin, ""))
+}
+
+func TestSnapshotIgnoredAfterConfigTagsChange(t *testing.T) {
+	rs := ruleSetOf(t, []string{"env:prod"})
+	src := newTailer([]string{"env:prod"}, nil, "")
+	msg := src.msg(nil, nil)
+	require.Same(t, rs.quotas[0], rs.match(msg.Origin, ""))
+
+	src.source.Config.Tags = []string{"env:dev"}
+	_, _, ok := msg.Origin.TagSnapshot()
+	assert.False(t, ok)
+	assert.Nil(t, rs.match(msg.Origin, ""))
 }

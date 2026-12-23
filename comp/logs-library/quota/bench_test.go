@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
 
-// BenchmarkCheck measures Check on a tailer with 26 tags and the message tag stream:stdout. The agent's host tag is
-// env:prod.
+// BenchmarkCheck measures Check on a tailer with 26 tags and the message tag stream:stdout, through the tag snapshot
+// and the fallback path. The agent's host tag is env:prod.
 func BenchmarkCheck(b *testing.B) {
 	static := make([]string, 26)
 	for i := range static {
@@ -49,12 +51,14 @@ func BenchmarkCheck(b *testing.B) {
 		}
 		src := newTailer(nil, static, "")
 		msgTags := []string{"stream:stdout"}
-		msg := withHostname(src.msg(nil, msgTags), c.hostname)
-		b.Run(c.name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				e.Check(msg)
-			}
-		})
+		msgs := []*message.Message{withHostname(src.msg(nil, msgTags), c.hostname), withHostname(src.fallbackMsg(nil, msgTags), c.hostname)}
+		for i, msg := range msgs {
+			b.Run(c.name+"/"+[]string{"snapshot", "fallback"}[i], func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					e.Check(msg)
+				}
+			})
+		}
 	}
 }

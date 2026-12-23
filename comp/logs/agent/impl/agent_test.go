@@ -586,7 +586,7 @@ func (suite *AgentTestSuite) TestQuotaRCListenerRegistration() {
 	} {
 		suite.Run(tt.name, func() {
 			suite.configOverrides["logs_enabled"] = tt.logs
-			suite.configOverrides[quotaEnabledKey] = tt.quota
+			suite.configOverrides["logs_config.quota_enforcement.enabled"] = tt.quota
 			var deps struct {
 				fx.In
 				Listeners []rctypes.RCListener `group:"rCListener"`
