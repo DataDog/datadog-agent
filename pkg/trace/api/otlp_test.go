@@ -4569,17 +4569,18 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name                      string
-		resourceAttrs, scopeAttrs int
-		valueLen                  int
-		traceSizes                []int
-		wantSplit                 bool
+		name                       string
+		resourceAttrs, scopeAttrs  int
+		valueLen                   int
+		traceSizes                 []int
+		wantSplit, wantLegacySplit bool
 	}{
 		{name: "within limit", resourceAttrs: 200, traceSizes: []int{10, 10}},
-		{name: "resource attributes", resourceAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true},
+		{name: "resource attributes", resourceAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true, wantLegacySplit: true},
+		// The legacy conversion does not copy scope attributes.
 		{name: "scope attributes", scopeAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true},
 		// The estimated total exceeds the 32-bit int range.
-		{name: "large attribute", resourceAttrs: 1, valueLen: 1 << 20, traceSizes: []int{1024, 1024}, wantSplit: true},
+		{name: "large attribute", resourceAttrs: 1, valueLen: 1 << 20, traceSizes: []int{1024, 1024}, wantSplit: true, wantLegacySplit: true},
 	} {
 		value := strings.Repeat("v", cmp.Or(tt.valueLen, 1000))
 		for _, legacy := range []bool{false, true} {
@@ -4591,14 +4592,21 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 				out := make(chan *Payload, 128)
 				rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
 				rspans := newResourceSpans(value, tt.resourceAttrs, tt.scopeAttrs, tt.traceSizes)
-				if !tt.wantSplit {
-					assert.Zero(t, testing.AllocsPerRun(10, func() { splitResourceSpans(rspans) }))
+				wantSplit := tt.wantSplit
+				if legacy {
+					wantSplit = tt.wantLegacySplit
+				}
+				if !wantSplit {
+					assert.Zero(t, testing.AllocsPerRun(10, func() { splitResourceSpans(rspans, !legacy) }))
 				}
 				_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
 				require.NoError(t, err)
 				close(out)
 
-				spanBytes := copiedAttributeBytes(rspans.Resource().Attributes()) + copiedAttributeBytes(rspans.ScopeSpans().At(0).Scope().Attributes())
+				spanBytes := copiedAttributeBytes(rspans.Resource().Attributes())
+				if !legacy {
+					spanBytes += copiedAttributeBytes(rspans.ScopeSpans().At(0).Scope().Attributes())
+				}
 				payloadsByTrace := make(map[uint64]int)
 				spansByTrace := make(map[uint64]int)
 				payloads := 0
@@ -4623,7 +4631,7 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 					assert.LessOrEqual(t, int64(spans)*spanBytes, int64(maxCopiedAttributeBytesPerPayload), "repeated attributes of payload %d", payloads)
 				}
 
-				if tt.wantSplit {
+				if wantSplit {
 					assert.Greater(t, payloads, 1)
 				} else {
 					assert.Equal(t, 1, payloads)

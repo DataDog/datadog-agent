@@ -307,7 +307,8 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 	if o.isStopped.Load() {
 		return source.Source{}, errors.New("OTLPReceiver in trace agent is already stopped")
 	}
-	batches := splitResourceSpans(rspans)
+	// The V1 conversion copies only the scope name and version onto each span, not the scope attributes.
+	batches := splitResourceSpans(rspans, !o.conf.HasFeature("disable_receive_resource_spans_v2"))
 	if batches == nil {
 		p, src := o.convertResourceSpans(ctx, rspans, httpHeader, hostFromAttributesHandler)
 		o.out <- p
@@ -361,13 +362,20 @@ type spanIndex struct{ scope, span int }
 // splitResourceSpans returns nil if the spans of rspans can be converted into one payload within
 // maxCopiedAttributeBytesPerPayload. Otherwise, it returns the spans in batches that each stay within that limit
 // or hold a single span. The spans of a trace stay in one batch unless they exceed the limit on their own.
-func splitResourceSpans(rspans ptrace.ResourceSpans) [][]spanIndex {
+// Scope attributes count only if copyScopeAttributes is set.
+func splitResourceSpans(rspans ptrace.ResourceSpans, copyScopeAttributes bool) [][]spanIndex {
 	resourceBytes := copiedAttributeBytes(rspans.Resource().Attributes())
 	scopes := rspans.ScopeSpans()
+	bytesPerSpan := func(ss ptrace.ScopeSpans) int64 {
+		if !copyScopeAttributes {
+			return resourceBytes
+		}
+		return resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())
+	}
 	var total int64
 	for i := range scopes.Len() {
 		ss := scopes.At(i)
-		total += (resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())) * int64(ss.Spans().Len())
+		total += bytesPerSpan(ss) * int64(ss.Spans().Len())
 	}
 	if total <= maxCopiedAttributeBytesPerPayload {
 		return nil
@@ -378,7 +386,7 @@ func splitResourceSpans(rspans ptrace.ResourceSpans) [][]spanIndex {
 	var traces [][]spanIndex
 	for i := range scopes.Len() {
 		ss := scopes.At(i)
-		spanBytes[i] = resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())
+		spanBytes[i] = bytesPerSpan(ss)
 		for j := range ss.Spans().Len() {
 			traceID := transform.OTelTraceIDToUint64(ss.Spans().At(j).TraceID())
 			t, ok := traceByID[traceID]
