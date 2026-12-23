@@ -134,6 +134,41 @@ profiles:
         preserve_tags:
           - compressed
           - payload_type
+      # Metadata size guard: how metadata payloads are shaped to the limit
+      # the intake advertises.
+      - name: serializer.metadata_size_decision
+        preserve_tags:
+          - payload_type
+          - decision
+          - reason
+          - mode
+      - name: serializer.metadata_size_bytes
+        preserve_tags:
+          - payload_type
+          - stage
+      - name: serializer.metadata_split_chunks
+        preserve_tags:
+          - payload_type
+      - name: serializer.metadata_trimmed
+        preserve_tags:
+          - payload_type
+          - step
+          - action
+      - name: serializer.metadata_trimmed_bytes
+        preserve_tags:
+          - payload_type
+          - step
+      - name: serializer.metadata_limit_bytes
+        preserve_tags:
+          - kind
+      - name: serializer.metadata_size_guard_duration
+        preserve_tags:
+          - payload_type
+          - stage
+      - name: serializer.metadata_rejected_at_limit
+        preserve_tags:
+          - payload_type
+          - mode
       - name: transactions.input_count
         preserve_tags:
           - domain

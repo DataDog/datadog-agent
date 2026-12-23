@@ -9188,6 +9188,21 @@ properties:
     type: integer
     default: 0
     comment: 0 == default interval from inventories. The value is in seconds.
+  metadata_size_guard:
+    node_type: section
+    type: object
+    comment: |-
+      The metadata payload size guard splits, trims or drops metadata payloads to fit the
+      limit the intake advertises in its responses, when the intake asks it to enforce it.
+    properties:
+      enforce_disabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Last-resort kill switch: when true, the Agent never splits, trims or drops metadata
+          payloads to fit the advertised limit, whatever mode the intake advertises. It still
+          reports their sizes.
   iot_host:
     node_type: setting
     type: boolean

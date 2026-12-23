@@ -22,6 +22,7 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
+	"github.com/DataDog/datadog-agent/pkg/serializer/sizeguard"
 )
 
 // Payload handles the JSON unmarshalling of the metadata payload
@@ -519,4 +520,18 @@ func TestScheduleNextSpreadsAFleet(t *testing.T) {
 	for minute, n := range perMinute {
 		assert.Less(t, n, 2*agents/minutes, "minute %v gets about its share, not the whole fleet", minute)
 	}
+}
+
+func TestCollectRegistersRefreshWithSizeGuard(t *testing.T) {
+	i := getTestInventoryPayload(t, nil)
+	i.createdAt = time.Now().Add(-2 * time.Minute)
+	i.LastCollect = time.Now().Add(-1 * time.Hour)
+	i.serializer.(*serializermock.MetricSerializer).On("SendMetadata", mock.Anything).Return(nil).Once()
+
+	i.Collect(context.Background())
+	require.False(t, i.RefreshTriggered())
+
+	// the serializer asks for a new send of a payload rejected for its size
+	require.True(t, sizeguard.DefaultRefreshers.Request(marshaler.MetadataPayloadTypeAgent))
+	assert.True(t, i.RefreshTriggered())
 }
