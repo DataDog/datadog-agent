@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/network/go/dwarfutils"
+	"github.com/DataDog/datadog-agent/pkg/network/go/goid"
 	"github.com/DataDog/datadog-agent/pkg/util/common"
 	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
@@ -114,6 +116,26 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		assert.Equal(t, "/proc/self/exe", got)
 		assert.False(t, requireSymbols)
 	})
+}
+
+func TestGoroutineIDOffsetMatchesFixture(t *testing.T) {
+	exe, _, err := resolvePCLNTABFixture()
+	require.NoError(t, err)
+	f, err := safeelf.Open(exe)
+	require.NoError(t, err)
+	defer f.Close()
+
+	version, err := FindGoVersion(f)
+	require.NoError(t, err)
+	arch, err := GetArchitecture(f)
+	require.NoError(t, err)
+	debug, err := f.DWARF()
+	require.NoError(t, err)
+	expected, err := dwarfutils.NewTypeFinder(debug).FindStructFieldOffset("runtime.g", "goid")
+	require.NoError(t, err)
+	actual, err := goid.GetGoroutineIDOffset(version.GoVersion, string(arch))
+	require.NoError(t, err)
+	require.EqualValues(t, expected, actual, "runtime.g.goid offset for %s on %s", version, arch)
 }
 
 // TestGetPCLNTABSymbolParser tests the GetPCLNTABSymbolParser function with strings set symbol filter.
