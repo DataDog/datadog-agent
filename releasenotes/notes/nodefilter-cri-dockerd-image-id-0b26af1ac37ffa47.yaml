@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    In DDOT standalone mode, the ``image_id`` tag of a container that
+    cri-dockerd runs from an image whose repo digest pins a tag, such as
+    ``nginx:1.25.3@sha256:<digest>``, now reads ``nginx@sha256:<digest>``,
+    as the core Agent reports it.

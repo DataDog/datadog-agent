@@ -232,6 +232,85 @@ func TestParsePodContainers_PrefersSpecImage(t *testing.T) {
 	assert.Equal(t, wantImage, container.Image)
 }
 
+// TestParsePodContainers_ImageID checks that a docker-pullable:// image ID loses
+// its prefix and the tag of its repo digest, and other image IDs stay as given.
+func TestParsePodContainers_ImageID(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	for _, tc := range []struct {
+		name    string
+		imageID string
+		want    string
+	}{
+		{name: "repo digest", imageID: "docker-pullable://nginx@" + digest, want: "nginx@" + digest},
+		{name: "tag and digest", imageID: "docker-pullable://nginx:1.25.3@" + digest, want: "nginx@" + digest},
+		{name: "registry port, tag and digest", imageID: "docker-pullable://registry.local:5000/nginx:1.25.3@" + digest, want: "registry.local:5000/nginx@" + digest},
+		{name: "containerd tag and digest", imageID: "docker.io/library/nginx:1.25.3@" + digest, want: "docker.io/library/nginx:1.25.3@" + digest},
+		{name: "image ID", imageID: digest, want: digest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// An empty spec image leaves the image parsed from the status.
+			for _, specImage := range []string{"nginx:1.25.3", ""} {
+				specs := []corev1.Container{{Name: "nginx-container", Image: specImage}}
+				statuses := []corev1.ContainerStatus{{
+					Name:        "nginx-container",
+					Image:       "nginx:1.25.3",
+					ImageID:     tc.imageID,
+					ContainerID: "docker://containerID",
+				}}
+
+				podContainers, events := parsePodContainers(specs, statuses, "default", nil)
+
+				require.Len(t, podContainers, 1)
+				assert.Equal(t, tc.want, podContainers[0].Image.ID, "spec image %q", specImage)
+				require.Len(t, events, 1)
+				container := events[0].Entity.(*workloadmeta.Container)
+				assert.Equal(t, tc.want, container.Image.ID, "spec image %q", specImage)
+			}
+		})
+	}
+}
+
+// TestParsePodContainers_Sha256StatusImage checks that a container whose status
+// names its image by ID takes the name and tag of the reported reference.
+func TestParsePodContainers_Sha256StatusImage(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	statuses := []corev1.ContainerStatus{{
+		Name:        "nginx-container",
+		Image:       digest,
+		ImageID:     "docker-pullable://nginx:1.25.3@" + digest,
+		ContainerID: "docker://containerID",
+	}}
+
+	_, events := parsePodContainers(nil, statuses, "default", nil)
+
+	require.Len(t, events, 1)
+	container := events[0].Entity.(*workloadmeta.Container)
+	assert.Equal(t, "nginx@"+digest, container.Image.ID)
+	assert.Equal(t, "nginx", container.Image.Name)
+	assert.Equal(t, "1.25.3", container.Image.Tag)
+}
+
+// TestParsePodContainers_ContainerdSha256StatusImage checks that a containerd
+// container whose status names its image by ID takes its repo digest's name.
+func TestParsePodContainers_ContainerdSha256StatusImage(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	const configDigest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	statuses := []corev1.ContainerStatus{{
+		Name:        "nginx-container",
+		Image:       configDigest,
+		ImageID:     "docker.io/library/nginx@" + digest,
+		ContainerID: "containerd://containerID",
+	}}
+
+	_, events := parsePodContainers(nil, statuses, "default", nil)
+
+	require.Len(t, events, 1)
+	container := events[0].Entity.(*workloadmeta.Container)
+	assert.Equal(t, "docker.io/library/nginx@"+digest, container.Image.ID)
+	assert.Equal(t, "docker.io/library/nginx", container.Image.Name)
+	assert.Equal(t, "latest", container.Image.Tag)
+}
+
 // TestParsePodContainers_UnparsableSpecImage verifies that the status's image
 // is kept when the spec's image can't be parsed, instead of being replaced by
 // a half-populated image.
