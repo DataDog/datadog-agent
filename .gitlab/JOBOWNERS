@@ -45,49 +45,49 @@ agenttelemetry_metric_vm_reminder*   @DataDog/fleet-remediation
 
 # Binary build
 cluster_agent_cloudfoundry-build*    @Datadog/agent-integrations
-nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-integrations
+nosys_seccomp-*                      @DataDog/agent-devx @DataDog/container-integrations
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
 build_windows_container_entrypoint   @DataDog/windows-products
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
-package_aix-ppc64                     @DataDog/agent-build
+package_aix-ppc64                     @DataDog/agent-devx
 cleanup_aix-ppc64                     @DataDog/agent-devx
 deploy_packages_aix-ppc64             @DataDog/agent-delivery
 deploy_aix_install_script             @DataDog/agent-delivery
 
 # Package build
-*agent_dmg*                          @DataDog/agent-build
-bazel:*                              @DataDog/agent-build
-bazel_parity_check                   @DataDog/agent-build
-datadog-agent-*                      @DataDog/agent-build
-datadog-ot-agent-*                   @DataDog/agent-build
-dogstatsd-*                          @DataDog/agent-build
-installer_*                          @DataDog/agent-build
-iot-agent-*                          @DataDog/agent-build
-agent_suse*                          @DataDog/agent-build
+*agent_dmg*                          @DataDog/agent-devx
+bazel:*                              @DataDog/agent-devx
+bazel_parity_check                   @DataDog/agent-devx
+datadog-agent-*                      @DataDog/agent-devx
+datadog-ot-agent-*                   @DataDog/agent-devx
+dogstatsd-*                          @DataDog/agent-devx
+installer_*                          @DataDog/agent-devx
+iot-agent-*                          @DataDog/agent-devx
+agent_suse*                          @DataDog/agent-devx
 windows-installer*                   @DataDog/windows-products
 windows_*                            @DataDog/windows-products
-datadog-otel-agent-*                 @DataDog/agent-build
+datadog-otel-agent-*                 @DataDog/agent-devx
 
 # Packaging
-agent_deb*                           @DataDog/agent-build
-dogstatsd_deb*                       @DataDog/agent-build
-agent_heroku_deb*                    @DataDog/agent-build
-updater_deb*                         @DataDog/agent-build
-agent_rpm*                           @DataDog/agent-build
-dogstatsd_rpm*                       @DataDog/agent-build
-dogstatsd_suse*                      @DataDog/agent-build
-agent_oci*                           @DataDog/agent-build
+agent_deb*                           @DataDog/agent-devx
+dogstatsd_deb*                       @DataDog/agent-devx
+agent_heroku_deb*                    @DataDog/agent-devx
+updater_deb*                         @DataDog/agent-devx
+agent_rpm*                           @DataDog/agent-devx
+dogstatsd_rpm*                       @DataDog/agent-devx
+dogstatsd_suse*                      @DataDog/agent-devx
+agent_oci*                           @DataDog/agent-devx
 agent_win_oci*                       @DataDog/windows-products
-installer_oci*                       @DataDog/agent-build
-ddot_oci*                            @DataDog/agent-build
-ddot_deb*                            @DataDog/agent-build
-ddot_rpm*                            @DataDog/agent-build
-ddot_suse_rpm*                       @DataDog/agent-build
+installer_oci*                       @DataDog/agent-devx
+ddot_oci*                            @DataDog/agent-devx
+ddot_deb*                            @DataDog/agent-devx
+ddot_rpm*                            @DataDog/agent-devx
+ddot_suse_rpm*                       @DataDog/agent-devx
 ddot_win_oci*                        @DataDog/windows-products
-check_pkg_size                       @DataDog/agent-build
+check_pkg_size                       @DataDog/agent-devx
 
 # Testing package deploy
 deploy_deb_testing*                  @DataDog/agent-delivery
@@ -98,9 +98,9 @@ deploy_dmg_testing*                @DataDog/agent-delivery
 deploy_fips_proxy_testing*           @DataDog/agent-devx
 
 # Image build
-docker_build*                        @DataDog/agent-build
-docker_sign_agent7_windows           @DataDog/agent-build
-docker_sign_fips_agent7_windows      @DataDog/agent-build
+docker_build*                        @DataDog/agent-devx
+docker_sign_agent7_windows           @DataDog/agent-devx
+docker_sign_fips_agent7_windows      @DataDog/agent-devx
 
 # Image scan
 scan_*                               @Datadog/agent-delivery
@@ -180,7 +180,7 @@ integration_tests_windows*    @DataDog/windows-products
 integration_tests_otel        @DataDog/opentelemetry-agent
 docker_image_build_otel       @DataDog/opentelemetry-agent
 build_otel_agent_*            @DataDog/opentelemetry-agent
-build_host_profiler_*         @DataDog/agent-build @DataDog/profiling-full-host
+build_host_profiler_*         @DataDog/agent-devx @DataDog/profiling-full-host
 profiler_deps_check           @DataDog/profiling-full-host
 ddot_byoc_*                   @DataDog/opentelemetry-agent
 datadog_otel_components_ocb_build  @DataDog/opentelemetry-agent
@@ -189,9 +189,9 @@ trace_agent_integration_tests @DataDog/agent-apm
 trace_dupcheck_*              @DataDog/agent-apm
 
 # Functional test
-static_quality_gates                           @DataDog/agent-build
-manual_gate_threshold_update                   @DataDog/agent-build
-files_inventory_check                          @DataDog/agent-build
+static_quality_gates                           @DataDog/agent-devx
+manual_gate_threshold_update                   @DataDog/agent-devx
+files_inventory_check                          @DataDog/agent-devx
 
 oracle*                                        @DataDog/database-monitoring
 
