@@ -159,11 +159,10 @@ func FuzzHandleStats(f *testing.F) {
 	cfg := newTestReceiverConfig()
 	decode := func(stats []byte) (*pb.ClientStatsPayload, error) {
 		payload := &pb.ClientStatsPayload{}
-		body, err := io.ReadAll(apiutil.NewLimitedReader(io.NopCloser(bytes.NewReader(stats)), cfg.MaxRequestBytes))
-		if err != nil {
-			return payload, err
+		if int64(len(stats)) > cfg.MaxRequestBytes {
+			return payload, apiutil.ErrLimitedReaderLimitReached
 		}
-		_, err = payload.UnmarshalMsg(body)
+		_, err := payload.UnmarshalMsg(stats)
 		return payload, err
 	}
 	receiver := newTestReceiverFromConfig(cfg)
