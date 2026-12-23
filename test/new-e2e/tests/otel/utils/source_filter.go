@@ -131,11 +131,14 @@ func spansFromOtherPod(podUIDs iter.Seq[string], ownPods map[string]bool) bool {
 
 // requireNoOwnLegacyTracerPayloads checks that none of the legacy tracer
 // payloads were sent from the suite's own pods: the trace-agent sends OTLP
-// traces in the string-indexed (V1) format unless the disable-convert-traces
-// feature is set, which none of the OTel suites set. The trace assertions only
-// read indexed payloads, so this check makes a fallback to the legacy pipeline
-// fail with an explicit message instead of as missing spans. Legacy payloads
-// from other pods are ignored, like any other payload of theirs.
+// traces in the string-indexed (V1) format unless the disable-convert-traces or
+// disable_receive_resource_spans_v2 feature is set, which none of the OTel
+// suites set. The trace assertions only read indexed payloads, so this check
+// makes a fallback to the legacy pipeline fail with an explicit message instead
+// of as missing spans. Call it while waiting for the traces, before checking
+// that there are indexed ones: otherwise the wait times out first, without that
+// message. Legacy payloads from other pods are ignored, like any other payload
+// of theirs.
 func requireNoOwnLegacyTracerPayloads(t require.TestingT, traces []*aggregator.TracePayload, ownPods map[string]bool) {
 	for _, tr := range traces {
 		for _, tp := range tr.TracerPayloads {

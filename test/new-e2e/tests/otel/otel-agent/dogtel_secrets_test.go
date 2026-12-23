@@ -156,9 +156,9 @@ func (s *dogtelSecretsTestSuite) TestDogtelSecretsResolution() {
 		assert.NoError(c, err)
 		assert.NotEmpty(c, traces)
 		for _, trace := range traces {
-			// The otel-agent sends OTLP traces as indexed payloads, as no
-			// disable-convert-traces feature is set: a legacy payload would
-			// otherwise go unchecked.
+			// The otel-agent sends OTLP traces as indexed payloads, as neither
+			// the disable-convert-traces nor the disable_receive_resource_spans_v2
+			// feature is set: a legacy payload would otherwise go unchecked.
 			assert.Empty(c, trace.TracerPayloads, "OTLP traces should not be sent as legacy tracer payloads")
 			assert.NotEmpty(c, trace.IdxTracerPayloads, "OTLP traces should be sent as indexed tracer payloads")
 			for _, tp := range trace.IdxTracerPayloads {

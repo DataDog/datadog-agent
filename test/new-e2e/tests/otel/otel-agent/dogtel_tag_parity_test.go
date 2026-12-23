@@ -135,8 +135,9 @@ func (s *dogtelTagParityTestSuite) TestTraceTagParity() {
 		require.NoError(c, err)
 		for _, trace := range traces {
 			// The otel-agents send OTLP traces as indexed payloads, as neither
-			// sets the disable-convert-traces feature: a legacy payload would
-			// otherwise be left out of the comparison.
+			// sets the disable-convert-traces or disable_receive_resource_spans_v2
+			// feature: a legacy payload would otherwise be left out of the
+			// comparison.
 			require.Empty(c, trace.TracerPayloads, "OTLP traces should not be sent as legacy tracer payloads")
 			for _, tp := range trace.IdxTracerPayloads {
 				strs := tp.Strings

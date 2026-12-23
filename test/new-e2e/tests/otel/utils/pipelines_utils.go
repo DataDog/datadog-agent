@@ -91,7 +91,6 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 
 	var traces []*aggregator.TracePayload
 	var own []*idx.TracerPayload
-	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -99,7 +98,8 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 		if !assert.NoError(c, err) {
 			return
 		}
-		ownPods = calendarAppPodUIDs(c, s)
+		ownPods := calendarAppPodUIDs(c, s)
+		requireNoOwnLegacyTracerPayloads(c, traces, ownPods)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			return
@@ -117,7 +117,6 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
-	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	// Verify tags on traces and spans
 	tp := own[0]
@@ -157,7 +156,6 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 	var err error
 	var traces []*aggregator.TracePayload
 	var own []*idx.TracerPayload
-	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -166,7 +164,8 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		ownPods = calendarAppPodUIDs(c, s)
+		ownPods := calendarAppPodUIDs(c, s)
+		requireNoOwnLegacyTracerPayloads(c, traces, ownPods)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			s.T().Log("No traces besides other pods'", s.T().Name())
@@ -180,7 +179,6 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
-	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	// Verify tags on traces and spans
 	tp := own[0]
@@ -234,7 +232,6 @@ func TestTracesWithOperationAndResourceName(
 	var err error
 	var traces []*aggregator.TracePayload
 	var own []*idx.TracerPayload
-	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -243,7 +240,8 @@ func TestTracesWithOperationAndResourceName(
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		ownPods = calendarAppPodUIDs(c, s)
+		ownPods := calendarAppPodUIDs(c, s)
+		requireNoOwnLegacyTracerPayloads(c, traces, ownPods)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			s.T().Log("No traces besides other pods'", s.T().Name())
@@ -257,7 +255,6 @@ func TestTracesWithOperationAndResourceName(
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
-	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	tp := own[0]
 	require.NotEmpty(s.T(), tp.Chunks)
@@ -416,18 +413,16 @@ func TestHosts(s OTelTestSuite) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	var traces []*aggregator.TracePayload
-	var ownPods map[string]bool
 	var tracerPayloads []*idx.TracerPayload
 	var metrics []*aggregator.MetricSeries
 	var logs []*aggregator.Log
 	var foreignTraceHosts, foreignMetricHosts, foreignLogHosts []string
 	s.T().Log("Waiting for telemetry")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		ownPods = calendarAppPodUIDs(c, s)
-		var err error
-		traces, err = s.Env().FakeIntake.Client().GetTraces()
+		ownPods := calendarAppPodUIDs(c, s)
+		traces, err := s.Env().FakeIntake.Client().GetTraces()
 		assert.NoError(c, err)
+		requireNoOwnLegacyTracerPayloads(c, traces, ownPods)
 		tracerPayloads, foreignTraceHosts = ownTracerPayloads(traces, ownPods)
 		assert.NotEmpty(c, tracerPayloads, "no traces besides other pods'")
 
@@ -445,7 +440,6 @@ func TestHosts(s OTelTestSuite) {
 	logForeignHosts(s, "metrics", foreignMetricHosts)
 	logForeignHosts(s, "logs", foreignLogHosts)
 	s.T().Log("Got telemetry")
-	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 	traceHostname := fakeintake.IdxStr(tracerPayloads[0].Strings, tracerPayloads[0].HostnameRef)
 
 	var metricHostname string
@@ -1131,9 +1125,10 @@ func getTagMapFromSlice(t assert.TestingT, tagSlice []string) map[string]string 
 
 // requireIdxTracePayloads checks that every trace payload was sent in the string-indexed
 // (V1) format, which is what the trace-agent emits for OTLP traces unless the
-// disable-convert-traces feature is set, which none of the OTel suites set. The trace
-// assertions only read AgentPayload.IdxTracerPayloads, so this check makes a fallback to
-// the legacy pipeline fail with an explicit message instead of as missing spans.
+// disable-convert-traces or disable_receive_resource_spans_v2 feature is set, which none
+// of the OTel suites set. The trace assertions only read AgentPayload.IdxTracerPayloads,
+// so this check makes a fallback to the legacy pipeline fail with an explicit message
+// instead of as missing spans.
 func requireIdxTracePayloads(t require.TestingT, traces []*aggregator.TracePayload) {
 	for _, tp := range traces {
 		require.NotNil(t, tp.AgentPayload)

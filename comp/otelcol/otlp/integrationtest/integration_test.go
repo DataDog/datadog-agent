@@ -250,8 +250,8 @@ func TestIntegration(t *testing.T) {
 
 	// 4. Validate traces and APM stats from the mock server
 	// spans holds the resource name of every received span. The trace-agent
-	// emits OTLP traffic as v1 (idx) tracer payloads by default and as legacy
-	// tracer payloads when convert-traces is disabled, so both are read.
+	// emits OTLP traffic as v1 (idx) tracer payloads by default, so only those
+	// are read, and receiving a legacy tracer payload fails the test.
 	var spans []string
 	var stats []*pb.ClientGroupedStats
 
