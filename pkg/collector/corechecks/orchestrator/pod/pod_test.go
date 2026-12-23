@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,10 +32,12 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
@@ -215,6 +218,70 @@ func TestNewCheckInfraTags(t *testing.T) {
 	}
 }
 
+// TestPodCheckManifestPipeline checks that, with the dedicated manifest pipeline, the pod check sends the same pods and
+// manifests as without it, and only the same manifests with manifests_only. The cache statistics of the pods stay the
+// same.
+func (suite *PodTestSuite) TestPodCheckManifestPipeline() {
+	cacheKey := cache.BuildAgentKey(constants.ClusterIDCacheKey)
+	cachedClusterID, found := cache.Cache.Get(cacheKey)
+	if !found {
+		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
+	}
+	config := suite.check.config
+	defer func() {
+		restoreClusterID(cacheKey, cachedClusterID, found)
+		suite.check.config, suite.check.manifestBuilder = config, nil
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache().Flush()
+	}()
+
+	type sent struct {
+		Pods, Manifests []process.MessageBody
+		Stats           interface{}
+	}
+	// run runs the check with empty caches, and returns what it sent without the group IDs, which each run changes, and
+	// the cache statistics of the pods.
+	run := func(manifestPipeline, manifestsOnly bool) sent {
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache().Flush()
+		suite.sender.pods, suite.sender.manifests = nil, nil
+		pipelineConfig := *config
+		pipelineConfig.IsManifestCollectionEnabled = true
+		pipelineConfig.ManifestPipelineEnabled = manifestPipeline
+		pipelineConfig.ManifestsOnly = manifestsOnly
+		suite.check.config, suite.check.manifestBuilder = &pipelineConfig, nil
+		if manifestPipeline {
+			suite.check.manifestBuilder = manifest.NewBuilder(suite.check.cfg, nil, suite.tagger)
+		}
+		require.NoError(suite.T(), suite.check.Run())
+		for _, message := range append(slices.Clone(suite.sender.pods), suite.sender.manifests...) {
+			switch m := message.(type) {
+			case *process.CollectorPod:
+				m.GroupId = 0
+			case *process.CollectorManifest:
+				m.GroupId = 0
+			}
+		}
+		stats, _ := orchestrator.KubernetesResourceCache.Get(orchestrator.BuildStatsKey(orchestrator.K8sPod))
+		return sent{Pods: suite.sender.pods, Manifests: suite.sender.manifests, Stats: stats}
+	}
+
+	want := run(false, false)
+	require.NotNil(suite.T(), want.Stats)
+	require.Equal(suite.T(), want, run(true, false))
+	require.Equal(suite.T(), sent{Manifests: want.Manifests, Stats: want.Stats}, run(true, true))
+}
+
+// restoreClusterID restores the cached cluster ID that a test replaced, and removes it when there was none, so that a
+// later lookup does not read a nil ID.
+func restoreClusterID(cacheKey string, clusterID interface{}, found bool) {
+	if found {
+		cache.Cache.Set(cacheKey, clusterID, cache.NoExpiration)
+		return
+	}
+	cache.Cache.Delete(cacheKey)
+}
+
 func (suite *PodTestSuite) TestPodCheck() {
 	cacheKey := cache.BuildAgentKey(constants.ClusterIDCacheKey)
 	cachedClusterID, found := cache.Cache.Get(cacheKey)
@@ -222,9 +289,7 @@ func (suite *PodTestSuite) TestPodCheck() {
 		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
 	}
 
-	defer func() {
-		cache.Cache.Set(cacheKey, cachedClusterID, cache.NoExpiration)
-	}()
+	defer restoreClusterID(cacheKey, cachedClusterID, found)
 
 	err := suite.check.Run()
 	require.NoError(suite.T(), err)

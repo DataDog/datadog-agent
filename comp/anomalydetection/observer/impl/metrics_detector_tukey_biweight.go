@@ -192,9 +192,6 @@ func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime 
 
 		seriesAggregations, seriesCount := detectorTypeAggregations(meta.MetricType, filter, aggregations, numAggregations)
 		for _, agg := range seriesAggregations[:seriesCount] {
-			if !supportsSeriesAggregate(storage, meta.Ref, agg) {
-				continue
-			}
 			sk := tbStateKey{ref: meta.Ref, agg: agg}
 
 			state, exists := d.series[sk]

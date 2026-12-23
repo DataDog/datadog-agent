@@ -42,11 +42,9 @@ type storedKey struct {
 
 // NewKeyManager returns a key manager backed by Remote Config.
 func NewKeyManager(rcClient rcclient.Client) KeysManager {
-	manager, _ := NewKeyManagerWithCallback()
-	if manager, ok := manager.(*keysManager); ok {
-		manager.rcClient = rcClient
-		manager.proofProvider = rcClient
-	}
+	manager := newKeyManager()
+	manager.rcClient = rcClient
+	manager.proofProvider = rcClient
 	return manager
 }
 
@@ -65,12 +63,16 @@ func SetProofProvider(manager KeysManager, provider rcclient.Client) {
 // NewKeyManagerWithCallback returns a key manager and the callback to register
 // with Remote Config before its polling loop starts.
 func NewKeyManagerWithCallback() (KeysManager, UpdateCallback) {
-	manager := &keysManager{
+	manager := newKeyManager()
+	return manager, manager.AgentConfigUpdateCallback
+}
+
+func newKeyManager() *keysManager {
+	return &keysManager{
 		stopChan: make(chan bool),
 		keys:     make(map[string]storedKey),
 		ready:    make(chan struct{}),
 	}
-	return manager, manager.AgentConfigUpdateCallback
 }
 
 func (k *keysManager) Start(ctx context.Context) {

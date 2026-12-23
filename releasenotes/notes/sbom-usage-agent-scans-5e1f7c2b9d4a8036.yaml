@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    On a host install, runtime usage enrichment of the host SBOM
+    (``sbom.enrichment.usage.enabled``) leaves out the opens of the Agent's own
+    host scans. A scan with the ``languages`` analyzer
+    (``sbom.host.analyzers``) opens every executable and jar that it walks,
+    which marked their packages in use. A shared library with an execute bit
+    that the core Agent alone loads, such as the database driver of a check,
+    also shows no usage.

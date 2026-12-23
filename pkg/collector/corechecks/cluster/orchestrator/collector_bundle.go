@@ -88,17 +88,7 @@ type CollectorBundle struct {
 // If that's not the case then it'll select all available collectors that are
 // marked as stable.
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
-	runCfg := &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			APIClient:                   chk.apiClient,
-			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
-			Namespace:                   chk.instance.Namespace,
-		},
-		ClusterID:    chk.clusterID,
-		Config:       chk.orchestratorConfig,
-		MsgGroupRef:  chk.groupID,
-		AgentVersion: chk.agentVersion,
-	}
+	runCfg := newCollectorRunConfig(chk)
 	terminatedResourceRunCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: runCfg.K8sCollectorRunConfig,
 		ClusterID:             runCfg.ClusterID,
@@ -129,6 +119,21 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	bundle.prepare()
 
 	return bundle
+}
+
+// newCollectorRunConfig returns the run configuration of the collectors of a check.
+func newCollectorRunConfig(chk *OrchestratorCheck) *collectors.CollectorRunConfig {
+	return &collectors.CollectorRunConfig{
+		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			APIClient:                   chk.apiClient,
+			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Namespace:                   chk.instance.Namespace,
+		},
+		ClusterID:    chk.clusterID,
+		Config:       chk.orchestratorConfig,
+		MsgGroupRef:  chk.groupID,
+		AgentVersion: chk.agentVersion,
+	}
 }
 
 // prepare initializes the collector bundle internals before it can be used.
@@ -353,9 +358,21 @@ func (cb *CollectorBundle) Initialize() {
 	informersToSync := make(map[apiserver.InformerName]cache.SharedInformer)
 
 	for _, collector := range cb.collectors {
+		// The dedicated manifest pipeline watches the kinds that only send manifests.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		collectorFullName := collector.Metadata().FullName()
 		if _, found := cb.initializedCollectors[collectorFullName]; found {
 			continue
+		}
+		// Like the watchers of the dedicated manifest pipeline, a dynamic informer takes its scope from the API
+		// discovery, so the collector waits for a discovery.
+		if cb.runCfg.Config.ManifestPipelineEnabled {
+			if !cb.collectorDiscovery.IsNotEmpty() {
+				continue
+			}
+			collector.SetClusterScoped(cb.collectorDiscovery.ClusterScoped(collector.GVR()))
 		}
 		cb.initializedCollectors[collectorFullName] = struct{}{}
 
@@ -525,13 +542,20 @@ func servedCRDVersions(crd *apiextensionsv1.CustomResourceDefinition) []string {
 
 // Run is used to sequentially run all collectors in the bundle.
 func (cb *CollectorBundle) Run(sender sender.Sender) {
+	// With the dedicated manifest pipeline, the bundle sends only the structured metadata.
+	sendsManifests := cb.runCfg.Config.IsManifestCollectionEnabled && !cb.runCfg.Config.ManifestPipelineEnabled
+
 	// Start a thread to buffer manifests and kill it when the check is finished.
-	if cb.runCfg.Config.IsManifestCollectionEnabled && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
+	if sendsManifests && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
 		cb.manifestBuffer.Start(sender)
 		defer cb.manifestBuffer.Stop()
 	}
 
 	for _, collector := range cb.collectors {
+		// These collectors only send manifests, so only the dedicated manifest pipeline runs them.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
+			continue
+		}
 		if collector.Metadata().IsSkipped {
 			_ = cb.check.Warnf("Collector %s is skipped: %s", collector.Metadata().FullName(), collector.Metadata().SkippedReason)
 			continue
@@ -559,7 +583,7 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))
 		}
 
-		if cb.runCfg.Config.IsManifestCollectionEnabled {
+		if sendsManifests {
 			if cb.manifestBuffer.Cfg.BufferedManifestEnabled && collector.Metadata().SupportsManifestBuffering {
 				BufferManifestProcessResult(result.Result.ManifestMessages, cb.manifestBuffer)
 			} else {

@@ -141,25 +141,14 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (k8sCollectors.Collector, error) {
 	var kind string
-	var namespaced bool
-	for _, list := range d.cache.Resources {
-		if list.GroupVersion != groupVersion {
-			continue
-		}
-		for _, apiResource := range list.APIResources {
-			if apiResource.Name == resource {
-				kind = apiResource.Kind
-				namespaced = apiResource.Namespaced
-				break
-			}
-		}
+	if apiResource, ok := d.apiResource(groupVersion, resource); ok {
+		kind = apiResource.Kind
 	}
 
 	entry, err := registry.CustomResource(resource, groupVersion, kind)
 	if err != nil {
 		return nil, err
 	}
-	entry.ClusterScoped = kind != "" && !namespaced
 	return d.isSupportCollector(collectorInventory.CustomResourceCollector(entry))
 }
 
@@ -184,9 +173,31 @@ func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersi
 func (d *DiscoveryCollector) isSupportCollector(collector k8sCollectors.Collector) (k8sCollectors.Collector, error) {
 	gvr := collector.GVR()
 	if _, ok := d.cache.CollectorForVersion[CollectorVersion{GroupVersion: gvr.GroupVersion().String(), Kind: gvr.Resource}]; ok {
+		collector.SetClusterScoped(d.ClusterScoped(gvr))
 		return collector, nil
 	}
 	return nil, fmt.Errorf("failed to discover resource %s", collector.Metadata().Name)
+}
+
+// ClusterScoped reports whether the API server serves a resource cluster-scoped.
+func (d *DiscoveryCollector) ClusterScoped(gvr schema.GroupVersionResource) bool {
+	apiResource, found := d.apiResource(gvr.GroupVersion().String(), gvr.Resource)
+	return found && !apiResource.Namespaced
+}
+
+// apiResource returns the API resource that the API server serves with a name in a group version.
+func (d *DiscoveryCollector) apiResource(groupVersion, name string) (v1.APIResource, bool) {
+	for _, list := range d.cache.Resources {
+		if list.GroupVersion != groupVersion {
+			continue
+		}
+		for _, apiResource := range list.APIResources {
+			if apiResource.Name == name {
+				return apiResource, true
+			}
+		}
+	}
+	return v1.APIResource{}, false
 }
 
 // List returns a list of CollectorVersion for the given group, version, and kind.

@@ -71,6 +71,20 @@ func TestOutcomeResult(t *testing.T) {
 		o.add(findingErrorsInLog)
 		assert.Equal(t, []finding{findingErrorsInLog}, o.findings)
 	})
+
+	t.Run("a skip is reported as skipped", func(t *testing.T) {
+		o := &outcome{}
+		o.skip(skipReasonNoWritableDir)
+		assert.Equal(t, resultSkipped, o.result())
+	})
+}
+
+// TestSkipReasonsAreStable pins the result values and the skip reasons, which are shipped as
+// telemetry tags. Changing one breaks every dashboard and query that groups by it.
+func TestSkipReasonsAreStable(t *testing.T) {
+	assert.Equal(t, "clean", resultClean)
+	assert.Equal(t, "skipped", resultSkipped)
+	assert.ElementsMatch(t, []skipReason{"no_writable_dir"}, allSkipReasons)
 }
 
 // TestTelemetryNamesAreStable pins the metric and label names for the same reason: they
@@ -82,6 +96,7 @@ func TestTelemetryNamesAreStable(t *testing.T) {
 	assert.Equal(t, "preflight_mode_duration_seconds", metricDuration)
 	assert.Equal(t, "result", labelResult)
 	assert.Equal(t, "finding", labelFinding)
+	assert.Equal(t, "skip_reason", labelSkipReason)
 	assert.Equal(t, "source_file", labelSourceFile)
 	assert.Equal(t, "source_line", labelSourceLine)
 	assert.Equal(t, "config_key", labelConfigKey)

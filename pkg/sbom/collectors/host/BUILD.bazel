@@ -50,6 +50,7 @@ dd_agent_go_test(
     srcs = [
         "flare_provider_test.go",
         "host_test.go",
+        "host_wmi_test.go",
     ],
     embed = [":host"],
     gotags_sets = [["trivy"]],
@@ -73,6 +74,14 @@ dd_agent_go_test(
             "//pkg/sbom",
             "//pkg/util/trivy",
             "@com_github_aquasecurity_trivy//pkg/fanal/types",
+        ],
+        "@rules_go//go/platform:windows": [
+            "//comp/core/workloadmeta/def",
+            "//pkg/sbom",
+            "//pkg/util/option",
+            "//pkg/util/winutil",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_yusufpapurcu_wmi//:wmi",
         ],
         "//conditions:default": [],
     }),

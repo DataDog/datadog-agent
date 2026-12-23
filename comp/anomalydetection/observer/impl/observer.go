@@ -67,11 +67,21 @@ type observation struct {
 	source string
 	metric metricHandoff
 	// hasMetric distinguishes a metric observation from the zero-value union.
-	hasMetric bool
-	log       *logObs
+	hasMetric      bool
+	log            *logObs
+	errorHeartbeat *errorCountHeartbeat
 	// flush, when non-nil, is closed by the dispatch loop once this observation
 	// is reached, signalling that all prior observations in its queue have been processed.
 	flush chan struct{}
+}
+
+// errorCountHeartbeat notifies the engine that an active (host, service) scope
+// produced a below-minimum log so its zero-compressed log.errors.count series
+// stays populated without admitting the log into pattern extractors.
+type errorCountHeartbeat struct {
+	host      string
+	service   string
+	timestamp int64
 }
 
 // metricHandoff is the immutable value queued by metric producers. Scalar
@@ -370,7 +380,16 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 	if cfg == nil {
 		return settings, nil
 	}
-	settings.UseMetricPipeline = cfg.GetBool("anomaly_detection.metric_pipeline.enabled")
+	settings.UseMetricPipeline = true
+	if cfg.IsConfigured("anomaly_detection.metric_pipeline.enabled") && !cfg.GetBool("anomaly_detection.metric_pipeline.enabled") {
+		logging.Warnf("anomaly_detection.metric_pipeline.enabled=false is deprecated and ignored; the metric pipeline is always used")
+	}
+	for _, legacyDetector := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight"} {
+		key := "anomaly_detection.detectors." + legacyDetector
+		if cfg.HasSection(key) {
+			logging.Warnf("%s is deprecated and ignored; configure anomaly_detection.metric_pipeline instead", key)
+		}
+	}
 	stableConfig, err := readStablePipelineConfig(cfg)
 	if err != nil {
 		logging.Warnf("invalid anomaly_detection.metric_pipeline.stable config, falling back to default ScanMW detector: %v", err)
@@ -387,6 +406,7 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 		linearConfig = &fallback
 	}
 	settings.LinearPipeline = linearConfig
+	settings.KindMatcher = readKindMatcherConfig(cfg)
 	if cfg.IsConfigured("anomaly_detection.metric_pipeline.anomaly_cutoff") {
 		cutoff := cfg.GetBool("anomaly_detection.metric_pipeline.anomaly_cutoff")
 		settings.MetricPipelineAnomalyCutoff = &cutoff
@@ -631,6 +651,36 @@ func readLinearPipelineConfig(cfg config.Component) (*LinearPipelineConfig, erro
 		return nil, err
 	}
 	return &linear, nil
+}
+
+// readKindMatcherConfig reads the metric pipeline kind matcher configuration.
+func readKindMatcherConfig(cfg config.Component) *observerdef.MetricKindMatcherConfig {
+	const matcherPrefix = "anomaly_detection.metric_pipeline.kind_matcher"
+	prefix := matcherPrefix + "."
+	if !cfg.HasSection(matcherPrefix) {
+		return nil
+	}
+
+	matcher := DefaultMetricKindMatcherConfig()
+	if cfg.IsConfigured(prefix + "min_points") {
+		matcher.MinPoints = cfg.GetInt(prefix + "min_points")
+	}
+	if cfg.IsConfigured(prefix + "max_points") {
+		matcher.MaxPoints = cfg.GetInt(prefix + "max_points")
+	}
+	if cfg.IsConfigured(prefix + "transition_confirmations") {
+		matcher.TransitionConfirmations = cfg.GetInt(prefix + "transition_confirmations")
+	}
+	if matcher.MinPoints <= 0 {
+		defaults := DefaultMetricKindMatcherConfig()
+		logging.Warnf("%s.min_points=%d must be > 0; using %d", prefix, matcher.MinPoints, defaults.MinPoints)
+		matcher.MinPoints = defaults.MinPoints
+	}
+	if matcher.MaxPoints < matcher.MinPoints {
+		logging.Warnf("%s.max_points=%d is below min_points=%d; using %d", prefix, matcher.MaxPoints, matcher.MinPoints, matcher.MinPoints)
+		matcher.MaxPoints = matcher.MinPoints
+	}
+	return &matcher
 }
 
 func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
@@ -1087,6 +1137,21 @@ func (o *observerImpl) run() {
 			close(obs.flush)
 			continue
 		}
+		if obs.errorHeartbeat != nil {
+			if !o.skipAnalysis {
+				o.replayMu.Lock()
+				hb := obs.errorHeartbeat
+				requests := o.engine.IngestErrorCountHeartbeat(hb.host, hb.service, hb.timestamp)
+				for _, req := range requests {
+					_ = o.engine.advanceWithReason(req.upToSec, req.reason)
+				}
+				if len(requests) > 0 {
+					o.publishSeriesCount()
+				}
+				o.replayMu.Unlock()
+			}
+			continue
+		}
 		var metric *metricObs
 		if obs.hasMetric {
 			decision := prepareMetricHandoff(obs.source, obs.metric, o.metricFilter, keyGenerator)
@@ -1268,9 +1333,6 @@ func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTi
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
 		for _, agg := range aggregations[:numAggregations] {
 			if !a.selection.allows(i, agg) {
-				continue
-			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
 			key := observerdef.QueryHandle{Ref: ref, Aggregate: agg}
@@ -1542,10 +1604,16 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 			scorer.enableHistory()
 		}
 	}
+	var scopedScorer *scopedAnomalyScorer
+	if settings.ScopedScorer != nil && scorer != nil {
+		scopedCfg := *settings.ScopedScorer
+		scopedCfg.Scorer = scorer.config
+		scopedScorer = newScopedAnomalyScorer(scopedCfg)
+	}
 	o.replayMu.Lock()
 	defer o.replayMu.Unlock()
 	o.metricFilter.muted.Store(nil)
-	if err := o.engine.ResetForReplay(detectors, correlators, scorer, extractors, storageCfg, settings.Baseline); err != nil {
+	if err := o.engine.resetForReplayWithScoped(detectors, correlators, scorer, scopedScorer, extractors, storageCfg, settings.Baseline); err != nil {
 		return err
 	}
 	if settings.LogCountBuckets != nil {
@@ -1675,8 +1743,9 @@ func (o *observerImpl) ExtractorCount() int {
 }
 
 // AddTelemetry writes a data point into the telemetry namespace. Implements DebugView.
-func (o *observerImpl) AddTelemetry(name string, value float64, timestamp int64, tags []string) {
-	_ = o.engine.storage.Add(observerdef.TelemetryNamespace, name, value, timestamp, tags)
+func (o *observerImpl) AddTelemetry(name string, value float64, timestamp int64, tags []string, metricType metrics.MetricType) {
+	key := storageKeyForIdentity(observerdef.TelemetryNamespace, name, "", tags)
+	_ = o.engine.storage.AddWithKeyAndHostComposite(observerdef.TelemetryNamespace, name, "", value, timestamp, tagset.CompositeTagsFromSlice(copyTags(tags)), key, metricType)
 }
 
 // ReplayStoredData resets analysis state (preserving extractor context) then
@@ -1926,6 +1995,9 @@ type handle struct {
 
 	filteredSource       *shardedAtomicCounter
 	droppedMetricsSource *shardedAtomicCounter
+
+	heartbeatMu          sync.Mutex
+	errorCountHeartbeats errorCountHeartbeatThrottle
 }
 
 const telemetryFlushInterval = time.Second
@@ -2094,6 +2166,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	if logSource == "" {
 		if h.logFilter != nil && h.logFilter.kubelet.minBucket == h.logFilter.containers.minBucket && bucket < h.logFilter.containers.minBucket {
 			if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.containers.minBucket {
+				h.maybeSendErrorCountHeartbeat(msg, rawSource, service, hasService, rawTags, hasRawTags)
 				return
 			}
 		}
@@ -2105,6 +2178,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 	}
 	if h.logFilter != nil && bucket < h.logFilter.minBucketForSource(logSource) {
 		if status, bucket = h.declaredErrorStatus(msg, status, bucket); bucket < h.logFilter.minBucketForSource(logSource) {
+			h.maybeSendErrorCountHeartbeat(msg, rawSource, service, hasService, rawTags, hasRawTags)
 			return
 		}
 	}
@@ -2154,5 +2228,69 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 			h.telemetry.decrementLogsInFlight(logSource)
 			h.recordDroppedLog(logSource, uint64(timestampMs))
 		}
+	}
+}
+
+// maybeSendErrorCountHeartbeat forwards at most one zero-count heartbeat per
+// five-second bucket per (host, service) when a below-minimum log is dropped
+// by min_severity while error-count extraction is active.
+func (h *handle) maybeSendErrorCountHeartbeat(msg observerdef.LogView, rawSource, service string, hasService bool, rawTags []string, hasRawTags bool) {
+	if h.logFilter == nil || !h.logFilter.admitDeclaredErrors {
+		return
+	}
+	if !hasService {
+		service = msg.GetService()
+	}
+	scopeService := service
+	if scopeService == "" {
+		if !hasRawTags {
+			rawTags = msg.Tags()
+			hasRawTags = true
+		}
+		scopeService = extractErrorCountService("", rawTags)
+	}
+	host := msg.GetHostname()
+	ts := msg.GetTimestampUnixMilli() / 1000
+	if ts == 0 {
+		ts = time.Now().Unix()
+	}
+	bucket := ts / defaultLogCountBucketSeconds
+	key := errorCountKey{host: host, service: scopeService}
+
+	h.heartbeatMu.Lock()
+	allowed := h.errorCountHeartbeats.allow(key, bucket)
+	if allowed && h.logFilter.rules == nil {
+		h.errorCountHeartbeats.record(key, bucket)
+	}
+	h.heartbeatMu.Unlock()
+	if !allowed {
+		return
+	}
+	if h.logFilter.rules != nil {
+		if !hasRawTags {
+			rawTags = msg.Tags()
+		}
+		if !h.logFilter.rules.IsAllowed(rawSource, rawTags) {
+			return
+		}
+		h.heartbeatMu.Lock()
+		if !h.errorCountHeartbeats.allow(key, bucket) {
+			h.heartbeatMu.Unlock()
+			return
+		}
+		h.errorCountHeartbeats.record(key, bucket)
+		h.heartbeatMu.Unlock()
+	}
+
+	select {
+	case h.logsCh <- observation{
+		source: h.source,
+		errorHeartbeat: &errorCountHeartbeat{
+			host:      host,
+			service:   scopeService,
+			timestamp: ts,
+		},
+	}:
+	default:
 	}
 }

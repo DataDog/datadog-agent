@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import semver
+from invoke import MockContext
 
 from tasks import host_profiler
 
@@ -29,3 +30,15 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
 
         # generated version should always be semver compliant (no '_' for example)
         self.assertTrue(semver.VersionInfo.isvalid(version))
+
+
+class TestHostProfilerPublish(unittest.TestCase):
+    def test_publish_skips_windows(self):
+        with (
+            patch("tasks.libs.ciproviders.gitlab_api.get_gitlab_repo"),
+            patch("tasks.libs.common.git.get_current_branch"),
+            patch("tasks.libs.pipeline.tools.trigger_agent_pipeline") as mock_trigger,
+        ):
+            host_profiler.publish(MockContext())
+
+        self.assertEqual(mock_trigger.call_args.kwargs["variables"]["SKIP_WINDOWS"], "true")

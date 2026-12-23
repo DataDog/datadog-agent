@@ -366,7 +366,7 @@ func TestNodeStates(t *testing.T) {
 		{"untolerated taint", []func(Node) Node{taint("other", EffectNoExecute)}, NodeTainted, nvidia},
 		{"flavor toleration", []func(Node) Node{taint("flavor-taint", EffectNoSchedule)}, NodeInTopology, nvidia},
 		{"assumed toleration", []func(Node) Node{taint("assumed-taint", EffectNoSchedule)}, NodeInTopology, nvidia},
-		{"GKE nvidia.com/gpu=present taint", []func(Node) Node{taint(nvidia, EffectNoSchedule)}, NodeInTopology, nvidia},
+		{"GKE nvidia.com/gpu=present taint, not tolerated by Kueue", []func(Node) Node{taint(nvidia, EffectNoSchedule)}, NodeTainted, nvidia},
 		{"GPU resource NoExecute taint", []func(Node) Node{taint(nvidia, EffectNoExecute)}, NodeTainted, nvidia},
 		{"other vendor's GPU taint", []func(Node) Node{taint(amd, EffectNoSchedule)}, NodeTainted, nvidia},
 		{"PreferNoSchedule ignored", []func(Node) Node{taint("other", EffectPreferNoSchedule)}, NodeInTopology, nvidia},
@@ -584,13 +584,15 @@ func TestTolerations(t *testing.T) {
 	assert.True(t, Toleration{Key: "k", Operator: OpExists}.tolerates(Taint{Key: "k", Effect: EffectNoExecute}), "empty effect matches all")
 	assert.False(t, Toleration{Key: "k", Operator: "Lt", Value: "v"}.tolerates(taint), "unknown operator")
 	two := []Taint{taint, {Key: "other", Effect: EffectNoSchedule}}
-	assert.False(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}}, nvidia), "every taint must be tolerated")
-	assert.True(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}, {Key: "other", Operator: OpExists}}, nvidia))
+	assert.False(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}}, nvidia, false), "every taint must be tolerated")
+	assert.True(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}, {Key: "other", Operator: OpExists}}, nvidia, false))
 
 	// ExtendedResourceToleration: only NoSchedule, only for the resource the pod requests
-	assert.True(t, tolerated([]Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}, nil, nvidia))
-	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoExecute}}, nil, nvidia), "no automatic NoExecute toleration")
-	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoSchedule}}, nil, amd), "an amd pod doesn't tolerate a nvidia taint")
+	assert.True(t, tolerated([]Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}, nil, nvidia, true))
+	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoExecute}}, nil, nvidia, true), "no automatic NoExecute toleration")
+	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoSchedule}}, nil, amd, true), "an amd pod doesn't tolerate a nvidia taint")
+	// Kueue TAS doesn't apply ExtendedResourceToleration
+	assert.False(t, tolerated([]Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}, nil, nvidia, false))
 }
 
 func TestStateOf(t *testing.T) {
@@ -694,7 +696,7 @@ func TestMixedVendorUnsupportedNVIDIA(t *testing.T) {
 func TestMixedVendorGPUTaint(t *testing.T) {
 	n := gpuNode("n", map[string]string{rackLabel: "rack-1"}, 4, nvidia, amd)
 	n.Taints = []Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}
-	res := Compute(Topology{Levels: []string{rackLabel}}, []Node{n}, nil)
+	res := Compute(Topology{Levels: []string{rackLabel}, ExtendedResourceToleration: true}, []Node{n}, nil)
 	assert.Equal(t, []NodeCount{
 		{State: NodeInTopology, GPUResource: nvidia, GPUType: GPUTypeUnknown, Count: 1},
 		{State: NodeTainted, GPUResource: amd, GPUType: GPUTypeUnknown, Count: 1},
@@ -1015,4 +1017,145 @@ func TestStateStrings(t *testing.T) {
 		got = append(got, r.String())
 	}
 	assert.Equal(t, []string{"unhealthy", "node_unavailable", "tainted", "no_allocatable", "missing_labels"}, got)
+}
+
+// TestHasGPU checks that HasGPU is true exactly for the nodes Compute
+// reports.
+func TestHasGPU(t *testing.T) {
+	for name, n := range map[string]Node{
+		"cpu":                {Name: "n"},
+		"cpu with other ext": {Name: "n", Capacity: map[string]int{"example.com/fpga": 2}},
+		"whole gpu":          {Name: "n", Capacity: map[string]int{"nvidia.com/gpu": 4}},
+		"plugin zeroed":      {Name: "n", Capacity: map[string]int{"amd.com/gpu": 0}},
+		"presence label":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.present": "true"}},
+		"presence false":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.present": "false"}},
+		"mig mixed":          {Name: "n", Capacity: map[string]int{"nvidia.com/mig-1g.10gb": 7}},
+		"mig keys at 0":      {Name: "n", Capacity: map[string]int{"nvidia.com/mig-1g.10gb": 0}},
+		"mig single label":   {Name: "n", Labels: map[string]string{labelGPUProduct: "NVIDIA-A100-SXM4-40GB-MIG-1g.5gb"}},
+		"shared renamed":     {Name: "n", Capacity: map[string]int{"nvidia.com/gpu.shared": 16}},
+		"shared at 0":        {Name: "n", Capacity: map[string]int{"nvidia.com/gpu.shared": 0}},
+		"replicas label":     {Name: "n", Labels: map[string]string{"nvidia.com/gpu.replicas": "4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reported := len(Compute(Topology{Levels: []string{HostnameLabel}}, []Node{n}, nil).Nodes) > 0
+			assert.Equal(t, reported, HasGPU(n))
+		})
+	}
+}
+
+func TestUntoleratedTaintKeys(t *testing.T) {
+	// The keys are only logged for KAI node pools
+	topo := Topology{Levels: []string{"block", "rack"}, ExtendedResourceToleration: true}
+	labels := map[string]string{"block": "b1", "rack": "r1"}
+	n := Node{
+		Name:        "tainted",
+		Ready:       true,
+		Labels:      labels,
+		Capacity:    map[string]int{"nvidia.com/gpu": 4},
+		Allocatable: map[string]int{"nvidia.com/gpu": 4},
+		Taints: []Taint{
+			{Key: "nvidia.com/gpu", Effect: EffectNoSchedule},
+			{Key: "nvidia.com/gpu", Effect: EffectNoExecute},
+			{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+			{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+			{Key: "soft", Effect: EffectPreferNoSchedule},
+		},
+	}
+
+	// Only untolerated NoSchedule/NoExecute taints from NodeTainted nodes are reported.
+	assert.Equal(t, []string{"amd.com/gpu", "dedicated", "nvidia.com/gpu"}, Compute(topo, []Node{n}, nil).UntoleratedTaintKeys)
+
+	topoWithTol := topo
+	topoWithTol.AssumedTolerations = []Toleration{{Key: "dedicated", Value: "gpu"}}
+	assert.Equal(t, []string{"amd.com/gpu", "nvidia.com/gpu"}, Compute(topoWithTol, []Node{n}, nil).UntoleratedTaintKeys)
+
+	// Non-NodeTainted nodes (unavailable, missing_labels, no_gpu_allocatable,
+	// unsupported, CPU-only) must not contribute their taints.
+	nonTainted := []Node{
+		{
+			Name:          "cordoned",
+			Ready:         true,
+			Unschedulable: true,
+			Labels:        labels,
+			Capacity:      map[string]int{"nvidia.com/gpu": 4},
+			Allocatable:   map[string]int{"nvidia.com/gpu": 4},
+			Taints:        []Taint{{Key: "node.kubernetes.io/unschedulable", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "not-ready",
+			Ready:       false,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 4},
+			Taints:      []Taint{{Key: "node.kubernetes.io/not-ready", Effect: EffectNoExecute}},
+		},
+		{
+			Name:        "missing-rack",
+			Ready:       true,
+			Labels:      map[string]string{"block": "b1"},
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 4},
+			Taints:      []Taint{{Key: "missing-label-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "plugin-down",
+			Ready:       true,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/gpu": 4},
+			Allocatable: map[string]int{"nvidia.com/gpu": 0},
+			Taints:      []Taint{{Key: "plugin-down-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:        "mig-unsupported",
+			Ready:       true,
+			Labels:      labels,
+			Capacity:    map[string]int{"nvidia.com/mig-1g.10gb": 4},
+			Allocatable: map[string]int{"nvidia.com/mig-1g.10gb": 4},
+			Taints:      []Taint{{Key: "mig-taint", Effect: EffectNoSchedule}},
+		},
+		{
+			Name:   "cpu",
+			Ready:  true,
+			Labels: labels,
+			Taints: []Taint{{Key: "cpu-taint", Effect: EffectNoSchedule}},
+		},
+	}
+	assert.Empty(t, Compute(topo, nonTainted, nil).UntoleratedTaintKeys)
+
+	// Multi-vendor node: NVIDIA is unsupported (MIG), AMD is NodeTainted.
+	// amd.com/gpu:NoSchedule is implicitly tolerated for AMD and must not be
+	// reported as untolerated because of the unsupported NVIDIA resource.
+	mixed := Node{
+		Name:        "mixed",
+		Ready:       true,
+		Labels:      labels,
+		Capacity:    map[string]int{"nvidia.com/mig-1g.10gb": 4, "amd.com/gpu": 4},
+		Allocatable: map[string]int{"amd.com/gpu": 4},
+		Taints: []Taint{
+			{Key: "amd.com/gpu", Effect: EffectNoSchedule},
+			{Key: "dedicated", Value: "gpu", Effect: EffectNoSchedule},
+		},
+	}
+	assert.Equal(t, []string{"dedicated"}, Compute(topo, []Node{mixed}, nil).UntoleratedTaintKeys)
+}
+
+// TestGPUResourceTaintPerScheduler checks that the GKE GPU taint is tolerated
+// for KAI, whose pods get ExtendedResourceToleration, but not for Kueue, whose
+// TAS places a workload before its pods exist (seen with Kueue 0.20.7).
+func TestGPUResourceTaintPerScheduler(t *testing.T) {
+	n := gpuNode("n", map[string]string{rackLabel: "rack-1"}, 4, nvidia)
+	n.Taints = []Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}
+	for name, tt := range map[string]struct {
+		topology Topology
+		want     NodeState
+	}{
+		"kueue":                    {Topology{Scheduler: "kueue", Levels: []string{rackLabel}}, NodeTainted},
+		"kueue, flavor toleration": {Topology{Scheduler: "kueue", Levels: []string{rackLabel}, Tolerations: []Toleration{{Key: nvidia, Operator: OpExists}}}, NodeInTopology},
+		"kai":                      {Topology{Scheduler: "kai", Levels: []string{rackLabel}, ExtendedResourceToleration: true}, NodeInTopology},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := Compute(tt.topology, []Node{n}, nil)
+			assert.Equal(t, []NodeCount{{State: tt.want, GPUResource: nvidia, GPUType: GPUTypeUnknown, Count: 1}}, nonZero(res.Nodes))
+		})
+	}
 }

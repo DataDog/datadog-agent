@@ -103,9 +103,8 @@ type sensitiveMatch struct {
 	key, valueStart, valueEnd int
 }
 
-// findSensitiveMatches matches every pattern against the original line, unlike procutil which
-// rewrites the line pattern by pattern: in `secrets.py --token abc`, masking `--token` as the
-// value of `secrets.py` would hide the `--token` key and leak `abc`
+// findSensitiveMatches matches every pattern against the original line, so one pattern finds a key
+// that a match of another holds as its value, as `--token` is in `secrets.py --token abc`
 func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) []sensitiveMatch {
 	lower := strings.ToLower(line)
 	var matches []sensitiveMatch
@@ -123,12 +122,23 @@ func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) 
 	return matches
 }
 
-// sensitiveValueSpans drops keys already masked as a value unless they are flags (-x, or /x on
-// Windows), so `--password secret -al` keeps `-al` while `secrets.py --token abc` still masks `abc`
+// sensitiveValueSpans drops each key that lies in the value of a key outside every value, unless
+// the inner key is a flag (-x, or /x on Windows), so `--password secret -al` keeps `-al` while
+// `secrets.py --token abc` and `--password --api_key tokenfile abc` still mask `abc`
 func sensitiveValueSpans(line string, matches []sensitiveMatch) [][2]int {
 	var spans [][2]int
-	for _, m := range matches {
-		masked := slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] <= m.key && m.key < s[1] })
+	// matches come sorted by key, and a key lies at or after the start of the value of any key
+	// before it, so it lies in such a value when it comes before that value's end
+	valueEnd, maskEnd := 0, 0
+	for i, m := range matches {
+		if i > 0 && m.key == matches[i-1].key {
+			continue // matches at one key share its value
+		}
+		masked := m.key < maskEnd
+		if m.key >= valueEnd {
+			maskEnd = max(maskEnd, m.valueEnd)
+		}
+		valueEnd = max(valueEnd, m.valueEnd)
 		if masked && line[m.key] != '-' && line[m.key] != '/' {
 			continue
 		}

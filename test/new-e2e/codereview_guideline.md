@@ -40,7 +40,7 @@ Use the ECR pull-through cache set up in the `datadog-agent-qa` account (`669783
 - There is no pull-through cache in GCP or Azure. For a test that only ever runs on GCP, the provider's registry or `mirror.gcr.io` is acceptable — do not import that habit into an AWS test. Ask #agent-devx-help before relying on any other public mirror.
 <!-- --8<-- [end:registries] -->
 
-Do not hardcode the registry host; read it from the runner parameter store. See [ECR pull-through cache](../../doc/how-to/test/e2e/dependencies.md#ecr-pull-through-cache) for the idiom, the Kind caveat, and how to run such a test locally.
+Do not hardcode the registry host; read it from the runner parameter store. See [ECR pull-through cache](../../doc/dev/test/e2e/dependency.md#ecr-pull-through-cache) for the idiom, the Kind caveat, and how to run such a test locally.
 
 Direct `public.ecr.aws` / `mirror.gcr.io` references and hardcoded `*.dkr.ecr.*.amazonaws.com` hosts in Go string literals and YAML scalars under `test/new-e2e/` are checked mechanically by `dda inv linter.ast-grep` (`lint_ast_grep`, with per-file legacy ceilings in `internal/tools/ast-grep/allowlists/no-e2e-*.json`). Documented exceptions (GCP-only `mirror.gcr.io` tests, ECS Fargate `public.ecr.aws` pins, unit tests of ECR URL parsers, or local-only `ImagePullRegistry == ""` fallbacks) should use a named inline suppression with a reason (`// ast-grep-ignore: <rule-id> -- <reason>` in Go, `# ast-grep-ignore: <rule-id> -- <reason>` in YAML) rather than adding to legacy allowlists. Still flag bare DockerHub image references with no registry, `.tmpl` compose/Helm templates, unproxied standalone Dockerfiles, concatenated or dynamically assembled registry URLs, and GCP/Azure mirror habits imported into AWS tests.
 
@@ -48,7 +48,7 @@ Direct `public.ecr.aws` / `mirror.gcr.io` references and hardcoded `*.dkr.ecr.*.
 If your test requires a package unavailable on a bare VM, in order of preference:
 - Avoid it (e.g. you rarely need `jq`: parse JSON in go)
 - Use a containerized environment cached via the previous method. Many tools ship prebuilt container images you can run directly.
-- Prebake it into the machine image: every `platforms.json` image is prebaked (built from ami-builder's `-e2e` entries, mapped to our suffix-less keys through `platforms_key`). See [Custom AMIs](../../doc/how-to/test/e2e/custom-amis.md) and [what the images already ship](../../doc/how-to/test/e2e/dependencies.md#prebake-into-the-machine-image).
+- Prebake it into the machine image: every `platforms.json` image is prebaked (built from ami-builder's `-e2e` entries, mapped to our suffix-less keys through `platforms_key`). See [Custom AMIs](../../doc/dev/test/e2e/ami.md) and [what the images already ship](../../doc/dev/test/e2e/dependency.md#prebake-into-the-machine-image).
 - Store your package installer on an internal package repository. See [Other dependencies](#other-dependencies)
 
 Running package managers on the VM exposes you to rate limiting from upstream mirrors and to _changes_ in their packages - removed, renamed, or incompatible versions. Also see [Pin your dependencies](#pin-your-dependencies).
@@ -57,7 +57,7 @@ Running package managers on the VM exposes you to rate limiting from upstream mi
 These pull from their own public registries and are subject to the same rate limiting and drift risks as system package installs. The same alternatives apply.
 
 #### Other dependencies / Internet accesses
-Avoid web requests to external websites (`ping some-website.com`, `curl some-website.com`). If you must download a tarball, installer, or package and no previous solution applies, vendor that artifact in our purpose-made S3 bucket via `RemoteHost.HostArtifactClient`. See [S3 artifact bucket](../../doc/how-to/test/e2e/dependencies.md#s3-artifact-bucket) for the read API, and [Confluence](https://datadoghq.atlassian.net/wiki/spaces/ADX/pages/5040342019/E2E+-+Use+a+third+party+artifact+in+test) for the upload side.
+Avoid web requests to external websites (`ping some-website.com`, `curl some-website.com`). If you must download a tarball, installer, or package and no previous solution applies, vendor that artifact in our purpose-made S3 bucket via `RemoteHost.HostArtifactClient`. See [S3 artifact bucket](../../doc/dev/test/e2e/dependency.md#s3-artifact-bucket) for the read API, and [Confluence](https://datadoghq.atlassian.net/wiki/spaces/ADX/pages/5040342019/E2E+-+Use+a+third+party+artifact+in+test) for the upload side.
 
 Remotely-hosted Kubernetes resources (Helm charts, CNI manifests like flannel, remote kustomize bases...) are a common hidden source of Internet access - both the manifest and the images it references are pulled at runtime. Vendor the manifest locally and rewrite its image references to the ECR pull-through cache.
 
