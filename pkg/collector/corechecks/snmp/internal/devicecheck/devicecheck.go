@@ -14,6 +14,7 @@ import (
 	"hash/fnv"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,8 +98,19 @@ func (pc *profileCache) Update(sysObjectID string, now time.Time, config *checkc
 		pc.profile = &profile
 		pc.err = err
 		pc.scalarOIDs, pc.columnOIDs = pc.profile.SplitOIDs(config.CollectDeviceMetadata)
+		if !checkconfig.HasExplicitUptimeMetric(pc.profile.Metrics) {
+			pc.scalarOIDs = mergeSortedOIDs(pc.scalarOIDs, checkconfig.UptimeCandidateOIDs)
+		}
 	}
 	return pc.GetProfile(), pc.err
+}
+
+func mergeSortedOIDs(existing []string, extra []string) []string {
+	merged := make([]string, 0, len(existing)+len(extra))
+	merged = append(merged, existing...)
+	merged = append(merged, extra...)
+	slices.Sort(merged)
+	return slices.Compact(merged)
 }
 
 func (pc *profileCache) IsOutdated(sysObjectID string, profileName string, now time.Time, lastUpdate time.Time) bool {

@@ -76,6 +76,10 @@ func (ms *MetricSender) ReportMetrics(metrics []profiledefinition.MetricsConfig,
 		}
 	}
 
+	if !checkconfig.HasExplicitUptimeMetric(metrics) {
+		ms.reportUptime(values, tags)
+	}
+
 	err := ms.tryReportMemoryUsage(scalarSamples, columnSamples)
 	if err != nil {
 		log.Debugf("error reporting memory usage : %v", err)
