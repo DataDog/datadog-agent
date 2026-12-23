@@ -16,6 +16,7 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Link tests without -s -w to keep the symbol table and DWARF for debuggers such as delve; forgoes remote cache hits.
 bool_flag(
     name = "keep_test_symbols",
     build_setting_default = False,
@@ -27,6 +28,8 @@ config_setting(
     flag_values = {":keep_test_symbols": "True"},
 )
 
+# Link tests with -w only to keep the symbol table without DWARF, enough for tests that resolve functions in their own
+# binary, such as the USM Go-TLS uprobe tests.
 bool_flag(
     name = "keep_test_symtab",
     build_setting_default = False,

@@ -288,7 +288,7 @@ def kmt_bundle_targets(
         srcs,
         install_prefix,
         tar_prefix = None,
-        native_tar_extra_srcs = [],
+        native_only_srcs = [],
         testonly = True):
     """Declares per-arch manual pkg_install and optional pkg_tar targets for a KMT bundle.
 
@@ -297,13 +297,13 @@ def kmt_bundle_targets(
       srcs: rules_pkg targets comprising the bundle.
       install_prefix: Prefix for `<install_prefix>_{x86_64,arm64}` pkg_install targets.
       tar_prefix: Optional prefix for `<tar_prefix>_tar` and `<tar_prefix>_tar_{x86_64,arm64}`.
-      native_tar_extra_srcs: Extra rules_pkg targets added only to the native `<tar_prefix>_tar`.
+      native_only_srcs: Extra rules_pkg targets added only to the native (untransitioned) `<tar_prefix>_tar`.
       testonly: Whether generated targets are testonly.
     """
     if tar_prefix:
         pkg_tar(
             name = "{}_tar".format(tar_prefix),
-            srcs = srcs + native_tar_extra_srcs,
+            srcs = srcs + native_only_srcs,
             extension = "tar.gz",
             owner = "0.0",
             tags = ["manual"],

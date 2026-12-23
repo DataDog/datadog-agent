@@ -355,7 +355,7 @@ kmt_bundle_targets(
     name = "sysprobe",
     srcs = [":sysprobe_bundle"],
     install_prefix = "install_sysprobe",
-    native_tar_extra_srcs = [":sysprobe_minimized_btfs"],
+    native_only_srcs = [":sysprobe_minimized_btfs"],
     tar_prefix = "sysprobe",
 )
 
