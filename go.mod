@@ -1145,6 +1145,11 @@ replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.2026
 // reflect.MethodByName via text/template, defeating Go's linker DCE.
 replace github.com/aquasecurity/trivy-db => github.com/0intro/trivy-db v0.0.0-20261104154053-a7b31d4c0932
 
+// Bound the parsing of rpm databases. Remove once knqyf263/go-rpmdb has the
+// commits of https://github.com/0intro/go-rpmdb/tree/datadog-agent, along with
+// the go-rpmdb rule in renovate.json.
+replace github.com/knqyf263/go-rpmdb => github.com/0intro/go-rpmdb v0.1.2-0.20261223183624-f16afd1a115e
+
 // The aptly-dev/aptly require names the upstream commit that the fork commit
 // below builds on. renovate.json skips it: remove that rule with the replace.
 // use synced version of aptly fork without module rename

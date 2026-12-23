@@ -79,20 +79,12 @@ func TestPackagesApkResolving(t *testing.T) {
 // TestPackagesRpmResolving checks lookups by name in a database of two packages
 // in NDB, the rpm database format of SLES 15.
 func TestPackagesRpmResolving(t *testing.T) {
-	const slotPage, block = 4096, 16
+	const slotPage, block, tail = 4096, 16, 12
 	magic := func(s string) uint32 { return binary.LittleEndian.Uint32([]byte(s)) }
 	slots := []uint32{magic("RpmP"), 0, 0, 1, 0, 0, 0, 0}
 	var blobs bytes.Buffer
-	for i, fields := range [][]string{{"bash", "5.1.8", "x86_64"}, {"openssh-server", "8.7p1", "aarch64"}} {
-		var index, data bytes.Buffer
-		for j, tag := range []int32{1000, 1001, 1022} { // name, version and arch, as strings
-			require.NoError(t, binary.Write(&index, binary.BigEndian, []int32{tag, 6, int32(data.Len()), 1}))
-			data.WriteString(fields[j] + "\x00")
-		}
-		header := binary.BigEndian.AppendUint32(nil, uint32(index.Len()/16))
-		header = binary.BigEndian.AppendUint32(header, uint32(data.Len()))
-		header = append(append(header, index.Bytes()...), data.Bytes()...)
-		id, blocks := uint32(i+1), (block+len(header)+block-1)/block
+	for i, header := range [][]byte{rpmHeader(t, "bash", "5.1.8", "x86_64"), rpmHeader(t, "openssh-server", "8.7p1", "aarch64")} {
+		id, blocks := uint32(i+1), (block+len(header)+tail+block-1)/block
 		slots = append(slots, magic("Slot"), id, uint32((slotPage+blobs.Len())/block), uint32(blocks))
 		require.NoError(t, binary.Write(&blobs, binary.LittleEndian, []uint32{magic("BlbS"), id, 0, uint32(len(header))}))
 		blobs.Write(header)
@@ -110,6 +102,23 @@ func TestPackagesRpmResolving(t *testing.T) {
 	want := &packageInfo{Name: "openssh-server", Version: "8.7p1", Arch: "aarch64"}
 	assert.Equal(t, want, findRpmPackage(path, []string{"ssh", "openssh-server"}))
 	assert.Nil(t, findRpmPackage(path, []string{"foo"}))
+}
+
+// rpmHeader returns the header that an rpm database holds for a package.
+func rpmHeader(t *testing.T, name, version, arch string) []byte {
+	t.Helper()
+	var index, data bytes.Buffer
+	for _, field := range []struct {
+		tag   int32
+		value string
+	}{{1000, name}, {1001, version}, {1022, arch}} {
+		const stringType = 6
+		require.NoError(t, binary.Write(&index, binary.BigEndian, []int32{field.tag, stringType, int32(data.Len()), 1}))
+		data.WriteString(field.value + "\x00")
+	}
+	header := binary.BigEndian.AppendUint32(nil, uint32(index.Len()/16))
+	header = binary.BigEndian.AppendUint32(header, uint32(data.Len()))
+	return append(append(header, index.Bytes()...), data.Bytes()...)
 }
 
 const dpkgStatus = `Package: adduser

@@ -229,8 +229,8 @@ func splitFileName(filename string) (name, ver, rel string, err error) {
 }
 
 // copyRpmdb copies the rpm database at path in root into a new directory, and
-// returns the directory and the copy. rpmdb.Open opens a SQLite database
-// immutable, which skips its write-ahead log, so the copy has the log folded in.
+// returns the directory and the copy. go-rpmdb reads a SQLite database without
+// its write-ahead log, so the copy has the log folded in.
 func copyRpmdb(root *os.Root, path string) (dir, db string, err error) {
 	tmp, err := os.MkdirTemp("", "rpmdb-")
 	if err != nil {
