@@ -28,6 +28,7 @@ type MetricSender struct {
 	submittedMetrics        int
 	interfaceConfigs        []snmpintegration.InterfaceConfig
 	interfaceBandwidthState InterfaceBandwidthState
+	uptimeState             *UptimeState
 }
 
 // MetricSample is a collected metric sample with its metadata, ready to be submitted through the metric sender
@@ -49,13 +50,25 @@ func NewMetricSender(sender sender.Sender, hostname string, interfaceConfigs []s
 	}
 }
 
+// SetUptimeState attaches per-device uptime state that persists across check runs.
+func (ms *MetricSender) SetUptimeState(state *UptimeState) {
+	ms.uptimeState = state
+}
+
 // ReportMetrics reports metrics using Sender
 func (ms *MetricSender) ReportMetrics(metrics []profiledefinition.MetricsConfig, values *valuestore.ResultValueStore, tags []string, deviceID string) {
 	scalarSamples := make(map[string]MetricSample)
 	columnSamples := make(map[string]map[string]MetricSample)
+	explicitUptimeSeen := false
 
 	for _, metric := range metrics {
 		if metric.IsScalar() {
+			if metric.Symbol.Name == checkconfig.UptimeMetricName {
+				if explicitUptimeSeen {
+					continue
+				}
+				explicitUptimeSeen = true
+			}
 			sample, err := ms.reportScalarMetrics(metric, values, tags)
 			if err != nil {
 				continue
@@ -76,7 +89,7 @@ func (ms *MetricSender) ReportMetrics(metrics []profiledefinition.MetricsConfig,
 		}
 	}
 
-	if !checkconfig.HasExplicitUptimeMetric(metrics) {
+	if !explicitUptimeSeen {
 		ms.reportUptime(values, tags)
 	}
 

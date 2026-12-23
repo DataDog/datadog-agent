@@ -74,6 +74,30 @@ func (c *CheckConfig) BuildProfile(sysObjectID string) (profiledefinition.Profil
 	}
 	profile.Metadata = updateMetadataDefinitionWithDefaults(profile.Metadata, c.CollectTopology, c.CollectVPN)
 	profile.Metrics = updateMetricsDefinitionWithDefaults(profile.Metrics, c.CollectVPN)
+	profile.Metrics = deduplicateExplicitUptimeMetrics(profile.Metrics)
 
 	return profile, profileErr
+}
+
+// deduplicateExplicitUptimeMetrics keeps only the highest-precedence (first) explicit scalar
+// sysUpTimeInstance definition (instance > global > profile) so SplitOIDs and ReportMetrics agree.
+func deduplicateExplicitUptimeMetrics(metrics []profiledefinition.MetricsConfig) []profiledefinition.MetricsConfig {
+	seenUptime := false
+	for i := range metrics {
+		if metrics[i].IsScalar() && metrics[i].Symbol.Name == UptimeMetricName {
+			if seenUptime {
+				filtered := make([]profiledefinition.MetricsConfig, 0, len(metrics)-1)
+				filtered = append(filtered, metrics[:i]...)
+				for _, m := range metrics[i+1:] {
+					if m.IsScalar() && m.Symbol.Name == UptimeMetricName {
+						continue
+					}
+					filtered = append(filtered, m)
+				}
+				return filtered
+			}
+			seenUptime = true
+		}
+	}
+	return metrics
 }

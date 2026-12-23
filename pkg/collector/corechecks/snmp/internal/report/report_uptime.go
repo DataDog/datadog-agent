@@ -22,7 +22,45 @@ const (
 	// uptimeComparisonToleranceCS is the 1-second tolerance (in centiseconds) within which sysUpTime
 	// is preferred over snmpEngineTime to preserve centisecond precision on unwrapped devices.
 	uptimeComparisonToleranceCS = 100.0
+	// sysUpTimeWrapPeriodCS is the 32-bit TimeTicks wrap period (2^32 centiseconds, ~497.1 days).
+	sysUpTimeWrapPeriodCS = 4294967296.0
+	// sysUpTimeWrapWindowCS is the boundary window (1 hour in centiseconds) used to distinguish
+	// a natural 32-bit sysUpTime rollover (prev near 2^32, curr near 0) from a real device reboot.
+	sysUpTimeWrapWindowCS = 360000.0
 )
+
+// UptimeState tracks per-device sysUpTime progression and inferred 32-bit TimeTicks wrap offset
+// so uptime remains monotonic across an SNMP engine restart after sysUpTime has wrapped.
+type UptimeState struct {
+	hasLastSysUpTime bool
+	lastSysUpTimeCS  float64
+	wrapOffsetCS     float64
+}
+
+// NewUptimeState returns a new UptimeState.
+func NewUptimeState() *UptimeState {
+	return &UptimeState{}
+}
+
+func isSysUpTimeWrap(prevCS, currCS float64) bool {
+	return prevCS >= sysUpTimeWrapPeriodCS-sysUpTimeWrapWindowCS && currCS < sysUpTimeWrapWindowCS
+}
+
+func effectiveSysUpTime(sysUpTimeCS float64, state *UptimeState) (effectiveCS float64, nextWrapOffsetCS float64) {
+	if state == nil || state.wrapOffsetCS == 0 {
+		return sysUpTimeCS, 0
+	}
+	if !state.hasLastSysUpTime || sysUpTimeCS >= state.lastSysUpTimeCS {
+		return state.wrapOffsetCS + sysUpTimeCS, state.wrapOffsetCS
+	}
+	if isSysUpTimeWrap(state.lastSysUpTimeCS, sysUpTimeCS) {
+		nextOffset := state.wrapOffsetCS + sysUpTimeWrapPeriodCS
+		return nextOffset + sysUpTimeCS, nextOffset
+	}
+	// sysUpTime dropped well below lastSysUpTimeCS without being near the 2^32 boundary:
+	// treat as a real hardware reboot and clear the wrap offset.
+	return sysUpTimeCS, 0
+}
 
 func readUptimeCandidate(values *valuestore.ResultValueStore, oid string, scaleFactor float64) (float64, bool) {
 	if values == nil {
@@ -49,7 +87,7 @@ func readUptimeCandidate(values *valuestore.ResultValueStore, oid string, scaleF
 	return scaled, true
 }
 
-func selectBestUptime(values *valuestore.ResultValueStore) (float64, bool) {
+func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState) (float64, bool) {
 	if values == nil {
 		return 0, false
 	}
@@ -57,13 +95,31 @@ func selectBestUptime(values *valuestore.ResultValueStore) (float64, bool) {
 	engineTimeCS, hasEngineTime := readUptimeCandidate(values, checkconfig.SnmpEngineTimeOID, snmpEngineTimeScaleFactor)
 
 	if hasSysUpTime && hasEngineTime {
-		if engineTimeCS > sysUpTimeCS+uptimeComparisonToleranceCS {
+		effectiveCS, nextWrapOffsetCS := effectiveSysUpTime(sysUpTimeCS, state)
+		if engineTimeCS > effectiveCS+uptimeComparisonToleranceCS {
+			if state != nil {
+				wraps := math.Floor((engineTimeCS - sysUpTimeCS + uptimeComparisonToleranceCS) / sysUpTimeWrapPeriodCS)
+				state.wrapOffsetCS = wraps * sysUpTimeWrapPeriodCS
+				state.lastSysUpTimeCS = sysUpTimeCS
+				state.hasLastSysUpTime = true
+			}
 			return engineTimeCS, true
 		}
-		return sysUpTimeCS, true
+		if state != nil {
+			state.wrapOffsetCS = nextWrapOffsetCS
+			state.lastSysUpTimeCS = sysUpTimeCS
+			state.hasLastSysUpTime = true
+		}
+		return effectiveCS, true
 	}
 	if hasSysUpTime {
-		return sysUpTimeCS, true
+		effectiveCS, nextWrapOffsetCS := effectiveSysUpTime(sysUpTimeCS, state)
+		if state != nil {
+			state.wrapOffsetCS = nextWrapOffsetCS
+			state.lastSysUpTimeCS = sysUpTimeCS
+			state.hasLastSysUpTime = true
+		}
+		return effectiveCS, true
 	}
 	if hasEngineTime {
 		return engineTimeCS, true
@@ -72,7 +128,10 @@ func selectBestUptime(values *valuestore.ResultValueStore) (float64, bool) {
 }
 
 func (ms *MetricSender) reportUptime(values *valuestore.ResultValueStore, tags []string) {
-	uptimeCS, ok := selectBestUptime(values)
+	if ms.uptimeState == nil {
+		ms.uptimeState = NewUptimeState()
+	}
+	uptimeCS, ok := selectBestUptime(values, ms.uptimeState)
 	if !ok {
 		return
 	}

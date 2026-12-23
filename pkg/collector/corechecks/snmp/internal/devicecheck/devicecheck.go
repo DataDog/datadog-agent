@@ -152,6 +152,22 @@ func (pc *profileCache) RemoveMissingOIDs(values *valuestore.ResultValueStore) {
 	pc.columnOIDs = columnOIDs
 }
 
+// RemoveMissingUptimeCandidateOIDs prunes confirmed-missing auto-probed uptime candidate OIDs
+// after a successful scalar fetch, even when profile auto-detection failed.
+func (pc *profileCache) RemoveMissingUptimeCandidateOIDs(values *valuestore.ResultValueStore) {
+	if values == nil || checkconfig.HasExplicitUptimeMetric(pc.GetProfile().Metrics) {
+		return
+	}
+	var scalarOIDs []string
+	for _, oid := range pc.scalarOIDs {
+		if slices.Contains(checkconfig.UptimeCandidateOIDs, oid) && !values.ContainsScalarValue(oid) {
+			continue
+		}
+		scalarOIDs = append(scalarOIDs, oid)
+	}
+	pc.scalarOIDs = scalarOIDs
+}
+
 // DeviceCheck hold info necessary to collect info for a single device
 type DeviceCheck struct {
 	config                  *checkconfig.CheckConfig
@@ -163,6 +179,7 @@ type DeviceCheck struct {
 	savedDynamicTags        []string
 	diagnoses               *diagnoses.Diagnoses
 	interfaceBandwidthState report.InterfaceBandwidthState
+	uptimeState             *report.UptimeState
 	tagsCacheKey            string
 	legacyTagsCacheKey      string
 	metadataCacheKey        string
@@ -225,6 +242,7 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 		sessionCloseErrorCount:  atomic.NewUint64(0),
 		diagnoses:               diagnoses.NewDeviceDiagnoses(config.DeviceID),
 		interfaceBandwidthState: report.MakeInterfaceBandwidthState(),
+		uptimeState:             report.NewUptimeState(),
 		tagsCacheKey:            deviceCacheKey(tagsCacheKeyPrefix, config.Namespace, configHash),
 		legacyTagsCacheKey:      fmt.Sprintf("%s:%s", tagsCacheKeyPrefix, configHash),
 		metadataCacheKey:        deviceCacheKey(metadataCacheKeyPrefix, config.Namespace, configHash),
@@ -245,6 +263,9 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 
 // SetSender sets the current sender
 func (d *DeviceCheck) SetSender(sender *report.MetricSender) {
+	if sender != nil {
+		sender.SetUptimeState(d.uptimeState)
+	}
 	d.sender = sender
 }
 
@@ -487,6 +508,7 @@ func (d *DeviceCheck) getValuesAndTags(sess session.Session, deviceReachable boo
 	if err != nil {
 		checkErrors = append(checkErrors, fmt.Sprintf("failed to fetch values: %s", err))
 	} else {
+		d.profileCache.RemoveMissingUptimeCandidateOIDs(valuesStore)
 		tags = append(tags, d.sender.GetCheckInstanceMetricTags(profile.MetricTags, valuesStore)...)
 	}
 

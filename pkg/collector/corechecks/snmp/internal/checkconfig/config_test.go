@@ -2432,3 +2432,74 @@ func TestHasExplicitUptimeMetric(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildProfile_ExplicitUptimePrecedence(t *testing.T) {
+	profile.SetConfdPathAndCleanProfiles()
+
+	// language=yaml
+	rawInitConfig := []byte(`
+global_metrics:
+  - symbol:
+      OID: 1.3.6.1.4.1.9999.2.0
+      name: sysUpTimeInstance
+      scale_factor: 100
+profiles:
+  uptime-override-profile:
+    definition:
+      metrics:
+        - symbol:
+            OID: 1.3.6.1.4.1.9999.3.0
+            name: sysUpTimeInstance
+            scale_factor: 100
+        - symbol:
+            OID: 1.3.6.1.2.1.2.1.0
+            name: ifNumber
+`)
+
+	t.Run("instance override takes precedence over global and profile", func(t *testing.T) {
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+profile: uptime-override-profile
+metrics:
+  - symbol:
+      OID: 1.3.6.1.4.1.9999.1.0
+      name: sysUpTimeInstance
+      scale_factor: 100
+`)
+		cfg, err := NewCheckConfig(rawInstanceConfig, rawInitConfig, nil)
+		require.NoError(t, err)
+
+		built, err := cfg.BuildProfile("")
+		require.NoError(t, err)
+
+		expected := []profiledefinition.MetricsConfig{
+			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.4.1.9999.1.0", Name: UptimeMetricName, ScaleFactor: 100}},
+			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1.0", Name: "ifNumber"}},
+		}
+		assert.Equal(t, expected, built.Metrics)
+		scalars, _ := built.SplitOIDs(false)
+		assert.Equal(t, []string{"1.3.6.1.2.1.2.1.0", "1.3.6.1.4.1.9999.1.0"}, scalars)
+	})
+
+	t.Run("global override takes precedence over profile", func(t *testing.T) {
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+profile: uptime-override-profile
+`)
+		cfg, err := NewCheckConfig(rawInstanceConfig, rawInitConfig, nil)
+		require.NoError(t, err)
+
+		built, err := cfg.BuildProfile("")
+		require.NoError(t, err)
+
+		expected := []profiledefinition.MetricsConfig{
+			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.4.1.9999.2.0", Name: UptimeMetricName, ScaleFactor: 100}},
+			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1.0", Name: "ifNumber"}},
+		}
+		assert.Equal(t, expected, built.Metrics)
+	})
+}

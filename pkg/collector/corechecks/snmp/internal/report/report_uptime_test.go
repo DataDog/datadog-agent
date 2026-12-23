@@ -249,11 +249,104 @@ func TestSelectBestUptime(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			val, ok := selectBestUptime(tt.values)
+			val, ok := selectBestUptime(tt.values, nil)
 			assert.Equal(t, tt.expectedOK, ok)
 			assert.Equal(t, tt.expectedValue, val)
 		})
 	}
+}
+
+func TestSelectBestUptime_EngineRestartAfterWrapPreservesContinuity(t *testing.T) {
+	state := NewUptimeState()
+
+	// Poll 1: device up ~1,714 days (3 wraps of 2^32 cs = 12884901888 + 1924058112 = 14808960000 cs).
+	val, ok := selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(1924058112)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(148089600)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, float64(14808960000), val)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+
+	// Poll 2: SNMP engine restarts (snmpEngineTime resets to 5s) while sysUpTime advances +15s.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(1924059612)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(5)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, float64(14808961500), val)
+
+	// Poll 3: sysUpTime approaches 2^32 while snmpEngineTime is still behind from the engine restart.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(4294967000)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(100000)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS+4294967000, val)
+
+	// Poll 4: sysUpTime naturally rolls over past 2^32 while snmpEngineTime (100015s > 12.04s)
+	// is still smaller than the true wrapped uptime.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(1204)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(100015)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, 4*sysUpTimeWrapPeriodCS+1204, val)
+	assert.Equal(t, 4*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+
+	// Poll 5: sysUpTime continues ticking after rollover; snmpEngineTime is still behind true uptime.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(2704)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(100030)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, 4*sysUpTimeWrapPeriodCS+2704, val)
+}
+
+func TestSelectBestUptime_RealRebootAfterWrapResetsOffset(t *testing.T) {
+	state := NewUptimeState()
+
+	// Poll 1: wrapped device (~1,714 days).
+	val, ok := selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(1924058112)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(148089600)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, float64(14808960000), val)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+
+	// Poll 2: real hardware reboot; both sysUpTime and snmpEngineTime reset to 30s.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(3000)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(30)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, float64(3000), val)
+	assert.Equal(t, float64(0), state.wrapOffsetCS)
+
+	// Poll 3: normal post-reboot progression.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(4500)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(45)},
+		},
+	}, state)
+	assert.True(t, ok)
+	assert.Equal(t, float64(4500), val)
 }
 
 func TestReportMetrics_AutoUptime(t *testing.T) {
@@ -317,4 +410,59 @@ func TestReportMetrics_ExplicitUptimeOverride(t *testing.T) {
 	sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(4200), "", expectedTags)
 	sender.AssertNumberOfCalls(t, "Gauge", 1)
 	assert.Equal(t, 1, ms.GetSubmittedMetrics())
+}
+
+func TestReportMetrics_DuplicateExplicitUptimeOverridesEmitOnce(t *testing.T) {
+	firstOID := "1.3.6.1.4.1.9999.1.0"
+	secondOID := "1.3.6.1.4.1.9999.2.0"
+	metrics := []profiledefinition.MetricsConfig{
+		{
+			Symbol:     profiledefinition.SymbolConfig{OID: firstOID, Name: checkconfig.UptimeMetricName, ScaleFactor: 100},
+			MetricType: profiledefinition.ProfileMetricTypeGauge,
+		},
+		{
+			Symbol:     profiledefinition.SymbolConfig{OID: secondOID, Name: checkconfig.UptimeMetricName, ScaleFactor: 100},
+			MetricType: profiledefinition.ProfileMetricTypeGauge,
+		},
+	}
+
+	t.Run("first explicit override wins when both values are present", func(t *testing.T) {
+		sender := mocksender.NewMockSender(t, "testID")
+		sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+		ms := MetricSender{sender: sender}
+
+		values := &valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(100)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(999999)},
+				firstOID:                      {Value: float64(42)},
+				secondOID:                     {Value: float64(99)},
+			},
+		}
+
+		tags := []string{"device_namespace:default"}
+		ms.ReportMetrics(metrics, values, tags, "default:1.2.3.4")
+
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(4200), "", tags)
+		sender.AssertNumberOfCalls(t, "Gauge", 1)
+		assert.Equal(t, 1, ms.GetSubmittedMetrics())
+	})
+
+	t.Run("missing first explicit override does not fall through to duplicate or auto uptime", func(t *testing.T) {
+		sender := mocksender.NewMockSender(t, "testID")
+		sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+		ms := MetricSender{sender: sender}
+
+		values := &valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID: {Value: float64(100)},
+				secondOID:                {Value: float64(99)},
+			},
+		}
+
+		ms.ReportMetrics(metrics, values, []string{"device_namespace:default"}, "default:1.2.3.4")
+
+		sender.AssertNotCalled(t, "Gauge", "snmp.sysUpTimeInstance", mock.Anything, mock.Anything, mock.Anything)
+		assert.Equal(t, 0, ms.GetSubmittedMetrics())
+	})
 }
