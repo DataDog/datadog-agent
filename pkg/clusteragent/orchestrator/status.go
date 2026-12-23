@@ -32,10 +32,17 @@ import (
 )
 
 type stats struct {
-	orchestrator.CheckStats
-	NodeType  string
-	TotalHits int64
-	TotalMiss int64
+	// Resource is the node type of the existing pipeline, or the resource of the dedicated manifest pipeline.
+	Resource  string
+	CacheHits int
+	CacheMiss int
+	// Total holds the totals since the agent started, which only the existing pipeline counts.
+	Total *totals
+}
+
+type totals struct {
+	Hits int64
+	Miss int64
 }
 
 // GetStatus returns status info for the orchestrator explorer.
@@ -79,11 +86,14 @@ func GetStatus(ctx context.Context, apiCl kubernetes.Interface) map[string]inter
 	status["OrchestratorEndpoints"] = endpoints
 	setCacheInformationDCAMode(status)
 	setCollectionIsWorkingDCAMode(status)
-	setManifestBufferInformationDCAMode(status)
+	// The dedicated manifest pipeline sends the manifests without the buffer.
+	if !orchcfg.ManifestPipelineEnabled() {
+		setManifestBufferInformationDCAMode(status)
+	}
 	setSkippedResourcesInformationDCAMode(status)
 
 	// rewriting DCA Mode in case we are running in cluster check mode.
-	if orchestrator.KubernetesResourceCache.ItemCount() == 0 && pkgconfigsetup.Datadog().GetBool("cluster_checks.enabled") {
+	if cachedResources() == 0 && pkgconfigsetup.Datadog().GetBool("cluster_checks.enabled") {
 		// we need to check first whether we have dispatched checks to CLC
 		stats, err := clusterchecks.GetStats()
 		if err != nil {
@@ -115,10 +125,18 @@ func GetStatus(ctx context.Context, apiCl kubernetes.Interface) map[string]inter
 	return status
 }
 
+// cachedResources returns the number of sent resources in the caches, those of the dedicated manifest pipeline included.
+func cachedResources() int {
+	if orchcfg.ManifestPipelineEnabled() {
+		return orchestrator.KubernetesResourceCache.ItemCount() + orchestrator.KubernetesManifestCache().ItemCount()
+	}
+	return orchestrator.KubernetesResourceCache.ItemCount()
+}
+
 func setCacheInformationDCAMode(status map[string]interface{}) {
 
 	// get cache size
-	status["CacheNumber"] = orchestrator.KubernetesResourceCache.ItemCount()
+	status["CacheNumber"] = cachedResources()
 
 	// get cache hits
 	cacheHitsJSON := []byte(expvar.Get("orchestrator-cache").String())
@@ -133,19 +151,25 @@ func setCacheInformationDCAMode(status map[string]interface{}) {
 	status["CacheMiss"] = cacheMiss
 	cacheStats := make(map[string]stats)
 
-	// get cache efficiency
+	// get cache efficiency, which the dedicated manifest pipeline records per resource when it runs
+	if orchcfg.ManifestPipelineEnabled() {
+		for _, s := range orchestrator.Stats() {
+			if s.LastRun != nil {
+				cacheStats[s.Resource] = stats{Resource: s.Resource, CacheHits: s.LastRun.CacheHits, CacheMiss: s.LastRun.CacheMiss}
+			}
+		}
+		status["CacheInformation"] = cacheStats
+		return
+	}
 	for _, node := range pkgorchestratormodel.NodeTypes() {
 		if value, found := orchestrator.KubernetesResourceCache.Get(orchestrator.BuildStatsKey(node)); found {
 			orcStats := value.(orchestrator.CheckStats)
-			totalMiss := cacheMiss[orcStats.String()]
-			totalHit := cacheHits[orcStats.String()]
-			s := stats{
-				CheckStats: orcStats,
-				NodeType:   orcStats.String(),
-				TotalHits:  totalHit,
-				TotalMiss:  totalMiss,
+			cacheStats[node.String()+"sStats"] = stats{
+				Resource:  orcStats.String(),
+				CacheHits: orcStats.CacheHits,
+				CacheMiss: orcStats.CacheMiss,
+				Total:     &totals{Hits: cacheHits[orcStats.String()], Miss: cacheMiss[orcStats.String()]},
 			}
-			cacheStats[node.String()+"sStats"] = s
 		}
 	}
 	status["CacheInformation"] = cacheStats
@@ -177,7 +201,7 @@ func setCollectionIsWorkingDCAMode(status map[string]interface{}) {
 	status["Leader"] = engine.IsLeader()
 	status["LeaderName"] = engine.GetLeader()
 	if engine.IsLeader() {
-		c := orchestrator.KubernetesResourceCache.ItemCount()
+		c := cachedResources()
 		if c > 0 {
 			status["CollectionWorking"] = "The collection is at least partially running since the cache has been populated."
 		} else {
@@ -198,10 +222,22 @@ func setManifestBufferInformationDCAMode(status map[string]interface{}) {
 	delete(manifestBuffer, "ManifestsFlushedLastTime")
 	delete(manifestBuffer, "BufferFlushed")
 	status["ManifestBuffer"] = manifestBuffer
+	status["ManifestBufferStats"] = true
 
 }
 
 func setSkippedResourcesInformationDCAMode(status map[string]interface{}) {
+	if orchcfg.ManifestPipelineEnabled() {
+		skipped := make(map[string]string)
+		for _, s := range orchestrator.Stats() {
+			if s.SkippedReason != "" {
+				skipped[s.Resource] = s.SkippedReason
+			}
+		}
+		status["SkippedResources"] = skipped
+		return
+	}
+
 	skippedResourcesJSON := []byte(expvar.Get("orchestrator-skipped-resources").String())
 	skippedResources := make(map[string]string)
 	err := json.Unmarshal(skippedResourcesJSON, &skippedResources)

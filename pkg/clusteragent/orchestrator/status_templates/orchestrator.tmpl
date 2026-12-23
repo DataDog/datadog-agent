@@ -52,8 +52,8 @@
   ===========
     Elements in the cache: {{.CacheNumber}}
 {{range $index, $element := .CacheInformation}}
-    {{ $element.NodeType }}
-      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}}) | Total: (Hits: {{$element.TotalHits}} Miss: {{$element.TotalMiss}})
+    {{ $element.Resource }}
+      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}}){{with $element.Total}} | Total: (Hits: {{.Hits}} Miss: {{.Miss}}){{end}}
 {{end}}
 {{- if .SkippedResources }}
   =================
@@ -63,7 +63,7 @@
     {{$name}} : {{$reason}}
   {{- end}}
 {{- end}}
-{{- if .ManifestCollection }}
+{{- if and .ManifestCollection .ManifestBufferStats }}
   =====================
   Manifest Buffer Stats
   =====================

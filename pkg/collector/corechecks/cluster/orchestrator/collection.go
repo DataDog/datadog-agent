@@ -10,7 +10,6 @@ package orchestrator
 import (
 	"context"
 	"errors"
-	"expvar"
 	"fmt"
 	"slices"
 	"strings"
@@ -143,9 +142,8 @@ func (m *manifestCollection) collect(sender sender.Sender, b *batch, c watcher.C
 	if err == nil {
 		var sent int
 		sent, err = m.process(sender, b, target, collection.Objects, false)
-		// The existing pipeline sets the statistics unless manifests_only stops it. The misses are the manifests sent.
-		if err == nil && m.runCfg.Config.ManifestsOnly {
-			orchestrator.SetCacheStats(len(collection.Objects), sent, target.Resource.NodeType)
+		if err == nil {
+			orchestrator.RecordRun(target.Key(), len(collection.Objects), sent)
 		}
 	}
 	if err != nil {
@@ -375,10 +373,8 @@ func (m *manifestCollection) setCollectors(targets []discovery.Target) {
 	if len(removed) > 0 {
 		m.sendDeletedOf(removed)
 		for _, c := range removed {
-			name := c.Target().Name()
-			log.Infof("Stopping the collector %s: the API server no longer serves its resource", name)
+			log.Infof("Stopping the collector %s: the API server no longer serves its resource", c.Target().Name())
 			c.Stop()
-			skippedResourcesExpVars.Delete(name)
 		}
 	}
 
@@ -395,6 +391,15 @@ func (m *manifestCollection) setCollectors(targets []discovery.Target) {
 		c.QueueDeletions(m.leading)
 		m.collectors[c.Target().Key()] = c
 	}
+
+	states := make(map[string]error, len(m.collectors))
+	for key, c := range m.collectors {
+		states[key] = nil
+		if skipped, ok := c.(*watcher.Skipped); ok {
+			states[key] = skipped.Reason
+		}
+	}
+	orchestrator.RecordCollectors(states)
 }
 
 // startCollectors starts the collectors of targets and waits for their informers. A collector that the check may not
@@ -437,16 +442,9 @@ func (m *manifestCollection) startCollectors(targets []discovery.Target) []watch
 			c = watcher.NewSkipped(target, err, now)
 			collectors[i] = c
 		}
-		skipped, ok := c.(*watcher.Skipped)
-		if !ok {
-			skippedResourcesExpVars.Delete(target.Name())
-			continue
+		if skipped, ok := c.(*watcher.Skipped); ok {
+			skipped.Since = now
 		}
-		skipped.Since = now
-		reason := &expvar.String{}
-		reason.Set(skipped.Reason.Error())
-		skippedResourcesExpVars.Set(target.Name(), reason)
-		tlmSkippedResources.Inc(target.Name())
 	}
 	return collectors
 }

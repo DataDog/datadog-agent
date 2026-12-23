@@ -306,7 +306,8 @@ func sortedManifests(messages []model.MessageBody) []*model.Manifest {
 var deletionTime = regexp.MustCompile(`"deletionTimestamp":"[^"]*"`)
 
 // TestManifestCollectionSendsLikeExistingPipeline checks that both pipelines together send what the existing pipeline
-// sends alone, and that manifests_only sends the same manifests and cache statistics without structured payloads.
+// sends alone, and that manifests_only sends the same manifests without structured payloads. With the dedicated
+// manifest pipeline, it sets the cache statistics per resource, with the values of the existing pipeline.
 func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 	client := k8sfake.NewClientset(
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
@@ -328,13 +329,20 @@ func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 	}
 	type runs struct {
 		Payloads [2]runPayloads
-		// Stats are the cache statistics that the runs set last.
-		Stats map[pkgorchestratormodel.NodeType]interface{}
+		// Stats are the statistics of the last run, per resource.
+		Stats map[string]orchestrator.RunStats
+	}
+	// resources are the resources of the node types of the existing pipeline.
+	resources := map[pkgorchestratormodel.NodeType]string{
+		pkgorchestratormodel.K8sCluster:    "clusters",
+		pkgorchestratormodel.K8sNamespace:  "namespaces",
+		pkgorchestratormodel.K8sDeployment: "deployments.apps",
 	}
 	// run runs the check twice, and returns what each run sent.
 	run := func(cfg *orchcfg.OrchestratorConfig) runs {
 		orchestrator.KubernetesResourceCache.Flush()
 		orchestrator.KubernetesManifestCache().Flush()
+		orchestrator.RecordCollectors(nil)
 		mockSender, chk := newPipelineTestCheck(t, cfg, server, instance, deps,
 			k8s.MustBuiltinCollector(utilTypes.ClusterName, "", deps),
 			k8s.MustBuiltinCollector(utilTypes.NamespaceName, utilTypes.NamespaceVersion, deps),
@@ -345,9 +353,20 @@ func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 			sent := runPipelines(t, chk, mockSender)
 			got.Payloads[i] = runPayloads{Metadata: sent.Metadata, Manifests: sortedManifests(sent.Manifests)}
 		}
-		got.Stats = map[pkgorchestratormodel.NodeType]interface{}{}
-		for _, nodeType := range []pkgorchestratormodel.NodeType{pkgorchestratormodel.K8sCluster, pkgorchestratormodel.K8sNamespace, pkgorchestratormodel.K8sDeployment} {
-			got.Stats[nodeType], _ = orchestrator.KubernetesResourceCache.Get(pkgorchestratormodel.BuildStatsKey(nodeType))
+		got.Stats = map[string]orchestrator.RunStats{}
+		if cfg.ManifestPipelineEnabled {
+			for _, stats := range orchestrator.Stats() {
+				if stats.LastRun != nil {
+					got.Stats[stats.Resource] = *stats.LastRun
+				}
+			}
+			return got
+		}
+		for nodeType, resource := range resources {
+			if value, found := orchestrator.KubernetesResourceCache.Get(pkgorchestratormodel.BuildStatsKey(nodeType)); found {
+				stats := value.(pkgorchestratormodel.CheckStats)
+				got.Stats[resource] = orchestrator.RunStats{CacheHits: stats.CacheHits, CacheMiss: stats.CacheMiss}
+			}
 		}
 		return got
 	}
@@ -361,6 +380,11 @@ func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 	require.Equal(t, []string{"*process.CollectorCluster", "*process.CollectorNamespace", "*process.CollectorDeployment"}, messageTypes(existing.Payloads[0].Metadata))
 	require.Len(t, existing.Payloads[0].Manifests, 3)
 	require.Equal(t, runPayloads{}, existing.Payloads[1])
+	require.Equal(t, map[string]orchestrator.RunStats{
+		"clusters":         {CacheHits: 1},
+		"namespaces":       {CacheHits: 1},
+		"deployments.apps": {CacheHits: 1},
+	}, existing.Stats, "the second run sends nothing")
 }
 
 // TestManifestCollectionSendsDeletedObjects deletes objects of a fake API server between runs, with and without the
