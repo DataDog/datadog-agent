@@ -1,12 +1,15 @@
 ---
 .build_host_profiler_binary_common:
+  # Both x64 and arm64 run on amd64 runners: //cmd/host-profiler:host-profiler is pure Go (pure = "on"),
+  # so arm64 cross-compiles cleanly on amd64 with faster runners and shared Bazel cache.
+  extends: .bazel:runner:linux-amd64
   stage: binary_build
   timeout: 25m
   rules:
     - when: on_success
   script:
     - !reference [.bazel:setup_release_flags]
-    - dda inv -- -e host-profiler.build --enable-bazel
+    - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
   needs: ["setup_agent_version"]
   artifacts:
     expire_in: 1 day
@@ -14,7 +17,11 @@
       - $CI_PROJECT_DIR/bin/host-profiler/host-profiler
 
 build_host_profiler_binary_x64:
-  extends: [.bazel:runner:linux-amd64, .build_host_profiler_binary_common]
+  extends: [.build_host_profiler_binary_common]
+  variables:
+    ARCH: amd64
 
 build_host_profiler_binary_arm64:
-  extends: [.bazel:runner:linux-arm64, .build_host_profiler_binary_common]
+  extends: [.build_host_profiler_binary_common]
+  variables:
+    ARCH: arm64
