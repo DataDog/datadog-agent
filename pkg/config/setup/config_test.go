@@ -1084,13 +1084,30 @@ data_plane:
 	})
 }
 
+func TestDataPlaneAPIListenAddressDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		dockerDDAgent string
+		expected      string
+	}{
+		{name: "host", dockerDDAgent: "", expected: "tcp://127.0.0.1:5100"},
+		// Kubernetes HTTP probes connect to the pod IP, so loopback isn't reachable.
+		{name: "container", dockerDDAgent: "true", expected: "tcp://0.0.0.0:5100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DOCKER_DD_AGENT", tc.dockerDDAgent)
+			cfg := confFromYAML(t, "")
+			assert.Equal(t, tc.expected, cfg.GetString("data_plane.api_listen_address"))
+			assert.Equal(t, "tcp://127.0.0.1:5101", cfg.GetString("data_plane.secure_api_listen_address"))
+		})
+	}
+}
+
 func TestDataPlaneDefaults(t *testing.T) {
 	cfg := confFromYAML(t, "")
 
 	assert.True(t, cfg.GetBool("data_plane.use_new_config_stream_endpoint"))
 	assert.True(t, cfg.GetBool("data_plane.remote_agent_enabled"))
-	assert.Equal(t, "tcp://0.0.0.0:5100", cfg.GetString("data_plane.api_listen_address"))
-	assert.Equal(t, "tcp://0.0.0.0:5101", cfg.GetString("data_plane.secure_api_listen_address"))
 	assert.Equal(t, 3, cfg.GetInt("data_plane.serializer_zstd_compressor_level"))
 	assert.False(t, cfg.GetBool("data_plane.telemetry_enabled"))
 	assert.Equal(t, "tcp://0.0.0.0:5102", cfg.GetString("data_plane.telemetry_listen_addr"))
@@ -2150,4 +2167,16 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 
 func boolPtr(b bool) *bool {
 	return &b
+}
+
+// gpu.kai_scheduler.enabled moved to gpu.schedulers.kai.gpu_sharing.enabled; the former name must keep working.
+func TestGPUKAISchedulerRenamedFromYAML(t *testing.T) {
+	cfg := confFromYAML(t, "gpu:\n  kai_scheduler:\n    enabled: true\n")
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
+}
+
+func TestGPUKAISchedulerRenamedFromEnv(t *testing.T) {
+	t.Setenv("DD_GPU_KAI_SCHEDULER_ENABLED", "true")
+	cfg := newTestConf(t)
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
 }

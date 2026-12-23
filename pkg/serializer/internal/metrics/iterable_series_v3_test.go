@@ -756,9 +756,9 @@ func TestNewSketchesPayloadBuilderV3WithConfig(t *testing.T) {
 
 	t.Run("specific", func(t *testing.T) {
 		cfg := configmock.New(t)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_compressed_payload_size", 110_000)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_uncompressed_payload_size", 330_000)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_points_per_payload", 43)
+		cfg.SetInTest("use_v3_api.distributions.max_compressed_payload_size", 110_000)
+		cfg.SetInTest("use_v3_api.distributions.max_uncompressed_payload_size", 330_000)
+		cfg.SetInTest("use_v3_api.distributions.max_points_per_payload", 43)
 
 		pipelineConfig := PipelineConfig{
 			Filter: AllowAllFilter{},

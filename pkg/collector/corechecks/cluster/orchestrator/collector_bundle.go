@@ -366,6 +366,14 @@ func (cb *CollectorBundle) Initialize() {
 		if _, found := cb.initializedCollectors[collectorFullName]; found {
 			continue
 		}
+		// Like the watchers of the dedicated manifest pipeline, a dynamic informer takes its scope from the API
+		// discovery, so the collector waits for a discovery.
+		if cb.runCfg.Config.ManifestPipelineEnabled {
+			if !cb.collectorDiscovery.IsNotEmpty() {
+				continue
+			}
+			collector.SetClusterScoped(cb.collectorDiscovery.ClusterScoped(collector.GVR()))
+		}
 		cb.initializedCollectors[collectorFullName] = struct{}{}
 
 		// init metrics

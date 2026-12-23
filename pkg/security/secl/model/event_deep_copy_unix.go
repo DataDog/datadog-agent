@@ -330,10 +330,12 @@ func deepCopyProcessPtr(fieldToCopy *Process, c deepCopyContext) *Process {
 	copied.IsExec = fieldToCopy.IsExec
 	copied.IsExecExec = fieldToCopy.IsExecExec
 	copied.IsParentMissing = fieldToCopy.IsParentMissing
+	copied.IsProcfsInodeMismatched = fieldToCopy.IsProcfsInodeMismatched
 	copied.IsThread = fieldToCopy.IsThread
 	copied.IsThroughSymLink = fieldToCopy.IsThroughSymLink
 	copied.LinuxBinprm = deepCopyLinuxBinprm(fieldToCopy.LinuxBinprm, c)
 	copied.PIDContext = deepCopyPIDContext(fieldToCopy.PIDContext, c)
+	copied.ProcfsReadTime = fieldToCopy.ProcfsReadTime
 	copied.Source = fieldToCopy.Source
 	copied.StopExecutionTime = fieldToCopy.StopExecutionTime
 	copied.SymlinkBasenameStr = fieldToCopy.SymlinkBasenameStr
@@ -646,10 +648,12 @@ func deepCopyProcess(fieldToCopy Process, c deepCopyContext) Process {
 	copied.IsExec = fieldToCopy.IsExec
 	copied.IsExecExec = fieldToCopy.IsExecExec
 	copied.IsParentMissing = fieldToCopy.IsParentMissing
+	copied.IsProcfsInodeMismatched = fieldToCopy.IsProcfsInodeMismatched
 	copied.IsThread = fieldToCopy.IsThread
 	copied.IsThroughSymLink = fieldToCopy.IsThroughSymLink
 	copied.LinuxBinprm = deepCopyLinuxBinprm(fieldToCopy.LinuxBinprm, c)
 	copied.PIDContext = deepCopyPIDContext(fieldToCopy.PIDContext, c)
+	copied.ProcfsReadTime = fieldToCopy.ProcfsReadTime
 	copied.Source = fieldToCopy.Source
 	copied.StopExecutionTime = fieldToCopy.StopExecutionTime
 	copied.SymlinkBasenameStr = fieldToCopy.SymlinkBasenameStr

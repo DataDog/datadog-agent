@@ -14,7 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
@@ -79,7 +79,7 @@ func TestInitContainer(t *testing.T) {
 		},
 	}
 
-	pod := common.FakePod("pod")
+	pod := testutil.FakePod("pod")
 	require.NoError(t, c.mutatePod(pod))
 	require.Equal(t, []corev1.Container{
 		{

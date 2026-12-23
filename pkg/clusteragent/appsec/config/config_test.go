@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestValidateSidecarConfig_Valid(t *testing.T) {
@@ -165,7 +165,7 @@ func TestValidateSidecarConfig_Invalid(t *testing.T) {
 }
 
 func TestFromComponent_SidecarMode_ValidConfig(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode":                            "sidecar",
 		"admission_controller.appsec.sidecar.image":                     "datadog/appsec:custom",
 		"admission_controller.appsec.sidecar.port":                      8080,
@@ -238,7 +238,7 @@ func TestFromComponent_SidecarMode_InvalidConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockConfig := common.FakeConfigWithValues(t, tt.config)
+			mockConfig := testutil.FakeConfigWithValues(t, tt.config)
 			mockLogger := logmock.New(t)
 
 			// Should not panic, but validation errors should be logged
@@ -249,7 +249,7 @@ func TestFromComponent_SidecarMode_InvalidConfig(t *testing.T) {
 }
 
 func TestFromComponent_ExternalMode_ValidConfig(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode":                        "external",
 		"cluster_agent.appsec.injector.processor.service.name":      "appsec-processor",
 		"cluster_agent.appsec.injector.processor.service.namespace": "datadog",
@@ -269,7 +269,7 @@ func TestFromComponent_ExternalMode_ValidConfig(t *testing.T) {
 }
 
 func TestFromComponent_ExternalMode_MissingServiceName(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode": "external",
 		// Missing service name
 		"appsec.proxy.processor.port":           8080,
@@ -287,7 +287,7 @@ func TestFromComponent_ExternalMode_MissingServiceName(t *testing.T) {
 }
 
 func TestFromComponent_DefaultsToSidecar(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode":                "invalid-mode",
 		"cluster_agent.appsec.injector.sidecar.image":       "datadog/appsec:latest",
 		"cluster_agent.appsec.injector.sidecar.port":        8080,
@@ -305,7 +305,7 @@ func TestFromComponent_DefaultsToSidecar(t *testing.T) {
 }
 
 func TestFromComponent_SidecarUDSDefaults(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode":              "sidecar",
 		"admission_controller.appsec.sidecar.image":       "datadog/appsec:latest",
 		"admission_controller.appsec.sidecar.port":        8080,
@@ -385,7 +385,7 @@ func TestAllProxyTypes_ContainsGKEGateway(t *testing.T) {
 }
 
 func TestFromComponent_GKEGatewayClasses(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"cluster_agent.appsec.injector.mode":    "external",
 		"appsec.proxy.gke.gateway_classes":      []string{"foo"},
 		"appsec.proxy.enabled":                  true,
@@ -415,7 +415,7 @@ func TestFromComponent_ProxiesUnknownTypeDropped(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockConfig := common.FakeConfigWithValues(t, map[string]any{
+			mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 				"cluster_agent.appsec.injector.mode":    "external",
 				"appsec.proxy.proxies":                  tt.proxies,
 				"appsec.proxy.enabled":                  true,

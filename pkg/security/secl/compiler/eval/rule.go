@@ -19,10 +19,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/utils"
 )
 
-const (
-	maxRegisterIteration = 100
-)
-
 // RuleID - ID of a Rule
 type RuleID = string
 
@@ -257,19 +253,16 @@ func NewRuleEvaluator(rule *ast.Rule, model Model, opts *Opts) (*RuleEvaluator, 
 
 		// eval with each possible value of the registers
 		evalBool.EvalFnc = func(ctx *Context) bool {
-			size := min(lenEval.Eval(ctx).(int), maxRegisterIteration)
+			// keep the cache across indexes so that iterators can resume from the previous position
+			clear(ctx.RegisterCache)
+			defer clear(ctx.RegisterCache)
 
-			for i := 0; i != size; i++ {
+			size := lenEval.Eval(ctx).(int)
+			for i := 0; i < size; i++ {
 				ctx.Registers[regID] = i
 				if evalBoolFnc(ctx) {
-					// invalidate the cache
-					clear(ctx.RegisterCache)
-
 					return true
 				}
-
-				// invalidate the cache
-				clear(ctx.RegisterCache)
 			}
 
 			return false

@@ -17,6 +17,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func NewFakeLabelSelector() *autoinstrumentation.LabelSelectors {
@@ -64,7 +65,7 @@ func TestLabelSelectorsConfig(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := mutatecommon.FakeConfigWithValues(t, test.config)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
 			actual := autoinstrumentation.NewLabelSelectorsConfig(mockConfig)
 			require.Equal(t, test.expected, actual)
 		})
@@ -87,7 +88,7 @@ func TestAPMBasicDefaultObjectSelector(t *testing.T) {
 			if disabled {
 				values["apm_config.instrumentation.apm_basic.enabled"] = false
 			}
-			cfg := autoinstrumentation.NewLabelSelectorsConfig(mutatecommon.FakeConfigWithValues(t, values))
+			cfg := autoinstrumentation.NewLabelSelectorsConfig(testutil.FakeConfigWithValues(t, values))
 			_, objectSelector := autoinstrumentation.NewLabelSelectors(cfg).Get(false)
 			require.NotNil(t, objectSelector)
 			selector, err := metav1.LabelSelectorAsSelector(objectSelector)
@@ -288,7 +289,7 @@ func TestWebhookAKSSelectors(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := mutatecommon.FakeConfigWithValues(t, map[string]any{
+			mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 				"apm_config.instrumentation.enabled":     true,
 				"admission_controller.add_aks_selectors": test.addAKSSelectors,
 			})

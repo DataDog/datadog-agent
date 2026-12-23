@@ -80,7 +80,6 @@ GAZELLE_EXTRA_TAGS = set([
     "e2eunit",
     "functionaltests",
     "manualtest",
-    "private_runner_experimental",
     "anomalydetectiontestbench",  # used to analyze anomaly-detection testbench-only packages
 ])
 
