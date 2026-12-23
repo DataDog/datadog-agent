@@ -2564,11 +2564,6 @@
           "version": "v2.12.0"
         },
         {
-          "importpath": "github.com/DataDog/ddtrivy",
-          "sha256": "65ccbd7a4475ab1432b8d6f0f9501ad5bf663b237a981de659666a087c1e5744",
-          "version": "v0.0.0-20261211174643-a5c2962187c2"
-        },
-        {
           "importpath": "github.com/DataDog/ebpf-manager",
           "sha256": "04c31c381c4d141cbca23cb420d980557f6167a46f9dd11633d97d0e71bdce3b",
           "version": "v0.9.0"
@@ -2657,11 +2652,6 @@
           "importpath": "github.com/DataDog/aptly",
           "sha256": "853af88c5a5dcb7e2387ec3e0b396b818816e1e1776bf07dfa1999bfd0550d79",
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
-        },
-        {
-          "importpath": "github.com/DataDog/trivy",
-          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
-          "version": "v0.76.3-0.20261216143248-9d6661fd0f4d"
         },
         {
           "importpath": "github.com/0intro/trivy-db",
