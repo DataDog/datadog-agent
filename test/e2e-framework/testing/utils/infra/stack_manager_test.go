@@ -336,6 +336,77 @@ func TestStackManager(t *testing.T) {
 		}()
 	})
 
+	t.Run("should-recreate-on-recreate-error", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-recreate"
+		stackUpCounter := 0
+		stack, result, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, stack)
+		assert.NotNil(t, result)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 2, stackUpCounter)
+		assert.Len(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"), 1)
+	})
+
+	t.Run("should-give-up-instead-of-recreating-without-recreate", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-without-recreate"
+		stackUpCounter := 0
+		stack, _, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+			WithoutReCreate(),
+		)
+		assert.ErrorContains(t, err, "dial tcp 10.0.0.1:22: i/o timeout")
+		require.NotNil(t, stack)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 1, stackUpCounter)
+		assert.Empty(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"))
+		assert.Len(t, filterLogs(mockWriter.logs, "Not recreating stack on error during stack up"), 1)
+		require.Len(t, mockDatadogEventSender.events, 1)
+		assert.Contains(t, mockDatadogEventSender.events[0].Tags, "retry:NoRetry")
+	})
+
 	t.Run("should-return-retry-strategy-on-retriable-errors", func(t *testing.T) {
 		t.Parallel()
 
@@ -448,13 +519,17 @@ func aksOperationInProgressDiagnostic(operation string) string {
 }
 
 func filterRetryOnErrorLogs(logs []string) []string {
-	retryOnErrorLogs := []string{}
+	return filterLogs(logs, "Retrying stack on error during stack up")
+}
+
+func filterLogs(logs []string, substr string) []string {
+	filtered := []string{}
 	for _, log := range logs {
-		if strings.Contains(log, "Retrying stack on error during stack up") {
-			retryOnErrorLogs = append(retryOnErrorLogs, log)
+		if strings.Contains(log, substr) {
+			filtered = append(filtered, log)
 		}
 	}
-	return retryOnErrorLogs
+	return filtered
 }
 
 func TestRecordStackName(t *testing.T) {
