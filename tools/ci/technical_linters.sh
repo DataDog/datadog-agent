@@ -36,9 +36,9 @@ done
 # bazel run @better_gitlab//run_actions must not be used because the
 # individual actions might use bazel, and thus recurse.
 bazel build --noshow_progress "$runner_target"
+# We could probably replace this with a genrule that copies the file out
+# to /tmp directly, perhap pkg_install.
 runner=$(bazel info bazel-bin)/external/+http_archive+better_gitlab/run_actions/run_actions.pyz
-# ls -l $(bazel info bazel-bin)/external/+http_archive+better_gitlab/run_actions
-# echo info=$(bazel info bazel-bin)
 tmp_runner=/tmp/$(basename $runner)
 /bin/rm -f $tmp_runner
 cp $runner $tmp_runner
