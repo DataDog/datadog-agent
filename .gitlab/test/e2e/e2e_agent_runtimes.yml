@@ -48,6 +48,8 @@ new-e2e-agent-runtimes:
         - Dockerfiles/agent/probe.sh
         - Dockerfiles/agent/entrypoint.d/s6-all-in-one
         - Dockerfiles/agent/processes.d/aio/**/*
+        - Dockerfiles/agent/s6-services/**/*
+        - Dockerfiles/agent/init-stage3*
         - pkg/procmgr/**/*
       compare_to: $COMPARE_TO_BRANCH
 

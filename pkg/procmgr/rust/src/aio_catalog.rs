@@ -107,7 +107,6 @@ const AUXILIARIES: &[&str] = &[
     "datadog-agent-process",
     "datadog-agent-sysprobe",
     "datadog-agent-security",
-    "datadog-agent-otel",
     "datadog-agent-data-plane",
     "datadog-agent-par",
 ];
@@ -205,6 +204,27 @@ fn aio_auxiliaries_restart_on_failure() {
         );
         assert_shared_stdio(config);
     }
+}
+
+#[test]
+fn aio_otel_matches_the_s6_service() {
+    let configs = load_shipped_catalog();
+    let otel = configs.get("datadog-agent-otel").expect("otel");
+
+    assert!(
+        otel.condition_config_any.is_empty() && otel.condition_config_none.is_empty(),
+        "otel-agent decides enablement itself, like the s6 service"
+    );
+    assert_eq!(otel.restart, RestartPolicy::OnFailure);
+    assert_eq!(otel.restart_delay(), 2.0);
+    assert_eq!(otel.max_restart_delay(), 2.0);
+    assert_eq!(
+        otel.start_limit_interval_sec,
+        Some(0),
+        "s6 restarts otel-agent without a limit"
+    );
+    assert!(!otel.exit_with_supervisor);
+    assert_shared_stdio(otel);
 }
 
 #[test]
@@ -1564,12 +1584,132 @@ fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
 }
 
 #[test]
-fn default_entrypoint_still_execs_init() {
-    assert!(ENTRYPOINT_DEFAULT.contains("exec /init"));
+fn default_entrypoint_execs_procmgr_all_in_one() {
     assert!(
-        !ENTRYPOINT_DEFAULT.contains("dd-procmgrd"),
-        "_default must keep exec /init and must not exec dd-procmgrd"
+        ENTRYPOINT_DEFAULT
+            .lines()
+            .any(|line| line.trim() == "exec /opt/entrypoints/procmgr-all-in-one"),
+        "_default must exec the procmgr all-in-one entrypoint"
     );
+    assert!(
+        ENTRYPOINT_DEFAULT.contains("-x /opt/datadog-agent/embedded/bin/dd-procmgrd"),
+        "_default must check for dd-procmgrd before selecting it"
+    );
+    assert!(
+        ENTRYPOINT_DEFAULT.contains("-f /opt/datadog-agent/processes.d/aio/.procmgr-default"),
+        "_default must require the catalog marker before selecting procmgr"
+    );
+    // The marker is not YAML, so include it here to fail the build if it is removed.
+    let _marker: &str =
+        include_str!("../../../../Dockerfiles/agent/processes.d/aio/.procmgr-default");
+    assert_eq!(
+        ENTRYPOINT_DEFAULT.lines().last().map(str::trim),
+        Some("exec /opt/entrypoints/s6-all-in-one"),
+        "_default must fall back to s6 when dd-procmgrd or the catalog marker is missing"
+    );
+}
+
+/// Runs the real `_default` under bash with stub entrypoints, for every combination of the
+/// `dd-procmgrd` binary and the catalog marker. Only both together select procmgr.
+#[cfg(unix)]
+#[test]
+fn default_entrypoint_selects_by_binary_and_marker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    // A space in the path makes sure sh_quote is exercised.
+    let base = root.path().join("with space");
+    let entries = base.join("entrypoints");
+    let binary = base.join("embedded/bin/dd-procmgrd");
+    let marker = base.join("processes.d/aio/.procmgr-default");
+    std::fs::create_dir_all(&entries).expect("entrypoints dir");
+    std::fs::create_dir_all(binary.parent().expect("bin dir")).expect("bin dir");
+    std::fs::create_dir_all(marker.parent().expect("aio dir")).expect("aio dir");
+    for name in ["procmgr-all-in-one", "s6-all-in-one"] {
+        let stub = entries.join(name);
+        std::fs::write(&stub, format!("#!/bin/sh\necho {name}\n")).expect("stub");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    let sh_quote =
+        |p: &std::path::Path| format!("'{}'", p.to_str().expect("utf8").replace('\'', "'\\''"));
+    let script = ENTRYPOINT_DEFAULT
+        .replace(
+            "/opt/datadog-agent/embedded/bin/dd-procmgrd",
+            &sh_quote(&binary),
+        )
+        .replace(
+            "/opt/datadog-agent/processes.d/aio/.procmgr-default",
+            &sh_quote(&marker),
+        )
+        .replace(
+            "/opt/entrypoints/procmgr-all-in-one",
+            &sh_quote(&entries.join("procmgr-all-in-one")),
+        )
+        .replace(
+            "/opt/entrypoints/s6-all-in-one",
+            &sh_quote(&entries.join("s6-all-in-one")),
+        );
+    assert!(
+        !script.contains("/opt/entrypoints/"),
+        "every /opt/entrypoints path in _default must be replaced, or the test would run the host entrypoint"
+    );
+    assert!(
+        !script.contains("/opt/datadog-agent/"),
+        "every /opt/datadog-agent path in _default must be replaced, or the test would probe the host"
+    );
+    let script_path = base.join("_default.sh");
+    std::fs::write(&script_path, script).expect("write script");
+
+    // A directory is executable (-x) but not a file (-f), so it must not select procmgr.
+    #[derive(Debug)]
+    enum Binary {
+        File(u32),
+        Dir,
+        Absent,
+    }
+    // (binary kind, marker present, expected stdout)
+    let cases = [
+        (Binary::File(0o755), true, "procmgr-all-in-one"),
+        (Binary::File(0o755), false, "s6-all-in-one"),
+        (Binary::Dir, true, "s6-all-in-one"),
+        (Binary::Absent, true, "s6-all-in-one"),
+        (Binary::File(0o644), true, "s6-all-in-one"),
+    ];
+    for (binary_kind, has_marker, expected) in cases {
+        let _ = std::fs::remove_file(&binary);
+        let _ = std::fs::remove_dir(&binary);
+        match binary_kind {
+            Binary::File(mode) => {
+                std::fs::write(&binary, "").expect("binary");
+                std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(mode))
+                    .expect("chmod");
+            }
+            Binary::Dir => std::fs::create_dir(&binary).expect("binary dir"),
+            Binary::Absent => {}
+        }
+        if has_marker {
+            std::fs::write(&marker, "").expect("marker");
+        } else {
+            let _ = std::fs::remove_file(&marker);
+        }
+        let output = std::process::Command::new("bash")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .arg(&script_path)
+            .output()
+            .expect("bash runs");
+        assert!(
+            output.status.success(),
+            "_default failed with binary={binary_kind:?} marker={has_marker}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            expected,
+            "binary={binary_kind:?} marker={has_marker}"
+        );
+    }
 }
 
 #[test]

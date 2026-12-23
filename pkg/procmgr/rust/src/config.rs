@@ -383,7 +383,10 @@ pub struct ProcessConfig {
     pub restart: RestartPolicy,
     pub restart_sec: Option<f64>,
     pub restart_max_delay_sec: Option<f64>,
+    /// Restarts allowed within `start_limit_interval_sec`. Must be at least 1 unless
+    /// `start_limit_interval_sec` is `0`, which disables the limit and ignores the burst.
     pub start_limit_burst: Option<u32>,
+    /// Window for `start_limit_burst`. `0` disables the burst limit.
     pub start_limit_interval_sec: Option<u64>,
     pub runtime_success_sec: Option<u64>,
     #[serde(default)]
@@ -699,7 +702,18 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
         serde_yaml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))?;
     validate_identity(&config.identity, HostOs::CURRENT)
         .with_context(|| format!("parsing {}", path.display()))?;
+    validate_start_limit_burst(&config).with_context(|| format!("parsing {}", path.display()))?;
     Ok(config)
+}
+
+/// Rejects `start_limit_burst: 0` unless `start_limit_interval_sec` is `0`. With a nonzero
+/// interval, a zero burst would refuse every restart. A zero interval already disables the limit,
+/// so the burst is ignored and is accepted.
+fn validate_start_limit_burst(config: &ProcessConfig) -> Result<()> {
+    if config.start_limit_burst == Some(0) && config.start_limit_interval_sec != Some(0) {
+        anyhow::bail!("start_limit_burst must be at least 1 unless start_limit_interval_sec is 0");
+    }
+    Ok(())
 }
 
 fn read_config_file(path: &Path) -> Result<String> {
@@ -994,6 +1008,41 @@ mod tests {
             crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
             "{err:#}"
         );
+    }
+
+    #[test]
+    fn a_zero_start_limit_burst_is_rejected_unless_the_interval_is_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("svc.yaml");
+        fs::write(&path, "command: /usr/bin/true\nstart_limit_burst: 0\n").unwrap();
+        let err = parse_config(&path).expect_err("start_limit_burst: 0 must be rejected");
+        assert!(
+            format!("{err:#}").contains("start_limit_burst must be at least 1"),
+            "{err:#}"
+        );
+        // An explicit nonzero interval keeps the limit, so a zero burst is still rejected.
+        fs::write(
+            &path,
+            "command: /usr/bin/true\nstart_limit_burst: 0\nstart_limit_interval_sec: 10\n",
+        )
+        .unwrap();
+        let err = parse_config(&path)
+            .expect_err("start_limit_burst: 0 must be rejected with interval 10");
+        assert!(
+            format!("{err:#}").contains("start_limit_burst must be at least 1"),
+            "{err:#}"
+        );
+
+        // Positive controls: the smallest burst loads, and a zero burst loads when the
+        // interval is 0, because the interval already disables the limit.
+        fs::write(&path, "command: /usr/bin/true\nstart_limit_burst: 1\n").unwrap();
+        parse_config(&path).expect("start_limit_burst: 1 must load");
+        fs::write(
+            &path,
+            "command: /usr/bin/true\nstart_limit_burst: 0\nstart_limit_interval_sec: 0\n",
+        )
+        .unwrap();
+        parse_config(&path).expect("start_limit_burst: 0 must load with interval 0");
     }
 
     #[cfg(unix)]

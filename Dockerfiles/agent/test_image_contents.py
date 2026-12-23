@@ -17,6 +17,8 @@ EXPECTED_PRESENT = [
     "/etc/datadog-agent/datadog-ecs.yaml",
     "/etc/datadog-agent/datadog-ci.yaml",
     "/etc/datadog-agent/install_info",
+    # Its absence silently puts the default entrypoint on s6.
+    "/opt/datadog-agent/processes.d/aio/.procmgr-default",
 ]
 
 EXPECTED_ABSENT = [
@@ -105,6 +107,17 @@ class TestFiles(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644, path)
                     yaml_files += 1
         self.assertGreater(yaml_files, 0)
+
+    def test_procmgr_default_marker_mode(self):
+        marker = "/opt/datadog-agent/processes.d/aio/.procmgr-default"
+        self.assertEqual(stat.S_IMODE(os.stat(marker).st_mode), 0o644, marker)
+
+    def test_procmgr_binary_is_executable_by_all(self):
+        # _default selects procmgr only when dd-procmgrd is executable. The test runs as root,
+        # so os.access would pass on any single execute bit. Check the mode bits instead.
+        binary = "/opt/datadog-agent/embedded/bin/dd-procmgrd"
+        self.assertTrue(os.path.isfile(binary), binary)
+        self.assertEqual(stat.S_IMODE(os.stat(binary).st_mode) & 0o111, 0o111, binary)
 
     def test_files_permissions(self):
         for root, dirs, files in os.walk("/"):
