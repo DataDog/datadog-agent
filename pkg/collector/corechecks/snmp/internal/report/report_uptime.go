@@ -33,19 +33,23 @@ const (
 	sysUpTimeAdvanceBaseToleranceCS = 500.0
 	// sysUpTimeWrapDriftFraction is the relative clock-drift tolerance (10%) for longer poll intervals.
 	sysUpTimeWrapDriftFraction = 0.1
+	// maxEngineOnlySuppressionPolls bounds how many consecutive engine-only polls suppress a
+	// known-behind snmpEngineTime before clearing stale sysUpTime state and recovering.
+	maxEngineOnlySuppressionPolls = 3
 )
 
 // UptimeState tracks per-device sysUpTime and snmpEngineTime progression plus the exact clock
 // offset between them so uptime remains monotonic across an SNMP engine restart while real
 // hardware reboots are still detected accurately even near the 2^32 TimeTicks boundary.
 type UptimeState struct {
-	hasLastSysUpTime   bool
-	lastSysUpTimeCS    float64
-	lastSysUpTimeAt    time.Time
-	hasLastEngineTime  bool
-	lastEngineTimeCS   float64
-	pendingEngineReset bool
-	offsetCS           float64
+	hasLastSysUpTime           bool
+	lastSysUpTimeCS            float64
+	lastSysUpTimeAt            time.Time
+	hasLastEngineTime          bool
+	lastEngineTimeCS           float64
+	pendingEngineReset         bool
+	consecutiveEngineOnlyPolls int
+	offsetCS                   float64
 }
 
 // NewUptimeState returns a new UptimeState.
@@ -79,11 +83,11 @@ func isPlausibleSysUpTimeWrap(state *UptimeState, sysUpTimeCS float64, engineTim
 }
 
 func effectiveSysUpTime(sysUpTimeCS float64, engineTimeCS float64, hasEngineTime bool, state *UptimeState, now time.Time) (effectiveCS float64, nextOffsetCS float64) {
-	if state == nil || state.offsetCS == 0 {
+	if state == nil {
 		return sysUpTimeCS, 0
 	}
 	if !state.hasLastSysUpTime || sysUpTimeCS >= state.lastSysUpTimeCS {
-		if hasEngineReset(state, engineTimeCS, hasEngineTime) &&
+		if state.offsetCS > 0 && hasEngineReset(state, engineTimeCS, hasEngineTime) &&
 			state.hasLastSysUpTime && !state.lastSysUpTimeAt.IsZero() {
 			elapsedCS := now.Sub(state.lastSysUpTimeAt).Seconds() * 100.0
 			if elapsedCS > 0 {
@@ -150,6 +154,7 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 				state.lastEngineTimeCS = engineTimeCS
 				state.hasLastEngineTime = true
 				state.pendingEngineReset = false
+				state.consecutiveEngineOnlyPolls = 0
 			}
 			return engineTimeCS, true
 		}
@@ -161,6 +166,7 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
 			state.pendingEngineReset = false
+			state.consecutiveEngineOnlyPolls = 0
 		}
 		return effectiveCS, true
 	}
@@ -173,6 +179,7 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.lastSysUpTimeAt = now
 			state.hasLastEngineTime = false
 			state.pendingEngineReset = false
+			state.consecutiveEngineOnlyPolls = 0
 		}
 		return effectiveCS, true
 	}
@@ -185,7 +192,20 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.hasLastEngineTime = true
 			if state.hasLastSysUpTime && state.offsetCS > 0 &&
 				engineTimeCS < state.offsetCS+state.lastSysUpTimeCS-uptimeComparisonToleranceCS {
-				return 0, false
+				state.consecutiveEngineOnlyPolls++
+				if state.consecutiveEngineOnlyPolls <= maxEngineOnlySuppressionPolls {
+					return 0, false
+				}
+				// Sustained missing sysUpTime (e.g., OID became unavailable or pruned): clear
+				// stale sysUpTime state and recover to engine-only reporting.
+				state.hasLastSysUpTime = false
+				state.lastSysUpTimeCS = 0
+				state.lastSysUpTimeAt = time.Time{}
+				state.offsetCS = 0
+				state.pendingEngineReset = false
+				state.consecutiveEngineOnlyPolls = 0
+			} else {
+				state.consecutiveEngineOnlyPolls = 0
 			}
 		}
 		return engineTimeCS, true

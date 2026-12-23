@@ -548,6 +548,124 @@ func TestSelectBestUptime_PendingEngineResetDetectsPostWrapRebootAfterEngineOnly
 	assert.False(t, state.pendingEngineReset)
 }
 
+func TestSelectBestUptime_FirstWrapPreservesContinuityWhenOffsetIsZero(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	state := NewUptimeState()
+
+	// Poll 1 (t0): SNMP engine had restarted around day 400 so snmpEngineTime is ~97 days
+	// while sysUpTime is 10s before its very first 2^32 rollover (offsetCS == 0).
+	engineDay97Sec := float64(97 * 86400)
+	val, ok := selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: sysUpTimeWrapPeriodCS - 1000},
+			checkconfig.SnmpEngineTimeOID: {Value: engineDay97Sec},
+		},
+	}, state, t0)
+	assert.True(t, ok)
+	assert.Equal(t, sysUpTimeWrapPeriodCS-1000, val)
+	assert.Equal(t, float64(0), state.offsetCS)
+
+	// Poll 2 (t0 + 15s): sysUpTime rolls over to 5s while snmpEngineTime advances +15s.
+	// Must preserve continuity at 2^32 + 5s instead of dropping to ~97 days.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(500)},
+			checkconfig.SnmpEngineTimeOID: {Value: engineDay97Sec + 15},
+		},
+	}, state, t0.Add(15*time.Second))
+	assert.True(t, ok)
+	assert.Equal(t, sysUpTimeWrapPeriodCS+500, val)
+	assert.Equal(t, sysUpTimeWrapPeriodCS, state.offsetCS)
+}
+
+func TestSelectBestUptime_EngineOnlySuppressionBoundedAndRecovers(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	t.Run("transient engine-only polls up to bound preserve wrap continuity when sysUpTime returns", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: wrapped device (~1,491 days, 3 wraps + 5s).
+		prevSys := float64(500)
+		prevEngineSec := (3*sysUpTimeWrapPeriodCS + prevSys) / 100
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: prevSys},
+				checkconfig.SnmpEngineTimeOID: {Value: prevEngineSec},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, prevEngineSec*100, val)
+
+		// Polls 2..4 (3 consecutive engine-only polls after engine restart): all suppressed.
+		for i := 1; i <= maxEngineOnlySuppressionPolls; i++ {
+			val, ok = selectBestUptime(&valuestore.ResultValueStore{
+				ScalarValues: valuestore.ScalarResultValuesType{
+					checkconfig.SnmpEngineTimeOID: {Value: float64(10 + i*15)},
+				},
+			}, state, t0.Add(time.Duration(i*15)*time.Second))
+			assert.False(t, ok)
+			assert.Equal(t, float64(0), val)
+		}
+
+		// Poll 5 (60s after Poll 1): sysUpTime returns (+60s) -> continuity preserved and counter reset.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: prevSys + 6000},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(70)},
+			},
+		}, state, t0.Add(60*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, 3*sysUpTimeWrapPeriodCS+prevSys+6000, val)
+		assert.Equal(t, 0, state.consecutiveEngineOnlyPolls)
+	})
+
+	t.Run("sustained missing sysUpTime past bound recovers to engine-only reporting", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: wrapped device (~1,491 days, 3 wraps + 5s).
+		prevSys := float64(500)
+		prevEngineSec := (3*sysUpTimeWrapPeriodCS + prevSys) / 100
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: prevSys},
+				checkconfig.SnmpEngineTimeOID: {Value: prevEngineSec},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, prevEngineSec*100, val)
+
+		// First 3 engine-only polls after engine reset are suppressed.
+		for i := 1; i <= maxEngineOnlySuppressionPolls; i++ {
+			val, ok = selectBestUptime(&valuestore.ResultValueStore{
+				ScalarValues: valuestore.ScalarResultValuesType{
+					checkconfig.SnmpEngineTimeOID: {Value: float64(6 + (i-1)*15)},
+				},
+			}, state, t0.Add(time.Duration(i*15)*time.Second))
+			assert.False(t, ok)
+			assert.Equal(t, float64(0), val)
+		}
+
+		// 4th consecutive engine-only poll clears stale sysUpTime state and emits snmpEngineTime * 100.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SnmpEngineTimeOID: {Value: float64(51)},
+			},
+		}, state, t0.Add(60*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, float64(5100), val)
+		assert.False(t, state.hasLastSysUpTime)
+		assert.Equal(t, float64(0), state.offsetCS)
+		assert.False(t, state.pendingEngineReset)
+
+		// Subsequent engine-only polls continue reporting cleanly.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SnmpEngineTimeOID: {Value: float64(66)},
+			},
+		}, state, t0.Add(75*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, float64(6600), val)
+	})
+}
+
 func TestReportMetrics_AutoUptime(t *testing.T) {
 	sender := mocksender.NewMockSender(t, "testID")
 	sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
