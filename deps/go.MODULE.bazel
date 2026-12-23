@@ -36,7 +36,6 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 # Expose repos for legacy rules, inspired by https://github.com/bazel-contrib/bazel-gazelle/pull/2361
 inject_repo(
     go_deps,
-    com_google_protobuf = "protobuf",
     protobuf = "protobuf",
 )
 
@@ -68,8 +67,17 @@ go_deps.gazelle_override(
     path = "github.com/grpc-ecosystem/go-grpc-middleware/v2",
 )
 go_deps.gazelle_override(
+    build_extra_args = ["-build_tags=arm.7"],
+    path = "github.com/klauspost/compress",
+)
+go_deps.gazelle_override(
     build_extra_args = ["-build_tags=requirefips"],
     path = "go.opentelemetry.io/collector/config/configtls",
+)
+go_deps.gazelle_override(
+    # Upstream BUILD files need cc_grpc_library; regenerate pure Go targets from the shipped .pb.go files.
+    build_file_generation = "clean",
+    path = "github.com/openconfig/gnmi",
 )
 go_deps.gazelle_override(
     build_extra_args = ["-build_tags=trivy_no_javadb"],
@@ -304,6 +312,7 @@ use_repo(
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_receivercreator",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_sqlserverreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_zipkinreceiver",
+    "com_github_openconfig_gnmi",
     "com_github_opencontainers_go_digest",
     "com_github_opencontainers_image_spec",
     "com_github_opencontainers_runtime_spec",

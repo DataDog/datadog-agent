@@ -1,0 +1,35 @@
+---
+fixes:
+  - |
+    Fix SBOM scans that hung on a FIFO, or read a device node without end,
+    at a path the scanner reads. Such a scan held up every later SBOM scan
+    until the Agent restarted. A file of this kind in an image, or at the
+    parent or a module POM of a ``pom.xml``, hung the scans again after each
+    restart. SBOM scans now pass over such files. The scans affected
+    include:
+
+    - in-place scans of container images whose layers held one, such as a
+      FIFO at ``/var/lib/dpkg/available``
+    - host scans, and container scans of the Agent deployed as a sidecar
+      (ECS Fargate, EKS Fargate, ECS sidecar mode), when one replaced a
+      file during the scan
+    - any of these scans with the ``languages`` analyzer, when the parent or
+      a module POM of a ``pom.xml`` was one
+  - |
+    Fix SBOM scans with the ``languages`` analyzer that read POMs outside the
+    scanned filesystem through the parent and module paths of a ``pom.xml``.
+  - |
+    Fix host SBOM scans, and container scans of the Agent deployed as a
+    sidecar, that failed when a socket, or a device whose open fails,
+    replaced a file during the scan.
+  - |
+    Fix in-place SBOM scans of container images that failed on a path of more
+    than 4,095 bytes, the directory of its layer included. The scans now pass
+    over such a path and what lies below it.
+  - |
+    Fix SBOM scans that ran out of memory or time on oversized or malformed
+    ``METADATA`` files of Python packages and gemspecs of Ruby gems, which
+    the ``languages`` analyzer reads, or on a very long license expression of
+    any package. When the ``METADATA`` files of a scan go past its new read
+    limit, the Python packages past it drop out of the SBOM, and the Agent
+    logs a warning for the scan.

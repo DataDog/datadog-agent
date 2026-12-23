@@ -92,10 +92,8 @@ new-e2e-cws-windows:
     TEAM: csm-threats-agent
     EXTRA_PARAMS: --run "Windows"
     # Temporarily disable the test on FIPS pipeline, as remote-configuration is not available with FIPS Agent yet
+    # NOTE: Do not enable this on the e2e fips pipeline before remote config is available with fips
     # ON_NIGHTLY_FIPS: "true"
-  # Temporary, remove once we made sure the recent changes have no impact on the stability of these tests
-  # NOTE: Do not remove this from e2e fips pipeline before remote config is available with fips, you can re-enable on fips pipeline when this test does not rely on remote-configuration
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-process-windows:

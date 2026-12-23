@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tc"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 )
@@ -27,6 +28,8 @@ const (
 	errorClassLinkNotFound = "link_not_found"
 	// errorClassNoSuchDevice is reported when an interface is gone while its classifier is attached
 	errorClassNoSuchDevice = "no_such_device"
+	// errorClassLinkType is reported when the link type of an interface can't be resolved, so no classifier is attached
+	errorClassLinkType = "link_type"
 	// errorClassSetns is reported when a TCX link can't be attached from the network namespace of its interface
 	errorClassSetns = "setns"
 	// errorClassTCXAttach is reported when the kernel refuses a TCX link, for instance when its hook is full
@@ -57,6 +60,7 @@ const (
 var errorClasses = []string{
 	errorClassLinkNotFound,
 	errorClassNoSuchDevice,
+	errorClassLinkType,
 	errorClassSetns,
 	errorClassTCXAttach,
 	errorClassFilterNotFound,
@@ -108,6 +112,8 @@ func classifyTCClassifierError(err error) string {
 		return errorClassLinkNotFound
 	case errors.Is(err, unix.ENODEV):
 		return errorClassNoSuchDevice
+	case errors.Is(err, tc.ErrLinkType):
+		return errorClassLinkType
 	case errors.Is(err, manager.ErrNetnsSwitch):
 		return errorClassSetns
 	case errors.Is(err, manager.ErrTCXAttach):
@@ -131,7 +137,7 @@ func (nr *Resolver) reportTCClassifierError(err error, device model.NetDevice) {
 	switch class {
 	case errorClassUnknown:
 		seclog.Errorf("couldn't set up tc classifier on %+v: %v", device, err)
-	case errorClassSetns, errorClassTCXAttach:
+	case errorClassLinkType, errorClassSetns, errorClassTCXAttach:
 		seclog.Errorf("couldn't set up tc classifier on %+v [%s]: %v", device, class, err)
 	default:
 		seclog.Debugf("couldn't set up tc classifier on %+v [%s]: %v", device, class, err)

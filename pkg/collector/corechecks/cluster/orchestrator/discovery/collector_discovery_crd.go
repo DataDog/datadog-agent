@@ -173,11 +173,16 @@ func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersi
 func (d *DiscoveryCollector) isSupportCollector(collector k8sCollectors.Collector) (k8sCollectors.Collector, error) {
 	gvr := collector.GVR()
 	if _, ok := d.cache.CollectorForVersion[CollectorVersion{GroupVersion: gvr.GroupVersion().String(), Kind: gvr.Resource}]; ok {
-		apiResource, found := d.apiResource(gvr.GroupVersion().String(), gvr.Resource)
-		collector.SetClusterScoped(found && !apiResource.Namespaced)
+		collector.SetClusterScoped(d.ClusterScoped(gvr))
 		return collector, nil
 	}
 	return nil, fmt.Errorf("failed to discover resource %s", collector.Metadata().Name)
+}
+
+// ClusterScoped reports whether the API server serves a resource cluster-scoped.
+func (d *DiscoveryCollector) ClusterScoped(gvr schema.GroupVersionResource) bool {
+	apiResource, found := d.apiResource(gvr.GroupVersion().String(), gvr.Resource)
+	return found && !apiResource.Namespaced
 }
 
 // apiResource returns the API resource that the API server serves with a name in a group version.

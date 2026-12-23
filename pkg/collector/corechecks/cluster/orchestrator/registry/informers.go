@@ -9,13 +9,22 @@ package registry
 
 import (
 	"fmt"
+	"sync"
+	"time"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	vpav1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
@@ -113,6 +122,102 @@ func withTransform(informer cache.SharedIndexInformer, transform cache.Transform
 		log.Debugf("Unable to set the informer transform: %v", err)
 	}
 	return informer, nil
+}
+
+// newDynamicInformer returns a new informer of a version of the resource, on the dynamic client, or on the metadata
+// client for a metadata-only resource, with the selectors of the resource.
+func (r Resource) newDynamicInformer(clients collectors.InformerClients, gvr schema.GroupVersionResource, namespace string, resync time.Duration) cache.SharedIndexInformer {
+	watch := r.Watch
+	tweak := func(options *metav1.ListOptions) {
+		options.LabelSelector = watch.LabelSelector
+		options.FieldSelector = watch.FieldSelector
+	}
+	var informer cache.SharedIndexInformer
+	if watch.MetadataOnly {
+		informer = metadatainformer.NewFilteredMetadataInformer(clients.Metadata, gvr, namespace, resync, cache.Indexers{}, tweak).Informer()
+	} else {
+		informer = dynamicinformer.NewFilteredDynamicInformer(clients.Dynamic, gvr, namespace, resync, cache.Indexers{}, tweak).Informer()
+	}
+	if err := informer.SetTransform(r.legacyTransform()); err != nil {
+		log.Warnf("Failed to set the transform of the informer of %s: %s", gvr, err)
+	}
+	return informer
+}
+
+// sharedInformer returns the informer of the shared set that watches a version of the resource. A cluster-scoped
+// resource ignores the namespace of the check.
+func (r Resource) sharedInformer(s *collectors.SharedInformers, gvr schema.GroupVersionResource) cache.SharedIndexInformer {
+	namespace := s.Namespace
+	if r.ClusterScoped {
+		namespace = metav1.NamespaceAll
+	}
+	key := collectors.SharedInformerKey{GVR: gvr, Namespace: namespace, LabelSelector: r.Watch.LabelSelector, FieldSelector: r.Watch.FieldSelector, MetadataOnly: r.Watch.MetadataOnly}
+	return s.Informer(key, func() cache.SharedIndexInformer { return r.newDynamicInformer(s.Clients, gvr, namespace, s.Resync) })
+}
+
+// legacyTransform returns the transform of a dynamic or metadata informer, so that it stores the objects like the
+// typed informer of the existing pipeline: as their Go type when the resource has a processor, and trimmed the same
+// way. Remove it with the existing pipeline.
+func (r Resource) legacyTransform() cache.TransformFunc {
+	typed := r.NewProcessor != nil && !r.Watch.MetadataOnly
+	trim := r.legacyTrim()
+	return func(obj interface{}) (interface{}, error) {
+		if typed {
+			converted, err := toTyped(obj)
+			if err != nil {
+				// An error would stop the informer, so the object stays unstructured, which the processors of the
+				// existing pipeline fail on.
+				log.Warnf("Unable to convert an object of %s to its Go type: %v", r.Resource, err)
+			} else {
+				obj = converted
+			}
+		}
+		if trim == nil {
+			return obj, nil
+		}
+		return trim(obj)
+	}
+}
+
+// legacyTrim returns the transform that the informer of the existing pipeline sets for the resource, if any.
+func (r Resource) legacyTrim() cache.TransformFunc {
+	switch {
+	case r.Group == utilTypes.SecretGroup && r.Resource == utilTypes.SecretName:
+		return trimSecretMetadata
+	case r.Watch.MetadataOnly, r.Watch.LabelSelector == HelmReleaseLabelSelector:
+		return trimMetadata
+	}
+	return nil
+}
+
+// typedScheme has the Go types of the built-in resources that the check collects. It is built on first use, so that a
+// check with the existing pipeline does not hold it.
+var typedScheme = sync.OnceValue(newTypedScheme)
+
+func newTypedScheme() *runtime.Scheme {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(apiextensionsv1.AddToScheme(scheme))
+	utilruntime.Must(vpav1.AddToScheme(scheme))
+	return scheme
+}
+
+// toTyped converts an unstructured object to its Go type, without type metadata like the objects of a typed informer.
+// An object without a Go type, like a custom resource, stays unstructured.
+func toTyped(obj interface{}) (interface{}, error) {
+	u, ok := obj.(*unstructured.Unstructured)
+	if !ok || !typedScheme().Recognizes(u.GroupVersionKind()) {
+		return obj, nil
+	}
+	typed, err := typedScheme().New(u.GroupVersionKind())
+	if err != nil {
+		return nil, err
+	}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, typed); err != nil {
+		return nil, err
+	}
+	typed.GetObjectKind().SetGroupVersionKind(schema.GroupVersionKind{})
+	return typed, nil
 }
 
 // trimMetadata removes managed fields and sensitive annotations and labels before they are stored.

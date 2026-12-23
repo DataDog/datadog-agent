@@ -66,12 +66,12 @@ func TestDetectGPUTopology(t *testing.T) {
 		want       bool
 	}{
 		{"all off", true, nil, false},
-		{"gpu topology without a scheduler", true, map[string]bool{"gpu_topology.enabled": true}, false},
-		{"gpu topology and kueue", true, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, true},
-		{"gpu topology and kai", true, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, true},
+		{"gpu topology without a scheduler", true, map[string]bool{"gpu.schedulers.topology.enabled": true}, false},
+		{"gpu topology and kueue", true, map[string]bool{"gpu.schedulers.topology.enabled": true, "cluster_agent.kueue.enabled": true}, true},
+		{"gpu topology and kai", true, map[string]bool{"gpu.schedulers.topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, true},
 		{"kueue only", true, map[string]bool{"cluster_agent.kueue.enabled": true}, false},
 		{"kai only", true, map[string]bool{"cluster_agent.kai_scheduler.enabled": true}, false},
-		{"not kubernetes", false, map[string]bool{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
+		{"not kubernetes", false, map[string]bool{"gpu.schedulers.topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
