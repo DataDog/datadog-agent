@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/tests/statsdclient"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
@@ -213,14 +215,147 @@ func TestRecordOpenGates(t *testing.T) {
 
 	_, lib := containerRun("/usr/lib/x86_64-linux-gnu/libc.so.6")
 	lib.Mode = syscall.S_IFREG | 0644
-	reader, _ := containerRun("")
+	reader, indexed := containerRun("/usr/lib/x86_64-linux-gnu/libm.so.6")
 	reader.Comm = "ldconfig"
-	r.RecordOpen(reader, lib)
+	r.RecordOpen(reader, indexed)
 	r.RecordOpen(pc, lib)
 
 	r.Forward(*now)
 	require.Len(t, *sent, 1)
 	assert.Equal(t, keysOf("/usr/lib/x86_64-linux-gnu/libc.so.6"), (*sent)[0].Keys)
+}
+
+// TestRecordAgentOpens checks that the recorder skips executables, libraries of
+// mode 0755 and archives that the core agent of a host install opens, and keeps
+// its other opens, its runs, and the same opens by a child or in a container.
+func TestRecordAgentOpens(t *testing.T) {
+	coreAgent := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+	parent := &model.ProcessCacheEntry{}
+	parent.Comm = "agent"
+	parent.FileEvent.SetPathnameStr(coreAgent)
+	files := []struct {
+		path    string
+		perm    uint16
+		scanned bool
+	}{
+		{"/usr/bin/bash", 0755, true},
+		{"/opt/app/owner", 0744, true},
+		{"/opt/app/others", 0645, true},
+		{"/usr/lib64/libssl.so.3", 0755, true},
+		{"/opt/datadog-agent/embedded/bin/openssl", 0755, true},
+		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/google/protobuf/message.py", 0755, true},
+		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/ibm_db.cpython-313-x86_64-linux-gnu.so", 0755, true},
+		{"/opt/datadog-agent/bin/agent/dist/jmx/jmxfetch.jar", 0644, true},
+		{"/opt/app/app.jar", 0644, true},
+		{"/opt/app/app.war", 0644, true},
+		{"/opt/app/app.ear", 0644, true},
+		{"/opt/app/app-1.0-py3.13.egg", 0644, true},
+		{"/opt/app/app-2.0-py3.13.egg/app/api.py", 0644, false},
+		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/requests/api.py", 0644, false},
+		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/yaml/__pycache__/loader.cpython-313.pyc", 0644, false},
+		{"/opt/datadog-agent/embedded/lib/python3.13/lib-dynload/_ssl.cpython-313-x86_64-linux-gnu.so", 0644, false},
+		{"/usr/lib/x86_64-linux-gnu/libsystemd.so.0", 0644, false},
+	}
+	for _, tc := range []struct {
+		exe  string
+		core bool
+		bare bool // run by root, with its cgroup and its parent unknown
+	}{
+		{coreAgent, true, false},
+		{coreAgent, true, true},
+		{coreAgent + procmaps.DeletedSuffix, true, false},
+		{"/opt/other/bin/agent/agent", false, false},
+		{filepath.Join(defaultpaths.GetInstallPath(), "embedded/bin/python3"), false, false},
+	} {
+		r, sent, now := testRecorder(t, knownImage)
+		run := func(pc *model.ProcessContext) {
+			pc.Comm = "agent"
+			pc.FileEvent.SetPathnameStr(tc.exe)
+			pc.UID, pc.EUID = 0, 0
+			if !tc.bare {
+				pc.UID, pc.EUID = 1000, 1000
+				pc.CGroup = model.CGroupContext{CGroupID: "/system.slice/datadog-agent.service", CGroupPathKey: model.PathKey{Inode: 1}}
+				pc.Ancestor, pc.Parent = parent, &parent.Process
+			}
+		}
+		var want, inContainer []string
+		for i, f := range files {
+			pc, file := containerRun(f.path)
+			hostPC, hostFile := hostRun(f.path, uint64(i+1), now.Add(-time.Hour))
+			for _, open := range []struct {
+				pc   *model.ProcessContext
+				file *model.FileEvent
+			}{{pc, file}, {hostPC, hostFile}} {
+				run(open.pc)
+				open.file.Mode = syscall.S_IFREG | f.perm
+				r.RecordOpen(open.pc, open.file)
+			}
+			inContainer = append(inContainer, f.path)
+			if !tc.core || !f.scanned {
+				want = append(want, f.path)
+			}
+		}
+		var settling []string
+		for _, open := range r.opened {
+			settling = append(settling, open.file.PathnameStr)
+		}
+		assert.Equal(t, want, settling, "the opens of %s on the host", tc.exe)
+
+		for _, p := range []string{tc.exe, "/usr/lib64/libcrypto.so.3"} {
+			pc, file := containerRun(p)
+			run(pc)
+			r.RecordRun(pc, file)
+			inContainer = append(inContainer, strings.TrimSuffix(p, procmaps.DeletedSuffix))
+		}
+		hostPC, hostFile := hostRun("/usr/lib64/libcrypto.so.3", uint64(len(files)+1), now.Add(-time.Hour))
+		run(hostPC)
+		r.RecordRun(hostPC, hostFile)
+
+		r.Forward(*now)
+		got := make(map[usage.KeyKind][]uint64)
+		for _, report := range *sent {
+			got[report.KeyKind] = report.Keys
+		}
+		assert.Equal(t, map[usage.KeyKind][]uint64{
+			usage.KeyImage: keysOf(inContainer...),
+			usage.KeyHost:  keysOf("/usr/lib64/libcrypto.so.3"),
+		}, got, tc.exe)
+	}
+}
+
+// TestAgentPath checks that agentPath names the core agent of the install that
+// holds the running binary, whatever DD_COMMON_ROOT names. The package reads
+// both as it starts, so the test runs its own binary again.
+func TestAgentPath(t *testing.T) {
+	const wantPath = "TEST_AGENT_PATH"
+	if want, ok := os.LookupEnv(wantPath); ok {
+		assert.Equal(t, want, agentPath)
+		return
+	}
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	binary, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	install, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	installed := filepath.Join(install, "embedded/bin/system-probe")
+	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0755))
+	require.NoError(t, os.WriteFile(installed, binary, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(install, ".install_root"), nil, 0644))
+
+	for _, tc := range []struct{ exe, commonRoot, want string }{
+		{installed, "", filepath.Join(install, "bin/agent/agent")},
+		{exe, "/srv/datadog", filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")},
+	} {
+		cmd := exec.Command(tc.exe, "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), wantPath+"="+tc.want)
+		if tc.commonRoot != "" {
+			cmd.Env = append(cmd.Env, "DD_COMMON_ROOT="+tc.commonRoot)
+		}
+		out, err := cmd.CombinedOutput()
+		assert.NoErrorf(t, err, "%s with DD_COMMON_ROOT=%q:\n%s", tc.exe, tc.commonRoot, out)
+	}
 }
 
 func TestRecordWaitsForWorkloadAndRoot(t *testing.T) {
