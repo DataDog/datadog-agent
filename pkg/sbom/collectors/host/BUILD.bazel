@@ -79,6 +79,8 @@ dd_agent_go_test(
             "//comp/core/workloadmeta/def",
             "//pkg/sbom",
             "//pkg/util/option",
+            "//pkg/util/winutil",
+            "@com_github_shirou_gopsutil_v4//host",
             "@com_github_yusufpapurcu_wmi//:wmi",
         ],
         "//conditions:default": [],
