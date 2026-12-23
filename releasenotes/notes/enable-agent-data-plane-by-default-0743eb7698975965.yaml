@@ -10,7 +10,9 @@ upgrade:
     On Windows, ADP still requires ``process_manager.enabled`` (on by default).
     Installs that do not ship the ADP binary, such as the IoT Agent, the Heroku
     buildpack and the standalone DogStatsD package, keep DogStatsD in the core
-    Agent unless ``data_plane.enabled`` is set explicitly.
+    Agent unless ``data_plane.enabled`` is set explicitly. So do Agents with
+    ``remote_agent.registry.enabled: false``, because ADP gets its
+    configuration from the core Agent through the registry.
 
     ADP runs as its own process, started by the packaged service units
     (systemd, launchd, or the process manager on Windows). If you start the
