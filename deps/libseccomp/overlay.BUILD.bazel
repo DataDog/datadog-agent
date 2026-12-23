@@ -60,6 +60,12 @@ LIBSECCOMP_SRCS = [
 
 LIBSECCOMP_INTERNAL_HDRS = glob(["src/*.h"])
 
+LINUX_HEADERS_DEP = select({
+    "@platforms//cpu:aarch64": ["@linux_headers_aarch64//:linux_headers"],
+    "@platforms//cpu:x86_64": ["@linux_headers_x86_64//:linux_headers"],
+    "//conditions:default": ["@linux_headers"],
+})
+
 cc_library(
     name = "libseccomp",
     srcs = LIBSECCOMP_SRCS + LIBSECCOMP_INTERNAL_HDRS,
@@ -78,7 +84,7 @@ cc_library(
         "src",
     ],
     linkstatic = True,
-    deps = ["@linux_headers"],
+    deps = LINUX_HEADERS_DEP,
 )
 
 cc_library(
@@ -88,5 +94,5 @@ cc_library(
         "include/seccomp-syscalls.h",
     ],
     includes = ["include"],
-    deps = ["@linux_headers"],
+    deps = LINUX_HEADERS_DEP,
 )
