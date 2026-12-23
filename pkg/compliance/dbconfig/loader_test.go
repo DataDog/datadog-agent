@@ -21,6 +21,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	yaml "go.yaml.in/yaml/v3"
 )
 
 func TestDBConfLoader(t *testing.T) {
@@ -335,6 +336,46 @@ func TestCassandraConfParsing(t *testing.T) {
 	assert.Equal(t, "INFO", configData.Logback.Root.Level)
 	assert.Len(t, configData.Logback.Root.AppenderRefs, 1)
 	assert.Equal(t, "STDOUT", configData.Logback.Root.AppenderRefs[0].Ref)
+}
+
+// TestCassandraConfig_Classes checks the two forms of a class: its name, and the
+// mapping of cassandra_latest.yaml in Cassandra 5.
+func TestCassandraConfig_Classes(t *testing.T) {
+	for name, config := range map[string]string{
+		"names": "authenticator: PasswordAuthenticator\nauthorizer: CassandraAuthorizer\n",
+		"mappings": `
+authenticator:
+  class_name: PasswordAuthenticator
+  parameters:
+    name: value
+authorizer:
+  class_name: CassandraAuthorizer
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			hostroot := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(hostroot, "etc/cassandra"), 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(hostroot, "etc/cassandra/cassandra.yaml"), []byte(config), 0644))
+			proc, err := process.NewProcess(int32(os.Getpid()))
+			require.NoError(t, err)
+
+			c, ok := LoadCassandraConfig(t.Context(), hostroot, proc)
+			require.True(t, ok)
+			require.IsType(t, &cassandraDBConfig{}, c.ConfigData)
+			configData := c.ConfigData.(*cassandraDBConfig)
+			assert.EqualValues(t, "PasswordAuthenticator", configData.Authenticator)
+			assert.EqualValues(t, "CassandraAuthorizer", configData.Authorizer)
+		})
+	}
+}
+
+func TestCassandraClass_Refused(t *testing.T) {
+	for _, config := range []string{
+		"authenticator: [PasswordAuthenticator]",
+		"authenticator: {class_name: [PasswordAuthenticator]}",
+	} {
+		assert.Error(t, yaml.Unmarshal([]byte(config), &cassandraDBConfig{}), config)
+	}
 }
 
 func TestMongoDBConfParsing(t *testing.T) {
