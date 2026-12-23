@@ -28,6 +28,9 @@ const (
 	// sysUpTimeWrapBaseToleranceCS is the minimum tolerance (10 seconds in centiseconds) when
 	// validating a candidate 2^32 rollover against wall-clock elapsed time.
 	sysUpTimeWrapBaseToleranceCS = 1000.0
+	// sysUpTimeAdvanceBaseToleranceCS is the minimum tolerance (5 seconds in centiseconds) when
+	// validating that sysUpTime advanced plausibly during an snmpEngineTime reset.
+	sysUpTimeAdvanceBaseToleranceCS = 500.0
 	// sysUpTimeWrapDriftFraction is the relative clock-drift tolerance (10%) for longer poll intervals.
 	sysUpTimeWrapDriftFraction = 0.1
 )
@@ -38,9 +41,9 @@ const (
 type UptimeState struct {
 	hasLastSysUpTime  bool
 	lastSysUpTimeCS   float64
+	lastSysUpTimeAt   time.Time
 	hasLastEngineTime bool
 	lastEngineTimeCS  float64
-	lastSampleTime    time.Time
 	offsetCS          float64
 }
 
@@ -50,14 +53,14 @@ func NewUptimeState() *UptimeState {
 }
 
 func isPlausibleSysUpTimeWrap(state *UptimeState, sysUpTimeCS float64, engineTimeCS float64, hasEngineTime bool, now time.Time) bool {
-	if state == nil || !state.hasLastSysUpTime || state.lastSampleTime.IsZero() {
+	if state == nil || !state.hasLastSysUpTime || state.lastSysUpTimeAt.IsZero() {
 		return false
 	}
 	// If both sysUpTime and snmpEngineTime dropped simultaneously, treat it as a real hardware reboot.
 	if hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS {
 		return false
 	}
-	elapsedCS := now.Sub(state.lastSampleTime).Seconds() * 100.0
+	elapsedCS := now.Sub(state.lastSysUpTimeAt).Seconds() * 100.0
 	if elapsedCS <= 0 {
 		return false
 	}
@@ -71,6 +74,20 @@ func effectiveSysUpTime(sysUpTimeCS float64, engineTimeCS float64, hasEngineTime
 		return sysUpTimeCS, 0
 	}
 	if !state.hasLastSysUpTime || sysUpTimeCS >= state.lastSysUpTimeCS {
+		if hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS &&
+			state.hasLastSysUpTime && !state.lastSysUpTimeAt.IsZero() {
+			elapsedCS := now.Sub(state.lastSysUpTimeAt).Seconds() * 100.0
+			if elapsedCS > 0 {
+				advanceCS := sysUpTimeCS - state.lastSysUpTimeCS
+				toleranceCS := math.Max(sysUpTimeAdvanceBaseToleranceCS, elapsedCS*sysUpTimeWrapDriftFraction)
+				if math.Abs(advanceCS-elapsedCS) > toleranceCS {
+					// snmpEngineTime reset and sysUpTime did not advance in line with elapsed time:
+					// treat as a real reboot (e.g., reboot shortly after a 2^32 wrap) rather than
+					// an SNMP engine-only restart.
+					return sysUpTimeCS, 0
+				}
+			}
+		}
 		return state.offsetCS + sysUpTimeCS, state.offsetCS
 	}
 	if isPlausibleSysUpTimeWrap(state, sysUpTimeCS, engineTimeCS, hasEngineTime, now) {
@@ -120,9 +137,9 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 				state.offsetCS = engineTimeCS - sysUpTimeCS
 				state.lastSysUpTimeCS = sysUpTimeCS
 				state.hasLastSysUpTime = true
+				state.lastSysUpTimeAt = now
 				state.lastEngineTimeCS = engineTimeCS
 				state.hasLastEngineTime = true
-				state.lastSampleTime = now
 			}
 			return engineTimeCS, true
 		}
@@ -130,9 +147,9 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.offsetCS = nextOffsetCS
 			state.lastSysUpTimeCS = sysUpTimeCS
 			state.hasLastSysUpTime = true
+			state.lastSysUpTimeAt = now
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
-			state.lastSampleTime = now
 		}
 		return effectiveCS, true
 	}
@@ -142,8 +159,8 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			state.offsetCS = nextOffsetCS
 			state.lastSysUpTimeCS = sysUpTimeCS
 			state.hasLastSysUpTime = true
+			state.lastSysUpTimeAt = now
 			state.hasLastEngineTime = false
-			state.lastSampleTime = now
 		}
 		return effectiveCS, true
 	}
@@ -151,7 +168,10 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 		if state != nil {
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
-			state.lastSampleTime = now
+			if state.hasLastSysUpTime && state.offsetCS > 0 &&
+				engineTimeCS < state.offsetCS+state.lastSysUpTimeCS-uptimeComparisonToleranceCS {
+				return 0, false
+			}
 		}
 		return engineTimeCS, true
 	}

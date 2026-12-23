@@ -1565,13 +1565,18 @@ metrics:
 	sender.SetupAcceptAll()
 	deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
 
+	origTimeNow := report.TimeNow
+	t.Cleanup(func() { report.TimeNow = origTimeNow })
+	currentTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	report.TimeNow = func() time.Time { return currentTime }
+
 	// Wrapped sysUpTime (3 wraps of 2^32 cs + 1924058112 = 14808960000 cs, ~1,714 days).
 	sess.
 		SetInt("1.2.3.0", 1).
 		SetTime(checkconfig.SysUpTimeOID, 1924058112).
 		SetInt(checkconfig.SnmpEngineTimeOID, 148089600)
 
-	require.NoError(t, deviceCk.Run(time.Now()))
+	require.NoError(t, deviceCk.Run(currentTime))
 	assert.Equal(t, []string{
 		"1.2.3.0",
 		checkconfig.SysUpTimeOID,
@@ -1581,24 +1586,26 @@ metrics:
 	sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(14808960000), "", expectedTags)
 	assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
 
-	// Simulate an SNMP engine restart (snmpEngineTime resets while sysUpTime keeps advancing),
+	// Simulate an SNMP engine restart 15s later (snmpEngineTime resets while sysUpTime advances +15s),
 	// using a fresh MetricSender per run just like Check.Run does.
+	currentTime = currentTime.Add(15 * time.Second)
 	sender.ResetCalls()
 	deviceCk.SetSender(report.NewMetricSender(sender, "", nil, deviceCk.GetInterfaceBandwidthState()))
 	sess.
 		SetTime(checkconfig.SysUpTimeOID, 1924059612).
 		SetInt(checkconfig.SnmpEngineTimeOID, 50)
-	require.NoError(t, deviceCk.Run(time.Now()))
+	require.NoError(t, deviceCk.Run(currentTime))
 	sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(14808961500), "", expectedTags)
 	assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
 
-	// Simulate a real hardware reboot: both sysUpTime and snmpEngineTime reset, dropping cleanly.
+	// Simulate a real hardware reboot 15s later: both sysUpTime and snmpEngineTime reset, dropping cleanly.
+	currentTime = currentTime.Add(15 * time.Second)
 	sender.ResetCalls()
 	deviceCk.SetSender(report.NewMetricSender(sender, "", nil, deviceCk.GetInterfaceBandwidthState()))
 	sess.
 		SetTime(checkconfig.SysUpTimeOID, 3000).
 		SetInt(checkconfig.SnmpEngineTimeOID, 30)
-	require.NoError(t, deviceCk.Run(time.Now()))
+	require.NoError(t, deviceCk.Run(currentTime))
 	sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(3000), "", expectedTags)
 	assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
 }
