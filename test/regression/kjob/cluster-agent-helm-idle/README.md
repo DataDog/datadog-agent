@@ -50,5 +50,6 @@ CI runs KJob only for PRs today, so there are no `run_source:main` points yet.
 - The default image is `registry.datadoghq.com/cluster-agent:7.86.3`. With the `smp-run-k8s-experiments-with-build` label, CI uses the Cluster Agent image of the commit.
 - The chart joins the image repository and the tag. So the case declares `cluster_agent_repository` and `cluster_agent_tag`, not `cluster_agent_image`.
 - The chart version is fixed. A new chart version can change the default features, and so the memory. Change the version in both `cluster-agent-helm-*` cases in the same commit, and expect a step in the trend.
+- The memory still rises slowly at the end of the 5 minutes. So the checks give less than the memory of a Cluster Agent that runs for a long time. Compare them only between runs of the same duration.
 - No Node Agent runs. So the Cluster Agent serves no metadata to Node Agents and dispatches no cluster checks. The `operator-helm-*` cases run a Node Agent.
 - The payloads go to the HTTP receiver in `experiment.yaml`. Remote Configuration and Agent telemetry are off, because the cluster has no internet access.
