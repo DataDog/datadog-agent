@@ -64,6 +64,7 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/DataDog/datadog-agent/cmd/serverless-init/apikey"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/cloudservice"
 	enhancedmetrics "github.com/DataDog/datadog-agent/cmd/serverless-init/enhanced-metrics"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/lifecycle"
@@ -334,6 +335,9 @@ func main() {
 
 	cloudService := cloudservice.GetCloudServiceType()
 	log.Debugf("Detected cloud service: %s", cloudService.GetOrigin())
+	// Before anything reads api_key: the DogStatsD gate, the trace agent
+	// choice and the Fx-built forwarder all see the resolved key.
+	apikey.Apply(context.Background(), pkgconfigsetup.Datadog(), cloudService.GetOrigin() == cloudservice.MicroVMOrigin)
 	applyCloudServiceOverrides(cloudService)
 
 	// Compute tags after the early LoadDatadog so that yaml-configured

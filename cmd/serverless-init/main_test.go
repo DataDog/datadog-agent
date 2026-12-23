@@ -9,11 +9,16 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -21,13 +26,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/cmd/serverless-init/apikey"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/cloudservice"
 	serverlessInitLog "github.com/DataDog/datadog-agent/cmd/serverless-init/log"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/mode"
 	serverlessInitTag "github.com/DataDog/datadog-agent/cmd/serverless-init/tag"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
+	delegatedauthnooptypes "github.com/DataDog/datadog-agent/comp/core/delegatedauth/noop-impl/types"
 	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
+	secretnooptypes "github.com/DataDog/datadog-agent/comp/core/secrets/noop-impl/types"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	agentmock "github.com/DataDog/datadog-agent/comp/logs/agent/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -396,4 +404,69 @@ func TestLoadEarlyConfigAppliesEnvProxy(t *testing.T) {
 	proxyURL, err = transport.Proxy(noProxyReq)
 	require.NoError(t, err)
 	assert.Nil(t, proxyURL, "hosts in DD_PROXY_NO_PROXY must bypass the proxy")
+}
+
+// TestApplyAPIKey runs main()'s startup key wiring (loadEarlyConfig, then
+// apikey.Apply) against a fake Secrets Manager reached through the SDK's own
+// endpoint variable, then reloads the config as the Fx config component does.
+func TestApplyAPIKey(t *testing.T) {
+	const arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:dd-api-key-AbCdEf"
+	for name, tc := range map[string]struct {
+		secretARN string
+		ddAPIKey  string
+		secretOK  bool
+		wantKey   string
+		onMicroVM bool
+	}{
+		"secret wins over DD_API_KEY":     {arn, "from-dd-api-key", true, "from-secret", true},
+		"secret alone":                    {arn, "", true, "from-secret", true},
+		"failed fetch keeps DD_API_KEY":   {arn, "from-dd-api-key", false, "from-dd-api-key", true},
+		"failed fetch without DD_API_KEY": {arn, "", false, "", true},
+		"DD_API_KEY alone":                {"", "from-dd-api-key", false, "from-dd-api-key", true},
+		"no key":                          {"", "", false, "", true},
+		"secret ignored outside MicroVM":  {arn, "from-dd-api-key", true, "from-dd-api-key", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			sm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				_, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+				if !tc.secretOK {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"__type":"AccessDeniedException"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"SecretString":"{\"dd_api_key\":\"from-secret\"}"}`))
+			}))
+			t.Cleanup(sm.Close)
+
+			// Static credentials and the fake endpoint, with the developer's
+			// AWS files and the instance metadata service kept out.
+			dir := t.TempDir()
+			t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+			t.Setenv("AWS_PROFILE", "")
+			t.Setenv("AWS_SESSION_TOKEN", "")
+			t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+			t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+			t.Setenv("AWS_ENDPOINT_URL_SECRETS_MANAGER", sm.URL)
+			t.Setenv("DD_API_KEY_SECRET_ARN", tc.secretARN)
+			t.Setenv("DD_API_KEY", tc.ddAPIKey)
+			cfg := configmock.New(t)
+
+			loadEarlyConfig()
+			apikey.Apply(context.Background(), pkgconfigsetup.Datadog(), tc.onMicroVM)
+
+			if !tc.onMicroVM {
+				assert.Zero(t, requests.Load(), "Secrets Manager must not be called outside a MicroVM")
+			}
+			assert.Equal(t, tc.wantKey, cfg.GetString("api_key"))
+
+			// The Fx config component loads the config again; the key must survive it.
+			_ = pkgconfigsetup.LoadDatadog(cfg, &secretnooptypes.SecretNoop{}, &delegatedauthnooptypes.DelegatedAuthNoop{}, &schemanoopimpl.SchemaNoop{}, false)
+			assert.Equal(t, tc.wantKey, cfg.GetString("api_key"), "after the Fx config reload")
+		})
+	}
 }
