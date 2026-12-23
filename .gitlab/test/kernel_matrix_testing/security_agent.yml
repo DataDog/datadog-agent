@@ -158,6 +158,13 @@ upload_secagent_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: security-agent
+  script:
+    - !reference [.kmt_connect_to_instance]
+    - |
+      ${CI_PROJECT_DIR}/tools/ci/retry.sh scp metal_instance:/home/ubuntu/cws_git_ancestor.txt "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
+      ancestor=$(cat "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt") && [ -n "$ancestor" ]
+      echo "DD_CWS_GIT_ANCESTOR_ON_MAIN=${ancestor}" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+    - !reference [.kmt_run_tests_on_microvm]
   after_script:
     - !reference [.collect_outcomes_kmt]
     - !reference [.upload_junit_kmt]
