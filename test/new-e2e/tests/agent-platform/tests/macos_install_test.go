@@ -429,7 +429,8 @@ func (m *macosInstallSuite) TestAgentStatusAndConfig() {
 	assert.NotContains(m.T(), statusOutput, "ERROR")
 	assert.Contains(m.T(), statusOutput, "Forwarder")
 	assert.Contains(m.T(), statusOutput, "Host Info")
-	assert.Contains(m.T(), statusOutput, "DogStatsD")
+	// ADP is on by default, so the core Agent shows an Agent Data Plane section instead of DogStatsD.
+	assert.Regexp(m.T(), `DogStatsD|Agent Data Plane`, statusOutput)
 	assert.Contains(m.T(), statusOutput, macosStatusAndConfigSanityTag)
 
 	// poll since the first check cycle may not have completed right after restart (mirrors CheckAgentBehaviour on Linux/Windows)
