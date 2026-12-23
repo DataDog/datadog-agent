@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
-load(":standard_licenses.bzl", "NON_SPDX_KINDS", "STANDARD_LICENSES", "license_kind_label", "standard_license")
+load(":standard_licenses.bzl", "NON_SPDX_KINDS", "STANDARD_LICENSES", "license_kind_label")
 
 package(default_visibility = ["//visibility:public"])
 
