@@ -175,9 +175,6 @@ func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int6
 			if !d.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			sk := scanwelchStateKey{ref: ref, agg: agg}
 
 			state, exists := d.series[sk]
