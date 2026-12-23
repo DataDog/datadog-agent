@@ -202,10 +202,9 @@ runtime_security_config:
 {{if gt .EventSamplingBindThreshold 0}}
       threshold: {{ .EventSamplingBindThreshold }}
 {{end}}
-{{if gt .EventSamplingDynamicBoostFactor 0}}
+{{if .EventSamplingDynamicEnabled}}
     dynamic:
       enabled: true
-      boost_factor: {{ .EventSamplingDynamicBoostFactor }}
 {{end}}
 {{end}}
 

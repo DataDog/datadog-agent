@@ -27,7 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
-const bindSampleLimiterKey = uint32(4)
+const bindSampleLimiterKey = uint32(3)
 
 type ringbufReaderBlocker struct {
 	mu         sync.Mutex
@@ -114,7 +114,6 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		fillerRuleID = "test_sampling_ringbuf_filler"
 		bindRate     = 5
 		bindThresh   = 50
-		boostFactor  = 5
 	)
 
 	ringBufSize := max(32768, os.Getpagesize())
@@ -132,10 +131,10 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 	}
 
 	test, err := newTestModule(t, nil, ruleDefs, withStaticOpts(testOpts{
-		eventStreamBufferSize:           ringBufSize,
-		eventSamplingBindRate:           bindRate,
-		eventSamplingBindThreshold:      bindThresh,
-		eventSamplingDynamicBoostFactor: boostFactor,
+		eventStreamBufferSize:       ringBufSize,
+		eventSamplingBindRate:       bindRate,
+		eventSamplingBindThreshold:  bindThresh,
+		eventSamplingDynamicEnabled: true,
 		ruleMatchHandler: func(_ *testModule, _ *model.Event, r *rules.Rule) {
 			if r.ID == fillerRuleID {
 				blocker.onFillerEvent()
@@ -278,7 +277,6 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		bindTotalKey         = metrics.MetricEventSampleTotal + ":event_type:bind"
 		bindSampledKey       = metrics.MetricEventSampleSampled + ":event_type:bind"
 		bindSentBelowKey     = metrics.MetricEventSampleSentBelowThreshold + ":event_type:bind"
-		bindDroppedBelowKey  = metrics.MetricEventSampleDroppedBelowThreshold + ":event_type:bind"
 		bindAllowedBetwKey   = metrics.MetricEventSampleAllowedBetween + ":event_type:bind"
 		bindDroppedBetwKey   = metrics.MetricEventSampleDroppedBetween + ":event_type:bind"
 		bindDroppedCritKey   = metrics.MetricEventSampleDroppedAboveCritical + ":event_type:bind"
@@ -329,7 +327,7 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		enterSampleContainerCGroup(t)
 	}
 
-	t.Run("zone1_boost_cap_and_dedup", func(t *testing.T) {
+	t.Run("zone1_unlimited_and_dedup", func(t *testing.T) {
 		test.eventMonitor.SendStats()
 		require.NoError(t, test.statsdClient.Flush())
 		resetBindLimiter(t)
@@ -338,9 +336,8 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 
 		test.eventMonitor.SendStats()
 		assert.Equal(t, int64(30), test.statsdClient.Get(bindTotalKey))
-		assert.Equal(t, int64(bindRate*boostFactor), test.statsdClient.Get(bindSampledKey))
-		assert.Equal(t, int64(bindRate*boostFactor), test.statsdClient.Get(bindSentBelowKey))
-		assert.Equal(t, int64(30-bindRate*boostFactor), test.statsdClient.Get(bindDroppedBelowKey))
+		assert.Equal(t, int64(30), test.statsdClient.Get(bindSampledKey))
+		assert.Equal(t, int64(30), test.statsdClient.Get(bindSentBelowKey))
 		assert.Zero(t, test.statsdClient.Get(bindAllowedBetwKey))
 		assert.Zero(t, test.statsdClient.Get(bindDroppedBetwKey))
 		assert.Zero(t, test.statsdClient.Get(bindDroppedCritKey))
@@ -348,12 +345,11 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		require.NoError(t, test.statsdClient.Flush())
 		resetBindLimiter(t)
 
-		bindAddresses(t, addrs[:bindRate*boostFactor])
+		bindAddresses(t, addrs)
 		test.eventMonitor.SendStats()
-		assert.Equal(t, int64(bindRate*boostFactor), test.statsdClient.Get(bindTotalKey))
+		assert.Equal(t, int64(30), test.statsdClient.Get(bindTotalKey))
 		assert.Zero(t, test.statsdClient.Get(bindSampledKey))
 		assert.Zero(t, test.statsdClient.Get(bindSentBelowKey))
-		assert.Zero(t, test.statsdClient.Get(bindDroppedBelowKey))
 	})
 
 	t.Run("zone2_rate_cap_and_peak_pressure_retained_after_drain", func(t *testing.T) {
@@ -377,7 +373,6 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		assert.Equal(t, int64(bindRate), test.statsdClient.Get(bindAllowedBetwKey))
 		assert.Equal(t, int64(15-bindRate), test.statsdClient.Get(bindDroppedBetwKey))
 		assert.Zero(t, test.statsdClient.Get(bindSentBelowKey))
-		assert.Zero(t, test.statsdClient.Get(bindDroppedBelowKey))
 		assert.Zero(t, test.statsdClient.Get(bindDroppedCritKey))
 	})
 
@@ -400,7 +395,6 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		assert.Zero(t, test.statsdClient.Get(bindSampledKey))
 		assert.Equal(t, int64(10), test.statsdClient.Get(bindDroppedCritKey))
 		assert.Zero(t, test.statsdClient.Get(bindSentBelowKey))
-		assert.Zero(t, test.statsdClient.Get(bindDroppedBelowKey))
 		assert.Zero(t, test.statsdClient.Get(bindAllowedBetwKey))
 		assert.Zero(t, test.statsdClient.Get(bindDroppedBetwKey))
 	})
