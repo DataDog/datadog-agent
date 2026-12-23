@@ -32,6 +32,12 @@ const (
 	// restart rarely shows as a gap at all. Five minutes leaves ample margin
 	// for slow or loaded hosts and matches how long the health platform keeps
 	// a remote agent's issues after it disappears from the registry.
+	//
+	// The period counts from the last check that still saw ADP registered, so
+	// after ADP stops the warning comes 5 to 6 minutes later: up to the idle
+	// timeout until the registry drops the session, then up to one
+	// checkInterval until a check notices. The duration in the warning is the
+	// time since ADP was last seen, not since it stopped.
 	gracePeriod = 5 * time.Minute
 	// checkInterval is how often the registry is checked. It matches
 	// health_platform.remote_poll_interval's default.
@@ -93,7 +99,7 @@ func NewComponent(reqs Requires) Provides {
 		store:    store,
 		hostname: hostname,
 		issueID:  adpnotregistered.InstanceIssueID(hostname),
-		warnf:    func(format string, args ...interface{}) { _ = reqs.Log.Warnf(format, args...) },
+		warnf:    reqs.Log.Warnf,
 		infof:    reqs.Log.Infof,
 		debugf:   reqs.Log.Debugf,
 	}
@@ -131,9 +137,11 @@ type watcher struct {
 	store    healthplatformstore.Component
 	hostname string
 	issueID  string
-	warnf    func(format string, args ...interface{})
-	infof    func(format string, args ...interface{})
-	debugf   func(format string, args ...interface{})
+	// warnf is log.Component.Warnf itself, not a wrapper, so the log line
+	// reports check as its caller.
+	warnf  func(format string, args ...interface{}) error
+	infof  func(format string, args ...interface{})
+	debugf func(format string, args ...interface{})
 
 	// lastSeen is when ADP was last seen registered, or when the check started.
 	lastSeen time.Time
@@ -183,7 +191,7 @@ func (w *watcher) check(now time.Time) {
 		return
 	}
 	if w.lastWarned.IsZero() || now.Sub(w.lastWarned) >= rewarnInterval {
-		w.warnf(warningMessage, missingFor.Round(time.Second))
+		_ = w.warnf(warningMessage, missingFor.Round(time.Second))
 		w.lastWarned = now
 		// Refresh the issue too, in case the store dropped it.
 		w.issueReported = false
