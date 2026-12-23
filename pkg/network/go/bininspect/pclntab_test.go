@@ -119,11 +119,15 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 }
 
 func TestGoroutineIDOffsetMatchesFixture(t *testing.T) {
-	exe, _, err := resolvePCLNTABFixture()
+	exe, explicitFixture, err := resolvePCLNTABFixture()
 	require.NoError(t, err)
 	f, err := safeelf.Open(exe)
 	require.NoError(t, err)
 	defer f.Close()
+
+	if !explicitFixture && f.Section(".debug_info") == nil && f.Section(".zdebug_info") == nil {
+		t.Skip("fallback test executable has no DWARF debug info")
+	}
 
 	version, err := FindGoVersion(f)
 	require.NoError(t, err)
