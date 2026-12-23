@@ -253,6 +253,9 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					}
 				}),
 				healthprobefx.Module(),
+				// Registered before lifecycle hooks start the health probe server, so that the replica
+				// isn't ready until start() has registered every component.
+				fx.Provide(func() *health.Handle { return health.RegisterReadiness("cluster-agent-startup") }),
 				fx.Provide(func(c config.Component) settings.Params {
 					return settings.Params{
 						Settings: map[string]settings.RuntimeSetting{
@@ -336,6 +339,7 @@ func start(log log.Component,
 	kubeActions kubeactionscomp.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
 	gpuTopologyGate *gputopologygate.Gate,
+	startupReadiness *health.Handle,
 ) error {
 	stopCh := make(chan struct{})
 
@@ -820,6 +824,7 @@ func start(log log.Component,
 	}
 
 	if startErr == nil {
+		startupReadiness.Deregister() //nolint:errcheck
 		pkglog.Infof("All components started. Cluster Agent now running.")
 
 		// Block here until we receive the interrupt signal or a stop request

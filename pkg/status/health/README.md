@@ -9,7 +9,7 @@ For more information on the context, see the `agent-healthcheck.md` proposal.
 
 - First, you need to register, by calling `health.Register` with a user-visible name. You will
 receive a `*health.Handle` to keep. As soon as `Register` is called, you need to start reading
-the channel to be considered healthy.
+the channel to be considered healthy. Your component is reported healthy from its first read.
 
 - If you want to register a component for the `Startup` probe, you need to call `RegisterStartup()`.
 This is useful for components that need to perform some initialization before being considered healthy.
