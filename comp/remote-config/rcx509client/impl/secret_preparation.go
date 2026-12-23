@@ -6,13 +6,11 @@
 package rcx509clientimpl
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
-	"time"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	rcsecrets "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/def"
 	rcsecretsv1 "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config/rc_secrets"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -23,40 +21,21 @@ const (
 	maxPrepareRequestSize = 8192
 	maxContextIDLength    = 128
 	maxProductLength      = 64
-
-	placeholderKeyValidity = time.Minute
 )
 
 // workloadTokenSource returns a workload identity token granting rc_secrets.
 type workloadTokenSource func(ctx context.Context) (string, error)
-
-// encryptionKeySource provides the public key the backend seals secrets to.
-type encryptionKeySource interface {
-	NewKey(product, contextID string) (publicKey []byte, validity time.Duration, err error)
-}
-
-// placeholderPublicKey is derived from a fixed string, so no private key exists
-// for it and nothing sealed to it can ever be opened.
-var placeholderPublicKey = sha256.Sum256([]byte("rc-secrets placeholder key: no private key exists"))
-
-// placeholderKeys stands in for real key generation until encryption lands.
-// TODO: replace with a key source that keeps the private half for decryption.
-type placeholderKeys struct{}
-
-func (placeholderKeys) NewKey(_, _ string) ([]byte, time.Duration, error) {
-	return bytes.Clone(placeholderPublicKey[:]), placeholderKeyValidity, nil
-}
 
 // secretPreparer handles the SecretsService/PrepareSecretDelivery RPC: it proves
 // the Agent's identity with a workload token and offers an encryption key.
 type secretPreparer struct {
 	products map[string]struct{}
 	token    workloadTokenSource
-	keys     encryptionKeySource
+	keys     rcsecrets.Component
 	logger   log.Component
 }
 
-func newSecretPreparer(products []string, token workloadTokenSource, keys encryptionKeySource, logger log.Component) *secretPreparer {
+func newSecretPreparer(products []string, token workloadTokenSource, keys rcsecrets.Component, logger log.Component) *secretPreparer {
 	allowed := make(map[string]struct{}, len(products))
 	for _, product := range products {
 		if product != "" {
@@ -97,16 +76,17 @@ func (p *secretPreparer) build(ctx context.Context, product, contextID string) (
 		return statusResponse(rcsecretsv1.PrepareSecretDeliveryStatus_PREPARE_SECRET_DELIVERY_STATUS_IDENTITY_UNAVAILABLE), nil
 	}
 
-	publicKey, validity, err := p.keys.NewKey(product, contextID)
+	key, err := p.keys.NewEncryptionKey(product, contextID)
 	if err != nil {
+		p.logger.Warnf("remote config x509 secret preparation could not create an encryption key: %v", err)
 		return nil, errors.New("secret encryption key unavailable")
 	}
 	return &rcsecretsv1.PrepareSecretDeliveryResponse{
 		Status:      rcsecretsv1.PrepareSecretDeliveryStatus_PREPARE_SECRET_DELIVERY_STATUS_OK,
 		Token:       token,
-		PublicKey:   publicKey,
-		KeyType:     rcsecretsv1.KeyType_KEY_TYPE_NACL_SEALED_BOX_X25519,
-		KeyValidity: durationpb.New(validity),
+		PublicKey:   key.PublicKey,
+		KeyType:     key.Type,
+		KeyValidity: durationpb.New(key.Validity),
 	}, nil
 }
 

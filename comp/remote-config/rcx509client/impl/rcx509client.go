@@ -19,6 +19,7 @@ import (
 	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	rcsecrets "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/api"
@@ -57,6 +58,7 @@ type Dependencies struct {
 	RCService     option.Option[rcservice.Component]
 	Factory       rcx509client.ClientFactory `optional:"true"`
 	DelegatedAuth delegatedauth.Component
+	Secrets       rcsecrets.Component
 }
 
 // Provides defines the output of the x509 client component.
@@ -118,7 +120,7 @@ func New(deps Dependencies) Provides {
 		clientConfig.PrepareSecretDelivery = newSecretPreparer(
 			deps.Config.GetStringSlice(secretProductsSetting),
 			workloadTokenFromDelegatedAuth(deps),
-			placeholderKeys{},
+			deps.Secrets,
 			deps.Logger,
 		).prepare
 	}

@@ -20,6 +20,7 @@ import (
 	delegatedauthnoop "github.com/DataDog/datadog-agent/comp/core/delegatedauth/noop-impl"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	rcsecretsmock "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/mock"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
@@ -111,6 +112,7 @@ func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx
 		RCService:     option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
 		Factory:       factory,
 		DelegatedAuth: delegatedauthnoop.NewComponent().Comp,
+		Secrets:       rcsecretsmock.New(t).Comp,
 	}, lifecycle
 }
 
