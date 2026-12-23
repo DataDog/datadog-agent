@@ -222,6 +222,57 @@ int hook_vfs_open(ctx_t *ctx) {
 }
 
 #ifdef USE_FENTRY
+// is_current_chrooted reports whether the root of the current task isn't the root of its mount namespace, or can't be
+// read
+static __always_inline int is_current_chrooted() {
+    u64 task_struct_fs_offset, fs_struct_root_offset, task_struct_nsproxy_offset, nsproxy_mnt_ns_offset;
+    u64 mnt_namespace_root_offset, mount_mnt_offset, path_mnt_offset, path_dentry_offset, vfsmount_mnt_root_offset;
+    LOAD_CONSTANT("task_struct_fs_offset", task_struct_fs_offset);
+    LOAD_CONSTANT("fs_struct_root_offset", fs_struct_root_offset);
+    LOAD_CONSTANT("task_struct_nsproxy_offset", task_struct_nsproxy_offset);
+    LOAD_CONSTANT("nsproxy_mnt_ns_offset", nsproxy_mnt_ns_offset);
+    LOAD_CONSTANT("mnt_namespace_root_offset", mnt_namespace_root_offset);
+    LOAD_CONSTANT("mount_mnt_offset", mount_mnt_offset);
+    LOAD_CONSTANT("path_mnt_offset", path_mnt_offset);
+    LOAD_CONSTANT("path_dentry_offset", path_dentry_offset);
+    LOAD_CONSTANT("vfsmount_mnt_root_offset", vfsmount_mnt_root_offset);
+
+    void *task = (void *)bpf_get_current_task();
+
+    // root of the task
+    void *fs = NULL;
+    bpf_probe_read(&fs, sizeof(fs), task + task_struct_fs_offset);
+    if (!fs) {
+        return 1;
+    }
+    void *root_mnt = NULL;
+    void *root_dentry = NULL;
+    bpf_probe_read(&root_mnt, sizeof(root_mnt), fs + fs_struct_root_offset + path_mnt_offset);
+    bpf_probe_read(&root_dentry, sizeof(root_dentry), fs + fs_struct_root_offset + path_dentry_offset);
+
+    // root of its mount namespace
+    void *nsproxy = NULL;
+    bpf_probe_read(&nsproxy, sizeof(nsproxy), task + task_struct_nsproxy_offset);
+    if (!nsproxy) {
+        return 1;
+    }
+    void *mnt_ns = NULL;
+    bpf_probe_read(&mnt_ns, sizeof(mnt_ns), nsproxy + nsproxy_mnt_ns_offset);
+    if (!mnt_ns) {
+        return 1;
+    }
+    void *ns_root = NULL;
+    bpf_probe_read(&ns_root, sizeof(ns_root), mnt_ns + mnt_namespace_root_offset);
+    if (!ns_root) {
+        return 1;
+    }
+    void *ns_root_mnt = ns_root + mount_mnt_offset;
+    void *ns_root_dentry = NULL;
+    bpf_probe_read(&ns_root_dentry, sizeof(ns_root_dentry), ns_root_mnt + vfsmount_mnt_root_offset);
+
+    return root_mnt != ns_root_mnt || root_dentry != ns_root_dentry;
+}
+
 // open_discarded_by_inode applies the inode discarders the dentry resolver applies while it walks: on the file and on
 // its first 3 parents.
 static __always_inline int open_discarded_by_inode(struct syscall_cache_t *syscall) {
@@ -267,8 +318,20 @@ static __always_inline int resolve_open_dpath(ctx_t *ctx, struct syscall_cache_t
         return 0;
     }
 
+    // the cgroup resolver looks up the dentries of the cgroupfs directories in the pathnames map
+    if (syscall->state == INTERNAL || is_cgroup2fs(syscall->open.dentry)) {
+        return 0;
+    }
+
+    // bpf_d_path resolves the path from the root of the task, which a chroot changes
+    if (is_current_chrooted()) {
+        return 0;
+    }
+
     u64 pid_tgid = bpf_get_current_pid_tgid();
     if (is_activity_dump_running(ctx, pid_tgid >> 32, bpf_ktime_get_ns(), syscall->type)) {
+        // for the dentry resolver not to take another token of the rate limiter
+        syscall->resolver.flags |= RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING;
         return 0;
     }
 

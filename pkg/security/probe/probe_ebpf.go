@@ -3448,7 +3448,7 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			// bpf_d_path is allowed from security_file_open since kernel 5.11
 			Name:  "open_dpath_enabled",
-			Value: utils.BoolTouint64(p.useFentry && p.kernelVersion.Code >= kernel.Kernel5_11),
+			Value: utils.BoolTouint64(p.isOpenDPathSupported()),
 		},
 		manager.ConstantEditor{
 			Name:  "do_dentry_open_without_inode",
@@ -4287,6 +4287,30 @@ func (p *EBPFProbe) GetConstantFetcherStatus() *constantfetch.ConstantFetcherSta
 	return p.constantOffsets
 }
 
+// isOpenDPathSupported reports whether the opens can resolve their path with bpf_d_path: in fentry mode, with the
+// offsets telling a chrooted task
+func (p *EBPFProbe) isOpenDPathSupported() bool {
+	if !p.useFentry || p.kernelVersion.Code < kernel.Kernel5_11 || p.constantOffsets == nil {
+		return false
+	}
+	for _, name := range []string{
+		constantfetch.OffsetNameTaskStructFs,
+		constantfetch.OffsetNameFsStructRoot,
+		constantfetch.OffsetNameTaskStructNsproxy,
+		constantfetch.OffsetNameNsproxyMntNs,
+		constantfetch.OffsetNameMntNamespaceRoot,
+		constantfetch.OffsetNameMountMnt,
+		constantfetch.OffsetNamePathMnt,
+		constantfetch.OffsetNamePathDentry,
+		constantfetch.OffsetNameVfsmountMntRoot,
+	} {
+		if !p.constantOffsets.IsPresent(name) {
+			return false
+		}
+	}
+	return true
+}
+
 func appendOffsetofRequest(constantFetcher constantfetch.ConstantFetcher, name string, structName string, memberName string) {
 	constantFetcher.AppendOffsetofRequestWithFallbacks(name, constantfetch.TypeFieldPair{
 		TypeName:  structName,
@@ -4340,6 +4364,15 @@ func AppendProbeRequestsToFetcher(constantFetcher constantfetch.ConstantFetcher,
 	}
 
 	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameNsproxyMntNs, "struct nsproxy", "mnt_ns")
+
+	// the paths resolved with bpf_d_path, in fentry mode, are relative to the root of the task: these offsets tell a
+	// task whose root isn't the one of its mount namespace
+	if kv.Code >= kernel.Kernel5_11 {
+		appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameTaskStructFs, "struct task_struct", "fs")
+		appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameFsStructRoot, "struct fs_struct", "root")
+		appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameMntNamespaceRoot, "struct mnt_namespace", "root")
+		appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameMountMnt, "struct mount", "mnt")
+	}
 	appendOffsetofRequest(constantFetcher, constantfetch.OffsetNameNsproxyNetNs, "struct nsproxy", "net_ns")
 
 	// setns namespace IDs. They are read through struct ns_common, so on older kernels the pointers
