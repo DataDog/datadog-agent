@@ -36,6 +36,33 @@ func TestNewPodUnmarshallerIsolation(t *testing.T) {
 	assert.Equal(t, 1, podList.ExpiredCount)
 }
 
+// TestSpecHostNamespaces checks that hostUsers keeps unset apart from false:
+// Kubernetes reads an unset hostUsers as true.
+func TestSpecHostNamespaces(t *testing.T) {
+	pu := NewPodUnmarshaller()
+
+	data := []byte(`{"items":[
+		{"spec":{"hostNetwork":true,"hostPID":true,"hostIPC":true,"hostUsers":false},"status":{"phase":"Running"}},
+		{"spec":{},"status":{"phase":"Running"}}
+	]}`)
+	var podList PodList
+	require.NoError(t, pu.Unmarshal(data, &podList))
+	require.Len(t, podList.Items, 2)
+
+	withHostNamespaces := podList.Items[0].Spec
+	assert.True(t, withHostNamespaces.HostNetwork)
+	assert.True(t, withHostNamespaces.HostPID)
+	assert.True(t, withHostNamespaces.HostIPC)
+	require.NotNil(t, withHostNamespaces.HostUsers)
+	assert.False(t, *withHostNamespaces.HostUsers)
+
+	unset := podList.Items[1].Spec
+	assert.False(t, unset.HostNetwork)
+	assert.False(t, unset.HostPID)
+	assert.False(t, unset.HostIPC)
+	assert.Nil(t, unset.HostUsers)
+}
+
 // metadataJSON returns a JSON object with n entries keyed prefix00000 and up,
 // written in descending key order.
 func metadataJSON(prefix string, n int) string {

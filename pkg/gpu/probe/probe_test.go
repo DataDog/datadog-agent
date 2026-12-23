@@ -73,7 +73,7 @@ func (s *probeTestSuite) getProbe() *Probe {
 	nvmltestutil.SetupMockNVML(t)
 	deps := ProbeDependencies{
 		EBPFConfig:     ebpfCfg,
-		ProcessMonitor: consumerstestutil.NewTestProcessConsumer(t),
+		ProcessMonitor: consumerstestutil.SharedTestProcessConsumer(t),
 		WorkloadMeta:   testutil.GetWorkloadMetaMock(t),
 		Telemetry:      testutil.GetTelemetryMock(t),
 	}
@@ -378,7 +378,7 @@ func BenchmarkProbeEventProcessing(b *testing.B) {
 	nvmltestutil.SetupMockNVML(b)
 	deps := ProbeDependencies{
 		EBPFConfig:     ebpfCfg,
-		ProcessMonitor: consumerstestutil.NewTestProcessConsumer(b),
+		ProcessMonitor: consumerstestutil.SharedTestProcessConsumer(b),
 		WorkloadMeta:   testutil.GetWorkloadMetaMock(b),
 		Telemetry:      testutil.GetTelemetryMock(b),
 	}

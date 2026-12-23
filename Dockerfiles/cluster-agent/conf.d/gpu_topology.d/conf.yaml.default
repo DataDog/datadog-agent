@@ -2,7 +2,7 @@
 ## GPUs of the nodes of each Kueue ResourceFlavor with a topologyName, and of
 ## each KAI Scheduler node pool, are used across the levels of their Kueue or
 ## KAI Topology (block, rack, host...). It is only scheduled when
-## gpu_topology.enabled and cluster_agent.kueue.enabled or
+## gpu.schedulers.topology.enabled and cluster_agent.kueue.enabled or
 ## cluster_agent.kai_scheduler.enabled are set, through the _gpu_topology
 ## autodiscovery identifier. Only the leader of the Cluster Agent sends
 ## metrics, so leader_election is required.

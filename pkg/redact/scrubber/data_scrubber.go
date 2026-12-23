@@ -188,8 +188,9 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 					// password 1234 password ******
 					nextReplacementIndex := index + 1
 					if nextReplacementIndex < len(newCmdline) {
+						// the loop reads the value as a key too, so in --password --api_key KEY, KEY
+						// is hidden
 						wordReplacesIndexes = append(wordReplacesIndexes, nextReplacementIndex)
-						index++
 					}
 					break
 				}
