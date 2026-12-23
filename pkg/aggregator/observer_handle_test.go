@@ -78,11 +78,19 @@ func (h *recordingHandle) ObserveLog(_ observer.LogView) {}
 
 // recordingComponent wraps a recordingHandle as an observer.Component.
 type recordingComponent struct {
-	handle *recordingHandle
+	handle  *recordingHandle
+	sources []string
+	handles []*recordingHandle
 }
 
-func (c *recordingComponent) GetHandle(_ string) observer.Handle {
-	return c.handle
+func (c *recordingComponent) GetHandle(name string) observer.Handle {
+	c.sources = append(c.sources, name)
+	if c.handle != nil {
+		return c.handle
+	}
+	h := &recordingHandle{}
+	c.handles = append(c.handles, h)
+	return h
 }
 
 func (c *recordingComponent) DumpMetrics(_ string) error {
@@ -358,6 +366,37 @@ func TestSetObserverReportingEventsGateOn(t *testing.T) {
 	demux.aggregator.mu.Unlock()
 	require.NotNil(t, cs)
 	assert.Same(t, comp.handle, cs.observerHandle, "CheckSampler handle should be wired when an observer gate is on")
+}
+
+func TestSetObserverAllocatesPerWorkerDogStatsDHandles(t *testing.T) {
+	opts := demuxTestOptions()
+	deps := createDemultiplexerAgentTestDeps(t)
+	demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
+
+	cfg := pkgconfigsetup.Datadog()
+	cfg.Set("anomaly_detection.reporting.events.enabled", true, model.SourceAgentRuntime)
+	t.Cleanup(func() {
+		cfg.Set("anomaly_detection.reporting.events.enabled", false, model.SourceAgentRuntime)
+	})
+
+	comp := &recordingComponent{}
+	demux.SetObserver(comp)
+
+	expectedWorkers := len(demux.statsd.workers) + len(demux.statsd.noAggStreamWorkers)
+	require.Len(t, comp.handles, expectedWorkers+1)
+	seen := make(map[observer.Handle]struct{}, len(comp.handles))
+	for _, w := range demux.statsd.workers {
+		require.NotNil(t, w.sampler.observerHandle)
+		_, dup := seen[w.sampler.observerHandle]
+		assert.False(t, dup, "each DogStatsD worker must receive its own handle")
+		seen[w.sampler.observerHandle] = struct{}{}
+	}
+	for _, w := range demux.statsd.noAggStreamWorkers {
+		require.NotNil(t, w.observerHandle)
+		_, dup := seen[w.observerHandle]
+		assert.False(t, dup, "each no-aggregation worker must receive its own handle")
+		seen[w.observerHandle] = struct{}{}
+	}
 }
 
 // TestCheckSamplerObserverHandle verifies that ObserveMetric is called for each

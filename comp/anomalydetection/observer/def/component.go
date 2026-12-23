@@ -18,6 +18,8 @@ import severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection
 type Component interface {
 	// GetHandle returns a lightweight handle for a named source.
 	// The source name is used to identify where observations originate.
+	// Each Handle is owned by one caller goroutine; concurrent producers must
+	// each call GetHandle(name) to obtain their own handle.
 	GetHandle(name string) Handle
 
 	// DumpMetrics writes all stored metrics to the specified file (for debugging).
