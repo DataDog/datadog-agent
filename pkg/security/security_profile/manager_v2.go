@@ -820,7 +820,6 @@ func (m *ManagerV2) persistAllProfilesLocal() {
 	}
 }
 
-// persistProfile encodes and persists a single profile to all configured storage backends
 // capabilitiesMonitored reports whether profiles record every capability their
 // workloads use. Without the capable and netlink_capable hooks, the checks
 // against the initial user namespace are not recorded, which reads like a
@@ -834,6 +833,7 @@ func (m *ManagerV2) capabilitiesMonitored() bool {
 		m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.CapabilitiesEventType)
 }
 
+// persistProfile encodes and persists a single profile to all configured storage backends
 func (m *ManagerV2) persistProfile(p *profile.Profile) error {
 	return m.persistProfileWithOptions(p, false, true)
 }
@@ -841,11 +841,12 @@ func (m *ManagerV2) persistProfile(p *profile.Profile) error {
 func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
 	enabled := p.IsEnabled()
 
-	// Group sibling files into patterns before encoding, even in
-	// directories below the insert-time fan-out threshold.
-	p.SetCapabilitiesMonitoring(m.capabilitiesMonitored())
+	capabilitiesMonitored := m.capabilitiesMonitored()
 
 	p.Lock()
+	p.CapabilitiesMonitoring = capabilitiesMonitored
+	// Group sibling files into patterns before encoding, even in
+	// directories below the insert-time fan-out threshold.
 	if p.ActivityTree != nil {
 		p.FinalizePatternsLocked()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())

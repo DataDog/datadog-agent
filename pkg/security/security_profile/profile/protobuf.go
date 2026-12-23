@@ -299,16 +299,17 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.Se
 
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
-		Host:                 p.Header.Host,
-		Service:              p.serviceForImageTagLocked(imageTag),
-		Source:               p.Header.Source,
-		Metadata:             mtdt.ToProto(&metadata),
-		Tags:                 tags,
-		Tree:                 activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		Mounts:               activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
-		UnattributedActivity: activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
-		Syscalls:             syscalls,
+		Host:                   p.Header.Host,
+		Service:                p.serviceForImageTagLocked(imageTag),
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&metadata),
+		Tags:                   tags,
+		Tree:                   activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
+		Syscalls:               syscalls,
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
 	}
 
 	return pad

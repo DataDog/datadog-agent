@@ -179,14 +179,6 @@ func (p *Profile) IsEnabled() bool {
 	return p.isEnabled
 }
 
-// SetCapabilitiesMonitoring sets whether the capability nodes of the tree
-// were recorded with capabilities monitoring fully working.
-func (p *Profile) SetCapabilitiesMonitoring(monitored bool) {
-	p.Lock()
-	defer p.Unlock()
-	p.CapabilitiesMonitoring = monitored
-}
-
 // SaveSecurityContext stores sc under key. Zero-value keys and nil values
 // are dropped. Last write wins per key.
 func (p *Profile) SaveSecurityContext(key securitycontext.Key, sc *securitycontext.SecurityContext) {
