@@ -111,42 +111,14 @@ func (s *gpuMokkaK8sSuite) TestMockGPUAllocationTags() {
 	podName := strings.ToLower("gpu-sleeper-" + common.RandString(5))
 	podRunningSince := startGPUPod(&s.BaseSuite, podName, 1)
 
-	stdout, stderr, err := s.Env().KubernetesCluster.KubernetesClient.PodExec(jobNamespace, podName, "main", []string{"printenv", "NVIDIA_VISIBLE_DEVICES"})
-	s.Require().NoError(err, "failed to read the allocated GPU: %s", stderr)
-	allocatedUUID := strings.ToLower(strings.TrimSpace(stdout))
-	s.Require().NotEmpty(allocatedUUID, "the device plugin did not set NVIDIA_VISIBLE_DEVICES")
-	s.Require().NotContains(allocatedUUID, ",", "the pod requested one GPU but got %s", allocatedUUID)
-	s.T().Logf("GPU allocated to %s: %s", podName, allocatedUUID)
+	allocatedUUID := readAllocatedGPU(&s.BaseSuite, jobNamespace, podName, "main")
 
 	podTags := []string{"pod_name:" + podName, "kube_namespace:" + jobNamespace, "kube_container_name:main"}
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		metrics, err := s.caps.FakeIntake().Client().FilterMetrics("gpu.core.limit")
-		if !assert.NoError(c, err) {
-			return
-		}
-
-		// Every GPU must have reported since the pod started, so that a missing series of another
-		// GPU can't hide misplaced pod tags.
-		reportedUUIDs := make(map[string]struct{})
-		var allocatedWithPodTags []*aggregator.MetricSeries
-		for _, metric := range metrics {
-			uuid := tagValue(metric.GetTags(), "gpu_uuid")
-			// A series without gpu_uuid is not a real GPU and must not count towards the GPUs that reported.
-			if uuid == "" || !hasPointSince(metric, podRunningSince) {
-				continue
-			}
-			reportedUUIDs[uuid] = struct{}{}
-			if !hasTags(metric.GetTags(), podTags) {
-				continue
-			}
-			if assert.Equal(c, allocatedUUID, uuid, "the pod tags are on a GPU that was not allocated to it: %v", metric.GetTags()) {
-				allocatedWithPodTags = append(allocatedWithPodTags, metric)
-			}
-		}
-		assert.Len(c, reportedUUIDs, mokkaT4GPUCount, "not every GPU reported gpu.core.limit since the pod started: %v", reportedUUIDs)
-		if assert.NotEmpty(c, allocatedWithPodTags, "no gpu.core.limit of the allocated GPU %s with the pod tags %v", allocatedUUID, podTags) {
-			assertMetricsHaveExpectedTagKeys(c, allocatedWithPodTags, mandatoryMetricTags, "gpu.core.limit")
-		}
+		require.NoError(c, err)
+		allocated := allocatedGPUSeries(c, metrics, allocatedUUID, podRunningSince, podTags)
+		assertMetricsHaveExpectedTagKeys(c, allocated, mandatoryMetricTags, "gpu.core.limit")
 	}, 5*time.Minute, 10*time.Second)
 }
 
@@ -181,18 +153,35 @@ func startGPUPod(s *e2e.BaseSuite[environments.Kubernetes], podName string, gpus
 		_ = kubeClient.CoreV1().Pods(jobNamespace).Delete(context.Background(), podName, metav1.DeleteOptions{})
 	})
 
-	// Fatal on timeout: the callers' metric checks only consider points since runningSince, so a
-	// zero value would let them pass on points from before the pod.
-	var runningSince int64
-	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+	_, runningSince := waitForRunningContainer(s, func(c *assert.CollectT) *corev1.Pod {
 		p, err := kubeClient.CoreV1().Pods(jobNamespace).Get(ctx, podName, metav1.GetOptions{})
 		require.NoError(c, err)
-		require.Equal(c, corev1.PodRunning, p.Status.Phase, "GPU pod %s is not running: %s", podName, podStartDiagnostics(ctx, kubeClient, p))
+		return p
+	}, 3*time.Minute)
+	return runningSince
+}
+
+// waitForRunningContainer waits until the pod returned by getPod runs its first container, and
+// returns the pod name and the Unix time the container started at. getPod fails the attempt
+// through c while the pod does not exist yet. The reference time comes from the kubelet on the VM,
+// and not from the test machine's clock, because the Agent timestamps its points with the VM clock
+// too. Fatal on timeout: the callers' metric checks only consider points since that time, so a
+// zero value would let them pass on points from before the pod.
+func waitForRunningContainer(s *e2e.BaseSuite[environments.Kubernetes], getPod func(c *assert.CollectT) *corev1.Pod, timeout time.Duration, msgAndArgs ...interface{}) (string, int64) {
+	ctx := context.Background()
+	kubeClient := s.Env().KubernetesCluster.Client()
+
+	var podName string
+	var runningSince int64
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		p := getPod(c)
+		require.Equal(c, corev1.PodRunning, p.Status.Phase, "GPU pod %s is not running: %s", p.Name, podStartDiagnostics(ctx, kubeClient, p))
 		require.NotEmpty(c, p.Status.ContainerStatuses, "no container status yet")
 		require.NotNil(c, p.Status.ContainerStatuses[0].State.Running, "the container is not running yet")
+		podName = p.Name
 		runningSince = p.Status.ContainerStatuses[0].State.Running.StartedAt.Unix()
-	}, 3*time.Minute, 5*time.Second)
-	return runningSince
+	}, timeout, 5*time.Second, msgAndArgs...)
+	return podName, runningSince
 }
 
 // tagValue returns the value of the tag key, or an empty string.

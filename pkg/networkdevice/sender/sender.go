@@ -19,11 +19,15 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// timestampExpiration defines the expiration time for timestamps
-// to ensure we continue to send metrics even if the timestamp is not updated
-// for a long time. This is useful for devices that may not update their
-// metrics frequently.
-const timestampExpiration = 6 * time.Hour
+// TimestampExpiration is how long a sent timestamp is kept before it expires, to ensure
+// we continue to send metrics even if the timestamp is not updated for a long time. This
+// is useful for devices that may not update their metrics frequently. Integrations that
+// skip entries older than this, so an expired timestamp is not admitted again, read it
+// from here.
+const TimestampExpiration = 6 * time.Hour
+
+// timestampExpiration is the expiration used within this package.
+const timestampExpiration = TimestampExpiration
 
 // TimeNow useful for mocking
 var TimeNow = time.Now

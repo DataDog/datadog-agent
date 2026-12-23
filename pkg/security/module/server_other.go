@@ -32,6 +32,12 @@ func (a *APIServer) fillStatusPlatform(_ *api.Status) error {
 	return nil
 }
 
-func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
+func (a *SBOMAPIServer) collectSBOMS() usageReplayer {
 	return nil
+}
+
+// servesUsage reports whether the server sends the runtime usage of packages,
+// which it does on Linux alone.
+func (a *SBOMAPIServer) servesUsage() bool {
+	return false
 }

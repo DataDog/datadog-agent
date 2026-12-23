@@ -21,13 +21,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	privatebundles "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles"
 	networkdevices "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/remoteaction/networkdevices"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	testopms "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -105,7 +106,7 @@ func TestWorkflowTaskExecutorPrepareTaskPreservesDequeueMetadataAndResolvesCrede
 	credentialResolver := &fakeCredentialResolver{credential: credential}
 	executor := &WorkflowTaskExecutor{
 		registry:     &privatebundles.Registry{Bundles: map[string]types.Bundle{"signed-bundle": &fakeBundle{action: &recordingAction{}}}},
-		config:       &config.Config{ActionsAllowlist: map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}},
+		config:       newTaskConfig(t, map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}, 0),
 		taskVerifier: verifier,
 		resolver:     credentialResolver,
 		ledger:       newTaskLedger("", nil),
@@ -153,7 +154,7 @@ func TestWorkflowTaskExecutorPrepareTaskReturnsUnwrappedTaskWhenCredentialResolu
 	verifier := &fakeTaskVerifier{unwrappedTask: unwrappedTask}
 	executor := &WorkflowTaskExecutor{
 		registry:     &privatebundles.Registry{Bundles: map[string]types.Bundle{"signed-bundle": &fakeBundle{action: &recordingAction{}}}},
-		config:       &config.Config{ActionsAllowlist: map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}},
+		config:       newTaskConfig(t, map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}, 0),
 		taskVerifier: verifier,
 		resolver:     &fakeCredentialResolver{err: resolveErr},
 	}
@@ -175,7 +176,7 @@ func TestWorkflowTaskExecutorPrepareTaskRefusesAlreadyAcceptedTask(t *testing.T)
 		unwrappedTask.Data.Attributes.ExpirationTime = time.Now().Add(time.Hour)
 		return &WorkflowTaskExecutor{
 			registry:     &privatebundles.Registry{Bundles: map[string]types.Bundle{"signed-bundle": &fakeBundle{action: &recordingAction{}}}},
-			config:       &config.Config{ActionsAllowlist: map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}},
+			config:       newTaskConfig(t, map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}, 0),
 			taskVerifier: &fakeTaskVerifier{unwrappedTask: unwrappedTask},
 			resolver:     &fakeCredentialResolver{},
 			ledger:       newTaskLedger(ledgerDir, nil),
@@ -206,7 +207,7 @@ func TestWorkflowTaskExecutorPrepareTaskDoesNotRecordTaskRefusedEarlier(t *testi
 	resolver := &fakeCredentialResolver{err: errors.New("credential resolution failed")}
 	executor := &WorkflowTaskExecutor{
 		registry:     &privatebundles.Registry{Bundles: map[string]types.Bundle{"signed-bundle": &fakeBundle{action: &recordingAction{}}}},
-		config:       &config.Config{ActionsAllowlist: map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}},
+		config:       newTaskConfig(t, map[string]sets.Set[string]{"signed-bundle": sets.New("signed-action")}, 0),
 		taskVerifier: &fakeTaskVerifier{unwrappedTask: unwrappedTask},
 		resolver:     resolver,
 		ledger:       newTaskLedger(t.TempDir(), nil),
@@ -230,10 +231,8 @@ func TestWorkflowTaskExecutorEnforcesAuthoredScriptAllowlist(t *testing.T) {
 		registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
 			bundleID: &fakeBundle{action: action},
 		}},
-		config: &config.Config{
-			ActionsAllowlist: map[string]sets.Set[string]{},
-			MetricsClient:    &statsd.NoOpClient{},
-		},
+		config:        newTaskConfig(t, nil, 0),
+		metricsClient: &statsd.NoOpClient{},
 	}
 	task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
 	prepared := &PreparedWorkflowTask{Task: task}
@@ -242,7 +241,7 @@ func TestWorkflowTaskExecutorEnforcesAuthoredScriptAllowlist(t *testing.T) {
 	require.ErrorContains(t, err, "not allowlisted")
 	assert.False(t, action.called)
 
-	executor.config.ActionsAllowlist[bundleID] = sets.New(actionName)
+	executor.config = newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0)
 	output, err := executor.RunTask(context.Background(), prepared)
 	require.NoError(t, err)
 	assert.Equal(t, "executed", output)
@@ -283,10 +282,8 @@ func TestWorkflowTaskExecutorRoutesNativeExecutionFQN(t *testing.T) {
 				registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
 					publicBundle: nativeBundle,
 				}},
-				config: &config.Config{
-					ActionsAllowlist: map[string]sets.Set[string]{publicBundle: sets.New(actionName)},
-					MetricsClient:    &statsd.NoOpClient{},
-				},
+				config:        newTaskConfig(t, map[string]sets.Set[string]{publicBundle: sets.New(actionName)}, 0),
+				metricsClient: &statsd.NoOpClient{},
 			}
 			task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
 			task.Data.Attributes.ExecutionFQN = tt.executionFQN
@@ -343,11 +340,9 @@ func TestWorkflowTaskExecutorRoutesNewPublicActionToAuthoredScript(t *testing.T)
 			}}
 			require.Nil(t, registry.GetBundle(publicBundle))
 			executor := &WorkflowTaskExecutor{
-				registry: registry,
-				config: &config.Config{
-					ActionsAllowlist: tt.allowlist,
-					MetricsClient:    &statsd.NoOpClient{},
-				},
+				registry:      registry,
+				config:        newTaskConfig(t, tt.allowlist, 0),
+				metricsClient: &statsd.NoOpClient{},
 			}
 			task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
 			task.Data.Attributes.ExecutionFQN = executionFQN
@@ -378,7 +373,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 		DequeueTaskFn: func(_ context.Context) (*types.Task, time.Duration, error) {
 			return dequeuedTask, 0, nil
 		},
-		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string) error {
+		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string, _ *types.SystemsOutput) error {
 			assert.Equal(t, "wrapper-task", taskID)
 			assert.Equal(t, "job-id", jobID)
 			assert.Equal(t, "wrapper-bundle.wrapper-action", actionFQN)
@@ -389,13 +384,9 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 		},
 	}
 	runner := &WorkflowRunner{
-		config: &config.Config{
-			LoopInterval: time.Hour,
-			MaxAttempts:  1,
-		},
+		pollInterval:    time.Hour,
 		opmsClient:      opmsClient,
 		taskExecutor:    &WorkflowTaskExecutor{taskVerifier: &fakeTaskVerifier{err: verifyErr}},
-		sem:             make(chan struct{}, 1),
 		shutdownChannel: shutdown,
 	}
 	done := make(chan struct{})
@@ -418,7 +409,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 
 func TestWorkflowRunner_StartHeartbeat_StopsOnJobNotFound(t *testing.T) {
 	runner := &WorkflowRunner{
-		config: &config.Config{HeartbeatInterval: 10 * time.Millisecond},
+		heartbeatInterval: 10 * time.Millisecond,
 		opmsClient: &testopms.FakeOpmsClient{
 			HeartbeatFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string) error {
 				return opms.ErrJobNotFound
@@ -467,12 +458,12 @@ func TestPrepareTaskRejectsActionBeforeResolvingCredentials(t *testing.T) {
 			unwrapped := newWorkflowTask("signed-task", "com.datadoghq.mongodb", "find", "")
 			executor := &WorkflowTaskExecutor{
 				registry:     &privatebundles.Registry{Bundles: map[string]types.Bundle{"com.datadoghq.mongodb": test.bundle}},
-				config:       &config.Config{ActionsAllowlist: map[string]sets.Set[string]{"com.datadoghq.http": sets.New("sendRequest")}},
+				config:       newTaskConfig(t, map[string]sets.Set[string]{"com.datadoghq.http": sets.New("sendRequest")}, 0),
 				taskVerifier: &fakeTaskVerifier{unwrappedTask: unwrapped},
 				resolver:     credentialResolver,
 			}
 			if test.allowed {
-				executor.config.ActionsAllowlist["com.datadoghq.mongodb"] = sets.New("find")
+				executor.config = newTaskConfig(t, map[string]sets.Set[string]{"com.datadoghq.http": sets.New("sendRequest"), "com.datadoghq.mongodb": sets.New("find")}, 0)
 			}
 			prepared, failureTask, err := executor.PrepareTask(context.Background(), newWorkflowTask("wrapper", "com.datadoghq.http", "sendRequest", "job-id"))
 			require.ErrorContains(t, err, test.wantError)
@@ -509,24 +500,6 @@ func (l *executionLogger) record(level, message string, fields []log.Field) {
 		entry[field.Key] = field.Value
 	}
 	l.entries = append(l.entries, executionLogEntry{level: level, message: message, fields: entry})
-}
-
-func TestWorkflowTaskExecutorExecutionReporting(t *testing.T) {
-	const bundleID = "com.datadoghq.test"
-	action := &recordingAction{report: func(ctx context.Context) {
-		observability.SetExecutionDetails(ctx, "execution", log.String("package_version", "1.2.3"))
-	}}
-	executor := &WorkflowTaskExecutor{
-		registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{bundleID: &fakeBundle{action: action}}},
-		config:   &config.Config{ActionsAllowlist: map[string]sets.Set[string]{bundleID: sets.New("test")}, MetricsClient: &statsd.NoOpClient{}},
-	}
-	logger := &executionLogger{}
-	task := newWorkflowTask("task-id", bundleID, "test", "job-id")
-	output, err := executor.RunTask(log.ContextWithLogger(context.Background(), logger), &PreparedWorkflowTask{Task: task})
-	require.NoError(t, err)
-	require.Equal(t, "executed", output)
-	require.Len(t, logger.entries, 2, "one shared start and one enriched completion")
-	require.Equal(t, "1.2.3", logger.entries[1].fields["package_version"])
 }
 
 func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *testing.T) {
@@ -570,16 +543,21 @@ func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *test
 			action := &recordingAction{report: func(ctx context.Context) {
 				deadline, hasDeadline = ctx.Deadline()
 			}}
+			ceiling := int32(0)
+			if tc.configTimeout != nil {
+				ceiling = *tc.configTimeout
+			}
 			executor := &WorkflowTaskExecutor{
 				registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
 					bundleID: &fakeBundle{action: action},
 				}},
-				config: &config.Config{
-					ActionsAllowlist:      map[string]sets.Set[string]{bundleID: sets.New(actionName)},
-					MetricsClient:         &statsd.NoOpClient{},
-					MaxTaskTimeoutSeconds: tc.configTimeout,
-					TaskTimeoutSeconds:    tc.defaultTimeout,
-				},
+				config: config.New(parconfigmock.New(map[string]any{
+					par.DefaultActionsEnabled: false,
+					par.ActionsAllowlist:      []string{bundleID + "." + actionName},
+					par.MaxTaskTimeoutSeconds: ceiling,
+					par.TaskTimeoutSeconds:    tc.defaultTimeout,
+				})),
+				metricsClient: &statsd.NoOpClient{},
 			}
 			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
 			if tc.taskTimeout != nil {
@@ -638,16 +616,21 @@ func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				ceiling := int32(0)
+				if tc.ceiling != nil {
+					ceiling = *tc.ceiling
+				}
 				executor := &WorkflowTaskExecutor{
 					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
 						bundleID: networkdevices.NewNetworkDevices(encryptioncontext.NewStore(), timeoutIPCClient{}),
 					}},
-					config: &config.Config{
-						ActionsAllowlist:      map[string]sets.Set[string]{bundleID: sets.New("connectivityCheck")},
-						MetricsClient:         &statsd.NoOpClient{},
-						TaskTimeoutSeconds:    60,
-						MaxTaskTimeoutSeconds: tc.ceiling,
-					},
+					config: config.New(parconfigmock.New(map[string]any{
+						par.DefaultActionsEnabled: false,
+						par.ActionsAllowlist:      []string{bundleID + ".connectivityCheck"},
+						par.TaskTimeoutSeconds:    60,
+						par.MaxTaskTimeoutSeconds: ceiling,
+					})),
+					metricsClient: &statsd.NoOpClient{},
 				}
 				task := newWorkflowTask("task-id", bundleID, "connectivityCheck", "job-id")
 				task.Data.Attributes.Inputs = map[string]interface{}{
@@ -685,6 +668,137 @@ func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
 					require.Empty(t, timeoutWarnings, "parent and input deadlines must not be logged as executor timeouts")
 				}
 			})
+		})
+	}
+}
+
+// newTaskConfig creates typed configuration for executor tests.
+func newTaskConfig(t *testing.T, allowlist map[string]sets.Set[string], timeout time.Duration) config.Config {
+	t.Helper()
+	fqns := []string{}
+	for bundle, actions := range allowlist {
+		for action := range actions {
+			fqns = append(fqns, bundle+"."+action)
+		}
+	}
+	return config.New(parconfigmock.New(map[string]any{
+		par.DefaultActionsEnabled: false,
+		par.ActionsAllowlist:      fqns,
+		par.TaskTimeoutSeconds:    int(timeout / time.Second),
+	}))
+}
+
+type failingAction struct {
+	err       error
+	sensitive bool
+}
+
+func (a *failingAction) Run(context.Context, *types.Task, *privateconnection.PrivateCredentials) (interface{}, error) {
+	return nil, a.err
+}
+
+func (a *failingAction) HasSensitiveErrors() bool { return a.sensitive }
+
+func TestWorkflowTaskExecutorOmitsSensitiveErrorsFromCompletionLog(t *testing.T) {
+	const (
+		bundleID   = "com.datadoghq.test"
+		actionName = "test"
+	)
+	scriptErr := errors.New("authored-script command failed with exit code 3; stderr: token=secret")
+	tests := []struct {
+		name      string
+		action    types.Action
+		wantLevel string
+		wantError error
+	}{
+		{name: "sensitive error is replaced", action: &failingAction{err: scriptErr, sensitive: true}, wantLevel: "warn", wantError: errSensitiveErrorOmitted},
+		{name: "other errors are logged", action: &failingAction{err: scriptErr}, wantLevel: "warn", wantError: scriptErr},
+		{name: "success stays a success", action: &failingAction{sensitive: true}, wantLevel: "info"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := &WorkflowTaskExecutor{
+				registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+					bundleID: &fakeBundle{action: tc.action},
+				}},
+				config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0),
+				metricsClient: &statsd.NoOpClient{},
+			}
+			logger := &executionLogger{}
+			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
+
+			_, err := executor.RunTask(log.ContextWithLogger(context.Background(), logger), &PreparedWorkflowTask{Task: task})
+
+			if tc.wantLevel == "warn" {
+				require.ErrorContains(t, err, "token=secret", "the task result keeps the original error")
+			} else {
+				require.NoError(t, err)
+			}
+			require.NotEmpty(t, logger.entries)
+			completion := logger.entries[len(logger.entries)-1]
+			assert.Equal(t, tc.wantLevel, completion.level)
+			if tc.wantError == nil {
+				assert.NotContains(t, completion.fields, "error")
+			} else {
+				assert.Equal(t, tc.wantError, completion.fields["error"])
+			}
+		})
+	}
+}
+
+type systemsOutputAction struct {
+	err error
+}
+
+func (a *systemsOutputAction) Run(_ context.Context, task *types.Task, _ *privateconnection.PrivateCredentials) (interface{}, error) {
+	if task.SystemsOutput() == nil {
+		return nil, errors.New("the runner must send the systems output")
+	}
+	task.SystemsOutput().SealedOAuth2Tokens = []byte("sealed-tokens")
+	return "executed", a.err
+}
+
+func TestWorkflowRunnerPublishesSystemsOutput(t *testing.T) {
+	const bundleID, actionName = "com.datadoghq.http", "request"
+	for _, test := range []struct {
+		name      string
+		actionErr error
+	}{
+		{name: "success"},
+		{name: "failure", actionErr: errors.New("request failed")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var successTokens, failureTokens []byte
+			runner := &WorkflowRunner{
+				heartbeatInterval: time.Hour,
+				opmsClient: &testopms.FakeOpmsClient{
+					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _ string, output *types.SystemsOutput) error {
+						successTokens = output.GetSealedOAuth2Tokens()
+						return nil
+					},
+					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _ string, output *types.SystemsOutput) error {
+						failureTokens = output.GetSealedOAuth2Tokens()
+						return nil
+					},
+				},
+				taskExecutor: &WorkflowTaskExecutor{
+					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+						bundleID: &fakeBundle{action: &systemsOutputAction{err: test.actionErr}},
+					}},
+					config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0),
+					metricsClient: &statsd.NoOpClient{},
+				},
+			}
+
+			runner.handleTask(context.Background(), &PreparedWorkflowTask{Task: newWorkflowTask("task-id", bundleID, actionName, "job-id")})
+
+			if test.actionErr == nil {
+				assert.Equal(t, []byte("sealed-tokens"), successTokens)
+				assert.Empty(t, failureTokens)
+			} else {
+				assert.Empty(t, successTokens)
+				assert.Equal(t, []byte("sealed-tokens"), failureTokens)
+			}
 		})
 	}
 }

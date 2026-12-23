@@ -92,41 +92,46 @@ def _ref_target(value_node):
     return None
 
 
-def _locate_physical(top_file, parts):
-    """Return ``(physical_file, line_1based)`` for the dotted *parts*, or None.
+def locate_composed(top_file, parts):
+    """Return ``(physical_file, key_node, value_node)`` for the dotted *parts*, or None.
 
     Walks the composed node tree under each level's ``properties``. When a
     matched value is a ``$ref`` node and there are more parts to consume, the
-    walk follows the ref into the sibling sub-file. When the ``$ref`` node is
-    itself the final part (a bare split section), the reported line is the
-    ``$ref:`` entry line in the current file (per Q4).
+    walk follows the ref into the sibling sub-file.
     """
     node = _compose(top_file)
     current_file = top_file
-    line = None
+    entry = None
 
     for i, part in enumerate(parts):
-        props = _mapping_get(node, "properties")
-        entry = _mapping_entry(props, part)
+        entry = _mapping_entry(_mapping_get(node, "properties"), part)
         if entry is None:
             return None
-        key_node, value_node = entry
-        line = key_node.start_mark.line + 1
-
+        value_node = entry[1]
         ref = _ref_target(value_node)
         if ref is not None and i < len(parts) - 1:
             # Cross into the referenced sub-file; its root is the section node.
             current_file = os.path.join(os.path.dirname(current_file), ref)
             node = _compose(current_file)
-        elif ref is not None:
-            # Bare split section: report the $ref entry line, not the key line.
-            ref_key_node = value_node.value[0][0]
-            line = ref_key_node.start_mark.line + 1
-            node = value_node
         else:
             node = value_node
 
-    return current_file, line
+    return current_file, entry[0], entry[1]
+
+
+def _locate_physical(top_file, parts):
+    """Return ``(physical_file, line_1based)`` for the dotted *parts*, or None.
+
+    When the node is a ``$ref`` (a bare split section), the reported line is the
+    ``$ref:`` entry line in the current file (per Q4).
+    """
+    located = locate_composed(top_file, parts)
+    if located is None:
+        return None
+    current_file, key_node, value_node = located
+    if _ref_target(value_node) is not None:
+        key_node = value_node.value[0][0]
+    return current_file, key_node.start_mark.line + 1
 
 
 # ---------------------------------------------------------------------------

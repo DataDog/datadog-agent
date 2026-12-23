@@ -122,7 +122,7 @@ func TestMultiLineParser_NoMarkerByteDecoration_Property(t *testing.T) {
 		n := rapid.IntRange(1, 8).Draw(t, "n")
 
 		p, h := newTestMultiLineParser(lineLimit)
-		for i := 0; i < n; i++ {
+		for range n {
 			content := string(rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef0123")),
 				0, 30,
@@ -250,7 +250,7 @@ func TestMultiLineParser_EmissionPropagatesLastInputFlag_Property(t *testing.T) 
 		nPartials := rapid.IntRange(0, 3).Draw(t, "nPartials")
 
 		p, h := newTestMultiLineParser(lineLimit)
-		for i := 0; i < nPartials; i++ {
+		for range nPartials {
 			sendLineParser(p, "a", true, false)
 		}
 		sendLineParser(p, "z", false /* terminator */, true /* upstream flag */)
@@ -303,7 +303,7 @@ func TestMultiLineParser_EarlierContributorFlagsLostWithinCycle_Property(t *test
 		p, h := newTestMultiLineParser(lineLimit)
 		// EARLIER contributors: IsPartial=true AND
 		// IsTruncated=true upstream.
-		for i := 0; i < nFlaggedEarlier; i++ {
+		for range nFlaggedEarlier {
 			sendLineParser(p, "a", true /* partial */, true /* upstream flagged */)
 		}
 		// TERMINATOR: IsPartial=false, IsTruncated=false.
@@ -387,7 +387,7 @@ func TestMultiLineParser_FlushDrainsBuffer_Property(t *testing.T) {
 		nPartials := rapid.IntRange(1, 4).Draw(t, "nPartials")
 
 		p, h := newTestMultiLineParser(lineLimit)
-		for i := 0; i < nPartials; i++ {
+		for range nPartials {
 			sendLineParser(p, "a", true /* partial */, false)
 		}
 		// No emission yet (all partial, no overflow).

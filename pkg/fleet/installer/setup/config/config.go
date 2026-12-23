@@ -176,8 +176,10 @@ type DatadogConfigInstaller struct {
 
 // DatadogConfigInstallerRegistry represents the configuration for the installer registry
 type DatadogConfigInstallerRegistry struct {
-	URL  string `yaml:"url,omitempty"`
-	Auth string `yaml:"auth,omitempty"`
+	URL      string `yaml:"url,omitempty"`
+	Auth     string `yaml:"auth,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
 // IntegrationConfig represents the configuration for an integration under conf.d/
@@ -343,6 +345,8 @@ type APMConfigurationDefault struct {
 	IastEnabled                   *bool   `yaml:"DD_IAST_ENABLED,omitempty"`
 	DataJobsEnabled               *bool   `yaml:"DD_DATA_JOBS_ENABLED,omitempty"`
 	DataJobsOpenLineageEnabled    *bool   `yaml:"DD_DATA_JOBS_OPENLINEAGE_ENABLED,omitempty"`
+	DataJobsSparkSpanLinksEnabled *bool   `yaml:"DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED,omitempty"`
+	DataJobsDatabricksIdleTimeout string  `yaml:"DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS,omitempty"`
 	AppsecScaEnabled              *bool   `yaml:"DD_APPSEC_SCA_ENABLED,omitempty"`
 	LogsCollectionEnabled         *bool   `yaml:"DD_APP_LOGS_COLLECTION_ENABLED,omitempty"`
 	RumEnabled                    *bool   `yaml:"DD_RUM_ENABLED,omitempty"`

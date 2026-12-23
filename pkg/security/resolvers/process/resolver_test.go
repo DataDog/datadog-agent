@@ -2080,10 +2080,8 @@ func TestApplyPendingOTelUpdates(t *testing.T) {
 
 		const iterations = 2000
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+		wg.Go(func() {
+			for i := range iterations {
 				resolver.enqueueOTelUpdate(otelTracerUpdate{
 					pid:   103,
 					entry: entry,
@@ -2098,9 +2096,9 @@ func TestApplyPendingOTelUpdates(t *testing.T) {
 					hasAttrKeys:   true,
 				})
 			}
-		}()
+		})
 
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			resolver.ApplyPendingOTelUpdates()
 			if tmeta := fork.GetProcessTracerMetadata(); !tmeta.IsZero() {
 				for k, v := range tmeta.Tags() {

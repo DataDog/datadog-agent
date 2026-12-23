@@ -31,6 +31,10 @@ CODEOWNERS_ORG_PREFIX = "@DataDog/"
 REPO_NAME_PREFIX = "github.com/DataDog/datadog-agent/"
 JOB_ENV_FILE_NAME = "job_env.txt"
 TAGS_FILE_NAME = "tags.txt"
+# rules_go (Bazel) names each <testsuite> "<import path>.<top-level test function>", unlike gotestsum
+# which names it "<import path>". Its testcase classname is only the last path element, so the
+# package path has to be recovered from the suite name.
+GO_TEST_FUNC_SUFFIX_RE = re.compile(r"\.(?:Test|Benchmark|Example|Fuzz)\w*$")
 
 
 def get_datadog_ci_command():
@@ -184,7 +188,9 @@ def split_junitxml(root_dir: Path, xml_path: Path, codeowners, flaky_failures, m
     flavor = flem.text if flem else AgentFlavor.base.name
 
     for suite in tree.iter("testsuite"):
-        path = suite.attrib["name"].replace(REPO_NAME_PREFIX, "", 1)
+        # Drop the test function suffix so that package-level CODEOWNERS entries match, e.g.
+        # "pkg/collector/corechecks/containerimage.TestProcessEvents" -> "pkg/collector/corechecks/containerimage"
+        path = GO_TEST_FUNC_SUFFIX_RE.sub("", suite.attrib["name"].replace(REPO_NAME_PREFIX, "", 1))
 
         bazel_cached = None
         suite_props = suite.find("properties")

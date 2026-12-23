@@ -26,7 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 )
@@ -76,18 +76,18 @@ func registrationServer(t *testing.T, workloadStatus int) (*httptest.Server, fun
 	}
 }
 
-func newRegistrationRunner(t *testing.T, srv *httptest.Server, wifOrg string, auth *delegatedauthmock.Mock) (*PrivateActionRunner, *parconfig.Config, *runnerkey.Key) {
+func newRegistrationRunner(t *testing.T, srv *httptest.Server, wifOrg string, auth *delegatedauthmock.Mock) (*PrivateActionRunner, *runnerIdentity, *runnerkey.Key) {
 	t.Helper()
 	identityKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	key, err := runnerkey.Generate()
 	require.NoError(t, err)
-	coreCfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{"delegated_auth.org_uuid": wifOrg})
+	coreCfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{"delegated_auth.org_uuid": wifOrg, par.RunnerURL: srv.URL})
 	runner := &PrivateActionRunner{coreConfig: coreCfg, logger: logmock.New(t)}
 	if auth != nil {
 		runner.delegatedAuth = auth
 	}
-	cfg := &parconfig.Config{APIBaseURL: srv.URL, OpmsRequestTimeout: 5000, OrgId: 1, RunnerId: "runner", PrivateKey: identityKey}
+	cfg := &runnerIdentity{orgID: 1, runnerID: "runner", privateKey: identityKey}
 	return runner, cfg, key
 }
 
@@ -115,7 +115,7 @@ func TestRegisterEncryptionKeyWithoutWIFDoesNothing(t *testing.T) {
 		return "", nil
 	}}
 	runner, cfg, key := newRegistrationRunner(t, srv, "", auth)
-	cfg.EncryptionKeyring = runnerkey.NewKeyring(key, nil)
+	cfg.encryptionKeyring = runnerkey.NewKeyring(key, nil)
 
 	runner.registerEncryptionKey(context.Background(), cfg)
 

@@ -33,7 +33,7 @@ The provided collector configs can be found in `otel/otel-flare/customer.cfg` an
 
 ### Environment variables
 
-The flare will collect all environment variables, and these can be found in `otel/otel-flare/environment.json`.
+The flare collects the environment variables that are safe to share, and these can be found in `otel/otel-flare/environment.json`: the ones bound to a setting of the Datadog configuration, except sensitive ones, and a few others that change how the collector runs, such as proxy and Go runtime settings. Other variables are left out, since they could hold secrets. See `FilterEnvironment` in `pkg/flare/common/environment.go`.
 
 ### Extension data
 
@@ -60,6 +60,6 @@ Contains extension (`dd-autoconfigured_debug_extensionz`), feature (`dd-autoconf
 
 The flare will collect the otel-agent logs which can be found in `logs/otel-agent.log`.
 
-### Raw data
+### Extension response
 
-The raw response can be found in `otel-response.json`. This corresponds to the data that is exposed at the datadog extensions port.
+`otel-response.json` holds the response of the extension, the data exposed at the datadog extension's port, with two differences: the environment only keeps the variables described in [Environment variables](#environment-variables), and the file is rebuilt by the Agent that writes the flare. A field this Agent's version doesn't know is left out, and a field the collector doesn't send shows its default value. The file is missing when the Agent can't parse the response.

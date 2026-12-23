@@ -8,6 +8,7 @@
 package trivy
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
 	dimage "github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/storage"
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -111,6 +113,19 @@ func TestScanDockerImageWithoutGraphDriver(t *testing.T) {
 	assert.ErrorIs(t, err, errSave)
 }
 
+// TestConvertDockerImageTempFileError checks that the error of a temporary
+// file the scan fails to create holds its cause.
+func TestConvertDockerImageTempFileError(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	imgMeta := &workloadmeta.ContainerImageMetadata{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+	}
+
+	_, cleanup, err := convertDockerImage(t.Context(), imageClient{}, imgMeta, sbom.ScanOptions{})
+	cleanup()
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
 // TestDirectScanMismatchedHistory checks that the direct scan of an image
 // whose history disagrees with its diff IDs reads the layers in place, where
 // it exported the image.
@@ -137,7 +152,7 @@ func TestDirectScanMismatchedHistory(t *testing.T) {
 	}
 	ctr := &fakeDockerContainer{image: img, fakeContainer: newFakeContainer(layers, imgMeta)}
 
-	report, err := NewCollectorForCLI().scanOverlayFS(t.Context(), []string{base, top}, ctr, imgMeta, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}})
+	report, err := NewCollectorForCLI().scanOverlayFS(t.Context(), []string{base, top}, ctr, imgMeta, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, noOpaqueDirs)
 	require.NoError(t, err)
 	assert.Equal(t, 0, exports)
 	var names []string
@@ -173,4 +188,40 @@ func TestScanDockerImageUnreadableLayer(t *testing.T) {
 	assert.Equal(t, "tarball", method)
 	assert.ErrorContains(t, err, "not enough disk space")
 	assert.NotErrorIs(t, err, errSave)
+}
+
+// TestDockerOpaqueDirs checks that the opaque directories of overlay2 layers
+// come from the tar-split metadata of the daemon's layer store.
+func TestDockerOpaqueDirs(t *testing.T) {
+	root := t.TempDir()
+	diffIDs := []digest.Digest{
+		"sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		"sha256:2222222222222222222222222222222222222222222222222222222222222222",
+	}
+	chainIDs := computeChainIDs(diffIDs)
+	var layers []ftypes.LayerPath
+	for i, cacheID := range []string{"basecache", "topcache"} {
+		path := filepath.Join(root, "overlay2", cacheID, "diff")
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		layers = append(layers, ftypes.LayerPath{DiffID: diffIDs[i].String(), Path: path})
+		meta := filepath.Join(root, "image", "overlay2", "layerdb", "sha256", chainIDs[i].Encoded())
+		require.NoError(t, os.MkdirAll(meta, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(meta, "cache-id"), []byte(cacheID), 0o644))
+	}
+	// An opaque directory of the bottom layer hides nothing.
+	writeTarSplit(t, filepath.Join(root, "image", "overlay2", "layerdb", "sha256", chainIDs[0].Encoded(), "tar-split.json.gz"), "etc/.wh..wh..opq", "usr/lib/app/old.py")
+	writeTarSplit(t, filepath.Join(root, "image", "overlay2", "layerdb", "sha256", chainIDs[1].Encoded(), "tar-split.json.gz"), "usr/lib/app/.wh..wh..opq", "usr/lib/app/new.py")
+
+	dirs, err := dockerOpaqueDirs(t.Context(), layers)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{diffIDs[1].String(): {"usr/lib/app"}}, dirs)
+
+	// The layer store records another directory for the top layer.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "image", "overlay2", "layerdb", "sha256", chainIDs[1].Encoded(), "cache-id"), []byte("othercache"), 0o644))
+	dirs, err = dockerOpaqueDirs(t.Context(), layers)
+	assert.Empty(t, dirs)
+	assert.ErrorContains(t, err, `names layer directory "othercache", want "topcache"`)
+
+	_, err = dockerOpaqueDirs(t.Context(), []ftypes.LayerPath{layers[0], {DiffID: diffIDs[1].String(), Path: filepath.Join(root, "elsewhere")}})
+	assert.ErrorContains(t, err, "outside an overlay2 store")
 }

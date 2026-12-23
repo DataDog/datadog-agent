@@ -20,7 +20,7 @@ import (
 
 // newHTTPClientProvider enforces only domain_allowlist: when it is unset Jenkins
 // actions reach any domain, rather than falling back to http_allowlist's deny-all default.
-func newHTTPClientProvider(runnerConfig *config.Config) httpclient.Provider {
+func newHTTPClientProvider(runnerConfig config.Config) httpclient.Provider {
 	return httpclient.NewDefaultProvider(
 		runnerConfig,
 		httpclient.WithURLAllowlistDisabled(),

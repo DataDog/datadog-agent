@@ -14,10 +14,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -37,8 +39,17 @@ func typedInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVe
 
 // dynamicInformer returns the informer of a resource from the dynamic informer factory, which stores unstructured
 // objects.
-func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
-	return f.DynamicInformerFactory.ForResource(gvr).Informer(), nil
+func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource, clusterScoped bool) (cache.SharedIndexInformer, error) {
+	return dynamicFactory(f, clusterScoped).ForResource(gvr).Informer(), nil
+}
+
+// dynamicFactory returns the dynamic informer factory of a resource: a cluster-scoped resource ignores the namespace
+// of the check.
+func dynamicFactory(f *collectors.OrchestratorInformerFactory, clusterScoped bool) dynamicinformer.DynamicSharedInformerFactory {
+	if clusterScoped && f.ClusterDynamicInformerFactory != nil {
+		return f.ClusterDynamicInformerFactory
+	}
+	return f.DynamicInformerFactory
 }
 
 // crdInformer uses ForResource because the CRD factory only has the informers of one group.
@@ -53,6 +64,12 @@ func vpaInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVers
 // unassignedPodInformer watches the pods that are not scheduled yet.
 func unassignedPodInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
 	return informerIn(typedInformers(f.UnassignedPodInformerFactory), gvr)
+}
+
+// podDeletionSource reports the deleted pods without storing the pods, because an informer would store every pod of
+// the cluster.
+func podDeletionSource(rcfg *collectors.CollectorRunConfig) sources.EventSource {
+	return sources.NewPodDeletionSource(rcfg.APIClient.Cl, rcfg.Namespace)
 }
 
 // genericInformer is the informer of a resource that a typed informer factory returns.

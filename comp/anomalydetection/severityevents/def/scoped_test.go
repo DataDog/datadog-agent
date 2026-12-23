@@ -51,3 +51,22 @@ func TestScopeKeyForService_ZeroAllocs(t *testing.T) {
 		t.Fatalf("expected 0 allocations, got %v", allocs)
 	}
 }
+
+func TestScopeKind_ZeroValueAndString(t *testing.T) {
+	var zero ScopeKind
+	if zero != ScopeKindService {
+		t.Fatalf("expected zero value to be ScopeKindService, got %v", zero)
+	}
+
+	cases := map[ScopeKind]string{
+		ScopeKindService:  "service",
+		ScopeKindHost:     "host",
+		ScopeKindWorkload: "workload",
+		ScopeKind(99):     "unknown",
+	}
+	for kind, want := range cases {
+		if got := kind.String(); got != want {
+			t.Fatalf("ScopeKind(%d).String() = %q, want %q", kind, got, want)
+		}
+	}
+}

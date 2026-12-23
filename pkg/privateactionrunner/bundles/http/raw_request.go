@@ -89,10 +89,10 @@ type RawRequestHandler struct {
 	encryptionStore    *encryptioncontext.Store
 }
 
-func NewRawRequestAction(cfg *config.Config, encryptionStore *encryptioncontext.Store) *RawRequestHandler {
+func NewRawRequestAction(cfg config.Config, encryptionStore *encryptioncontext.Store) *RawRequestHandler {
 	return &RawRequestHandler{
-		allowIMDSEndpoints: cfg.AllowIMDSEndpoint,
-		httpTimeout:        cfg.HTTPTimeout,
+		allowIMDSEndpoints: cfg.AllowIMDSEndpoint(),
+		httpTimeout:        cfg.HTTPTimeout(),
 		httpClientProvider: httpclient.NewDefaultProvider(cfg),
 		encryptionStore:    encryptionStore,
 	}
@@ -166,6 +166,17 @@ func (h *RawRequestHandler) Run(
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 	}
+	connectionBody, err := connectionBodyFor(target, credential)
+	if err != nil {
+		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
+	}
+	if connectionBody != nil {
+		if len(body) > 0 {
+			e := errors.New("both the request and the connection set a body")
+			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+		}
+		body = connectionBody.content
+	}
 
 	req, err := http.NewRequestWithContext(ctx, inputs.Verb, inputs.URL, bytes.NewReader(body))
 	if err != nil {
@@ -176,6 +187,9 @@ func (h *RawRequestHandler) Run(
 	}
 	if err := setRawRequestHeaders(req, inputHeaders, connectionHeaders, task.Data.Attributes.SecDatadogHeaderValue); err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
+	}
+	if connectionBody != nil && connectionBody.contentType != "" && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", connectionBody.contentType)
 	}
 
 	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
@@ -250,6 +264,36 @@ func validateRawURL(inputs RawRequestInputs) (*url.URL, error) {
 		return nil, errors.New("url must not contain user info")
 	}
 	return parsed, nil
+}
+
+type rawConnectionBody struct {
+	content     []byte
+	contentType string
+}
+
+// connectionBodyFor returns the connection's body, its variables filled from the connection's
+// tokens, so a body holding secrets never goes through the task inputs. Like connection headers,
+// it is only sent to the connection's base URL host.
+func connectionBodyFor(target *url.URL, credential *privateconnection.PrivateCredentials) (*rawConnectionBody, error) {
+	if credential == nil || credential.HttpDetails.Body.Content == "" {
+		return nil, nil
+	}
+	details := credential.HttpDetails
+	if details.BaseURL == "" {
+		return nil, errors.New("a connection body requires a base URL to scope it to a host")
+	}
+	if !sameOrigin(target, details.BaseURL) {
+		return nil, errors.New("the connection body is only sent to the connection's base URL host")
+	}
+	content, err := EvaluateVariable(credential, details.Body.Content)
+	if err != nil {
+		// The error could quote the template, which may hold secrets.
+		return nil, errors.New("cannot evaluate variables in the connection body")
+	}
+	if len(content) > MaxRawRequestBodyBytes {
+		return nil, errors.New("request body is larger than 8 MiB")
+	}
+	return &rawConnectionBody{content: []byte(content), contentType: details.Body.ContentType}, nil
 }
 
 // connectionHeadersFor returns the connection's headers only when the target is

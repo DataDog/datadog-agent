@@ -26,13 +26,10 @@ func ExtractNamespace(ctx processors.ProcessorContext, ns *corev1.Namespace) *mo
 		ConditionMessage: getNamespaceConditionMessage(ns),
 	}
 	if len(ns.Status.Conditions) > 0 {
-		namespaceConditions, conditionTags := extractNamespaceConditions(ns)
-		n.Conditions = namespaceConditions
-		n.Tags = append(n.Tags, conditionTags...)
+		n.Conditions = extractNamespaceConditions(ns)
 	}
 
-	n.Tags = append(n.Tags, transformers.RetrieveUnifiedServiceTags(ns.ObjectMeta.Labels)...)
-	n.Tags = append(n.Tags, transformers.RetrieveTeamTag(ns.ObjectMeta.Labels, ns.ObjectMeta.Annotations)...)
+	n.Tags = append(n.Tags, NamespaceTags(ns)...)
 
 	return n
 }
@@ -69,12 +66,19 @@ func getNamespaceConditionMessage(n *corev1.Namespace) string {
 	return ""
 }
 
-// extractNamespaceConditions iterates over namespace conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractNamespaceConditions(n *corev1.Namespace) ([]*model.NamespaceCondition, []string) {
+// NamespaceTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func NamespaceTags(n *corev1.Namespace) []string {
+	var tags []string
+	for _, condition := range n.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
+}
+
+// extractNamespaceConditions returns the payload representation of the conditions.
+func extractNamespaceConditions(n *corev1.Namespace) []*model.NamespaceCondition {
 	conditions := make([]*model.NamespaceCondition, 0, len(n.Status.Conditions))
-	conditionTags := make([]string, 0, len(n.Status.Conditions))
 
 	for _, condition := range n.Status.Conditions {
 		c := &model.NamespaceCondition{
@@ -88,10 +92,7 @@ func extractNamespaceConditions(n *corev1.Namespace) ([]*model.NamespaceConditio
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

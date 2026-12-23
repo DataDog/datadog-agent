@@ -8,10 +8,14 @@
 package k8s
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/benbjohnson/clock"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -23,9 +27,12 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
+	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
 
 type entityScope int
@@ -38,7 +45,8 @@ const (
 )
 
 // TestModelHandlersWiring checks the ModelSpec of each kind: its tagger entity, YAML field, scrubbed pod template and
-// message body. The shared behavior of the handlers is tested in the common package.
+// message body, and that the generic handlers of the dedicated manifest pipeline give the same manifests.
+// The shared behavior of the handlers is tested in the common package.
 func TestModelHandlersWiring(t *testing.T) {
 	deploymentTemplate := func(r metav1.Object) *corev1.PodTemplateSpec { return &r.(*appsv1.Deployment).Spec.Template }
 	for _, tc := range []struct {
@@ -89,16 +97,24 @@ func TestModelHandlersWiring(t *testing.T) {
 			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 			cfg.KubeClusterName = "cluster"
 			cfg.IsScrubbingEnabled = true
+			cfg.IsManifestCollectionEnabled = true
 			group, kind := groupAndKindOf(tc.scope)
 			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
-				CollectorGroup: group, CollectorName: tc.name, Kind: kind,
+				CollectorGroup: group, CollectorName: tc.name, Kind: kind, Clock: clock.New(), ManifestProducer: true,
+				// The existing processing records cache statistics by node type.
+				NodeType: orchestrator.K8sDeployment,
 			}}
 			if tc.podTemplate != nil {
 				tc.podTemplate(tc.resource).Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
 			}
+			// These labels give the unified service tags and the team tag, which some kinds leave out.
+			labels := map[string]string{"tags.datadoghq.com/service": "service", "team": "team"}
+			maps.Copy(labels, tc.resource.GetLabels())
+			tc.resource.SetLabels(labels)
 			fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{expectedEntity(tc.scope, ctx, tc.resource): {"tagger:tag"}})
 			h := tc.newHandlers(fakeTagger)
+			assertSameManifests(t, ctx, h, manifest.NewBuilder(nil, nil, fakeTagger), tc.resource)
 
 			m := h.ExtractResource(ctx, tc.resource)
 			extractedTags := slices.Clone(h.GetMetadataTags(ctx, m))
@@ -127,6 +143,77 @@ func TestModelHandlersWiring(t *testing.T) {
 
 func handlersOf[H processors.Handlers](newHandlers func(tagger.Component) H) func(tagger.Component) processors.Handlers {
 	return func(t tagger.Component) processors.Handlers { return newHandlers(t) }
+}
+
+// assertSameManifests checks that the builder of the dedicated manifest pipeline sends the manifest payloads of the
+// handlers of a kind in the existing processing, then nothing while the resource does not change. It returns the
+// manifests.
+func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h processors.Handlers, b *manifest.Builder, resource metav1.Object) []interface{} {
+	t.Helper()
+	orchestrator.KubernetesResourceCache.Flush()
+	orchestrator.KubernetesManifestCache().Flush()
+	list := []interface{}{resource}
+	existing, _, processed := processors.NewProcessor(h).Process(ctx, list)
+	if processed != 1 {
+		t.Fatalf("the existing processing processed %d resources", processed)
+	}
+	manifests, err := b.Build(ctx, []manifest.Object{resource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := b.Build(ctx, []manifest.Object{resource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, [][]model.MessageBody{b.Messages(ctx, manifests), b.Messages(ctx, again)}, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("manifest payloads of two runs mismatch (-existing +dedicated pipeline):\n%s", diff)
+	}
+	return manifests
+}
+
+// TestPlainHandlersManifests checks that the builder of the dedicated manifest pipeline gives the manifests of
+// the kinds without a structured payload: no tags, no field-manager history, and the envelope of the custom resource
+// definitions.
+func TestPlainHandlersManifests(t *testing.T) {
+	helmRelease := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1"},
+		Data:       map[string]string{"release": "payload"},
+	}
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		scope    entityScope
+		nodeType pkgorchestratormodel.NodeType
+		existing processors.Handlers
+		resource metav1.Object
+	}{
+		{name: "customresourcedefinitions", kind: "CustomResourceDefinition", scope: clusterMetadata, nodeType: orchestrator.K8sCRD,
+			existing: NewCRDHandlers(), resource: createTestCustomResourceDefinition("crd")},
+		{name: "configmaps", kind: "ConfigMap", nodeType: orchestrator.K8sConfigMap, existing: NewConfigMapHandlers(), resource: createTestConfigMap("configmap")},
+		{name: "secrets", kind: "Secret", nodeType: orchestrator.K8sSecret, existing: NewSecretHandlers(), resource: createTestSecret("secret")},
+		{name: "helmreleases", kind: "ConfigMap", nodeType: orchestrator.K8sConfigMap, existing: NewHelmReleaseConfigMapHandlers(), resource: helmRelease},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
+			cfg.IsScrubbingEnabled = true
+			cfg.IsManifestCollectionEnabled = true
+			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
+				CollectorGroup: "group", CollectorName: tc.name, Kind: tc.kind, Clock: clock.New(), ManifestProducer: true,
+				NodeType: tc.nodeType,
+			}}
+			// The labels, the tagger tags and the field-manager history that the manifests of these kinds leave out.
+			tc.resource.SetLabels(map[string]string{"tags.datadoghq.com/service": "service", "team": "team"})
+			tc.resource.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl"}})
+			fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{expectedEntity(tc.scope, ctx, tc.resource): {"tagger:tag"}})
+			manifests := assertSameManifests(t, ctx, tc.existing, manifest.NewBuilder(nil, nil, fakeTagger), tc.resource)
+			// The comparison only proves the metadata mark while the existing processing sets it.
+			_, isMetadata := tc.resource.(*metav1.PartialObjectMetadata)
+			for _, m := range manifests {
+				assert.Equal(t, isMetadata, m.(*model.Manifest).IsMetadata, "metadata mark")
+			}
+		})
+	}
 }
 
 // withoutNamespace clears the namespace of a cluster-scoped fixture, as the API server never sets one.

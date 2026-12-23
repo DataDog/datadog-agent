@@ -52,7 +52,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//pkg/privateactionrunner/adapters/config",
-        "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/runners",
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",

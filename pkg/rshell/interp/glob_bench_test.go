@@ -286,7 +286,7 @@ func TestGlobManyStarSegments(t *testing.T) {
 	// Pattern: a*a*a*a*...*a*a*b (20 star-separated 'a' segments ending with 'b').
 	// The file has no 'b', so every segment match attempt must backtrack.
 	segments := make([]string, 21)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		segments[i] = "a"
 	}
 	segments[20] = "b"
@@ -366,7 +366,7 @@ func TestGlobBacktrackingWorstCase(t *testing.T) {
 	// Pattern with 15 star-separated 'a' segments ending in 'b'.
 	// This is the classic ReDoS-like pattern for glob matchers.
 	segments := make([]string, 16)
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		segments[i] = "a"
 	}
 	segments[15] = "b"

@@ -24,14 +24,16 @@ go_library(
         "//pkg/errors",
         "//pkg/sbom",
         "//pkg/sbom/collectors",
-        "//pkg/sbom/collectors/crio",
         "//pkg/sbom/scanner",
         "//pkg/util/crio",
         "//pkg/util/log",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@io_k8s_cri_api//pkg/apis/runtime/v1:runtime",
         "@org_uber_go_fx//:fx",
-    ],
+    ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": ["//pkg/sbom/collectors/crio"],
+    }),  # keep: the crio SBOM collector doesn't build for AIX
 )
 
 dd_agent_go_test(

@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"errors"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -95,6 +96,8 @@ func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
 	return &LogFailureDetector{config: cfg, lastRead: make(map[observer.SeriesRef]seriesStatus)}
 }
 
+func (d *LogFailureDetector) effectiveConfig() any { return d.config }
+
 func (d *LogFailureDetector) DetectorPointWindow() observer.DetectorPointWindow {
 	return observer.DetectorPointWindow{MinPoints: logFailureMinIntervals, MaxPoints: int(logFailureWindowSeconds / defaultLogCountBucketSeconds)}
 }
@@ -110,20 +113,15 @@ func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) {
 }
 func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	var out observer.DetectionResult
-	for _, namespace := range filter.ExcludeNamespaces {
-		if namespace == LogErrorCountExtractorName {
+	if slices.Contains(filter.ExcludeNamespaces, LogErrorCountExtractorName) {
+		return out
+	}
+	if len(filter.MetricAggregations) > 0 {
+		aggs, n := detectorTypeAggregations(metrics.CountType, filter, [3]observer.Aggregate{}, 0)
+		if !slices.Contains(aggs[:n], observer.AggregateSum) {
 			return out
 		}
-	}
-	aggs, n := detectorAggregations(filter.Aggregations)
-	aggs, n = detectorTypeAggregations(metrics.CountType, filter, aggs, n)
-	allowed := false
-	for _, agg := range aggs[:n] {
-		if agg == observer.AggregateAverage {
-			allowed = true
-		}
-	}
-	if !allowed {
+	} else if len(filter.Aggregations) > 0 && !slices.Contains(filter.Aggregations, observer.AggregateSum) {
 		return out
 	}
 	// No model warmup: ready from the first check, so the baseline window
@@ -155,15 +153,15 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		// visible long after it completed. Judge each new bucket by the window
 		// ending at that bucket: late analysis neither drops nor re-reports it,
 		// and zero counts or old buckets cannot renew evidence.
-		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateAverage, d.points)
+		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateSum, d.points)
 		latest, total, ok := d.newestQualifiedBucket(d.points, newAfter)
 		if !ok {
 			continue
 		}
-		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateAverage}
+		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateSum}
 		out.Anomalies = append(out.Anomalies, observer.Anomaly{
 			Type:      observer.AnomalyTypeLog,
-			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateAverage},
+			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateSum},
 			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
 			Evidence: observer.EvidenceFailure, FailureWeight: d.config.FailureWeight,
 			DebugInfo: &observer.AnomalyDebugInfo{
@@ -179,8 +177,8 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 // newestQualifiedBucket returns the newest positive bucket after newAfter
 // whose window, ending at that bucket, satisfies the rule. Points are ascending.
 func (d *LogFailureDetector) newestQualifiedBucket(points []observer.Point, newAfter int64) (int64, float64, bool) {
-	for i := len(points) - 1; i >= 0; i-- {
-		candidate := points[i]
+	for i, candidate := range slices.Backward(points) {
+
 		if candidate.Timestamp <= newAfter {
 			break
 		}

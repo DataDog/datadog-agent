@@ -22,6 +22,7 @@ import (
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
+	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	nvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
@@ -649,7 +650,8 @@ func seedPRMCacheForDevices(t *testing.T, cache *PRMCache, devices []ddnvml.Devi
 		ports, err := getSupportedNvlinkPorts(device, portIsAlwaysSupported)
 		require.NoError(t, err)
 		for _, port := range ports {
-			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, makeCounters(uint64(port*100)))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupPLR, makeCounters(uint64(port*100)))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupRecovery, recoveryCounters(10, 2000))
 		}
 	}
 }

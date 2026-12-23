@@ -627,7 +627,7 @@ func formatMode(info iofs.FileInfo) string {
 	// Permission bits: extract the low 9 bits (rwxrwxrwx).
 	const rwx = "rwx"
 	perm := uint32(mode) & 0777
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		if perm&(1<<uint(8-i)) != 0 {
 			buf[1+i] = rwx[i%3]
 		} else {

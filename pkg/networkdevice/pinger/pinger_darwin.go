@@ -30,5 +30,5 @@ func New(cfg Config) (Pinger, error) {
 // directly ping the host sending packets over a UDP socket
 // or a raw socket
 func (p *MacPinger) Ping(ctx context.Context, host string) (*Result, error) {
-	return RunPingContext(ctx, &p.cfg, host)
+	return RunPing(ctx, &p.cfg, host)
 }

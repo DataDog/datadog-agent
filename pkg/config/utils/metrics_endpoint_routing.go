@@ -19,6 +19,9 @@ const MetricsEndpointRoutingKey = "experimental.metrics_endpoint_routing"
 type MetricsEndpointRouting struct {
 	MetricAllowlist       map[string][]string
 	MetricPrefixAllowlist map[string][]string
+	// DogstatsdOnly restricts the policies to Dogstatsd metrics; other metrics
+	// reach every endpoint as if it had no policy.
+	DogstatsdOnly bool
 	// PrimaryEndpointURL is the URL used by the forwarder.
 	PrimaryEndpointURL string
 }
@@ -32,6 +35,7 @@ func readMetricsEndpointRouting(c model.Reader, additional map[string][]string) 
 	var routing MetricsEndpointRouting
 	routing.MetricAllowlist = readMetricAllowlist(c, "metric_allowlist")
 	routing.MetricPrefixAllowlist = readMetricAllowlist(c, "metric_prefix_allowlist")
+	routing.DogstatsdOnly = c.GetBool(MetricsEndpointRoutingKey + ".dogstatsd_only")
 	hasPolicies := len(routing.MetricAllowlist) > 0 || len(routing.MetricPrefixAllowlist) > 0
 	if hasPolicies && !c.GetBool("use_v2_api.series") {
 		return routing, fmt.Errorf("%s requires use_v2_api.series to be enabled", MetricsEndpointRoutingKey)

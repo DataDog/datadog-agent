@@ -9,6 +9,7 @@ package aggregator
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.uber.org/fx"
@@ -170,42 +171,47 @@ func TestDemuxSerializerCreated(t *testing.T) {
 }
 
 func TestDemuxFlushAggregatorToSerializer(t *testing.T) {
-	require := require.New(t)
-	var defaultCheckID checkid.ID // empty checkid.ID is the default sender ID
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		var defaultCheckID checkid.ID // empty checkid.ID is the default sender ID
 
-	// default options should have created all forwarders
+		// default options should have created all forwarders
 
-	opts := demuxTestOptions()
-	opts.FlushInterval = time.Hour
-	deps := createDemuxDeps(t, opts, eventplatform.NewDefaultParams())
-	demux := initAgentDemultiplexer(deps.Log, deps.SharedForwarder, deps.OrchestratorFwd, opts, deps.EventPlatformFwd, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
-	demux.Aggregator().tlmContainerTagsEnabled = false
-	require.NotNil(demux)
-	require.NotNil(demux.aggregator)
-	require.NotNil(demux.sharedSerializer)
+		opts := demuxTestOptions()
+		opts.FlushInterval = time.Hour
+		deps := createDemuxDeps(t, opts, eventplatform.NewDefaultParams())
+		// The deps' demultiplexer goroutines must not outlive the bubble.
+		t.Cleanup(deps.Demultiplexer.Stop)
+		demux := initAgentDemultiplexer(deps.Log, deps.SharedForwarder, deps.OrchestratorFwd, opts, deps.EventPlatformFwd, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
+		demux.Aggregator().tlmContainerTagsEnabled = false
+		require.NotNil(demux)
+		require.NotNil(demux.aggregator)
+		require.NotNil(demux.sharedSerializer)
 
-	sender, err := demux.GetDefaultSender()
-	require.NoError(err)
-	sender.Count("my.check.metric", 1.0, "", []string{"team:agent-core", "dev:remeh"})
-	sender.Count("my.second.check.metric", 5.0, "", []string{"team:agent-core", "dev:remeh"})
-	sender.Count("my.third.check.metric", 42.0, "", []string{"team:agent-core", "dev:remeh"})
-	sender.Commit()
+		sender, err := demux.GetDefaultSender()
+		require.NoError(err)
+		sender.Count("my.check.metric", 1.0, "", []string{"team:agent-core", "dev:remeh"})
+		sender.Count("my.second.check.metric", 5.0, "", []string{"team:agent-core", "dev:remeh"})
+		sender.Count("my.third.check.metric", 42.0, "", []string{"team:agent-core", "dev:remeh"})
+		sender.Commit()
 
-	// we have to run the aggregator for it to process these samples, but we
-	// want to stop it to read its samplers information, which is never happening
-	// in real life but which can cause races during this unit test.
-	// we want to make sure the aggregator has time to process these samples
-	// in its select before shutting it down, unfortunately, there is no other
-	// way today than giving it some time to run
-	go func() {
-		assert.Eventually(t, demux.aggregator.IsInputQueueEmpty, time.Second, time.Millisecond)
-		demux.aggregator.Stop()
-	}()
-	demux.aggregator.run()
+		// we have to run the aggregator for it to process these samples, but we
+		// want to stop it to read its samplers information, which is never happening
+		// in real life but which can cause races during this unit test.
+		// we want to make sure the aggregator has time to process these samples
+		// in its select before shutting it down, unfortunately, there is no other
+		// way today than giving it some time to run
+		go func() {
+			assert.Eventually(t, demux.aggregator.IsInputQueueEmpty, time.Second, time.Millisecond)
+			demux.aggregator.Stop()
+		}()
+		demux.aggregator.run()
 
-	series, sketches := demux.aggregator.checkSamplers[defaultCheckID].flush()
-	require.Len(series, 3)
-	require.Len(sketches, 0)
+		series, sketches := demux.aggregator.checkSamplers[defaultCheckID].flush()
+		require.Len(series, 3)
+		require.Len(sketches, 0)
+
+	})
 }
 
 func TestGetDogStatsDWorkerAndPipelineCount(t *testing.T) {

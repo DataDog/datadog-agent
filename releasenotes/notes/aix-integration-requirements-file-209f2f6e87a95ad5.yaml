@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    On AIX, ship ``requirements-agent-release.txt`` in the Agent package so
+    that the ``agent integration`` command (``install``, ``remove``,
+    ``freeze``, ``show``) works instead of failing with
+    "unable to locate requirements-agent-release.txt".

@@ -3,9 +3,9 @@ load("@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@openssl_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
 
 # This should be private. We can fix it in another PR
@@ -28,8 +28,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
-    license_text = "LICENSE.txt",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE.txt",
 )
 
 filegroup(
@@ -104,12 +104,17 @@ configure_make(
         "//conditions:default": ["DESTDIR=$$BUILD_TMPDIR$$/dest"],
     }),
     build_data = select({
+        "@platforms//os:aix": [
+            ":datadog-aix.conf",
+        ],
         "@platforms//os:windows": [
+            "@winlibs_mingw64//:ar",
             "@winlibs_mingw64//:windres",
         ],
         "//conditions:default": [],
     }),
     configure_command = select({
+        "@platforms//os:aix": "Configure",
         "@platforms//os:linux": "config",
         "@platforms//os:macos": "Configure",
         "@platforms//os:windows": "Configure",
@@ -131,6 +136,11 @@ configure_make(
             "mingw64",
             "no-zlib",
             "no-uplink",
+        ] + DEFAULT_CONFIG[:-1],
+        "@platforms//os:aix": [
+            "--config=$(execpath :datadog-aix.conf)",
+            "aix64-gcc-binutils",
+            "zlib",
         ] + DEFAULT_CONFIG[:-1],
         "//conditions:default": DEFAULT_CONFIG,
     }) + select({
@@ -156,6 +166,10 @@ configure_make(
     }),
     copts = ["-O2"] + select({
         "@platforms//os:windows": ["-DSIO_UDP_NETRESET=_WSAIOW\\(IOC_VENDOR,15\\)"],
+        "//conditions:default": [],
+    }),
+    dynamic_deps = select({
+        "@platforms//os:aix": ["@zlib//:z_pkg"],
         "//conditions:default": [],
     }),
     env = {
@@ -206,6 +220,10 @@ configure_make(
         "//conditions:default": [],
     }),
     out_shared_libs = select({
+        "@platforms//os:aix": [
+            LINUX_LIBSSL,
+            LINUX_LIBCRYPTO,
+        ],
         "@platforms//os:linux": [
             LINUX_LIBSSL,
             LINUX_LIBCRYPTO,
@@ -221,6 +239,12 @@ configure_make(
         "@platforms//os:windows": """
         mv $$INSTALLDIR/lib/libcrypto.dll.a $$INSTALLDIR/lib/libcrypto.lib
         mv $$INSTALLDIR/lib/libssl.dll.a $$INSTALLDIR/lib/libssl.lib
+        # ld --out-implib stamps the import libraries' archive symbol table with the link time,
+        # which SOURCE_DATE_EPOCH does not override. Rewrite it deterministically (D: zero
+        # timestamp, uid and gid), otherwise every OpenSSL rebuild changes the bytes of these
+        # files and re-keys consumers such as CPython's python_win, forcing a full CPython build.
+        "$(execpath @winlibs_mingw64//:ar)" sD $$INSTALLDIR/lib/libcrypto.lib
+        "$(execpath @winlibs_mingw64//:ar)" sD $$INSTALLDIR/lib/libssl.lib
         """,
         # Flatten the DESTDIR-staged install (see `args`) into $INSTALLDIR, the
         # flat layout rules_foreign_cc collects outputs from. Not `cp -a`: preserving timestamps
@@ -401,6 +425,7 @@ filegroup(
     name = "libssl_shared_file",
     srcs = [":openssl"],
     output_group = select({
+        "@platforms//os:aix": LINUX_LIBSSL,
         "@platforms//os:windows": WIN_LIBSSL,
         "@platforms//os:macos": MACOS_LIBSSL,
         "@platforms//os:linux": LINUX_LIBSSL,
@@ -411,6 +436,7 @@ filegroup(
     name = "libcrypto_shared_file",
     srcs = [":openssl"],
     output_group = select({
+        "@platforms//os:aix": LINUX_LIBCRYPTO,
         "@platforms//os:windows": WIN_LIBCRYPTO,
         "@platforms//os:macos": MACOS_LIBCRYPTO,
         "@platforms//os:linux": LINUX_LIBCRYPTO,

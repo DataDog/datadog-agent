@@ -74,7 +74,7 @@ func exposedMetrics(t *testing.T, r *remoteTelemetryAccumulator) map[string]*dto
 			}
 		}
 		desc := m.Desc().String()
-		name := strings.Split(strings.TrimPrefix(desc, "Desc{fqName: \""), "\"")[0]
+		name, _, _ := strings.Cut(strings.TrimPrefix(desc, "Desc{fqName: \""), "\"")
 		out[name+"{"+strings.Join(labels, ",")+"}"] = &pb
 	})
 	return out

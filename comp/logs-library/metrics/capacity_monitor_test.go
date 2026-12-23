@@ -34,7 +34,7 @@ func TestCapacityMonitor(t *testing.T) {
 
 	// Tick before ingress - causing sample and flush.
 	// Should converge on 10
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		tickChan <- time.Now()
 		m.AddIngress(mockPayload{count: 10, size: 10})
 		m.AddEgress(mockPayload{count: 10, size: 10})
@@ -44,7 +44,7 @@ func TestCapacityMonitor(t *testing.T) {
 
 	// Tick before egress - causing sample and flush.
 	// Should converge on 0
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		m.AddIngress(mockPayload{count: 10, size: 10})
 		tickChan <- time.Now()
 		m.AddEgress(mockPayload{count: 10, size: 10})

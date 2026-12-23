@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -261,8 +262,8 @@ func processAverageContainerMetricValue(series []loadstore.EntityValue, currentT
 	values := []loadstore.ValueType{}
 	var oldestTimestamp time.Time
 
-	for i := len(series) - 1; i >= 0; i-- {
-		entity := series[i]
+	for _, entity := range slices.Backward(series) {
+
 		if entity.Timestamp == 0 {
 			continue
 		}

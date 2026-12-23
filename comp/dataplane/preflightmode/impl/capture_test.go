@@ -45,6 +45,11 @@ const (
 
 	// A bad API key. ADP reports this at WARN, not ERROR, which is why warnings need a
 	// finding of their own — this is a hard blocker, not noise.
+	// Multi-Region Failover enabled with a failover site but no failover API key. Captured from
+	// agent-data-plane 1.8.1, not 1.4.0. ADP 1.6.4 and later log this from the same target with
+	// the same message, at a line number that changes between releases.
+	realWarnMRFMissingAPIKey = `{"timestamp":"2026-11-23T21:51:44.393658Z","level":"WARN","message":"Multi-Region Failover is enabled, but multi_region_failover.api_key and one of multi_region_failover.dd_url or multi_region_failover.site are required for metrics forwarding. The MRF metrics branch will not be wired, and primary forwarding will continue. Restart ADP after configuring the static MRF endpoint settings.","target":"agent_data_plane::cli::run","filename":"bin/agent-data-plane/src/cli/run.rs","line_number":341}`
+
 	realWarnInvalidAPIKey = `{"timestamp":"2026-07-27T19:31:11.910356Z","level":"WARN","message":"Datadog API key is invalid.","endpoint":"https://1-4-0-adp.agent.datadoghq.com/","validation_endpoint":"https://api.datadoghq.com/","target":"saluki_components::common::datadog::validation","filename":"lib/saluki-components/src/common/datadog/validation.rs","line_number":286,"span":{"id":"dd_out","type":"forwarder","name":"component"}}`
 )
 
@@ -68,6 +73,32 @@ const (
 
 	// agent-data-plane 1.8.1, as bundled with Agent 7.86.x.
 	realWarnStandalone181 = `{"timestamp":"2026-11-23T21:46:24.149655Z","level":"WARN","message":"Running in standalone mode. Origin detection/enrichment and other features dependent upon the Datadog Agent will not be available.","target":"datadog_agent_runtime::env","filename":"lib/datadog-agent/runtime/src/env/mod.rs","line_number":159}`
+)
+
+// The fixtures below are verbatim output from agent-data-plane 1.8.3, as bundled with Agent
+// 7.86.1 (registry.datadoghq.com/agent-data-plane:1.8.3, and :1.8.3-fips for the FIPS record).
+// ADP ran with skip_ssl_validation: true, histogram_aggregates and histogram_percentiles with
+// entries it does not know, a dogstatsd_mapper_profiles entry with no name, min_tls_version:
+// tlsv1.0 and forwarder_low_prio_buffer_size: 200. In each one, ADP handles a customer setting
+// the same way as the Agent, or in a way that is safe, so each one is a config_advisory.
+const (
+	realWarnSkipSSLValidation     = `{"timestamp":"2026-12-17T20:01:39.113020Z","level":"WARN","message":"TLS certificate validation is disabled for Datadog intake forwarding.","config_key":"skip_ssl_validation","target":"saluki_components::common::datadog::io","filename":"lib/saluki-components/src/common/datadog/io.rs","line_number":389}`
+	realWarnSkipSSLValidationFIPS = `{"timestamp":"2026-12-17T20:03:06.164953Z","level":"WARN","message":"Disabling TLS certificate validation in a FIPS build means server certificates are no longer verified, even though the underlying TLS cipher suites and key exchange remain FIPS-compliant.","config_key":"skip_ssl_validation","target":"saluki_components::common::datadog::io","filename":"lib/saluki-components/src/common/datadog/io.rs","line_number":383}`
+
+	realWarnInvalidMapperProfile = `{"timestamp":"2026-12-17T20:01:39.112098Z","level":"WARN","message":"Could not create metric mapper: missing profile name 0","target":"saluki_components::transforms::dogstatsd_mapper","filename":"lib/saluki-components/src/transforms/dogstatsd_mapper/mod.rs","line_number":156}`
+
+	realErrorUnknownHistogramAggregate   = `{"timestamp":"2026-12-17T20:01:39.104701Z","level":"ERROR","message":"Configured aggregate 'bogus' in 'histogram_aggregates' is not implemented, skipping.","target":"saluki_components::transforms::aggregate::config","filename":"lib/saluki-components/src/transforms/aggregate/config.rs","line_number":138}`
+	realErrorUnparseableHistogramPercent = `{"timestamp":"2026-12-17T20:01:39.104711Z","level":"ERROR","message":"Could not parse 'abc' from 'histogram_percentiles' (skipping): invalid float literal","target":"saluki_components::transforms::aggregate::config","filename":"lib/saluki-components/src/transforms/aggregate/config.rs","line_number":151}`
+	realErrorOutOfRangeHistogramPercent  = `{"timestamp":"2026-12-17T20:01:39.104712Z","level":"ERROR","message":"'histogram_percentiles' must be between 0 and 1: skipping '2'.","target":"saluki_components::transforms::aggregate::config","filename":"lib/saluki-components/src/transforms/aggregate/config.rs","line_number":155}`
+
+	realWarnPartialMinTLSVersion = `{"timestamp":"2026-12-17T20:01:39.104619Z","level":"WARN","message":"Partially supported configuration key. See documentation for details. Proceeding.","key":"min_tls_version","target":"agent_data_plane_config_system::compatibility","filename":"lib/agent-data-plane-config-system/src/compatibility.rs","line_number":34}`
+	realWarnMinTLSVersionTooLow  = `{"timestamp":"2026-12-17T20:01:39.104645Z","level":"WARN","message":"Configured TLS minimum version is lower than rustls supports; using tlsv1.2.","config_key":"min_tls_version","value":"tlsv1.0","target":"saluki_components::common::datadog::config","filename":"lib/saluki-components/src/common/datadog/config.rs","line_number":29}`
+
+	realWarnUnsupportedLowPrioBufferSize = `{"timestamp":"2026-12-17T20:01:39.104614Z","level":"WARN","message":"Unsupported configuration key. Proceeding.","key":"forwarder_low_prio_buffer_size","target":"agent_data_plane_config_system::compatibility","filename":"lib/agent-data-plane-config-system/src/compatibility.rs","line_number":37}`
+
+	// An unsupported key that is still a finding. The E2E test TestFindingTagsInAgentTelemetry
+	// sets it to get a deterministic warnings_in_log finding.
+	realWarnUnsupportedListenerID = `{"timestamp":"2026-12-17T20:02:33.521904Z","level":"WARN","message":"Unsupported configuration key. Proceeding.","key":"dogstatsd_telemetry_enabled_listener_id","target":"agent_data_plane_config_system::compatibility","filename":"lib/agent-data-plane-config-system/src/compatibility.rs","line_number":37}`
 )
 
 // captureOf feeds whole lines through a capture and returns what it retained. The tests go
@@ -180,7 +211,7 @@ func TestCaptureChunkedLongLineDoesNotFabricateFindings(t *testing.T) {
 
 	records, dropped := c.finish()
 	assert.Positive(t, dropped, "the record was too long to keep, which must be reported")
-	assert.False(t, hasErrors(records),
+	assert.False(t, hasUnexpectedErrors(records),
 		"a dropped INFO record must not manufacture an error; got %+v", records)
 }
 
@@ -243,7 +274,7 @@ func TestCaptureContextRecordsCannotCrowdOutErrors(t *testing.T) {
 
 	records, dropped := captureOf(t, lines...)
 	assert.Positive(t, dropped, "the surplus context records must be reported as dropped")
-	assert.True(t, hasErrors(records), "the error must survive a flood of context records")
+	assert.True(t, hasUnexpectedErrors(records), "the error must survive a flood of context records")
 	assert.Len(t, notableRecords(records), 1)
 }
 
@@ -659,7 +690,7 @@ func TestCaptureKeepsOneRecordPerLogSite(t *testing.T) {
 	assert.Equal(t, []sourceLocation{
 		{file: "bin/agent-data-plane/src/main.rs", line: "195"},
 		{file: "bin/agent-data-plane/src/main.rs", line: "212"},
-	}, locationsOf(records, isError))
+	}, locationsOf(records, isUnexpectedError))
 }
 
 // TestParseRecordSubject covers the config key and worker name the log findings are tagged with.
@@ -748,7 +779,7 @@ func TestCaptureKeepsOneRecordPerSubject(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []sourceLocation{withKey("heroku_dyno"), withKey("use_dogstatsd")},
-		locationsOf(records, isError))
+		locationsOf(records, isUnexpectedError))
 }
 
 // TestLocationsOfIsFirstSeenOrder matters because the cap on how many locations a finding is
@@ -759,7 +790,7 @@ func TestLocationsOfIsFirstSeenOrder(t *testing.T) {
 	assert.Equal(t, []sourceLocation{
 		{file: "lib/saluki-core/src/runtime/supervisor.rs", line: "938", workerName: "primary"},
 		{file: "bin/agent-data-plane/src/main.rs", line: "195"},
-	}, locationsOf(records, isError))
+	}, locationsOf(records, isUnexpectedError))
 	// The standalone-mode warning is provoked by preflight mode itself, so it is not reported.
 	assert.Equal(t, []sourceLocation{
 		{file: "lib/saluki-components/src/common/datadog/validation.rs", line: "286"},
@@ -833,7 +864,7 @@ func TestCaptureRealCleanRun(t *testing.T) {
 	// notable, and there are no errors.
 	records, dropped := captureOf(t, realInfoStartup, realWarnStandalone, realInfoListener, realInfoShutdown)
 	assert.Zero(t, dropped)
-	assert.False(t, hasErrors(records), "the standalone-mode warning must not count as an error")
+	assert.False(t, hasUnexpectedErrors(records), "the standalone-mode warning must not count as an error")
 	assert.False(t, hasUnexpectedWarnings(records),
 		"preflight mode sets standalone_mode itself, so its warning must not be a finding on every run")
 
@@ -872,7 +903,7 @@ func TestCaptureCleanRunAcrossADPVersions(t *testing.T) {
 func TestCaptureInvalidAPIKey(t *testing.T) {
 	records, _ := captureOf(t, realInfoStartup, realWarnStandalone, realWarnInvalidAPIKey, realInfoListener)
 
-	assert.False(t, hasErrors(records), "ADP reports a bad API key at WARN, not ERROR")
+	assert.False(t, hasUnexpectedErrors(records), "ADP reports a bad API key at WARN, not ERROR")
 	assert.True(t, hasUnexpectedWarnings(records), "a rejected API key must produce a finding")
 
 	var found bool
@@ -887,7 +918,7 @@ func TestCaptureInvalidAPIKey(t *testing.T) {
 
 func TestCaptureRealFailedRun(t *testing.T) {
 	records, _ := captureOf(t, realInfoStartup, realWarnStandalone, realErrorSupervisor, realErrorDsdBind, realInfoShutdown)
-	assert.True(t, hasErrors(records))
+	assert.True(t, hasUnexpectedErrors(records))
 	// One warning plus two distinct errors: they share a root cause but come from
 	// different targets with different messages, so both are worth reporting.
 	require.Len(t, notableRecords(records), 3)
@@ -932,5 +963,158 @@ func TestIsExpectedWarning(t *testing.T) {
 		rec, ok := parseRecord(`{"level":"WARN","message":"Running in standalone mode.","target":"saluki_core::topology"}`)
 		require.True(t, ok)
 		assert.False(t, isExpectedWarning(rec))
+	})
+}
+
+// retarget returns the record with its target replaced.
+func retarget(line, from, to string) string {
+	return strings.Replace(line, `"target":"`+from+`"`, `"target":"`+to+`"`, 1)
+}
+
+// TestConfigAdvisories covers the records ADP logs when it handles a deliberate customer setting
+// the same way as the Agent, or in a way that is safe. Each one is an advisory, not a warning or
+// error finding, and the ones ADP logs at ERROR do not make errors_in_log.
+func TestConfigAdvisories(t *testing.T) {
+	const (
+		aggregateConfig = "saluki_components::transforms::aggregate::config"
+		histogramKernel = "saluki_transform_kernels::histogram"
+	)
+	expected := map[string]string{
+		"skip_ssl_validation":                          realWarnSkipSSLValidation,
+		"skip_ssl_validation in a FIPS build":          realWarnSkipSSLValidationFIPS,
+		"an invalid dogstatsd_mapper_profiles":         realWarnInvalidMapperProfile,
+		"an unknown histogram_aggregates entry":        realErrorUnknownHistogramAggregate,
+		"an unparseable histogram_percentiles entry":   realErrorUnparseableHistogramPercent,
+		"an out-of-range histogram_percentiles entry":  realErrorOutOfRangeHistogramPercent,
+		"min_tls_version from the compatibility check": realWarnPartialMinTLSVersion,
+		"min_tls_version lower than rustls supports":   realWarnMinTLSVersionTooLow,
+		"forwarder_low_prio_buffer_size":               realWarnUnsupportedLowPrioBufferSize,
+		// After ADP 1.9, the histogram log site is in the saluki-transform-kernels crate.
+		"an unknown histogram_aggregates entry after the crate move":       retarget(realErrorUnknownHistogramAggregate, aggregateConfig, histogramKernel),
+		"an unparseable histogram_percentiles entry after the crate move":  retarget(realErrorUnparseableHistogramPercent, aggregateConfig, histogramKernel),
+		"an out-of-range histogram_percentiles entry after the crate move": retarget(realErrorOutOfRangeHistogramPercent, aggregateConfig, histogramKernel),
+	}
+	for name, line := range expected {
+		t.Run(name, func(t *testing.T) {
+			rec, ok := parseRecord(line)
+			require.True(t, ok)
+			assert.True(t, isAdvisory(rec))
+		})
+	}
+
+	t.Run("a run that logs all of them has only advisories", func(t *testing.T) {
+		lines := []string{realInfoStartup, realWarnStandalone181}
+		for _, line := range expected {
+			lines = append(lines, line)
+		}
+		records, _ := captureOf(t, append(lines, realInfoShutdown)...)
+		assert.False(t, hasUnexpectedErrors(records), "the histogram records are expected errors")
+		assert.False(t, hasUnexpectedWarnings(records))
+		assert.Empty(t, locationsOf(records, isUnexpectedError))
+		assert.Empty(t, locationsOf(records, isUnexpectedWarning))
+		assert.True(t, hasAdvisories(records), "the settings must stay visible as advisories")
+	})
+
+	t.Run("an unexpected error next to them is still reported alone", func(t *testing.T) {
+		records, _ := captureOf(t, realErrorUnknownHistogramAggregate, realErrorDsdBind, realWarnSkipSSLValidation)
+		assert.True(t, hasUnexpectedErrors(records))
+		assert.Equal(t, []sourceLocation{{file: "bin/agent-data-plane/src/main.rs", line: "195"}},
+			locationsOf(records, isUnexpectedError))
+		assert.False(t, hasUnexpectedWarnings(records))
+	})
+}
+
+// TestConfigAdvisoriesAreNarrow guards each entry against matching more than the one record it is
+// for.
+func TestConfigAdvisoriesAreNarrow(t *testing.T) {
+	const compatibility = "agent_data_plane_config_system::compatibility"
+	tests := map[string]string{
+		// Guards against matching on the message alone.
+		"skip_ssl_validation from another target": retarget(realWarnSkipSSLValidation,
+			"saluki_components::common::datadog::io", "saluki_components::sources::dogstatsd"),
+		"the mapper message from another target": retarget(realWarnInvalidMapperProfile,
+			"saluki_components::transforms::dogstatsd_mapper", "saluki_components::transforms::aggregate::config"),
+		"a histogram error from another target": retarget(realErrorUnknownHistogramAggregate,
+			"saluki_components::transforms::aggregate::config", "agent_data_plane"),
+		"min_tls_version lower than rustls supports from another target": retarget(realWarnMinTLSVersionTooLow,
+			"saluki_components::common::datadog::config", "saluki_io::net::client::http"),
+		// The compatibility check is the only target the key is kept from, so the same message and
+		// key from another target is not the record either.
+		"min_tls_version partially supported from another target": retarget(realWarnPartialMinTLSVersion,
+			compatibility, "saluki_components::common::datadog::config"),
+
+		// Guards against matching regardless of level: an entry is for one level.
+		"a histogram message at WARN": strings.Replace(realErrorUnknownHistogramAggregate, `"level":"ERROR"`, `"level":"WARN"`, 1),
+		"the mapper message at ERROR": strings.Replace(realWarnInvalidMapperProfile, `"level":"WARN"`, `"level":"ERROR"`, 1),
+
+		// Guards against matching every key the compatibility check warns about. It logs them all
+		// from one site with one message, so only the key tells them apart.
+		"a partially supported key other than min_tls_version":         realWarnPartialKey,
+		"an unsupported key other than forwarder_low_prio_buffer_size": realWarnUnsupportedListenerID,
+		"min_tls_version with the unsupported message": strings.Replace(realWarnUnsupportedLowPrioBufferSize,
+			`"key":"forwarder_low_prio_buffer_size"`, `"key":"min_tls_version"`, 1),
+		"forwarder_low_prio_buffer_size with the partially supported message": strings.Replace(realWarnPartialMinTLSVersion,
+			`"key":"min_tls_version"`, `"key":"forwarder_low_prio_buffer_size"`, 1),
+	}
+	for name, line := range tests {
+		t.Run(name, func(t *testing.T) {
+			rec, ok := parseRecord(line)
+			require.True(t, ok)
+			assert.False(t, isAdvisory(rec))
+			records, _ := captureOf(t, line)
+			assert.True(t, hasUnexpectedErrors(records) || hasUnexpectedWarnings(records),
+				"the record must still be a finding")
+			assert.False(t, hasAdvisories(records))
+		})
+	}
+}
+
+// TestCaptureMRFAdvisory covers Multi-Region Failover enabled without a failover API key. The
+// Core Agent has the same problem, so the warning is an advisory and not a warning finding.
+func TestCaptureMRFAdvisory(t *testing.T) {
+	records, _ := captureOf(t, realInfoStartup, realWarnStandalone, realWarnMRFMissingAPIKey, realInfoListener)
+
+	assert.False(t, hasUnexpectedErrors(records))
+	assert.False(t, hasUnexpectedWarnings(records), "an advisory must not count toward warnings_in_log")
+	assert.True(t, hasAdvisories(records), "the MRF warning must stay visible as an advisory")
+}
+
+func TestIsAdvisory(t *testing.T) {
+	t.Run("the MRF warning is an advisory", func(t *testing.T) {
+		rec, ok := parseRecord(realWarnMRFMissingAPIKey)
+		require.True(t, ok)
+		assert.True(t, isAdvisory(rec))
+		assert.False(t, isUnexpectedWarning(rec))
+		// agent_data_plane::cli::run is a config_key subject target, but this record names no key.
+		assert.Equal(t, sourceLocation{file: "bin/agent-data-plane/src/cli/run.rs", line: "341"}, rec.location())
+	})
+
+	t.Run("an invalid API key is not an advisory", func(t *testing.T) {
+		rec, ok := parseRecord(realWarnInvalidAPIKey)
+		require.True(t, ok)
+		assert.False(t, isAdvisory(rec))
+	})
+
+	t.Run("the same message from a different target is not an advisory", func(t *testing.T) {
+		rec, ok := parseRecord(`{"level":"WARN","message":"Multi-Region Failover is enabled, but something else.","target":"saluki_core::topology"}`)
+		require.True(t, ok)
+		assert.False(t, isAdvisory(rec))
+		assert.True(t, isUnexpectedWarning(rec))
+	})
+
+	t.Run("a different MRF warning from the same target is not an advisory", func(t *testing.T) {
+		// Guards against the fragment matching only the shared prefix, which would hide an
+		// MRF problem that is specific to ADP.
+		rec, ok := parseRecord(`{"level":"WARN","message":"Multi-Region Failover is enabled, but the MRF forwarder failed to start.","target":"agent_data_plane::cli::run"}`)
+		require.True(t, ok)
+		assert.False(t, isAdvisory(rec))
+		assert.True(t, isUnexpectedWarning(rec))
+	})
+
+	t.Run("an error with the same message is not an advisory", func(t *testing.T) {
+		rec, ok := parseRecord(`{"level":"ERROR","message":"Multi-Region Failover is enabled, but multi_region_failover.api_key and one of multi_region_failover.dd_url or multi_region_failover.site are required for metrics forwarding.","target":"agent_data_plane::cli::run"}`)
+		require.True(t, ok)
+		assert.False(t, isAdvisory(rec))
+		assert.True(t, isUnexpectedError(rec))
 	})
 }

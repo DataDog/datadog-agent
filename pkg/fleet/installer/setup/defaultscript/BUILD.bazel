@@ -22,6 +22,7 @@ dd_agent_go_test(
     srcs = ["default_script_test.go"],
     embed = [":defaultscript"],
     deps = [
+        "//pkg/fleet/installer/env",
         "//pkg/fleet/installer/setup/common",
         "//pkg/fleet/installer/setup/config",
         "@com_github_stretchr_testify//assert",

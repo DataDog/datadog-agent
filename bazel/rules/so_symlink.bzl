@@ -1,6 +1,7 @@
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "pkg_mklink")
 
 _SPECS = [
+    struct(os = "aix", prefix = "lib/", format = "{}.so{}"),
     struct(os = "linux", prefix = "lib/", format = "{}.so{}"),
     struct(os = "macos", prefix = "lib/", format = "{}{}.dylib"),
     struct(os = "windows", prefix = "bin/", format = "{}.dll"),

@@ -19,6 +19,7 @@ dd_agent_go_test(
         "benchmarkeks_dddev_test.go",
         "benchmarkeks_test.go",
         "cluster_agent_sgc_binary_test.go",
+        "config_discovery_linux_test.go",
         "docker_test.go",
         "ecs_test.go",
         "eks_test.go",
@@ -33,14 +34,42 @@ dd_agent_go_test(
         "fixtures/datadog-agent-legacy-exclude.yml",
         "fixtures/kubeai-model-crd.json",
         "values.yaml",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "fixtures/docker-compose.fake-haproxy.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl",
+            "fixtures/fake-integrations-server.py",
+        ],
+        "@rules_go//go/platform:linux": [
+            "fixtures/docker-compose.fake-haproxy.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl",
+            "fixtures/fake-integrations-server.py",
+        ],
+        "//conditions:default": [],
+    }),
     embed = [":containers"],
     embedsrcs = [
         "fixtures/datadog-agent-cel-exclude.yml",
         "fixtures/datadog-agent-legacy-exclude.yml",
         "fixtures/kubeai-model-crd.json",
         "values.yaml",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "fixtures/docker-compose.fake-haproxy.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend.yaml.tmpl",
+            "fixtures/fake-integrations-server.py",
+        ],
+        "@rules_go//go/platform:linux": [
+            "fixtures/docker-compose.fake-haproxy.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl",
+            "fixtures/docker-compose.fake-krakend.yaml.tmpl",
+            "fixtures/fake-integrations-server.py",
+        ],
+        "//conditions:default": [],
+    }),
     tags = ["manual"],
     deps = [
         "//pkg/metrics/event",
@@ -78,6 +107,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/provisioners/local/kubernetes",
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
+        "//test/e2e-framework/testing/utils/clients/datadog",
         "//test/fakeintake/aggregator",
         "//test/fakeintake/client",
         "//test/new-e2e/tests/containers/benchmark",
@@ -110,5 +140,17 @@ dd_agent_go_test(
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_apimachinery//pkg/util/version",
         "@io_k8s_client_go//dynamic",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//test/e2e-framework/components/datadog/dockeragentparams",
+            "//test/e2e-framework/components/remote",
+            "//test/e2e-framework/resources/aws",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//test/e2e-framework/components/datadog/dockeragentparams",
+            "//test/e2e-framework/components/remote",
+            "//test/e2e-framework/resources/aws",
+        ],
+        "//conditions:default": [],
+    }),
 )

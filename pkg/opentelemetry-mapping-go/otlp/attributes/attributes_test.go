@@ -408,6 +408,94 @@ func TestOriginIDFromAttributes(t *testing.T) {
 	}
 }
 
+func TestContainerIdentityTagsFromAttributes(t *testing.T) {
+	tests := []struct {
+		name   string
+		attrs  map[string]any
+		tags   []string
+		wantOK bool
+	}{
+		{
+			name: "container.id with pod UID and container name returns all 3",
+			attrs: map[string]any{
+				string(conventions.ContainerIDKey):      "abc123",
+				string(conventions.K8SPodUIDKey):        "pod-uid-1",
+				string(conventions.K8SContainerNameKey): "app",
+			},
+			tags:   []string{"container_id:abc123", "pod_uid:pod-uid-1", "kube_container_name:app"},
+			wantOK: true,
+		},
+		{
+			name: "container.id with pod UID only",
+			attrs: map[string]any{
+				string(conventions.ContainerIDKey): "abc123",
+				string(conventions.K8SPodUIDKey):   "pod-uid-1",
+			},
+			tags:   []string{"container_id:abc123"},
+			wantOK: true,
+		},
+		{
+			name:   "only container.id",
+			attrs:  map[string]any{string(conventions.ContainerIDKey): "abc123"},
+			tags:   []string{"container_id:abc123"},
+			wantOK: true,
+		},
+		{
+			name: "pod UID and container name",
+			attrs: map[string]any{
+				string(conventions.K8SPodUIDKey):        "pod-uid-1",
+				string(conventions.K8SContainerNameKey): "app",
+			},
+			tags:   []string{"pod_uid:pod-uid-1", "kube_container_name:app"},
+			wantOK: true,
+		},
+		{
+			name: "empty container.id falls back",
+			attrs: map[string]any{
+				string(conventions.ContainerIDKey):      "",
+				string(conventions.K8SPodUIDKey):        "pod-uid-1",
+				string(conventions.K8SContainerNameKey): "app",
+			},
+			tags:   []string{"pod_uid:pod-uid-1", "kube_container_name:app"},
+			wantOK: true,
+		},
+		{
+			name:  "non-string container.id is ignored",
+			attrs: map[string]any{string(conventions.ContainerIDKey): 42},
+		},
+		{
+			name:  "pod UID alone",
+			attrs: map[string]any{string(conventions.K8SPodUIDKey): "pod-uid-1"},
+		},
+		{
+			name:  "container name alone",
+			attrs: map[string]any{string(conventions.K8SContainerNameKey): "app"},
+		},
+		{
+			name: "empty container name",
+			attrs: map[string]any{
+				string(conventions.K8SPodUIDKey):        "pod-uid-1",
+				string(conventions.K8SContainerNameKey): "",
+			},
+		},
+		{
+			name:  "no container attributes",
+			attrs: map[string]any{string(conventions.HostNameKey): "host-1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attrs := pcommon.NewMap()
+			require.NoError(t, attrs.FromRaw(tt.attrs))
+
+			tags, ok := ContainerIdentityTagsFromAttributes(attrs)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.tags, tags)
+		})
+	}
+}
+
 func TestGetOperationName(t *testing.T) {
 	tests := []struct {
 		name     string

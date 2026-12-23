@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -25,8 +26,12 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
+	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -45,21 +50,16 @@ func newTestKey(t *testing.T) *ecdsa.PrivateKey {
 func newTestClient(t *testing.T, srv *httptest.Server) *client {
 	t.Helper()
 	return &client{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-		config: &config.Config{
-			APIBaseURL:         srv.URL,
-			OpmsRequestTimeout: 5000,
-			OrgId:              1,
-			RunnerId:           "test-runner",
-			PrivateKey:         newTestKey(t),
-		},
+		httpClient:      &http.Client{Timeout: 5 * time.Second},
+		config:          config.New(parconfigmock.New(map[string]any{par.RunnerURL: srv.URL})),
+		orgID:           1,
+		runnerID:        "test-runner",
+		privateKey:      newTestKey(t),
 		runnerStartedAt: time.Now().UTC(),
 	}
 }
 
 func TestEndpointURL(t *testing.T) {
-	client := &client{config: &config.Config{APIBaseURL: "https://api.datadoghq.com"}}
-	assert.Equal(t, "https://api.datadoghq.com/task", client.endpointURL("/task"))
 	for _, test := range []struct {
 		name     string
 		ddHost   string
@@ -82,13 +82,13 @@ func TestEndpointURL(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client.config.APIBaseURL = test.ddHost
-			assert.Equal(t, test.expected, client.endpointURL("/task"))
+			client := &client{config: config.New(parconfigmock.New(map[string]any{par.RunnerURL: test.ddHost}))}
+			endpoint, err := client.endpointURL("/task")
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, endpoint)
 		})
 	}
 }
-
-// ---------- parseRetryAfterMs ----------
 
 func TestParseRetryAfterMs(t *testing.T) {
 	tests := []struct {
@@ -260,10 +260,7 @@ func TestHealthCheckUsesPAROverride(t *testing.T) {
 		"private_action_runner.enabled":    true,
 		"remote_configuration.rc_dd_url":   "https://rc-proxy.example.com",
 	})
-	runner, err := config.FromDDConfig(cfg, nil)
-	require.NoError(t, err)
-	runner.PrivateKey, runner.OrgId, runner.RunnerId = newTestKey(t), 1, "test-runner"
-	_, err = NewClient(cfg, runner).HealthCheck(context.Background())
+	_, err := NewClient(cfg, config.New(cfg), 1, "test-runner", newTestKey(t)).HealthCheck(context.Background())
 	require.NoError(t, err)
 }
 
@@ -319,9 +316,9 @@ func TestHealthCheck_RetryAfterMs_PopulatedOnError(t *testing.T) {
 func TestNewClientHonorsProxyConfig(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("proxy.https", "https://proxy.example.com:3128")
-	parCfg := &config.Config{OpmsRequestTimeout: 5000}
+	parCfg := config.New(parconfigmock.New(nil))
 
-	c := NewClient(cfg, parCfg).(*client)
+	c := NewClient(cfg, parCfg, 0, "", nil).(*client)
 
 	transport, ok := c.httpClient.Transport.(*http.Transport)
 	require.True(t, ok)
@@ -468,4 +465,70 @@ func TestHeartbeat_OtherErrorIsNotJobNotFound(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrJobNotFound), "500 must not be treated as job-not-found")
+}
+
+func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		publish     func(c *client, sealed []byte) error
+		wantID      string
+		wantPayload map[string]any
+	}{
+		{
+			name: "success",
+			publish: func(c *client, sealed []byte) error {
+				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
+			},
+			wantID:      "succeed_task",
+			wantPayload: map[string]any{"branch": "main", "outputs": map[string]any{"status": float64(200)}},
+		},
+		{
+			name: "failure",
+			publish: func(c *client, sealed []byte) error {
+				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
+			},
+			wantID: "fail_task",
+			wantPayload: map[string]any{
+				"error_code":    float64(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR),
+				"error_details": "details",
+			},
+		},
+	} {
+		for _, sealed := range []struct {
+			name  string
+			value []byte
+		}{{name: "none"}, {name: "sealed", value: []byte("sealed")}} {
+			t.Run(test.name+"/"+sealed.name, func(t *testing.T) {
+				bodies := make(chan []byte, 1)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					bodies <- raw
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer srv.Close()
+
+				require.NoError(t, test.publish(newTestClient(t, srv), sealed.value))
+
+				var request struct {
+					Data struct {
+						ID         string `json:"id"`
+						Attributes struct {
+							Payload map[string]any `json:"payload"`
+						} `json:"attributes"`
+					} `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(<-bodies, &request))
+				assert.Equal(t, test.wantID, request.Data.ID)
+				want := map[string]any{}
+				for k, v := range test.wantPayload {
+					want[k] = v
+				}
+				if sealed.value != nil {
+					want["systems_output"] = map[string]any{"sealed_oauth2_tokens": "c2VhbGVk"}
+				}
+				assert.Equal(t, want, request.Data.Attributes.Payload)
+			})
+		}
+	}
 }

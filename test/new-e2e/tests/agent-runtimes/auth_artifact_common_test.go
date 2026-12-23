@@ -76,12 +76,10 @@ func (a *authArtifactBase) checkAuthStack() {
 	var wg sync.WaitGroup
 
 	for i, agentName := range a.agentProcesses {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			result := a.checkAgentLogs(agentName)
 			authSigns[i] = result
-		}()
+		})
 	}
 
 	wg.Wait()

@@ -222,7 +222,7 @@ func testMapNumberMetricsGaugeInterval(t *testing.T, enabled bool) {
 					if enabled {
 						require.NoError(t, WithGaugeInterval()(&cfg))
 					}
-					m := newDefaultMapper(nil, zap.NewNop(), cfg)
+					m := newDefaultMapper(newTestCache(), zap.NewNop(), cfg)
 					if lossless {
 						m = newLossLessMapper(cfg, zap.NewNop())
 					}
@@ -286,7 +286,7 @@ func testMapNumberMetricsGaugeIntervalDoesNotOverrideCount(t *testing.T, enabled
 				if enabled {
 					require.NoError(t, WithGaugeInterval()(&cfg))
 				}
-				m := newDefaultMapper(nil, zap.NewNop(), cfg)
+				m := newDefaultMapper(newTestCache(), zap.NewNop(), cfg)
 				if lossless {
 					m = newLossLessMapper(cfg, zap.NewNop())
 				}

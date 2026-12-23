@@ -63,6 +63,14 @@ func getNSID() uint64 {
 	return stat.Ino
 }
 
+func getCGroupNSID() uint64 {
+	var stat syscall.Stat_t
+	if err := syscall.Stat("/proc/self/ns/cgroup", &stat); err != nil {
+		return 0
+	}
+	return stat.Ino
+}
+
 func fillProcessCwd(process *Process) error {
 	cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", process.Pid))
 	if err != nil {

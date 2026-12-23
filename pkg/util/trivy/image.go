@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ func imageOpener(ctx context.Context, collector, ref string, f *os.File, imageSa
 		}
 		defer f.Close()
 
-		telemetry.SBOMExportSize.Observe(float64(written), collector, ref)
+		telemetry.SBOMExportSize.Observe(float64(written), collector)
 
 		img, err := tarball.ImageFromPath(f.Name(), nil)
 		if err != nil {
@@ -267,8 +268,8 @@ func configHistory(dhistory []dimage.HistoryResponseItem) []v1.History {
 	// Fill only required metadata
 	var history []v1.History
 
-	for i := len(dhistory) - 1; i >= 0; i-- {
-		h := dhistory[i]
+	for _, h := range slices.Backward(dhistory) {
+
 		history = append(history, v1.History{
 			Created: v1.Time{
 				Time: time.Unix(h.Created, 0).UTC(),

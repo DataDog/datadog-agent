@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    The ``docker_inspect.log`` file of a flare now holds valid JSON. The
+    name of the Agent image replaced its whole ``Image`` field, key
+    included.

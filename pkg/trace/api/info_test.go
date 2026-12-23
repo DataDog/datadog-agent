@@ -538,7 +538,7 @@ func TestInfoHandler_OPMConcurrent(t *testing.T) {
 	// Writer goroutine: repeatedly update the OPM
 	go func() {
 		defer close(done)
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			rcv.setOrgPropMarker("opm-concurrent")
 			time.Sleep(time.Microsecond)
 		}
@@ -546,15 +546,13 @@ func TestInfoHandler_OPMConcurrent(t *testing.T) {
 
 	// 50 reader goroutines hit /info concurrently
 	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 50 {
+		wg.Go(func() {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest("GET", "/info", nil)
 			h.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusOK, rec.Code)
-		}()
+		})
 	}
 	wg.Wait()
 	<-done

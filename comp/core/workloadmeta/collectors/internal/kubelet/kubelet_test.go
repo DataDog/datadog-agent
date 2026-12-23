@@ -79,6 +79,7 @@ func TestDisabledNodefilter(t *testing.T) {
 
 func TestPodParser(t *testing.T) {
 	creationTimestamp := time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)
+	hostUsers := false
 	startTime := creationTimestamp.Add(time.Minute)
 	conditionTransitionTime := creationTimestamp.Add(30 * time.Second)
 
@@ -107,6 +108,9 @@ func TestPodParser(t *testing.T) {
 			Spec: kubelet.Spec{
 				NodeName:          "test-node",
 				HostNetwork:       true,
+				HostPID:           true,
+				HostIPC:           true,
+				HostUsers:         &hostUsers,
 				PriorityClassName: "priorityClass",
 				Volumes: []kubelet.VolumeSpec{
 					{
@@ -407,6 +411,9 @@ func TestPodParser(t *testing.T) {
 		NodeName:                   "test-node",
 		HostIP:                     "192.168.1.10",
 		HostNetwork:                true,
+		HostPID:                    true,
+		HostIPC:                    true,
+		HostUsers:                  &hostUsers,
 		InitContainerStatuses: []workloadmeta.KubernetesContainerStatus{
 			{
 				ContainerID:  "docker://init-containerID",
@@ -473,92 +480,71 @@ func TestPodParser(t *testing.T) {
 	assert.ElementsMatch(t, expectedEntities, parsedEntities)
 }
 
-func TestEventsForExpiredEntities(t *testing.T) {
-	now := time.Now()
-
-	expiredTime := now.Add(-expireFreq - time.Second)
-	nonExpiredTime := now
-
+func TestEventsForGoneEntities(t *testing.T) {
 	tests := []struct {
-		name                          string
-		lastSeenPodUIDs               map[string]time.Time
-		lastSeenContainerIDs          map[string]time.Time
-		expectedExpiredPodUIDs        []string
-		expectedExpiredContainerIDs   []string
-		expectedRemainingPodUIDs      []string
-		expectedRemainingContainerIDs []string
+		name                     string
+		previousPodUIDs          map[string]struct{}
+		previousContainerIDs     map[string]struct{}
+		currentPodUIDs           map[string]struct{}
+		currentContainerIDs      map[string]struct{}
+		expectedGonePodUIDs      []string
+		expectedGoneContainerIDs []string
 	}{
 		{
-			name:                          "no entities",
-			lastSeenPodUIDs:               map[string]time.Time{},
-			lastSeenContainerIDs:          map[string]time.Time{},
-			expectedExpiredPodUIDs:        []string{},
-			expectedExpiredContainerIDs:   []string{},
-			expectedRemainingPodUIDs:      []string{},
-			expectedRemainingContainerIDs: []string{},
+			name:                     "first pull",
+			previousPodUIDs:          map[string]struct{}{},
+			previousContainerIDs:     map[string]struct{}{},
+			currentPodUIDs:           map[string]struct{}{"pod1": {}},
+			currentContainerIDs:      map[string]struct{}{"docker://container1": {}},
+			expectedGonePodUIDs:      []string{},
+			expectedGoneContainerIDs: []string{},
 		},
 		{
-			name: "no expired entities",
-			lastSeenPodUIDs: map[string]time.Time{
-				"pod1": nonExpiredTime,
-			},
-			lastSeenContainerIDs: map[string]time.Time{
-				"docker://container1": nonExpiredTime,
-			},
-			expectedExpiredPodUIDs:        []string{},
-			expectedExpiredContainerIDs:   []string{},
-			expectedRemainingPodUIDs:      []string{"pod1"},
-			expectedRemainingContainerIDs: []string{"docker://container1"},
+			name:                     "no gone entities",
+			previousPodUIDs:          map[string]struct{}{"pod1": {}},
+			previousContainerIDs:     map[string]struct{}{"docker://container1": {}},
+			currentPodUIDs:           map[string]struct{}{"pod1": {}},
+			currentContainerIDs:      map[string]struct{}{"docker://container1": {}},
+			expectedGonePodUIDs:      []string{},
+			expectedGoneContainerIDs: []string{},
 		},
 		{
-			name: "expired pods only",
-			lastSeenPodUIDs: map[string]time.Time{
-				"expired-pod":     expiredTime,
-				"not-expired-pod": nonExpiredTime,
-			},
-			lastSeenContainerIDs:          map[string]time.Time{},
-			expectedExpiredPodUIDs:        []string{"expired-pod"},
-			expectedExpiredContainerIDs:   []string{},
-			expectedRemainingPodUIDs:      []string{"not-expired-pod"},
-			expectedRemainingContainerIDs: []string{},
+			name:                     "gone pods only",
+			previousPodUIDs:          map[string]struct{}{"gone-pod": {}, "kept-pod": {}},
+			previousContainerIDs:     map[string]struct{}{},
+			currentPodUIDs:           map[string]struct{}{"kept-pod": {}},
+			currentContainerIDs:      map[string]struct{}{},
+			expectedGonePodUIDs:      []string{"gone-pod"},
+			expectedGoneContainerIDs: []string{},
 		},
 		{
-			name:            "expired containers only",
-			lastSeenPodUIDs: map[string]time.Time{},
-			lastSeenContainerIDs: map[string]time.Time{
-				"docker://expired-container":     expiredTime,
-				"docker://not-expired-container": nonExpiredTime,
-			},
-			expectedExpiredPodUIDs:        []string{},
-			expectedExpiredContainerIDs:   []string{"expired-container"},
-			expectedRemainingPodUIDs:      []string{},
-			expectedRemainingContainerIDs: []string{"docker://not-expired-container"},
+			name:                     "gone containers only",
+			previousPodUIDs:          map[string]struct{}{},
+			previousContainerIDs:     map[string]struct{}{"docker://gone-container": {}, "docker://kept-container": {}},
+			currentPodUIDs:           map[string]struct{}{},
+			currentContainerIDs:      map[string]struct{}{"docker://kept-container": {}},
+			expectedGonePodUIDs:      []string{},
+			expectedGoneContainerIDs: []string{"gone-container"},
 		},
 		{
-			name: "both expired pods and containers",
-			lastSeenPodUIDs: map[string]time.Time{
-				"expired-pod1": expiredTime,
-				"expired-pod2": expiredTime,
-			},
-			lastSeenContainerIDs: map[string]time.Time{
-				"docker://expired-container1": expiredTime,
-				"docker://expired-container2": expiredTime,
-			},
-			expectedExpiredPodUIDs:        []string{"expired-pod1", "expired-pod2"},
-			expectedExpiredContainerIDs:   []string{"expired-container1", "expired-container2"},
-			expectedRemainingPodUIDs:      []string{},
-			expectedRemainingContainerIDs: []string{},
+			name:                     "empty pull unsets everything",
+			previousPodUIDs:          map[string]struct{}{"pod1": {}, "pod2": {}},
+			previousContainerIDs:     map[string]struct{}{"docker://container1": {}, "docker://container2": {}},
+			currentPodUIDs:           map[string]struct{}{},
+			currentContainerIDs:      map[string]struct{}{},
+			expectedGonePodUIDs:      []string{"pod1", "pod2"},
+			expectedGoneContainerIDs: []string{"container1", "container2"},
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := &collector{
-				lastSeenPodUIDs:      test.lastSeenPodUIDs,
-				lastSeenContainerIDs: test.lastSeenContainerIDs,
+				previousPodUIDs:      test.previousPodUIDs,
+				previousContainerIDs: test.previousContainerIDs,
 			}
 
-			events := c.eventsForExpiredEntities(now)
+			events := c.eventsForGoneEntities(test.currentPodUIDs, test.currentContainerIDs)
 
 			var podEvents []workloadmeta.CollectorEvent
 			var containerEvents []workloadmeta.CollectorEvent
@@ -570,11 +556,11 @@ func TestEventsForExpiredEntities(t *testing.T) {
 				}
 			}
 
-			assertUnsetEventsWithIDs(t, podEvents, test.expectedExpiredPodUIDs)
-			assertUnsetEventsWithIDs(t, containerEvents, test.expectedExpiredContainerIDs)
+			assertUnsetEventsWithIDs(t, podEvents, test.expectedGonePodUIDs)
+			assertUnsetEventsWithIDs(t, containerEvents, test.expectedGoneContainerIDs)
 
-			assert.ElementsMatch(t, slices.Collect(maps.Keys(c.lastSeenPodUIDs)), test.expectedRemainingPodUIDs)
-			assert.ElementsMatch(t, slices.Collect(maps.Keys(c.lastSeenContainerIDs)), test.expectedRemainingContainerIDs)
+			assert.ElementsMatch(t, slices.Collect(maps.Keys(c.previousPodUIDs)), slices.Collect(maps.Keys(test.currentPodUIDs)))
+			assert.ElementsMatch(t, slices.Collect(maps.Keys(c.previousContainerIDs)), slices.Collect(maps.Keys(test.currentContainerIDs)))
 		})
 	}
 }

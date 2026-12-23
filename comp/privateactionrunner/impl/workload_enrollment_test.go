@@ -78,7 +78,7 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 		return "workload-token", nil
 	}}
 	runner := &PrivateActionRunner{coreConfig: cfg, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: storage}
-	enrolled, err := runner.getRunnerConfig(context.Background())
+	enrolled, err := runner.getRunnerIdentity(context.Background())
 	require.NoError(t, err)
 	got := <-received
 	require.Equal(t, "/api/unstable/on_prem_runners/workload_token", got.path)
@@ -97,11 +97,11 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 	jwk, err := util.EcdsaToJWK(publicKey)
 	require.NoError(t, err)
 	require.Equal(t, jwk.KeyID, signedRequest.JWKThumbprint)
-	require.True(t, enrolled.PrivateKey.PublicKey.Equal(publicKey))
+	require.True(t, enrolled.privateKey.PublicKey.Equal(publicKey))
 	saved, err := storage.Load(context.Background())
 	require.NoError(t, err)
 	require.NotNil(t, saved)
-	require.Equal(t, enrolled.Urn, saved.URN)
+	require.Equal(t, enrolled.urn, saved.URN)
 	require.Equal(t, util.MakeRunnerURN("eu1", 42, "runner-wif"), saved.URN, "the runner region comes from site, not the intake URL")
 	require.Empty(t, saved.APIKeyHash)
 	require.Equal(t, "test-org", saved.WIFOrgUUID)
@@ -115,10 +115,10 @@ func TestWIFEnrollmentPersistsIdentityAcrossIntakeRotation(t *testing.T) {
 		restartConfig := coreconfig.NewMockWithOverrides(t, overrides)
 		restartStorage := enrollment.NewIdentityStorage(restartConfig, nil)
 		restarted := &PrivateActionRunner{coreConfig: restartConfig, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: restartStorage}
-		recovered, err := restarted.getRunnerConfig(context.Background())
+		recovered, err := restarted.getRunnerIdentity(context.Background())
 		require.NoError(t, err)
-		require.Equal(t, enrolled.Urn, recovered.Urn)
-		require.True(t, enrolled.PrivateKey.Equal(recovered.PrivateKey))
+		require.Equal(t, enrolled.urn, recovered.urn)
+		require.True(t, enrolled.privateKey.Equal(recovered.privateKey))
 	}
 	require.Equal(t, 1, tokenCalls)
 	require.Empty(t, received, "restart does not enroll again")
@@ -172,7 +172,7 @@ func TestWIFEnrollmentFailuresDoNotFallBackOrPersist(t *testing.T) {
 				_, err := enrollment.EnrollWithWorkloadToken(context.Background(), cfg, auth, &enrollment.AgentIdentifier{})
 				require.ErrorContains(t, err, "only supported for node Agent")
 			} else {
-				_, err := runner.getRunnerConfig(context.Background())
+				_, err := runner.getRunnerIdentity(context.Background())
 				require.Error(t, err)
 			}
 			expectedPosts, expectedTokens := 0, 0
@@ -217,8 +217,8 @@ func TestPrimaryWIFKeepsExplicitRunnerIdentity(t *testing.T) {
 		return "", nil
 	}}
 	runner := &PrivateActionRunner{coreConfig: cfg, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: storage}
-	resolved, err := runner.getRunnerConfig(context.Background())
+	resolved, err := runner.getRunnerIdentity(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, urn, resolved.Urn)
-	require.True(t, resolved.PrivateKey.Equal(key.Key))
+	require.Equal(t, urn, resolved.urn)
+	require.True(t, resolved.privateKey.Equal(key.Key))
 }

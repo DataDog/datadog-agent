@@ -31,5 +31,5 @@ func (p *WindowsPinger) Ping(ctx context.Context, host string) (*Result, error) 
 	// We set privileged to true, per pro-bing's docs
 	// but it's not actually privileged
 	// https://github.com/prometheus-community/pro-bing#windows
-	return RunPingContext(ctx, &p.cfg, host)
+	return RunPing(ctx, &p.cfg, host)
 }

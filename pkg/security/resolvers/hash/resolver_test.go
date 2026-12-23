@@ -47,7 +47,7 @@ func TestNewResolver_FIPSExcludesSHA1(t *testing.T) {
 
 func generateFileData(size int) []byte {
 	var out []byte
-	for i := 0; i < size; i++ {
+	for range size {
 		out = append(out, byte('a'))
 	}
 	return out
@@ -55,7 +55,7 @@ func generateFileData(size int) []byte {
 
 func generateFileDataWithPattern(size int, pattern byte) []byte {
 	var out []byte
-	for i := 0; i < size; i++ {
+	for i := range size {
 		out = append(out, byte(pattern+byte(i%256)))
 	}
 	return out

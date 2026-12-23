@@ -13,6 +13,7 @@ import (
 
 // Factory encapsulates the initialization of a Module
 type Factory struct {
-	Name sysconfigtypes.ModuleName
-	Fn   func(cfg *sysconfigtypes.Config, deps FactoryDependencies) (Module, error)
+	Name                   sysconfigtypes.ModuleName
+	Fn                     func(cfg *sysconfigtypes.Config, deps FactoryDependencies) (Module, error)
+	LoadErrorHealthReports func(error) []HealthReport
 }

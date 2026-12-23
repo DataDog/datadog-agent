@@ -54,8 +54,8 @@ func productBlock(t *testing.T, out, product string) string {
 	start := strings.Index(out, heading)
 	require.GreaterOrEqual(t, start, 0, "product %s not rendered in:\n%s", product, out)
 	rest := out[start+len(heading):]
-	if next := strings.Index(rest, "\n  CONTAINER_AUTOSCALING_"); next != -1 {
-		return rest[:next]
+	if before, _, ok := strings.Cut(rest, "\n  CONTAINER_AUTOSCALING_"); ok {
+		return before
 	}
 	return rest
 }
@@ -270,7 +270,7 @@ func TestWorkloadAutoscalingStatusErrorStaysOnOneLine(t *testing.T) {
 	// satisfy the indentation invariant below.
 	assert.Contains(t, out, "Last error: first entry bad; second entry bad")
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if line == "" {
 			continue
 		}

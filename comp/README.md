@@ -378,6 +378,10 @@ It is built once at startup from all registered issue modules and shared by the 
 
 Package remote defines the remote health-platform issue loader component.
 
+### [comp/healthplatform/remotehealth](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth)
+
+Package remotehealth reconciles health reports from registered remote agents.
+
 ### [comp/healthplatform/runner](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/runner)
 
 Package runner defines the interface for the health platform runner component.
@@ -410,6 +414,28 @@ Package hostprofiler implements the "host-profiler" bundle,
 ### [comp/host-profiler/collector](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/host-profiler/collector)
 
 Package collector defines the host profiler collector component.
+
+## [comp/instrumentation](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation) (Component Bundle)
+
+*Datadog Team*: container-platform
+
+Package instrumentation provides the DatadogInstrumentation controller and product handlers.
+
+### [comp/instrumentation/apm](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/apm)
+
+Package apm defines the DatadogInstrumentation apm handler component.
+
+### [comp/instrumentation/checks](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/checks)
+
+Package checks defines the DatadogInstrumentation checks handler component.
+
+### [comp/instrumentation/controller](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/controller)
+
+Package controller defines the DatadogInstrumentation reconciliation component.
+
+### [comp/instrumentation/logs](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/logs)
+
+Package logs defines the DatadogInstrumentation logs handler component.
 
 ## [comp/kubeactions](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/kubeactions) (Component Bundle)
 
@@ -748,6 +774,10 @@ Package rcstatus implements the core status component information provider inter
 
 Package rctelemetryreporter provides a component that sends RC-specific metrics to the DD backend.
 
+### [comp/remote-config/rcx509client](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rcx509client)
+
+Package rcx509client defines the Agent's Remote Config x509 client component.
+
 ## [comp/snmptraps](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/snmptraps) (Component Bundle)
 
 *Datadog Team*: network-device-monitoring-core
@@ -958,6 +988,12 @@ Package logonduration provides a component that monitors the duration of a user 
 *Datadog Team*: q-branch
 
 Package metriclookback defines the metric lookback component.
+
+### [comp/ndm/rcconfig](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndm/rcconfig)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package rcconfig reports which network devices NDM Remote Configuration schedules.
 
 ### [comp/ndmconnectivitycheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmconnectivitycheck)
 

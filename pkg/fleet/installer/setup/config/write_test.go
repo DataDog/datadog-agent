@@ -331,6 +331,27 @@ api_key: newkey
 `,
 		},
 		{
+			name: "installer registry credentials",
+			config: DatadogConfig{
+				APIKey: "newkey",
+				Installer: DatadogConfigInstaller{
+					Registry: DatadogConfigInstallerRegistry{
+						URL:      "registry.com",
+						Username: "user",
+						Password: "pass",
+					},
+				},
+			},
+			merge: true,
+			expectedYAML: `api_key: newkey
+installer:
+  registry:
+    url: registry.com
+    username: user
+    password: pass
+`,
+		},
+		{
 			name:        "initial yaml does not have trailing newline",
 			initialYAML: `site: datadoghq.com`,
 			config:      simpleConfig{Site: "datadoghq.com", APIKey: "newkey"},

@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -629,8 +630,19 @@ func symbolCompressionWindowLog(size int64) int {
 
 // streamRequestBody copies the already-compressed ELF part, then writes the JSON event part.
 // The caller closes mw to write the final multipart boundary.
-func streamRequestBody(symbolFile io.Reader, e *symbolUploadRequestMetadata, mw *multipart.Writer) error {
-	filePart, err := mw.CreateFormFile("elf_symbol_file", "elf_symbol_file")
+func streamRequestBody(symbolFile *os.File, e *symbolUploadRequestMetadata, mw *multipart.Writer) error {
+	stat, err := symbolFile.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat symbol file: %w", err)
+	}
+	// Netty's multipart decoder can append a trailing CR to parts without a
+	// Content-Length when the CRLF before the next boundary is split across
+	// reads (https://github.com/netty/netty/issues/14532).
+	filePart, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": []string{multipart.FileContentDisposition("elf_symbol_file", "elf_symbol_file")},
+		"Content-Type":        []string{"application/octet-stream"},
+		"Content-Length":      []string{strconv.FormatInt(stat.Size(), 10)},
+	})
 	if err != nil {
 		return fmt.Errorf("failed to create form file: %w", err)
 	}

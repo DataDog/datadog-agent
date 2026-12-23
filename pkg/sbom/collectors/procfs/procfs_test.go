@@ -41,12 +41,40 @@ func TestScanRoot(t *testing.T) {
 		assert.NotEmpty(t, result.Report.ToCycloneDX().GetComponents())
 	})
 
-	// The scan reads a missing root as an empty filesystem.
 	t.Run("root gone", func(t *testing.T) {
 		result := c.scanRoot(t.Context(), "container", filepath.Join(root, "gone"))
 		assert.Equal(t, ErrNotFound, result.Error)
 		assert.Nil(t, result.Report)
 	})
+
+	// Any other failure, here a root that is a file, fails the scan.
+	t.Run("root a file", func(t *testing.T) {
+		result := c.scanRoot(t.Context(), "container", filepath.Join(root, "etc", "os-release"))
+		require.Error(t, result.Error)
+		assert.NotErrorIs(t, result.Error, ErrNotFound)
+		assert.NotErrorIs(t, result.Error, sbom.ErrScanNotSupported)
+		assert.Nil(t, result.Report)
+	})
+}
+
+// TestScanRootClosed checks that the scan of a container root the Agent
+// cannot read fails for good, where it gave an empty SBOM.
+func TestScanRootClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(root, 0o700)) })
+	c := &Collector{
+		trivyCollector: trivy.NewCollectorForCLI(),
+		opts:           sbom.ScanOptions{Analyzers: []string{trivy.OSAnalyzers}},
+	}
+
+	result := c.scanRoot(t.Context(), "container", root)
+	assert.ErrorIs(t, result.Error, trivy.ErrRootUnreadable)
+	assert.ErrorIs(t, result.Error, sbom.ErrScanNotSupported)
+	assert.Nil(t, result.Report)
 }
 
 // TestScanUnknownContainer checks that the scan of a container whose cgroup

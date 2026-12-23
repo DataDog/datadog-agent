@@ -621,17 +621,15 @@ func TestConcurrentIncrementsNoLostUpdates(t *testing.T) {
 
 	const goroutines, iterations = 8, 250
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range iterations {
 				item, _ := s.Get("k")
 				v := item.Value()
 				v.value++
 				item.Upsert(v, "worker")
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -646,11 +644,11 @@ func TestConcurrentChurnNoCorruption(t *testing.T) {
 
 	const goroutines, iterations = 16, 400
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(seed int) {
 			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+			for j := range iterations {
 				k := keys[(seed+j)%len(keys)]
 				switch j % 6 {
 				case 0:
@@ -797,7 +795,7 @@ func TestProcessAllConcurrentSafe(t *testing.T) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			s.ProcessAll("pa", func(_ string, v testItem) (testItem, store.ItemAction) {
 				v.value++
 				return v, store.SetItem
@@ -806,7 +804,7 @@ func TestProcessAllConcurrentSafe(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			item, _ := s.Get("a")
 			v := item.Value()
 			v.value++
@@ -815,7 +813,7 @@ func TestProcessAllConcurrentSafe(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			_ = s.List(nil)
 			_, _ = s.Peek("b")
 		}

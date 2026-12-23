@@ -439,46 +439,53 @@ func TestJSONAggregator_TopLevelArrayWithOpenObjectOnFirstLine(t *testing.T) {
 
 // TestJSONAggregator_MidTokenSplitFallsBackToFlushOnInvalid anchors the
 // "MidTokenSplitNotAggregated" behavioural limitation captured at the
-// bottom of json_aggregator.allium: when an incoming chunk's boundary
-// with a previously buffered chunk falls mid-token, the
-// IncrementalJSONValidator cannot resume token reads cleanly, returns
-// Invalid, and the aggregator takes the FlushOnInvalid path.
-//
-// The test uses a fixed pretty-printed JSON object split mid-string at
-// the opening quote of the key — discovered via property test fuzzing
-// (see TestAggregator_EmitAggregatedPreservesContent docstring). The
-// contract is satisfied by line-based log framing in production; this
-// test demonstrates the graceful fallback for the degenerate case.
-//
-// If this test ever starts failing, the spec's MidTokenSplitNotAggregated
-// limitation note must be updated to match the new behaviour.
+// bottom of multiline_json_aggregator.allium: while Go 1.27's
+// jsontext-backed json.Decoder can resume mid-string/mid-keyword reads
+// across two chunks when each chunk completes at least one token,
+// mid-number splits (where the prefix parses as a complete number at
+// EOF) and intermediate chunks that complete zero tokens still return
+// Invalid and take the FlushOnInvalid path.
 func TestJSONAggregator_MidTokenSplitFallsBackToFlushOnInvalid(t *testing.T) {
-	aggregator := NewJSONAggregator(true, 1000)
+	t.Run("mid-number split falls back to FlushOnInvalid", func(t *testing.T) {
+		aggregator := NewJSONAggregator(true, 1000)
 
-	// Valid pretty-printed JSON object: `{\n  "a": null\n}`. Splitting
-	// at byte 5 cuts the input mid-string, just past the opening quote
-	// of the key "a".
-	full := []byte("{\n  \"a\": null\n}")
-	chunk1 := full[:5]
-	chunk2 := full[5:]
+		// Valid pretty-printed JSON object: `{\n  "a": 1234\n}`. Splitting
+		// mid-number causes the first write to consume `12` as a complete
+		// number token at EOF, making `34\n}` invalid on the second write.
+		full := []byte("{\n  \"a\": 1234\n}")
+		chunk1 := full[:11] // "{\n  \"a\": 12"
+		chunk2 := full[11:] // "34\n}"
 
-	emitted1 := aggregator.Process(newTestMessage(string(chunk1)))
-	assert.Empty(t, emitted1, "chunk1 alone is an incomplete prefix and should buffer")
+		emitted1 := aggregator.Process(newTestMessage(string(chunk1)))
+		assert.Empty(t, emitted1, "chunk1 alone is an incomplete prefix and should buffer")
 
-	emitted2 := aggregator.Process(newTestMessage(string(chunk2)))
+		emitted2 := aggregator.Process(newTestMessage(string(chunk2)))
 
-	// Per MidTokenSplitNotAggregated: the validator returns Invalid on
-	// the second write because the json.Decoder cannot resume reading
-	// the partially-consumed key string. The aggregator falls back to
-	// FlushOnInvalid: both buffered messages are emitted unmodified in
-	// arrival order, no compaction, no tag.
-	assert.Len(t, emitted2, 2, "mid-token split must fall back to FlushOnInvalid (2 unmodified messages, not 1 aggregated)")
-	assert.Equal(t, string(chunk1), string(emitted2[0].GetContent()), "first emission preserves chunk1 bytes")
-	assert.Equal(t, string(chunk2), string(emitted2[1].GetContent()), "second emission preserves chunk2 bytes")
-	assert.NotContains(t, emitted2[0].ParsingExtra.Tags, message.AggregatedJSONTag,
-		"FlushOnInvalid emissions must not carry the aggregated JSON tag")
-	assert.NotContains(t, emitted2[1].ParsingExtra.Tags, message.AggregatedJSONTag,
-		"FlushOnInvalid emissions must not carry the aggregated JSON tag")
+		require.Len(t, emitted2, 2, "mid-number split must fall back to FlushOnInvalid (2 unmodified messages, not 1 aggregated)")
+		assert.Equal(t, string(chunk1), string(emitted2[0].GetContent()), "first emission preserves chunk1 bytes")
+		assert.Equal(t, string(chunk2), string(emitted2[1].GetContent()), "second emission preserves chunk2 bytes")
+		assert.NotContains(t, emitted2[0].ParsingExtra.Tags, message.AggregatedJSONTag,
+			"FlushOnInvalid emissions must not carry the aggregated JSON tag")
+		assert.NotContains(t, emitted2[1].ParsingExtra.Tags, message.AggregatedJSONTag,
+			"FlushOnInvalid emissions must not carry the aggregated JSON tag")
+	})
+
+	t.Run("two-chunk mid-string split resumes in Go 1.27+", func(t *testing.T) {
+		aggregator := NewJSONAggregator(true, 1000)
+
+		full := []byte("{\n  \"a\": null\n}")
+		chunk1 := full[:5]
+		chunk2 := full[5:]
+
+		emitted1 := aggregator.Process(newTestMessage(string(chunk1)))
+		assert.Empty(t, emitted1, "chunk1 alone is an incomplete prefix and should buffer")
+
+		emitted2 := aggregator.Process(newTestMessage(string(chunk2)))
+
+		require.Len(t, emitted2, 1, "two-chunk mid-string split resumes and aggregates in Go 1.27+")
+		assert.Equal(t, `{"a":null}`, string(emitted2[0].GetContent()))
+		assert.Contains(t, emitted2[0].ParsingExtra.Tags, message.AggregatedJSONTag)
+	})
 }
 
 func TestJSONAggregatorMultilineStillWorks(t *testing.T) {

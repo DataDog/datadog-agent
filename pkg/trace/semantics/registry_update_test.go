@@ -90,7 +90,7 @@ func TestFingerprintChangesWithJSONPresentationAndMetadata(t *testing.T) {
 
 func TestFingerprintDeterministicAcrossLoads(t *testing.T) {
 	want := registryFingerprint(t, fingerprintBaseJSON)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		assert.Equal(t, want, registryFingerprint(t, fingerprintBaseJSON))
 	}
 }
@@ -154,26 +154,22 @@ func TestUpdateRegistry_ConcurrentReadWrite(_ *testing.T) {
 	const iterations = 500
 
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < iterations; j++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range iterations {
 				_ = DefaultRegistry().GetAttributePrecedence(ConceptDBStatement)
 			}
-		}()
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for j := 0; j < iterations; j++ {
+	wg.Go(func() {
+		for range iterations {
 			r, err := NewEmbeddedRegistry()
 			if err == nil {
 				UpdateRegistry(r)
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 }

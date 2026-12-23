@@ -50,7 +50,7 @@ func getECSHost(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "fargate_task:" + taskMeta.TaskARN, nil
+	return ECSTaskHostnamePrefix + taskMeta.TaskARN, nil
 }
 
 func getEKSHost(context.Context) (string, error) {

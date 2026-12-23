@@ -23,6 +23,7 @@ import (
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	traceconfig "github.com/DataDog/datadog-agent/comp/trace/config/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
@@ -36,9 +37,8 @@ import (
 // team: agent-apm
 
 const (
-	apiKeyConfigKey          = "api_key"
-	appKeyConfigKey          = "app_key"
-	apmConfigAPIKeyConfigKey = "apm_config.api_key" // deprecated setting
+	apiKeyConfigKey = "api_key"
+	appKeyConfigKey = "app_key"
 )
 
 // Requires defines the trace config component deps.
@@ -48,6 +48,8 @@ type Requires struct {
 	Config coreconfig.Component
 	Tagger tagger.Component
 	IPC    ipc.Component
+	// Lc stops background work of the component. It may be nil when the component is built without fx.
+	Lc compdef.Lifecycle
 }
 
 // Provides defines the output of the trace config component.
@@ -83,6 +85,10 @@ func NewComponent(reqs Requires) (Provides, error) {
 		}
 	}
 
+	if tracecfg != nil {
+		setupKubeClusterUID(tracecfg, reqs.Lc)
+	}
+
 	c := cfg{
 		AgentConfig: tracecfg,
 		coreConfig:  reqs.Config,
@@ -105,12 +111,6 @@ func NewComponent(reqs Requires) (Provides, error) {
 			return
 		}
 
-		if c.coreConfig.IsConfigured(apmConfigAPIKeyConfigKey) {
-			// apm_config.api_key is deprecated. Since it overrides core api_key values during config setup,
-			// if used, core API Key refresh is skipped. TODO: check usage of apm_config.api_key and remove it.
-			log.Warn("cannot refresh api_key on trace-agent while `apm_config.api_key` is set. `apm_config.api_key` is deprecated, use core `api_key` instead")
-			return
-		}
 		oldAPIKey, ok1 := oldValue.(string)
 		newAPIKey, ok2 := newValue.(string)
 		if ok1 && ok2 {

@@ -47,15 +47,16 @@ later one ships the result.
 
 ### What makes the run inert
 
-ADP gets a generated config file under `<run_path>/adp-preflight/datadog.yaml`. The base is the
-Agent's full resolved configuration (`AllSettings`), so ADP sees what it would really run
+ADP gets a generated config file, `datadog.yaml`, in the working directory (see
+[The working directory](#the-working-directory)), normally `<run_path>/adp-preflight`. The base
+is the Agent's full resolved configuration (`AllSettings`), so ADP sees what it would really run
 with, plus these overrides:
 
 - **Standalone mode**: `data_plane.standalone_mode: true`, with
   `remote_agent_enabled: false` and `use_new_config_stream_endpoint: false`. ADP neither
   registers as a remote agent nor pulls configuration over the config stream, so the preflight
   process cannot show up in `agent status`, flares or telemetry fan-out as if it were real.
-- **DogStatsD**: a throwaway unix socket at `<run_path>/adp-preflight/dsd.socket`, or a named
+- **DogStatsD**: a throwaway unix socket, `dsd.socket` in the working directory, or a named
   pipe `dd-adp-preflight-<pid>` on Windows. UDP, the stream socket and non-local traffic are
   all off, so the preflight process cannot receive customer traffic.
 - **`statsd_metric_namespace` is cleared** (note: `statsd_`, not `dogstatsd_`) — otherwise
@@ -131,6 +132,42 @@ The directory, not the file, is the thing secured — on a default MSI install
 `C:\ProgramData\Datadog` already propagates a restrictive ACL, but `run_path` is
 operator-configurable and most locations outside ProgramData grant `Users`.
 
+### The working directory
+
+The working directory holds the generated config and, on Linux and macOS, the DogStatsD socket.
+`prepareWorkDir` tries these candidates in order:
+
+1. `<run_path>/adp-preflight`. A stale copy from a killed run is removed first.
+2. A new, uniquely named `datadog-adp-preflight-*` directory in `os.TempDir()`: `$TMPDIR` or
+   `/tmp` on Linux and macOS, and the Agent account's `%TMP%` on Windows.
+
+Each candidate must pass the same checks: it is created, `secureWorkDir` restricts it, and the
+socket path under it must be within the unix socket length limit. A candidate that fails a check
+is removed, and the next one is tried. So a fallback has the same protection as the `run_path`
+directory, and a `run_path` too long for the socket also moves to the fallback.
+
+The fallback exists for read-only root filesystems. An ECS Fargate task with
+`readonlyRootFilesystem: true` makes `run_path` read-only, which made every pre-flight on such a
+task fail with `spawn_failed` at the `workdir` stage. Such tasks often mount a writable volume at
+`/tmp`.
+
+The fallback name is unique rather than fixed, because the temporary directory is usually shared
+and world-writable. `os.MkdirTemp` creates the directory atomically with mode `0700` and never
+reuses an existing one, so another account cannot create it in advance, and two Agents that share
+`/tmp` cannot collide. The cost is that a run killed before its cleanup leaves its fallback
+directory behind, because the next run cannot know its name.
+
+If every candidate fails because it is read-only or denies access, the run is reported as
+`skipped` with `skip_reason:no_writable_dir`, not as `spawn_failed`: the host gives the
+pre-flight nowhere to write, which says nothing about ADP. Any other failure, such as a
+directory that cannot be restricted, is still `spawn_failed`, with the stage and error class of
+the first such failure.
+
+The generated config still carries the operator's `run_path`, so ADP itself runs against the
+real, read-only `run_path`. ADP doesn't write to `run_path` at startup with the default
+configuration: it only uses it for the forwarder's on-disk retry queue, which the pre-flight
+turns off and which is off by default, and for on-demand DogStatsD captures and context dumps.
+
 ### Stopping ADP
 
 On Linux and macOS the stop signal is **SIGINT**, not SIGTERM. ADP only installs a handler
@@ -186,8 +223,8 @@ profile:
 
 | Metric | Meaning |
 |---|---|
-| `data_plane.preflight_mode_result{result}` | One value per run: `clean`, or the first finding. |
-| `data_plane.preflight_mode_finding{finding,source_file,source_line,config_key,worker_name,spawn_stage,spawn_error}` | One increment per distinct finding, and for the two findings that come from ADP's log, one per distinct log site and config key or worker name it was reported from. |
+| `data_plane.preflight_mode_result{result,skip_reason}` | One value per run: `clean`, `skipped`, or the first finding that is not `config_advisory`. `skip_reason` is only set when the result is `skipped`. |
+| `data_plane.preflight_mode_finding{finding,source_file,source_line,config_key,worker_name,spawn_stage,spawn_error}` | One increment per distinct finding, and for the findings that come from ADP's log, one per distinct log site and config key or worker name it was reported from. |
 | `data_plane.preflight_mode_duration_seconds` | Wall-clock length of the run. |
 
 The profile's schedule is **recurring**, not one-shot, so that changing the run window cannot
@@ -196,7 +233,15 @@ be no later collection. Safe because counters are delta-converted — the increm
 whichever flush first observes it, and later flushes send zero, which `zero_metric` drops.
 
 Findings: `spawn_failed`, `probe_failed`, `exited_early`, `stop_timeout`, `errors_in_log`,
-`warnings_in_log`, `output_dropped`, `interrupted`.
+`warnings_in_log`, `output_dropped`, `interrupted`, `config_advisory`.
+
+`skipped` is a result, not a finding. It means that the pre-flight could not run on the host for
+a known, expected reason, so it says nothing about whether ADP would start. A skipped run reports
+no finding points. Skip reasons: `no_writable_dir` (see
+[The working directory](#the-working-directory)). Like the findings, they come from a closed set
+of constants, in `comp/dataplane/preflightmode/impl/report.go`. The conditions in
+[When it runs](#when-it-runs) are different: when one of them doesn't hold, nothing is reported
+at all.
 
 Every finding carries all six tags after `finding`, and a tag that does not apply is empty.
 `spawn_failed` is the only finding with `spawn_stage` and `spawn_error`: the step that failed,
@@ -205,7 +250,7 @@ such as `workdir` or `start`, and the class of its error, such as `read_only` or
 `comp/dataplane/preflightmode/impl/spawnfailure.go`, never from error text. `spawn_failed` has no
 log site, so it is always one point and the location cap below never applies to it.
 
-`errors_in_log` and `warnings_in_log` are additionally tagged with the ADP source location
+`errors_in_log`, `warnings_in_log`, and `config_advisory` are additionally tagged with the ADP source location
 that logged the record — `source_file:lib/saluki-components/src/common/datadog/validation.rs`,
 `source_line:286` — so the same failure can be counted across the fleet by the log site that
 produced it. Those values come from ADP's own `file!()`/`line!()`, making them compile-time
@@ -252,8 +297,8 @@ from three places, or about three config keys from one place, ships three points
 runs that hit a finding at all comes from `preflight_mode_result`, or from grouping the finding
 metric by location.
 
-Apart from the log site, config key, and worker name, only the bounded enums above, spawn stage
-and error class included, are shipped.
+Apart from the log site, config key, and worker name, only the bounded enums above, spawn stage,
+error class and skip reason included, are shipped.
 ADP's actual error text is **not** yet sent anywhere — see the `TODO` on `report` in
 `comp/dataplane/preflightmode/impl/report.go`. The agent telemetry error-tracking pipeline
 deliberately ships PC-only telemetry with no message field, so shipping log text needs a new
@@ -307,6 +352,28 @@ run and drown the ones that matter. Today that is just the `standalone mode` war
 by `data_plane.standalone_mode`; the list is `expectedWarnings` in `capture.go`, matched on
 target plus a message substring so that an unrelated component cannot suppress a real
 warning by wording.
+
+Some warnings and errors report an operator configuration choice or problem that the Core Agent
+handles the same way, or that ADP handles safely, so they say nothing about whether ADP can
+replace the Core Agent. These are reported as `config_advisory`, with their log site, instead of
+`warnings_in_log` or `errors_in_log`, and an advisory never becomes the run's result: a run whose
+only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`.
+Each entry matches on level, target, and a message substring, like `expectedWarnings`. An entry
+for the configuration compatibility check also matches on the config key, because the check logs
+every key from one site with one message. Today the list holds:
+
+- Multi-Region Failover enabled without `multi_region_failover.api_key`, or without a failover
+  site or `dd_url`. The Core Agent does not start without a failover site or `dd_url`, and with an
+  empty failover API key it sends failover traffic with an empty key, so failover is broken on
+  both.
+- `skip_ssl_validation` enabled. ADP honors it, as the Core Agent does.
+- Invalid `dogstatsd_mapper_profiles`. Like the Core Agent, ADP keeps running without mapping.
+- Unknown `histogram_aggregates` or `histogram_percentiles` entries, which ADP logs at ERROR. Like
+  the Core Agent, ADP skips them.
+- `min_tls_version`. ADP applies it, and uses TLS 1.2 when it asks for an older version, which
+  logs a second warning.
+- `forwarder_low_prio_buffer_size`. ADP does not implement it, but bounds low-priority retries by
+  payload size instead.
 
 > When choosing a fake API key for testing, avoid one character repeated 32 times
 > (`00000000...`). ADP treats those as placeholders and skips validation entirely, so no

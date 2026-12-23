@@ -37,7 +37,6 @@ func flushMaterializedLogCountReference(b *materializedLogCountBucketizer, stora
 					storage.SetContext(result.Ref, state.context)
 				}
 				state.storageRef = result.Ref
-				storage.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 				storage.SetSeriesRetention(result.Ref, b.config.RetentionSeconds)
 				storage.SetSeriesActivityTimestamp(result.Ref, state.lastObserved)
 				delete(state.values, next)
@@ -95,7 +94,6 @@ func appendReferenceLogCount(s *timeSeriesStorage, sparse bool, key uint64, valu
 		width = 5
 	}
 	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width, false)
-	s.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 	return result.Ref
 }
 
@@ -117,7 +115,7 @@ func compareLogCountReaders(t *testing.T, dense, sparse *timeSeriesStorage, ref 
 		for _, previous := range []int64{end - 1, end - 19} {
 			require.Equal(t, dense.FreshSeriesCount("", end, previous), sparse.FreshSeriesCount("", end, previous))
 		}
-		for _, agg := range []Aggregate{AggregateAverage, AggregateSum, AggregateCount} {
+		for _, agg := range []Aggregate{AggregateAverage, AggregateSum} {
 			for _, start := range []int64{0, max(0, end-41), end} {
 				if start > end {
 					continue
@@ -160,7 +158,7 @@ func TestImplicitLogCountReaderParity(t *testing.T) {
 			dense, sparse := newTimeSeriesStorageWith(cfg), newTimeSeriesStorageWith(cfg)
 			rng := rand.New(rand.NewSource(19))
 			timestamp := int64(100)
-			for i := 0; i < 250; i++ {
+			for i := range 250 {
 				timestamp += 5
 				if i%47 == 0 {
 					// Disjoint coverage and a different bucket anchor after idle.
@@ -177,7 +175,7 @@ func TestImplicitLogCountReaderParity(t *testing.T) {
 			ss := sparse.resolveByID(0)
 			require.NotNil(t, ss.logCounts)
 			for _, bucket := range ss.buckets {
-				require.NotZero(t, bucket.sum, "zeros must remain implicit")
+				require.NotZero(t, bucket.value, "zeros must remain implicit")
 			}
 			require.Less(t, len(ss.buckets), ss.pointCount())
 			require.LessOrEqual(t, len(ss.logCounts.intervals), ss.pointCount())
@@ -347,7 +345,7 @@ func BenchmarkImplicitLogCountEngine(b *testing.B) {
 						advanceMaterializedLogCountReference(e, int64(i*5+5))
 					}
 				}
-				for i := 0; i < 240; i++ {
+				for i := range 240 {
 					step(i)
 				}
 				b.ReportAllocs()

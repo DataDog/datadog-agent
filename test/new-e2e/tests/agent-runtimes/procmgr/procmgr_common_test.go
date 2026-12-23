@@ -330,7 +330,7 @@ func assertAgentServiceRunningExclusive(ct *assert.CollectT, output, serviceID, 
 
 func fieldValue(output, label string) string {
 	needle := label + ":"
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, needle) {
 			return strings.TrimSpace(trimmed[len(needle):])
@@ -341,7 +341,7 @@ func fieldValue(output, label string) string {
 
 func assertField(t assert.TestingT, output, label, expected string) {
 	needle := label + ":"
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, needle) {
 			actual := strings.TrimSpace(trimmed[len(needle):])
@@ -354,7 +354,7 @@ func assertField(t assert.TestingT, output, label, expected string) {
 
 func assertHasField(t assert.TestingT, output, label string) {
 	needle := label + ":"
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), needle) {
 			return
 		}
@@ -451,7 +451,7 @@ func extractColumn(line string, idx int, columns []tableColumn) string {
 // with every label in labels. That payload is unfiltered, so a gauge the reporter emitted at 0 is
 // present as a line valued 0 and is correctly reported as not set here.
 func telemetryGaugeIsTrue(output, metric string, labels map[string]string) bool {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, metric) {
 			continue

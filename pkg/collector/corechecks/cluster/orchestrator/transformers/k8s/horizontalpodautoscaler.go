@@ -32,13 +32,10 @@ func ExtractHorizontalPodAutoscaler(ctx processors.ProcessorContext, v *v2.Horiz
 	}
 
 	if len(v.Status.Conditions) > 0 {
-		hpaConditions, conditionTags := extractHorizontalPodAutoscalerConditions(v)
-		m.Conditions = hpaConditions
-		m.Tags = append(m.Tags, conditionTags...)
+		m.Conditions = extractHorizontalPodAutoscalerConditions(v)
 	}
 
-	m.Tags = append(m.Tags, transformers.RetrieveUnifiedServiceTags(v.ObjectMeta.Labels)...)
-	m.Tags = append(m.Tags, transformers.RetrieveTeamTag(v.ObjectMeta.Labels, v.ObjectMeta.Annotations)...)
+	m.Tags = append(m.Tags, HorizontalPodAutoscalerTags(v)...)
 	return m
 }
 
@@ -387,12 +384,19 @@ func extractExternalMetricStatus(s *v2.ExternalMetricStatus) *model.ExternalMetr
 	return &m
 }
 
-// extractHorizontalPodAutoscalerConditions iterates over hpa conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractHorizontalPodAutoscalerConditions(p *v2.HorizontalPodAutoscaler) ([]*model.HorizontalPodAutoscalerCondition, []string) {
+// HorizontalPodAutoscalerTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func HorizontalPodAutoscalerTags(p *v2.HorizontalPodAutoscaler) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractHorizontalPodAutoscalerConditions returns the payload representation of the conditions.
+func extractHorizontalPodAutoscalerConditions(p *v2.HorizontalPodAutoscaler) []*model.HorizontalPodAutoscalerCondition {
 	conditions := make([]*model.HorizontalPodAutoscalerCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.HorizontalPodAutoscalerCondition{
@@ -406,10 +410,7 @@ func extractHorizontalPodAutoscalerConditions(p *v2.HorizontalPodAutoscaler) ([]
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

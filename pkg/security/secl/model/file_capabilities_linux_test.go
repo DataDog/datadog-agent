@@ -42,7 +42,7 @@ func TestFileCapabilitiesBinary(t *testing.T) {
 }
 
 func TestFileCapabilitiesBinaryShortBuffer(t *testing.T) {
-	for size := 0; size < FileCapabilitiesSize; size++ {
+	for size := range FileCapabilitiesSize {
 		data := make([]byte, size)
 		var caps FileCapabilities
 		_, err := caps.MarshalBinary(data)

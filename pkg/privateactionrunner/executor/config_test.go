@@ -18,7 +18,6 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 )
@@ -54,23 +53,23 @@ func TestControlPlaneConfigMatchesMonolithRuntime(t *testing.T) {
 				"proxy.no_proxy": []string{tc.bypass}, "no_proxy_nonexact_match": true,
 				"skip_ssl_validation": true, "min_tls_version": "tlsv1.3", "log_level": "debug",
 			})
-			runner, err := parconfig.FromDDConfig(cfg, nil)
+			runner := parconfig.New(cfg)
+			privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			require.NoError(t, err)
-			runner.PrivateKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-			require.NoError(t, err)
-			runner.Urn = util.MakeRunnerURN("us3", 42, "runner")
-			runner.OrgId, runner.RunnerId = 42, "runner"
-			snapshot, err := ControlPlaneConfig(cfg, runner)
+			urn := util.MakeRunnerURN("us3", 42, "runner")
+			snapshot, err := ControlPlaneConfig(cfg, runner, urn, privateKey)
 			require.NoError(t, err)
 			require.True(t, snapshot.SplitMode)
 			require.Equal(t, "debug", snapshot.LogLevel)
 			require.Equal(t, tc.wantURL, snapshot.Runtime.OpmsBaseUrl)
-			require.Equal(t, runner.RunnerPoolSize, snapshot.Runtime.TaskConcurrency)
-			require.Equal(t, runner.OpmsExtraHeaders, snapshot.Runtime.OpmsExtraHeaders)
+			require.Equal(t, runner.TaskConcurrency(), snapshot.Runtime.TaskConcurrency)
+			require.Equal(t, runner.OPMSExtraHeaders(), snapshot.Runtime.OpmsExtraHeaders)
 			require.Equal(t, tc.wantProxy, snapshot.Runtime.OpmsProxyUrl)
 			transport := httputils.CreateHTTPTransport(cfg)
 			defer transport.CloseIdleConnections()
-			request, err := http.NewRequest(http.MethodPost, opms.EndpointURL(runner, ""), nil)
+			endpoint, err := runner.APIBaseURL()
+			require.NoError(t, err)
+			request, err := http.NewRequest(http.MethodPost, endpoint, nil)
 			require.NoError(t, err)
 			proxy, err := transport.Proxy(request)
 			require.NoError(t, err)
@@ -83,15 +82,15 @@ func TestControlPlaneConfigMatchesMonolithRuntime(t *testing.T) {
 			require.Equal(t, "tlsv1.3", snapshot.Runtime.MinTlsVersion)
 			key, err := util.Base64ToJWK(snapshot.Identity.PrivateKey)
 			require.NoError(t, err)
-			require.True(t, runner.PrivateKey.Equal(key.Key))
-			require.Equal(t, runner.Urn, snapshot.Identity.Urn)
+			require.True(t, privateKey.Equal(key.Key))
+			require.Equal(t, urn, snapshot.Identity.Urn)
 		})
 	}
 }
 
 func TestDisabledControlPlaneConfig(t *testing.T) {
 	cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{"private_action_runner.private_key": "invalid-key"})
-	snapshot, err := ControlPlaneConfig(cfg, nil)
+	snapshot, err := ControlPlaneConfig(cfg, nil, "", nil)
 	require.NoError(t, err)
 	require.False(t, snapshot.SplitMode)
 	require.Nil(t, snapshot.Identity)

@@ -116,8 +116,8 @@ func FindProgramAhead(mode manager.TCAttachMode, hook HookPrograms, filterPriori
 
 // lastOwnProgram returns the index of the last classifier among the programs of a TCX hook, or -1 if there is none
 func lastOwnProgram(programs []TCXProgram, isOwn func(programID uint32) bool) int {
-	for i := len(programs) - 1; i >= 0; i-- {
-		if isOwn(programs[i].ID) {
+	for i, program := range slices.Backward(programs) {
+		if isOwn(program.ID) {
 			return i
 		}
 	}

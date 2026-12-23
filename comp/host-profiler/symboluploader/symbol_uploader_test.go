@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -221,6 +222,7 @@ func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.S
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(compressed, []byte{0x28, 0xb5, 0x2f, 0xfd}))
 	require.Empty(t, fhs[0].Header.Get("Content-Encoding"))
+	require.Equal(t, strconv.Itoa(len(compressed)), fhs[0].Header.Get("Content-Length"))
 	decoded, err := zstd.Decompress(nil, compressed)
 	require.NoError(t, err)
 	elfFile, err := elf.NewFile(bytes.NewReader(decoded))

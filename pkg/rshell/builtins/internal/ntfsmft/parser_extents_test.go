@@ -127,12 +127,12 @@ func (w leWriter) u16(off int, v uint16) {
 	w.b[off+1] = byte(v >> 8)
 }
 func (w leWriter) u32(off int, v uint32) {
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		w.b[off+i] = byte(v >> (uint(i) * 8))
 	}
 }
 func (w leWriter) u64(off int, v uint64) {
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		w.b[off+i] = byte(v >> (uint(i) * 8))
 	}
 }

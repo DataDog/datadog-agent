@@ -1,7 +1,9 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { AnomalyScoreTimeline } from './AnomalyScoreTimeline';
 import type { ScorerTimeMode } from './AnomalyScoreTimeline';
-import type { LateBehavior } from '../api/client';
+import { api } from '../api/client';
+import type { LateBehavior, ScopedTimelineResponse, ScoringAlgorithm } from '../api/client';
+import { ScopedSeverityTimeline } from './ScopedSeverityTimeline';
 import { BaselineTimelineWidget } from './BaselineView';
 import type { PhaseMarker } from './ChartWithAnomalyDetails';
 import { ScenarioSelector } from './ScenarioSelector';
@@ -277,7 +279,11 @@ interface ScorerViewProps {
 
 export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRange, onTimeRangeChange }: ScorerViewProps) {
   const [scoreState, setScoreState] = useState<ScoreState | null>(null);
+  const [selectedScope, setSelectedScope] = useState<string>('global');
+  const [scopedTimeline, setScopedTimeline] = useState<ScopedTimelineResponse | null>(null);
+  const [scopedLoading, setScopedLoading] = useState<boolean>(false);
   const [timeMode, setTimeMode] = useState<ScorerTimeMode>('reordered');
+  const [scoringAlgorithm, setScoringAlgorithm] = useState<ScoringAlgorithm | null>(null);
   const [reorderWindow, setReorderWindow] = useState<number | null>(null);
   const [lateBehavior, setLateBehavior] = useState<LateBehavior | null>(null);
   const [anomalyFilter, setAnomalyFilter] = useState<AnomalyFilter>('all');
@@ -286,6 +292,40 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
   const handleScoreState = useCallback((ss: ScoreState | null) => {
     setScoreState(ss);
   }, []);
+
+  useEffect(() => {
+    setSelectedScope('global');
+  }, [state.scenarioDataVersion]);
+
+  useEffect(() => {
+    if (state.scenarioDataVersion === 0) {
+      setScopedTimeline(null);
+      return;
+    }
+    let cancelled = false;
+    setScopedLoading(true);
+    api.getScores().then(async (original) => {
+      const baseConfig =
+        original?.available && original.config
+          ? { ...original.config, cooldown_secs: original.cooldown_secs ?? original.config.cooldown_secs }
+          : await api.getScoresConfig();
+      const config = { ...baseConfig };
+      config.scoring_algorithm = scoringAlgorithm ?? config.scoring_algorithm ?? 'max_weight_saturation';
+      if (timeMode === 'reordered') {
+        config.anomaly_reordering_window_secs =
+          reorderWindow ?? config.anomaly_reordering_window_secs ?? 600;
+        config.late_anomaly_behavior = lateBehavior ?? config.late_anomaly_behavior ?? 'clamp';
+      }
+      return api.getScopedTimeline(config, timeMode);
+    }).then((res) => {
+      if (!cancelled) setScopedTimeline(res);
+    }).catch(() => {
+      if (!cancelled) setScopedTimeline(null);
+    }).finally(() => {
+      if (!cancelled) setScopedLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [state.scenarioDataVersion, timeMode, scoringAlgorithm, reorderWindow, lateBehavior]);
 
   const metricAnomalies = useMemo(() => {
     if (scoreState?.inputs) {
@@ -357,6 +397,10 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-slate-500">Algorithm</span>
+                <span>{scoreState.config.scoring_algorithm ?? scoringAlgorithm ?? 'max_weight_saturation'}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-500">EWMA peak</span>
                 <span className="text-cyan-300">{ewmaPeak.toFixed(4)}</span>
               </div>
@@ -424,6 +468,8 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
               scenarioDataVersion={state.scenarioDataVersion}
               timeMode={timeMode}
               onTimeModeChange={setTimeMode}
+              scoringAlgorithm={scoringAlgorithm}
+              onScoringAlgorithmChange={setScoringAlgorithm}
               reorderWindow={reorderWindow}
               onReorderWindowChange={setReorderWindow}
               lateBehavior={lateBehavior}
@@ -433,6 +479,21 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
               hoveredEvent={hoveredEvent}
               onTimeRangeChange={onTimeRangeChange}
               onScoreState={handleScoreState}
+              selectedScope={selectedScope}
+              onScopeChange={setSelectedScope}
+              scopeRows={scopedTimeline?.rows ?? []}
+            />
+          </div>
+
+          {/* Multi-scope severity timeline */}
+          <div className="px-4 pb-4 shrink-0">
+            <ScopedSeverityTimeline
+              data={scopedTimeline}
+              loading={scopedLoading}
+              selectedScope={selectedScope}
+              onSelectScope={setSelectedScope}
+              phaseMarkers={phaseMarkers}
+              timeRange={timeRange}
             />
           </div>
 

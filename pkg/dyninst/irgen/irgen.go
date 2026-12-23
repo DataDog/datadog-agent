@@ -1451,6 +1451,19 @@ func analyzeAllProbes(
 				}
 			}
 
+			// Keep known capture limitations distinct from unknown references.
+			// These variables are skipped below, but their template segments
+			// still need an explanation of why they cannot be evaluated.
+			markFloatRegisterSegments := func(name string) {
+				for _, seg := range segmentRefs[name] {
+					ap.template.Segments[seg.index] = ir.InvalidSegment{
+						Error: fmt.Sprintf("cannot evaluate %q: reading floating-point registers is not supported", name),
+						DSL:   seg.segment.DSL,
+					}
+				}
+				delete(segmentRefs, name)
+			}
+
 			// Extract entry injection points for float register checks.
 			var entryIPs []ir.InjectionPoint
 			for _, ev := range inst.Events {
@@ -1484,6 +1497,7 @@ func analyzeAllProbes(
 				case haveEntry && v.Role == ir.VariableRoleParameter:
 					// The entry event for a method probe.
 					if isFloatType(v) && floatIsRegisterOnly(entryIPs, v) {
+						markFloatRegisterSegments(v.Name)
 						continue
 					}
 					evKind = ir.EventKindEntry
@@ -1516,6 +1530,7 @@ func analyzeAllProbes(
 						continue
 					}
 					if isFloatType(v) && floatIsRegisterOnly(ips, v) {
+						markFloatRegisterSegments(v.Name)
 						continue
 					}
 					// TODO: the exprKind should be argument for available arguments.

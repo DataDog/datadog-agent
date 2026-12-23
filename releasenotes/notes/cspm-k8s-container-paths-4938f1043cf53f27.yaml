@@ -1,0 +1,11 @@
+---
+fixes:
+  - |
+    CSM Misconfigurations: the Kubernetes node configuration now reads the
+    files that a containerized Kubernetes component names in its flags, such
+    as its certificates and keys, at the host path its container mounts them
+    from. On OpenShift, etcd, the controller manager and the scheduler name
+    such files by paths that exist only in their containers, and the node
+    configuration reported them without ownership or permissions. The node
+    configuration now also reports the ownership, permissions and content of
+    the kube-proxy configuration file, which kubeadm mounts from a ConfigMap.

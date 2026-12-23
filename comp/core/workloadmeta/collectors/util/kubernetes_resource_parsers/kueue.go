@@ -22,11 +22,16 @@ type kueueQueueParser struct {
 	queueType workloadmeta.KueueQueueType
 }
 
-type kueueResourceFlavorParser struct{}
+type kueueResourceFlavorParser struct {
+	gpuTopology bool
+}
+
+type kueueTopologyParser struct{}
 
 type kueueWorkloadParser struct {
 	podTemplateTags bool
 	events          bool
+	goodput         bool
 }
 
 // NewKueueQueueParser returns a parser for Kueue queue resources.
@@ -37,19 +42,28 @@ func NewKueueQueueParser(queueType workloadmeta.KueueQueueType) (ObjectParser, e
 	return kueueQueueParser{queueType: queueType}, nil
 }
 
-// NewKueueResourceFlavorParser returns a parser for Kueue ResourceFlavor resources.
-func NewKueueResourceFlavorParser() ObjectParser {
-	return kueueResourceFlavorParser{}
+// NewKueueResourceFlavorParser returns a parser for Kueue ResourceFlavor
+// resources. gpuTopology also collects what the gpu_topology check needs: the
+// topology name and the tolerations. Off, the ResourceFlavor entities are
+// unchanged, and changes to these fields don't update them.
+func NewKueueResourceFlavorParser(gpuTopology bool) ObjectParser {
+	return kueueResourceFlavorParser{gpuTopology: gpuTopology}
+}
+
+// NewKueueTopologyParser returns a parser for Kueue Topology resources.
+func NewKueueTopologyParser() ObjectParser {
+	return kueueTopologyParser{}
 }
 
 // NewKueueWorkloadParser returns a parser for Kueue Workload resources.
 // podTemplateTags copies labels and annotations shared by every pod set template
 // onto the workload entity. events fills the conditions that the events of the
-// Cluster Agent are built from. They change on every status update, so they are
-// left out when nothing needs them, to keep the store from notifying its
-// subscribers for them.
-func NewKueueWorkloadParser(podTemplateTags, events bool) ObjectParser {
-	return kueueWorkloadParser{podTemplateTags: podTemplateTags, events: events}
+// Cluster Agent are built from, and goodput fills them too, with the pod sets
+// and pod counts that the scheduling goodput is computed from. They change on
+// every status update, so they are left out when nothing needs them, to keep
+// the store from notifying its subscribers for them.
+func NewKueueWorkloadParser(podTemplateTags, events, goodput bool) ObjectParser {
+	return kueueWorkloadParser{podTemplateTags: podTemplateTags, events: events, goodput: goodput}
 }
 
 func (p kueueQueueParser) Parse(obj interface{}) workloadmeta.Entity {
@@ -99,7 +113,7 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 
 	nodeAffinityLabels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "nodeLabels")
 
-	return &workloadmeta.KubernetesKueueResourceFlavor{
+	flavor := &workloadmeta.KubernetesKueueResourceFlavor{
 		EntityID: workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
 			ID:   workloadmeta.GenerateKueueResourceFlavorEntityID(meta.Name),
@@ -107,6 +121,91 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 		EntityMeta:         meta,
 		NodeAffinityLabels: nodeAffinityLabels,
 	}
+
+	if p.gpuTopology {
+		flavor.TopologyName, _, _ = unstructured.NestedString(u.Object, "spec", "topologyName")
+		flavor.Tolerations = kueueResourceFlavorTolerations(u)
+	}
+
+	return flavor
+}
+
+// kueueResourceFlavorTolerations returns spec.tolerations, which have the
+// corev1.Toleration format.
+func kueueResourceFlavorTolerations(u *unstructured.Unstructured) []workloadmeta.KubernetesPodToleration {
+	tolerations, found, _ := unstructured.NestedSlice(u.Object, "spec", "tolerations")
+	if !found || len(tolerations) == 0 {
+		return nil
+	}
+
+	result := make([]workloadmeta.KubernetesPodToleration, 0, len(tolerations))
+	for _, toleration := range tolerations {
+		tolerationMap, ok := toleration.(map[string]interface{})
+		if !ok {
+			continue
+		}
+
+		key, _, _ := unstructured.NestedString(tolerationMap, "key")
+		operator, _, _ := unstructured.NestedString(tolerationMap, "operator")
+		value, _, _ := unstructured.NestedString(tolerationMap, "value")
+		effect, _, _ := unstructured.NestedString(tolerationMap, "effect")
+		parsed := workloadmeta.KubernetesPodToleration{
+			Key:      key,
+			Operator: operator,
+			Value:    value,
+			Effect:   effect,
+		}
+		if seconds, found, err := unstructured.NestedInt64(tolerationMap, "tolerationSeconds"); found && err == nil {
+			parsed.TolerationSeconds = &seconds
+		}
+		result = append(result, parsed)
+	}
+	return result
+}
+
+func (p kueueTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
+	u := obj.(*unstructured.Unstructured)
+	meta := workloadmeta.EntityMeta{
+		Name:        u.GetName(),
+		Labels:      u.GetLabels(),
+		Annotations: u.GetAnnotations(),
+		UID:         string(u.GetUID()),
+	}
+
+	return &workloadmeta.KubernetesKueueTopology{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesKueueTopology,
+			ID:   workloadmeta.GenerateKueueTopologyEntityID(meta.Name),
+		},
+		EntityMeta: meta,
+		Levels:     topologyLevelNodeLabels(u),
+	}
+}
+
+// topologyLevelNodeLabels returns the node labels of spec.levels, in order.
+// The field is the same in the Kueue Topology (v1alpha1, v1beta1 and v1beta2)
+// and the KAI Scheduler Topology (v1alpha1). A level without a node
+// label is malformed (the API server rejects it), so it is skipped rather
+// than kept as an empty label.
+func topologyLevelNodeLabels(u *unstructured.Unstructured) []string {
+	levels, found, _ := unstructured.NestedSlice(u.Object, "spec", "levels")
+	if !found {
+		return nil
+	}
+
+	nodeLabels := make([]string, 0, len(levels))
+	for _, level := range levels {
+		levelMap, ok := level.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		nodeLabel, _, _ := unstructured.NestedString(levelMap, "nodeLabel")
+		if nodeLabel == "" {
+			continue
+		}
+		nodeLabels = append(nodeLabels, nodeLabel)
+	}
+	return nodeLabels
 }
 
 func (p kueueWorkloadParser) Parse(obj interface{}) workloadmeta.Entity {
@@ -128,18 +227,22 @@ func (p kueueWorkloadParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	var events any
-	if p.events {
+	if p.events || p.goodput {
 		var priority *int32
 		if value, found, err := unstructured.NestedInt64(u.Object, "spec", "priority"); found && err == nil {
 			narrowed := int32(value)
 			priority = &narrowed
 		}
-		events = &KueueWorkloadEvents{
+		workloadEvents := &KueueWorkloadEvents{
 			CreationTimestamp: u.GetCreationTimestamp().UTC(),
 			Priority:          priority,
 			PriorityClassName: priorityClassName(spec),
 			Conditions:        kueueWorkloadConditions(u),
 		}
+		if p.goodput {
+			workloadEvents.Goodput = kueueWorkloadGoodput(u, spec)
+		}
+		events = workloadEvents
 	}
 
 	return &workloadmeta.KubernetesKueueWorkload{
@@ -171,6 +274,65 @@ func kueueWorkloadConditions(u *unstructured.Unstructured) []KueueWorkloadCondit
 		})
 	}
 	return conditions
+}
+
+// kueueWorkloadGoodput returns the pod sets and pod counts of a Workload.
+func kueueWorkloadGoodput(u *unstructured.Unstructured, spec map[string]interface{}) *KueueWorkloadGoodput {
+	active, found, _ := unstructured.NestedBool(u.Object, "spec", "active")
+	goodput := &KueueWorkloadGoodput{
+		Inactive:        found && !active,
+		AdmittedCounts:  namedCounts(u.Object, "status", "admission", "podSetAssignments"),
+		ReclaimablePods: namedCounts(u.Object, "status", "reclaimablePods"),
+	}
+
+	podSets, _ := spec["podSets"].([]interface{})
+	for _, rawPodSet := range podSets {
+		podSet, ok := rawPodSet.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		count := int32(1)
+		if value, found, err := unstructured.NestedInt64(podSet, "count"); found && err == nil {
+			count = int32(value)
+		}
+		template := nestedMapNoCopy(podSet, "template", "spec")
+		gpus, model, err := templateGPUs(template)
+		if err != nil {
+			goodput.ParseError = fmt.Sprintf("pod set %q: %v", stringField(podSet, "name"), err)
+			goodput.PodSets = nil
+			return goodput
+		}
+		goodput.PodSets = append(goodput.PodSets, KueuePodSet{
+			Name:       stringField(podSet, "name"),
+			Count:      count,
+			GPUsPerPod: gpus,
+			GPUModel:   model,
+		})
+	}
+	return goodput
+}
+
+// namedCounts returns the integer count of each named entry of the list at
+// path. Entries without a name or an integer count are left out.
+func namedCounts(obj map[string]interface{}, path ...string) map[string]int32 {
+	items := nestedSliceNoCopy(obj, path...)
+	var counts map[string]int32
+	for _, item := range items {
+		fields, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name := stringField(fields, "name")
+		count, found, err := unstructured.NestedInt64(fields, "count")
+		if name == "" || !found || err != nil {
+			continue
+		}
+		if counts == nil {
+			counts = make(map[string]int32, len(items))
+		}
+		counts[name] = int32(count)
+	}
+	return counts
 }
 
 // stringField returns the string at key, or "" when it is missing or not a string.

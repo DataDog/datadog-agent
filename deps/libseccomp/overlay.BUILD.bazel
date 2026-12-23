@@ -1,8 +1,8 @@
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@libseccomp_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -23,8 +23,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-only"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:LGPL-2.1-only",
+    text = "LICENSE",
 )
 
 LIBSECCOMP_SRCS = [

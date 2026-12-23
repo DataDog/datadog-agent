@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var defaultAggregations = []observer.Aggregate{observer.AggregateAverage, observer.AggregateCount}
+var defaultAggregations = []observer.Aggregate{observer.AggregateAverage}
 
 func TestDetectorSeriesFilter(t *testing.T) {
 	storage := newTimeSeriesStorage()
@@ -82,8 +82,8 @@ func TestDetectorAggregations(t *testing.T) {
 		requested []observer.Aggregate
 		want      []observer.Aggregate
 	}{
-		{"nil", nil, []observer.Aggregate{avg, count}},
-		{"empty", []observer.Aggregate{}, []observer.Aggregate{avg, count}},
+		{"nil", nil, []observer.Aggregate{avg}},
+		{"empty", []observer.Aggregate{}, []observer.Aggregate{avg}},
 		{"sum", []observer.Aggregate{sum}, []observer.Aggregate{sum}},
 		{"ordered duplicates", []observer.Aggregate{count, sum, avg, count, sum}, []observer.Aggregate{count, sum, avg}},
 		{"invalid", []observer.Aggregate{observer.AggregateNone, observer.Aggregate(-1), observer.Aggregate(100)}, nil},
@@ -219,6 +219,26 @@ func TestAppendPointWindow(t *testing.T) {
 		points = appendPointWindow(points, 3, observer.Point{Timestamp: timestamp})
 	}
 	require.Equal(t, []observer.Point{{Timestamp: 3}, {Timestamp: 4}, {Timestamp: 5}}, points)
+}
+
+func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
+	t.Run("minPost guard", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		require.Equal(t, 7, got, "must leave at least minPost points in the post-change segment")
+	})
+
+	t.Run("transient excursion returns to baseline before real shift", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 50, 50, 10, 10, 50, 50, 50, 50}
+		got := localizeChangepointCUSUM(values, 3, 3, 10, 50, 3)
+		require.Equal(t, 8, got, "must pick the last minimum after a transient excursion returns to baseline")
+	})
+
+	t.Run("bidirectional early shift near minPre", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 100, 100, 100, 100, 100, 100, 100, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		require.Equal(t, 4, got, "must localize shifts near minPre without midpoint pull")
+	})
 }
 
 type seriesListOnlyStorage struct {

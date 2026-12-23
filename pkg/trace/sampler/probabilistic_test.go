@@ -256,10 +256,10 @@ func FuzzConsistentWithOtel(f *testing.F) {
 func makeOtelTraceWithID(traceID []byte) ptrace.Traces {
 	td := ptrace.NewTraces()
 	tdResourceSpans := td.ResourceSpans()
-	for i := 0; i < 1; i++ {
+	for range 1 {
 		rspan := tdResourceSpans.AppendEmpty()
 		ilibspan := rspan.ScopeSpans().AppendEmpty()
-		for s := 0; s < 3; s++ {
+		for range 3 {
 			span := ilibspan.Spans().AppendEmpty()
 			span.SetTraceID(pcommon.TraceID(traceID))
 		}

@@ -48,6 +48,7 @@ properties:
         node_type: setting
         type: integer
         default: 60
+        comment: The value is in seconds.
   gateway:
     node_type: section
     type: object
@@ -57,10 +58,20 @@ properties:
         type: boolean
         default: false
         comment: set by Helm/Operator on the DaemonSet in the DaemonSet+Gateway setup
+      destination:
+        node_type: setting
+        type: string
+        default: ''
+        comment: k8s Service this collector forwards telemetry to ("service" or "namespace/service"), reported for the Fleet Automation gateway topology; must match the receiving gateway's otelcollector.gateway.service
       mode:
         node_type: setting
         type: boolean
         default: false
+      service:
+        node_type: setting
+        type: string
+        default: ''
+        comment: k8s Service fronting this gateway collector ("service" or "namespace/service"), reported for the Fleet Automation gateway topology
   installation_method:
     node_type: setting
     type: string

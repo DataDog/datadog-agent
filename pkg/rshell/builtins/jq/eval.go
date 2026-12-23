@@ -232,8 +232,7 @@ func (e *evaluator) evalOptional(child *node, input value) ([]value, error) {
 		if err == nil {
 			return results, nil
 		}
-		var runtimeErr *runtimeError
-		if errors.As(err, &runtimeErr) {
+		if _, ok := errors.AsType[*runtimeError](err); ok {
 			return e.bounded(results)
 		}
 		return results, err

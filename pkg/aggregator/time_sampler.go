@@ -314,7 +314,7 @@ func (s *TimeSampler) updateMetrics() {
 	tlmDogstatsdTimeBuckets.Set(float64(len(s.metricsByTimestamp)), s.idString)
 
 	countByMtype := s.contextResolver.countsByMtype()
-	for i := 0; i < int(metrics.NumMetricTypes); i++ {
+	for i := range int(metrics.NumMetricTypes) {
 		count := countByMtype[i]
 
 		aggregatorDogstatsdContextsByMtype[i].Set(int64(count))

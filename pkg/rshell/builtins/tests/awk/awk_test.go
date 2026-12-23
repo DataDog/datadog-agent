@@ -44,8 +44,7 @@ func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, opts ..
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -160,8 +159,7 @@ func TestAwkLoopsObserveContextCancellation(t *testing.T) {
 
 			select {
 			case runErr := <-done:
-				var exitStatus interp.ExitStatus
-				if errors.As(runErr, &exitStatus) {
+				if exitStatus, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 					assert.NotEqual(t, 0, int(exitStatus))
 					assert.Contains(t, errBuf.String(), "context deadline exceeded")
 					return

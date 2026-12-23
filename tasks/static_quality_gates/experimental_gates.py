@@ -5,6 +5,7 @@ This module provides experimental functionality for measuring artifacts directly
 in build jobs, generating detailed reports with file inventories for comparison.
 """
 
+import json
 import os
 import stat
 import tempfile
@@ -18,6 +19,7 @@ from typing import Any, Protocol
 import yaml
 from invoke import Context
 
+from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.package.size import extract_package
 from tasks.static_quality_gates.gates import (
@@ -740,16 +742,16 @@ class DockerProcessor:
     def compute_wire_size(self, ctx: Context, artifact_ref: str) -> int:
         """Calculate Docker image compressed size using manifest inspection."""
         try:
-            # Use jq to properly parse JSON and sum config size + all layer sizes
-            manifest_output = ctx.run(
-                f"crane manifest {artifact_ref} | jq '[.config.size, (.layers[].size)] | add'",
-                hide=True,
+            manifest_output = bazel(
+                "run", "//:crane", "manifest", artifact_ref, capture_output=True, ignore_errors=True
             )
 
-            if manifest_output.exited != 0:
+            if manifest_output.returncode != 0:
                 raise RuntimeError(f"crane manifest failed for {artifact_ref}")
 
-            return int(manifest_output.stdout.strip())
+            # Sum config size + all layer sizes
+            manifest = json.loads(manifest_output.stdout)
+            return manifest["config"]["size"] + sum(layer["size"] for layer in manifest["layers"])
 
         except ValueError as e:
             raise RuntimeError(f"Failed to parse manifest size output for {artifact_ref}: {e}") from e
@@ -786,8 +788,10 @@ class DockerProcessor:
 
             # Use OCI format which outputs directly to a directory
             with tempfile.TemporaryDirectory() as oci_dir:
-                save_result = ctx.run(f"crane pull --format=oci {image_ref} {oci_dir}", warn=True)
-                if save_result.exited != 0:
+                save_result = bazel(
+                    "run", "//:crane", "--", "pull", "--format=oci", image_ref, oci_dir, ignore_errors=True
+                )
+                if save_result.returncode != 0:
                     raise RuntimeError(f"crane pull failed for {image_ref}")
 
                 if debug:

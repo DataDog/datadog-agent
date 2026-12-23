@@ -117,6 +117,277 @@ func newSchemaCheck(t *testing.T) (Check, *sqlx.DB, sqlmock.Sqlmock, func()) {
 	return c, sqlxDB, dbMock, func() { db.Close() }
 }
 
+func TestSchemaServicesMatchContainers(t *testing.T) {
+	for _, instance := range []struct {
+		cdb  string
+		port int
+	}{{"sales", 1521}, {"orders", 1522}} {
+		t.Run(instance.cdb, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			c.cdbName = instance.cdb
+			c.config.Server, c.config.Port, c.config.ServiceName = "listener.example", instance.port, "agent"
+			c.dbHostname = "reported-host"
+			mock.MatchExpectationsInOrder(false)
+			mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(1, "CDB$ROOT").AddRow(3, "APP_PDB").AddRow(4, "OTHER_PDB"))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).
+					AddRow(1, "agent", "agent.example").
+					AddRow(3, "airflow", "airflow.example").
+					AddRow(3, "reporting", "reporting.example").
+					AddRow(4, "internal", nil).
+					AddRow(99, "excluded", "excluded.example")).RowsWillBeClosed()
+			mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+			for _, id := range []int64{1, 3, 4} {
+				expectSchemaContainerAvailable(mock, id)
+			}
+			var payloads [][]byte
+			c.schemaEmitter = func(payload []byte) { payloads = append(payloads, payload) }
+			require.NoError(t, c.SchemaCollection())
+			require.Len(t, payloads, 4)
+			var inventory schemaServicesEvent
+			require.NoError(t, json.Unmarshal(payloads[0], &inventory))
+			require.Equal(t, "oracle_services", inventory.Kind)
+			require.Equal(t, "reported-host", inventory.Host)
+			require.Equal(t, instance.cdb, inventory.CDBName)
+			require.Equal(t, &schemaConnectionInfo{
+				Host: "listener.example", Port: instance.port, ConfiguredService: "agent", ServiceName: "agent.example",
+				ContainerID: "1", ContainerName: instance.cdb + ".CDB$ROOT",
+			}, inventory.Connection)
+			require.Equal(t, []schemaServiceContainer{
+				{ID: "1", Name: instance.cdb + ".CDB$ROOT", Services: []schemaService{{Name: "agent", NetworkName: "agent.example"}}},
+				{ID: "3", Name: instance.cdb + ".APP_PDB", Services: []schemaService{{Name: "airflow", NetworkName: "airflow.example"}, {Name: "reporting", NetworkName: "reporting.example"}}},
+				{ID: "4", Name: instance.cdb + ".OTHER_PDB", Services: []schemaService{{Name: "internal"}}},
+			}, inventory.Metadata)
+			for _, payload := range payloads[1:] {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(payload, &event))
+				require.Equal(t, "oracle_databases", event["kind"])
+				require.NotContains(t, event, "connection")
+				require.NotContains(t, event["metadata"].([]any)[0], "services")
+				require.EqualValues(t, 1, event["collection_payloads_count"])
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaServicesUnavailablePreservesCollection(t *testing.T) {
+	for _, scenario := range []string{"empty", "PDB hidden", "connection permission", "connection timeout", "connection empty", "permission", "timeout", "scan", "rows"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+			connection := mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery))
+			switch scenario {
+			case "connection permission":
+				connection.WillReturnError(errors.New("ORA-00942: table or view does not exist"))
+			case "connection timeout":
+				connection.WillReturnError(context.DeadlineExceeded)
+			case "connection empty":
+				connection.WillReturnRows(sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}))
+			default:
+				connection.WillReturnRows(sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+				query := mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery))
+				switch scenario {
+				case "empty":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
+				case "PDB hidden":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(1, "agent", "agent.example"))
+				case "permission":
+					query.WillReturnError(errors.New("ORA-00942: table or view does not exist"))
+				case "timeout":
+					query.WillReturnError(context.DeadlineExceeded)
+				case "scan":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow("invalid", "airflow", "airflow.example"))
+				case "rows":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).
+						AddRow(3, "airflow", "airflow.example").AddRow(3, "reporting", "reporting.example").RowError(1, errors.New("read failed")))
+				}
+			}
+			mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+			expectSchemaContainerAvailable(mock, 3)
+			var payloads []map[string]any
+			c.schemaEmitter = func(payload []byte) {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(payload, &event))
+				payloads = append(payloads, event)
+			}
+			require.NoError(t, c.SchemaCollection())
+			require.Len(t, payloads, 1)
+			require.Equal(t, "oracle_databases", payloads[0]["kind"])
+			require.EqualValues(t, 1, payloads[0]["collection_payloads_count"])
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaServicesEmptyInCurrentContainer(t *testing.T) {
+	for id, name := range map[int64]string{0: "ORCL", 1: "CDB$ROOT", 3: "APP_PDB"} {
+		t.Run(name, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent", id, name))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
+			var inventory schemaServicesEvent
+			require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), map[int64]string{id: name}, func(payload []byte) {
+				require.NoError(t, json.Unmarshal(payload, &inventory))
+			}))
+			require.Len(t, inventory.Metadata, 1)
+			require.Equal(t, []schemaService{}, inventory.Metadata[0].Services)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaWorkerReplacesSessionAfterServiceQueryTimeout(t *testing.T) {
+	c, sender := newDbDoesNotExistCheck(t, "", "")
+	pool, mock, _ := newRecordingSQLMock(t)
+	pool.SetMaxOpenConns(1)
+	c.db = pool
+	c.dbVersion = "23.0.0.0.0"
+	c.dbmEnabled = true
+	c.config.Schemas.Enabled = true
+	c.config.AgentSQLTrace.Enabled = true
+	c.config.AgentSQLTrace.Binds = true
+	c.config.AgentSQLTrace.Waits = false
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnError(errors.Join(context.DeadlineExceeded, driver.ErrBadConn))
+	mock.ExpectClose()
+	mock.ExpectPrepare(regexp.QuoteMeta("ALTER SESSION SET tracefile_identifier='DDAGENT'")).ExpectExec().WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectPrepare(regexp.QuoteMeta("BEGIN dbms_monitor.session_trace_enable (binds => true, waits => false); END;")).ExpectExec().WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+	expectSchemaContainerAvailable(mock, 3)
+
+	require.NoError(t, c.collectSchemasIfDue())
+	sender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
+	for _, call := range sender.Calls {
+		if call.Method == "EventPlatformEvent" {
+			var event schemaEvent
+			require.NoError(t, json.Unmarshal(call.Arguments.Get(0).([]byte), &event))
+			require.Equal(t, "oracle_databases", event.Kind)
+			require.Equal(t, 1, event.CollectionPayloadsCount)
+		}
+	}
+	require.Zero(t, pool.Stats().InUse)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesSnapshotReplacesContainers(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	c.cdbName = "sales"
+	c.config.Server, c.config.Port, c.config.ServiceName = "listener.example", 1521, "agent"
+	var events []schemaServicesEvent
+	for _, containers := range []map[int64]string{{3: "APP_PDB", 4: "OTHER_PDB"}, {3: "APP_PDB"}, {}} {
+		mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+			sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+		mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+			sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example").AddRow(4, "reporting", nil))
+		require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), containers, func(payload []byte) {
+			var event schemaServicesEvent
+			require.NoError(t, json.Unmarshal(payload, &event))
+			events = append(events, event)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(payload, &fields))
+			require.NotContains(t, fields, "collection_payloads_count")
+			require.NotContains(t, fields, "collection_started_at")
+			if len(containers) == 0 {
+				require.Equal(t, []any{}, fields["metadata"])
+			}
+			for _, container := range fields["metadata"].([]any) {
+				require.NotContains(t, container, "schemas")
+			}
+		}))
+	}
+	require.Len(t, events, 3)
+	require.Len(t, events[0].Metadata, 2)
+	require.Len(t, events[1].Metadata, 1)
+	require.Equal(t, "3", events[1].Metadata[0].ID)
+	require.Empty(t, events[2].Metadata)
+	for i, event := range events {
+		require.Equal(t, "sales", event.CDBName)
+		if i > 0 {
+			require.Greater(t, event.Timestamp, events[i-1].Timestamp)
+		}
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesSnapshotSurvivesSchemaFailure(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example"))
+	failure := errors.New("schema owners unavailable")
+	mock.ExpectQuery("cdb_users").WillReturnError(failure)
+	var events []schemaServicesEvent
+	c.schemaEmitter = func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		events = append(events, event)
+	}
+	require.ErrorIs(t, c.SchemaCollection(), failure)
+	require.Len(t, events, 1)
+	require.Equal(t, "oracle_services", events[0].Kind)
+	require.Len(t, events[0].Metadata, 1)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaConnectionDoesNotInventTNSEndpoint(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	c.config.TnsAlias = "PRODUCTION"
+	c.config.Server, c.config.Port, c.config.ServiceName = "ignored", 1521, "ignored"
+	c.cdbName = "sales"
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("airflow.example", 3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example"))
+	require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), map[int64]string{3: "APP_PDB"}, func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		connection, err := json.Marshal(event.Connection)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"service_name":"airflow.example","container_id":"3","container_name":"sales.APP_PDB"}`, string(connection))
+	}))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesCancellationStopsCollection(t *testing.T) {
+	c, db, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("airflow.example", 3, "APP_PDB"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.schemaQueryer = schemaQueryFunc(func(ctx context.Context, query string, args ...any) (*sqlx.Rows, error) {
+		if query == schemaServicesQuery {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return db.QueryxContext(ctx, query, args...)
+	})
+	c.schemaEmitter = func([]byte) { t.Fatal("canceled collection emitted a payload") }
+	require.ErrorIs(t, c.schemaCollection(ctx), context.Canceled)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 type deadlineCountingContext struct {
 	context.Context
 	deadlines int
@@ -140,11 +411,24 @@ func TestSchemaCollectionNoOwnersSkips(t *testing.T) {
 	defer closeDB()
 
 	dbMock.ExpectQuery(`v\$containers`).WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME"}))
+	dbMock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	dbMock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
 	dbMock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+	var events []schemaServicesEvent
+	c.schemaEmitter = func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		events = append(events, event)
+	}
 
 	ctx := &deadlineCountingContext{Context: context.Background()}
 	require.NoError(t, c.schemaCollection(ctx))
-	assert.Equal(t, 2, ctx.deadlines, "container and owner queries must each create their own timeout")
+	require.Len(t, events, 1)
+	require.Equal(t, "oracle_services", events[0].Kind)
+	require.Equal(t, []schemaServiceContainer{}, events[0].Metadata)
+	assert.Equal(t, 4, ctx.deadlines, "container, connection, services, and owner queries must each create their own timeout")
 	assert.NoError(t, dbMock.ExpectationsWereMet())
 }
 
@@ -691,6 +975,60 @@ func TestSnapshotChunking(t *testing.T) {
 	assert.Zero(t, payloads[1].CollectionPayloadsCount)
 	assert.Equal(t, 3, payloads[2].CollectionPayloadsCount,
 		"the terminating payload must declare how many payloads the snapshot has")
+}
+
+func TestSchemaColumnOrdinalPosition(t *testing.T) {
+	for _, kind := range []string{"oracle_databases", "oracle_views"} {
+		t.Run(kind, func(t *testing.T) {
+			c, _, _, closeDB := newSchemaCheck(t)
+			defer closeDB()
+
+			var payload []byte
+			coordinator := newSchemaSnapshotCoordinator(c.nextSnapshotID, func(b []byte) { payload = b })
+			collector := newSchemaEventCollector(&c, coordinator.add, nil, nil, nil)
+			add := collector.add
+			if kind == "oracle_views" {
+				collector = newViewEventCollector(&c, coordinator.add, nil, nil, nil)
+				add = collector.addView
+			}
+			for i, row := range []schemaRowDB{
+				{ColumnName: "SECOND", ColumnID: sql.NullInt64{Int64: 2, Valid: true}},
+				{ColumnName: "INVISIBLE", HiddenColumn: "YES"},
+				{ColumnName: "FIRST", ColumnID: sql.NullInt64{Int64: 1, Valid: true}},
+				{ColumnName: "ZERO", ColumnID: sql.NullInt64{Valid: true}},
+				{ColumnName: "NEGATIVE", ColumnID: sql.NullInt64{Int64: -1, Valid: true}},
+			} {
+				row.ConID, row.Owner, row.TableName = 3, "APP", "OBJECT"
+				row.InternalColumnID = sql.NullInt64{Int64: int64(i + 1), Valid: true}
+				add(row)
+			}
+			collector.finish()
+			require.NoError(t, coordinator.complete())
+
+			var event schemaEvent
+			require.NoError(t, json.Unmarshal(payload, &event))
+			require.Equal(t, kind, event.Kind)
+			require.Len(t, event.Metadata, 1)
+			require.Len(t, event.Metadata[0].Schemas, 1)
+			schema := event.Metadata[0].Schemas[0]
+			var columns []schemaColumn
+			if kind == "oracle_views" {
+				require.Len(t, schema.Views, 1)
+				columns = schema.Views[0].Columns
+			} else {
+				require.Len(t, schema.Tables, 1)
+				columns = schema.Tables[0].Columns
+			}
+			assert.Equal(t, []schemaColumn{
+				{Name: "SECOND", OrdinalPosition: "2"},
+				{Name: "INVISIBLE", Invisible: true},
+				{Name: "FIRST", OrdinalPosition: "1"},
+				{Name: "ZERO"},
+				{Name: "NEGATIVE"},
+			}, columns)
+			assert.Equal(t, 2, bytes.Count(payload, []byte(`"ordinal_position"`)))
+		})
+	}
 }
 
 func TestViewSnapshotChunkSize(t *testing.T) {

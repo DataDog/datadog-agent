@@ -5,6 +5,7 @@ go_library(
     name = "resources",
     srcs = [
         "device_provider.go",
+        "fabric_switch_provider.go",
         "peering.go",
         "publisher.go",
         "snapshot.go",
@@ -14,6 +15,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/forwarder/eventplatform/def",
+        "//pkg/gpu/topology/nvswitchproc",
         "//pkg/proto/pbgo/genresources",
         "//pkg/util/hostname",
         "@org_golang_google_protobuf//proto",
@@ -42,19 +44,21 @@ dd_agent_go_test(
     srcs = [
         "contract_test.go",
         "device_provider_test.go",
+        "fabric_switch_provider_test.go",
         "hardware_test.go",
         "peering_test.go",
         "publisher_test.go",
         "snapshot_test.go",
     ],
-    data = [
-        "testdata/gpu_device_contract.json",
+    data = glob(["testdata/*_contract.json"]) + [
         "testdata/python_event.pb",
     ],
     embed = [":resources"],
     gotags_sets = [["nvml"]],
     deps = [
+        "//pkg/gpu/topology/nvswitchproc",
         "//pkg/proto/pbgo/genresources",
+        "//pkg/util/jsonquery",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//proto",
     ] + select({
@@ -66,6 +70,7 @@ dd_agent_go_test(
             "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
             "//pkg/util/gpu",
+            "//pkg/util/kernel",
             "@com_github_nvidia_go_nvml//pkg/nvml",
         ],
         "@rules_go//go/platform:linux": [
@@ -76,6 +81,7 @@ dd_agent_go_test(
             "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
             "//pkg/util/gpu",
+            "//pkg/util/kernel",
             "@com_github_nvidia_go_nvml//pkg/nvml",
         ],
         "//conditions:default": [],

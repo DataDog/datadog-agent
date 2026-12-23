@@ -59,8 +59,9 @@ func DefaultScanMWConfig() ScanMWConfig {
 // assigned once per scan (O(n log n)). After a changepoint, only the new segment
 // is scanned. Configuration is immutable; state is single-writer.
 type ScanMWDetector struct {
-	config ScanMWConfig
-	ready  bool
+	config    ScanMWConfig
+	slopeMode bool
+	ready     bool
 
 	series map[scanmwStateKey]*scanmwSeriesState
 	// Shared scratch avoids retaining a scan buffer per series and aggregation.
@@ -69,6 +70,16 @@ type ScanMWDetector struct {
 
 	// Cache the discovered series list across Detect calls.
 	selection detectorSeriesSelection
+}
+
+func (d *ScanMWDetector) effectiveConfig() any { return d.config }
+
+// NewSlopeScanMWDetector constructs a ScanMWDetector that runs on per-second
+// slopes (change per second) instead of raw values, for LINEAR-routed series.
+func NewSlopeScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
+	d := NewScanMWDetector(cfg)
+	d.slopeMode = true
+	return d
 }
 
 // NewScanMWDetector normalizes and copies configuration once at construction.
@@ -119,7 +130,14 @@ func (d *ScanMWDetector) Ready() bool { return d.ready }
 
 // DetectorPointWindow implements observer.DetectorPointWindowRequirement.
 func (d *ScanMWDetector) DetectorPointWindow() observer.DetectorPointWindow {
-	return observer.DetectorPointWindow{MinPoints: d.config.MinPoints, MaxPoints: d.config.MaxPoints}
+	extra := 0
+	if d.slopeMode {
+		extra = 1
+	}
+	return observer.DetectorPointWindow{
+		MinPoints: d.config.MinPoints + extra,
+		MaxPoints: d.config.MaxPoints + extra,
+	}
 }
 
 // Reset clears all per-series state for replay/reanalysis.
@@ -164,13 +182,14 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 			if !d.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			sk := scanmwStateKey{ref: ref, agg: agg}
 
 			state, exists := d.series[sk]
-			if !exists && status.pointCount < d.config.MinPoints {
+			minRaw := d.config.MinPoints
+			if d.slopeMode {
+				minRaw++
+			}
+			if !exists && status.pointCount < minRaw {
 				continue
 			}
 			activated := !exists
@@ -190,8 +209,12 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 				continue
 			}
 
+			fetchMax := d.config.MaxPoints
+			if d.slopeMode {
+				fetchMax++
+			}
 			var seriesMeta *observer.Series
-			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, agg, d.scanBuf)
+			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, fetchMax, agg, d.scanBuf)
 			if state.segmentStartTime > 0 {
 				kept := d.scanBuf[:0]
 				for _, p := range d.scanBuf {
@@ -200,6 +223,9 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 					}
 				}
 				d.scanBuf = kept
+			}
+			if d.slopeMode {
+				d.scanBuf = computeSlopesInPlace(d.scanBuf)
 			}
 
 			if seriesMeta == nil || len(d.scanBuf) < d.config.MinPoints {
@@ -241,7 +267,7 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	ranks, tieCorrection := d.workspace.assignRanks(values)
 
 	var R1 float64
-	for i := 0; i < minSeg; i++ {
+	for i := range minSeg {
 		R1 += ranks[i]
 	}
 
@@ -321,6 +347,24 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 		return observer.Anomaly{}, 0, false
 	}
 
+	// Refine the changepoint boundary with capped CUSUM.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
+	}
+
 	changePtTime := points[bestK].Timestamp
 	score := -math.Log10(bestPValue)
 	if math.IsInf(score, 1) {
@@ -345,8 +389,35 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 			DeviationSigma: deviation,
 			PValue:         bestPValue,
 			EffectSize:     effectSize,
+			IsSlope:        d.slopeMode,
 		},
 	}
 
 	return anomaly, bestK, true
+}
+
+// computeSlopesInPlace converts ordered raw points into per-second slopes
+// (change per second), stamped at each step's end timestamp. Pairs with
+// non-positive dt or non-finite slopes are skipped.
+func computeSlopesInPlace(points []observer.Point) []observer.Point {
+	if len(points) < 2 {
+		return points[:0]
+	}
+	slopes := points[:0]
+	prev := points[0]
+	for i := 1; i < len(points); i++ {
+		cur := points[i]
+		dt := cur.Timestamp - prev.Timestamp
+		if dt > 0 {
+			slope := (cur.Value - prev.Value) / float64(dt)
+			if !math.IsNaN(slope) && !math.IsInf(slope, 0) {
+				slopes = append(slopes, observer.Point{
+					Timestamp: cur.Timestamp,
+					Value:     slope,
+				})
+			}
+		}
+		prev = cur
+	}
+	return slopes
 }

@@ -334,7 +334,7 @@ func anyOf(left FilterValues, leftOk bool, right FilterValues, rightOk bool) (Fi
 	if !leftOk || !rightOk {
 		return nil, false
 	}
-	return append(left[:len(left):len(left)], right...), true
+	return append(slices.Clip(left), right...), true
 }
 
 // allOf returns the approvers of a conjunction: the approvers of one side, the

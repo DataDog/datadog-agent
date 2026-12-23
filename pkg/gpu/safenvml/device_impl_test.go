@@ -237,6 +237,39 @@ func TestGetRetiredPagesCountRequiresVersionedAPISymbol(t *testing.T) {
 	require.Equal(t, nvml.ERROR_FUNCTION_NOT_FOUND, nvmlErr.NvmlErrorCode)
 }
 
+func TestReadPRMCountersRequiresAPISymbol(t *testing.T) {
+	// Simulate a driver whose NVML library predates nvmlDeviceReadPRMCounters_v1.
+	// The wrapper must return an unsupported error, which the PRM handler treats
+	// as "no recovery metrics" rather than a failure, without calling the API.
+	symbols := defaultMockCapabilities()
+	delete(symbols, "nvmlDeviceReadPRMCounters_v1")
+
+	mockNvml := testutil.NewMockNVML(
+		testutil.WithSymbolsMock(symbols),
+		testutil.WithDeviceOptions(0, testutil.WithCustomHook(func(device *testutil.MockDevice) {
+			device.ReadPRMCounters_v1Func = func([]nvml.PRMCounterId, int) ([]nvml.PRMCounter_v1, nvml.Return) {
+				t.Error("ReadPRMCounters_v1 must not be called when the symbol is missing from the library")
+				return nil, nvml.ERROR_FUNCTION_NOT_FOUND
+			}
+		})),
+	)
+
+	WithPartialMockNVML(t, mockNvml, symbols)
+
+	device, err := NewPhysicalDevice(mockNvml.Device(0))
+	require.NoError(t, err)
+
+	counters, err := device.ReadPRMCounters_v1([]nvml.PRMCounterId{nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY}, 1)
+	require.Error(t, err)
+	require.Nil(t, counters)
+	require.True(t, IsUnsupported(err), "missing symbol must be reported as unsupported, got %v", err)
+
+	var nvmlErr *NvmlAPIError
+	require.True(t, errors.As(err, &nvmlErr), "Expected error to be of type *NvmlAPIError")
+	require.Equal(t, "nvmlDeviceReadPRMCounters_v1", nvmlErr.APIName)
+	require.Equal(t, nvml.ERROR_FUNCTION_NOT_FOUND, nvmlErr.NvmlErrorCode)
+}
+
 func TestGetGridLicensableFeaturesRequiresVersionedAPISymbol(t *testing.T) {
 	// Simulate an NVML library that does not contain nvmlDeviceGetGridLicensableFeatures_v4.
 	// The wrapper must return a function-not-found error without invoking the

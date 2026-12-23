@@ -23,7 +23,8 @@ type ExecuteParams struct {
 // ExecuteOption alias to a functional option changing a given Params instance
 type ExecuteOption func(*ExecuteParams) error
 
-// WithEnvVariables allows to set env variable for the command that will be executed
+// WithEnvVariables allows to set env variables for the command that will be executed.
+// They apply to the whole command line, including every command of a pipe or a list.
 func WithEnvVariables(env EnvVar) ExecuteOption {
 	return func(p *ExecuteParams) error {
 		p.EnvVariables = make(EnvVar, len(env))

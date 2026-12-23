@@ -116,18 +116,32 @@ _aix_kill_stale_scripts() {
 
 # Copy files to/from the AIX host with rsync. Transfers to the AIX cloud LPAR
 # occasionally stall with the connection kept alive, so abort after 3 minutes
-# of inactivity and retry (up to 3 times) instead of burning the job timeout.
+# of inactivity. The connection can also stay up but become extremely slow,
+# which never trips rsync's inactivity timeout, so also cap each attempt at
+# AIX_TRANSFER_TIMEOUT seconds overall. Either way, retry (up to 3 times)
+# instead of burning the job timeout.
 # Future: --partial-dir=.rsync-partial would let retries resume an interrupted
 # transfer instead of restarting from scratch.
+AIX_TRANSFER_TIMEOUT=300
+
 _aix_transfer() {
-    local attempt
+    local attempt rc
     for attempt in 1 2 3; do
-        rsync -avz --timeout=180 \
+        rc=0
+        # --kill-after: SIGKILL rsync (and its ssh child) if it ignores SIGTERM.
+        timeout --kill-after=30 "$AIX_TRANSFER_TIMEOUT" \
+            rsync -avz --timeout=180 \
             --rsync-path=/opt/freeware/bin/rsync \
             -e "ssh $AIX_SSH_COMMON_OPTS" \
             "$@" \
-        && return 0
-        echo "=== AIX: transfer attempt $attempt/3 failed" >&2
+            || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            return 0
+        elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo "=== AIX: transfer attempt $attempt/3 timed out after ${AIX_TRANSFER_TIMEOUT}s" >&2
+        else
+            echo "=== AIX: transfer attempt $attempt/3 failed (exit $rc)" >&2
+        fi
         # Back off before retrying: immediate retries tend to land in the same
         # incident window.
         if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi

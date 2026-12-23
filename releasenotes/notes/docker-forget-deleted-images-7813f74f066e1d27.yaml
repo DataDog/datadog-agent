@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On Docker hosts with container image collection on, its default, the
+    Agent now forgets the names of deleted images, which the docker check
+    and container events use. It kept them until it restarted, so an
+    image that came back with a pull kept its former name, or its ID
+    when the Agent looked it up while it was missing.

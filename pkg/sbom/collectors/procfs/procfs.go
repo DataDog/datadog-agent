@@ -57,14 +57,12 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 }
 
 // scanRoot scans root, the root filesystem of the container with id. It
-// returns ErrNotFound when root went away during the scan, which reads a
-// missing root as an empty filesystem.
+// returns ErrNotFound when root is gone, as when the container exits during
+// the scan.
 func (c *Collector) scanRoot(ctx context.Context, id, root string) sbom.ScanResult {
 	report, err := c.trivyCollector.ScanFilesystem(ctx, root, c.opts, true)
-	if err == nil {
-		if _, statErr := os.Stat(root); errors.Is(statErr, fs.ErrNotExist) {
-			return sbom.ScanResult{RequestID: id, Error: ErrNotFound}
-		}
+	if _, statErr := os.Stat(root); errors.Is(statErr, fs.ErrNotExist) {
+		return sbom.ScanResult{RequestID: id, Error: ErrNotFound}
 	}
 	return sbom.ScanResult{
 		RequestID:        id,

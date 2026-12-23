@@ -45,6 +45,7 @@ type ProcessorContext interface {
 	GetCollectorTags() []string
 	GetAgentVersion() *model.AgentVersion
 	GetClock() clock.Clock
+	GetMaxMessageBytes() int
 }
 
 // BaseProcessorContext is the base context for all processors
@@ -62,6 +63,7 @@ type BaseProcessorContext struct {
 	TerminatedResources bool
 	AgentVersion        *model.AgentVersion
 	Clock               clock.Clock
+	MaxMessageBytes     *int
 }
 
 // GetOrchestratorConfig returns the orchestrator config
@@ -127,6 +129,14 @@ func (c *BaseProcessorContext) GetAgentVersion() *model.AgentVersion {
 // GetClock returns the clock
 func (c *BaseProcessorContext) GetClock() clock.Clock {
 	return c.Clock
+}
+
+// GetMaxMessageBytes returns the message size budget of the collector
+func (c *BaseProcessorContext) GetMaxMessageBytes() int {
+	if c.MaxMessageBytes != nil {
+		return *c.MaxMessageBytes
+	}
+	return c.Cfg.MaxWeightPerMessageBytes
 }
 
 // K8sProcessorContext holds k8s resource processing attributes
@@ -241,6 +251,27 @@ func NewProcessor(h Handlers) *Processor {
 	}
 }
 
+// ListProcessor processes the listed resources of a collector: with handlers, one resource at a time, or with a custom
+// processor, like the cluster processor that aggregates the nodes into one cluster. It returns the numbers of listed and
+// processed resources, with processed at -1 after a panic.
+type ListProcessor interface {
+	Process(ctx ProcessorContext, list interface{}) (result ProcessResult, listed, processed int, err error)
+}
+
+// NewHandlerListProcessor returns the list processor of handlers, which cannot fail.
+func NewHandlerListProcessor(h Handlers) ListProcessor {
+	return handlerListProcessor{processor: NewProcessor(h)}
+}
+
+type handlerListProcessor struct {
+	processor *Processor
+}
+
+func (p handlerListProcessor) Process(ctx ProcessorContext, list interface{}) (ProcessResult, int, int, error) {
+	result, listed, processed := p.processor.Process(ctx, list)
+	return result, listed, processed, nil
+}
+
 // Handlers returns handlers used by the processor.
 func (p *Processor) Handlers() Handlers {
 	return p.h
@@ -334,6 +365,9 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 
 		resourceMetadataModels = append(resourceMetadataModels, resourceMetadataModel)
 
+		// Resources from a metadata-only informer have no spec or data, so consumers must not read them as full objects.
+		_, isMetadata := resource.(*metav1.PartialObjectMetadata)
+
 		// Add resource manifest
 		resourceManifestModels = append(resourceManifestModels, &model.Manifest{
 			Type:            int32(ctx.GetNodeType()),
@@ -348,6 +382,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 			Kind:         ctx.GetKind(),
 			ApiVersion:   ctx.GetAPIVersion(),
 			NodeName:     p.h.GetNodeName(ctx, resource),
+			IsMetadata:   isMetadata,
 		})
 	}
 
@@ -364,7 +399,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody, resourceManifestModels []interface{}) []model.MessageBody {
 	// Chunking resources based on the serialized size of their manifest and maximum messages number
 	// Chunk manifest messages and use itself as weight indicator
-	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceManifestModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetOrchestratorConfig().MaxWeightPerMessageBytes)
+	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceManifestModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetMaxMessageBytes())
 
 	chunkCount := len(chunks)
 	manifestMessages := make([]model.MessageBody, 0, chunkCount)
@@ -380,7 +415,7 @@ func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorCon
 func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, resourceManifestModels []interface{}) []model.MessageBody {
 	// Chunking resources based on the serialized size of their manifest and maximum messages number
 	// Chunk metadata messages and use resourceManifestModels as weight indicator
-	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceMetadataModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetOrchestratorConfig().MaxWeightPerMessageBytes)
+	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceMetadataModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetMaxMessageBytes())
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)

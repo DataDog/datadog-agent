@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	agentVersion "github.com/DataDog/datadog-agent/pkg/version"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
@@ -20,12 +21,12 @@ type AgentVersionManager struct {
 	version agentVersion.Version
 	// packageVersion should match Agent's version.AgentPackageVersion field
 	packageVersion string
-	ociPackage     TestPackageConfig
+	ociPackage     packages.Package
 	msiPackage     *windowsagent.Package
 }
 
 // NewAgentVersionManager creates a new AgentVersionManager
-func NewAgentVersionManager(versionStr, packageVersionStr string, ociPackage TestPackageConfig, msiPackage *windowsagent.Package) (*AgentVersionManager, error) {
+func NewAgentVersionManager(versionStr, packageVersionStr string, ociPackage packages.Package, msiPackage *windowsagent.Package) (*AgentVersionManager, error) {
 	version, err := agentVersion.New(versionStr, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse version %s: %w", versionStr, err)
@@ -60,7 +61,7 @@ func (avm *AgentVersionManager) PackageVersion() string {
 }
 
 // OCIPackage returns the OCI package configuration
-func (avm *AgentVersionManager) OCIPackage() TestPackageConfig {
+func (avm *AgentVersionManager) OCIPackage() packages.Package {
 	return avm.ociPackage
 }
 

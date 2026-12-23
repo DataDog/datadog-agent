@@ -94,6 +94,12 @@ const (
 	// K8sSecret represents a Kubernetes Secret. It matches the backend's
 	// K8S_SECRET resource type; 31 and 32 are backend-only resource types.
 	K8sSecret = 33
+	// K8sValidatingWebhookConfiguration represents a Kubernetes ValidatingWebhookConfiguration.
+	// 34, 35, and 36 are reserved backend-only Helm resource types in dd-source
+	// (K8S_HELMRELEASE, K8S_HELMRELEASEREVISION, K8S_HELMCHARTVERSION).
+	K8sValidatingWebhookConfiguration = 37
+	// K8sMutatingWebhookConfiguration represents a Kubernetes MutatingWebhookConfiguration.
+	K8sMutatingWebhookConfiguration = 38
 	// ECSTask represents an ECS Task
 	ECSTask = 150
 )
@@ -117,6 +123,7 @@ func NodeTypes() []NodeType {
 		K8sIngress,
 		K8sJob,
 		K8sLimitRange,
+		K8sMutatingWebhookConfiguration,
 		K8sNamespace,
 		K8sNetworkPolicy,
 		K8sNode,
@@ -132,6 +139,7 @@ func NodeTypes() []NodeType {
 		K8sServiceAccount,
 		K8sStatefulSet,
 		K8sStorageClass,
+		K8sValidatingWebhookConfiguration,
 		K8sVerticalPodAutoscaler,
 	}
 }
@@ -204,6 +212,10 @@ func (n NodeType) String() string {
 		return "EndpointSlice"
 	case K8sKubeletConfig:
 		return "KubeletConfiguration"
+	case K8sValidatingWebhookConfiguration:
+		return "ValidatingWebhookConfiguration"
+	case K8sMutatingWebhookConfiguration:
+		return "MutatingWebhookConfiguration"
 	default:
 		_ = log.Errorf("Trying to convert unknown NodeType iota: %d", n)
 		return "Unknown"
@@ -228,6 +240,7 @@ func (n NodeType) Orchestrator() string {
 		K8sIngress,
 		K8sJob,
 		K8sLimitRange,
+		K8sMutatingWebhookConfiguration,
 		K8sNamespace,
 		K8sNetworkPolicy,
 		K8sNode,
@@ -244,6 +257,7 @@ func (n NodeType) Orchestrator() string {
 		K8sStatefulSet,
 		K8sStorageClass,
 		K8sUnsetType,
+		K8sValidatingWebhookConfiguration,
 		K8sVerticalPodAutoscaler:
 		return "k8s"
 	case ECSTask:

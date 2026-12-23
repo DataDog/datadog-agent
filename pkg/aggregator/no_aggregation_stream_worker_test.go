@@ -10,6 +10,7 @@ package aggregator
 import (
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -23,29 +24,31 @@ import (
 // producer callback was calling w.seriesSink.Append() directly instead of
 // using the nil-safe SerieSink parameter provided by Serialize().
 func TestNoAggStreamWorkerSeriesDisabled(t *testing.T) {
-	noAggWorkerStreamCheckFrequency = 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		noAggWorkerStreamCheckFrequency = 100 * time.Millisecond
 
-	opts := demuxTestOptions()
-	opts.NoAggregationPipelineWorkersCount = 1
+		opts := demuxTestOptions()
+		opts.NoAggregationPipelineWorkersCount = 1
 
-	mockSerializer := &MockSerializerIterableSerie{}
-	mockSerializer.On("AreSeriesEnabled").Return(false)
-	mockSerializer.On("AreSketchesEnabled").Return(false)
+		mockSerializer := &MockSerializerIterableSerie{}
+		mockSerializer.On("AreSeriesEnabled").Return(false)
+		mockSerializer.On("AreSketchesEnabled").Return(false)
 
-	deps := createDemultiplexerAgentTestDeps(t)
-	demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
-	demux.statsd.noAggStreamWorkers[0].serializer = mockSerializer
+		deps := createDemultiplexerAgentTestDeps(t)
+		demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
+		demux.statsd.noAggStreamWorkers[0].serializer = mockSerializer
 
-	go demux.run()
+		go demux.run()
 
-	batch := testDemuxSamples(t)
-	demux.SendSamplesWithoutAggregation(batch)
+		batch := testDemuxSamples(t)
+		demux.SendSamplesWithoutAggregation(batch)
 
-	// Give time for the worker to process the samples. If the bug is present,
-	// the worker goroutine will panic with a nil pointer dereference, crashing
-	// the test process.
-	time.Sleep(200 * time.Millisecond)
-	demux.Stop()
+		// Give time for the worker to process the samples. If the bug is present,
+		// the worker goroutine will panic with a nil pointer dereference, crashing
+		// the test process.
+		time.Sleep(200 * time.Millisecond)
+		demux.Stop()
+	})
 }
 
 // flushSignalingSerializer signals every completed flush so a test can wait for
@@ -191,9 +194,9 @@ func TestNoAggStreamWorkerSerieFieldsAreAccountedFor(t *testing.T) {
 		accountedFor[name] = struct{}{}
 	}
 
-	serieType := reflect.TypeOf(metrics.Serie{})
-	for i := 0; i < serieType.NumField(); i++ {
-		name := serieType.Field(i).Name
+	serieType := reflect.TypeFor[metrics.Serie]()
+	for field := range serieType.Fields() {
+		name := field.Name
 		if _, ok := accountedFor[name]; !ok {
 			t.Errorf("metrics.Serie has a new field %q: decide whether the no-aggregation pipeline "+
 				"must copy it from the MetricSample, then add it to the copied or unset list here", name)

@@ -56,7 +56,7 @@ func captureLauncherLogs(t *testing.T, minLevel log.LogLevel, fn func()) string 
 // countLines returns the number of lines in logs that contain substr.
 func countLines(logs string, substr string) int {
 	count := 0
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		if strings.Contains(line, substr) {
 			count++
 		}
@@ -131,7 +131,7 @@ func TestLauncherWarnsOnceWhenFileIsTooShortToFingerprint(t *testing.T) {
 	writeFile(t, setup.path, count-1)
 
 	logs := captureLauncherLogs(t, log.WarnLvl, func() {
-		for i := 0; i < scans; i++ {
+		for range scans {
 			setup.scan()
 		}
 	})
@@ -318,7 +318,7 @@ func TestLauncherWarnsOncePerReasonWhenFingerprintFlaps(t *testing.T) {
 	failing.SetShouldFileFingerprint(filetailer.NewFile(setup.path, setup.source, false), true)
 
 	logs := captureLauncherLogs(t, log.WarnLvl, func() {
-		for i := 0; i < cycles; i++ {
+		for range cycles {
 			setup.launcher.fingerprinter = failing
 			setup.scan()
 			setup.launcher.fingerprinter = tooShort

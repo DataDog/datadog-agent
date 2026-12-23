@@ -38,10 +38,7 @@ func NewReloader() *Reloader {
 func (r *Reloader) Start() error {
 	signal.Notify(r.sighupChan, syscall.SIGHUP)
 
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-
+	r.wg.Go(func() {
 		for {
 			select {
 			case <-r.sighupChan:
@@ -50,7 +47,7 @@ func (r *Reloader) Start() error {
 				return
 			}
 		}
-	}()
+	})
 
 	return nil
 }

@@ -236,7 +236,7 @@ func (suite *ProviderTestSuite) TestWildcardPathsAreSorted() {
 	logSources := suite.newLogSources(path)
 	files := fileProvider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
 	suite.Equal(5, len(files))
-	for i := 0; i < len(files); i++ {
+	for i := range files {
 		suite.Assert().True(files[i].IsWildcardPath)
 	}
 	suite.Equal(suite.testDir+"/1/3.log", files[0].Path)
@@ -325,7 +325,7 @@ func (suite *ProviderTestSuite) TestExcludePath() {
 
 	files := fileProvider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
 	suite.Equal(3, len(files))
-	for i := 0; i < len(files); i++ {
+	for i := range files {
 		suite.Assert().True(files[i].IsWildcardPath)
 	}
 	suite.Equal(suite.testDir+"/1/3.log", files[0].Path)

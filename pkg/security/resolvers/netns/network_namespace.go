@@ -160,7 +160,9 @@ func (nn *NetworkNamespace) flushNetworkDevicesQueue() {
 }
 
 func (nn *NetworkNamespace) close() error {
-	return nn.handle.Close()
+	err := nn.handle.Close()
+	nn.handle = nil
+	return err
 }
 
 func (nn *NetworkNamespace) hasValidHandle() bool {

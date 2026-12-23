@@ -38,6 +38,8 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.SSLCertsI2DX509ArgsMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertLastSeenMap},
+		{Name: probes.SSLCertScratchMap},
 	}
 
 	for funcName := range programs {

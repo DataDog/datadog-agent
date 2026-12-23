@@ -65,12 +65,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "v",
+            "message": "failed to resolve reference \"v\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "v={error: failed to resolve reference \"v\"}",
+    "message": "v={failed to resolve reference \"v\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -157,12 +163,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "v",
+            "message": "failed to resolve reference \"v\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "v={error: failed to resolve reference \"v\"}",
+    "message": "v={failed to resolve reference \"v\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -249,12 +261,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "v",
+            "message": "failed to resolve reference \"v\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "v={error: failed to resolve reference \"v\"}",
+    "message": "v={failed to resolve reference \"v\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -341,12 +359,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "v",
+            "message": "failed to resolve reference \"v\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "v={error: failed to resolve reference \"v\"}",
+    "message": "v={failed to resolve reference \"v\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -429,12 +453,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "v",
+            "message": "failed to resolve reference \"v\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "v={error: failed to resolve reference \"v\"}",
+    "message": "v={failed to resolve reference \"v\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::backend::ScannedColumn;
 use crate::config::{CheckConfig, SubTask};
 use crate::proto::{
-    self, PostgresScannedColumn, ScanMetadata, ScanResult, ScanTaskMetadata, SdsResultPayload,
-    Status, TableMatch, Timestamp,
+    self, MysqlScannedColumn, PostgresScannedColumn, ScanMetadata, ScanResult, ScanTaskMetadata,
+    SdsResultPayload, Status, TableMatch, Timestamp,
 };
 
 /// The result of scanning one sub task: the matches plus the statistics
@@ -55,6 +55,7 @@ pub(crate) fn build_sds_result(
     // empty resource and no scan location.
     let (resource, scan_location) = match sub_task.entity.platform.as_str() {
         "postgres" => postgres_table(sub_task, scanned_columns, scanned_row_count),
+        "mysql" => mysql_table(sub_task, scanned_columns, scanned_row_count),
         _ => unknown_table(),
     };
 
@@ -141,6 +142,42 @@ fn unknown_table() -> (proto::Resource, Option<proto::scan_location::ScanLocatio
     (proto::Resource::default(), None)
 }
 
+/// Resource (type and name) and scan location of a MySQL table. MySQL has no
+/// schema level, so the schema is the database.
+fn mysql_table(
+    sub_task: &SubTask,
+    scanned_columns: Vec<ScannedColumn>,
+    scanned_row_count: i64,
+) -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
+    let entity = &sub_task.entity;
+    let resource = proto::Resource {
+        r#type: "mysql_table".to_string(),
+        // `<instance_name>.<database>.<schema>.<table>`
+        name: format!(
+            "{}.{}.{}.{}",
+            entity.database_instance_name, entity.database, entity.schema, entity.table
+        ),
+    };
+    let location = proto::scan_location::ScanLocation::MysqlTable(proto::MysqlTable {
+        database_cluster_name: entity.database_cluster_name.clone(),
+        database_instance_name: entity.database_instance_name.clone(),
+        database_host_name: sub_task.connection.host.clone(),
+        database_name: entity.database.clone(),
+        schema_name: entity.schema.clone(),
+        table_name: entity.table.clone(),
+        scanned_row_count,
+        scanned_columns: scanned_columns
+            .into_iter()
+            .map(|column| MysqlScannedColumn {
+                name: column.name,
+                data_type: column.data_type,
+            })
+            .collect(),
+        ..Default::default()
+    });
+    (resource, Some(location))
+}
+
 /// Converts to a protobuf timestamp, clamped to the Unix epoch if earlier.
 fn to_timestamp(time: SystemTime) -> Timestamp {
     let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -212,5 +249,75 @@ mod tests {
         assert_eq!(metadata.failure_reason.as_deref(), Some(reason));
         assert_eq!(metadata.task_id, "task-1");
         assert_eq!(metadata.sub_task_id, "sub-1");
+    }
+
+    #[test]
+    fn mysql_builds_mysql_table() {
+        let sub_task = SubTask {
+            connection: crate::config::Connection {
+                host: "db.local".to_string(),
+                ..Default::default()
+            },
+            entity: Entity {
+                platform: "mysql".to_string(),
+                database_cluster_name: "cluster".to_string(),
+                database_instance_name: "inst".to_string(),
+                database: "shop".to_string(),
+                // Always sent for MySQL and equal to the database, so the name repeats it.
+                schema: "shop".to_string(),
+                table: "users".to_string(),
+            },
+            ..Default::default()
+        };
+        let outcome = ScanOutcome {
+            scanned_columns: vec![ScannedColumn {
+                name: "email".to_string(),
+                data_type: "varchar".to_string(),
+            }],
+            scanned_row_count: 3,
+            ..Default::default()
+        };
+        let timing = ScanTiming {
+            started_at: UNIX_EPOCH,
+            duration: Duration::ZERO,
+        };
+        let payload = build_sds_result(
+            &CheckConfig::default(),
+            &sub_task,
+            Status::Success,
+            "",
+            outcome,
+            timing,
+        );
+
+        assert_eq!(
+            payload.resource,
+            Some(proto::Resource {
+                r#type: "mysql_table".to_string(),
+                name: "inst.shop.shop.users".to_string(),
+            })
+        );
+        assert_eq!(
+            payload.scan_results[0].location,
+            Some(proto::ScanLocation {
+                scan_location: Some(proto::scan_location::ScanLocation::MysqlTable(
+                    proto::MysqlTable {
+                        database_cluster_name: "cluster".to_string(),
+                        database_instance_name: "inst".to_string(),
+                        database_host_name: "db.local".to_string(),
+                        database_name: "shop".to_string(),
+                        schema_name: "shop".to_string(),
+                        table_name: "users".to_string(),
+                        scanned_row_count: 3,
+                        scanned_columns: vec![MysqlScannedColumn {
+                            name: "email".to_string(),
+                            data_type: "varchar".to_string(),
+                        }],
+                        ..Default::default()
+                    }
+                )),
+                ..Default::default()
+            })
+        );
     }
 }

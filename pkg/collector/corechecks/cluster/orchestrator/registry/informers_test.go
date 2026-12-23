@@ -83,7 +83,7 @@ func TestBuiltInResourcesHaveInformers(t *testing.T) {
 
 	var errs []string
 	for _, r := range Resources() {
-		if r.IsCustomResource() {
+		if r.IsCustomResource() || r.Watch.EventSource != nil {
 			continue
 		}
 		for _, version := range r.Versions {

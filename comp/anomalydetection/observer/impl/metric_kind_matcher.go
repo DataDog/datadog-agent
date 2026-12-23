@@ -6,6 +6,9 @@
 package observerimpl
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
 
@@ -418,4 +421,24 @@ func evaluateFittedShape(
 	}
 
 	return observerdef.UNKNOWN
+}
+
+// ParseKindMatcherConfigJSON decodes kind matcher JSON configuration.
+func ParseKindMatcherConfigJSON(raw []byte) (*observerdef.MetricKindMatcherConfig, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	cfg := DefaultMetricKindMatcherConfig()
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("parse kind matcher config: %w", err)
+	}
+	if cfg.MinPoints <= 0 {
+		return nil, fmt.Errorf("kind matcher min_points=%d must be > 0", cfg.MinPoints)
+	}
+	if cfg.MaxPoints < cfg.MinPoints {
+		return nil, fmt.Errorf("kind matcher max_points=%d is below min_points=%d", cfg.MaxPoints, cfg.MinPoints)
+	}
+	return &cfg, nil
 }

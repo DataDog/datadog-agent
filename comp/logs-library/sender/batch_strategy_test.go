@@ -84,7 +84,7 @@ func TestBatchStrategySendsPayloadWhenBufferIsOutdated(t *testing.T) {
 		"test")
 	s.Start()
 
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		m := message.NewMessage([]byte("a"), nil, "", 0)
 		input <- m
 

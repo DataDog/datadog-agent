@@ -15,7 +15,7 @@ import (
 const (
 	databricksAgentVersion          = "7.84.6-1"
 	databricksApmInjectVersion      = "0.71.2"
-	databricksApmLibraryJavaVersion = "1.68.1"
+	databricksApmLibraryJavaVersion = "1.70.0"
 )
 
 type installScriptDatabricksSuite struct {
@@ -34,18 +34,21 @@ func testDatabricksScript(os e2eos.Descriptor, arch e2eos.Architecture) installe
 
 func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 	defer s.Purge()
-	s.RunInstallScript(s.url)
+	s.RunInstallScript(s.url, "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=false")
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
 	state.AssertDirExists(agentPath, 0755, "dd-agent", "dd-agent")
 	state.AssertSymlinkExists("/opt/datadog-packages/datadog-agent/stable", agentPath, "root", "root")
 
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
+	appMonitoring, err := s.host.ReadFile("/etc/datadog-agent/application_monitoring.yaml")
+	s.Require().NoError(err)
+	s.Contains(string(appMonitoring), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: false")
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
 	defer s.Purge()
-	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE")
+	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE", "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=true", "DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS=120")
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
 	javaPath := "/opt/datadog-packages/datadog-apm-library-java/" + databricksApmLibraryJavaVersion
@@ -61,4 +64,8 @@ func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
 	state.AssertFileExists("/etc/datadog-agent/conf.d/spark.d/databricks.yaml", 0644, "dd-agent", "dd-agent")
 	state.AssertFileExists("/etc/datadog-agent/application_monitoring.yaml", 0644, "dd-agent", "dd-agent")
+	appMonitoring, err := s.host.ReadFile("/etc/datadog-agent/application_monitoring.yaml")
+	s.Require().NoError(err)
+	s.Contains(string(appMonitoring), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: true")
+	s.Contains(string(appMonitoring), `DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS: "120"`)
 }

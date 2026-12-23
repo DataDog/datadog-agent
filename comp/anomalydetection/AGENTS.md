@@ -237,6 +237,7 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | `anomaly_detection.reporting.events.enabled` | `false` | Active gate for Datadog event reporting |
 | `anomaly_detection.anomaly_scorer.anomaly_reordering_window` | `0s` | How far late evidence can revise the scorer's history; zero disables replay |
 | `anomaly_detection.anomaly_scorer.late_anomaly_behavior` | `clamp` | Score older late evidence at the oldest replayable second (the next unscored second if replay is disabled), or drop it with `ignore` |
+| `anomaly_detection.anomaly_scorer.scoring_algorithm` | `max_weight_saturation` | Input formula before EWMA smoothing (`max_weight_saturation` or `mean_saturation`) |
 | `anomaly_detection.anomaly_scorer.dry_run.enabled` | `false` | Active gate for scorer telemetry without scorer outputs |
 | `anomaly_detection.anomaly_scorer.output.correlation_event_threshold` | `high` | Lowest scorer severity that opens a correlation episode (`medium` or `high`) |
 | `anomaly_detection.metrics.enabled` | `true` | External metric ingestion at handles |
@@ -265,6 +266,10 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | `anomaly_detection.storage.point_retention` | derived | Per-series retention; `0s` derives it from enabled detector windows |
 | `anomaly_detection.storage.inactive_series_ttl` | `5m` | Evict non-telemetry series inactive for this long; `0` disables inactivity eviction |
 | `anomaly_detection.storage.inactive_series_check_interval` | `5m` | Advance-time interval between inactivity scans; `0` disables inactivity eviction |
+
+Kubernetes pods can also dynamically add or block services via `ad.datadoghq.com/anomaly_detection`
+(`{"ingest": {"policy": "allow"|"block", "services": ["..."]}}`), watched by `observer` via
+`workloadmeta` and `tagger`.
 
 Per-source log rate limits and min severity live under
 `anomaly_detection.logs.{internal,kubelet,containers}.*`.

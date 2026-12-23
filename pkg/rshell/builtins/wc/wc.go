@@ -60,6 +60,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
@@ -157,11 +158,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 
 		hasStdin := stdinImplicit
 		if !hasStdin {
-			for _, f := range files {
-				if f == "-" {
-					hasStdin = true
-					break
-				}
+			if slices.Contains(files, "-") {
+				hasStdin = true
 			}
 		}
 

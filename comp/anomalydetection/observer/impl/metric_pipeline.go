@@ -92,7 +92,7 @@ func newMetricPipeline(
 // newDefaultMetricPipeline builds the kind-routed metric composition.
 // stableCfg and linearCfg may be nil to select their defaults (stable enabled,
 // linear disabled).
-func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
+func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, kindMatcherCfg *observer.MetricKindMatcherConfig, anomalyCutoff bool) (*MetricPipeline, error) {
 	stableConfig := DefaultStablePipelineConfig()
 	if stableCfg != nil {
 		stableConfig = *stableCfg
@@ -114,6 +114,7 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 	}
 	metricAggregations := map[metrics.MetricType]observer.Aggregate{
 		metrics.GaugeType:          observer.AggregateAverage,
+		metrics.RateType:           observer.AggregateAverage,
 		metrics.CountType:          observer.AggregateSum,
 		metrics.CounterType:        observer.AggregateSum,
 		metrics.MonotonicCountType: observer.AggregateSum,
@@ -140,7 +141,11 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 			metricAggregations: metricAggregations,
 		})
 	}
-	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	matcherConfig := DefaultMetricKindMatcherConfig()
+	if kindMatcherCfg != nil {
+		matcherConfig = *kindMatcherCfg
+	}
+	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(matcherConfig))
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +332,26 @@ func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (obser
 		return observer.AggregateAverage, true
 	}
 	return 0, false
+}
+
+func (p *MetricPipeline) supportedMetricTypes() metricTypeFilter {
+	// Gauges always retain classification in matchingAggregate even when unconfigured.
+	gaugeBit, _ := metricTypeBit(metrics.GaugeType)
+	mask := metricTypeFilter(gaugeBit)
+	for _, registration := range p.registrations {
+		if len(registration.metricAggregations) == 0 {
+			// An empty policy accepts every metric type.
+			return 0
+		}
+		for metricType := range registration.metricAggregations {
+			bit, ok := metricTypeBit(metricType)
+			if !ok {
+				return 0
+			}
+			mask |= metricTypeFilter(bit)
+		}
+	}
+	return mask
 }
 
 func (p *MetricPipeline) registrationFor(kind observer.MetricKind, metricType metrics.MetricType) (int, bool) {

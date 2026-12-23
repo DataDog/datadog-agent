@@ -502,7 +502,7 @@ func TestGrepExitCodeNoMatchMultiFile(t *testing.T) {
 func TestGrepContextCancellation(t *testing.T) {
 	dir := t.TempDir()
 	var sb strings.Builder
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		sb.WriteString("line\n")
 	}
 	writeFile(t, dir, "big.txt", sb.String())

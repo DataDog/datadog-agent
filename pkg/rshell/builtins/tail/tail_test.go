@@ -634,7 +634,7 @@ func TestTailRingOverflowError(t *testing.T) {
 	f, err := os.Create(filepath.Join(dir, "big.txt"))
 	require.NoError(t, err)
 	lineCount := tail.MaxRingLines + 1
-	for i := 0; i < lineCount; i++ {
+	for range lineCount {
 		_, err = f.WriteString("x\n")
 		require.NoError(t, err)
 	}

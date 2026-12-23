@@ -83,6 +83,18 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
+                new Property("PROXY_PASSWORD")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
+                new Property("DD_INSTALLER_REGISTRY_PASSWORD")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
+                new Property("DD_INSTALLER_REGISTRY_AUTH")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
                 new Property("DDAGENTUSER_NAME")
                 {
                     AttributesDefinition = "Secure=yes"

@@ -427,14 +427,14 @@ func TestFindingM11_StateViewListDetectorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetDetectors([]detectorRegistration{{detector: &mockDetector{name: fmt.Sprintf("det_%d", i)}}})
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = sv.ListDetectors()
 		}
 	}()
@@ -457,7 +457,7 @@ func TestFindingM11_StateViewListCorrelatorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetCorrelators([]observerdef.Correlator{
 				&mockCorrelator{name: fmt.Sprintf("corr_%d", i)},
 			})
@@ -466,7 +466,7 @@ func TestFindingM11_StateViewListCorrelatorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = sv.ListCorrelators()
 		}
 	}()
@@ -489,7 +489,7 @@ func TestFindingM11_StateViewActiveCorrelationsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetCorrelators([]observerdef.Correlator{
 				&mockCorrelator{name: fmt.Sprintf("corr_%d", i)},
 			})
@@ -498,7 +498,7 @@ func TestFindingM11_StateViewActiveCorrelationsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = sv.ActiveCorrelations()
 		}
 	}()

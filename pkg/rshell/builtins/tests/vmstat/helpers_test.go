@@ -39,8 +39,7 @@ func runScript(t *testing.T, script string) (stdout, stderr string, exitCode int
 	runErr := runner.Run(context.Background(), prog)
 	code := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			code = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", runErr)

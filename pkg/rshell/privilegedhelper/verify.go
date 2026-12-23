@@ -276,11 +276,11 @@ func parsePathPolicy(value string) pathPolicy {
 	policy := pathPolicy{value: value}
 	// Strip exactly one terminal access suffix, matching allowedpaths and
 	// Landlock: "/x:ro:rw" grants read-write on the directory "/x:ro".
-	if strings.HasSuffix(value, ":rw") {
-		policy.value = strings.TrimSuffix(value, ":rw")
+	if before, ok := strings.CutSuffix(value, ":rw"); ok {
+		policy.value = before
 		policy.readWrite = true
-	} else if strings.HasSuffix(value, ":ro") {
-		policy.value = strings.TrimSuffix(value, ":ro")
+	} else if before, ok := strings.CutSuffix(value, ":ro"); ok {
+		policy.value = before
 	}
 	policy.value = path.Clean(policy.value)
 	return policy

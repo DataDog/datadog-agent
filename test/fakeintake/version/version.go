@@ -5,9 +5,9 @@
 
 // Package version holds the pinned fakeintake image tag consumed by e2e tests.
 //
-// The tag is bumped in the same PR that changes fakeintake code (see
+// The tag is updated in the same PR that changes the fakeintake image (see
 // test/fakeintake/AGENTS.md), so branches keep using a fixed, immutable image
-// and only pick up a new fakeintake when they rebase onto a main that bumped
+// and only pick up a new fakeintake when they rebase onto a main that updated
 // the pin.
 package version
 

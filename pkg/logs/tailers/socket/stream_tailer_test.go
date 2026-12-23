@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,22 +66,24 @@ func TestStreamTailer_Unstructured_BasicMessages(t *testing.T) {
 }
 
 func TestStreamTailer_Unstructured_ConnectionCloseCleansUp(t *testing.T) {
-	t.Helper()
-	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
+	synctest.Test(t, func(t *testing.T) {
+		t.Helper()
+		serverConn, clientConn := net.Pipe()
+		defer serverConn.Close()
 
-	source := sources.NewLogSource("test", &config.LogsConfig{})
-	outputChan := make(chan *message.Message, 10)
+		source := sources.NewLogSource("test", &config.LogsConfig{})
+		outputChan := make(chan *message.Message, 10)
 
-	tailer := NewStreamTailer(source, serverConn, outputChan, testFrameSize, 0, "", nil)
-	tailer.Start()
+		tailer := NewStreamTailer(source, serverConn, outputChan, testFrameSize, 0, "", nil)
+		tailer.Start()
 
-	// Close client side, tailer should stop gracefully.
-	clientConn.Close()
+		// Close client side, tailer should stop gracefully.
+		clientConn.Close()
 
-	// Give the tailer a moment to observe EOF and shut down.
-	time.Sleep(100 * time.Millisecond)
-	tailer.Stop()
+		// Give the tailer a moment to observe EOF and shut down.
+		time.Sleep(100 * time.Millisecond)
+		tailer.Stop()
+	})
 }
 
 func TestStreamTailer_OnDoneCallbackFires(t *testing.T) {
@@ -108,6 +111,7 @@ func TestStreamTailer_OnDoneCallbackFires(t *testing.T) {
 }
 
 func TestStreamTailer_Unstructured_SourceHostTag(t *testing.T) {
+	configmock.New(t).SetInTest("logs_config.quota_enforcement.enabled", true)
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()
 
@@ -123,6 +127,13 @@ func TestStreamTailer_Unstructured_SourceHostTag(t *testing.T) {
 	clientConn.Write([]byte("foo\n"))
 	msg := recvMsg(t, outputChan)
 	assert.Contains(t, msg.Origin.Tags(), "source_host:192.168.1.100")
+	assert.NoError(t, message.CheckTagSnapshot(msg.Origin))
+
+	clientConn.Write([]byte("bar\n"))
+	next := recvMsg(t, outputChan)
+	first, _, _ := msg.Origin.TagSnapshot()
+	second, _, _ := next.Origin.TagSnapshot()
+	assert.Same(t, first, second)
 
 	clientConn.Close()
 	tailer.Stop()

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "helpers.go",
         "imds_helpers.go",
+        "test_offline.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/ec2/internal",
     visibility = ["//pkg/util/ec2:__subpackages__"],

@@ -11,11 +11,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 )
 
 const datadogAgentCacheDirectory = "datadog-agent"
 
 func defaultArtifactStoreRoot() (string, error) {
+	if flavor.GetFlavor() == flavor.ClusterAgent {
+		if xdgCacheHome := os.Getenv("XDG_CACHE_HOME"); xdgCacheHome != "" {
+			return filepath.Join(xdgCacheHome, datadogAgentCacheDirectory, authoredScriptCacheDirectory), nil
+		}
+		return filepath.Join(os.TempDir(), datadogAgentCacheDirectory, authoredScriptCacheDirectory), nil
+	}
 	userCacheDirectory, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("could not locate the OS user cache: %w", err)

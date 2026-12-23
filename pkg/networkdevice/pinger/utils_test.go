@@ -14,13 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestRunPingContextStopsAnInFlightPing(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+func TestRunPingStopsAnInFlightPing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 
 	start := time.Now()
 	// 192.0.2.1 is TEST-NET-1: nothing answers, so only the cancel ends the ping.
-	_, err := RunPingContext(ctx, &Config{Count: 3, Interval: time.Second, Timeout: 30 * time.Second}, "192.0.2.1")
+	_, err := RunPing(ctx, &Config{Count: 3, Interval: time.Second, Timeout: 30 * time.Second}, "192.0.2.1")
 	elapsed := time.Since(start)
 
 	if err != nil && !errors.Is(err, context.Canceled) {

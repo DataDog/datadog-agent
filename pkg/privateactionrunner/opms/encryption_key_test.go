@@ -22,6 +22,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	app "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 )
@@ -43,7 +46,10 @@ func TestRegisterEncryptionKey(t *testing.T) {
 
 	client := newTestClient(t, srv)
 	// Configured extra headers cannot replace the workload credential.
-	client.config.OpmsExtraHeaders = map[string]string{"Authorization": "Bearer other"}
+	client.config = config.New(parconfigmock.New(map[string]any{
+		par.RunnerURL:        srv.URL,
+		par.OPMSExtraHeaders: map[string]string{"Authorization": "Bearer other"},
+	}))
 	require.NoError(t, client.registerEncryptionKey(context.Background(), key, "workload-token"))
 
 	assert.Equal(t, registerEncryptionKeyPath, gotPath)
@@ -58,7 +64,7 @@ func TestRegisterEncryptionKey(t *testing.T) {
 	// The proof is signed with the identity key and names the runner, the key and the token.
 	claims := jwt.MapClaims{}
 	parsed, err := jwt.ParseWithClaims(gotBody.Data.Attributes.Proof, claims, func(*jwt.Token) (any, error) {
-		return &client.config.PrivateKey.PublicKey, nil
+		return &client.privateKey.PublicKey, nil
 	}, jwt.WithValidMethods([]string{"ES256"}))
 	require.NoError(t, err)
 	assert.Equal(t, RegistrationProofType, parsed.Header["typ"])

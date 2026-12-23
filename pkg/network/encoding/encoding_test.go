@@ -721,7 +721,7 @@ func TestTLSDynamicTagsSerialization(t *testing.T) {
 					SPort:  1000,
 					DPort:  443,
 				},
-				TLSTags: tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, KeyExchangeGroup: 0x11EC},
+				TLSTags: tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, KeyExchangeGroup: 0x001D, OfferedPQGroups: tls.OfferedPQGroupX25519MLKEM768},
 			}},
 		},
 	}
@@ -739,7 +739,8 @@ func TestTLSDynamicTagsSerialization(t *testing.T) {
 			}
 			assert.Contains(t, tags, "tls.version:tls_1.3")
 			assert.Contains(t, tags, "tls.cipher_suite_id:0x1301")
-			assert.Contains(t, tags, "tls.key_exchange_group:0x11EC")
+			assert.Contains(t, tags, "tls.key_exchange_group:0x001D")
+			assert.Contains(t, tags, "tls.client_offered_group:0x11EC")
 		})
 	}
 }

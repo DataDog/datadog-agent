@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    Adds the ``data_plane.forwarder.max_idle_connections_per_host`` setting.
+    The Agent Data Plane (ADP) reads it to size the pool of idle HTTP
+    connections that its intake forwarders keep open to each intake host.
+    When it isn't set, ADP uses ``forwarder_num_workers``.

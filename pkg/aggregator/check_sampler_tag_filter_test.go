@@ -134,7 +134,7 @@ func TestFilteredIdentitiesAreSharedAndReleased(t *testing.T) {
 
 	// Without samples, contexts expire after two commits, and the identity with the last of them.
 	for _, cs := range samplers {
-		for commit := 0; commit < 3; commit++ {
+		for commit := range 3 {
 			cs.commit(float64(101+commit), &flushMatcher)
 		}
 	}

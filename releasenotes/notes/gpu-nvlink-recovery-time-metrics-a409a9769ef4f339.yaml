@@ -1,0 +1,5 @@
+---
+features:
+  - |
+    GPU Monitoring: add NVLink recovery timing metrics for NVIDIA Blackwell and newer GPUs.
+    Requires system-probe GPU monitoring.

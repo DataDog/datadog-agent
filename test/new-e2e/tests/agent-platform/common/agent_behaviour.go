@@ -103,6 +103,11 @@ func CheckDogstatdAgentBehaviour(t *testing.T, client *TestClient) {
 		_, err := client.FileManager.FileExists(fmt.Sprintf("%s/%s", client.Helper.GetConfigFolder(), "dogstatsd.yaml"))
 		require.NoError(tt, err, "dogstatsd config file should be present")
 	})
+
+	t.Run("dogstatsd install root marker exists", func(tt *testing.T) {
+		_, err := client.FileManager.FileExists("/opt/datadog-dogstatsd/.install_root")
+		require.NoError(tt, err, "dogstatsd should ship .install_root so it does not resolve the Agent's install root")
+	})
 }
 
 // CheckAgentStops runs tests to check the agent can stop properly

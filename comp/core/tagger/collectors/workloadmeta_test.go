@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -6303,12 +6304,7 @@ func TestNewWorkloadMetaCollectorPublishesInfraTags(t *testing.T) {
 
 func hasOrchClusterIDTag(tagInfo *types.TagInfo, value string) bool {
 	want := tags.OrchClusterID + ":" + value
-	for _, tag := range tagInfo.LowCardTags {
-		if tag == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tagInfo.LowCardTags, want)
 }
 
 // TestRefreshGlobalTags verifies the orch cluster ID tag gets corrected once it becomes available.
@@ -6409,7 +6405,7 @@ func TestRefreshGlobalTags_ConcurrentWithEventProcessing(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		defer close(refreshDone)
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			collector.RefreshGlobalTags(context.Background())
 		}
 	}()
@@ -6538,7 +6534,7 @@ func assertTagInfoEqual(t *testing.T, expected *types.TagInfo, item *types.TagIn
 func assertTagInfoListEqual(t *testing.T, expectedUpdates []*types.TagInfo, updates []*types.TagInfo) {
 	t.Helper()
 	require.Equal(t, len(expectedUpdates), len(updates))
-	for i := 0; i < len(expectedUpdates); i++ {
+	for i := range expectedUpdates {
 		assertTagInfoEqual(t, expectedUpdates[i], updates[i])
 	}
 }
@@ -7541,7 +7537,7 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 				"unresolved": {kubernetes.KueueManagedLabelKey: "true"},
 				"queue-only": {kubernetes.KueueQueueNameLabelKey: "batch"},
 			} {
-				store.Set(&workloadmeta.KubernetesPod{
+				process(workloadmeta.EventTypeSet, &workloadmeta.KubernetesPod{
 					EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: id},
 					EntityMeta: workloadmeta.EntityMeta{Namespace: "team-a", Labels: labels},
 				})
@@ -7590,4 +7586,39 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 			check(process(workloadmeta.EventTypeUnset, workload), false)
 		})
 	}
+}
+
+func TestProcessEventsIgnoresTopologies(t *testing.T) {
+	cfg := configmock.New(t)
+	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		fx.Provide(func() config.Component { return cfg }),
+		fx.Supply(t.Context()),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
+	collectorCh := make(chan []*types.TagInfo, 2)
+	collector.tagProcessor = &fakeProcessor{collectorCh}
+
+	topology := &workloadmeta.KubernetesKueueTopology{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: "default"},
+		Levels:   []string{"kubernetes.io/hostname"},
+	}
+	kaiTopology := &workloadmeta.KubernetesKAITopology{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAITopology, ID: "default"},
+		Levels:   []string{"kubernetes.io/hostname"},
+	}
+	collector.processEvents(workloadmeta.EventBundle{
+		Events: []workloadmeta.Event{
+			{Type: workloadmeta.EventTypeSet, Entity: topology},
+			{Type: workloadmeta.EventTypeUnset, Entity: topology},
+			{Type: workloadmeta.EventTypeSet, Entity: kaiTopology},
+			{Type: workloadmeta.EventTypeUnset, Entity: kaiTopology},
+		},
+		Ch: make(chan struct{}),
+	})
+
+	// Topologies have no tags, so nothing is sent to the tagger
+	assert.Empty(t, collectorCh)
 }

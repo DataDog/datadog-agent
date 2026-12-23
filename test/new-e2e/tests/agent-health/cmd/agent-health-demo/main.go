@@ -37,7 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/infra"
-	agenthealth "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health/demo"
 )
 
 func main() {
@@ -92,7 +92,7 @@ func createCmd() *cobra.Command {
 
 	scenarioHelp := "Scenario to demonstrate. Available: " + strings.Join(scenarioNames(), ", ")
 	f := cmd.Flags()
-	f.StringVarP(&opts.stackName, "stack-name", "i", agenthealth.DefaultStackName,
+	f.StringVarP(&opts.stackName, "stack-name", "i", demo.DefaultStackName,
 		"Stack name (prefixed with your username by the framework)")
 	f.StringVar(&opts.infraEnv, "infra-env", "aws/agent-sandbox",
 		"Pulumi infra environment name (e.g. aws/agent-sandbox)")
@@ -136,8 +136,8 @@ func validateIntakeFlags(cmd *cobra.Command, opts *createOptions) error {
 }
 
 func scenarioNames() []string {
-	names := make([]string, 0, len(agenthealth.DemoScenarios))
-	for name := range agenthealth.DemoScenarios {
+	names := make([]string, 0, len(demo.DemoScenarios))
+	for name := range demo.DemoScenarios {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -146,7 +146,7 @@ func scenarioNames() []string {
 
 func runCreate(opts *createOptions) error {
 	if opts.scenario != "" {
-		if _, ok := agenthealth.DemoScenarios[opts.scenario]; !ok {
+		if _, ok := demo.DemoScenarios[opts.scenario]; !ok {
 			return fmt.Errorf("unknown scenario %q; available: %s", opts.scenario, strings.Join(scenarioNames(), ", "))
 		}
 	}
@@ -178,7 +178,7 @@ func runCreate(opts *createOptions) error {
 	}
 	if opts.scenario != "" {
 		cfg.Set("demolab:demoScenario", opts.scenario, false)
-		for k, v := range agenthealth.DemoScenarios[opts.scenario].CreateDefaults {
+		for k, v := range demo.DemoScenarios[opts.scenario].CreateDefaults {
 			cfg.Set(k, v, false)
 		}
 	}
@@ -194,7 +194,7 @@ func runCreate(opts *createOptions) error {
 	fmt.Printf("Provisioning agent-health demo environment %q ...\n", stackName)
 
 	sm := infra.GetStackManager()
-	_, upResult, err := sm.GetStack(ctx, stackName, cfg, agenthealth.AgentHealthDemoRun, false)
+	_, upResult, err := sm.GetStack(ctx, stackName, cfg, demo.AgentHealthDemoRun, false)
 	if err != nil {
 		return fmt.Errorf("failed to provision stack %q: %w (run with `agent-health-demo delete` to clean up)", stackName, err)
 	}
@@ -204,7 +204,7 @@ func runCreate(opts *createOptions) error {
 		Name:     stackName,
 		Scenario: opts.scenario,
 		HostIP:   hostIP,
-		SSHUser:  agenthealth.SSHUser,
+		SSHUser:  demo.SSHUser,
 		Site:     opts.site,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not save environment record: %v\n", err)
@@ -213,7 +213,7 @@ func runCreate(opts *createOptions) error {
 	fmt.Printf("Environment %q created.\n", stackName)
 	if hostIP != "" {
 		fmt.Printf("  Host IP : %s\n", hostIP)
-		fmt.Printf("  SSH     : ssh %s@%s\n", agenthealth.SSHUser, hostIP)
+		fmt.Printf("  SSH     : ssh %s@%s\n", demo.SSHUser, hostIP)
 		fmt.Printf("  Datadog : https://app.%s\n", opts.site)
 	} else {
 		fmt.Println("  (could not read host IP from stack outputs)")
@@ -273,7 +273,7 @@ func runAction(id, scenario, action string) error {
 	if scenarioName == "" {
 		scenarioName = rec.Scenario
 	}
-	sc, ok := agenthealth.DemoScenarios[scenarioName]
+	sc, ok := demo.DemoScenarios[scenarioName]
 	if !ok {
 		return fmt.Errorf("unknown or unset scenario %q; available: %s", scenarioName, strings.Join(scenarioNames(), ", "))
 	}
@@ -297,7 +297,7 @@ func runAction(id, scenario, action string) error {
 	return nil
 }
 
-func actionNames(sc agenthealth.Scenario) []string {
+func actionNames(sc demo.Scenario) []string {
 	names := make([]string, 0, len(sc.Actions))
 	for n := range sc.Actions {
 		names = append(names, n)

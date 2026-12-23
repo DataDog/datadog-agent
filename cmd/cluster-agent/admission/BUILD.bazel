@@ -34,6 +34,7 @@ go_library(
 dd_agent_go_test(
     name = "admission_test",
     srcs = [
+        "handler_test.go",
         "server_test.go",
         "server_tracing_test.go",
     ],

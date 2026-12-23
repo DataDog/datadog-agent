@@ -56,7 +56,7 @@ func TestNewNVMLCollectorSettings(t *testing.T) {
 
 	cfg.SetInTest("gpu.enabled", true)
 	cfg.SetInTest("gpu.integrate_with_workloadmeta_processes", false)
-	cfg.SetInTest("gpu.kai_scheduler.enabled", true)
+	cfg.SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 	got = New()
 	assert.True(t, got.GPUMonitoringEnabled)
 	assert.False(t, got.IntegrateWithWorkloadmetaProcesses)

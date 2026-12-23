@@ -2,7 +2,7 @@
 
 load("@agent_volatile//:env_vars.bzl", "env_vars")
 load("@bazel_lib//lib:copy_file.bzl", "copy_file")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
 load("//bazel/rules/macos/codesign:code_sign_jar_macos.bzl", "code_sign_jar_macos")
 
@@ -10,8 +10,8 @@ package(default_visibility = ["//packages:__subpackages__"])
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:BSD-3-Clause"],
-    license_text = "@jmxfetch_license//file",
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "@jmxfetch_license//file",
 )
 
 copy_file(

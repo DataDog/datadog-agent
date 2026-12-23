@@ -18,6 +18,20 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/openshift"
 )
 
+// VMOptions returns the options of the GCP VM that hosts the CRC cluster.
+// The e2e provisioner (testing/provisioners/gcp/kubernetes/openshiftvm) uses them too.
+func VMOptions() []compute.VMOption {
+	return []compute.VMOption{
+		compute.WithImageName("rhel-9-v20260908-dd-ci-openshift"),
+		compute.WithOS(os.DescriptorFromString("redhat:9", os.RedHat9)),
+		compute.WithInstancetype("n2-standard-32"),
+		compute.WithNestedVirt(true),
+		// The default pd-standard disk is too slow for the single-node CRC cluster:
+		// etcd, CRI-O and the API server time out under its I/O latency.
+		compute.WithDiskType("pd-balanced"),
+	}
+}
+
 // Run is the entry point for the scenario when run via pulumi.
 func Run(ctx *pulumi.Context) error {
 	gcpEnv, err := resGcp.NewEnvironment(ctx)
@@ -28,12 +42,7 @@ func Run(ctx *pulumi.Context) error {
 }
 
 func RunWithParams(ctx *pulumi.Context, gcpEnv resGcp.Environment, params *Params) error {
-	vm, err := compute.NewVM(gcpEnv, "openshift",
-		compute.WithImageName("rhel-9-v20260908-dd-ci-openshift"),
-		compute.WithOS(os.DescriptorFromString("redhat:9", os.RedHat9)),
-		compute.WithInstancetype("n2-standard-32"),
-		compute.WithNestedVirt(true),
-	)
+	vm, err := compute.NewVM(gcpEnv, "openshift", VMOptions()...)
 	if err != nil {
 		return err
 	}

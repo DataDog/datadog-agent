@@ -4,9 +4,9 @@ load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 load("@xz_constants//:constants.bzl", "URL", "VERSION")
 
@@ -33,11 +33,11 @@ package_metadata(
 )
 
 # Warning: starting from 5.5.2, the license switches to BSD-0
+# Copyright (C) The XZ Utils authors and contributors
 license(
     name = "license",
-    copyright_notice = "Copyright (C) The XZ Utils authors and contributors",
-    license_kinds = ["@rules_license//licenses/spdx:0BSD"],
-    license_text = "COPYING.0BSD",
+    kind = "@package_metadata//licenses/spdx:0BSD",
+    text = "COPYING.0BSD",
     visibility = ["//visibility:public"],
 )
 
@@ -49,6 +49,7 @@ copy_file(
         "@//:macos_arm64": "config.lzma-osx-arm64.h",
         "@//:macos_x86_64": "config.lzma-osx-x86_64.h",
         "@platforms//os:windows": "config.lzma-windows.h",
+        "@platforms//os:aix": "config.lzma-aix-ppc64.h",
     }),
     out = "config.h",
 )
@@ -89,6 +90,7 @@ cc_library(
         "//conditions:default": [
             "-std=c99",
             "-O2",
+            "-pthread",
         ],
     }),
     defines = select({
@@ -111,7 +113,8 @@ cc_library(
     ],
     linkopts = select({
         "@platforms//os:android": [],
-        "//conditions:default": ["-lpthread"],
+        "@platforms//os:windows": ["-lpthread"],
+        "//conditions:default": ["-pthread"],
     }),
     linkstatic = select({
         "@platforms//os:windows": True,
@@ -145,6 +148,7 @@ cc_binary(
     linkopts = ["-pthread"],
     local_defines = ["HAVE_CONFIG_H"],
     target_compatible_with = select({
+        "@platforms//os:aix": ["@platforms//:incompatible"],
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),

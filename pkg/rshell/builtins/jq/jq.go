@@ -214,8 +214,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			if hadOpenFailure {
 				return builtins.Result{Code: exitSystem}
 			}
-			var parseErr *parseInputError
-			if errors.As(err, &parseErr) {
+			if _, ok := errors.AsType[*parseInputError](err); ok {
 				return builtins.Result{Code: exitRuntime}
 			}
 			return builtins.Result{Code: exitGeneric}
@@ -244,8 +243,7 @@ func isPerValueLimit(err error) bool {
 }
 
 func variableErrorCode(err error) uint8 {
-	var invalidJSON *invalidArgJSONError
-	if errors.As(err, &invalidJSON) {
+	if _, ok := errors.AsType[*invalidArgJSONError](err); ok {
 		return exitSystem
 	}
 	return exitGeneric
@@ -697,15 +695,13 @@ func (e *parseInputError) Error() string { return "parse error: " + e.err.Error(
 func (e *parseInputError) Unwrap() error { return e.err }
 
 func formatError(callCtx *builtins.CallContext, err error) string {
-	var inErr *inputError
-	if errors.As(err, &inErr) {
+	if inErr, ok := errors.AsType[*inputError](err); ok {
 		name := inErr.file
 		if name == "-" {
 			name = "standard input"
 		}
 		detailErr := inErr.err
-		var pathErr *os.PathError
-		if errors.As(detailErr, &pathErr) {
+		if pathErr, ok := errors.AsType[*os.PathError](detailErr); ok {
 			detailErr = pathErr.Err
 		}
 		detail := builtins.SafeOperand(portableError(callCtx, detailErr))

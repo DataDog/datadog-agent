@@ -30,7 +30,7 @@ type ClusterAutoscalingValues struct {
 	Type Type `json:"type,omitempty"`
 
 	// Manifest is the manifest of the NodePool
-	Manifest Manifest `json:"manifest,omitempty"`
+	Manifest Manifest `json:"manifest"`
 
 	// Deprecated fields, these will be removed in a future release
 

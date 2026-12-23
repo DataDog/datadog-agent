@@ -102,7 +102,9 @@ go_library(
 
 dd_agent_go_test(
     name = "core_test",
-    srcs = ["remoteconfig_gen_test.go"],
+    srcs = [
+        "remoteconfig_gen_test.go",
+    ],
     embed = [":core"],
     deps = ["@com_github_tinylib_msgp//msgp"],
 )

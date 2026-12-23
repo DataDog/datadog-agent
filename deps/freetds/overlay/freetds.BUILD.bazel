@@ -8,7 +8,7 @@ load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@freetds_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files", "pkg_attributes", "pkg_mklink")
 
 package(default_package_metadata = [":package_metadata", ":ship_source_offer"])
@@ -32,8 +32,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1"],
-    license_text = "COPYING.LIB",
+    kind = "@package_metadata//licenses/spdx:LGPL-2.1",
+    text = "COPYING.LIB",
     visibility = ["//visibility:public"],
 )
 

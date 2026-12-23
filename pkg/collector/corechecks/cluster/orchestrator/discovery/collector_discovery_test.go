@@ -86,6 +86,22 @@ func TestWalkAPIResources(t *testing.T) {
 	assert.True(t, provider.result[1].Metadata().FullName() == "apps/v1/deployments")
 }
 
+// TestWalkAPIResourcesAddsTheClusterWithTheNodes checks that discovery adds the cluster collector, which has no API
+// resource, with the nodes.
+func TestWalkAPIResourcesAddsTheClusterWithTheNodes(t *testing.T) {
+	provider := NewAPIServerDiscoveryProvider()
+	provider.walkAPIResources(inventory.NewCollectorInventory(mockconfig.New(t), nil, nil), []*v1.APIResourceList{
+		{GroupVersion: "v1", APIResources: []v1.APIResource{{Name: "nodes"}, {Name: "pods", Namespaced: true}}},
+	})
+
+	// Both collectors get the scope of the nodes.
+	clusterScoped := map[string]bool{}
+	for _, collector := range provider.result {
+		clusterScoped[collector.Metadata().FullName()] = collector.ClusterScoped()
+	}
+	assert.Equal(t, map[string]bool{"clusters": true, "v1/nodes": true, "v1/pods": false}, clusterScoped)
+}
+
 func TestIdentifyResources(t *testing.T) {
 	groups := []*v1.APIGroup{
 		{
@@ -182,20 +198,36 @@ func TestIdentifyResources(t *testing.T) {
 	assert.EqualValues(t, expectedOtherResources, actualOtherResources)
 }
 
-func TestVerifyForInventoryHelmReleaseConfigMaps(t *testing.T) {
+// TestVerifyForInventoryWatchedResource checks that a collector that watches another API resource than its own is
+// supported only when the API server serves that resource, and gets the scope of that resource.
+func TestVerifyForInventoryWatchedResource(t *testing.T) {
 	collectorInventory := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil)
+	resources := []*v1.APIResourceList{{GroupVersion: "v1", APIResources: []v1.APIResource{
+		{Name: "nodes", Kind: "Node"},
+		{Name: "pods", Kind: "Pod", Namespaced: true},
+		{Name: "configmaps", Kind: "ConfigMap", Namespaced: true},
+	}}}
+	for _, tc := range []struct {
+		collector     string
+		watched       CollectorVersion
+		fullName      string
+		clusterScoped bool
+	}{
+		{collector: "clusters", watched: CollectorVersion{GroupVersion: "v1", Kind: "nodes"}, fullName: "clusters", clusterScoped: true},
+		{collector: "terminated-pods", watched: CollectorVersion{GroupVersion: "v1", Kind: "pods"}, fullName: "v1/terminated-pods"},
+		{collector: "helm-releases-configmaps", watched: CollectorVersion{GroupVersion: "v1", Kind: "configmaps"}, fullName: "v1/helm-releases-configmaps"},
+	} {
+		t.Run(tc.collector, func(t *testing.T) {
+			d := &DiscoveryCollector{}
+			// The collector name is not an API resource.
+			d.SetCache(DiscoveryCache{CollectorForVersion: map[CollectorVersion]struct{}{{GroupVersion: "v1", Kind: tc.collector}: {}}})
+			_, err := d.VerifyForInventory(tc.collector, "", collectorInventory)
+			assert.Error(t, err, "%s must not be supported when %s are not discovered", tc.collector, tc.watched.Kind)
 
-	d := &DiscoveryCollector{}
-	_, err := d.VerifyForInventory("helm-releases-configmaps", "", collectorInventory)
-	assert.Error(t, err, "helm-releases-configmaps must not be supported when configmaps are not discovered")
-
-	// helm-releases-configmaps is not an API resource: it is supported when configmaps are.
-	d.SetCache(DiscoveryCache{
-		CollectorForVersion: map[CollectorVersion]struct{}{
-			{GroupVersion: "v1", Kind: "configmaps"}: {},
-		},
-	})
-	collector, err := d.VerifyForInventory("helm-releases-configmaps", "", collectorInventory)
-	require.NoError(t, err)
-	assert.Equal(t, "v1/helm-releases-configmaps", collector.Metadata().FullName())
+			d.SetCache(DiscoveryCache{CollectorForVersion: map[CollectorVersion]struct{}{tc.watched: {}}, Resources: resources})
+			collector, err := d.VerifyForInventory(tc.collector, "", collectorInventory)
+			require.NoError(t, err)
+			assert.Equal(t, []interface{}{tc.fullName, tc.clusterScoped}, []interface{}{collector.Metadata().FullName(), collector.ClusterScoped()})
+		})
+	}
 }

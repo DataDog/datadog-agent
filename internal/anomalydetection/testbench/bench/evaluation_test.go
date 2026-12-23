@@ -34,3 +34,29 @@ func TestHealthyRecordingMetadata(t *testing.T) {
 		t.Fatal("accepted healthy recording containing a fault")
 	}
 }
+
+func TestScopedOutputSerialization(t *testing.T) {
+	out := ObserverOutput{
+		Metadata:       ObserverMetadata{Scenario: "demo"},
+		AnomalyPeriods: []ObserverCorrelation{},
+		ScopedEvaluation: &ScopedOutputData{
+			HostMaxSeverity:        "high",
+			HostAndWorkloadEnabled: true,
+			Services:               []string{"svc-a", "svc-b"},
+			Transitions: []scoring.ScopedTransition{
+				{ScopeKind: "service", Service: "svc-a", Timestamp: 100, HistoricalTimestamp: 95, FromLevel: 0, ToLevel: 2},
+			},
+		},
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded ObserverOutput
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if decoded.ScopedEvaluation == nil || len(decoded.ScopedEvaluation.Services) != 2 || len(decoded.ScopedEvaluation.Transitions) != 1 {
+		t.Fatalf("unexpected decoded scoped_output: %+v", decoded.ScopedEvaluation)
+	}
+}

@@ -59,7 +59,7 @@ func TestDeniedCommandSkipsRemainingArgumentExpansion(t *testing.T) {
 	if !strings.Contains(stderr, "evilcmd_not_allowed: command not allowed") {
 		t.Fatalf("stderr = %q, want brace PoC command-policy rejection", stderr)
 	}
-	if strings.Contains(stderr, "brace expansion") {
+	if strings.Contains(stderr, "expansion exceeds") {
 		t.Fatalf("denied command evaluated brace expansion: stderr=%q", stderr)
 	}
 }
@@ -70,8 +70,8 @@ func TestBraceExpansionLimit(t *testing.T) {
 		AllowedCommands([]string{"rshell:true"}),
 	)
 	requireExitStatus(t, err, 1)
-	if !strings.Contains(stderr, "brace expansion would exceed 16384 elements") {
-		t.Fatalf("stderr = %q, want brace expansion limit", stderr)
+	if !strings.Contains(stderr, "expansion exceeds maximum field count") {
+		t.Fatalf("stderr = %q, want field-count limit", stderr)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestRedirectExpansionLimits(t *testing.T) {
 				AllowedCommands([]string{"rshell:true", "rshell:echo", "rshell:cat"}),
 			)
 			requireExitStatus(t, err, 1)
-			if stdout != "" || !strings.Contains(stderr, "expansion exceeds") && !strings.Contains(stderr, "brace expansion would exceed") {
+			if stdout != "" || !strings.Contains(stderr, "expansion exceeds") {
 				t.Fatalf("stdout=%q, stderr=%q, want fatal expansion limit", stdout, stderr)
 			}
 		})
@@ -282,8 +282,8 @@ func TestExpansionLimitStopsOuterScript(t *testing.T) {
 			if stdout != "" {
 				t.Fatalf("stdout = %q, want empty", stdout)
 			}
-			if !strings.Contains(stderr, "brace expansion would exceed 16384 elements") {
-				t.Fatalf("stderr = %q, want brace expansion limit", stderr)
+			if !strings.Contains(stderr, "expansion exceeds maximum field count") {
+				t.Fatalf("stderr = %q, want field-count limit", stderr)
 			}
 		})
 	}

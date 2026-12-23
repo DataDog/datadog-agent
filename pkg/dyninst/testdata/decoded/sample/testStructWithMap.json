@@ -78,12 +78,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "@duration",
+            "message": "@duration is only available at function return"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "{m: map[1: 1]} {error: @duration is only available at function return}",
+    "message": "{m: map[1: 1]} {@duration is only available at function return}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

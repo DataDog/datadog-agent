@@ -15,7 +15,7 @@ import (
 func RandomSizedBytes(size int) []byte {
 	buffer := bytes.Buffer{}
 
-	for i := 0; i < size; i++ {
+	for range size {
 		buffer.WriteByte(byte(rand.Int()))
 	}
 
@@ -28,7 +28,7 @@ func RandomStringMap() map[string]string {
 
 	m := map[string]string{}
 
-	for i := 0; i < length; i++ {
+	for range length {
 		m[strconv.Itoa(rand.Int())] = strconv.Itoa(rand.Int())
 	}
 

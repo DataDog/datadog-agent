@@ -74,7 +74,6 @@ See [Bazel's ADMS guidance](bazel/AGENTS.md#adms-dependency-mirror) for a local 
 dda inv install-tools                                 # one-time: install dev tooling
 dda inv agent.build --build-exclude=systemd           # build the main agent
 dda inv <component>.build                             # build a component (dogstatsd, trace-agent, system-probe, …)
-dda inv linter.all                                    # run all linters
 ./bin/agent/agent run -c bin/agent/dist/datadog.yaml  # run the built agent
 ```
 
@@ -135,9 +134,9 @@ a unit test, then an integration test (real components wired with fx, a local fa
 then a binary test (built binaries running locally under `rules_itest` with a local fakeintake),
 and E2E only when the installed Agent or its real environment is part of the behavior (or
 temporarily during binary-test rollout when the harness does not yet support the required binaries, platform, build flavor, or runtime capabilities; see
-`doc/guidelines/testing/test-categories.md#rollout`).
+`doc/dev/test/category.md#rollout`).
 A kernel-specific failure is an integration test run on the kernel matrix.
-The criteria are in `doc/guidelines/testing/test-categories.md`: read it before choosing where a
+The criteria are in `doc/dev/test/category.md`: read it before choosing where a
 test goes. To choose the level and write the test, use the `/write-test` skill.
 
 ### Unit Tests
@@ -154,10 +153,14 @@ Kernel code needs a Linux kernel to test, and results hold only for the build mo
 - Tests provision real AWS, GCP or Azure infrastructure, deploy the agent, and assert payloads
   arrive in **fakeintake**. By default it forwards payloads to `dddev` org account.
 - Key docs: `test/e2e-framework/AGENTS.md` (framework), `test/fakeintake/AGENTS.md`
-  (intake mock), `doc/how-to/test/e2e/` (setup, running, dependencies, AMIs)
+  (intake mock), `doc/dev/test/e2e/` (setup, running, dependencies, AMIs)
 - Use `/write-e2e` skill or read those docs directly to write new E2E tests
 - Run locally: `dda inv new-e2e-tests.run --targets=./tests/<area>/...`, or use the `/run-e2e`
   skill, which runs the test in a `dda env dev` sandbox and triages setup failures
+- Run in CI on a PR: E2E and KMT jobs that are manual on the PR pipeline (all of them once
+  pre-merge tests are disabled) are started on the PR's existing pipeline with
+  `dda test trigger --changed` (or `--job`, `--team`, `--group`); `--json` and the exit codes are
+  meant for agents. See `doc/dev/test/ci-trigger.md`
 
 #### When to run an E2E test locally
 
@@ -167,7 +170,7 @@ feedback before pushing. Propose one when the change alters behavior a suite ass
 deployed Agent: packaging and install contents, service or process lifecycle,
 CLI output, merged configuration, cross-process communication, or payloads reaching fakeintake.
 Skip it for changes a unit or integration test fully covers (the criteria are in
-`doc/guidelines/testing/test-categories.md`; the `e2e-audit` skill applies them to a suite). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
+`doc/dev/test/category.md`; the `e2e-audit` skill applies them to a suite). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
 paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
 
 - A run costs cloud resources and time, and may need the user to complete an AWS SSO login, so
@@ -177,7 +180,7 @@ paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
   (`bazel build //packages/agent/linux:debian`) and pass `--local-package`, even though releases
   still ship from omnibus. A suite that sets no OS gets a host of the package's architecture; an
   arm64 package also needs `-c ddinfra:osDescriptor=debian:12`, since the default OS has no arm64 AMI.
-  `doc/how-to/test/e2e/running.md` has the steps, the suites that can't use a local package
+  `doc/dev/test/e2e/run.md` has the steps, the suites that can't use a local package
   (install-script, installer, fleet, container suites), and how to follow a run.
 - A local pass doesn't replace the suite's CI job. CI installs the Agent the PR's pipeline
   builds, which can behave differently from a nightly or a release, so wait for that job to
@@ -207,7 +210,7 @@ derives the keypair name from the container username; use the host instead.
 
 ### Manual QA
 - When the agent needs to be inspected in a given environment (e.g. EKS, ECS, a cloud VM) that is not easily reproducible locally, use the manual QA infrastructure.
-- Full guide (scenarios, commands, stack lifecycle): `doc/how-to/test/manual-qa/index.md`
+- Full guide (scenarios, commands, stack lifecycle): `doc/dev/test/qa/index.md`
 
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above)
@@ -295,7 +298,8 @@ Secondary CI: pull-request/repository-configuration checks and release automatio
 
 ### Contributing
 PRs should follow `.github/PULL_REQUEST_TEMPLATE.md` and the guidelines in
-`doc/guidelines/` (contributing, coding style, components, etc.).
+`doc/contrib/`, along with topic-specific guidance such as
+`doc/impl/framework/component/guideline.md`.
 
 When re-landing a reverted PR, generate a new release note with `reno new`
 rather than restoring the original file. reno keys notes by the UID in the

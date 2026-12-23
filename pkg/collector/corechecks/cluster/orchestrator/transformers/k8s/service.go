@@ -82,8 +82,7 @@ func ExtractService(ctx processors.ProcessorContext, s *corev1.Service) *model.S
 		})
 	}
 
-	message.Tags = append(message.Tags, transformers.RetrieveUnifiedServiceTags(s.ObjectMeta.Labels)...)
-	message.Tags = append(message.Tags, transformers.RetrieveTeamTag(s.ObjectMeta.Labels, s.ObjectMeta.Annotations)...)
+	message.Tags = append(message.Tags, transformers.RetrieveResourceTags(s.ObjectMeta.Labels, s.ObjectMeta.Annotations)...)
 
 	return message
 }

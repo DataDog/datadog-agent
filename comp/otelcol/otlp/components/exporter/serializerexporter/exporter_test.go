@@ -426,6 +426,31 @@ func TestExporterMetricTagsCopiesExtraTags(t *testing.T) {
 	assert.Equal(t, []string{"extra:tag"}, e.extraTags)
 }
 
+func TestParseMetricsTags(t *testing.T) {
+	tests := []struct {
+		name string
+		tags string
+		want []string
+	}{
+		{name: "empty", tags: "", want: nil},
+		{name: "single tag", tags: "a:b", want: []string{"a:b"}},
+		{name: "space after comma", tags: "a:b, c:d", want: []string{"a:b", "c:d"}},
+		{
+			name: "space after comma and empty entry",
+			tags: "correctness:configured, spaced:after-comma,,after:empty-token",
+			want: []string{"correctness:configured", "spaced:after-comma", "after:empty-token"},
+		},
+		{name: "whitespace at both ends", tags: " a:b ,\tc:d\n", want: []string{"a:b", "c:d"}},
+		{name: "only separators", tags: ", ,", want: nil},
+		{name: "inner whitespace kept", tags: "a:b c:d", want: []string{"a:b c:d"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseMetricsTags(tt.tags))
+		})
+	}
+}
+
 // capturingIntake keeps the decompressed body of every request, keyed by path.
 type capturingIntake struct {
 	*httptest.Server
@@ -930,6 +955,65 @@ func TestDDOTRunningMetricForPayloadContents(t *testing.T) {
 			} else {
 				assert.NotContains(t, names, "otel.ddot_collector.metrics.running")
 			}
+		})
+	}
+}
+
+// TestDDOTContainerRunningMetric runs a container resource through the real
+// translator: standalone DDOT reports the container, connected DDOT doesn't.
+func TestDDOTContainerRunningMetric(t *testing.T) {
+	for _, standalone := range []bool{true, false} {
+		t.Run(fmt.Sprintf("standalone=%t", standalone), func(t *testing.T) {
+			cfg := newDefaultConfig().(*ExporterConfig)
+
+			set := exportertest.NewNopSettings(component.MustNewType("datadog"))
+			attributesTranslator, err := attributes.NewTranslator(set.TelemetrySettings)
+			require.NoError(t, err)
+			hostGetter := SourceProviderFunc(func(context.Context) (string, error) { return "agent-hostname", nil })
+			tr, err := translatorFromConfig(set.TelemetrySettings, attributesTranslator, cfg.Metrics.Metrics, hostGetter, nil)
+			require.NoError(t, err)
+
+			createConsumer := func(extraTags []string, apmReceiverAddr string, buildInfo component.BuildInfo) SerializerConsumer {
+				return &serializerConsumer{
+					extraTags:       extraTags,
+					apmReceiverAddr: apmReceiverAddr,
+					ipath:           ddot,
+					hosts:           make(map[string]struct{}),
+					fargateTagSets:  make(map[tagSetKey][]string),
+					buildInfo:       buildInfo,
+					standalone:      standalone,
+				}
+			}
+
+			rec := &metricRecorder{}
+			exp, err := NewExporter(rec, cfg, hostGetter, createConsumer, tr, set, nil, otel.NewDisabledGatewayUsage(), nil, nil, ddot, standalone)
+			require.NoError(t, err)
+
+			md := pmetric.NewMetrics()
+			rm := md.ResourceMetrics().AppendEmpty()
+			rm.Resource().Attributes().PutStr("host.name", "node-1")
+			rm.Resource().Attributes().PutStr("container.id", "abc123")
+			m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+			m.SetName("container.cpu.usage")
+			m.SetEmptyGauge().DataPoints().AppendEmpty().SetDoubleValue(1)
+
+			require.NoError(t, exp.ConsumeMetrics(t.Context(), md))
+
+			var containerSeries []*metrics.Serie
+			for _, serie := range rec.series {
+				if serie.Name == "otel.ddot_collector.metrics.running.container" {
+					containerSeries = append(containerSeries, serie)
+				}
+			}
+			if !standalone {
+				assert.Empty(t, containerSeries)
+				return
+			}
+			require.Len(t, containerSeries, 1)
+			assert.Empty(t, containerSeries[0].Host)
+			tags := containerSeries[0].Tags.UnsafeToReadOnlySliceString()
+			assert.Contains(t, tags, "container_id:abc123")
+			assert.Contains(t, tags, "host:node-1")
 		})
 	}
 }

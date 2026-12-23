@@ -169,6 +169,14 @@ func TestParse_RFC5424_WithSD(t *testing.T) {
 	assert.Equal(t, "An application event log entry...", string(msg.Msg))
 }
 
+func TestParse_RFC5424_PreservesInvalidSDEscapes(t *testing.T) {
+	msg, err := Parse([]byte(`<14>1 2026-11-04T10:04:00Z h a p m [id k="a\qb" p="C:\temp" mixed="a\q\"b\\c\]d"] x`))
+	require.NoError(t, err)
+	assert.Equal(t, `a\qb`, msg.StructuredData["id"]["k"])
+	assert.Equal(t, `C:\temp`, msg.StructuredData["id"]["p"])
+	assert.Equal(t, `a\q"b\c]d`, msg.StructuredData["id"]["mixed"])
+}
+
 func TestParse_RFC5424_EmptyParamValue(t *testing.T) {
 	msg, err := Parse([]byte(`<165>1 2003-10-11T22:14:15.003Z mymachine evntslog - ID47 [exampleSDID@32473 iut="3" eventSource="" eventID="1011"] msg`))
 	assert.NoError(t, err)

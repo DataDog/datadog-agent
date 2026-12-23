@@ -222,7 +222,7 @@ func syncTestRunnerStaticUpdateNumWorkers(t *testing.T) {
 	}()
 
 	// Static check runner count should not change anything
-	for checks := 0; checks < 30; checks++ {
+	for checks := range 30 {
 		r.UpdateNumWorkers(int64(checks))
 	}
 
@@ -271,7 +271,7 @@ func syncTestRunner(t *testing.T) {
 	numChecks := 10
 
 	checks := make([]*testCheck, numChecks)
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		checks[idx] = newCheck(t, fmt.Sprintf("mycheck_%d:123", idx), false, nil)
 	}
 
@@ -279,12 +279,12 @@ func syncTestRunner(t *testing.T) {
 	require.NotNil(t, r)
 	defer r.Stop()
 
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		r.GetChan() <- checks[idx]
 	}
 
 	time.Sleep(150 * time.Millisecond)
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		require.Equal(t, 1, checks[idx].RunCount())
 	}
 }
@@ -385,7 +385,7 @@ func syncTestRunnerStop(t *testing.T) {
 	numChecks := 8
 
 	checks := make([]*testCheck, numChecks)
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		checks[idx] = newCheck(t, fmt.Sprintf("mycheck_%d:123", idx), false, nil)
 
 		// Make sure they aren't cleared from the running list
@@ -399,12 +399,12 @@ func syncTestRunnerStop(t *testing.T) {
 	assertAsyncWorkerCount(t, 10)
 
 	// Queue the checks up
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		r.GetChan() <- checks[idx]
 	}
 
 	// Wait until all are "running"
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		<-checks[idx].StartedChan()
 	}
 
@@ -502,7 +502,7 @@ func syncTestRunnerStopWithStuckCheck(t *testing.T) {
 	numChecks := 8
 
 	checks := make([]*testCheck, numChecks)
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		checks[idx] = newCheck(t, fmt.Sprintf("mycheck_%d:123", idx), false, nil)
 
 		// Make sure they aren't cleared from the running list
@@ -521,13 +521,13 @@ func syncTestRunnerStopWithStuckCheck(t *testing.T) {
 	assertAsyncWorkerCount(t, 10)
 
 	// Queue the checks up
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		r.GetChan() <- checks[idx]
 	}
 	r.GetChan() <- blockedCheck
 
 	// Wait until all are "running"
-	for idx := 0; idx < numChecks; idx++ {
+	for idx := range numChecks {
 		<-checks[idx].StartedChan()
 	}
 	<-blockedCheck.StartedChan()

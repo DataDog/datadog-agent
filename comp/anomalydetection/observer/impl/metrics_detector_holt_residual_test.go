@@ -29,7 +29,7 @@ func newDetectorTestStorage() *timeSeriesStorage {
 // timestamps starting at startTs.
 func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, value float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, value, startTs+int64(i), nil)
 	}
 }
@@ -39,7 +39,7 @@ func addConstant(t *testing.T, storage *timeSeriesStorage, name string, count in
 // (1-indexed within the call).
 func addRamp(t *testing.T, storage *timeSeriesStorage, name string, count int, startTs int64, baseValue, slope float64) {
 	t.Helper()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		storage.Add("ns", name, baseValue+slope*float64(i+1), startTs+int64(i), nil)
 	}
 }
@@ -372,7 +372,7 @@ func TestHoltResidual_ReprocessesSameBucketMergeAndDoesNotSkipLatePoints(t *test
 	assert.Equal(t, storage.WriteGeneration(ref), state.lastWriteGen)
 }
 
-func TestHoltResidual_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
+func TestHoltResidual_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
 	dCfg := DefaultHoltResidualConfig()
 	dCfg.WarmupPoints = 1
 	dCfg.ResidualWindow = 4
@@ -397,8 +397,8 @@ func TestHoltResidual_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
 	state = d.series[key]
 	require.NotNil(t, state)
 	assert.True(t, state.warmedUp)
-	assert.Len(t, state.resWin, 1)
-	assert.Equal(t, 2, state.lastProcessedCount)
+	assert.Empty(t, state.resWin)
+	assert.Equal(t, 1, state.lastProcessedCount)
 	assert.Equal(t, int64(10), state.lastProcessedTime)
 }
 

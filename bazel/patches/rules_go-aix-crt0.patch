@@ -1,0 +1,32 @@
+--- a/go/tools/builders/cc.go
++++ b/go/tools/builders/cc.go
+@@ -37,6 +37,9 @@
+ 		}
+ 		return s
+ 	})
++	if err := resolveAIXCrt0(normalized); err != nil {
++		return err
++	}
+ 	if runtime.GOOS == "windows" {
+ 		cmd := exec.Command(normalized[0], normalized[1:]...)
+ 		cmd.Stdout = os.Stdout
+@@ -46,3 +49,19 @@
+ 		return syscall.Exec(normalized[0], normalized, os.Environ())
+ 	}
+ }
++
++// Before Go 1.28, cmd/link hardcodes /lib/crt0_64.o on AIX instead of asking
++// the C compiler, which can't work with a sysroot: https://go.dev/cl/800880.
++func resolveAIXCrt0(args []string) error {
++	for i, arg := range args {
++		if arg != "/lib/crt0_64.o" {
++			continue
++		}
++		out, err := exec.Command(args[0], "-maix64", "--print-file-name=crt0_64.o").Output()
++		if err != nil {
++			return err
++		}
++		args[i] = strings.TrimSpace(string(out))
++	}
++	return nil
++}

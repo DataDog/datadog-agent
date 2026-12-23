@@ -105,10 +105,15 @@ func getAPIDomain(endpoint string) string {
 	return "https://api." + baseDomain
 }
 
-// resolveTokenURL builds the intake-key exchange URL for a given targetSite, including custom DNS
+// ResolveTokenURL builds the intake-key exchange URL for a given targetSite, including custom DNS
 // names and forwarders. Known Datadog targets are normalized to their HTTPS API domain; custom
 // explicit targets must use HTTPS. An empty targetSite falls back to the primary dd_url/site.
-func resolveTokenURL(cfg pkgconfigmodel.Reader, targetSite string) (string, error) {
+//
+// It is exported so that callers can tell whether two targets exchange against the same endpoint.
+// Pipeline hosts differ per product (agent.datadoghq.com, agent-http-intake.logs.datadoghq.com,
+// intake.profile.datadoghq.eu, ...) while normalizing to one API domain, so the raw target is not
+// a sound identity for the exchange and this resolved URL is.
+func ResolveTokenURL(cfg pkgconfigmodel.Reader, targetSite string) (string, error) {
 	return resolveExchangeURL(cfg, targetSite, "/api/v2/intake-key")
 }
 
@@ -176,7 +181,7 @@ func hardenForBearerProof(endpoint string, transport *http.Transport, client *ht
 func GetAPIKey(ctx context.Context, cfg pkgconfigmodel.Reader, delegatedAuthProof string, targetSite string) (*string, error) {
 	var apiKey *string
 
-	url, err := resolveTokenURL(cfg, targetSite)
+	url, err := ResolveTokenURL(cfg, targetSite)
 	if err != nil {
 		return nil, err
 	}
@@ -187,9 +192,12 @@ func GetAPIKey(ctx context.Context, cfg pkgconfigmodel.Reader, delegatedAuthProo
 		Transport: transport,
 		Timeout:   httpClientTimeout,
 	}
-	if targetSite != "" {
-		client.CheckRedirect = checkDelegatedAuthRedirect
-	}
+	// Applied whatever the target. It used to be set only for an explicit targetSite, which left
+	// the primary site on Go's default policy and so willing to follow an https->http redirect.
+	// Since instances sharing one exchange no longer each send their own request, that would have
+	// made the policy depend on which instance happened to lead; the strict one is correct for
+	// both, and a delegated auth exchange has no reason to accept a downgrade.
+	client.CheckRedirect = checkDelegatedAuthRedirect
 	if isBearerProof(delegatedAuthProof) {
 		if err := hardenForBearerProof(url, transport, client); err != nil {
 			return nil, err

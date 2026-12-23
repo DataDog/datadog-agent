@@ -1405,31 +1405,3 @@ func TestSelectTCAttachMode(t *testing.T) {
 		})
 	}
 }
-
-func TestVerifyEnvironmentTCX(t *testing.T) {
-	for _, test := range []struct {
-		name            string
-		tcxUnsupported  bool
-		tcxConfigured   bool
-		expectedWarning bool
-	}{
-		{name: "requested and unsupported", tcxUnsupported: true, tcxConfigured: true, expectedWarning: true},
-		{name: "unsupported by default", tcxUnsupported: true},
-		{name: "requested and supported", tcxConfigured: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			p := &EBPFProbe{
-				config:         &config.Config{Probe: &pconfig.Config{NetworkTCXConfigured: test.tcxConfigured}},
-				kernelVersion:  &kernel.Version{},
-				pid:            utils.Getpid(),
-				tcxUnsupported: test.tcxUnsupported,
-			}
-
-			var warnings string
-			if err := p.VerifyEnvironment(); err != nil {
-				warnings = err.Error()
-			}
-			assert.Equal(t, test.expectedWarning, strings.Contains(warnings, "network.tcx.enabled"), warnings)
-		})
-	}
-}

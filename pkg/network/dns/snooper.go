@@ -47,7 +47,6 @@ var _ ReverseDNS = &socketFilterSnooper{}
 // socketFilterSnooper is a DNS traffic snooper built on top of an eBPF SOCKET_FILTER
 type socketFilterSnooper struct {
 	source          filter.PacketSource
-	parser          *dnsParser
 	cache           *reverseDNSCache
 	statKeeper      *dnsStatKeeper
 	exit            chan struct{}
@@ -58,11 +57,13 @@ type socketFilterSnooper struct {
 	// cache translation object to avoid allocations
 	translation *translation
 
-	// parserFor returns the DNS parser to use for a given packet. Defaults to
-	// returning s.parser (ignoring the PacketInfo). On darwin this is overridden
-	// to select between ethernet and loopback parsers based on the packet's
-	// link-layer type. It is always invoked from the single pollPackets
-	// goroutine, so it may safely access shared state without synchronization.
+	// parserFor returns the DNS parser to use for a given packet. Without a
+	// selector it returns one parser built from the source's layer type. On
+	// darwin the selector picks between ethernet and loopback parsers based on
+	// the packet's link-layer type, and on Linux between IPv4 and IPv6 parsers,
+	// since packets start at their network header there. It is always invoked
+	// from the single pollPackets goroutine, so it may safely access shared
+	// state without synchronization.
 	parserFor func(info filter.PacketInfo) *dnsParser
 
 	// keepStats reports whether to keep the DNS stats of packets whose server
@@ -94,7 +95,6 @@ func newSocketFilterSnooper(cfg *config.Config, source filter.PacketSource, pars
 	}
 	snooper := &socketFilterSnooper{
 		source:          source,
-		parser:          newDNSParser(source.LayerType(), cfg),
 		cache:           cache,
 		statKeeper:      statKeeper,
 		translation:     new(translation),
@@ -104,7 +104,8 @@ func newSocketFilterSnooper(cfg *config.Config, source filter.PacketSource, pars
 	if parserSelector != nil {
 		snooper.parserFor = parserSelector
 	} else {
-		snooper.parserFor = func(_ filter.PacketInfo) *dnsParser { return snooper.parser }
+		parser := newDNSParser(source.LayerType(), cfg)
+		snooper.parserFor = func(_ filter.PacketInfo) *dnsParser { return parser }
 	}
 
 	return snooper, nil

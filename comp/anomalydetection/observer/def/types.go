@@ -331,6 +331,9 @@ type AnomalyDebugInfo struct {
 	PValue        float64 `json:"-"`
 	EffectSize    float64 `json:"-"`
 	TestStatistic float64 `json:"-"` // ScanWelch's absolute Welch t statistic
+	// IsSlope is true when BaselineMedian, CurrentValue, and BaselineMAD
+	// represent per-second slopes (change per second) rather than raw values.
+	IsSlope bool `json:"-"`
 
 	// BOCPD retains both trigger measurements because either one can open an
 	// alert. BOCPDTrigger identifies which threshold caused this anomaly.
@@ -489,6 +492,8 @@ type AnomalyScorerConfig struct {
 	ReorderingWindowSecs int64 `json:"anomaly_reordering_window_secs"`
 	// LateAnomalyBehavior controls late evidence older than the reordering window.
 	LateAnomalyBehavior string `json:"late_anomaly_behavior"`
+	// ScoringAlgorithm selects how active series weights and counts combine into the EWMA input.
+	ScoringAlgorithm string `json:"scoring_algorithm"`
 	// LowThreshold is the EWMA level defining the Low/Medium severity boundary.
 	LowThreshold float64 `json:"low_threshold"`
 	// HighThreshold is the EWMA level defining the Medium/High severity boundary.
@@ -641,12 +646,12 @@ type KindTransition struct {
 // MetricKindMatcherConfig configures the metric kind matcher window and transition confirmation threshold.
 type MetricKindMatcherConfig struct {
 	// MinPoints is the minimum number of visible points before classification runs.
-	MinPoints int
+	MinPoints int `json:"min_points"`
 	// MaxPoints bounds the history window used for classification.
-	MaxPoints int
+	MaxPoints int `json:"max_points"`
 	// TransitionConfirmations is the number of consecutive fresh-data-backed
 	// predictions required to replace an already-assigned kind.
-	TransitionConfirmations int
+	TransitionConfirmations int `json:"transition_confirmations"`
 }
 
 // MetricKindMatcher evaluates series windows and manages transition confirmation state.
@@ -787,7 +792,7 @@ type DetectionFilter struct {
 	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
-	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average.
 	// MetricAggregations optionally selects one aggregate per supported input type.
 	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
 	MetricAggregations map[metrics.MetricType]Aggregate

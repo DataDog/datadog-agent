@@ -3,10 +3,16 @@
 # Owned by: agent-metric-pipelines, agent-log-pipelines, agent-data-plane, q-branch, agent-devx
 
 .on_amp_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
         - test/new-e2e/tests/agent-metric-pipelines/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
         - cmd/agent/subcommands/dogstatsd*/*
         - cmd/dogstatsd/**/*
         - comp/agent/jmxlogger/**/*
@@ -27,11 +33,17 @@
       compare_to: $COMPARE_TO_BRANCH
 
 .on_adp_preflight_mode_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/agent-data-plane/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - comp/dataplane/preflightmode/**/*
-        - test/new-e2e/tests/agent-data-plane/**/*
         # Preflight mode's eligibility gate lives in the config layer, not in the component:
         # sanitizeDataPlaneConfig decides whether data_plane.enabled stays at its default
         # source, which is what makes the pre-flight run at all.
@@ -83,6 +95,7 @@ new-e2e-amp-adp:
     - job: qa_dca
       optional: true
   rules:
+    - !reference [.except_disable_e2e_tests]
     - !reference [.manual]
   variables:
     TARGETS: ./tests/agent-metric-pipelines
@@ -104,6 +117,37 @@ new-e2e-adp-preflight-mode:
     TARGETS: ./tests/agent-data-plane/preflight-mode
     TEAM: agent-data-plane
     EXTRA_PARAMS: --run "TestPreflightModeLinuxSuite"
+# Agent Data Plane startup on macOS. The host comes from the shared macOS pool, which decides the
+# macOS version and architecture (Sonoma on Intel today), like the other macOS e2e jobs. Without the
+# pool, every run would get its own Dedicated Host, which bills at least 24 hours, so the job skips
+# itself unless the pool feature flag is on. It runs only on deploy pipelines or by hand, to limit
+# load on the shared pool.
+new-e2e-adp-macos-startup:
+  extends: .new_e2e_template
+  before_script:
+    - !reference [.new_e2e_template, before_script]
+    # dda self feature prints the flag value as a capitalized Python bool ("True"/"False").
+    - export E2E_MACOS_POOL_ENABLED=$(dda self feature ci-datadog-agent-e2e-macos-pools --default true)
+  script:
+    - |
+      if [ "$E2E_MACOS_POOL_ENABLED" != "True" ]; then
+        echo "⚠️  Skipping macOS ADP startup job: E2E_MACOS_POOL_ENABLED is not True (value: '$E2E_MACOS_POOL_ENABLED')"
+        exit 0
+      fi
+    - !reference [.new_e2e_template, script]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_dmg_testing-a7_x64
+  rules:
+    - !reference [.except_disable_e2e_tests]
+    - !reference [.on_deploy]
+    - !reference [.manual]
+  retry: !reference [.retry_only_infra_failure, retry]
+  variables:
+    TARGETS: ./tests/agent-data-plane/macos-startup
+    TEAM: agent-data-plane
+    EXTRA_PARAMS: --run "TestADPStartupMacOSSuite"
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
 new-e2e-alp:
   extends: .new_e2e_template
   needs:
@@ -123,11 +167,17 @@ new-e2e-alp:
   retry: !reference [.retry_only_infra_failure, retry]
 
 .on_anomalydetection_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/anomalydetection/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - comp/anomalydetection/**/*
-        - test/new-e2e/tests/anomalydetection/**/*
         - test/new-e2e/go.mod
       compare_to: $COMPARE_TO_BRANCH
     when: on_success

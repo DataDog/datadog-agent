@@ -8,23 +8,7 @@ package config
 import "time"
 
 const (
-	maxBackoff                   = 3 * time.Minute
-	minBackoff                   = 1 * time.Second
-	maxAttempts                  = 20
-	waitBeforeRetry              = 5 * time.Minute
-	loopInterval                 = 1 * time.Second
-	opmsRequestTimeout           = 30_000
-	defaultHealthCheckEndpoint   = "/healthz"
-	healthCheckInterval          = 30_000
-	defaultHTTPServerReadTimeout = 10_000
-	// defaultHTTPServerWriteTimeout defines how long a request is allowed to run for after the HTTP connection is established. If actions are timing out often, `httpServerWriteTimeout` can be adjusted in config.yaml to override this value. See the Golang docs under `WriteTimeout` for more information about how the server uses this value - https://pkg.go.dev/net/http#Server
-	defaultHTTPServerWriteTimeout = 60_000
-	runnerAccessTokenHeader       = "X-Datadog-Apps-On-Prem-Runner-Access-Token"
-	runnerAccessTokenIDHeader     = "X-Datadog-Apps-On-Prem-Runner-Access-Token-ID"
-	defaultPort                   = 9016
-	defaultJwtRefreshInterval     = 15 * time.Second
-	heartbeatInterval             = 20 * time.Second
-	defaultHTTPClientTimeout      = 30 * time.Second
+	defaultHTTPClientTimeout = 30 * time.Second
 	// rshell commands belong to a namespace, currently only "rshell:" is supported.
 	RshellCommandNamespacePrefix = "rshell:"
 )
@@ -34,6 +18,13 @@ const (
 type BundleInheritedAllowedAction struct {
 	ActionFQN      string
 	ExpectedPrefix string
+}
+
+// ActionInheritedAllowedAction represents an action that is automatically allowed
+// when a specific other action is allowed
+type ActionInheritedAllowedAction struct {
+	ActionFQN   string
+	RequiredFQN string
 }
 
 // defaultCommonActionFQNs is a list of action FQNs that are enabled by default
@@ -147,4 +138,11 @@ var BundleInheritedAllowedActions = []BundleInheritedAllowedAction{
 	{ActionFQN: "com.datadoghq.http.testConnection", ExpectedPrefix: "com.datadoghq.http"},
 	{ActionFQN: "com.datadoghq.remoteaction.testConnection", ExpectedPrefix: "com.datadoghq.remoteaction"},
 	{ActionFQN: "com.datadoghq.remoteaction.internal.prepareEncryption", ExpectedPrefix: "com.datadoghq.remoteaction"},
+}
+
+// ActionInheritedAllowedActions is a list of actions that are automatically allowed
+// if their required action is allowed
+var ActionInheritedAllowedActions = []ActionInheritedAllowedAction{
+	// rawRequest is the request variant that sends the body as-is; both reach the same hosts
+	{ActionFQN: "com.datadoghq.http.rawRequest", RequiredFQN: "com.datadoghq.http.request"},
 }

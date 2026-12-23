@@ -34,6 +34,9 @@ func DisableRuntimeSecurity(config *config.Config) {
 	config.RuntimeSecurity.SecurityProfileEnabled = false
 	config.RuntimeSecurity.SecurityProfileV2Enabled = false
 	config.RuntimeSecurity.SysCtlEnabled = false
+	// The SBOM resolver serves the package fields of CWS alone.
+	config.RuntimeSecurity.SBOMResolverEnabled = false
+	config.RuntimeSecurity.SBOMResolverHostEnabled = false
 	// The task storage syscall cache allocates on every hooked syscall entry and frees on exit; the LRU hash costs
 	// less per syscall. Only the default changes: an explicit setting is kept.
 	if !syscallTaskStorageConfigured() {

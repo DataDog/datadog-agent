@@ -56,8 +56,7 @@ func whileFuzzRun(t *testing.T, script string) {
 	if err == nil {
 		return // exit 0 — success
 	}
-	var es interp.ExitStatus
-	if errors.As(err, &es) {
+	if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 		// Any non-zero exit is acceptable for shell scripts; the spec doesn't
 		// constrain user-program exit codes. We only rule out explicit
 		// internal-error sentinels.
@@ -235,13 +234,13 @@ func FuzzWhileNestingDepth(f *testing.F) {
 			return
 		}
 		var b strings.Builder
-		for i := 0; i < depth; i++ {
+		for range depth {
 			b.WriteString("while true; do ")
 		}
 		b.WriteString("echo ok; break ")
 		b.WriteString(itoa(breakN))
 		b.WriteString("; ")
-		for i := 0; i < depth; i++ {
+		for range depth {
 			b.WriteString("done; ")
 		}
 		whileFuzzRun(t, b.String())

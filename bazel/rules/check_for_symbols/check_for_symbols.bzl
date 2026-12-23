@@ -41,27 +41,28 @@ _unstripped = transition(
 
 def _check_for_symbols_impl(ctx):
     binary = ctx.file.binary
+    providers = [DefaultInfo(files = depset([binary]))]
+    if ctx.attr.must_include or ctx.attr.must_not_include:
+        out = ctx.actions.declare_file(ctx.label.name + ".status")
 
-    out = ctx.actions.declare_file(ctx.label.name + ".status")
+        args = ctx.actions.args()
+        args.add("--binary", binary)
+        for pattern in ctx.attr.must_include:
+            args.add("--must-include", pattern)
+        for pattern in ctx.attr.must_not_include:
+            args.add("--must-not-include", pattern)
+        args.add("--output", out)
 
-    args = ctx.actions.args()
-    args.add("--binary", binary)
-    for pattern in ctx.attr.must_include:
-        args.add("--must-include", pattern)
-    for pattern in ctx.attr.must_not_include:
-        args.add("--must-not-include", pattern)
-    args.add("--output", out)
-
-    ctx.actions.run(
-        executable = ctx.executable._checker,
-        arguments = [args],
-        inputs = [binary],
-        outputs = [out],
-        mnemonic = "CheckForSymbols",
-        progress_message = "Checking symbols in %s" % binary.short_path,
-    )
-
-    return [DefaultInfo(files = depset([out]))]
+        ctx.actions.run(
+            executable = ctx.executable._checker,
+            arguments = [args],
+            inputs = [binary],
+            outputs = [out],
+            mnemonic = "CheckForSymbols",
+            progress_message = "Checking symbols in %s" % binary.short_path,
+        )
+        providers.append(OutputGroupInfo(_validation = depset([out])))
+    return providers
 
 check_for_symbols = rule(
     implementation = _check_for_symbols_impl,

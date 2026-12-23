@@ -8,16 +8,22 @@
 package trivy
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"testing"
 	"time"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	dimage "github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
@@ -134,4 +140,39 @@ func TestImageOpenerChecksSpace(t *testing.T) {
 	_, err = imageOpener(t.Context(), "docker", "alpine:3.20", f, save, huge, sbom.ScanOptions{})()
 	assert.ErrorIs(t, err, errSave)
 	assert.Equal(t, 1, saves)
+}
+
+// TestImageOpenerRecordsExportSize checks that an export records its size
+// under its source alone.
+func TestImageOpenerRecordsExportSize(t *testing.T) {
+	tag, err := name.NewTag("alpine:3.20")
+	require.NoError(t, err)
+	var archive bytes.Buffer
+	require.NoError(t, tarball.Write(tag, empty.Image, &archive))
+	save := func(context.Context, []string, ...client.ImageSaveOption) (client.ImageSaveResult, error) {
+		return io.NopCloser(bytes.NewReader(archive.Bytes())), nil
+	}
+	f, err := os.CreateTemp(t.TempDir(), "export")
+	require.NoError(t, err)
+
+	_, err = imageOpener(t.Context(), "docker", "alpine:3.20", f, save, &workloadmeta.ContainerImageMetadata{}, sbom.ScanOptions{})()
+	require.NoError(t, err)
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	var found bool
+	for _, family := range families {
+		if family.GetName() != "sbom_export_size" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			var names []string
+			for _, l := range m.GetLabel() {
+				names = append(names, l.GetName())
+				found = found || l.GetValue() == "docker"
+			}
+			assert.Equal(t, []string{"source"}, names)
+		}
+	}
+	assert.True(t, found, "no sbom_export_size series for docker")
 }

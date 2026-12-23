@@ -1,0 +1,225 @@
+load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
+load("@rules_license//rules:license.bzl", "license")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@util-linux_constants//:constants.bzl", "URL", "VERSION")
+
+package(
+    default_package_metadata = [":package_metadata"],
+    default_visibility = ["//packages:__subpackages__"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "util-linux",
+        version = VERSION,
+    ),
+)
+
+# Only libblkid and the LGPL-or-more-permissive code in lib/ are built here.
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-or-later"],
+    license_text = "libblkid/COPYING",
+    visibility = ["//visibility:public"],
+)
+
+expand_template(
+    name = "blkid_h",
+    out = "blkid.h",
+    substitutions = {
+        "@LIBBLKID_DATE@": "REDACTED",
+        "@LIBBLKID_MAJOR_VERSION@": "2",
+        "@LIBBLKID_MINOR_VERSION@": "42",
+        "@LIBBLKID_PATCH_VERSION@": "4",
+        "@LIBBLKID_VERSION@": VERSION,
+    },
+    template = "libblkid/src/blkid.h.in",
+)
+
+# libcommon must hold only LGPL, BSD, MIT or public-domain code, as upstream's
+# lib/Makemodule.am requires. util-linux also has GPL files in lib/ and
+# include/ (lib/caputils.c, include/pager.h, ...), so both lists are explicit:
+# check the license header of anything added here.
+cc_library(
+    name = "libcommon",
+    srcs = [
+        "lib/blkdev.c",
+        "lib/buffer.c",
+        "lib/c_strtod.c",
+        "lib/canonicalize.c",
+        "lib/color-names.c",
+        "lib/cpuset.c",
+        "lib/crc32.c",
+        "lib/crc32c.c",
+        "lib/crc64.c",
+        "lib/debug.c",
+        "lib/encode.c",
+        "lib/env.c",
+        "lib/fileutils.c",
+        "lib/idcache.c",
+        "lib/jsonwrt.c",
+        "lib/linux_version.c",
+        "lib/loopdev.c",
+        "lib/mangle.c",
+        "lib/match.c",
+        "lib/mbsalign.c",
+        "lib/mbsedit.c",
+        "lib/md5.c",
+        "lib/path.c",
+        "lib/procfs.c",
+        "lib/pwdutils.c",
+        "lib/randutils.c",
+        "lib/sha1.c",
+        "lib/sha256.c",
+        "lib/signames.c",
+        "lib/strutils.c",
+        "lib/strv.c",
+        "lib/sysfs.c",
+        "lib/timeutils.c",
+        "lib/ttyutils.c",
+        "lib/xxhash.c",
+    ] + ["generated/config.h"],
+    hdrs = [
+        "include/all-io.h",
+        "include/bitops.h",
+        "include/blkdev.h",
+        "include/buffer.h",
+        "include/c.h",
+        "include/c_strtod.h",
+        "include/canonicalize.h",
+        "include/cctype.h",
+        "include/closestream.h",
+        "include/color-names.h",
+        "include/cpuset.h",
+        "include/crc32.h",
+        "include/crc32c.h",
+        "include/crc64.h",
+        "include/debug.h",
+        "include/debugobj.h",
+        "include/encode.h",
+        "include/env.h",
+        "include/fileutils.h",
+        "include/idcache.h",
+        "include/iso9660.h",
+        "include/jsonwrt.h",
+        "include/linux_version.h",
+        "include/list.h",
+        "include/loopdev.h",
+        "include/mangle.h",
+        "include/match.h",
+        "include/mbsalign.h",
+        "include/mbsedit.h",
+        "include/md5.h",
+        "include/minix.h",
+        "include/nls.h",
+        "include/path.h",
+        "include/pathnames.h",
+        "include/procfs.h",
+        "include/pt-bsd.h",
+        "include/pt-mbr.h",
+        "include/pt-sgi.h",
+        "include/pt-sun.h",
+        "include/pwdutils.h",
+        "include/randutils.h",
+        "include/sha1.h",
+        "include/sha256.h",
+        "include/signames.h",
+        "include/statfs_magic.h",
+        "include/strutils.h",
+        "include/strv.h",
+        "include/sysfs.h",
+        "include/timeutils.h",
+        "include/ttyutils.h",
+        "include/widechar.h",
+        "include/xalloc.h",
+        "include/xxhash.h",
+        ":blkid_h",
+    ],
+    copts = [
+        "-O2",
+        "-include generated/config.h",
+    ],
+    include_prefix = "blkid",
+    includes = [
+        "include",
+    ],
+    local_defines = [
+        "_GNU_SOURCE",
+    ],
+    visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "libblkid",
+    srcs = glob(
+        [
+            "libblkid/src/**/*.c",
+            "libblkid/src/**/*.h",
+        ],
+        exclude = ["libblkid/src/fuzz.c"],
+    ) + ["generated/config.h"],
+    hdrs = [":blkid_h"],
+    copts = [
+        "-O2",
+        "-include generated/config.h",
+    ],
+    includes = [
+        "generated",
+        "include",
+        "libblkid/src",
+    ],
+    local_defines = [
+        "_GNU_SOURCE",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [":libcommon"],
+)
+
+cc_shared_library(
+    name = "blkid",
+    visibility = ["//visibility:public"],
+    deps = [":libblkid"],
+)
+
+pkg_files(
+    name = "blkid_hdr_files",
+    srcs = [":blkid_h"],
+    prefix = "embedded/include/blkid",
+)
+
+dd_cc_packaged(
+    name = "blkid_pkg",
+    data = [":blkid_hdr_files"],
+    dest_dir = "embedded/lib",
+    input = ":blkid",
+    version = "1.1.0",
+    visibility = ["//visibility:public"],
+)
+
+pkg_filegroup(
+    name = "all_files",
+    srcs = [
+        ":blkid_hdr_files",
+    ],
+    visibility = [
+        "@@//deps/openscap:__pkg__",
+        "@@//packages:__subpackages__",
+    ],
+)
+
+pkg_install(
+    name = "blkid_install",
+    srcs = [
+        ":all_files",
+    ],
+)

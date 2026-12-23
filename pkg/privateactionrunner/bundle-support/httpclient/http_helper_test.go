@@ -15,9 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 )
 
-func TestURLAllowlistClient(t *testing.T) {
+func TestURLAllowlistTransport(t *testing.T) {
 	tests := []struct {
 		name          string
 		allowlist     []string
@@ -64,12 +65,13 @@ func TestURLAllowlistClient(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{Allowlist: tt.allowlist}
-			inner := &fakeHTTPClient{response: &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}}
-			client := &urlAllowlistClient{inner: inner, config: cfg}
+			cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": tt.allowlist}))
+			inner := &fakeRoundTripper{response: &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}}
+			transport := &urlAllowlistTransport{inner: inner, config: cfg}
 
-			req, _ := http.NewRequest("GET", tt.requestURL, nil)
-			resp, err := client.Do(req)
+			body := &closeRecorder{Reader: strings.NewReader("payload")}
+			req, _ := http.NewRequest("POST", tt.requestURL, body)
+			resp, err := transport.RoundTrip(req)
 			if resp != nil && resp.Body != nil {
 				defer resp.Body.Close()
 			}
@@ -77,45 +79,60 @@ func TestURLAllowlistClient(t *testing.T) {
 			if tt.expectAllowed {
 				require.NoError(t, err)
 				assert.Equal(t, 200, resp.StatusCode)
-				assert.True(t, inner.called, "inner client should be called for allowed URLs")
+				assert.True(t, inner.called, "inner transport should be called for allowed URLs")
 			} else {
 				assert.Nil(t, resp)
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "request url is not allowed by runner policy")
-				assert.False(t, inner.called, "inner client should not be called for blocked URLs")
+				assert.False(t, inner.called, "inner transport should not be called for blocked URLs")
+				assert.True(t, body.closed, "request body should be closed for blocked URLs")
 			}
 		})
 	}
 }
 
 func TestNewDefaultProvider_EnforcesAllowlistByDefault(t *testing.T) {
-	cfg := &config.Config{Allowlist: []string{"allowed.example.com"}}
+	cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"allowed.example.com"}}))
 	provider := NewDefaultProvider(cfg)
 
 	client, err := provider.NewDefaultClient()
 	require.NoError(t, err)
 
-	_, isWrapped := client.(*urlAllowlistClient)
-	assert.True(t, isWrapped, "client should be wrapped with urlAllowlistClient by default")
+	httpClient, ok := client.(*http.Client)
+	require.True(t, ok)
+	_, isWrapped := httpClient.Transport.(*urlAllowlistTransport)
+	assert.True(t, isWrapped, "client transport should be wrapped with urlAllowlistTransport by default")
 }
 
 func TestNewDefaultProvider_WithURLAllowlistDisabled(t *testing.T) {
-	cfg := &config.Config{Allowlist: []string{"allowed.example.com"}}
+	cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"allowed.example.com"}}))
 	provider := NewDefaultProvider(cfg, WithURLAllowlistDisabled())
 
 	client, err := provider.NewDefaultClient()
 	require.NoError(t, err)
 
-	_, isWrapped := client.(*urlAllowlistClient)
-	assert.False(t, isWrapped, "client should not be wrapped when WithURLAllowlistDisabled is used")
+	httpClient, ok := client.(*http.Client)
+	require.True(t, ok)
+	_, isWrapped := httpClient.Transport.(*urlAllowlistTransport)
+	assert.False(t, isWrapped, "client transport should not be wrapped when WithURLAllowlistDisabled is used")
 }
 
-type fakeHTTPClient struct {
+type fakeRoundTripper struct {
 	response *http.Response
 	called   bool
 }
 
-func (f *fakeHTTPClient) Do(_ *http.Request) (*http.Response, error) {
+func (f *fakeRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
 	f.called = true
 	return f.response, nil
+}
+
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return nil
 }

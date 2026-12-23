@@ -8,12 +8,13 @@
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_file", "write_source_files")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@buildozer//:buildozer.bzl", "BUILDOZER_LABEL")
 load("@dd_release_json//:release_json.bzl", "release_json")
 load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle", "gazelle_binary")
 load("@llvm//toolchain:selects.bzl", "platform_llvm_binary")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 load("//bazel/rules/go_shim:defs.bzl", "go_shim")
 load("//compliance/rules:purl.bzl", "purl_for_generic")
 load("//tasks:build_tags.bzl", "GAZELLE_BUILD_TAGS")
@@ -37,8 +38,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 
@@ -76,17 +77,6 @@ cc_library(
 )
 
 # TODO(ABLD-519): remove below `gazelle:exclude` directives
-# rc_tester_v1 imports gopkg.in/DataDog/dd-trace-go.v1, which is not part of the
-# Bazel go_deps graph (progs is a separate module outside go.work). Keep this
-# binary out of Bazel, consistent with testprogs binaries relying on the
-# ninja-built Go toolchain matrix (see PR #50629).
-# gazelle:exclude pkg/dyninst/testprogs/progs/busyloop
-# gazelle:exclude pkg/dyninst/testprogs/progs/drop_tester
-# gazelle:exclude pkg/dyninst/testprogs/progs/fault
-# gazelle:exclude pkg/dyninst/testprogs/progs/panic_recover
-# gazelle:exclude pkg/dyninst/testprogs/progs/rc_tester
-# gazelle:exclude pkg/dyninst/testprogs/progs/rc_tester_v1
-# gazelle:exclude pkg/dyninst/testprogs/progs/simple
 # gazelle:exclude pkg/ebpf/_obj
 # It is a generated via genrule src that shouldn't be added to the runtime
 # library.
@@ -98,6 +88,7 @@ cc_library(
 # ======= END TESTDATA EXCLUDES =======
 
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources //pkg/proto/pbgo/genresources
+# gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider //pkg/proto/pbgo/healthprovider
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient //pkg/proto/pbgo/privateactionrunner/actionsclient
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode //pkg/proto/pbgo/privateactionrunner/errorcode
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/executor //pkg/proto/pbgo/privateactionrunner/executor
@@ -143,13 +134,19 @@ gazelle_binary(
 # bazel run //:buildozer -- ...
 go_shim(
     name = "buildozer",
-    tool = "@multitool//tools/buildozer",
+    tool = BUILDOZER_LABEL,
+)
+
+# bazel run //:crane -- ...
+go_shim(
+    name = "crane",
+    tool = "@com_github_google_go_containerregistry//cmd/crane",
 )
 
 # bazel run //:go -- ...
 alias(
     name = "go",
-    actual = "@go_fast",  #TODO(agent-build): move back to "@rules_go//go" when golang/go#77889 is addressed
+    actual = "@rules_go//go",
 )
 
 # bazel run //:llvm -- <tool> ...
@@ -158,10 +155,10 @@ alias(
     actual = platform_llvm_binary("llvm"),
 )
 
-# bazel run //:go_mod_tidy_all -- -x
+# bazel run //:go_work_tidy -- -x
 go_shim(
-    name = "go_mod_tidy_all",
-    tool = "//bazel/rules/go_mod_tidy_all",
+    name = "go_work_tidy",
+    tool = "//bazel/rules/go_work_tidy",
 )
 
 run_binary(
@@ -264,20 +261,6 @@ config_setting(
     },
 )
 
-# This seems to be the base of where to write config files during
-# the build. That is, if we were creating /etc/foo, it would be
-# the path prepended to /etc to get a safe place to write.
-# We can set this from the omnibus variable OUTPUT_CONFIG_DIR.
-# But, it seems to be empty in CI runs, so we end up writing to /.
-# The default is /tmp so we don't shoot our feet off in local testing.
-# If we end up keeping this flag, let's give it a better name and
-# git it a better value.
-string_flag(
-    name = "output_config_dir",
-    build_setting_default = "/tmp",
-    make_variable = "OUTPUT_CONFIG_DIR",
-)
-
 # Use this configuration setting to select options that should be applied for
 # to a non-developer version of the product. It does not mean this is a delivery
 # pipeline. This is set for most CI runs, so that size and performance tests
@@ -316,6 +299,31 @@ config_setting(
     },
 )
 
+# Release channel for OCI image repository routing (e.g. -nightly, -release).
+string_flag(
+    name = "release_channel",
+    build_setting_default = "default",
+    values = [
+        "default",
+        "nightly",
+        "release",
+    ],
+)
+
+config_setting(
+    name = "is_release_channel_nightly",
+    flag_values = {
+        "//:release_channel": "nightly",
+    },
+)
+
+config_setting(
+    name = "is_release_channel_release",
+    flag_values = {
+        "//:release_channel": "release",
+    },
+)
+
 # `bazel run //:write_all` regenerates the mockgen, msgp, protobuf, and stringer outputs in the repo.
 write_source_files(
     name = "write_all",
@@ -341,6 +349,7 @@ write_source_files(
         "//pkg/proto/pbgo/core:write_pb_go",
         "//pkg/proto/pbgo/dogstatsdhttp:write_pb_go",
         "//pkg/proto/pbgo/genresources:write_pb_go",
+        "//pkg/proto/pbgo/healthprovider:write_pb_go",
         "//pkg/proto/pbgo/languagedetection:write_pb_go",
         "//pkg/proto/pbgo/mocks/core:api_mockgen",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient:write_pb_go",

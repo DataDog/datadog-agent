@@ -13,6 +13,8 @@ import (
 
 	"errors"
 
+	"github.com/moby/sys/mountinfo"
+
 	secutils "github.com/DataDog/datadog-agent/pkg/security/utils"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -36,6 +38,18 @@ func GetProcessContainerID(pid int32) (ContainerID, bool) {
 // GetProcessRootPath returns the process root path of the given PID.
 func GetProcessRootPath(pid int32) (string, bool) {
 	return secutils.ProcRootPath(uint32(pid)), true
+}
+
+// GetProcessMounts returns the mounts of the given PID, as its mountinfo file
+// lists them. The kernel serves that file to any reader, and the process root
+// path only to a reader with ptrace access to the process.
+func GetProcessMounts(pid int32) ([]*mountinfo.Info, error) {
+	return kernel.ParseMountInfoFile(pid)
+}
+
+// GetSelfMounts returns the mounts of the calling process.
+func GetSelfMounts() ([]*mountinfo.Info, error) {
+	return mountinfo.GetMounts(nil)
 }
 
 // GetContainerOverlayPath tries to extract the directory mounted as root

@@ -63,8 +63,7 @@
                     "value": "77"
                   },
                   "c": {
-                    "type": "chan struct {}",
-                    "notCapturedReason": "unimplemented"
+                    "type": "chan struct {}"
                   },
                   "val": {
                     "type": "interface {}",
@@ -86,8 +85,7 @@
                     }
                   },
                   "foo": {
-                    "type": "func()",
-                    "notCapturedReason": "unimplemented"
+                    "type": "func()"
                   }
                 }
               }

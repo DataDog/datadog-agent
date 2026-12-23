@@ -549,7 +549,7 @@ func TestDuHelp(t *testing.T) {
 func TestDuDoesNotCrashOnDeepTree(t *testing.T) {
 	dir := t.TempDir()
 	deep := dir
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		deep = filepath.Join(deep, "x")
 	}
 	require.NoError(t, os.MkdirAll(deep, 0o755))

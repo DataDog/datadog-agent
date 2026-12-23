@@ -108,6 +108,8 @@ func TestTagCacheMatchesReference(t *testing.T) {
 						}
 					}
 
+					sortConnections(fixtureConns)
+
 					refConns := &network.Connections{BufferedData: network.BufferedData{Conns: slices.Clone(fixtureConns)}}
 					want := collectPayloads(d.batchesReference(refConns, 1))
 

@@ -11,6 +11,7 @@ go_library(
         "profile.go",
         "profile_unsupported.go",
         "protobuf.go",
+        "validate.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/security/security_profile/profile",
     visibility = ["//visibility:public"],

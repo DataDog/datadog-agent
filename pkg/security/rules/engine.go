@@ -182,9 +182,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 		return fmt.Errorf("failed to load policies: %w", err)
 	}
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 1<<20)
@@ -202,11 +200,9 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				seclog.Errorf("failed to reload policies: %s", err)
 			}
 		}
-	}()
+	})
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 1<<20)
@@ -227,12 +223,9 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				seclog.Errorf("failed to reload policies: %s", err)
 			}
 		}
-	}()
+	})
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		ruleSetCleanupTicker := time.NewTicker(5 * time.Minute)
 		defer ruleSetCleanupTicker.Stop()
 
@@ -246,7 +239,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				}
 			}
 		}
-	}()
+	})
 
 	for _, provider := range e.policyProviders {
 		provider.Start()
@@ -268,10 +261,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 
 func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 	// Sending an heartbeat event every minute
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		// 5 heartbeats with a period of 1 min, after that we move the period to 10 min
 		// if the policies change we go back to 5 beats every 1 min
 
@@ -303,15 +293,12 @@ func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // StartRunningMetrics starts sending the running metrics
 func (e *RuleEngine) StartRunningMetrics(ctx context.Context) {
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		heartbeatTicker := time.NewTicker(15 * time.Second)
 		defer heartbeatTicker.Stop()
 
@@ -362,7 +349,7 @@ func (e *RuleEngine) StartRunningMetrics(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // ReloadPolicies reloads the policies

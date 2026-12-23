@@ -1,0 +1,14 @@
+---
+fixes:
+  - |
+    Container image SBOMs scanned in place leave out the packages of a
+    directory that a later image layer replaced with an opaque whiteout
+    (``.wh..wh..opq``), as the export does. The Agent reads these whiteouts
+    from the layer metadata of Docker and CRI-O, in ``image/overlay2/layerdb``
+    under the Docker data root and in ``overlay-layers`` under the CRI-O
+    storage root, which the Agent container must mount with the layers. On
+    containerd, it reads them from the layer directories, which needs the
+    ``SYS_ADMIN`` capability: the Datadog Helm chart grants it with
+    container image SBOMs enabled, and the Datadog Operator when
+    ``uncompressedLayersSupport`` is enabled. Setting
+    ``overlayFSDirectScan`` to ``true`` drops it.

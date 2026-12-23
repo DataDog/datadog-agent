@@ -15,7 +15,7 @@ import (
 	kscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 var scheme = kscheme.Scheme
@@ -32,12 +32,12 @@ func Test_injectTagsFromLabels(t *testing.T) {
 		{
 			name:   "nominal case",
 			labels: map[string]string{"tags.datadoghq.com/env": "dev", "tags.datadoghq.com/service": "dd-agent", "tags.datadoghq.com/version": "7"},
-			pod:    common.FakePod("foo-pod"),
+			pod:    testutil.FakePod("foo-pod"),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.FakePod("foo-pod")
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_ENV", "dev"))
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_SERVICE", "dd-agent"))
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_VERSION", "7"))
+				pod := testutil.FakePod("foo-pod")
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_ENV", "dev"))
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_SERVICE", "dd-agent"))
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_VERSION", "7"))
 				return *pod
 			},
 			found:    true,
@@ -46,9 +46,9 @@ func Test_injectTagsFromLabels(t *testing.T) {
 		{
 			name:   "no labels",
 			labels: map[string]string{},
-			pod:    common.FakePod("foo-pod"),
+			pod:    testutil.FakePod("foo-pod"),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.FakePod("foo-pod")
+				pod := testutil.FakePod("foo-pod")
 				return *pod
 			},
 			found:    false,
@@ -57,10 +57,10 @@ func Test_injectTagsFromLabels(t *testing.T) {
 		{
 			name:   "env only",
 			labels: map[string]string{"tags.datadoghq.com/env": "dev"},
-			pod:    common.FakePod("foo-pod"),
+			pod:    testutil.FakePod("foo-pod"),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.FakePod("foo-pod")
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_ENV", "dev"))
+				pod := testutil.FakePod("foo-pod")
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_ENV", "dev"))
 				return *pod
 			},
 			found:    true,
@@ -69,9 +69,9 @@ func Test_injectTagsFromLabels(t *testing.T) {
 		{
 			name:   "label found but not injected",
 			labels: map[string]string{"tags.datadoghq.com/env": "dev"},
-			pod:    common.FakePodWithEnv("foo-pod", "DD_ENV"),
+			pod:    testutil.FakePodWithEnv("foo-pod", "DD_ENV"),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.FakePodWithEnv("foo-pod", "DD_ENV")
+				pod := testutil.FakePodWithEnv("foo-pod", "DD_ENV")
 				return *pod
 			},
 			found:    true,
@@ -99,8 +99,8 @@ func Test_injectTags(t *testing.T) {
 	}{
 		{
 			name: "tag labels and injection on",
-			pod: common.WithLabels(
-				common.FakePod("foo-pod"),
+			pod: testutil.WithLabels(
+				testutil.FakePod("foo-pod"),
 				map[string]string{
 					"admission.datadoghq.com/enabled": "true",
 					"tags.datadoghq.com/env":          "dev",
@@ -109,52 +109,52 @@ func Test_injectTags(t *testing.T) {
 				},
 			),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.WithLabels(common.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_ENV", "dev"))
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_SERVICE", "dd-agent"))
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_VERSION", "7"))
+				pod := testutil.WithLabels(testutil.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_ENV", "dev"))
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_SERVICE", "dd-agent"))
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_VERSION", "7"))
 				return *pod
 			},
 		},
 		{
 			name: "no labels and injection on",
-			pod:  common.WithLabels(common.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"}),
+			pod:  testutil.WithLabels(testutil.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"}),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.WithLabels(common.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
+				pod := testutil.WithLabels(testutil.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
 				return *pod
 			},
 		},
 		{
 			name: "env only and injection on",
-			pod: common.WithLabels(
-				common.FakePod("foo-pod"),
+			pod: testutil.WithLabels(
+				testutil.FakePod("foo-pod"),
 				map[string]string{"admission.datadoghq.com/enabled": "true", "tags.datadoghq.com/env": "dev"},
 			),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.WithLabels(common.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
-				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, common.FakeEnvWithValue("DD_ENV", "dev"))
+				pod := testutil.WithLabels(testutil.FakePod("foo-pod"), map[string]string{"admission.datadoghq.com/enabled": "true"})
+				pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, testutil.FakeEnvWithValue("DD_ENV", "dev"))
 				return *pod
 			},
 		},
 		{
 			name: "tag label found but not injected, injection on",
-			pod: common.WithLabels(
-				common.FakePodWithEnv("foo-pod", "DD_ENV"),
+			pod: testutil.WithLabels(
+				testutil.FakePodWithEnv("foo-pod", "DD_ENV"),
 				map[string]string{"admission.datadoghq.com/enabled": "true", "tags.datadoghq.com/env": "dev"},
 			),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.WithLabels(common.FakePodWithEnv("foo-pod", "DD_ENV"), map[string]string{"admission.datadoghq.com/enabled": "true"})
+				pod := testutil.WithLabels(testutil.FakePodWithEnv("foo-pod", "DD_ENV"), map[string]string{"admission.datadoghq.com/enabled": "true"})
 				return *pod
 			},
 		},
 		{
 			name: "tag label found but not injected, injection label not set",
-			pod: common.WithLabels(
-				common.FakePodWithEnv("foo-pod", "DD_ENV"),
+			pod: testutil.WithLabels(
+				testutil.FakePodWithEnv("foo-pod", "DD_ENV"),
 				map[string]string{"tags.datadoghq.com/env": "dev"},
 			),
 			wantPodFunc: func() corev1.Pod {
-				pod := common.FakePodWithEnv("foo-pod", "DD_ENV")
+				pod := testutil.FakePodWithEnv("foo-pod", "DD_ENV")
 				return *pod
 			},
 		},

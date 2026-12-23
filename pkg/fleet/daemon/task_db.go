@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"go.etcd.io/bbolt"
 )
@@ -25,8 +27,9 @@ type taskDB struct {
 
 // newTaskDB creates a new TasksDB
 func newTaskDB(dbPath string) (*taskDB, error) {
-	db, err := bbolt.Open(dbPath, 0644, &bbolt.Options{
+	db, err := bbolt.Open(dbPath, 0600, &bbolt.Options{
 		FreelistType: bbolt.FreelistArrayType,
+		OpenFile:     openOwnerOnly,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("could not open database: %w", err)
@@ -41,6 +44,26 @@ func newTaskDB(dbPath string) (*taskDB, error) {
 	return &taskDB{
 		db: db,
 	}, nil
+}
+
+// openOwnerOnly opens the file within its directory and sets mode on the opened file, so a
+// database created with wider permissions by an earlier version is restricted too. Resolving
+// within the directory keeps a symlink from redirecting the mode change to a file outside it.
+func openOwnerOnly(path string, flag int, mode os.FileMode) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), flag, mode)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // Close closes the database

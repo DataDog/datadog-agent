@@ -185,17 +185,28 @@ func LoadUpgradeHistoryCatalog(t *testing.T) *Catalog {
 	return catalog
 }
 
+// releasedTagsRepository lists the released Agent tags. The catalog downloads them from
+// packages.StableRegistry instead.
+const releasedTagsRepository = "install.datadoghq.com/" + packages.AgentImage
+
+type catalogSource struct {
+	ref    string
+	pkg    packages.Package
+	branch Branch
+}
+
 func getCatalog(t *testing.T, upgradeHistory bool) (*Catalog, error) {
 	var catalog Catalog
 
-	urls := []string{"installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()}
+	pipeline := packages.PipelinePackage(packages.AgentImage, packages.PipelineID())
+	sources := []catalogSource{{ref: strings.TrimPrefix(pipeline.URL(), "oci://"), pkg: pipeline, branch: BranchTesting}}
 	var prodTags []string
 	err := retry(t, func() error {
 		var err error
 		if upgradeHistory {
-			prodTags, err = getReleasedImageTags("install.datadoghq.com/agent-package")
+			prodTags, err = getReleasedImageTags(releasedTagsRepository)
 		} else {
-			prodTags, err = crane.ListTags("install.datadoghq.com/agent-package")
+			prodTags, err = crane.ListTags(releasedTagsRepository)
 		}
 		return err
 	}, backoff.WithMaxTries(10), backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)))
@@ -203,37 +214,28 @@ func getCatalog(t *testing.T, upgradeHistory bool) (*Catalog, error) {
 		return nil, err
 	}
 	for _, tag := range prodTags {
-		urls = append(urls, "install.datadoghq.com/agent-package:"+tag)
+		sources = append(sources, catalogSource{ref: releasedTagsRepository + ":" + tag, pkg: packages.ReleasedPackage(packages.AgentImage, tag), branch: BranchStable})
 	}
-	for _, url := range urls {
+	for _, source := range sources {
 		var version string
 		err := retry(t, func() error {
 			var err error
-			version, err = getImageVersion(url)
+			version, err = getImageVersion(source.ref)
 			if err == nil && upgradeHistory && !validPackageVersion(version) {
-				return fmt.Errorf("image %s has missing or invalid package version annotation %q", url, version)
+				return fmt.Errorf("image %s has missing or invalid package version annotation %q", source.ref, version)
 			}
 			return err
 		}, backoff.WithMaxTries(10), backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)))
 		if err != nil {
 			return nil, err
 		}
-		var branch Branch
-		switch {
-		case strings.HasPrefix(url, "installtesting.datad0g.com"):
-			branch = BranchTesting
-		case strings.HasPrefix(url, "install.datadoghq.com"):
-			branch = BranchStable
-		default:
-			return nil, fmt.Errorf("unsupported URL: %s", url)
-		}
 		catalog.packages = append(catalog.packages, catalogEntry{
 			PackageEntry: daemon.PackageEntry{
 				Package: "datadog-agent",
 				Version: version,
-				URL:     "oci://" + url,
+				URL:     source.pkg.URL(),
 			},
-			branch: branch,
+			branch: source.branch,
 		})
 	}
 	sort.Slice(catalog.packages, func(i, j int) bool {

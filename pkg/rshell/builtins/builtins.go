@@ -507,9 +507,8 @@ func WriteErrorMessage(name string, err error) string {
 	if err == nil || IsBrokenPipe(err) {
 		return ""
 	}
-	var errno syscall.Errno
 	msg := err.Error()
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		msg = errno.Error()
 	}
 	return name + ": write error: " + msg + "\n"

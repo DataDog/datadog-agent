@@ -27,19 +27,15 @@ go_library(
         "//pkg/errors",
         "//pkg/sbom",
         "//pkg/sbom/collectors",
-        "//pkg/sbom/collectors/containerd",
         "//pkg/sbom/scanner",
         "//pkg/status/health",
-        "//pkg/util/containerd",
         "//pkg/util/containers",
         "//pkg/util/log",
         "//pkg/util/pointer",
         "@com_github_containerd_containerd_api//events",
-        "@com_github_containerd_containerd_v2//client",
         "@com_github_containerd_containerd_v2//core/content",
         "@com_github_containerd_containerd_v2//core/events",
         "@com_github_containerd_containerd_v2//core/images",
-        "@com_github_containerd_containerd_v2//core/runtime/restart",
         "@com_github_containerd_containerd_v2//pkg/namespaces",
         "@com_github_containerd_errdefs//:errdefs",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
@@ -55,7 +51,15 @@ go_library(
             "//pkg/util/system",
         ],
         "//conditions:default": [],
-    }),
+    }) + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": [
+            "//pkg/sbom/collectors/containerd",
+            "//pkg/util/containerd",
+            "@com_github_containerd_containerd_v2//client",
+            "@com_github_containerd_containerd_v2//core/runtime/restart",
+        ],
+    }),  # keep: containerd doesn't build for AIX
 )
 
 dd_agent_go_test(

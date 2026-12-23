@@ -112,13 +112,14 @@ Mark the ticket HOLD. Add a comment with:
 
 Available transitions vary by project configuration. If "In Progress" is not available:
 ```
-mcp__atlassian__getTransitionsForJiraIssue(
+mcp__atlassian__executeRead(
+  name="listJiraIssueTransitions",
   cloudId="datadoghq.atlassian.net",
-  issueIdOrKey="<KEY>"
+  inputs={"issueIdOrKey": "<KEY>"}
 )
 ```
 
-Look for the closest equivalent (e.g., "Start Progress", "Begin Work"). Use that transition ID.
+Look for the closest equivalent (e.g., "Start Progress", "Begin Work"). Pass its ID to `transitionJiraIssue` as `transition={"id": "<ID>"}`.
 
 If no in-progress transition is available at all, continue working but note it in `AUTO_JIRA.md`.
 

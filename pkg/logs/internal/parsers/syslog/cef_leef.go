@@ -76,11 +76,11 @@ func parseLEEF(msg []byte) (SIEMHeader, map[string]string, []byte, bool) {
 	// Fast scan for the first pipe to extract the version token. This does
 	// not honor escaped pipes (\|), which is acceptable because LEEF version
 	// strings never contain pipe characters.
-	pipeIdx := bytes.IndexByte(rest, '|')
-	if pipeIdx < 0 {
+	versionBytes, _, hasPipe := bytes.Cut(rest, []byte{'|'})
+	if !hasPipe {
 		return SIEMHeader{}, nil, nil, false
 	}
-	version := string(rest[:pipeIdx])
+	version := string(versionBytes)
 
 	var delimiter byte = '\t' // LEEF 1.0 default
 	var fields []string
@@ -200,10 +200,7 @@ func parseCEFExtension(ext []byte) map[string]string {
 		valStart := b.eqPos + 1
 		if idx+1 < len(boundaries) {
 			// Value runs up to the space before the next key boundary.
-			valEnd := boundaries[idx+1].keyStart - 1
-			if valEnd < valStart {
-				valEnd = valStart
-			}
+			valEnd := max(boundaries[idx+1].keyStart-1, valStart)
 			value = strings.TrimRight(s[valStart:valEnd], " ")
 		} else {
 			// Last pair: value runs to end, with trailing spaces stripped.
@@ -230,12 +227,10 @@ func parseLEEFExtension(ext []byte, delimiter byte) map[string]string {
 		if len(token) == 0 {
 			continue
 		}
-		eqIdx := strings.IndexByte(token, '=')
-		if eqIdx < 0 {
+		key, value, ok := strings.Cut(token, "=")
+		if !ok {
 			continue
 		}
-		key := token[:eqIdx]
-		value := token[eqIdx+1:]
 		if key != "" {
 			result[key] = value
 		}

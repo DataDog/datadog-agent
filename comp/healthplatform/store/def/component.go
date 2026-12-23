@@ -35,9 +35,11 @@ type NewIssueLimitsProvider struct {
 //   - any change, while the store is stopping;
 //   - a report of a new issue, when too many are pending for its IssueType
 //     or in total;
-//   - a resolution that may change nothing, when too many are pending: the
-//     issue is unknown (not held, nothing pending, not resolved within the
-//     last day), or its resolution is already pending, and still applies.
+//   - before the store restored its saved issues, a resolution of an unknown
+//     issue (not held, nothing pending, not resolved within the last day),
+//     when too many are pending. Once restored, such a resolution changes
+//     nothing: it is accepted without error and dropped. A repeat of a
+//     pending resolution adds nothing, so it is never dropped.
 //
 // Drops are counted in health_platform.operations_dropped.
 var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
@@ -64,13 +66,17 @@ type Component interface {
 	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
 	// resolved.
 	//
-	// ReportIssue never blocks: it records the report, which applies in call
-	// order, so a query to the store right after it may not see it yet.
-	// A report replaces the issue id's pending one, so only the latest is applied and logged. An
+	// ReportIssue never blocks: it records the report, which a worker applies
+	// later, so a query to the store right after it may not see it yet. Each
+	// issue has at most one pending change: a later report or resolution of the
+	// same issue.Id replaces it, so only the outcome of the latest applies. An
 	// unknown severity is stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an
 	// error on invalid input (including non-UTF-8 IssueName or IssueType), or
 	// ErrQueueFull.
 	ReportIssue(issue *healthplatformpayload.Issue) error
+
+	// ReconcileIssues reports issues for owner and, with resolveOmitted once the store restored, resolves the owner's other active or pending issues.
+	ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error
 
 	// =========================================================================
 	// Query Methods
@@ -92,10 +98,6 @@ type Component interface {
 	// resolution of an issue the store holds, has pending, or resolved within
 	// the last day is always kept while the store runs; see ErrQueueFull.
 	ResolveIssue(issueID string) error
-
-	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,
-	// it queues the change and returns without waiting for it to apply.
-	ResolveAllIssues()
 
 	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
 	// with the given IssueName (e.g. "Docker Socket Permission").

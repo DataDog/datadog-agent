@@ -16,7 +16,6 @@ import (
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
 	authoredscriptsoci "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts/oci"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -27,8 +26,9 @@ type RunAuthoredScriptHandler struct {
 	newSession              func() (*authoredscriptssupport.Session, error)
 }
 
-// NewRunAuthoredScriptHandler prepares authored-script execution.
-func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHTTPClient *http.Client) *RunAuthoredScriptHandler {
+// NewRunAuthoredScriptHandler prepares authored-script execution. maxCacheBytes is
+// the approximate artifact cache budget; values <= 0 disable eviction.
+func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHTTPClient *http.Client, maxCacheBytes int64) *RunAuthoredScriptHandler {
 	handler := &RunAuthoredScriptHandler{
 		catalog: catalog,
 	}
@@ -36,7 +36,7 @@ func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHT
 	environment := installerenv.FromEnv()
 	materializer, err := authoredscriptsoci.NewMaterializer(environment, agentHTTPClient)
 	if err == nil {
-		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer)
+		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer, maxCacheBytes)
 	}
 	handler.artifactResolverInitErr = err
 	return handler
@@ -48,6 +48,12 @@ type RunAuthoredScriptOutputs struct {
 	Stdout         string `json:"stdout"`
 	Stderr         string `json:"stderr"`
 	DurationMillis int    `json:"durationMillis"`
+}
+
+// HasSensitiveErrors keeps script stderr, which execution errors include, out of
+// the executor's generic completion log.
+func (*RunAuthoredScriptHandler) HasSensitiveErrors() bool {
+	return true
 }
 
 func (h *RunAuthoredScriptHandler) Run(
@@ -62,14 +68,10 @@ func (h *RunAuthoredScriptHandler) Run(
 		return nil, errors.New("authored-script task is required")
 	}
 	audit := authoredScriptAudit{Stage: "configuration"}
-	// run returns only after its session cleanup. The shared executor owns
-	// lifecycle reporting; the action only contributes safe metadata.
+	// run returns only after its session cleanup, so the audit record reflects
+	// the final stage, including cleanup failures.
 	output, err = h.run(ctx, task, &audit)
-	fields := append(audit.Fields(),
-		log.String("execution_fqn", task.GetExecutionFQN()),
-		log.String("execution_kind", "authored_script"),
-	)
-	observability.SetExecutionDetails(ctx, audit.Stage, fields...)
+	reportAudit(log.FromContext(ctx), task.GetExecutionFQN(), audit, err)
 	return output, err
 }
 

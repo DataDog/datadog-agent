@@ -257,7 +257,7 @@ func launchProcessMonitor(t *testing.T, useEventStream bool) *monitor.ProcessMon
 	t.Cleanup(pm.Stop)
 	require.NoError(t, pm.Initialize(useEventStream))
 	if useEventStream {
-		monitor.InitializeEventConsumer(consumertestutil.NewTestProcessConsumer(t))
+		t.Cleanup(monitor.InitializeEventConsumer(consumertestutil.SharedTestProcessConsumer(t)))
 	}
 
 	return pm

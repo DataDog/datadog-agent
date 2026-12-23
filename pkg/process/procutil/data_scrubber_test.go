@@ -7,6 +7,8 @@ package procutil
 
 import (
 	"flag"
+	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -106,12 +108,17 @@ func setupSensitiveCmdlines() []testCase {
 		{[]string{"java -1_password 1234"}, []string{"java", "-1_password", "********"}},
 		{[]string{"agent", "1_password:1234"}, []string{"agent", "1_password:********"}},
 		{[]string{"agent 1_password:1234"}, []string{"agent", "1_password:********"}},
+		{[]string{"kubelet", "--manifest-url=https://example.com/pods?sig=1234", "--manifest-url-header=X-Auth-Token:1234"}, []string{"kubelet", "--manifest-url=********", "--manifest-url-header=********"}},
+		{[]string{"kubelet", "--manifest-url", "https://user:1234@example.com/pods"}, []string{"kubelet", "--manifest-url", "********"}},
 	}
 }
 
 func setupInsensitiveCmdlines() []testCase {
 	return []testCase{
 		{[]string{"agent", "-password/123"}, []string{"agent", "-password/123"}},
+		{[]string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}, []string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}},
+		{[]string{"app", "--web-manifest-url=https://example.com/manifest.json"}, []string{"app", "--web-manifest-url=https://example.com/manifest.json"}},
+		{[]string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}, []string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}},
 		{[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"},
 			[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"}},
 		{[]string{":usr:local:bin:bash -c cat :etc:vaultd:secrets:haproxy-crt.pem > :etc:vaultd:secrets:haproxy.pem; echo >> :etc:vaultd:secrets:haproxy.pem; cat :etc:vaultd:secrets:haproxy-key.pem >> :etc:vaultd:secrets:haproxy.pem"},
@@ -423,6 +430,57 @@ func TestScrubWithCache(t *testing.T) {
 	assert.Equal(t, sensible, len(scrubber.scrubbedCmdlines))
 }
 
+// TestScrubProcessCommandRescrub checks that a process whose command line
+// changes under the same pid and create time, as after an exec, is scrubbed
+// again.
+func TestScrubProcessCommandRescrub(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}}
+	for _, tt := range []struct{ cmdline, want []string }{
+		{[]string{"sh", "wrapper.sh"}, []string{"sh", "wrapper.sh"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"mysqld", "--password=hunter2"}, []string{"mysqld", "--password=********"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"echo", "--pass", "word=hunter2"}, []string{"echo", "--pass", "word=hunter2"}},
+		{[]string{"echo", "--password=hunter2"}, []string{"echo", "--password=********"}},
+		{longCmdline("--port=1"), longCmdline("--port=1")},
+		{longCmdline("--password=hunter2"), longCmdline("--password=********")},
+	} {
+		p.Cmdline = tt.cmdline
+		assert.Equal(t, tt.want, scrubber.ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+	}
+}
+
+// TestScrubProcessCommandCacheHit checks that a known command line comes
+// from the cache: only the cache can hide its secret once the patterns go.
+func TestScrubProcessCommandCacheHit(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}, Cmdline: []string{"mysqld", "--user=mysql"}}
+	assert.Equal(t, []string{"mysqld", "--user=mysql"}, scrubber.ScrubProcessCommand(p))
+	p.Cmdline = []string{"mysqld", "--password=hunter2"}
+	want := []string{"mysqld", "--password=********"}
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+	scrubber.SensitivePatterns = nil
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+}
+
+// longCmdline returns a command line of 101 arguments that ends with last.
+func longCmdline(last string) []string {
+	cmdline := []string{"app"}
+	for i := 1; i < 100; i++ {
+		cmdline = append(cmdline, fmt.Sprintf("--opt%d", i))
+	}
+	return append(cmdline, last)
+}
+
+// TestCmdlineSum checks that the sum tells arguments apart where their bytes
+// run together.
+func TestCmdlineSum(t *testing.T) {
+	assert.NotEqual(t, cmdlineSum([]string{"ab", "c"}), cmdlineSum([]string{"a", "bc"}))
+	assert.NotEqual(t, cmdlineSum([]string{"a b"}), cmdlineSum([]string{"a", "b"}))
+	assert.Equal(t, cmdlineSum([]string{"a", "bc"}), cmdlineSum([]string{"a", "bc"}))
+}
+
 func TestWordToFastChecker(t *testing.T) {
 	testEntries := []struct{ in, out string }{
 		{
@@ -550,4 +608,57 @@ func benchmarkWithoutCache(b *testing.B) {
 		}
 	}
 	avoidOptimization = r
+}
+
+// BenchmarkScrubArgs compares scrubArgs with ScrubCommand on the command
+// lines of several arguments in setupTestProcessesForBench, the ones that
+// ScrubProcessCommand passes to scrubArgs on Linux.
+func BenchmarkScrubArgs(b *testing.B) {
+	customSensitiveWords := []string{
+		"*consul_token",
+		"*dd_password",
+		"*blocked_from_yaml",
+	}
+	scrubber := NewDefaultDataScrubber()
+	scrubber.AddCustomSensitiveWords(customSensitiveWords)
+	var cmdlines [][]string
+	for _, p := range setupTestProcessesForBench() {
+		if len(p.Cmdline) > 1 {
+			cmdlines = append(cmdlines, p.Cmdline)
+		}
+	}
+	for _, bm := range []struct {
+		name  string
+		scrub func([]string) ([]string, bool)
+	}{
+		{"ScrubCommand", scrubber.ScrubCommand},
+		{"scrubArgs", scrubber.scrubArgs},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			var r []string
+			for n := 0; n < b.N; n++ {
+				for _, c := range cmdlines {
+					r, _ = bm.scrub(c)
+				}
+			}
+			avoidOptimization = r
+		})
+	}
+}
+
+func TestScrubProcessCommandArguments(t *testing.T) {
+	for i, tt := range []struct{ cmdline, linux, joined []string }{
+		{[]string{"agent --password my pass"}, []string{"agent", "--password", "********", "pass"}, []string{"agent", "--password", "********", "pass"}},
+		{[]string{"agent", "--password=my pass"}, []string{"agent", "--password=********"}, []string{"agent", "--password=********", "pass"}},
+		{[]string{"agent", "--password", "my pass"}, []string{"agent", "--password", "********"}, []string{"agent", "--password", "********", "pass"}},
+	} {
+		p := &Process{Pid: int32(i + 1), Cmdline: tt.cmdline, Stats: &Stats{CreateTime: 1}}
+		want := tt.joined
+		if runtime.GOOS == "linux" {
+			want = tt.linux
+		}
+		assert.Equal(t, want, NewDefaultDataScrubber().ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+		got, _ := NewDefaultDataScrubber().ScrubCommand(tt.cmdline)
+		assert.Equal(t, tt.joined, got, "ScrubCommand(%q)", tt.cmdline)
+	}
 }

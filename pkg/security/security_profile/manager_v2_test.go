@@ -46,6 +46,7 @@ import (
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -72,9 +73,12 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
-	for i := 0; i < nodeCount; i++ {
+	imageTagID := p.ActivityTree.GetOrInsertImageTag("v1")
+	for range nodeCount {
+		nodeBase := activity_tree.NewNodeBase()
+		nodeBase.AppendImageTagID(imageTagID, time.Now())
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
-			NodeBase: activity_tree.NewNodeBase(),
+			NodeBase: nodeBase,
 			Process: activity_tree.ProcessInfo{
 				FileEvent: model.FileEvent{
 					PathnameStr: "/usr/bin/proc",
@@ -143,11 +147,10 @@ func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 
 	maxSize := 1 << 20
 	m := &ManagerV2{
-		statsdClient:         &statsd.NoOpClient{},
-		resolvers:            &resolvers.EBPFResolvers{CGroupResolver: cgr},
-		profiles:             make(map[cgroupModel.WorkloadSelector]*profile.Profile),
-		evictionRuns:         atomic.NewUint64(0),
-		evictionNodesEvicted: atomic.NewUint64(0),
+		statsdClient: &statsd.NoOpClient{},
+		resolvers:    &resolvers.EBPFResolvers{CGroupResolver: cgr},
+		profiles:     make(map[cgroupModel.WorkloadSelector]*profile.Profile),
+		evictionRuns: atomic.NewUint64(0),
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
 				SecurityProfileNodeEvictionTimeout: time.Hour,
@@ -183,34 +186,62 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.sampleRefreshReceived = atomic.NewUint64(0)
 		m.sampleRefreshHits = atomic.NewUint64(0)
 		m.sampleRefreshMisses = atomic.NewUint64(0)
+		m.agentOpensSkipped = atomic.NewUint64(0)
 		m.tagResolutionEventsDropped = atomic.NewUint64(0)
 		m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 		m.tagResolutionCappedTotal = atomic.NewUint64(0)
-		m.cleanupProfilesRemoved = atomic.NewUint64(0)
 		m.evictionRuns = atomic.NewUint64(0)
-		m.evictionNodesEvicted = atomic.NewUint64(0)
 		return m, recorder
 	}
 
-	t.Run("counts enabled and disabled profiles per image", func(t *testing.T) {
+	t.Run("counts one workload profile per image tag", func(t *testing.T) {
 		m, recorder := newManager()
 		enabled := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}))
+		enabled.EnsureVersion("7.2", nil, 10)
+		enabled.EnsureVersion("7.4", nil, 10)
 		disabled := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}))
+		disabled.EnsureVersion("1.0", nil, 10)
 		disabled.Disable()
+		// a security profile without any version holds no workload profile
+		empty := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/empty", Tag: "*"}))
 		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}] = enabled
 		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}] = disabled
+		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/empty", Tag: "*"}] = empty
 
 		require.NoError(t, m.SendStats())
 
 		got := map[string]float64{}
-		for i, tags := range recorder.tags[metrics.MetricSecurityProfileProfiles] {
-			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
+		for i, tags := range recorder.tags[metrics.MetricWorkloadProfileProfiles] {
+			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricWorkloadProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app":    1,
-			"profile_image_name:gcr.io/org/worker": 1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:7.2,status:enabled":     1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:7.4,status:enabled":     1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:1.0,status:disabled": 1,
 		}, got, "the short image tag is left off when the profile has not learned it")
+	})
+
+	t.Run("sends the profiles deleted from the local storage", func(t *testing.T) {
+		m, recorder := newManager()
+		dir := t.TempDir()
+		localStorage, err := storage.NewDirectory(dir, 1)
+		require.NoError(t, err)
+		m.localStorage = localStorage
+		request := config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir)
+		for _, image := range []string{"gcr.io/org/app", "gcr.io/org/worker"} {
+			p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: image, Tag: "*"}))
+			p.Metadata.Name = "profile-" + filepath.Base(image)
+			raw, err := p.Encode(config.Profile)
+			require.NoError(t, err)
+			require.NoError(t, localStorage.Persist(request, p, raw))
+		}
+
+		require.NoError(t, m.SendStats())
+
+		require.Len(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted], 1, "the second profile evicts the first one")
+		assert.ElementsMatch(t, []string{"reason:max_profiles", "profile_image_name:gcr.io/org/app", "profile_image_tag:*"},
+			recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted][0])
 	})
 
 	t.Run("adds the short image stored on the profile", func(t *testing.T) {
@@ -225,30 +256,28 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 
 		// a profile that never saw a short_image tag has none
 		orphanSelector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}
-		m.profiles[orphanSelector] = profile.New(profile.WithWorkloadSelector(orphanSelector))
+		orphan := profile.New(profile.WithWorkloadSelector(orphanSelector))
+		orphan.EnsureVersion("v1", nil, 10)
+		m.profiles[orphanSelector] = orphan
 
 		require.NoError(t, m.SendStats())
 
 		got := map[string]float64{}
-		for i, tags := range recorder.tags[metrics.MetricSecurityProfileProfiles] {
-			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
+		for i, tags := range recorder.tags[metrics.MetricWorkloadProfileProfiles] {
+			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricWorkloadProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app,profile_short_image:app": 1,
-			"profile_image_name:gcr.io/org/worker":                      1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:v1,status:disabled,profile_short_image:app": 1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:v1,status:enabled":                       1,
 		}, got)
-		assert.Equal(t, [][]string{{
-			"profile_image_name:gcr.io/org/app",
-			"profile_image_tag:*",
-			"profile_short_image:app",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2DisabledProfiles])
 
 		gotSize := map[string]struct{}{}
 		for _, tags := range recorder.tags[metrics.MetricSecurityProfileV2ProfileSize] {
 			gotSize[strings.Join(tags, ",")] = struct{}{}
 		}
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,profile_short_image:app")
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram")
+		// Every tracked profile carries its status on the RAM series, disabled ones included.
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,status:disabled,profile_short_image:app")
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram,status:enabled")
 	})
 
 	t.Run("disk series of an untracked profile uses the stored short image", func(t *testing.T) {
@@ -272,21 +301,31 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		}}, recorder.tags[metrics.MetricSecurityProfileV2ProfileSize])
 	})
 
-	t.Run("reports zero when no profile is tracked", func(t *testing.T) {
+	t.Run("reports zero when no workload profile is tracked", func(t *testing.T) {
 		m, recorder := newManager()
+		// a tracked security profile without any version still counts as zero workload profile
+		m.profiles[testSelector] = profile.New(profile.WithWorkloadSelector(testSelector))
 
 		require.NoError(t, m.SendStats())
 
-		assert.Equal(t, []float64{0}, recorder.values[metrics.MetricSecurityProfileProfiles])
-		assert.Equal(t, [][]string{{}}, recorder.tags[metrics.MetricSecurityProfileProfiles])
+		assert.Equal(t, []float64{0}, recorder.values[metrics.MetricWorkloadProfileProfiles])
+		assert.Equal(t, [][]string{{}}, recorder.tags[metrics.MetricWorkloadProfileProfiles])
 	})
 }
 
+// TestManagerV2_shouldSendAnomalyDetection checks that each image tag of an image has its own waiting period.
+//
+//	security profile    image
+//	├─ header v1    first seen start
+//	└─ header v2    first seen start + 1h
 func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 	start := time.Now()
-	withStart := func() *profile.Profile {
-		p := profile.New()
-		p.Metadata = mtdt.Metadata{Start: start}
+	twoVersions := func() *profile.Profile {
+		p := profile.New(profile.WithObservedRollups())
+		p.EnsureVersion("v1", nil, 10)
+		p.EnsureVersion("v2", nil, 10)
+		p.RecordVersionSeen("v1", start)
+		p.RecordVersionSeen("v2", start.Add(time.Hour))
 		return p
 	}
 	timeBased := func(period time.Duration) *ManagerV2 {
@@ -296,43 +335,54 @@ func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 		}}}
 	}
 
-	t.Run("default withholds until the profile has been persisted", func(t *testing.T) {
-		p := withStart()
+	t.Run("default withholds each version until a send carried it", func(t *testing.T) {
+		p := twoVersions()
 		m := &ManagerV2{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{}}}
-		assert.False(t, m.shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start))
+		p.MarkVersionsSent(p.VersionRefs("v1"))
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "a send that didn't carry v2 doesn't end its waiting period")
 		p.SetHasAlreadyBeenSent()
-		assert.True(t, m.shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "the waiting period of v2 doesn't follow the profile")
 	})
 
-	t.Run("time-based with a zero period sends as soon as the profile starts", func(t *testing.T) {
-		p := withStart()
-		assert.True(t, timeBased(0).shouldSendAnomalyDetection(p, start))
-		assert.False(t, p.HasAlreadyBeenSent(), "time-based stabilization does not depend on persistence")
+	t.Run("the send of a profile carries the versions that saw an event", func(t *testing.T) {
+		p := twoVersions()
+		p.EnsureVersion("v3", nil, 10)
+		p.Lock()
+		var seen []string
+		for _, version := range p.SeenVersionsLocked() {
+			seen = append(seen, version.ImageTag)
+		}
+		p.Unlock()
+		assert.ElementsMatch(t, []string{"v1", "v2"}, seen)
 	})
 
-	t.Run("time-based waits for the configured period after the profile starts", func(t *testing.T) {
-		p := withStart()
+	t.Run("time-based with a zero period sends as soon as the version saw an event", func(t *testing.T) {
+		p := twoVersions()
+		assert.True(t, timeBased(0).shouldSendAnomalyDetection(p, "v1", start))
+		assert.False(t, p.HasVersionBeenSent("v1"), "time-based stabilization does not depend on persistence")
+	})
+
+	t.Run("time-based waits for the configured period after the first event of each version", func(t *testing.T) {
+		p := twoVersions()
 		m := timeBased(time.Hour)
-		assert.False(t, m.shouldSendAnomalyDetection(p, start))
-		assert.False(t, m.shouldSendAnomalyDetection(p, start.Add(time.Hour-time.Nanosecond)))
-		assert.True(t, m.shouldSendAnomalyDetection(p, start.Add(time.Hour)))
-	})
-
-	t.Run("time-based anchors on the persisted start, not the in-memory creation time", func(t *testing.T) {
-		p := withStart()
-		p.Metadata.Start = start.Add(-time.Hour)
-		assert.True(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start.Add(time.Hour-time.Nanosecond)))
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start.Add(time.Hour)))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start.Add(time.Hour)), "v2 starts its own waiting period with its first event")
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v2", start.Add(2*time.Hour)))
 	})
 
 	t.Run("time-based keeps withholding when the clock jumps backward", func(t *testing.T) {
-		p := withStart()
-		assert.False(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, start.Add(-time.Hour)))
+		p := twoVersions()
+		assert.False(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, "v1", start.Add(-time.Hour)))
 	})
 
-	t.Run("time-based with an unset start sends immediately", func(t *testing.T) {
-		p := profile.New()
-		require.True(t, p.Metadata.Start.IsZero())
-		assert.True(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, time.Now()))
+	t.Run("a version that saw no event is still waiting", func(t *testing.T) {
+		p := twoVersions()
+		p.EnsureVersion("v3", nil, 10)
+		assert.False(t, timeBased(0).shouldSendAnomalyDetection(p, "v3", start))
+		assert.False(t, timeBased(0).shouldSendAnomalyDetection(p, "unknown", start))
 	})
 }
 
@@ -446,6 +496,7 @@ func newTestManagerV2(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookie
 		sampleRefreshReceived: atomic.NewUint64(0),
 		sampleRefreshHits:     atomic.NewUint64(0),
 		sampleRefreshMisses:   atomic.NewUint64(0),
+		agentOpensSkipped:     atomic.NewUint64(0),
 	}
 	return m, cookieMap
 }
@@ -527,6 +578,25 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 		assert.False(t, cookieMap.Contains(uint64(2)))
 	})
 
+	// the image tag of the cookie left the tree (version evicted, or profile disabled), while its process node still
+	// holds another image tag
+	t.Run("image_tag_gone_from_tree_removes_cookie", func(t *testing.T) {
+		m, cookieMap := newTestManagerV2(t)
+		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
+		processNode := &activity_tree.ProcessNode{}
+		processNode.NodeBase = activity_tree.NewNodeBase()
+		processNode.AppendImageTagID(prof.ActivityTree.GetOrInsertImageTag("v2"), time.Now())
+
+		cookieMap.Add(uint64(4), sampleCookieEntry{
+			profile:     prof,
+			processNode: processNode,
+			imageTag:    "v1",
+		})
+
+		m.HandleSampleRefresh(4)
+		assert.False(t, cookieMap.Contains(uint64(4)), "the cookie of an image tag gone from the tree is released")
+	})
+
 	t.Run("empty_seen_map_removes_cookie", func(t *testing.T) {
 		m, cookieMap := newTestManagerV2(t)
 		prof := profile.New()
@@ -595,11 +665,12 @@ func (fh *monotonicFieldHandlers) ResolveEventTime(ev *model.Event, _ *model.Bas
 	return ev.Timestamp
 }
 
-// gaugeRecorder records the values and tags sent through Gauge.
+// gaugeRecorder records the values and tags sent through Gauge and Count, keyed by metric name.
 type gaugeRecorder struct {
 	statsd.NoOpClient
-	values map[string][]float64
-	tags   map[string][][]string
+	values    map[string][]float64
+	tags      map[string][][]string
+	countTags map[string][][]string
 }
 
 func (r *gaugeRecorder) Gauge(name string, value float64, tags []string, _ float64) error {
@@ -608,19 +679,16 @@ func (r *gaugeRecorder) Gauge(name string, value float64, tags []string, _ float
 	return nil
 }
 
-// distributionRecorder records the values sent through Distribution.
-type distributionRecorder struct {
-	statsd.NoOpClient
-	values map[string][]float64
-}
-
-func (r *distributionRecorder) Distribution(name string, value float64, _ []string, _ float64) error {
-	r.values[name] = append(r.values[name], value)
-	return nil
+func (r *gaugeRecorder) Count(name string, value int64, tags []string, rate float64) error {
+	if r.countTags == nil {
+		r.countTags = map[string][][]string{}
+	}
+	r.countTags[name] = append(r.countTags[name], tags)
+	return r.Gauge(name, float64(value), tags, rate)
 }
 
 func TestManagerV2_queueEventForTagResolution_resolvesTimestampFirst(t *testing.T) {
-	recorder := &distributionRecorder{values: map[string][]float64{}}
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m := &ManagerV2{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
 			SecurityProfileV2TagResolutionMaxPendingEvents:          100,
@@ -699,7 +767,7 @@ func (f *fakeContainerTagger) GlobalTags(_ types.TagCardinality) ([]string, erro
 // newInsertionTestManagerV2 builds a ManagerV2 able to insert events in profiles: profiles and anomaly
 // detection are enabled, and anomalies are sent as soon as a profile starts. The returned slice collects the
 // events sent as anomalies.
-func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
+func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)
@@ -732,6 +800,7 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 				SecurityProfileV2EventTypes:                             []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType},
 				SecurityProfileV2MaxDumpSize:                            func() int { return maxSize },
 				SecurityProfileV2ProfileReportingDelayTimeBased:         true,
+				SecurityProfileV2AnomalyDetectionPerImageTag:            true,
 				SecurityProfileDNSMatchMaxDepth:                         3,
 				SecurityProfileCleanupDelay:                             time.Minute,
 				SecurityProfileV2TagResolutionMaxPendingEvents:          100,
@@ -762,7 +831,7 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 		sampleRefreshReceived:     atomic.NewUint64(0),
 		sampleRefreshHits:         atomic.NewUint64(0),
 		sampleRefreshMisses:       atomic.NewUint64(0),
-		cleanupProfilesRemoved:    atomic.NewUint64(0),
+		agentOpensSkipped:         atomic.NewUint64(0),
 		imageExcluder:             imgExcluder,
 		sendAnomalyDetection: func(event *model.Event) {
 			anomalies = append(anomalies, event)
@@ -849,8 +918,9 @@ func findTestEventNodeIn(nodes []*activity_tree.ProcessNode, eventType model.Eve
 				}
 			}
 		case model.DNSEventType:
-			if dns, ok := pn.DNSNames[variant+"-domain.org"]; ok {
-				return &dns.NodeBase
+			if dns, ok := pn.DNSNames[variant+"-domain.org"]; ok && len(dns.Requests) > 0 {
+				// the node of a DNS event is its request
+				return &dns.Requests[0].NodeBase
 			}
 		case model.BindEventType, model.ConnectEventType:
 			for _, sock := range pn.Sockets {
@@ -1103,7 +1173,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.NotNil(t, p)
 				assert.NotNil(t, findTestEventNode(p, eventType, "known"), "the activity should still be learned")
 
-				p.SetHasAlreadyBeenSent()
+				p.MarkVersionsSent(p.VersionRefs("v1"))
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies, "an activity learned before the first persistence shouldn't trigger an anomaly")
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "new"))
@@ -1147,18 +1217,75 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.True(t, ok)
 				assert.True(t, lastSent.Equal(start), "a suppressed occurrence shouldn't move lastAnomalySent")
 
+				v1ID := p.ActivityTree.GetImageTagID("v1")
 				otherTag := newTestEventV2(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
-				assert.Len(t, *anomalies, 1, "the event cooldown belongs to the activity node and is shared by every tag of the image")
+				assert.Len(t, *anomalies, 2, "v2 didn't have the activity yet: it reports its own anomaly, whatever the cooldown of v1")
+				v2ID := p.ActivityTree.GetImageTagID("v2")
+				require.NotZero(t, v2ID)
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v2ID)
+				require.True(t, ok)
+				assert.True(t, lastSent.Equal(otherTag.Timestamp))
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v1ID)
+				require.True(t, ok)
+				assert.True(t, lastSent.Equal(start), "the anomaly of v2 doesn't move the cooldown of v1")
+
+				otherTagAgain := newTestEventV2(eventType, "v2", "known")
+				otherTagAgain.Timestamp = start.Add(75 * time.Minute)
+				m.onEventTagsResolved(otherTagAgain)
+				assert.Len(t, *anomalies, 2, "the cooldown of v1 has elapsed, but v2 is within its own cooldown: no anomaly for v2")
 
 				later := newTestEventV2(eventType, "v1", "known")
 				later.Timestamp = start.Add(2 * time.Hour)
 				m.onEventTagsResolved(later)
-				assert.Len(t, *anomalies, 2, "an activity re-seen after the event cooldown should trigger an anomaly")
-				lastSent, ok = node.GetLastAnomalySent()
+				assert.Len(t, *anomalies, 3, "an activity re-seen after the event cooldown should trigger an anomaly")
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v1ID)
 				require.True(t, ok)
 				assert.True(t, lastSent.Equal(later.Timestamp))
+			})
+
+			t.Run("per image name, an activity another image tag has is not new", func(t *testing.T) {
+				m, anomalies := newInsertionTestManagerV2(t)
+				m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag = false
+				m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Hour
+
+				start := time.Now()
+				first := newTestEventV2(eventType, "v1", "known")
+				first.Timestamp = start
+				m.onEventTagsResolved(first)
+				require.Len(t, *anomalies, 1)
+
+				otherTag := newTestEventV2(eventType, "v2", "known")
+				otherTag.Timestamp = start.Add(30 * time.Minute)
+				m.onEventTagsResolved(otherTag)
+				assert.Len(t, *anomalies, 1, "the image already has the activity: it isn't new for v2")
+
+				otherNew := newTestEventV2(eventType, "v2", "new")
+				otherNew.Timestamp = start.Add(30 * time.Minute)
+				m.onEventTagsResolved(otherNew)
+				assert.Len(t, *anomalies, 2, "an activity no image tag had is new")
+			})
+
+			t.Run("each image tag has its own waiting period", func(t *testing.T) {
+				m, anomalies := newInsertionTestManagerV2(t)
+				m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+
+				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				p := m.profiles[testSelector]
+				require.NotNil(t, p)
+				p.MarkVersionsSent(p.VersionRefs("v1"))
+
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				assert.Empty(t, *anomalies, "v2 is in its waiting period, although the one of v1 is over")
+				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "other"))
+				assert.Len(t, *anomalies, 1, "v1 is out of its waiting period")
+
+				p.MarkVersionsSent(p.VersionRefs("v2"))
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "known"))
+				assert.Len(t, *anomalies, 2, "out of its waiting period, v2 reports the activity it didn't have yet")
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				assert.Len(t, *anomalies, 2, "v2 learned the activity during its waiting period")
 			})
 		})
 	}
@@ -1282,15 +1409,17 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 	lastSent, ok := survivor.GetLastAnomalySent()
 	require.True(t, ok, "the cooldown should be recorded on the surviving node")
 	assert.True(t, lastSent.Equal(start))
-	assert.Contains(t, m.cooldownExpiries, survivor, "the cooldown expiry should be scheduled on the surviving node")
-	assert.NotContains(t, m.cooldownExpiries, folded)
+	assert.Contains(t, m.cooldownExpiries[survivor], "v1", "the cooldown expiry should be scheduled on the surviving node")
+	_, tracked := m.cooldownExpiries[folded]
+	assert.False(t, tracked)
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(30*time.Minute)))
 	assert.Len(t, *anomalies, 1, "the merged activity re-seen within the event cooldown shouldn't trigger an anomaly")
 
 	m.expireCooldowns(start.Add(cooldown + time.Minute))
 	assert.False(t, m.sampleCookieMap.Contains(racing.Open.SampleCookie), "the expiry should release the retargeted cookie of the racing event")
-	assert.NotContains(t, m.cooldownExpiries, survivor)
+	_, tracked = m.cooldownExpiries[survivor]
+	assert.False(t, tracked, "a node without any running cooldown leaves the expiries")
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(2*time.Hour)))
 	m.onEventTagsResolved(open("sess-aaa", start.Add(2*time.Hour+time.Minute)))
@@ -1354,8 +1483,12 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := newInsertionTestManagerV2(t)
 			m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
+			recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+			m.statsdClient = recorder
 
 			p := profile.New(profile.WithWorkloadSelector(testSelector))
+			p.EnsureVersion("v1", nil, 10)
+			p.EnsureVersion("v2", nil, 10)
 			if tt.hasInstance {
 				p.Instances = append(p.Instances, newInstance())
 			}
@@ -1368,7 +1501,22 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			assert.Equal(t, !tt.expectRemoved, present)
 			if tt.expectRemoved {
 				assert.NotContains(t, m.pendingProfileRemovals, testSelector)
-				assert.Equal(t, uint64(1), m.cleanupProfilesRemoved.Load())
+				// One removal per workload profile, tagged with its image tag and the status of the removed profile
+				// (enabled: profile.New default).
+				assert.Equal(t, []float64{1, 1}, recorder.values[metrics.MetricWorkloadProfileRemoved])
+				assert.ElementsMatch(t, [][]string{{
+					"profile_image_name:" + testSelector.Image,
+					"profile_image_tag:v1",
+					"reason:cleanup",
+					"status:enabled",
+				}, {
+					"profile_image_name:" + testSelector.Image,
+					"profile_image_tag:v2",
+					"reason:cleanup",
+					"status:enabled",
+				}}, recorder.tags[metrics.MetricWorkloadProfileRemoved])
+			} else {
+				assert.Empty(t, recorder.values[metrics.MetricWorkloadProfileRemoved])
 			}
 		})
 	}
@@ -1595,7 +1743,7 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	const maxPendingPerCgroup = 4
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, 100)
 
-	for i := 0; i < maxPendingPerCgroup+10; i++ {
+	for range maxPendingPerCgroup + 10 {
 		m.ProcessEvent(newUntaggedTestEventV2(0))
 	}
 	m.ProcessEvent(newUntaggedTestEventV2(1))
@@ -1609,6 +1757,64 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	assert.Zero(t, m.tagResolutionCappedTotal.Load())
 }
 
+// TestManagerV2_ProcessEvent_skipsAgentOpens checks that the opens that the scanners of the Agent
+// make in its own pod or container, and that reach system-probe only for profiling, stay out of
+// the profiles, while the opens that rules approve, their other events, and the opens of a binary
+// at the path of the Agent in another container still reach them.
+func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
+	agentPath := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+	atAgentPath := func(event *model.Event) *model.Event {
+		event.ProcessContext.Process.FileEvent.PathnameStr = agentPath
+		return event
+	}
+	sampled := func(event *model.Event) *model.Event {
+		event.Open.SampleCookie = 1
+		event.Flags |= model.EventFlagsSavedByAD
+		return event
+	}
+
+	m := newTagResolutionTestManagerV2(t, 4, 100)
+	agentOpen := sampled(atAgentPath(newUntaggedTestEventV2(0)))
+	m.agentWorkload = newAgentWorkload("", agentOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentOpen)
+	m.ProcessEvent(sampled(newUntaggedTestEventV2(1)))
+	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEventV2(2))))
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(2))
+	assert.EqualValues(t, 1, m.agentOpensSkipped.Load())
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	m.agentWorkload = newAgentWorkload(agentPodUID, "")
+	for i, pod := range []string{agentPodUID, "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6"} {
+		event := sampled(atAgentPath(newUntaggedTestEventV2(i)))
+		event.ProcessContext.Process.ContainerContext.PodUID = pod
+		m.ProcessEvent(event)
+	}
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "a sampled open of the agent in its pod")
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1), "a sampled open at the path of the agent in another pod")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	approvedOpen := atAgentPath(newUntaggedTestEventV2(0))
+	m.agentWorkload = newAgentWorkload("", approvedOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(approvedOpen)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an open that a rule approved stays in the profile")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	agentExec := newTestEventV2(model.ExecEventType, "v1", "new")
+	agentExec.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(untaggedTestCGroupID(0))
+	agentExec.ProcessContext.Process.ContainerContext.Tags = nil
+	agentExec.ProcessContext.Process.CGroup.CGroupID = untaggedTestCGroupID(0)
+	agentExec = sampled(atAgentPath(agentExec))
+	m.agentWorkload = newAgentWorkload("", agentExec.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentExec)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an exec of the agent stays in its profile")
+}
+
 func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	const (
 		maxPendingPerCgroup = 4
@@ -1617,8 +1823,8 @@ func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, maxPending)
 
 	fullCgroups := maxPending / maxPendingPerCgroup
-	for c := 0; c < fullCgroups; c++ {
-		for i := 0; i < maxPendingPerCgroup; i++ {
+	for c := range fullCgroups {
+		for range maxPendingPerCgroup {
 			m.ProcessEvent(newUntaggedTestEventV2(c))
 		}
 	}
@@ -2205,7 +2411,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 
 	// fullBaseSize is the profile size once every base namespace mount is seeded
 	refManager, ref, refWorkload, refEv := newSeedingTest(t, 1<<30, false)
-	refManager.seedMountsForWorkload(ref, refWorkload, refEv)
+	refManager.seedMountsForWorkload(ref, refWorkload, refEv, wpEventImageTag(refEv))
 	require.Len(t, ref.ActivityTree.Mounts, mountCount)
 	fullBaseSize := ref.ComputeHeapSize()
 
@@ -2213,7 +2419,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 		maxSize := int(fullBaseSize / 2)
 		m, p, workload, ev := newSeedingTest(t, maxSize, false)
 
-		m.seedMountsForWorkload(p, workload, ev)
+		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
 		assert.Greater(t, len(p.ActivityTree.Mounts), 1)
 		assert.Less(t, len(p.ActivityTree.Mounts), mountCount, "seeding should stop once the profile reaches the max size")
 		assert.GreaterOrEqual(t, p.ComputeHeapSize(), int64(maxSize))
@@ -2231,7 +2437,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 	t.Run("foreign namespace is not seeded once the base namespace reached the max size", func(t *testing.T) {
 		m, p, workload, ev := newSeedingTest(t, int(fullBaseSize), true)
 
-		m.seedMountsForWorkload(p, workload, ev)
+		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
 		assert.Len(t, p.ActivityTree.Mounts, mountCount)
 		for _, mn := range p.ActivityTree.Mounts {
 			assert.True(t, mn.InBaseNamespace, "no foreign namespace mount should be seeded past the max size: %s", mn.MountPoint)
@@ -2593,7 +2799,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				ev := newTestEventV2(model.ExecEventType, "v1", "known")
 				if i%2 == 1 {
 					ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(secondContainerID)
@@ -2603,14 +2809,14 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for range 20 {
 				_, err := m.ListActivityDumps(&api.ActivityDumpListParams{})
 				assert.NoError(t, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				_, err := m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: testContainerID})
 				assert.NoError(t, err)
 			}
@@ -2633,7 +2839,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		m.sampleMaps = map[model.EventType]*ebpf.Map{
 			model.FileOpenEventType: nil,
 		}
-		m.cooldownExpiries = make(map[*activity_tree.NodeBase]*cooldownExpiry)
+		m.cooldownExpiries = make(map[*activity_tree.NodeBase]map[string]*cooldownExpiry)
 		return m, cookieMap
 	}
 
@@ -2650,12 +2856,12 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		n2 := newNode(t0, 2, cookieMap)
 		n3 := newNode(t0.Add(20*time.Second), 3, cookieMap)
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{n1, n2, n3}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n1, n2, n3}, t0)
 		require.Len(t, m.cooldownExpiryHeap, 3)
 
 		// Reschedule n2 after n3
 		n2.RecordAnomalySent(t0.Add(30 * time.Second))
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
 		require.Len(t, m.cooldownExpiryHeap, 3)
 		assert.Same(t, n1, m.cooldownExpiryHeap[0].node)
 
@@ -2693,12 +2899,277 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		other := newNode(t0.Add(10*time.Second), 2, cookieMap)
 		cookieMap.Add(1, sampleCookieEntry{profile: prof, eventNodeBase: from})
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{from, other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{from, other}, t0)
 		m.retargetSampleCookies(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{from: &to})
 
-		assert.NotContains(t, m.cooldownExpiries, from)
-		assert.Contains(t, m.cooldownExpiries, &to)
+		_, tracked := m.cooldownExpiries[from]
+		assert.False(t, tracked)
+		assert.Contains(t, m.cooldownExpiries[&to], "")
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+
+	t.Run("retargets every image tag of a folded node", func(t *testing.T) {
+		m, cookieMap := newManager(t)
+		prof := profile.New()
+		require.Equal(t, uint64(1), prof.ActivityTree.GetOrInsertImageTag("v1"))
+		require.Equal(t, uint64(2), prof.ActivityTree.GetOrInsertImageTag("v2"))
+		from := activity_tree.NewNodeBase()
+		from.AppendImageTagID(1, t0)
+		from.AppendImageTagID(2, t0)
+		from.RecordAnomalySentForImageTag(1, t0)
+		from.RecordAnomalySentForImageTag(2, t0.Add(10*time.Second))
+		to := activity_tree.NewNodeBase()
+		to.AppendImageTagID(1, t0)
+		to.AppendImageTagID(2, t0)
+		to.RecordAnomalySentForImageTag(1, t0)
+		to.RecordAnomalySentForImageTag(2, t0.Add(10*time.Second))
+		other := newNode(t0, 3, cookieMap)
+
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{&from}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v2", 2, []*activity_tree.NodeBase{&from}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{other}, t0)
+		require.Len(t, m.cooldownExpiries[&from], 2)
+
+		m.retargetCooldownExpiries(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{&from: &to})
+
+		_, tracked := m.cooldownExpiries[&from]
+		assert.False(t, tracked, "the folded node leaves the expiries")
+		assert.Len(t, m.cooldownExpiries[&to], 2, "both image tags move to the absorbing node")
+		assert.Contains(t, m.cooldownExpiries[other], "", "the expiry of another node is untouched")
+		assert.Len(t, m.cooldownExpiryHeap, 3)
+	})
+}
+
+// wpEventImageTag returns the image tag of an event, with the latest fallback.
+func wpEventImageTag(event *model.Event) string {
+	imageTag, _ := eventImageTag(event)
+	return imageTag
+}
+
+func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
+	// A process node holding the given image tags, last seen at the given time.
+	addNode := func(p *profile.Profile, seen time.Time, imageTags ...string) {
+		pn := &activity_tree.ProcessNode{NodeBase: activity_tree.NewNodeBase()}
+		pn.Process.FileEvent.PathnameStr = "/bin/app"
+		for _, tag := range imageTags {
+			pn.AppendImageTagID(p.ActivityTree.GetOrInsertImageTag(tag), seen)
+		}
+		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, pn)
+	}
+
+	t.Run("timeout counts (node, tag) entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
+		m.evictionRuns = atomic.NewUint64(0)
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		// one node holding two image tags, both last seen two hours ago: one entry per workload profile
+		addNode(p, time.Now().Add(-2*time.Hour), "v1", "v2")
+		m.profiles[selector] = p
+
+		m.evictUnusedNodes()
+
+		assert.Equal(t, []float64{1, 1}, recorder.values[metrics.MetricWorkloadProfileNodesEvicted])
+		assert.ElementsMatch(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v1",
+			"reason:timeout",
+		}, {
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v2",
+			"reason:timeout",
+		}}, recorder.tags[metrics.MetricWorkloadProfileNodesEvicted])
+	})
+
+	t.Run("too_many_tags counts evicted tag entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		p.PrepareNewVersion("v1", nil, 2, 1)
+		p.PrepareNewVersion("v2", nil, 2, 2)
+		// one node holding both tags: v1 is the least recently seen version, so its one entry is evicted
+		addNode(p, time.Now(), "v1", "v2")
+
+		m.ensureVersionContext(p, selector, "v3", nil)
+
+		assert.Equal(t, []float64{1}, recorder.values[metrics.MetricWorkloadProfileNodesEvicted])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v1",
+			"reason:too_many_tags",
+		}}, recorder.tags[metrics.MetricWorkloadProfileNodesEvicted])
+		// the workload profile of v1 leaves, the one of v3 arrives
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v1",
+			"reason:max_image_tags",
+			"status:enabled",
+		}}, recorder.tags[metrics.MetricWorkloadProfileRemoved])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v3",
+			"source:runtime",
+			"status:enabled",
+		}}, recorder.tags[metrics.MetricWorkloadProfileCreated])
+
+		recorder.tags = map[string][][]string{}
+		m.ensureVersionContext(p, selector, "v3", nil)
+		assert.Empty(t, recorder.tags, "a version already tracked is neither created nor evicting again")
+	})
+}
+
+func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes:                             []model.EventType{model.FileOpenEventType},
+			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
+			SecurityProfileV2TagResolutionMaxPendingEvents:          1000,
+		},
+	}
+	m.profilePendingEvents = make(map[containerutils.CGroupID]*pendingProfile)
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	t0 := time.Now()
+	newEvt := func(cg containerutils.CGroupID, ts time.Time) *model.Event {
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.Timestamp = ts
+		ev.ProcessContext.Process.CGroup.CGroupID = cg
+		return ev
+	}
+
+	// stale_timeout: 2 queued + 1 triggering (at +11s) + 1 subsequent (at +12s) = 4
+	m.queueEventForTagResolution(newEvt("cg-stale", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(11*time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(12*time.Second)), em)
+
+	// cgroup_expired: 2 queued, purged at +61s
+	m.queueEventForTagResolution(newEvt("cg-expired", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-expired", t0.Add(time.Second)), em)
+	m.purgeStalePendingEvents(t0.Add(61 * time.Second))
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2TagResolutionEventsDropped] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2TagResolutionEventsDropped][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,reason:stale_timeout": 4,
+		"reason:cgroup_expired":                               2,
+	}, got)
+}
+
+func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
+		},
+	}
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	em.eventsImmediate.Add(3)
+	em.eventsDelayed.Add(2)
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2EventsReceived] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2EventsReceived][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,resolution:immediate": 3,
+		"source:runtime,event_type:open,resolution:delayed":   2,
+	}, got)
+}
+
+// The workload profile of an image tag is counted once in workload_profile.created when its version is created:
+// source:runtime when the first event of the image tag creates it, source:disk for each version of a security profile
+// reloaded from the local storage. A version already tracked isn't counted again.
+func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	metric := metrics.MetricWorkloadProfileCreated
+	created := func() []string {
+		var got []string
+		for _, tags := range recorder.tags[metric] {
+			var imageTag, source string
+			for _, tag := range tags {
+				if v, ok := strings.CutPrefix(tag, "profile_image_tag:"); ok {
+					imageTag = v
+				}
+				if v, ok := strings.CutPrefix(tag, "source:"); ok {
+					source = v
+				}
+			}
+			assert.Contains(t, tags, "profile_image_name:"+testImageName)
+			got = append(got, imageTag+"/"+source)
+		}
+		return got
+	}
+
+	first := newTestEventV2(model.ExecEventType, "v1", "known")
+	first.ProcessCacheEntry.ContainerContext.Tags = append(first.ProcessCacheEntry.ContainerContext.Tags, "short_image:app")
+	p, inserted, _ := m.insertEventIntoProfile(first)
+	require.True(t, inserted)
+	require.NotNil(t, p)
+	assert.Equal(t, []string{"v1/runtime"}, created(), "the first event of v1 creates its workload profile")
+	assert.Contains(t, recorder.tags[metric][0], "profile_short_image:app", "the short image of the first event is known when its workload profile is created")
+
+	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+	assert.Equal(t, []string{"v1/runtime"}, created(), "a workload profile already tracked isn't counted again")
+
+	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v2", "known"))
+	assert.Equal(t, []string{"v1/runtime", "v2/runtime"}, created(), "a new image tag of the same image is a new workload profile")
+
+	encoded, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, encoded))
+	delete(m.profiles, testSelector)
+	recorder.tags = map[string][][]string{}
+
+	reloaded, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	require.NotNil(t, reloaded)
+	require.NotSame(t, p, reloaded)
+	assert.ElementsMatch(t, []string{"v1/disk", "v2/disk"}, created(), "each version reloaded from the local storage is counted as disk")
 }

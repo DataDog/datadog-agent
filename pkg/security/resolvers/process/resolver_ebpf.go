@@ -667,8 +667,7 @@ func (p *EBPFResolver) AddExecEntry(event *model.Event, cgroupContext model.CGro
 
 	var err error
 	if err := p.resolveNewProcessCacheEntry(event.ProcessCacheEntry); err != nil {
-		var errResolution *spath.ErrPathResolution
-		if errors.As(err, &errResolution) {
+		if _, ok := errors.AsType[*spath.ErrPathResolution](err); ok {
 			event.SetPathResolutionError(&event.ProcessCacheEntry.FileEvent, err)
 		}
 	} else {

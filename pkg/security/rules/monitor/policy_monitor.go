@@ -493,8 +493,7 @@ func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err 
 	actionErrors := make(map[*rules.ActionDefinition]error)
 	if err != nil {
 		for _, err := range err.Errors {
-			var aerr *rules.ErrActionLoad
-			if errors.As(err, &aerr) {
+			if aerr, ok := errors.AsType[*rules.ErrActionLoad](err); ok {
 				actionErrors[aerr.Action] = aerr.Err
 			}
 		}

@@ -81,6 +81,19 @@ type K8sTokenFileMeta struct {
 	Mode  uint32 `json:"mode,omitempty"`
 }
 
+// https://github.com/openshift/api/blob/8e0d3dc061fb34718ca6c3df5bb19bdc776a3663/kubecontrolplane/v1/types.go#L17
+type k8sOpenShiftConfigSource struct {
+	APIServerArguments map[string][]string `yaml:"apiServerArguments"`
+	ServingInfo        struct {
+		BindAddress   string   `yaml:"bindAddress"`
+		CipherSuites  []string `yaml:"cipherSuites"`
+		MinTLSVersion string   `yaml:"minTLSVersion"`
+	} `yaml:"servingInfo"`
+	CORSAllowedOrigins           []string `yaml:"corsAllowedOrigins"`
+	ServiceAccountPublicKeyFiles []string `yaml:"serviceAccountPublicKeyFiles"`
+	ServicesSubnet               string   `yaml:"servicesSubnet"`
+}
+
 // https://github.com/kubernetes/kubernetes/blob/6356023cb42d681b7ad0e6d14d1652247d75b797/staging/src/k8s.io/apiserver/pkg/apis/apiserver/types.go#L30
 type (
 	k8sAdmissionConfigSource struct {
