@@ -292,6 +292,12 @@
         "description": "Release branches: normal updates wait for approval; security fixes do not.",
         "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
         "dependencyDashboardApproval": true
+      },
+      {
+        "description": "Release branches: No security updates for code that is not shipped.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "matchFileNames": ["test/**", "**/testdata/**", "**/mock/**", "**/testutil/**", "**/testutils/**", "internal/anomalydetection/testbench/**"],
+        "enabled": false
       }
     ],
     "customManagers" : [
