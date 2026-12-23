@@ -147,7 +147,10 @@ static __attribute__((always_inline)) void record_attempted_cap(struct capabilit
     u64 attempted_host_userns = entry->usage.attempted_host_userns | entry->usage.used_host_userns;
     int is_new = (attempted & cap_as_mask) == 0 || (host_userns_cap_as_mask && (attempted_host_userns & cap_as_mask) == 0);
     entry->usage.attempted |= cap_as_mask; // Mark the capability as checked
-    entry->usage.attempted_host_userns |= host_userns_cap_as_mask;
+    if (host_userns_cap_as_mask) {
+        // skip the write otherwise: storing back a stale mask could drop a bit set by another thread
+        entry->usage.attempted_host_userns |= host_userns_cap_as_mask;
+    }
     update_dirty(entry, is_new);
 }
 
