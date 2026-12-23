@@ -16,10 +16,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var _ = declareInlineConfig(TestWorkloadProfileV2DNSResponse)
@@ -107,4 +110,59 @@ func testWorkloadProfileV2DNSResponse(t *testing.T, ruleDefs []*rules.RuleDefini
 		}
 		return false
 	}, 10*time.Second, 500*time.Millisecond, "the DNS response should be recorded in nslookup's profile")
+}
+
+var _ = declareInlineConfig(TestWorkloadProfileV2OpenSymlink)
+
+func TestWorkloadProfileV2OpenSymlink(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	if ebpfLessEnabled {
+		t.Skip("Not supported on ebpfless")
+	}
+	if testEnvironment == DockerEnvironment {
+		t.Skip("Skip test spawning docker containers on docker")
+	}
+	if _, err := whichNonFatal("docker"); err != nil {
+		t.Skip("Skip test where docker is unavailable")
+	}
+
+	tagger := NewFakeManualTagger()
+	opts := workloadProfileTestOpts(t.TempDir(), tagger)
+	opts.eventSamplingOpenRateUnlimited = true
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	image := newWorkloadProfileImage()
+	tagger.SpecifyNextSelector(&cgroupModel.WorkloadSelector{Image: image, Tag: "v1"})
+
+	dockerInstance, err := test.StartADocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dockerInstance.stop()
+
+	setupCmd := dockerInstance.Command("sh", []string{"-c", "mkdir -p /opt/wp-symlink/target-dir /opt/wp-symlink/link-dir && echo ok > /opt/wp-symlink/target-dir/real-target.txt && ln -s /opt/wp-symlink/target-dir/real-target.txt /opt/wp-symlink/link-dir/link.txt"}, []string{})
+	if out, err := setupCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to set up overlayfs symlink: %v (%s)", err, string(out))
+	}
+
+	// Opening an overlayfs symlink in O_RDONLY triggers ovl_get_link -> -ECHILD in LOOKUP_RCU,
+	// firing hook_terminate_walk on /opt/wp-symlink/link-dir before hook_vfs_open on real-target.txt.
+	catCmd := dockerInstance.Command("cat", []string{"/opt/wp-symlink/link-dir/link.txt"}, []string{})
+	if out, err := catCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to read through overlayfs symlink: %v (%s)", err, string(out))
+	}
+
+	selector := cgroupModel.WorkloadSelector{Image: image, Tag: "*"}
+	prof, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+		return profileDirChildren(p, "/opt/wp-symlink/target-dir")["real-target.txt"] != nil &&
+			profileHasFileOpenedBy(p, "cat", "real-target.txt")
+	})
+	require.NoError(t, err)
+	assert.False(t, profileHasFileOpenedBy(prof, "cat", "link-dir"), "terminate_walk parent directory must not remain recorded as opened by cat")
 }
