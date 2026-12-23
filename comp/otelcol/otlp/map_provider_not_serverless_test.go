@@ -19,8 +19,10 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/logsagentexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter"
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/processor/infraattributesprocessor"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/internal/configutils"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/testutil"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -120,8 +122,8 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        nil,
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -163,7 +165,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 					},
@@ -208,8 +210,8 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        nil,
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -251,7 +253,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 					},
@@ -347,7 +349,7 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes": nil,
+					"infraattributes/metrics": nil,
 				},
 				"exporters": map[string]any{
 					"serializer": map[string]any{
@@ -374,7 +376,7 @@ func TestNewMap(t *testing.T) {
 					"pipelines": map[string]any{
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 					},
@@ -414,7 +416,7 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes": map[string]any{"metrics_attributes_as_tags": true},
+					"infraattributes/metrics": map[string]any{"metrics_attributes_as_tags": true},
 				},
 				"exporters": map[string]any{
 					"serializer": map[string]any{
@@ -437,7 +439,7 @@ func TestNewMap(t *testing.T) {
 					"pipelines": map[string]any{
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 					},
@@ -532,7 +534,7 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes": nil,
+					"infraattributes/metrics": nil,
 				},
 				"exporters": map[string]any{
 					"serializer": map[string]any{
@@ -561,7 +563,7 @@ func TestNewMap(t *testing.T) {
 					"pipelines": map[string]any{
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer", "debug"},
 						},
 					},
@@ -605,8 +607,8 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        nil,
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -650,7 +652,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer", "debug"},
 						},
 					},
@@ -764,8 +766,9 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        any(nil),
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes":         any(nil),
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -816,7 +819,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 						"logs": map[string]any{
@@ -874,8 +877,9 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        any(nil),
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes":         any(nil),
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -926,7 +930,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 						"logs": map[string]any{
@@ -1058,7 +1062,8 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes": any(nil),
+					"infraattributes":         any(nil),
+					"infraattributes/metrics": nil,
 				},
 				"exporters": map[string]any{
 					"serializer": map[string]any{
@@ -1094,7 +1099,7 @@ func TestNewMap(t *testing.T) {
 					"pipelines": map[string]any{
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer"},
 						},
 						"logs": map[string]any{
@@ -1225,7 +1230,8 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes": any(nil),
+					"infraattributes":         any(nil),
+					"infraattributes/metrics": nil,
 				},
 				"exporters": map[string]any{
 					"serializer": map[string]any{
@@ -1263,7 +1269,7 @@ func TestNewMap(t *testing.T) {
 					"pipelines": map[string]any{
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer", "debug"},
 						},
 						"logs": map[string]any{
@@ -1320,8 +1326,9 @@ func TestNewMap(t *testing.T) {
 					},
 				},
 				"processors": map[string]any{
-					"infraattributes":        any(nil),
-					"infraattributes/traces": map[string]any{"trace_container_tag_promotion": "off"},
+					"infraattributes":         any(nil),
+					"infraattributes/metrics": nil,
+					"infraattributes/traces":  map[string]any{"trace_container_tag_promotion": "off"},
 				},
 				"exporters": map[string]any{
 					"otlp": map[string]any{
@@ -1374,7 +1381,7 @@ func TestNewMap(t *testing.T) {
 						},
 						"metrics": map[string]any{
 							"receivers":  []any{"otlp"},
-							"processors": []any{"infraattributes"},
+							"processors": []any{"infraattributes/metrics"},
 							"exporters":  []any{"serializer", "debug"},
 						},
 						"logs": map[string]any{
@@ -1546,15 +1553,14 @@ func TestNewMap(t *testing.T) {
 	}
 }
 
-// TestBuildMapSharedInfraAttributesProcessor ensures that the per-signal
-// options that configure the shared `infraattributes` processor
-// (metrics_attributes_as_tags for metrics, logs_tags_as_ddtags for logs) both
-// survive when metrics and logs pipelines are enabled together. The metrics and
-// logs default pipeline configs each declare an empty `infraattributes:` block,
-// and confmap/koanf overwrites a map value with a nil one during merge, so a
-// naive per-pipeline merge lets whichever pipeline is merged last clobber the
-// other's option (regression for OTELS-1131).
-func TestBuildMapSharedInfraAttributesProcessor(t *testing.T) {
+// TestBuildMapInfraAttributesProcessorOptions checks that the metrics-only
+// option (metrics_attributes_as_tags, on `infraattributes/metrics`) and the
+// logs-only option (logs_tags_as_ddtags, on `infraattributes`) both survive
+// when metrics and logs pipelines are enabled together, and do not leak into
+// each other's processor instance. The logs default pipeline config declares
+// an empty `infraattributes:` block, and confmap/koanf overwrites a map value
+// with a nil one during merge (regression for OTELS-1131).
+func TestBuildMapInfraAttributesProcessorOptions(t *testing.T) {
 	tests := []struct {
 		name                    string
 		metricsInfraAttrsAsTags bool
@@ -1599,13 +1605,65 @@ func TestBuildMapSharedInfraAttributesProcessor(t *testing.T) {
 			cfg, err := buildMap(pcfg)
 			require.NoError(t, err)
 
-			infraAttrs, _ := cfg.Get(buildKey("processors", "infraattributes")).(map[string]any)
-			assert.Equal(t, tc.wantMetricsAttrsAsTags, infraAttrs["metrics_attributes_as_tags"] == true,
-				"metrics_attributes_as_tags on shared infraattributes processor")
-			assert.Equal(t, tc.wantLogsTagsAsDDTags, infraAttrs["logs_tags_as_ddtags"] == true,
-				"logs_tags_as_ddtags on shared infraattributes processor")
+			metricsAttrs, _ := cfg.Get(buildKey("processors", "infraattributes/metrics")).(map[string]any)
+			logsAttrs, _ := cfg.Get(buildKey("processors", "infraattributes")).(map[string]any)
+			assert.Equal(t, tc.wantMetricsAttrsAsTags, metricsAttrs["metrics_attributes_as_tags"] == true,
+				"metrics_attributes_as_tags on infraattributes/metrics processor")
+			assert.Equal(t, tc.wantLogsTagsAsDDTags, logsAttrs["logs_tags_as_ddtags"] == true,
+				"logs_tags_as_ddtags on infraattributes processor")
+			assert.NotContains(t, metricsAttrs, "logs_tags_as_ddtags")
+			assert.NotContains(t, logsAttrs, "metrics_attributes_as_tags")
 		})
 	}
+}
+
+// TestBuildMapMetricsTagCardinality checks that otlp_config.metrics.tag_cardinality
+// reaches the metrics pipeline's infraattributes processor (it was silently
+// ignored from 7.71, see OTAGENT-1524) and does not change the logs pipeline's
+// processor.
+func TestBuildMapMetricsTagCardinality(t *testing.T) {
+	tests := []struct {
+		name        string
+		cardinality string
+		want        any
+	}{
+		{name: "unset keeps processor default", cardinality: "", want: nil},
+		{name: "low", cardinality: "low", want: int(taggertypes.LowCardinality)},
+		{name: "orchestrator", cardinality: "orchestrator", want: int(taggertypes.OrchestratorCardinality)},
+		{name: "high", cardinality: "high", want: int(taggertypes.HighCardinality)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pcfg := PipelineConfig{
+				OTLPReceiverConfig:    testutil.OTLPConfigFromPorts("bindhost", 0, 1234),
+				TracePort:             5003,
+				MetricsEnabled:        true,
+				LogsEnabled:           true,
+				MetricsTagCardinality: tc.cardinality,
+				Metrics:               map[string]any{},
+			}
+			cfg, err := buildMap(pcfg)
+			require.NoError(t, err)
+
+			metricsAttrs, _ := cfg.Get(buildKey("processors", "infraattributes/metrics")).(map[string]any)
+			assert.Equal(t, tc.want, metricsAttrs["cardinality"])
+			assert.Equal(t, []any{"infraattributes/metrics"},
+				cfg.Get(buildKey("service", "pipelines", "metrics", "processors")))
+			assert.Nil(t, cfg.Get(buildKey("processors", "infraattributes")),
+				"logs infraattributes processor must keep its defaults")
+		})
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		_, err := buildMap(PipelineConfig{
+			OTLPReceiverConfig:    testutil.OTLPConfigFromPorts("bindhost", 0, 1234),
+			MetricsEnabled:        true,
+			MetricsTagCardinality: "bogus",
+			Metrics:               map[string]any{},
+		})
+		require.Error(t, err)
+	})
 }
 
 func TestUnmarshal(t *testing.T) {
@@ -1617,6 +1675,7 @@ func TestUnmarshal(t *testing.T) {
 		LogsEnabled:                  true,
 		TracesInfraAttributesEnabled: true,
 		TracesContainerTagPromotion:  "off",
+		MetricsTagCardinality:        "orchestrator",
 		Metrics: map[string]any{
 			"delta_ttl":                              2000,
 			"resource_attributes_as_tags":            true,
@@ -1666,4 +1725,12 @@ func TestUnmarshal(t *testing.T) {
 	assert.Equal(t, 200*time.Millisecond, lBatchCfg.FlushTimeout)
 	assert.Equal(t, int64(8192), lBatchCfg.MinSize)
 	assert.Equal(t, int64(0), lBatchCfg.MaxSize)
+
+	// tag_cardinality reaches the metrics infraattributes processor only.
+	metricsIACfg, ok := svccfg.Processors[component.MustNewIDWithName("infraattributes", "metrics")].(*infraattributesprocessor.Config)
+	require.True(t, ok, "failed to cast infraattributes/metrics config")
+	assert.Equal(t, taggertypes.OrchestratorCardinality, metricsIACfg.Cardinality)
+	logsIACfg, ok := svccfg.Processors[component.MustNewID("infraattributes")].(*infraattributesprocessor.Config)
+	require.True(t, ok, "failed to cast infraattributes config")
+	assert.Equal(t, taggertypes.LowCardinality, logsIACfg.Cardinality)
 }

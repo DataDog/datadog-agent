@@ -65,7 +65,7 @@ func TestVULN4760BraceExpansionBoundedBeforeCommandGate(t *testing.T) {
 		stderr string
 	}{
 		"command not allowed": {"not_allowed {1..3000000}\n", "not_allowed: command not allowed"},
-		"command allowed":     {"echo {1..3000000}\n", "brace expansion would exceed"},
+		"command allowed":     {"echo {1..3000000}\n", "expansion exceeds maximum field count"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer

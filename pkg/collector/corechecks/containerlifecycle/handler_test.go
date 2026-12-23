@@ -440,6 +440,23 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		assert.Equal(t, "pod-uid", ctr.Owner.OwnerUID)
 	})
 
+	t.Run("first set + only start time falls back to it", func(t *testing.T) {
+		// Orchestrator collectors (kubelet, nodefilter) report a start time
+		// but no creation time.
+		h := NewContainerCreationHandler(emptyStore())
+		e0v := workloadmeta.Event{
+			Type: workloadmeta.EventTypeSet,
+			Entity: &workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{ID: "eva-lu-ator", Kind: workloadmeta.KindContainer},
+				State:    workloadmeta.ContainerState{StartedAt: now},
+			},
+		}
+		les, err := h.Handle(e0v)
+		require.NoError(t, err)
+		require.Len(t, les, 1)
+		assert.Equal(t, now.Unix(), les[0].ProtoEvent.GetContainer().GetCreationTimestamp())
+	})
+
 	t.Run("repeat set is deduplicated", func(t *testing.T) {
 		h := NewContainerCreationHandler(emptyStore())
 		ev := workloadmeta.Event{

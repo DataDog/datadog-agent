@@ -157,6 +157,11 @@ type PipelineConfig struct {
 	// survive the metrics translator's allowlist and become metric tags for the Metrics
 	// pipeline. Without it, custom tags that are not known DD/OTel conventions are dropped.
 	MetricsInfraAttrsAsTags bool
+	// MetricsTagCardinality is the tagger cardinality ("none", "low",
+	// "orchestrator" or "high") the InfraAttributes processor uses for the
+	// Metrics pipeline, from otlp_config.metrics.tag_cardinality. Empty leaves
+	// the processor default (low).
+	MetricsTagCardinality string
 	// Logs contains configuration options for the logs
 	Logs map[string]interface{}
 	// Debug contains debug configurations.

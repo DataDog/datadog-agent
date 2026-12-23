@@ -234,6 +234,29 @@ class TestOmnibusCache(unittest.TestCase):
             r'bundle exec omnibus(\.bat)? build agent',
         )
 
+    def test_host_distribution_does_not_alter_cache_key_but_reaches_build_env(self):
+        self.mock_ctx.set_result_for('run', re.compile(r'git (.* )?tag -l'), Result('foo-1234'))
+        self._set_up_default_command_mocks()
+        cache_key_envs = []
+
+        def record_cache_key(ctx, env):
+            cache_key_envs.append(dict(env))
+            return 'test-cache-key'
+
+        with (
+            mock.patch('sys.platform', 'linux'),
+            mock.patch.dict(os.environ, {'AGENT_API_KEY_ORG2': 'agent-api-key', 'POD_NAMESPACE': 'pod-ns'}),
+            mock.patch('tasks.omnibus.omnibus_compute_cache_key', side_effect=record_cache_key),
+        ):
+            omnibus.build(self.mock_ctx, host_distribution='suse')
+
+        self.assertEqual(len(cache_key_envs), 1)
+        self.assertNotIn('OMNIBUS_HOST_DISTRIBUTION', cache_key_envs[0])
+        build_calls = [c for c in self.mock_ctx.run.mock_calls if 'bundle exec omnibus build agent' in c.args[0]]
+        self.assertEqual(len(build_calls), 1)
+        self.assertIn('host_distribution:suse', build_calls[0].args[0])
+        self.assertEqual(build_calls[0].kwargs['env'].get('OMNIBUS_HOST_DISTRIBUTION'), 'suse')
+
 
 class TestOmnibusRunTask(unittest.TestCase):
     def setUp(self):
@@ -241,12 +264,13 @@ class TestOmnibusRunTask(unittest.TestCase):
         self.mock_ctx.set_result_for('run', re.compile(r'bundle exec omnibus build agent .*'), Result())
 
     def test_formats_overrides_as_single_hash_option(self):
+        caller_env = {}
         omnibus.omnibus_run_task(
             self.mock_ctx,
             task="build",
             target_project="agent",
             base_dir="/opt/dd/omnibus",
-            env={},
+            env=caller_env,
             host_distribution="ubuntu",
             cache_dir="/var/cache/dd/omnibus/cache",
         )
@@ -257,6 +281,8 @@ class TestOmnibusRunTask(unittest.TestCase):
             command,
         )
         self.assertEqual(command.count("--override="), 1)
+        self.assertEqual(self.mock_ctx.run.mock_calls[0].kwargs["env"].get("OMNIBUS_HOST_DISTRIBUTION"), "ubuntu")
+        self.assertNotIn("OMNIBUS_HOST_DISTRIBUTION", caller_env)
 
 
 class TestOmnibusEnvPassthrough(unittest.TestCase):

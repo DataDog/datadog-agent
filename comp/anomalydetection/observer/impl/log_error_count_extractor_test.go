@@ -81,8 +81,6 @@ func TestLogErrorCountPoolsPatternsBeforeFirstError(t *testing.T) {
 	require.Equal(t, []observerdef.Point{{Timestamp: 114, Value: 2}}, series.Points)
 	meta := e.storage.ListSeries(observerdef.WorkloadSeriesFilter())
 	require.Len(t, meta, 1)
-	require.True(t, e.storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateAverage))
-	require.False(t, e.storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateCount))
 }
 
 func TestLogErrorCountMissingIntervalsAndServiceIsolation(t *testing.T) {

@@ -119,7 +119,7 @@ func (s *usmGRPCSuite) TestSimpleGRPCScenarios() {
 	t.Cleanup(cancel)
 	defaultCtx := t.Context()
 
-	usmMonitor := setupUSMTLSMonitor(t, s.getConfig(), useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, s.getConfig())
 	if s.isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, srv.Process.Pid, utils.ManualTracingFallbackEnabled)
 	}
@@ -449,7 +449,7 @@ func (s *usmGRPCSuite) TestLargeBodiesGRPCScenarios() {
 	t.Cleanup(cancel)
 	defaultCtx := t.Context()
 
-	usmMonitor := setupUSMTLSMonitor(t, s.getConfig(), useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, s.getConfig())
 	if s.isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, srv.Process.Pid, utils.ManualTracingFallbackEnabled)
 	}

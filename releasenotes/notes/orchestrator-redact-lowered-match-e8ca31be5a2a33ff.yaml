@@ -1,0 +1,14 @@
+---
+fixes:
+  - |
+    Fix a crash of the Agent during a flare, and the loss of every pod or
+    workload of the same kind from an Orchestrator Explorer collection
+    run, when the exec command of a container probe holds a run of
+    characters that grow when lowercased, such as ``ȺȺȺȺȺȺȺȺȺ``, before a
+    sensitive word.
+security:
+  - |
+    The Agent now hides the value after a sensitive word in a container's
+    command, args and probes when a run of characters that grow when
+    lowercased, such as ``ȺȺȺȺȺȺȺȺȺ``, comes before the word. It sent the
+    args of such a command, or a value after ``=`` or ``:``, unredacted.

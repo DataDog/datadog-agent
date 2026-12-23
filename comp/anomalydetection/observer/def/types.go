@@ -646,12 +646,12 @@ type KindTransition struct {
 // MetricKindMatcherConfig configures the metric kind matcher window and transition confirmation threshold.
 type MetricKindMatcherConfig struct {
 	// MinPoints is the minimum number of visible points before classification runs.
-	MinPoints int
+	MinPoints int `json:"min_points"`
 	// MaxPoints bounds the history window used for classification.
-	MaxPoints int
+	MaxPoints int `json:"max_points"`
 	// TransitionConfirmations is the number of consecutive fresh-data-backed
 	// predictions required to replace an already-assigned kind.
-	TransitionConfirmations int
+	TransitionConfirmations int `json:"transition_confirmations"`
 }
 
 // MetricKindMatcher evaluates series windows and manages transition confirmation state.
@@ -792,7 +792,7 @@ type DetectionFilter struct {
 	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
-	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average.
 	// MetricAggregations optionally selects one aggregate per supported input type.
 	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
 	MetricAggregations map[metrics.MetricType]Aggregate

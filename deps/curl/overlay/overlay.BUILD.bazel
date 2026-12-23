@@ -147,7 +147,10 @@ cc_library(
     copts = [
         "-I.",
         "-O2",
-    ],
+    ] + select({
+        "@platforms//os:linux": ["-pthread"],
+        "//conditions:default": [],
+    }),
     implementation_deps = [
         ":config_h",
     ],
@@ -157,6 +160,10 @@ cc_library(
     includes = [
         "include",
     ],
+    linkopts = select({
+        "@platforms//os:linux": ["-pthread"],
+        "//conditions:default": [],
+    }),
     local_defines = LOCAL_DEFINES + [
         "BUILDING_LIBCURL",
         "NDEBUG",

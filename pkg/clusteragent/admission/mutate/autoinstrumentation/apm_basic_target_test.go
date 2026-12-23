@@ -19,21 +19,21 @@ import (
 
 	admissioncommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 var apmBasicPodLabels = map[string]string{apmBasicEnabledLabelKey: "true"}
 
 func TestAPMBasicConfig(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
-		cfg, err := NewInstrumentationConfig(mutatecommon.FakeConfigWithValues(t, nil))
+		cfg, err := NewInstrumentationConfig(testutil.FakeConfigWithValues(t, nil))
 		require.NoError(t, err)
 		assert.True(t, cfg.APMBasic.Enabled)
 		assert.Equal(t, map[string]string{"c": "0"}, cfg.APMBasic.TracerVersions)
 	})
 
 	t.Run("explicitly disabled", func(t *testing.T) {
-		cfg, err := NewInstrumentationConfig(mutatecommon.FakeConfigWithValues(t, map[string]any{
+		cfg, err := NewInstrumentationConfig(testutil.FakeConfigWithValues(t, map[string]any{
 			"apm_config.instrumentation.apm_basic.enabled":         false,
 			"apm_config.instrumentation.apm_basic.tracer_versions": map[string]string{"c": "0.24.0"},
 		}))
@@ -244,7 +244,7 @@ gpu:
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			m := newMatchMutator(t, test.cfg, newMatchTestWmeta(t))
-			pod := mutatecommon.FakePodSpec{NS: "web", Labels: test.labels, Annotations: test.annotations}.Create()
+			pod := testutil.FakePodSpec{NS: "web", Labels: test.labels, Annotations: test.annotations}.Create()
 
 			resolved := m.resolveTarget(pod)
 
@@ -263,7 +263,7 @@ gpu:
 	t.Run("ssi denial keeps the annotation but blocks apm basic", func(t *testing.T) {
 		m := newMatchMutator(t, apmBasicOnly, newMatchTestWmeta(t))
 		require.NoError(t, m.SetRemotePolicies([]policies.Policy{podLabelPolicy("deny", "app", "web", false, nil)}))
-		pod := mutatecommon.FakePodSpec{
+		pod := testutil.FakePodSpec{
 			NS:          "web",
 			Labels:      optedIn(map[string]string{admissioncommon.EnabledLabelKey: "true", "app": "web"}),
 			Annotations: map[string]string{annotation.LibraryVersion.Format("python"): "v4"},
@@ -279,7 +279,7 @@ gpu:
 
 	t.Run("opt-out blocks apm basic", func(t *testing.T) {
 		m := newMatchMutator(t, apmBasicOnly, newMatchTestWmeta(t))
-		pod := mutatecommon.FakePodSpec{NS: "web", Labels: optedIn(map[string]string{admissioncommon.EnabledLabelKey: "false"})}.Create()
+		pod := testutil.FakePodSpec{NS: "web", Labels: optedIn(map[string]string{admissioncommon.EnabledLabelKey: "false"})}.Create()
 
 		assert.Nil(t, m.resolveTarget(pod))
 	})
@@ -299,7 +299,7 @@ apm_config:
             value: "never"
 `
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := mutatecommon.FakePodSpec{NS: "web", Labels: apmBasicPodLabels}.Create()
+	pod := testutil.FakePodSpec{NS: "web", Labels: apmBasicPodLabels}.Create()
 
 	mutated, err := m.MutatePod(pod, pod.Namespace, nil)
 
@@ -319,7 +319,7 @@ apm_config:
 	assert.Equal(t, "never", env["DD_INJECT_NATIVE"], "the selected target wins on a shared name")
 	assert.Equal(t, string(injectionSourceStatic), pod.Annotations[annotation.InjectionSource])
 
-	resolved := m.resolveTarget(mutatecommon.FakePodSpec{NS: "web", Labels: apmBasicPodLabels}.Create())
+	resolved := m.resolveTarget(testutil.FakePodSpec{NS: "web", Labels: apmBasicPodLabels}.Create())
 	require.NotNil(t, resolved)
 	assert.Len(t, resolved.plan.libraries, 1, "the shared target plan is not modified")
 }

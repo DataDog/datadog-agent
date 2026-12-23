@@ -40,7 +40,8 @@ import (
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	integrationsimpl "github.com/DataDog/datadog-agent/comp/logs/integrations/impl"
-	inventoryagent "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
+	"github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
+	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers"
@@ -95,6 +96,7 @@ type Provides struct {
 	StatusProvider statusComponent.InformationProvider
 	LogsReciever   option.Option[integrations.Component]
 	APIStreamLogs  api.AgentEndpointProvider
+	RCListener     rctypes.ListenerProvider
 }
 
 // logAgent represents the data pipeline that collects, decodes,
@@ -188,7 +190,15 @@ func NewComponent(deps Requires) Provides {
 			OnStop:  logsAgent.stop,
 		})
 
+		var rcListener rctypes.ListenerProvider
+		if config.QuotaEnforcementEnabled(deps.Config) {
+			qm := newQuotaManager(deps.Log, deps.Hostname)
+			deps.Lc.Append(compdef.Hook{OnStop: qm.stop})
+			rcListener = qm.rcListener()
+		}
+
 		return Provides{
+			RCListener:     rcListener,
 			Comp:           option.New[agent.Component](logsAgent),
 			StatusProvider: statusComponent.NewInformationProvider(NewStatusProvider()),
 			FlareProvider:  flaretypes.NewProvider(logsAgent.flarecontroller.FillFlare),

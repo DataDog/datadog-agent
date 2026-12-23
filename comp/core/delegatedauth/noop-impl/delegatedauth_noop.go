@@ -77,6 +77,9 @@ func (d *DelegatedAuthNoop) HTML(_ bool, buffer io.Writer) error {
 	return err
 }
 
+// RejectInstance does nothing.
+func (d *DelegatedAuthNoop) RejectInstance(_ string, _ error) {}
+
 // GetWorkloadToken reports that delegated authentication is disabled.
 func (d *DelegatedAuthNoop) GetWorkloadToken(_ context.Context, _ string, _ common.WorkloadTokenRequest) (string, error) {
 	return "", errors.New("delegated authentication is not enabled")

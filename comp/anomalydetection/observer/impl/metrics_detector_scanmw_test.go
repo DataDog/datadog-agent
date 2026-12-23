@@ -93,14 +93,13 @@ func TestScanMW_DefaultAggregations(t *testing.T) {
 	unrestricted := NewScanMWDetector(DefaultScanMWConfig())
 	result := unrestricted.Detect(s, 40, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 6, "unscoped ScanMW retains all workload kinds and types")
-	require.Len(t, unrestricted.series, 12, "each workload series has average and count state")
+	require.Len(t, unrestricted.series, 6, "each workload series has average state")
 	for _, anomaly := range result.Anomalies {
 		require.Equal(t, observer.AggregateAverage, anomaly.SourceRef.Aggregate,
 			"counts are constant despite the average step")
 	}
 	for _, ref := range []observer.SeriesRef{stable, linear, count, untyped} {
 		require.Contains(t, unrestricted.series, scanmwStateKey{ref: ref, agg: observer.AggregateAverage})
-		require.Contains(t, unrestricted.series, scanmwStateKey{ref: ref, agg: observer.AggregateCount})
 	}
 }
 

@@ -235,6 +235,20 @@ func TestScrubDataObj_StringElementsInList(t *testing.T) {
 	assert.Equal(t, "********", list[1])
 }
 
+func TestScrubDataObj_DelegatedAuthFallbackAPIKeys(t *testing.T) {
+	layer := interface{}(map[string]interface{}{
+		"delegated_auth": map[string]interface{}{
+			"fallback_api_keys": map[string]interface{}{
+				"00000000-0000-0000-0000-000000000001": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			},
+		},
+	})
+	ScrubDataObj(&layer)
+
+	delegatedAuth := layer.(map[string]interface{})["delegated_auth"].(map[string]interface{})
+	assert.Equal(t, "********", delegatedAuth["fallback_api_keys"])
+}
+
 // Single-line replacers must apply per-line so regexes like Bearer's [^*]+
 // can't consume the following lines of a multi-line string leaf.
 func TestScrubDataObj_MultiLineStringDoesNotBleed(t *testing.T) {

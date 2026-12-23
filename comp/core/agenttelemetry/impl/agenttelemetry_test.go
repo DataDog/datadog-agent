@@ -3251,8 +3251,9 @@ func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {
 // timeseries summed into the others, which would collapse every distinct finding into one
 // meaningless number — and for source_file/source_line, every log site a finding was
 // reported from into one, and for config_key/worker_name, every key or worker a log site
-// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one. The
-// matching tripwires on the producing side are TestFindingsAreAllowlisted and
+// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one, and
+// for skip_reason, every reason a run was skipped into one. The matching tripwires on the
+// producing side are TestFindingsAreAllowlisted, TestSkipReasonsAreStable and
 // TestTelemetryNamesAreStable in comp/dataplane/preflightmode/impl.
 func TestDataPlanePreflightModeProfile(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, defaultProfiles)
@@ -3270,7 +3271,7 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 	require.NotNil(t, profile.Metric)
 
 	wantTags := map[string][]string{
-		"data_plane.preflight_mode_result":           {"result"},
+		"data_plane.preflight_mode_result":           {"result", "skip_reason"},
 		"data_plane.preflight_mode_finding":          {"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"},
 		"data_plane.preflight_mode_duration_seconds": nil,
 	}
@@ -3359,6 +3360,35 @@ func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))
 	assert.Contains(t, metrics, key("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", ""))
 	assert.Contains(t, metrics, key("spawn_failed", "", "", "", "", "workdir", "read_only"))
+}
+
+// TestDataPlanePreflightModeResultExport runs the preflight result metric through the real
+// default profile and the exporter. A skipped run must keep its skip_reason, and every other
+// result leaves it empty, so it is not sent.
+func TestDataPlanePreflightModeResultExport(t *testing.T) {
+	tel := makeTelMock(t)
+	result := tel.NewCounter("data_plane", "preflight_mode_result", []string{"result", "skip_reason"}, "")
+	result.Inc("clean", "")
+	result.Inc("skipped", "no_writable_dir")
+
+	// No profiles are configured, so the default profiles apply.
+	s := &senderMock{}
+	r := newRunnerMock()
+	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
+	require.True(t, a.enabled)
+	a.start()
+	r.(*runnerMock).run()
+
+	var sent []*dto.Metric
+	for _, m := range s.sentMetrics {
+		if m.name == "data_plane.preflight_mode_result" {
+			sent = append(sent, m.metrics...)
+		}
+	}
+	metrics := makeStableMetricMap(sent)
+	require.Len(t, metrics, 2, "each result must be its own timeseries")
+	assert.Contains(t, metrics, "result:clean:")
+	assert.Contains(t, metrics, "result:skipped:skip_reason:no_writable_dir:")
 }
 
 func TestAgentTelemetryParseDefaultConfiguration(t *testing.T) {
