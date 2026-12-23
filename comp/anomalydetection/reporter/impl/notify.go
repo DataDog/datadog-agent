@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,7 +23,6 @@ import (
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
-	"github.com/DataDog/datadog-agent/pkg/tagset"
 	pkgstrings "github.com/DataDog/datadog-agent/pkg/util/strings"
 )
 
@@ -73,14 +74,22 @@ const (
 // log series, matching log_tagged_pattern_clusterer in observer/impl.
 var splitTagKeyOrder = []string{"source", "service", "env", "host"}
 
+const maxOpenEpisodeCache = 64
+
+type openEpisodeContext struct {
+	extraTags []string
+	services  []string
+}
+
 // eventSender formats and dispatches one Datadog change event per correlation
 // through the event-platform forwarder (event-management intake). Events are
 // sent as raw JSON matching the v2 Events API shape so we don't have to depend
 // on the heavyweight datadog-api-client-go module.
 type eventSender struct {
-	forwarder eventplatform.Forwarder
-	storage   observerdef.StorageReader
-	hostname  hostname.Component
+	forwarder    eventplatform.Forwarder
+	storage      observerdef.StorageReader
+	hostname     hostname.Component
+	openEpisodes map[string]openEpisodeContext
 }
 
 // newEventSender creates an eventSender backed by the given forwarder.
@@ -144,86 +153,232 @@ func logRatePart(a observerdef.Anomaly, storage observerdef.StorageReader) strin
 	return fmt.Sprintf("\n\trate: %.1flog/s", curr)
 }
 
+// resolvedContributor holds a scorer contributor resolved against storage once
+// so rendering helpers stay consistent.
+type resolvedContributor struct {
+	contributor  observerdef.ScorerContributor
+	meta         observerdef.SeriesMeta
+	context      *observerdef.MetricContext
+	isLog        bool
+	baseName     string
+	identityTags []string
+	service      string
+	namespace    string
+	pod          string
+	container    string
+	env          string
+	team         string
+	logExample   string
+}
+
+func resolveScorerContributors(contributors []observerdef.ScorerContributor, storage observerdef.StorageReader) []resolvedContributor {
+	if storage == nil || len(contributors) == 0 {
+		return nil
+	}
+	resolved := make([]resolvedContributor, 0, len(contributors))
+	for _, c := range contributors {
+		meta := storage.GetSeriesMeta(c.Handle.Ref)
+		if meta == nil {
+			continue
+		}
+		contextValue, hasContext := storage.GetContext(c.Handle.Ref)
+		var ctx *observerdef.MetricContext
+		if hasContext {
+			ctx = &contextValue
+		}
+		rc := resolvedContributor{
+			contributor: c,
+			meta:        *meta,
+			context:     ctx,
+		}
+		if logName := logDerivedContributorName(meta.Namespace, ctx); logName != "" {
+			rc.isLog = true
+			rc.baseName = logName
+			if example := strings.TrimSpace(ctx.Example); example != "" {
+				rc.logExample = example
+			}
+		} else {
+			rc.baseName = meta.Name
+			if meta.Namespace == logPatternExtractorNamespace || meta.Namespace == logMetricsExtractorNamespace {
+				rc.isLog = true
+			}
+		}
+		rc.extractIdentity()
+		resolved = append(resolved, rc)
+	}
+	return resolved
+}
+
+// extractIdentity selects concise, high-signal identity tags from a series'
+// tags and split-tags, filtering out noisy build/image/chart/platform tags so
+// many more contributors fit cleanly inside the 4 KiB v2 Events message limit.
+func (rc *resolvedContributor) extractIdentity() {
+	tagValues := make(map[string]string, 12)
+	var fallbackTags []string
+
+	recordTag := func(tag string) {
+		k, v, ok := strings.Cut(tag, ":")
+		if !ok || v == "" {
+			return
+		}
+		if _, exists := tagValues[k]; !exists {
+			tagValues[k] = v
+		}
+	}
+
+	rc.meta.Tags.ForEach(func(tag string) {
+		recordTag(tag)
+		if len(fallbackTags) < 3 {
+			fallbackTags = append(fallbackTags, tag)
+		}
+	})
+	if rc.context != nil {
+		for k, v := range rc.context.SplitTags {
+			if v != "" {
+				if _, exists := tagValues[k]; !exists {
+					tagValues[k] = v
+				}
+			}
+		}
+	}
+
+	rc.service = tagValues["service"]
+	rc.namespace = tagValues["kube_namespace"]
+	rc.pod = tagValues["pod_name"]
+	rc.container = tagValues["kube_container_name"]
+	if rc.container == "" {
+		rc.container = tagValues["container_name"]
+	}
+	rc.env = tagValues["env"]
+	rc.team = tagValues["team"]
+
+	var id []string
+	addIfPresent := func(label, val string) {
+		if val != "" {
+			id = append(id, label+":"+val)
+		}
+	}
+
+	addIfPresent("service", rc.service)
+	addIfPresent("kube_namespace", rc.namespace)
+	addIfPresent("pod_name", rc.pod)
+	addIfPresent("container", rc.container)
+	if rc.pod == "" {
+		for _, ownerKey := range []string{"kube_deployment", "kube_stateful_set", "kube_daemon_set"} {
+			if v := tagValues[ownerKey]; v != "" {
+				addIfPresent(ownerKey, v)
+				break
+			}
+		}
+	}
+	addIfPresent("env", rc.env)
+	if rc.isLog {
+		addIfPresent("source", tagValues["source"])
+	}
+	for _, metricDim := range []string{"interface", "operation_type", "device"} {
+		addIfPresent(metricDim, tagValues[metricDim])
+	}
+
+	// Fallback when no canonical identity tags exist (e.g. host-only or custom metrics).
+	if len(id) == 0 {
+		if rc.meta.Host != "" {
+			id = append(id, "host:"+rc.meta.Host)
+		}
+		for _, t := range fallbackTags {
+			if rc.meta.Host != "" && t == "host:"+rc.meta.Host {
+				continue
+			}
+			id = append(id, t)
+		}
+	}
+	rc.identityTags = id
+}
+
+func formatCompactFloat(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'g', 3, 64)
+	}
+	abs := math.Abs(v)
+	switch {
+	case abs == 0:
+		return "0"
+	case abs < 0.001 || abs >= 1e6:
+		return strconv.FormatFloat(v, 'g', 3, 64)
+	case math.Abs(v-math.Round(v)) < 1e-6:
+		return strconv.FormatFloat(math.Round(v), 'f', 0, 64)
+	default:
+		return strconv.FormatFloat(v, 'g', 3, 64)
+	}
+}
+
+func formatContributorChange(c observerdef.ScorerContributor) string {
+	var parts []string
+	if c.Baseline != 0 || c.Current != 0 {
+		unit := ""
+		if c.IsSlope {
+			unit = "/s"
+		}
+		deltaStr := ""
+		if c.Baseline != 0 {
+			pct := (c.Current - c.Baseline) / math.Abs(c.Baseline) * 100
+			if !math.IsNaN(pct) && !math.IsInf(pct, 0) {
+				deltaStr = fmt.Sprintf(" (%+.0f%%)", pct)
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s%s → %s%s%s",
+			formatCompactFloat(c.Baseline), unit, formatCompactFloat(c.Current), unit, deltaStr))
+	}
+	if c.DetectorName != "" {
+		parts = append(parts, c.DetectorName)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " — " + strings.Join(parts, ", ")
+}
+
 // formatScorerContributorMessage resolves a scorer episode's compact handles
 // only when rendering the report. Entries whose backing series was evicted are
 // omitted without affecting the shares captured at episode start. The returned
 // message is always safe for the Event Management payload limit.
 func formatScorerContributorMessage(contributors []observerdef.ScorerContributor, storage observerdef.StorageReader) string {
-	if storage == nil || len(contributors) == 0 {
+	return formatResolvedContributorMessage("", resolveScorerContributors(contributors, storage))
+}
+
+func formatResolvedContributorMessage(header string, resolved []resolvedContributor) string {
+	if len(resolved) == 0 {
 		return ""
 	}
 
-	fullLines := make([]string, 0, len(contributors))
-	compactLines := make([]string, 0, len(contributors))
-	for _, contributor := range contributors {
-		meta := storage.GetSeriesMeta(contributor.Handle.Ref)
-		if meta == nil {
-			continue
+	fullLines := make([]string, 0, len(resolved))
+	compactLines := make([]string, 0, len(resolved))
+	for i, rc := range resolved {
+		position := i + 1
+		change := formatContributorChange(rc.contributor)
+
+		fullDisplay := rc.baseName
+		compactDisplay := rc.baseName
+		if len(rc.identityTags) > 0 {
+			fullDisplay += " (" + strings.Join(rc.identityTags, ", ") + ")"
+			compactDisplay += " (...)"
 		}
-		contextValue, hasContext := storage.GetContext(contributor.Handle.Ref)
-		var context *observerdef.MetricContext
-		if hasContext {
-			context = &contextValue
-		}
-		fullDisplay := scorerContributorDisplayName(meta, context, contributor.Handle.Aggregate)
-		compactDisplay := fullDisplay
-		if meta.Tags.Len() > 0 {
-			compactMeta := *meta
-			compactMeta.Tags = tagset.CompositeTags{}
-			compactDisplay = scorerContributorDisplayName(&compactMeta, context, contributor.Handle.Aggregate)
-			if logDerivedContributorName(meta.Namespace, context) != "" {
-				compactDisplay += " — {...}"
-			} else {
-				compactDisplay += "{...}"
-			}
-		}
-		position := len(fullLines) + 1
-		fullLines = append(fullLines, fmt.Sprintf("%d. %.0f%% — %s", position, contributor.Share*100, fullDisplay))
-		compactLines = append(compactLines, fmt.Sprintf("%d. %.0f%% — %s", position, contributor.Share*100, compactDisplay))
+		fullLines = append(fullLines, fmt.Sprintf("%d. %.0f%% — %s%s", position, rc.contributor.Share*100, fullDisplay, change))
+		compactLines = append(compactLines, fmt.Sprintf("%d. %.0f%% — %s%s", position, rc.contributor.Share*100, compactDisplay, change))
 	}
-	if len(fullLines) == 0 {
-		return ""
+
+	prefix := "Top contributions:"
+	if header != "" {
+		prefix = header + "\n\n" + prefix
 	}
-	if scorerContributorMessageLen(fullLines) <= changeEventMessageMaxLen {
-		return "Top contributions:\n" + strings.Join(fullLines, "\n")
+	if scorerContributorMessageLen(prefix, fullLines) <= changeEventMessageMaxLen {
+		return prefix + "\n" + strings.Join(fullLines, "\n")
 	}
 
 	lines := append([]string(nil), fullLines...)
 	for i := 3; i < len(lines); i++ {
 		lines[i] = compactLines[i]
 	}
-	return truncateScorerContributorLines(lines)
-}
-
-// scorerContributorDisplayName uses the same human-readable identifier as the
-// regular reporter for log-derived metrics: a log-frequency example, or a log
-// pattern when no example is available. Other metrics retain their series name.
-func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, aggregate observerdef.Aggregate) string {
-	if name := logDerivedContributorName(meta.Namespace, context); name != "" {
-		if meta.Tags.Len() == 0 && meta.Host == "" {
-			return name
-		}
-		var b strings.Builder
-		b.WriteString(name)
-		b.WriteString(" — {")
-		if meta.Host != "" && !meta.Tags.Find(func(tag string) bool { return tag == "host:"+meta.Host }) {
-			b.WriteString("host:")
-			b.WriteString(meta.Host)
-			if meta.Tags.Len() > 0 {
-				b.WriteByte(',')
-			}
-		}
-		b.WriteString(meta.Tags.Join(","))
-		b.WriteByte('}')
-		return b.String()
-	}
-	return observerdef.SeriesDescriptor{
-		Namespace: meta.Namespace,
-		Name:      meta.Name,
-		Host:      meta.Host,
-		Tags:      meta.Tags,
-		Aggregate: aggregate,
-	}.DisplayName()
+	return truncateScorerContributorLines(prefix, lines)
 }
 
 // logDerivedContributorName returns the human-readable name for a log-derived
@@ -249,12 +404,12 @@ func logDerivedContributorName(namespace string, context *observerdef.MetricCont
 	return ""
 }
 
-func scorerContributorMessageLen(lines []string) int {
-	return len("Top contributions:") + len(lines) + len(strings.Join(lines, ""))
+func scorerContributorMessageLen(prefix string, lines []string) int {
+	return len(prefix) + len(lines) + len(strings.Join(lines, ""))
 }
 
-func truncateScorerContributorLines(lines []string) string {
-	message := "Top contributions:"
+func truncateScorerContributorLines(prefix string, lines []string) string {
+	message := prefix
 	for i, line := range lines {
 		remaining := len(lines) - i - 1
 		suffix := ""
@@ -299,27 +454,197 @@ func (s *eventSender) send(c observerdef.ActiveCorrelation) error {
 	return s.forwarder.SendEventPlatformEvent(epMsg, eventplatform.EventTypeEventManagement)
 }
 
+const (
+	// dominantTagMinShare is the minimum combined contributor share required
+	// before a service, namespace, or team is promoted to top-level event tags,
+	// title, or impacted_resources. This avoids tag soup on multi-tenant nodes.
+	dominantTagMinShare  = 0.20
+	dominantTagMaxValues = 3
+)
+
+func dominantTagValues(resolved []resolvedContributor, extract func(resolvedContributor) string) []string {
+	shares := make(map[string]float64, len(resolved))
+	for _, rc := range resolved {
+		val := extract(rc)
+		if val == "" {
+			continue
+		}
+		shares[val] += rc.contributor.Share
+	}
+	type item struct {
+		val   string
+		share float64
+	}
+	var qualified []item
+	for val, share := range shares {
+		if share >= dominantTagMinShare {
+			qualified = append(qualified, item{val: val, share: share})
+		}
+	}
+	sort.Slice(qualified, func(i, j int) bool {
+		if qualified[i].share != qualified[j].share {
+			return qualified[i].share > qualified[j].share
+		}
+		return qualified[i].val < qualified[j].val
+	})
+	if len(qualified) > dominantTagMaxValues {
+		qualified = qualified[:dominantTagMaxValues]
+	}
+	result := make([]string, len(qualified))
+	for i, q := range qualified {
+		result[i] = q.val
+	}
+	return result
+}
+
+func buildEpisodeTitle(evt observerdef.CorrelatorEvent, services []string) (title, direction string, err error) {
+	switch evt.Kind {
+	case observerdef.CorrelatorEventEpisodeStarted:
+		direction = "started"
+		if len(services) == 0 {
+			return fmt.Sprintf("Anomaly scorer: episode started (%s → %s)",
+				evt.FromLevel.String(), evt.ToLevel.String()), direction, nil
+		}
+		return fmt.Sprintf("Anomaly episode started (%s → %s): %s",
+			evt.FromLevel.String(), evt.ToLevel.String(), strings.Join(services, ", ")), direction, nil
+	case observerdef.CorrelatorEventEpisodeEnded:
+		direction = "ended"
+		durSec := evt.Correlation.LastUpdated - evt.Correlation.FirstSeen
+		if durSec > 0 {
+			return fmt.Sprintf("Anomaly scorer: episode ended (%s → %s, %s)",
+				evt.FromLevel.String(), evt.ToLevel.String(), (time.Duration(durSec) * time.Second).String()), direction, nil
+		}
+		return fmt.Sprintf("Anomaly scorer: episode ended (%s → %s)",
+			evt.FromLevel.String(), evt.ToLevel.String()), direction, nil
+	default:
+		return "", "", fmt.Errorf("unsupported CorrelatorEventKind %d", evt.Kind)
+	}
+}
+
+func distinctTagValues(resolved []resolvedContributor, extract func(resolvedContributor) string, maxValues int) []string {
+	seen := make(map[string]struct{}, maxValues)
+	var vals []string
+	for _, rc := range resolved {
+		val := extract(rc)
+		if val == "" {
+			continue
+		}
+		if _, ok := seen[val]; ok {
+			continue
+		}
+		seen[val] = struct{}{}
+		vals = append(vals, val)
+	}
+	sort.Strings(vals)
+	if len(vals) > maxValues {
+		vals = vals[:maxValues]
+	}
+	return vals
+}
+
+func buildEpisodeExtraTags(resolved []resolvedContributor, services []string) []string {
+	extra := make(map[string]struct{})
+	for _, svc := range services {
+		extra["service:"+svc] = struct{}{}
+	}
+	for _, ns := range dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.namespace }) {
+		extra["kube_namespace:"+ns] = struct{}{}
+	}
+	for _, team := range dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.team }) {
+		extra["team:"+team] = struct{}{}
+	}
+	for _, env := range distinctTagValues(resolved, func(rc resolvedContributor) string { return rc.env }, dominantTagMaxValues) {
+		extra["env:"+env] = struct{}{}
+	}
+	extraSlice := make([]string, 0, len(extra))
+	for t := range extra {
+		extraSlice = append(extraSlice, t)
+	}
+	sort.Strings(extraSlice)
+	return extraSlice
+}
+
+func buildEpisodeContributorMetadata(resolved []resolvedContributor) []map[string]any {
+	items := make([]map[string]any, 0, len(resolved))
+	for _, rc := range resolved {
+		kind := "metric"
+		if rc.isLog {
+			kind = "log"
+		}
+		entry := map[string]any{
+			"name":  rc.baseName,
+			"kind":  kind,
+			"share": math.Round(rc.contributor.Share*1000) / 1000,
+		}
+		if rc.service != "" {
+			entry["service"] = rc.service
+		}
+		if rc.namespace != "" {
+			entry["kube_namespace"] = rc.namespace
+		}
+		if rc.pod != "" {
+			entry["pod_name"] = rc.pod
+		}
+		if rc.container != "" {
+			entry["container"] = rc.container
+		}
+		if rc.contributor.DetectorName != "" {
+			entry["detector"] = rc.contributor.DetectorName
+		}
+		if rc.contributor.Baseline != 0 || rc.contributor.Current != 0 {
+			entry["baseline"] = rc.contributor.Baseline
+			entry["current"] = rc.contributor.Current
+			if rc.contributor.IsSlope {
+				entry["is_slope"] = true
+			}
+		}
+		if rc.logExample != "" {
+			entry["log_example"] = rc.logExample
+		}
+		items = append(items, entry)
+	}
+	return items
+}
+
 // sendEpisodeEvent sends a v2 change event for a scorer EpisodeStarted or EpisodeEnded
 // lifecycle event. Unlike send(), this path is driven by the correlator's own PendingEvents
 // and requires no reporter-side deduplication.
 func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
-	var title, direction string
+	resolved := resolveScorerContributors(evt.Contributors, s.storage)
+	var services []string
+	var extraTags []string
+
 	switch evt.Kind {
 	case observerdef.CorrelatorEventEpisodeStarted:
-		title = fmt.Sprintf("Anomaly scorer: episode started (%s → %s)",
-			evt.FromLevel.String(), evt.ToLevel.String())
-		direction = "started"
+		services = dominantTagValues(resolved, func(rc resolvedContributor) string { return rc.service })
+		extraTags = buildEpisodeExtraTags(resolved, services)
+		if len(services) > 0 || len(extraTags) > 0 {
+			if s.openEpisodes == nil {
+				s.openEpisodes = make(map[string]openEpisodeContext)
+			} else if len(s.openEpisodes) >= maxOpenEpisodeCache {
+				clear(s.openEpisodes)
+			}
+			s.openEpisodes[evt.Correlation.Pattern] = openEpisodeContext{
+				extraTags: extraTags,
+				services:  services,
+			}
+		}
 	case observerdef.CorrelatorEventEpisodeEnded:
-		title = fmt.Sprintf("Anomaly scorer: episode ended (%s → %s)",
-			evt.FromLevel.String(), evt.ToLevel.String())
-		direction = "ended"
-	default:
-		return fmt.Errorf("unsupported CorrelatorEventKind %d", evt.Kind)
+		if ctx, ok := s.openEpisodes[evt.Correlation.Pattern]; ok {
+			services = ctx.services
+			extraTags = ctx.extraTags
+			delete(s.openEpisodes, evt.Correlation.Pattern)
+		}
+	}
+
+	title, direction, err := buildEpisodeTitle(evt, services)
+	if err != nil {
+		return err
 	}
 
 	ts := time.Unix(evt.Timestamp, 0).UTC().Format(time.RFC3339)
 	aggKey := "observer:scorer:" + evt.CorrelatorName + ":" + evt.Correlation.Pattern
-	msg := formatScorerEpisodeMessage(evt, s.storage, direction)
+	msg := formatScorerEpisodeMessage(evt, resolved, direction)
 
 	var host string
 	if s.hostname != nil {
@@ -329,46 +654,91 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 	logging.Infof("reporter sending scorer episode event: pattern=%s direction=%s aggKey=%s timestamp=%s",
 		evt.Correlation.Pattern, direction, aggKey, ts)
 
-	tags := []string{
+	severity := evt.ToLevel.String()
+	if evt.Kind == observerdef.CorrelatorEventEpisodeEnded {
+		severity = evt.FromLevel.String()
+	}
+	tags := append([]string{
 		"source:edge-intelligence",
-		"pattern:" + evt.Correlation.Pattern,
-		"scorer:" + evt.CorrelatorName,
 		"episode_direction:" + direction,
+		"severity:" + severity,
+	}, extraTags...)
+	changeMeta := map[string]any{
+		"episode_pattern":   evt.Correlation.Pattern,
+		"episode_direction": direction,
+		"from_level":        evt.FromLevel.String(),
+		"to_level":          evt.ToLevel.String(),
+		"first_seen":        time.Unix(evt.Correlation.FirstSeen, 0).UTC().Format(time.RFC3339),
+		"last_updated":      time.Unix(evt.Correlation.LastUpdated, 0).UTC().Format(time.RFC3339),
+	}
+	if evt.Kind == observerdef.CorrelatorEventEpisodeStarted {
+		if evt.EWMA > 0 {
+			changeMeta["ewma"] = evt.EWMA
+		}
+		if evt.Threshold > 0 {
+			changeMeta["threshold"] = evt.Threshold
+		}
+		if evt.ActiveSeriesCount > 0 {
+			changeMeta["active_series_count"] = evt.ActiveSeriesCount
+		}
+		if evt.HistoricalTimestamp > 0 && evt.HistoricalTimestamp < evt.Timestamp {
+			changeMeta["historical_first_seen"] = time.Unix(evt.HistoricalTimestamp, 0).UTC().Format(time.RFC3339)
+		}
+		if len(resolved) > 0 {
+			changeMeta["contributors"] = buildEpisodeContributorMetadata(resolved)
+		}
+	} else if evt.Kind == observerdef.CorrelatorEventEpisodeEnded {
+		if durSec := evt.Correlation.LastUpdated - evt.Correlation.FirstSeen; durSec > 0 {
+			changeMeta["duration_seconds"] = durSec
+		}
+		if evt.EWMA > 0 {
+			changeMeta["peak_ewma"] = evt.EWMA
+		}
+		if evt.Threshold > 0 {
+			changeMeta["threshold"] = evt.Threshold
+		}
+	}
+
+	innerAttrs := map[string]any{
+		"changed_resource": map[string]any{
+			"name": truncateChars(evt.Correlation.Pattern, changedResourceNameMaxLen),
+			"type": changedResourceType,
+		},
+		"author": map[string]any{
+			"name": "datadog-agent-observer",
+			"type": "automation",
+		},
+		"change_metadata": changeMeta,
+	}
+	if len(services) > 0 {
+		impacted := make([]map[string]any, 0, len(services))
+		for _, svc := range services {
+			impacted = append(impacted, map[string]any{
+				"name": truncateChars(svc, changedResourceNameMaxLen),
+				"type": "service",
+			})
+		}
+		innerAttrs["impacted_resources"] = impacted
+	}
+
+	attrs := map[string]any{
+		"title":           title,
+		"message":         msg,
+		"category":        "change",
+		"integration_id":  changeEventIntegrationID,
+		"tags":            tags,
+		"timestamp":       ts,
+		"aggregation_key": aggKey,
+		"attributes":      innerAttrs,
+	}
+	if host != "" {
+		attrs["host"] = host
 	}
 	payload := map[string]any{
 		"data": map[string]any{
-			"type": "event",
-			"attributes": map[string]any{
-				"title":           title,
-				"message":         msg,
-				"category":        "change",
-				"integration_id":  changeEventIntegrationID,
-				"tags":            tags,
-				"timestamp":       ts,
-				"aggregation_key": aggKey,
-				"attributes": map[string]any{
-					"changed_resource": map[string]any{
-						"name": truncateChars(evt.Correlation.Pattern, changedResourceNameMaxLen),
-						"type": changedResourceType,
-					},
-					"author": map[string]any{
-						"name": "datadog-agent-observer",
-						"type": "automation",
-					},
-					"change_metadata": map[string]any{
-						"episode_pattern":   evt.Correlation.Pattern,
-						"episode_direction": direction,
-						"from_level":        evt.FromLevel.String(),
-						"to_level":          evt.ToLevel.String(),
-						"first_seen":        time.Unix(evt.Correlation.FirstSeen, 0).UTC().Format(time.RFC3339),
-						"last_updated":      time.Unix(evt.Correlation.LastUpdated, 0).UTC().Format(time.RFC3339),
-					},
-				},
-			},
+			"type":       "event",
+			"attributes": attrs,
 		},
-	}
-	if host != "" {
-		payload["data"].(map[string]any)["attributes"].(map[string]any)["host"] = host
 	}
 
 	body, err := json.Marshal(payload)
@@ -380,11 +750,44 @@ func (s *eventSender) sendEpisodeEvent(evt observerdef.CorrelatorEvent) error {
 	return s.forwarder.SendEventPlatformEvent(epMsg, eventplatform.EventTypeEventManagement)
 }
 
-func formatScorerEpisodeMessage(evt observerdef.CorrelatorEvent, storage observerdef.StorageReader, direction string) string {
-	message := formatScorerContributorMessage(evt.Contributors, storage)
+func buildEpisodeHeader(evt observerdef.CorrelatorEvent) string {
+	var parts []string
+	if evt.EWMA > 0 {
+		if evt.Threshold > 0 {
+			parts = append(parts, fmt.Sprintf("EWMA: %.2f (%s ≥ %.2f)", evt.EWMA, evt.ToLevel.String(), evt.Threshold))
+		} else {
+			parts = append(parts, fmt.Sprintf("EWMA: %.2f", evt.EWMA))
+		}
+	}
+	if evt.ActiveSeriesCount > 0 {
+		parts = append(parts, fmt.Sprintf("Active series: %d", evt.ActiveSeriesCount))
+	}
+	if evt.HistoricalTimestamp > 0 && evt.HistoricalTimestamp < evt.Timestamp {
+		parts = append(parts, "Onset: -"+(time.Duration(evt.Timestamp-evt.HistoricalTimestamp)*time.Second).String())
+	}
+	return strings.Join(parts, " | ")
+}
+
+func formatScorerEpisodeMessage(evt observerdef.CorrelatorEvent, resolved []resolvedContributor, direction string) string {
+	message := formatResolvedContributorMessage(buildEpisodeHeader(evt), resolved)
 	if message == "" {
-		message = fmt.Sprintf("Anomaly scorer %q episode %s at t=%d\nPattern: %s",
-			evt.CorrelatorName, direction, evt.Timestamp, evt.Correlation.Pattern)
+		var details []string
+		if direction == "ended" {
+			if durSec := evt.Correlation.LastUpdated - evt.Correlation.FirstSeen; durSec > 0 {
+				details = append(details, "duration: "+(time.Duration(durSec)*time.Second).String())
+			}
+			if evt.EWMA > 0 {
+				details = append(details, fmt.Sprintf("peak EWMA: %.2f", evt.EWMA))
+			}
+		}
+		if len(details) > 0 {
+			message = fmt.Sprintf("Anomaly scorer %q episode %s (%s → %s) — %s\nPattern: %s",
+				evt.CorrelatorName, direction, evt.FromLevel.String(), evt.ToLevel.String(),
+				strings.Join(details, ", "), evt.Correlation.Pattern)
+		} else {
+			message = fmt.Sprintf("Anomaly scorer %q episode %s at t=%d\nPattern: %s",
+				evt.CorrelatorName, direction, evt.Timestamp, evt.Correlation.Pattern)
+		}
 	}
 	return truncateBytesValidUTF8(message, changeEventMessageMaxLen)
 }

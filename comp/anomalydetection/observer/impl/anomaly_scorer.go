@@ -254,12 +254,17 @@ const (
 )
 
 // topAnomaly is one storage-backed anomaly occurrence retained for scorer
-// episode attribution. It deliberately stores no source descriptor, tags, or
-// detector payload; those are resolved only for the final reported series.
+// episode attribution. It stores only compact scalar detection context — no
+// source descriptor, tags, or detector payload; those are resolved only for
+// the final reported series.
 type topAnomaly struct {
 	handle    observerdef.QueryHandle
 	timestamp int64
 	weight    float64
+	detector  string
+	baseline  float64
+	current   float64
+	isSlope   bool
 }
 
 // topAnomalyBuffer is a bounded approximation of the strongest anomalies over
@@ -291,11 +296,34 @@ func (b *topAnomalyBuffer) consider(sec int64, anomaly observerdef.Anomaly, cfg 
 	if anomaly.SourceRef == nil {
 		return
 	}
-	b.insert(topAnomaly{
+	entry := topAnomaly{
 		handle:    *anomaly.SourceRef,
 		timestamp: sec,
 		weight:    contributorWeight(anomaly, cfg),
-	})
+		detector:  anomaly.DetectorAlgorithm(),
+	}
+	if anomaly.LevelChange != nil {
+		entry.baseline = anomaly.LevelChange.BeforeMedian
+		entry.current = anomaly.LevelChange.AfterMedian
+		entry.isSlope = anomaly.DebugInfo != nil && anomaly.DebugInfo.IsSlope
+	} else if d := anomaly.DebugInfo; d != nil {
+		var baseline float64
+		var ok bool
+		switch {
+		case d.Forecast != 0 || d.Residual != 0:
+			baseline, ok = d.Forecast, true
+		case d.BaselineMedian != 0:
+			baseline, ok = d.BaselineMedian, true
+		case d.BaselineMean != 0:
+			baseline, ok = d.BaselineMean, true
+		}
+		if ok {
+			entry.baseline = baseline
+			entry.current = d.CurrentValue
+			entry.isSlope = d.IsSlope
+		}
+	}
+	b.insert(entry)
 }
 
 func (b *topAnomalyBuffer) expire(sec int64) {
@@ -367,27 +395,42 @@ func (b *topAnomalyBuffer) reset() {
 }
 
 // contributors returns the highest-weight metrics represented in the retained
-// anomaly occurrences. Shares are normalized across the returned top items.
-func (b *topAnomalyBuffer) contributors(maxItems int) []observerdef.ScorerContributor {
+// anomaly occurrences along with the total number of unique series in the
+// buffer. Shares are normalized across the returned top items.
+func (b *topAnomalyBuffer) contributors(maxItems int) ([]observerdef.ScorerContributor, int) {
 	if maxItems <= 0 || len(b.entries) == 0 {
-		return nil
+		return nil, 0
 	}
 
-	totals := make(map[observerdef.QueryHandle]float64, len(b.entries))
+	type aggregateEntry struct {
+		weight float64
+		best   topAnomaly
+	}
+	totals := make(map[observerdef.QueryHandle]aggregateEntry, len(b.entries))
 	var total float64
 	for _, entry := range b.entries {
-		totals[entry.handle] += entry.weight
+		agg, exists := totals[entry.handle]
+		agg.weight += entry.weight
+		if !exists || topAnomalyBefore(entry, agg.best) {
+			agg.best = entry
+		}
+		totals[entry.handle] = agg
 		total += entry.weight
 	}
 	if total == 0 {
-		return nil
+		return nil, 0
 	}
 
-	contributors := make([]observerdef.ScorerContributor, 0, len(totals))
-	for handle, weight := range totals {
+	uniqueCount := len(totals)
+	contributors := make([]observerdef.ScorerContributor, 0, uniqueCount)
+	for handle, agg := range totals {
 		contributors = append(contributors, observerdef.ScorerContributor{
-			Handle: handle,
-			Weight: weight,
+			Handle:       handle,
+			Weight:       agg.weight,
+			DetectorName: agg.best.detector,
+			Baseline:     agg.best.baseline,
+			Current:      agg.best.current,
+			IsSlope:      agg.best.isSlope,
 		})
 	}
 	sort.Slice(contributors, func(i, j int) bool {
@@ -409,7 +452,7 @@ func (b *topAnomalyBuffer) contributors(maxItems int) []observerdef.ScorerContri
 	for i := range contributors {
 		contributors[i].Share = contributors[i].Weight / selectedTotal
 	}
-	return contributors
+	return contributors, uniqueCount
 }
 
 // secState is the per-second scorer state emitted after each Advance step.
@@ -710,7 +753,8 @@ type anomalyScorer struct {
 	// openEpisode is the currently open configured-threshold severity period.
 	// Closed episodes are no longer buffered here — they are emitted as EpisodeEnded
 	// CorrelatorEvents via PendingEvents() and accumulated by the engine from there.
-	openEpisode *observerdef.ActiveCorrelation
+	openEpisode         *observerdef.ActiveCorrelation
+	openEpisodePeakEWMA float64
 
 	// pendingEvents holds lifecycle events (EpisodeStarted/EpisodeEnded) produced
 	// during the last Advance cycle. Drained once by the engine via PendingEvents().
@@ -908,6 +952,10 @@ func (s *anomalyScorer) OnSeverityTransition(evt severityeventsdef.SeverityEvent
 			return
 		}
 		threshold := correlationEventSeverity(s.config.CorrelationEventThreshold)
+		thresholdVal := s.config.HighThreshold
+		if threshold == severityeventsdef.SeverityMedium {
+			thresholdVal = s.config.LowThreshold
+		}
 		if evt.FromLevel < threshold && evt.ToLevel >= threshold {
 			thresholdName := s.config.CorrelationEventThreshold
 			s.openEpisode = &observerdef.ActiveCorrelation{
@@ -917,7 +965,8 @@ func (s *anomalyScorer) OnSeverityTransition(evt severityeventsdef.SeverityEvent
 				LastUpdated:         evt.Timestamp,
 				HistoricalFirstSeen: evt.HistoricalTimestamp,
 			}
-			contributors := s.topAnomalies.contributors(s.config.MaxReportedItems)
+			s.openEpisodePeakEWMA = s.score.ewma
+			contributors, activeSeries := s.topAnomalies.contributors(s.config.MaxReportedItems)
 			s.pendingEvents = append(s.pendingEvents, observerdef.CorrelatorEvent{
 				Kind:                observerdef.CorrelatorEventEpisodeStarted,
 				CorrelatorName:      s.Name(),
@@ -928,7 +977,10 @@ func (s *anomalyScorer) OnSeverityTransition(evt severityeventsdef.SeverityEvent
 				ToLevel:             evt.ToLevel,
 				// Live scheduling advances one data second at a time, so this
 				// snapshot represents the same second as the severity transition.
-				Contributors: contributors,
+				Contributors:      contributors,
+				EWMA:              s.score.ewma,
+				Threshold:         thresholdVal,
+				ActiveSeriesCount: activeSeries,
 			})
 			if s.history != nil {
 				s.history.reports = append(s.history.reports, ScorerHistoryReport{
@@ -939,7 +991,9 @@ func (s *anomalyScorer) OnSeverityTransition(evt severityeventsdef.SeverityEvent
 		} else if evt.FromLevel >= threshold && evt.ToLevel < threshold && s.openEpisode != nil {
 			ep := *s.openEpisode
 			ep.LastUpdated = evt.Timestamp
+			peakEWMA := s.openEpisodePeakEWMA
 			s.openEpisode = nil
+			s.openEpisodePeakEWMA = 0
 			s.pendingEvents = append(s.pendingEvents, observerdef.CorrelatorEvent{
 				Kind:           observerdef.CorrelatorEventEpisodeEnded,
 				CorrelatorName: s.Name(),
@@ -947,6 +1001,8 @@ func (s *anomalyScorer) OnSeverityTransition(evt severityeventsdef.SeverityEvent
 				Correlation:    ep,
 				FromLevel:      evt.FromLevel,
 				ToLevel:        evt.ToLevel,
+				EWMA:           peakEWMA,
+				Threshold:      thresholdVal,
 			})
 		}
 		s.mu.Unlock()
@@ -1059,6 +1115,16 @@ func (s *anomalyScorer) advanceStates(dataTime int64) ([]secState, severityDisco
 	var missedDiscovery severityDiscovery
 	if len(late) > 0 {
 		missedDiscovery = s.replayLateInputs(dataTime, replayStart, late, states)
+	}
+	if s.openEpisode != nil {
+		for _, st := range states {
+			if st.ewma > s.openEpisodePeakEWMA {
+				s.openEpisodePeakEWMA = st.ewma
+			}
+		}
+		if s.score.ewma > s.openEpisodePeakEWMA {
+			s.openEpisodePeakEWMA = s.score.ewma
+		}
 	}
 	var finalizedEWMA float64
 	var hasFinalized bool
@@ -1182,6 +1248,7 @@ func (s *anomalyScorer) Reset() {
 	s.lastAdvancedSec = 0
 	s.buckets = nil
 	s.openEpisode = nil
+	s.openEpisodePeakEWMA = 0
 	s.pendingEvents = nil
 	if s.history != nil {
 		s.history = &scorerHistory{}

@@ -230,9 +230,13 @@ func (q QueryHandle) CompactID() string {
 // episode. The reporter resolves Handle to a display name only when the event
 // is rendered.
 type ScorerContributor struct {
-	Handle QueryHandle
-	Weight float64
-	Share  float64
+	Handle       QueryHandle
+	Weight       float64
+	Share        float64
+	DetectorName string  `json:",omitempty"`
+	Baseline     float64 `json:",omitempty"`
+	Current      float64 `json:",omitempty"`
+	IsSlope      bool    `json:",omitempty"`
 }
 
 // AnomalyType distinguishes the source type of an anomaly.
@@ -448,6 +452,14 @@ type CorrelatorEvent struct {
 	// Contributors is the scorer's short-lived contributor snapshot. It is
 	// populated only for EpisodeStarted events.
 	Contributors []ScorerContributor
+	// EWMA carries the scorer EWMA at episode start, or the peak EWMA observed
+	// during the episode for EpisodeEnded.
+	EWMA float64
+	// Threshold is the scorer threshold configured for the episode transition.
+	Threshold float64
+	// ActiveSeriesCount is the number of unique anomalous series retained in
+	// the scorer's contributor window at EpisodeStarted.
+	ActiveSeriesCount int
 }
 
 // Correlator accumulates anomaly events and produces correlated patterns.

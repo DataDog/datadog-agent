@@ -522,11 +522,14 @@ rule PublishCorrelatorEvents {
 -- render_scorer_contributors(items: List<ScorerContributor>) -> String
 --
 -- Resolves only the captured handles that still exist in storage and renders
--- their display names (including tags) in captured rank order as a numbered
--- list with each item's percentage share. Shares are normalized over the
--- displayed top items. EpisodeStarted uses this as its entire message; scores,
--- raw weights, anomaly counts and debug data are not rendered. EpisodeEnded
--- has no contributor snapshot.
+-- their human-readable names with concise identity tags (service, namespace,
+-- pod, container, env) plus optional baseline→current change and detector name
+-- in captured rank order as a numbered list with each item's percentage share.
+-- Shares are normalized over the displayed top items. EpisodeStarted prepends
+-- a compact EWMA / active-series / onset header and promotes dominant-share
+-- (>= 20%, max 3) services/namespaces/teams into title, tags, and
+-- impacted_resources, along with structured contributor metadata. EpisodeEnded
+-- summarizes episode duration and peak EWMA.
 
 ------------------------------------------------------------
 -- Invariants
