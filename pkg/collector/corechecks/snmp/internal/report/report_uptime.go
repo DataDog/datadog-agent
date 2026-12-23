@@ -34,7 +34,7 @@ const (
 	// sysUpTimeWrapDriftFraction is the relative clock-drift tolerance (10%) for longer poll intervals.
 	sysUpTimeWrapDriftFraction = 0.1
 	// maxEngineOnlySuppressionPolls bounds how many consecutive engine-only polls suppress a
-	// known-behind snmpEngineTime before clearing stale sysUpTime state and recovering.
+	// known-behind snmpEngineTime before falling back to emitting snmpEngineTime.
 	maxEngineOnlySuppressionPolls = 3
 )
 
@@ -190,20 +190,15 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, n
 			}
 			state.lastEngineTimeCS = engineTimeCS
 			state.hasLastEngineTime = true
-			if state.hasLastSysUpTime && state.offsetCS > 0 &&
+			if state.hasLastSysUpTime &&
 				engineTimeCS < state.offsetCS+state.lastSysUpTimeCS-uptimeComparisonToleranceCS {
-				state.consecutiveEngineOnlyPolls++
-				if state.consecutiveEngineOnlyPolls <= maxEngineOnlySuppressionPolls {
+				if state.consecutiveEngineOnlyPolls < maxEngineOnlySuppressionPolls {
+					state.consecutiveEngineOnlyPolls++
 					return 0, false
 				}
-				// Sustained missing sysUpTime (e.g., OID became unavailable or pruned): clear
-				// stale sysUpTime state and recover to engine-only reporting.
-				state.hasLastSysUpTime = false
-				state.lastSysUpTimeCS = 0
-				state.lastSysUpTimeAt = time.Time{}
-				state.offsetCS = 0
-				state.pendingEngineReset = false
-				state.consecutiveEngineOnlyPolls = 0
+				// Sustained missing sysUpTime (e.g., OID became unavailable or pruned): fall
+				// back to emitting engineTimeCS while preserving sysUpTime wrap/reboot
+				// history so continuity is restored if sysUpTime returns later.
 			} else {
 				state.consecutiveEngineOnlyPolls = 0
 			}

@@ -578,6 +578,46 @@ func TestSelectBestUptime_FirstWrapPreservesContinuityWhenOffsetIsZero(t *testin
 	assert.Equal(t, sysUpTimeWrapPeriodCS, state.offsetCS)
 }
 
+func TestSelectBestUptime_BehindEngineSuppressedAtZeroOffsetAcrossFirstWrap(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	state := NewUptimeState()
+
+	// Poll 1 (t0): sysUpTime is 10s before its first wrap (offsetCS == 0) while an
+	// already-restarted snmpEngineTime is at 97 days.
+	engineDay97Sec := float64(97 * 86400)
+	val, ok := selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: sysUpTimeWrapPeriodCS - 1000},
+			checkconfig.SnmpEngineTimeOID: {Value: engineDay97Sec},
+		},
+	}, state, t0)
+	assert.True(t, ok)
+	assert.Equal(t, sysUpTimeWrapPeriodCS-1000, val)
+	assert.Equal(t, float64(0), state.offsetCS)
+
+	// Poll 2 (t0 + 15s): engine-only poll returns only snmpEngineTime (97 days + 15s).
+	// Must be suppressed rather than emitting a false drop to 97 days.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SnmpEngineTimeOID: {Value: engineDay97Sec + 15},
+		},
+	}, state, t0.Add(15*time.Second))
+	assert.False(t, ok)
+	assert.Equal(t, float64(0), val)
+
+	// Poll 3 (t0 + 30s): sysUpTime returns wrapped to 20s alongside snmpEngineTime.
+	// Restores 497-day continuity without ever emitting a false drop.
+	val, ok = selectBestUptime(&valuestore.ResultValueStore{
+		ScalarValues: valuestore.ScalarResultValuesType{
+			checkconfig.SysUpTimeOID:      {Value: float64(2000)},
+			checkconfig.SnmpEngineTimeOID: {Value: engineDay97Sec + 30},
+		},
+	}, state, t0.Add(30*time.Second))
+	assert.True(t, ok)
+	assert.Equal(t, sysUpTimeWrapPeriodCS+2000, val)
+	assert.Equal(t, sysUpTimeWrapPeriodCS, state.offsetCS)
+}
+
 func TestSelectBestUptime_EngineOnlySuppressionBoundedAndRecovers(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -643,7 +683,8 @@ func TestSelectBestUptime_EngineOnlySuppressionBoundedAndRecovers(t *testing.T) 
 			assert.Equal(t, float64(0), val)
 		}
 
-		// 4th consecutive engine-only poll clears stale sysUpTime state and emits snmpEngineTime * 100.
+		// 4th consecutive engine-only poll resumes emitting snmpEngineTime * 100 while retaining
+		// sysUpTime wrap/reboot history.
 		val, ok = selectBestUptime(&valuestore.ResultValueStore{
 			ScalarValues: valuestore.ScalarResultValuesType{
 				checkconfig.SnmpEngineTimeOID: {Value: float64(51)},
@@ -651,9 +692,9 @@ func TestSelectBestUptime_EngineOnlySuppressionBoundedAndRecovers(t *testing.T) 
 		}, state, t0.Add(60*time.Second))
 		assert.True(t, ok)
 		assert.Equal(t, float64(5100), val)
-		assert.False(t, state.hasLastSysUpTime)
-		assert.Equal(t, float64(0), state.offsetCS)
-		assert.False(t, state.pendingEngineReset)
+		assert.True(t, state.hasLastSysUpTime)
+		assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.offsetCS)
+		assert.True(t, state.pendingEngineReset)
 
 		// Subsequent engine-only polls continue reporting cleanly.
 		val, ok = selectBestUptime(&valuestore.ResultValueStore{
@@ -663,6 +704,55 @@ func TestSelectBestUptime_EngineOnlySuppressionBoundedAndRecovers(t *testing.T) 
 		}, state, t0.Add(75*time.Second))
 		assert.True(t, ok)
 		assert.Equal(t, float64(6600), val)
+	})
+
+	t.Run("sysUpTime returning after engine-only fallback restores full ~1714-day continuity", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: ~1,714-day device (3 wraps + ~223 days).
+		sysDay223CS := float64(223 * 86400 * 100)
+		fullUptimeCS := 3*sysUpTimeWrapPeriodCS + sysDay223CS
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: sysDay223CS},
+				checkconfig.SnmpEngineTimeOID: {Value: fullUptimeCS / 100},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, fullUptimeCS, val)
+
+		// Polls 2..4 (3 consecutive engine-only polls after engine restart): suppressed.
+		for i := 1; i <= maxEngineOnlySuppressionPolls; i++ {
+			val, ok = selectBestUptime(&valuestore.ResultValueStore{
+				ScalarValues: valuestore.ScalarResultValuesType{
+					checkconfig.SnmpEngineTimeOID: {Value: float64(6 + (i-1)*15)},
+				},
+			}, state, t0.Add(time.Duration(i*15)*time.Second))
+			assert.False(t, ok)
+			assert.Equal(t, float64(0), val)
+		}
+
+		// Poll 5 (4th engine-only poll): falls back to emitting snmpEngineTime * 100.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SnmpEngineTimeOID: {Value: float64(51)},
+			},
+		}, state, t0.Add(60*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, float64(5100), val)
+
+		// Poll 6 (75s after Poll 1): sysUpTime returns having advanced plausibly by +75s.
+		// Retained wrap history restores full ~1,714-day continuity rather than dropping to ~223 days.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: sysDay223CS + 7500},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(66)},
+			},
+		}, state, t0.Add(75*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, fullUptimeCS+7500, val)
+		assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.offsetCS)
+		assert.False(t, state.pendingEngineReset)
+		assert.Equal(t, 0, state.consecutiveEngineOnlyPolls)
 	})
 }
 
