@@ -12,6 +12,10 @@ telemetry.checks: '*'
 
 dogstatsd_socket: '/tmp/dsd.socket'
 
+# Measure the core Agent's DogStatsD pipeline. The image's default entrypoint
+# otherwise turns data_plane.enabled on and hands DogStatsD to ADP.
+data_plane.enabled: false
+
 # Tag stripping is only applied when ADP is enabled unless this is turned off.
 metric_tag_filterlist_adp_only: false
 

@@ -863,7 +863,9 @@ const dataPlaneSupervisedEnvVar = "DOCKER_DD_DATA_PLANE_SUPERVISED"
 
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
 // no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
-// packaged like IoT agent, or a container runs only the core Agent).
+// packaged like IoT agent, or a container runs only the core Agent), or when
+// ADP couldn't get its configuration from this core Agent because the remote
+// agent registry is disabled.
 //
 // Changed at SourceDefault so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
@@ -872,7 +874,10 @@ func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup fun
 	}
 	// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
 	containerized := envLookup("DOCKER_DD_AGENT") != ""
-	if (!containerized || envLookup(dataPlaneSupervisedEnvVar) == "true") && dataPlaneInstalled() {
+	supervised := !containerized || envLookup(dataPlaneSupervisedEnvVar) == "true"
+	// ADP registers with the registry to subscribe to the config stream, so it
+	// can't start without it.
+	if supervised && config.GetBool("remote_agent.registry.enabled") && dataPlaneInstalled() {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
