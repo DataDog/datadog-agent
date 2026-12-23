@@ -133,9 +133,9 @@ const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
 // an SBOM that lists the OS packages alone because its scan with application
-// analyzers failed or ran out of time. It tells readers of the SBOM outside
-// the Agent that the SBOM is partial: application packages missing from it may
-// still be installed.
+// analyzers failed or ran out of time, or gave an SBOM over the size limit. It
+// tells readers of the SBOM outside the Agent that the SBOM is partial:
+// application packages missing from it may still be installed.
 const OSFallbackProperty = "datadog:scan:OSFallback"
 
 // IsOSFallback reports whether report lists the OS packages alone because its
@@ -152,6 +152,14 @@ func IsOSFallback(report Report) bool {
 func IsOSFallbackAfterTimeout(report Report) bool {
 	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
 	return ok && r.OSFallbackAfterTimeout()
+}
+
+// IsOSFallbackForSize reports whether report lists the OS packages alone
+// because its scan with application analyzers gave an SBOM over the size limit,
+// as a later scan would, which a report tells with an OSFallbackForSize method.
+func IsOSFallbackForSize(report Report) bool {
+	r, ok := report.(interface{ OSFallbackForSize() bool })
+	return ok && r.OSFallbackForSize()
 }
 
 // UsageIndexOf returns the usage index of the SBOM of report, which a report

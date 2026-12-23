@@ -37,8 +37,9 @@ func componentRefs(bom *core.BOM) map[string][]string {
 
 // buildUsageIndex returns the usage index of the SBOM with the serial number
 // serial made of report, whose packages have the bom-refs refs before the
-// conversion that convertedRef applies.
-func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) *usage.Index {
+// conversion that convertedRef applies, and the number of its components that
+// can get runtime usage: the OS packages, and those with a file in the index.
+func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) (x *usage.Index, tracked int) {
 	b := usage.Builder{MergedSbin: mergedSbin}
 	shared := sharedPythonFiles(report)
 	added := make(map[string]bool)
@@ -68,11 +69,14 @@ func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRe
 			for _, ref := range refs[pkg.Identifier.UID] {
 				if ref = convertedRef(ref); ref != "" {
 					b.Add(usage.Component{BOMRef: ref, Class: class, PURL: purl}, anchors...)
+					if result.Class == types.ClassOSPkg || len(anchors) > 0 {
+						tracked++
+					}
 				}
 			}
 		}
 	}
-	return b.Build(serial, scanStart, scanEnd)
+	return b.Build(serial, scanStart, scanEnd), tracked
 }
 
 // usageAnchors returns the paths through which a process uses pkg, a package

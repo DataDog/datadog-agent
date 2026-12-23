@@ -19,7 +19,9 @@ import (
 	"github.com/aquasecurity/trivy/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 )
 
@@ -120,8 +122,9 @@ func TestOuterArchive(t *testing.T) {
 }
 
 // TestBuildUsageIndex checks that an OS package that lists no files gets the
-// class of an application package, and that a file several wheels install
-// credits none of them.
+// class of an application package, that a file several wheels install credits
+// none of them, that a package of a lock file gets no usage, and that each
+// component of a package listed twice counts once.
 func TestBuildUsageIndex(t *testing.T) {
 	report := &types.Report{Results: types.Results{
 		{
@@ -129,6 +132,7 @@ func TestBuildUsageIndex(t *testing.T) {
 			Type:  ftypes.Debian,
 			Packages: []ftypes.Package{
 				{ID: "bash@5.2.15-2", Identifier: ftypes.PkgIdentifier{UID: "bash"}, InstalledFiles: []string{"/bin/bash"}},
+				{ID: "libc6@2.36-9", Identifier: ftypes.PkgIdentifier{UID: "libc6"}},
 				{ID: "libc6@2.36-9", Identifier: ftypes.PkgIdentifier{UID: "libc6"}},
 			},
 		},
@@ -146,20 +150,28 @@ func TestBuildUsageIndex(t *testing.T) {
 				}},
 			},
 		},
+		{
+			Class:    types.ClassLangPkg,
+			Type:     ftypes.Npm,
+			Packages: []ftypes.Package{{ID: "locked@1.0", Identifier: ftypes.PkgIdentifier{UID: "locked"}}},
+		},
 	}}
-	refs := map[string][]string{"bash": {"bash"}, "libc6": {"libc6"}, "acme-a": {"acme-a"}, "acme-b": {"acme-b"}}
-	x := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0), false)
+	refs := map[string][]string{"bash": {"bash"}, "libc6": {"libc6", "libc6-2"}, "acme-a": {"acme-a"}, "acme-b": {"acme-b"}, "locked": {"locked"}}
+	x, tracked := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0), false)
 
 	classes := make(map[string]usage.Class)
 	for i := range x.Len() {
 		classes[x.Component(i).BOMRef] = x.Component(i).Class
 	}
 	assert.Equal(t, map[string]usage.Class{
-		"bash":   usage.ClassOS,
-		"libc6":  usage.ClassLanguage,
-		"acme-a": usage.ClassLanguage,
-		"acme-b": usage.ClassLanguage,
+		"bash":    usage.ClassOS,
+		"libc6":   usage.ClassLanguage,
+		"libc6-2": usage.ClassLanguage,
+		"acme-a":  usage.ClassLanguage,
+		"acme-b":  usage.ClassLanguage,
+		"locked":  usage.ClassLanguage,
 	}, classes)
+	assert.Equal(t, 5, tracked)
 
 	for path, want := range map[string][]string{
 		"/usr/lib/python3/site-packages/acme/__init__.py":   nil,
@@ -337,5 +349,35 @@ func TestLayersMergeSbin(t *testing.T) {
 		if got := layersMergeSbin(tc.layers); got != tc.want {
 			t.Errorf("%s: layersMergeSbin = %t, want %t", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestReportSize checks that the size of a report counts the runtime usage that
+// its components can get, in an Agent that collects it.
+func TestReportSize(t *testing.T) {
+	var packages []ftypes.Package
+	ran := &usage.Report{KeyKind: usage.KeyHost}
+	for _, name := range []string{"a", "b"} {
+		file := name + ".jar"
+		packages = append(packages, ftypes.Package{Name: name, Version: "1", FilePath: file, Identifier: ftypes.PkgIdentifier{UID: name}})
+		ran.Keys = append(ran.Keys, usage.Key("/"+file))
+		ran.LastSeen = append(ran.LastSeen, 1800000000)
+		ran.Flags = append(ran.Flags, 0)
+	}
+	scanned := &types.Report{
+		ArtifactType: ftypes.TypeFilesystem,
+		Results: types.Results{
+			{Class: types.ClassLangPkg, Type: ftypes.Jar, Packages: packages},
+			{Class: types.ClassLangPkg, Type: ftypes.Npm, Packages: []ftypes.Package{{Name: "c", Version: "1", Identifier: ftypes.PkgIdentifier{UID: "c"}}}},
+		},
+	}
+	for _, collected := range []bool{false, true} {
+		report, err := newReport("id", scanned, cyclonedx.NewMarshaler(""), reportOptions{simplifyBomRefs: true, usageIndex: collected})
+		require.NoError(t, err)
+		bom := sbomutil.Stamp(report.bom, report.usageIndex, ran, nil)
+		assert.Equal(t, collected, bom != report.bom)
+		// Each component takes under 128 bytes before its usage, which adds the
+		// most here, since the length of the component then takes a second byte.
+		assert.Equal(t, proto.Size(bom), report.size())
 	}
 }

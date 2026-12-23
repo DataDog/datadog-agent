@@ -1,0 +1,11 @@
+---
+fixes:
+  - |
+    A host, container or container image whose SBOM takes more than 10 MiB now
+    gets an SBOM of its OS packages alone, marked with the
+    ``datadog:scan:OSFallback`` metadata property. With
+    ``sbom.enrichment.usage.enabled``, the 10 MiB also cover the runtime usage
+    that its packages can get. A target that holds application packages alone,
+    or whose OS packages alone take more, reports a failed scan. Datadog drops a
+    payload of more than 10 MiB, which left a target with a larger SBOM without
+    packages.
