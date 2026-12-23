@@ -143,6 +143,7 @@ func appendPointWindow(buf []observer.Point, maxPoints int, point observer.Point
 
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
+	selection.Namespace = filter.Namespace
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
 	if len(filter.MetricAggregations) > 0 {
 		selection.MetricTypes = make([]metrics.MetricType, 0, len(filter.MetricAggregations))

@@ -270,9 +270,9 @@ type Anomaly struct {
 	MetricKind   MetricKind // Registration kind; legacy detectors leave UNSET.
 	// Evidence marks qualified failure evidence independently of statistical confidence.
 	Evidence EvidenceKind
-	// FailureWeight is the minimum scorer weight while this failure evidence is
-	// fresh. Failure detectors set it from their own configuration; zero leaves
-	// the ordinary contribution.
+	// FailureWeight scales this anomaly's contribution to the anomaly scorer's
+	// evidence weight sum and contributor ranking (e.g. 4.0 counts as four
+	// ordinary series at the same severity level). Zero defaults to 1.0 (unscaled).
 	FailureWeight float64
 	// Context carries optional enrichment about the originating signal, such as
 	// a synthesized pattern and example source data.
@@ -309,10 +309,6 @@ type LevelChangeEvidence struct {
 
 // AnomalyDebugInfo provides detailed information about why an anomaly was detected.
 type AnomalyDebugInfo struct {
-	// Failure rule identity and window, captured for output formatting.
-	FailureRule          string `json:"-"`
-	FailureWindowSeconds int64  `json:"-"`
-	FailureMinIntervals  int    `json:"-"`
 	// Baseline statistics
 	BaselineStart  int64   // timestamp of baseline period start
 	BaselineEnd    int64   // timestamp of baseline period end
@@ -789,6 +785,7 @@ type StorageReader interface {
 
 // DetectionFilter is borrowed: never mutate or retain it; telemetry is excluded.
 type DetectionFilter struct {
+	Namespace         string              // optional namespace inclusion; empty selects all non-excluded namespaces
 	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets

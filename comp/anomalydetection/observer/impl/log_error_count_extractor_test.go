@@ -666,30 +666,48 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 
 	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
 	e := newErrorCountTestEngine(NewLogFailureDetector())
-	for _, ts := range []int64{100_000, 101_000, 105_000} {
-		e.IngestLog("logs", &logObs{
-			source:      "containerd",
-			service:     "checkout",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
-			tags:        []string{"env:prod"},
-		})
+	for i := range 35 {
+		sec := int64(100 + i*5)
+		for _, svc := range []string{"checkout", "payments"} {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     svc,
+				timestampMs: sec * 1000,
+				status:      "info",
+				content:     `{"level":"info"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
+		require.Empty(t, e.Advance(sec+4).anomalies)
 	}
-	for _, ts := range []int64{100_000, 105_000} {
+	var anomalies []observerdef.Anomaly
+	for i := range 15 {
+		sec := int64(275 + i*5)
+		for range 5 {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "checkout",
+				timestampMs: sec * 1000,
+				content:     `{"level":"error"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
 		e.IngestLog("logs", &logObs{
 			source:      "containerd",
 			service:     "payments",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
+			timestampMs: sec * 1000,
+			status:      "info",
+			content:     `{"level":"info"}`,
 			tags:        []string{"env:prod"},
 		})
+		anomalies = append(anomalies, e.Advance(sec+4).anomalies...)
 	}
-	res := e.Advance(109)
 	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
-	require.Len(t, res.anomalies, 1)
-	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())
-	require.Equal(t, "checkout", res.anomalies[0].Context.Service)
-	require.Equal(t, LogErrorCountExtractorName, res.anomalies[0].Context.Source)
+	require.Len(t, anomalies, 1)
+	require.Equal(t, "log_failure:scanmw", anomalies[0].DetectorName)
+	require.Equal(t, "scanmw", anomalies[0].DetectorAlgorithm())
+	require.Equal(t, "checkout", anomalies[0].Context.Service)
+	require.Equal(t, LogErrorCountExtractorName, anomalies[0].Context.Source)
 }
 
 func BenchmarkLogErrorCountIngest(b *testing.B) {

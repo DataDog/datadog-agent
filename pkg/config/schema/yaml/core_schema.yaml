@@ -5841,17 +5841,18 @@ properties:
                 type: boolean
                 default: false
                 description: |
-                  Detect repeated application errors without statistical warmup: three or more ERROR-level
-                  logs across two five-second intervals within thirty seconds, per host, service and environment.
+                  Detect upward changepoints in per-service application error rates using an increase-only
+                  ScanMW detector over five-second error-count buckets scoped per host and service.
                   While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
                   Does not activate Observer by itself.
               failure_weight:
                 node_type: setting
                 type: number
-                default: 3
+                default: 4
                 description: |
-                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default lets
-                  sustained repeated errors reach High on their own. 0 gives the ordinary contribution; maximum 6.
+                  Anomaly-scorer weight multiplier for log_failure detections. A value of 1 gives the
+                  ordinary contribution; 4 counts each detection as four concurrent series at the same
+                  severity level. Must be in (0, 6].
           log_pattern_extractor:
             node_type: section
             type: object

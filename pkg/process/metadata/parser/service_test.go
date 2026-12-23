@@ -6,6 +6,7 @@
 package parser
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,9 +20,478 @@ func TestExtractServiceMetadata(t *testing.T) {
 	tests := []struct {
 		name                 string
 		cmdline              []string
+		comm                 string
+		exe                  string
 		useImprovedAlgorithm bool
 		expectedServiceTag   string
 	}{
+		{
+			name:               "title that ends in the executable's name",
+			cmdline:            []string{"qa-t --password --api_key KEY sleep", "300"},
+			comm:               "sleep",
+			exe:                "/usr/bin/sleep",
+			expectedServiceTag: "process_context:qa-t",
+		},
+		{
+			name:               "title with a path in a later word",
+			cmdline:            []string{"./worker --password x/worker-hunter2-worker", "300"},
+			comm:               "worker",
+			exe:                "/usr/bin/worker",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "single arg separated by tabs",
+			cmdline:            []string{"python3\thunter2"},
+			comm:               "sleep",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "title with a colon that ends in the command name",
+			cmdline:            []string{"./java: worker bin/java", "hunter2"},
+			comm:               "java",
+			expectedServiceTag: "process_context:java",
+		},
+		{
+			name:               "title with whitespace before it",
+			cmdline:            []string{"\n./worker bin/python3", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title with two colons in its first word",
+			cmdline:            []string{"./python3:job:1", "hunter2"},
+			comm:               "python3:job:1",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "title alone with a colon after an interpreter",
+			cmdline:            []string{"python: hunter2"},
+			comm:               "python: hunter2",
+			exe:                "/usr/bin/perl",
+			expectedServiceTag: "process_context:python",
+		},
+		{
+			name:               "title that starts with a path",
+			cmdline:            []string{"/usr/bin/kube-controller (idle) --password hunter2", "300"},
+			comm:               "kube-controller",
+			exe:                "/usr/bin/kube-controller",
+			expectedServiceTag: "process_context:kube-controller",
+		},
+		{
+			name:               "title that starts with a path and ends in a file name",
+			cmdline:            []string{"./worker --config conf/hunter2.yaml", "300"},
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "service name after a title that starts with a declaration",
+			cmdline:            []string{"SOME=THING", "\nPGPASSWORD=x\npsql", "DD_SERVICE=hunter2"},
+			comm:               "psql",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that starts with a declaration, in quotes",
+			cmdline:            []string{"\" PGPASSWORD=hunter2 psql orders\"", "300"},
+			comm:               "psql",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "declaration before a path that ends in a newline",
+			cmdline:            []string{"PGDATABASE=orders /usr/bin/psql\n"},
+			comm:               "psql",
+			expectedServiceTag: "process_context:psql",
+		},
+		{
+			name:               "title that starts with a flag and its value",
+			cmdline:            []string{"--password=/hunter2 worker", "300"},
+			comm:               "sleep",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that starts with a service name",
+			cmdline:            []string{"DD_SERVICE=api\nPGPASSWORD=hunter2 psql", "-h", "db"},
+			comm:               "sleep",
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "title that starts with a service tag",
+			cmdline:            []string{"DD_TAGS=team:core infra,service:api\nPGPASSWORD=hunter2 psql", "-h", "db"},
+			comm:               "sleep",
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "title that starts with an empty service name",
+			cmdline:            []string{"DD_SERVICE= mysql", "-phunter2"},
+			comm:               "mysql",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that starts with an empty service tag",
+			cmdline:            []string{"DD_TAGS=service: mysql", "-phunter2"},
+			comm:               "mysql",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title copied into the command name",
+			cmdline:            []string{"db\u00a0-p\nhunter2", "300"},
+			comm:               "db\u00a0-p\nhunter2",
+			expectedServiceTag: "process_context:db",
+		},
+		{
+			name:               "title with a path copied into the command name",
+			cmdline:            []string{"./db x/hunter2", "300"},
+			comm:               "./db x/hunter2",
+			expectedServiceTag: "process_context:db",
+		},
+		{
+			name:               "title that ends in a relative path to the executable",
+			cmdline:            []string{"ruby\tbin/ruby", "hunter2"},
+			comm:               "ruby",
+			exe:                "/usr/bin/ruby",
+			expectedServiceTag: "process_context:ruby",
+		},
+		{
+			name:               "title with a trailing slash",
+			cmdline:            []string{"./db -p hunter2/", "300"},
+			expectedServiceTag: "process_context:db",
+		},
+		{
+			name:               "title of whitespace",
+			cmdline:            []string{" \t ", "hunter2"},
+			comm:               "sleep",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that ends in the executable's path",
+			cmdline:            []string{"/usr/bin/worker\t/usr/bin/python3", "hunter2"},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title with a declaration before a path to the executable",
+			cmdline:            []string{"./worker run MODE=fast bin/python3", "hunter2"},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title with a path in a flag before a path to the executable",
+			cmdline:            []string{"./worker --dir=/srv/x bin/python3", "hunter2"},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title with a path before a path to the executable",
+			cmdline:            []string{"./worker /etc/worker.conf bin/python3", "hunter2"},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title with a declaration in a directory before a path to the executable",
+			cmdline:            []string{"./worker conf/a=b bin/python3", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title that ends in a path to the executable with a colon",
+			cmdline:            []string{"./worker bin/python3:job", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title that ends in a path to the executable in another case",
+			cmdline:            []string{"./worker bin/Regexe", "hunter2"},
+			comm:               "regexe",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title that ends in a path to another executable",
+			cmdline:            []string{"./worker bin/python3", "hunter2"},
+			comm:               "worker",
+			exe:                "/usr/bin/python3.11",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "quoted path with a declaration in two directories",
+			cmdline:            []string{"\"/data/year=2026/month=12/bin/server\"", "-phunter2"},
+			comm:               "server",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "title that starts with a path with a colon in a directory",
+			cmdline:            []string{"/srv/a:b/worker --password hunter2", "300"},
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "title that starts with a path with a declaration in a directory",
+			cmdline:            []string{"/srv/build=42/bin/server --password=hunter2", "300"},
+			comm:               "server",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "path with spaces and a declaration in a directory",
+			cmdline:            []string{"/srv/build=42/My App/server", "--port", "80"},
+			exe:                "/srv/build=42/My App/server",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "path to an interpreter with a declaration and a space in one directory",
+			cmdline:            []string{"/srv/build=42 beta/bin/python3", "app.py"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:app.py",
+		},
+		{
+			name:               "interpreter with a newline after it",
+			cmdline:            []string{"python3\n", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "path with a declaration, a colon and a space in a directory",
+			cmdline:            []string{"/run/user=hunter2: x/sleep", "300"},
+			comm:               "sleep",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "path with a declaration and a space in the file name",
+			cmdline:            []string{"/srv/build=42/pass=hunter2 x", "300"},
+			comm:               "pass=hunter2 x",
+			exe:                "/srv/build=42/pass=hunter2 x",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "executable's path, with a colon and a space in a directory, after an env declaration",
+			cmdline:            []string{"SOME=THING", "/opt/App: Beta/bin/python3", "app.py", "DD_SERVICE=hunter2"},
+			comm:               "python3",
+			exe:                "/opt/App: Beta/bin/python3",
+			expectedServiceTag: "process_context:app.py",
+		},
+		{
+			name:               "quoted path of an executable replaced since, with a declaration after a space",
+			cmdline:            []string{"SOME=THING", "\"/opt/My App/build=42/bin/python3\"", "app.py"},
+			exe:                "/opt/My App/build=42/bin/python3 (deleted)",
+			expectedServiceTag: "process_context:app.py",
+		},
+		{
+			name:               "executable's path in another case, with a declaration after a space",
+			cmdline:            []string{"c:/program files/build=42/server.exe", "serve"},
+			exe:                "C:/Program Files/build=42/Server.exe",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "service name before the executable's path, with a colon and a space in a directory",
+			cmdline:            []string{"SOME=THING", "DD_SERVICE=api", "OTHER=THING", "/opt/App: Beta/bin/server"},
+			exe:                "/opt/App: Beta/bin/server",
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "executable's path as the last argument, with a colon and a space in a directory",
+			cmdline:            []string{"SOME=THING", "/opt/App: Beta/my server"},
+			exe:                "/opt/App: Beta/my server",
+			expectedServiceTag: "process_context:my server",
+		},
+		{
+			name:               "executable's path, with a declaration after a space in the file name",
+			cmdline:            []string{"/srv/bin/my pass=hunter2", "300"},
+			exe:                "/srv/bin/my pass=hunter2",
+			expectedServiceTag: "process_context:my",
+		},
+		{
+			name:               "executable's path, with a colon in the file name",
+			cmdline:            []string{"/srv/bin/python3:job:1", "hunter2"},
+			exe:                "/srv/bin/python3:job:1",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "quoted path with a declaration in two directories and a space, after an env declaration",
+			cmdline:            []string{"SOME=THING", "\"srv/build=42/month=12/my server\""},
+			exe:                "/srv/build=42/month=12/my server",
+			expectedServiceTag: "process_context:my server",
+		},
+		{
+			name:               "path with a declaration in a directory, alone",
+			cmdline:            []string{"/srv/build=42/bin/server"},
+			comm:               "server",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "path with a declaration in a directory, after an env declaration",
+			cmdline:            []string{"SOME=THING", "srv/build=42/bin/server", "DD_SERVICE=hunter2"},
+			exe:                "/srv/build=42/bin/server",
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name:               "env declaration whose value is a path that ends in the command name",
+			cmdline:            []string{"JAVA_HOME=/opt/jdk=21/java", "java", "-jar", "orders.jar"},
+			comm:               "java",
+			expectedServiceTag: "process_context:orders",
+		},
+		{
+			name:               "env declaration whose value is a path, before a relative path to the executable",
+			cmdline:            []string{"JAVA_HOME=/opt/jdk=21 bin/java", "hunter2"},
+			comm:               "java",
+			exe:                "/opt/jdk=21/bin/java",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that starts with a path with a declaration in a directory, before a flag with a path",
+			cmdline:            []string{"/run/user=bob/x --dir=bin/python3", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "title that starts with a path with a declaration in a directory, to another file",
+			cmdline:            []string{"/run/user=bob/hunter2 /usr/bin/sleep", "300"},
+			comm:               "sleep",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "absolute path with a declaration in a directory, to another file",
+			cmdline:            []string{"/run/user=bob/hunter2"},
+			comm:               "sleep",
+			exe:                "/usr/bin/sleep",
+			expectedServiceTag: "",
+		},
+		{
+			name:               "URL whose query ends in .exe",
+			cmdline:            []string{"https://ci.example.com/get?token=hunter2&file=setup.exe"},
+			expectedServiceTag: "",
+		},
+		{
+			name:               "service name before a title that starts with a declaration",
+			cmdline:            []string{"DD_SERVICE=api", "PGPASSWORD=x psql", "-h", "db"},
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "service name before another env declaration",
+			cmdline:            []string{"DD_SERVICE=api", "SOME=THING", "psql"},
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "service name alone",
+			cmdline:            []string{"DD_SERVICE=api"},
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "service name without a command",
+			cmdline:            []string{"SOME=THING", "DD_SERVICE=api", "OTHER=THING"},
+			expectedServiceTag: "process_context:api",
+		},
+		{
+			name:               "title before an empty argument",
+			cmdline:            []string{"python3 --user=bob -p 80 hunter2", ""},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "title after an env declaration",
+			cmdline:            []string{"SOME=THING\n", "qa-t --password --api_key KEY"},
+			expectedServiceTag: "process_context:qa-t",
+		},
+		{
+			name:               "command after a quoted env declaration with spaces",
+			cmdline:            []string{"\" SOME=THING \"", "psql"},
+			expectedServiceTag: "process_context:psql",
+		},
+		{
+			name:               "command after an env declaration with a colon",
+			cmdline:            []string{"PGHOST=db:5432", "psql"},
+			expectedServiceTag: "process_context:psql",
+		},
+		{
+			name:               "interpreter with a space before it",
+			cmdline:            []string{" python3", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "interpreter with a space after it",
+			cmdline:            []string{"python3 ", "hunter2"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "title that ends in a flag with a path to the executable",
+			cmdline:            []string{"./worker --dir=bin/python3", "hunter2"},
+			comm:               "python3",
+			exe:                "/usr/bin/python3",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "interpreter with a colon after an env declaration",
+			cmdline:            []string{"SOME=THING", "java:", "hunter2"},
+			expectedServiceTag: "process_context:java",
+		},
+		{
+			name:               "single arg that ends in the command name",
+			cmdline:            []string{"/usr/bin/python3 -m http.server --directory lib/python3"},
+			comm:               "python3",
+			expectedServiceTag: "process_context:http.server",
+		},
+		{
+			name:               "path with spaces, a dash and a colon that ends in the command name",
+			cmdline:            []string{"./My App - Copy: 2/bin/my app", "--port", "80"},
+			comm:               "my app",
+			exe:                "/usr/bin/busybox",
+			expectedServiceTag: "process_context:my app",
+		},
+		{
+			name:               "name with a space of the executable",
+			cmdline:            []string{"my app", "--port", "80"},
+			comm:               "my app",
+			exe:                "/opt/My App/bin/my app",
+			expectedServiceTag: "process_context:my app",
+		},
+		{
+			name:               "name with a space of the executable, without .exe",
+			cmdline:            []string{"my app", "--port", "80"},
+			exe:                "C:/Program Files/App/my app.exe",
+			expectedServiceTag: "process_context:my app",
+		},
+		{
+			name:               "path with spaces of an executable replaced since",
+			cmdline:            []string{"/opt/My App/bin/kube-controller-manager", "--port", "80"},
+			comm:               "kube-controller",
+			exe:                "/opt/My App/1.2/bin/kube-controller-manager (deleted)",
+			expectedServiceTag: "process_context:kube-controller-manager",
+		},
+		{
+			name:               "quoted executable name with a space, in another case",
+			cmdline:            []string{"\"MY APP.EXE\"", "--port", "80"},
+			exe:                "C:/Program Files/App/my app.exe",
+			expectedServiceTag: "process_context:MY APP",
+		},
+		{
+			name:               "executable path with spaces, without .exe and in another case",
+			cmdline:            []string{"C:/Program Files (x86)/App/my app (1)", "--port", "80"},
+			exe:                "C:/Program Files (x86)/App/MY APP (1).EXE",
+			expectedServiceTag: "process_context:my app (1)",
+		},
+		{
+			name:               "quoted .exe path with spaces of another executable",
+			cmdline:            []string{"\"C:/Users/Jane Doe/AppData/Local/Microsoft/WindowsApps/python3.EXE\"", "app.py"},
+			comm:               "python3.11.exe",
+			exe:                "C:/Program Files/WindowsApps/Python.3.11/python3.11.exe",
+			expectedServiceTag: "process_context:python3",
+		},
+		{
+			name:               "title that starts with a path and ends in .exe",
+			cmdline:            []string{"/opt/worker --password hunter2.exe", "300"},
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name:               "quoted interpreter",
+			cmdline:            []string{"\"/usr/bin/python3\"", "app.py"},
+			expectedServiceTag: "process_context:app.py",
+		},
+		{
+			name:               "interpreter with a colon before it",
+			cmdline:            []string{":java", "hunter2"},
+			expectedServiceTag: "process_context:java",
+		},
 		{
 			name:               "empty",
 			cmdline:            []string{},
@@ -222,6 +692,7 @@ func TestExtractServiceMetadata(t *testing.T) {
 			cmdline: []string{
 				"/home/dd/my java dir/java", "com.dog.cat",
 			},
+			comm:               "java",
 			expectedServiceTag: "process_context:cat",
 		},
 		{
@@ -359,6 +830,8 @@ func TestExtractServiceMetadata(t *testing.T) {
 			proc := procutil.Process{
 				Pid:     1,
 				Cmdline: tt.cmdline,
+				Comm:    tt.comm,
+				Exe:     tt.exe,
 			}
 			procsByPid := map[int32]*procutil.Process{proc.Pid: &proc}
 			serviceExtractorEnabled := true
@@ -373,6 +846,84 @@ func TestExtractServiceMetadata(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExtractSingle(t *testing.T) {
+	se := NewServiceExtractor(true, false, true)
+	se.ExtractSingle(&procutil.Process{Pid: 2, Cmdline: []string{"redis"}})
+	for _, tt := range []struct {
+		name    string
+		cmdline []string
+		want    []string
+	}{
+		{"fork, which has the parent's command line", []string{"nginx", "-g", "daemon off;"}, []string{"process_context:nginx"}},
+		{"exec", []string{"java", "-jar", "orders.jar"}, []string{"process_context:orders"}},
+		{"zombie", []string{""}, []string{"process_context:orders"}},
+		{"process gone before its command line is read", []string{}, []string{"process_context:orders"}},
+		{"exec with an empty name", []string{"", "300"}, nil},
+		{"exec of a named command", []string{"java", "-jar", "orders.jar"}, []string{"process_context:orders"}},
+		{"exec of another jar", []string{"java", "-jar", "billing.jar"}, []string{"process_context:billing"}},
+		{"exec of a command that gives no tag", []string{"PGPASSWORD=hunter2 psql", "-h", "db"}, nil},
+		{"second exec of a named command", []string{"java", "-jar", "orders.jar"}, []string{"process_context:orders"}},
+		{"title of declarations", []string{"state=idle conns=3"}, nil},
+		{"third exec of a named command", []string{"java", "-jar", "orders.jar"}, []string{"process_context:orders"}},
+		{"title of declarations before an empty argument", []string{"state=idle conns=3", ""}, nil},
+	} {
+		se.ExtractSingle(&procutil.Process{Pid: 1, Cmdline: tt.cmdline})
+		assert.Equal(t, tt.want, se.GetServiceContext(1), tt.name)
+	}
+	assert.Equal(t, []string{"process_context:redis"}, se.GetServiceContext(2))
+}
+
+func TestExtractAgainAfterChange(t *testing.T) {
+	node := "/opt/My App/bin/node"
+	for name, extract := range map[string]func(*ServiceExtractor, *procutil.Process){
+		"Extract":       func(se *ServiceExtractor, p *procutil.Process) { se.Extract(map[int32]*procutil.Process{p.Pid: p}) },
+		"ExtractSingle": (*ServiceExtractor).ExtractSingle,
+	} {
+		se := NewServiceExtractor(true, false, true)
+		// each row is the next read of one process
+		for _, tt := range []struct {
+			name           string
+			cmdline        []string
+			comm, exe, cwd string
+			want           string
+		}{
+			{"start", []string{node, "--inspect"}, "node", "", "nodejs/testdata", "process_context:node"},
+			{"another comm", []string{node, "--inspect"}, "MainThread", "", "nodejs/testdata", "process_context:node"},
+			{"more arguments", []string{node, "--inspect", "index.js"}, "node", "", "nodejs/testdata", "process_context:my-awesome-package"},
+			{"another comm, exe and working directory", []string{node, "--inspect", "index.js"}, "MainThread", node, "/", "process_context:my-awesome-package"},
+			{"another middle argument", []string{node, "--require", "index.js"}, "node", node, "nodejs/testdata", "process_context:node"},
+			{"fewer arguments", []string{node, "--inspect"}, "node", node, "/", "process_context:node"},
+			{"another exe", []string{node, "--inspect"}, "MainThread", "/usr/bin/bash", "/", "process_context:node"},
+			{"another last argument", []string{node, "index.js"}, "node", node, "nodejs/testdata", "process_context:my-awesome-package"},
+			{"another first argument", []string{"vim", "index.js"}, "vim", "/usr/bin/vim", "/", "process_context:vim"},
+			{"a single argument", []string{"node index.js"}, "node", node, "nodejs/testdata", "process_context:my-awesome-package"},
+			{"a single argument and another working directory", []string{"node index.js"}, "node", node, "/", "process_context:my-awesome-package"},
+		} {
+			p := &procutil.Process{Pid: 1, Cmdline: tt.cmdline, Comm: tt.comm, Exe: tt.exe, Cwd: tt.cwd}
+			extract(se, p)
+			assert.Equal(t, []string{tt.want}, se.GetServiceContext(1), "%s: %s", name, tt.name)
+			meta := se.serviceByPID[1]
+			extract(se, p)
+			assert.Same(t, meta, se.serviceByPID[1], "%s again: %s", name, tt.name)
+		}
+		extract(se, &procutil.Process{Pid: 1, Cmdline: []string{"PGPASSWORD=hunter2 psql", "-h", "db"}})
+		assert.Nil(t, se.GetServiceContext(1), "%s of a command that gives no tag", name)
+	}
+}
+
+func TestTitleWithBackslash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates directories on Windows")
+	}
+	se := NewServiceExtractor(true, false, true)
+	se.ExtractSingle(&procutil.Process{
+		Pid:     1,
+		Cmdline: []string{`CORP\svc bin/python3`, "hunter2"},
+		Exe:     "/usr/bin/python3",
+	})
+	assert.Equal(t, []string{`process_context:CORP\svc`}, se.GetServiceContext(1))
 }
 
 func TestExtractServiceMetadataDisabled(t *testing.T) {

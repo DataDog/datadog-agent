@@ -1525,7 +1525,7 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	st, ok := h.stateAt(first+2, cfg.AnomalyScorerConfig, scorer.algorithm)
 	require.True(t, ok)
 	require.Equal(t, boundary, st)
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2}}}, h.journal)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, multiplier: 1}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
@@ -2679,11 +2679,13 @@ func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, weight fl
 	return a
 }
 
-func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
+func TestFailureWeightScalesContributionAndStacks(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
-	inputs := func(anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
-		s := newAnomalyScorerBase(cfg)
+	inputs := func(algo string, anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
+		c := cfg
+		c.ScoringAlgorithm = algo
+		s := newAnomalyScorerBase(c)
 		s.Advance(999)
 		var scores []float64
 		for _, sec := range secs {
@@ -2695,34 +2697,47 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		}
 		return scores
 	}
-	medium := 1 - math.Exp(-1.0/5)
 	at := func(a ...observer.Anomaly) map[int64][]observer.Anomaly { return map[int64][]observer.Anomaly{1000: a} }
 	last := 1000 + cfg.WindowSecs - 1
 
-	boosted := inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3)), 1000, last, last+1)
-	require.InDelta(t, 3*medium, boosted[0], 1e-4, "fresh failure evidence is floored at its weight")
-	require.Greater(t, boosted[0], cfg.HighThreshold, "the default weight floors above the High threshold")
-	require.InDelta(t, 3*medium, boosted[1], 1e-4, "the floor lasts while the evidence is in the window")
-	require.InDelta(t, 0, boosted[2], 1e-4, "the floor ends once the evidence leaves the window")
+	for _, algo := range []string{ScoringAlgorithmMaxWeightSaturation, ScoringAlgorithmMeanSaturation} {
+		// One Medium series (w=1.0) with multiplier=3 equals three concurrent Medium series.
+		want3x := 1.0 * (1 - math.Exp(-3.0/cfg.SaturationK))
+		boosted := inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3)), 1000, last, last+1)
+		require.InDelta(t, want3x, boosted[0], 1e-4, "algo=%s: 3x multiplier scales weightSum", algo)
+		require.InDelta(t, want3x, boosted[1], 1e-4, "algo=%s: multiplier lasts while evidence is in window", algo)
+		require.InDelta(t, 0, boosted[2], 1e-4, "algo=%s: contribution ends once evidence leaves window", algo)
 
-	require.InDelta(t, medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
-		"zero weight keeps the ordinary Medium contribution")
-	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
-		"more failing series cannot raise the floor")
-	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+		// Zero multiplier defaults to 1.0 (unscaled).
+		want1x := 1.0 * (1 - math.Exp(-1.0/cfg.SaturationK))
+		require.InDelta(t, want1x, inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
+			"algo=%s: zero multiplier defaults to 1x", algo)
 
-	// Each failure detector carries its own weight; the largest fresh one applies.
-	mixed := inputs(map[int64][]observer.Anomaly{
-		1000: {failureAnomaly("metric_failure", 1, 1000, 6)},
-		1005: {failureAnomaly(LogFailureDetectorName, 2, 1005, 3)},
-	}, 1000, 1005, 1000+cfg.WindowSecs)
-	require.InDelta(t, 6*medium, mixed[1], 1e-4, "the larger fresh weight applies")
-	require.InDelta(t, 3*medium, mixed[2], 1e-4, "the smaller weight applies once the larger evidence expires")
+		// Stacks smoothly with concurrent anomalies (3x Medium + 1x Medium = 4x Medium).
+		want4x := 1.0 * (1 - math.Exp(-4.0/cfg.SaturationK))
+		stacked := inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), makeAnomaly("bocpd", 1000, nil)), 1000)[0]
+		require.InDelta(t, want4x, stacked, 1e-4, "algo=%s: multiplied series stacks with concurrent anomalies", algo)
+
+		// Two multiplied series stack and expire independently.
+		mixed := inputs(algo, map[int64][]observer.Anomaly{
+			1000: {failureAnomaly(LogFailureDetectorName, 1, 1000, 3)},
+			1005: {failureAnomaly(LogFailureDetectorName, 2, 1005, 2)},
+		}, 1000, 1005, 1000+cfg.WindowSecs)
+		want5x := 1.0 * (1 - math.Exp(-5.0/cfg.SaturationK))
+		want2x := 1.0 * (1 - math.Exp(-2.0/cfg.SaturationK))
+		require.InDelta(t, want5x, mixed[1], 1e-4, "algo=%s: active multiplied series sum together", algo)
+		require.InDelta(t, want2x, mixed[2], 1e-4, "algo=%s: remaining multiplier applies after earlier series expires", algo)
+	}
+
+	// Contributor weight also scales by FailureWeight.
+	base := failureAnomaly(LogFailureDetectorName, 1, 1000, 1)
+	scaled := failureAnomaly(LogFailureDetectorName, 1, 1000, 3)
+	require.InDelta(t, 3*contributorWeight(base, cfg.AnomalyScorerConfig), contributorWeight(scaled, cfg.AnomalyScorerConfig), 1e-12)
 }
 
-// TestFailureWeightFloorSurvivesLateReplay checks that re-scoring seconds for
-// late failure evidence applies its floor, as chronological scoring does.
-func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
+// TestFailureWeightSurvivesLateReplay checks that re-scoring seconds for
+// late weighted evidence matches chronological scoring.
+func TestFailureWeightSurvivesLateReplay(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
 	cfg.ReorderingWindowSecs = 5
@@ -2745,7 +2760,8 @@ func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
 	late.Advance(1004)
 
 	want := scores(chronological)
-	require.InDelta(t, 3*(1-math.Exp(-1.0/5)), want[1003], 1e-4, "the floor is active")
+	// 1x bocpd (Medium, 1.0) + 3x log_failure (Medium, 3.0) = 4.0 weightSum.
+	require.InDelta(t, 1.0*(1-math.Exp(-4.0/5)), want[1003], 1e-4, "stacked multiplier is active")
 	got := scores(late)
 	for sec := int64(1000); sec <= 1004; sec++ {
 		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)
@@ -2805,7 +2821,7 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 	}
 }
 
-func TestScorerScoringAlgorithmFallbackAndFailureFloor(t *testing.T) {
+func TestScorerScoringAlgorithmFallbackAndFailureWeight(t *testing.T) {
 	for _, algo := range []string{"", "unknown"} {
 		cfg := DefaultAnomalyScorerConfig()
 		cfg.ScoringAlgorithm = algo
@@ -2813,7 +2829,7 @@ func TestScorerScoringAlgorithmFallbackAndFailureFloor(t *testing.T) {
 		require.Equal(t, ScoringAlgorithmMaxWeightSaturation, s.ScoreState().Config.ScoringAlgorithm)
 	}
 
-	// Failure floor still applies on top of any algorithm.
+	// Weight multiplier applies cleanly under both scoring algorithms.
 	for _, algo := range []string{
 		ScoringAlgorithmMeanSaturation,
 		ScoringAlgorithmMaxWeightSaturation,
@@ -2824,7 +2840,7 @@ func TestScorerScoringAlgorithmFallbackAndFailureFloor(t *testing.T) {
 		s := newAnomalyScorerBase(cfg)
 		s.ProcessAnomaly(failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
 		s.Advance(1001)
-		require.InDelta(t, 3*(1-math.Exp(-1.0/5)), s.buckets[0].Ewma, 1e-4, "algo=%s", algo)
+		require.InDelta(t, 1.0*(1-math.Exp(-3.0/5)), s.buckets[0].Ewma, 1e-4, "algo=%s", algo)
 	}
 }
 
