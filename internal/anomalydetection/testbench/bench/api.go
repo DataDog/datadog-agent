@@ -438,12 +438,7 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 	for _, ns := range storage.listNamespaces() {
 		metas := storage.listSeriesForNamespace(ns)
 		for _, m := range metas {
-			// Aggregations share the same buckets. Count them once per series,
-			// rather than materializing the points for every aggregation.
-			pointCount := 0
-			if s := sv.GetSeriesRange(m.Ref, 0, maxTimestamp, observerdef.AggregateCount); s != nil {
-				pointCount = len(s.Points)
-			}
+			pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
 			var aggs []observerdef.Aggregate
 			if m.Namespace == "telemetry" {
 				aggs = []observerdef.Aggregate{observerdef.AggregateSum}

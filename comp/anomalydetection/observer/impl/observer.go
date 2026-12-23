@@ -1310,9 +1310,6 @@ func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTi
 			if !a.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			key := observerdef.QueryHandle{Ref: ref, Aggregate: agg}
 			if prev, ok := a.lastVisibleCount[key]; ok && prev == visibleCount {
 				continue
@@ -1721,8 +1718,9 @@ func (o *observerImpl) ExtractorCount() int {
 }
 
 // AddTelemetry writes a data point into the telemetry namespace. Implements DebugView.
-func (o *observerImpl) AddTelemetry(name string, value float64, timestamp int64, tags []string) {
-	_ = o.engine.storage.Add(observerdef.TelemetryNamespace, name, value, timestamp, tags)
+func (o *observerImpl) AddTelemetry(name string, value float64, timestamp int64, tags []string, metricType metrics.MetricType) {
+	key := storageKeyForIdentity(observerdef.TelemetryNamespace, name, "", tags)
+	_ = o.engine.storage.AddWithKeyAndHostComposite(observerdef.TelemetryNamespace, name, "", value, timestamp, tagset.CompositeTagsFromSlice(copyTags(tags)), key, metricType)
 }
 
 // ReplayStoredData resets analysis state (preserving extractor context) then

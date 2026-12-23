@@ -24,6 +24,9 @@ func (r *DelegatedAuthNoop) AddInstance(_ context.Context, _ delegatedauth.Insta
 	return nil
 }
 
+// RejectInstance does nothing.
+func (r *DelegatedAuthNoop) RejectInstance(_ string, _ error) {}
+
 // GetWorkloadToken reports that delegated authentication is disabled.
 func (r *DelegatedAuthNoop) GetWorkloadToken(_ context.Context, _ string, _ common.WorkloadTokenRequest) (string, error) {
 	return "", errors.New("delegated authentication is not enabled")
