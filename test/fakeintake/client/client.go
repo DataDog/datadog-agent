@@ -419,7 +419,7 @@ func (c *Client) getHostTags() error {
 }
 
 // getSketches refreshes both sketch endpoints. Which one the agent uses depends on
-// `serializer_experimental_use_v3_api.sketches.endpoints`, so both are always fetched.
+// `use_v3_api.distributions`, so both are always fetched.
 func (c *Client) getSketches() error {
 	payloads, err := c.getFakePayloads(sketchesEndpoint)
 	if err != nil {

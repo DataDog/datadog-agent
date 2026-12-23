@@ -62,7 +62,8 @@ func clusterNode(name, region string) *corev1.Node {
 }
 
 // TestClusterManifests checks that the dedicated manifest pipeline sends the manifest of the existing cluster processor,
-// once while the nodes and the API server do not change.
+// once while the nodes and the API server do not change. Both pipelines buffer the cluster manifest with the others, so
+// the payload of the existing processor is not compared.
 func TestClusterManifests(t *testing.T) {
 	orchestrator.KubernetesResourceCache.Flush()
 	orchestrator.KubernetesManifestCache().Flush()
@@ -94,15 +95,20 @@ func TestClusterManifests(t *testing.T) {
 	cluster := NewCluster(discovery.Target{}, New(discovery.Target{}, informer, nil), client, "test-cluster-id")
 	require.Same(t, informer, cluster.Informer())
 	builder := manifest.NewBuilder(nil, nil, nil)
-	var got [][]model.MessageBody
+	require.Len(t, existing.ManifestMessages, 1)
+	var want []interface{}
+	for _, m := range existing.ManifestMessages[0].(*model.CollectorManifest).Manifests {
+		want = append(want, m)
+	}
+	var got [][]interface{}
 	for range 2 {
 		collection, err := cluster.Collect()
 		require.NoError(t, err)
 		manifests, err := builder.Build(ctx, collection.Objects)
 		require.NoError(t, err)
-		got = append(got, builder.Messages(ctx, manifests))
+		got = append(got, manifests)
 	}
-	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, got, cmpopts.EquateEmpty()); diff != "" {
+	if diff := cmp.Diff([][]interface{}{want, {}}, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("unexpected runs of the dedicated manifest pipeline (-want +got):\n%s", diff)
 	}
 
