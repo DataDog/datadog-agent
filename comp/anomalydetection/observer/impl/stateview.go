@@ -232,8 +232,7 @@ func (sv *stateView) MaxTimestamp() int64 {
 	return sv.engine.storage.MaxTimestamp()
 }
 
-// GetSeriesAll returns all points for a series from the beginning.
-// Equivalent to GetSeriesRange(ref, 0, MaxTimestamp) but without needing the max.
-func (sv *stateView) GetSeriesAll(ref observerdef.SeriesRef) *observerdef.Series {
-	return sv.engine.storage.GetSeriesRange(ref, 0, sv.engine.storage.MaxTimestamp())
+// GetSeriesMeta returns metadata for the given SeriesRef in O(1).
+func (sv *stateView) GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
+	return sv.engine.storage.GetSeriesMeta(ref)
 }

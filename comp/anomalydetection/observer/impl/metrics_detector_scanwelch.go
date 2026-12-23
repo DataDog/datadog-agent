@@ -155,7 +155,7 @@ func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int6
 	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
+	bulkStatus := d.selection.bulkStatus(storage, dataTime)
 
 	var allAnomalies []observer.Anomaly
 

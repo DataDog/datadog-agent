@@ -130,16 +130,6 @@ func reuseScanIndexedValues(dst []scanIndexedValue, size int) []scanIndexedValue
 	return dst[:size]
 }
 
-// appendPointWindow retains the newest maxPoints points in buf.
-func appendPointWindow(buf []observer.Point, maxPoints int, point observer.Point) []observer.Point {
-	if len(buf) < maxPoints {
-		return append(buf, point)
-	}
-	copy(buf, buf[1:])
-	buf[len(buf)-1] = point
-	return buf
-}
-
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
@@ -156,6 +146,7 @@ func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter
 // detectorSeriesSelection caches filtered series refs by SeriesGeneration.
 type detectorSeriesSelection struct {
 	refs       []observer.SeriesRef
+	statuses   []seriesStatus
 	generation uint64
 }
 
@@ -168,6 +159,11 @@ func (c *detectorSeriesSelection) refresh(storage observer.StorageReader, filter
 	c.generation = generation
 }
 
+func (c *detectorSeriesSelection) bulkStatus(storage observer.StorageReader, endTime int64) []seriesStatus {
+	c.statuses = bulkSeriesStatusInto(storage, c.refs, endTime, c.statuses)
+	return c.statuses
+}
+
 // seriesStatus holds point count and write generation for a single series.
 // Used by bulkSeriesStatus and scan-based detectors.
 type seriesStatus struct {
@@ -178,7 +174,7 @@ type seriesStatus struct {
 // bulkStatusReader is an optional optimization interface for StorageReader
 // implementations that support batch status queries in a single lock acquisition.
 type bulkStatusReader interface {
-	BulkSeriesStatus(refs []observer.SeriesRef, endTime int64) []seriesStatus
+	BulkSeriesStatusInto(refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus
 }
 
 // seriesRefLister is an optional optimization interface for StorageReader
@@ -239,23 +235,28 @@ func listSeriesRefs(storage observer.StorageReader, filter observer.SeriesFilter
 	return dst
 }
 
-// bulkSeriesStatus returns the point count and write generation for each ref.
+// bulkSeriesStatusInto returns the point count and write generation for each ref,
+// reusing dst when its capacity is sufficient.
 // If storage implements bulkStatusReader (e.g. timeSeriesStorage), it uses a
 // single lock acquisition. Otherwise falls back to individual PointCountUpTo +
 // WriteGeneration calls per ref.
-func bulkSeriesStatus(storage observer.StorageReader, refs []observer.SeriesRef, endTime int64) []seriesStatus {
+func bulkSeriesStatusInto(storage observer.StorageReader, refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus {
 	if br, ok := storage.(bulkStatusReader); ok {
-		return br.BulkSeriesStatus(refs, endTime)
+		return br.BulkSeriesStatusInto(refs, endTime, dst)
 	}
 	// Fallback: individual calls (2 lock acquisitions per ref).
-	result := make([]seriesStatus, len(refs))
+	if cap(dst) < len(refs) {
+		dst = make([]seriesStatus, len(refs))
+	} else {
+		dst = dst[:len(refs)]
+	}
 	for i, h := range refs {
-		result[i] = seriesStatus{
+		dst[i] = seriesStatus{
 			pointCount:      storage.PointCountUpTo(h, endTime),
 			writeGeneration: storage.WriteGeneration(h),
 		}
 	}
-	return result
+	return dst
 }
 
 // detectorMedian computes the median of a float64 slice without modifying the input.

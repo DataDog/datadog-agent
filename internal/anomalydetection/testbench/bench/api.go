@@ -416,8 +416,6 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
-	storage := &stateViewStorage{sv: sv}
-
 	type seriesInfo struct {
 		ID          string   `json:"id"`
 		Namespace   string   `json:"namespace"`
@@ -435,37 +433,34 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 	// MaxTimestamp scans storage, so compute it once for the entire catalog.
 	maxTimestamp := sv.MaxTimestamp()
 
-	for _, ns := range storage.listNamespaces() {
-		metas := storage.listSeriesForNamespace(ns)
-		for _, m := range metas {
-			pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
-			metricTypeName := m.MetricType.String()
-			if metricTypeName == "" {
-				metricTypeName = "Unknown"
-			}
-			var metricKind string
-			if m.Namespace == "telemetry" {
-				switch m.MetricType {
-				case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
-					metricKind = "counter"
-				default:
-					metricKind = "gauge"
-				}
-			}
-			_, virtual := extractorNs[m.Namespace]
-
-			allSeries = append(allSeries, seriesInfo{
-				ID:          strconv.FormatUint(uint64(m.Ref), 10),
-				Namespace:   m.Namespace,
-				Name:        m.Name,
-				Host:        m.Host,
-				Tags:        m.Tags.UnsafeToReadOnlySliceString(),
-				PointCount:  pointCount,
-				Virtual:     virtual,
-				MetricKind:  metricKind,
-				MetricTypes: []string{metricTypeName},
-			})
+	for _, m := range sv.ListSeries(observerdef.SeriesFilter{}) {
+		pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
+		metricTypeName := m.MetricType.String()
+		if metricTypeName == "" {
+			metricTypeName = "Unknown"
 		}
+		var metricKind string
+		if m.Namespace == "telemetry" {
+			switch m.MetricType {
+			case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+				metricKind = "counter"
+			default:
+				metricKind = "gauge"
+			}
+		}
+		_, virtual := extractorNs[m.Namespace]
+
+		allSeries = append(allSeries, seriesInfo{
+			ID:          strconv.FormatUint(uint64(m.Ref), 10),
+			Namespace:   m.Namespace,
+			Name:        m.Name,
+			Host:        m.Host,
+			Tags:        m.Tags.UnsafeToReadOnlySliceString(),
+			PointCount:  pointCount,
+			Virtual:     virtual,
+			MetricKind:  metricKind,
+			MetricTypes: []string{metricTypeName},
+		})
 	}
 
 	api.writeJSON(w, allSeries)
@@ -630,83 +625,10 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 		return
 	}
 
-	series := storage.getSeriesByNumericID(foundMeta.Ref)
-	if series == nil {
-		api.writeError(w, http.StatusNotFound, "series not found")
-		return
-	}
-
 	if seriesID == "" {
 		seriesID = strconv.FormatUint(uint64(foundMeta.Ref), 10)
 	}
-
-	type anomalyMarker struct {
-		Timestamp         int64  `json:"timestamp"`
-		DetectorName      string `json:"detectorName"`
-		DetectorComponent string `json:"detectorComponent"`
-		SourceSeriesID    string `json:"sourceSeriesId"`
-		Title             string `json:"title"`
-	}
-
-	var markers []anomalyMarker
-	sd := observerdef.SeriesDescriptor{
-		Namespace: namespace,
-		Name:      name,
-		Host:      foundMeta.Host,
-		Tags:      foundMeta.Tags,
-	}
-	anomalies := api.tb.GetMetricsAnomaliesForSource(sd)
-	detectorComponentMap := api.tb.GetDetectorComponentMap()
-	for _, a := range anomalies {
-		if a.DetectorName == "" || a.Timestamp == 0 {
-			stdlog.Printf("skipping malformed anomaly marker for series %q: detector=%q ts=%d",
-				seriesID, a.DetectorName, a.Timestamp)
-			continue
-		}
-		title, _ := observerdef.FormatAnomaly(a)
-		markers = append(markers, anomalyMarker{
-			Timestamp:         a.Timestamp,
-			DetectorName:      a.DetectorName,
-			DetectorComponent: detectorComponentMap[a.DetectorName],
-			SourceSeriesID:    seriesID,
-			Title:             title,
-		})
-	}
-
-	type pointOutput struct {
-		Timestamp int64   `json:"timestamp"`
-		Value     float64 `json:"value"`
-	}
-
-	type seriesResponse struct {
-		ID        string          `json:"id"`
-		Namespace string          `json:"namespace"`
-		Name      string          `json:"name"`
-		Host      string          `json:"host,omitempty"`
-		Tags      []string        `json:"tags"`
-		Points    []pointOutput   `json:"points"`
-		Anomalies []anomalyMarker `json:"anomalies"`
-	}
-
-	resp := seriesResponse{
-		ID:        seriesID,
-		Namespace: namespace,
-		Name:      name,
-		Host:      foundMeta.Host,
-		Tags:      foundMeta.Tags.UnsafeToReadOnlySliceString(),
-		Points:    make([]pointOutput, len(series.Points)),
-		Anomalies: markers,
-	}
-
-	for i, p := range series.Points {
-		value := p.Value
-		if math.IsInf(value, 0) || math.IsNaN(value) {
-			value = 0
-		}
-		resp.Points[i] = pointOutput{Timestamp: p.Timestamp, Value: value}
-	}
-
-	api.writeJSON(w, resp)
+	api.handleNumericSeriesData(w, foundMeta.Ref, seriesID)
 }
 
 // handleAnomalies returns all detected anomalies.

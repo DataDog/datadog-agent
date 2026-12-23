@@ -67,13 +67,7 @@ func (s *stateViewStorage) getSeriesByNumericID(ref observerdef.SeriesRef) *obse
 
 // getSeriesMeta returns the SeriesMeta for a given ref, or nil if not found.
 func (s *stateViewStorage) getSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
-	all := s.sv.ListSeries(observerdef.SeriesFilter{})
-	for i := range all {
-		if all[i].Ref == ref {
-			return &all[i]
-		}
-	}
-	return nil
+	return s.sv.GetSeriesMeta(ref)
 }
 
 // compactSeriesID maps a canonical series key to a compact numeric ID ("42").

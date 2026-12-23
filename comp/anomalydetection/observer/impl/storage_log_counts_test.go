@@ -101,7 +101,7 @@ func compareLogCountReaders(t *testing.T, dense, sparse *timeSeriesStorage, ref 
 	t.Helper()
 	require.Equal(t, dense.WriteGeneration(ref), sparse.WriteGeneration(ref))
 	require.Equal(t, dense.SeriesGeneration(), sparse.SeriesGeneration())
-	require.Equal(t, dense.BulkSeriesStatus([]observer.SeriesRef{ref}, timestamp), sparse.BulkSeriesStatus([]observer.SeriesRef{ref}, timestamp))
+	require.Equal(t, dense.BulkSeriesStatusInto([]observer.SeriesRef{ref}, timestamp, nil), sparse.BulkSeriesStatusInto([]observer.SeriesRef{ref}, timestamp, nil))
 	require.Equal(t, dense.ListSeriesMetadata("logs"), sparse.ListSeriesMetadata("logs"))
 	require.Equal(t, dense.TotalSampleCount(""), sparse.TotalSampleCount(""))
 	require.Equal(t, dense.DataTimestamps(), sparse.DataTimestamps())
@@ -173,7 +173,7 @@ func TestImplicitLogCountReaderParity(t *testing.T) {
 			ss := sparse.resolveByID(0)
 			require.NotNil(t, ss.logCounts)
 			for _, bucket := range ss.buckets {
-				require.NotZero(t, bucket.value, "zeros must remain implicit")
+				require.NotZero(t, bucket.Value, "zeros must remain implicit")
 			}
 			require.Less(t, len(ss.buckets), ss.pointCount())
 			require.LessOrEqual(t, len(ss.logCounts.intervals), ss.pointCount())
@@ -414,7 +414,7 @@ func TestImplicitLogCountRetainedHeap(t *testing.T) {
 			runtime.ReadMemStats(&after)
 			var physicalBytes, logicalPoints int
 			for _, stats := range s.seriesIDStats {
-				physicalBytes += cap(stats.buckets) * int(unsafe.Sizeof(pointBucket{}))
+				physicalBytes += cap(stats.buckets) * int(unsafe.Sizeof(observer.Point{}))
 				logicalPoints += stats.pointCount()
 			}
 			t.Logf("sparse=%t detector=%t retained_bytes=%d numeric_capacity_bytes=%d logical_points=%d", sparse, withDetector, int64(after.HeapAlloc)-int64(before.HeapAlloc), physicalBytes, logicalPoints)

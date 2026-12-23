@@ -110,9 +110,7 @@ type StateView interface {
 	// Storage stats
 	TotalSeriesCount() int
 	TotalSampleCount(excludeNamespace string) int64
-
-	// GetSeriesAll returns all points for a series.
-	GetSeriesAll(ref observerdef.SeriesRef) *observerdef.Series
+	GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta
 }
 
 // ComponentStateInfo describes a component currently active in the engine.

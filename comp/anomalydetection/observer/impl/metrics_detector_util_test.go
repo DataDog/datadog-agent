@@ -186,14 +186,6 @@ func detectorStateCount(detector observer.Detector) int {
 	}
 }
 
-func TestAppendPointWindow(t *testing.T) {
-	points := make([]observer.Point, 0, 3)
-	for timestamp := int64(1); timestamp <= 5; timestamp++ {
-		points = appendPointWindow(points, 3, observer.Point{Timestamp: timestamp})
-	}
-	require.Equal(t, []observer.Point{{Timestamp: 3}, {Timestamp: 4}, {Timestamp: 5}}, points)
-}
-
 func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
 	t.Run("minPost guard", func(t *testing.T) {
 		values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}

@@ -41,16 +41,17 @@ type metricPipelineSeriesState struct {
 
 // MetricPipeline routes gauges and increment counts by input type and committed kind.
 type MetricPipeline struct {
-	name          string
-	registrations []pipelineRegistration
-	byKind        map[observer.MetricKind]int
-	matcher       observer.MetricKindMatcher
-	window        observer.DetectorPointWindow
-	series        map[observer.SeriesRef]*metricPipelineSeriesState
-	cachedRefs    []observer.SeriesRef
-	cachedGen     uint64
-	scratch       []observer.Point
-	anomalyCutoff bool
+	name           string
+	registrations  []pipelineRegistration
+	byKind         map[observer.MetricKind]int
+	matcher        observer.MetricKindMatcher
+	window         observer.DetectorPointWindow
+	series         map[observer.SeriesRef]*metricPipelineSeriesState
+	cachedRefs     []observer.SeriesRef
+	cachedStatuses []seriesStatus
+	cachedGen      uint64
+	scratch        []observer.Point
+	anomalyCutoff  bool
 
 	kindTransitions metricKindTransitionCounts
 }
@@ -246,7 +247,8 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 		p.cachedGen = generation
 	}
 
-	statuses := bulkSeriesStatus(storage, p.cachedRefs, dataTime)
+	p.cachedStatuses = bulkSeriesStatusInto(storage, p.cachedRefs, dataTime, p.cachedStatuses)
+	statuses := p.cachedStatuses
 	matcherWindow := p.matcher.Window()
 	for i, ref := range p.cachedRefs {
 		current, metricType, exists := storage.SeriesKindAndType(ref)

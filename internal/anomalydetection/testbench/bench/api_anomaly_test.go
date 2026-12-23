@@ -44,6 +44,13 @@ type anomalyAPIStateView struct {
 func (v anomalyAPIStateView) ListSeries(observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	return []observerdef.SeriesMeta{v.meta}
 }
+func (v anomalyAPIStateView) GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
+	if v.meta.Ref != ref {
+		return nil
+	}
+	meta := v.meta
+	return &meta
+}
 func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64) *observerdef.Series {
 	return &v.series
 }

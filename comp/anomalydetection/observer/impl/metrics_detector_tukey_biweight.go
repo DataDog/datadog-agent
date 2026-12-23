@@ -162,7 +162,7 @@ func (d *TukeyBiweightDetector) RemoveSeries(refs []observer.SeriesRef) {
 // replaying the final stored points.
 func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	d.selection.refresh(storage, filter)
-	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
+	bulkStatus := d.selection.bulkStatus(storage, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
