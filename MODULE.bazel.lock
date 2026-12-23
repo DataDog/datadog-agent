@@ -2495,8 +2495,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/lager/v3",
-          "sha256": "fa5c0fa4fa5a21ad16603c3c55679f19c78f96fb297769ba44a257757a589bd1",
-          "version": "v3.98.0"
+          "sha256": "509304c7ef0d735de9874be9276ce534f2c9b50d1160ca3a9e41be044a90d404",
+          "version": "v3.99.0"
         },
         {
           "importpath": "dario.cat/mergo",
