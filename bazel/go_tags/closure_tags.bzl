@@ -45,6 +45,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/import": None,
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/integrations": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "python", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/jmx": None,
+    "github.com/DataDog/datadog-agent/cmd/agent/subcommands/ksmsharding": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/launchgui": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/otel": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/processchecks": None,

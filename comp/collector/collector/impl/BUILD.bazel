@@ -6,12 +6,14 @@ go_library(
     srcs = [
         "agent_check_metadata.go",
         "collector.go",
+        "ksm_sharding.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/collector/collector/impl",
     tags = ["manual"],
     visibility = ["//visibility:public"],
     deps = [
         "//cmd/agent/common",
+        "//comp/api/api/def",
         "//comp/collector/collector/def",
         "//comp/collector/collector/impl/internal/middleware",
         "//comp/core/agenttelemetry/def",
@@ -38,6 +40,7 @@ go_library(
         "//pkg/collector/scheduler",
         "//pkg/collector/sharedlibrary/sharedlibraryimpl",
         "//pkg/jmxfetch",
+        "//pkg/kubestatemetrics/sharding",
         "//pkg/serializer",
         "//pkg/serializer/marshaler",
         "//pkg/status/collector",
@@ -56,6 +59,7 @@ dd_agent_go_test(
         "agent_check_metadata_test.go",
         "collector_demux_test.go",
         "collector_test.go",
+        "ksm_sharding_test.go",
     ],
     embed = [":impl"],
     deps = [
@@ -81,6 +85,7 @@ dd_agent_go_test(
         "//pkg/collector/check/stub",
         "//pkg/collector/externalhost",
         "//pkg/collector/runner/expvars",
+        "//pkg/kubestatemetrics/sharding",
         "//pkg/metrics",
         "//pkg/serializer",
         "//pkg/util/option",
