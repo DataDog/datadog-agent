@@ -65,10 +65,11 @@ type recorder struct {
 	infos []string
 }
 
-func (r *recorder) warnf(format string, args ...interface{}) {
+func (r *recorder) warnf(format string, args ...interface{}) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.warns = append(r.warns, fmt.Sprintf(format, args...))
+	return nil
 }
 
 func (r *recorder) infof(format string, args ...interface{}) {
