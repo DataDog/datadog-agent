@@ -144,7 +144,7 @@ func logRatePart(a observerdef.Anomaly, storage observerdef.StorageReader) strin
 	return fmt.Sprintf("\n\trate: %.1flog/s", curr)
 }
 
-// formatScorerContributorMessage resolves a scorer episode's compact handles
+// formatScorerContributorMessage resolves a scorer episode's series refs
 // only when rendering the report. Entries whose backing series was evicted are
 // omitted without affecting the shares captured at episode start. The returned
 // message is always safe for the Event Management payload limit.

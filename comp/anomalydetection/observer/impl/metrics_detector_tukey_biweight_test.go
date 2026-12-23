@@ -397,7 +397,7 @@ func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 func TestTukeyBiweight_RemoveSeries(t *testing.T) {
 	dCfg := DefaultTukeyBiweightConfig()
 	dCfg.MinPoints = 8
-	d := NewTukeyBiweightDetector(dCfg) // exercise the default [Average, Count] aggregations
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	// Three series, each populated with enough points to allocate state.

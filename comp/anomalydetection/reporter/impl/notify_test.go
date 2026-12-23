@@ -21,13 +21,13 @@ import (
 // sumRangeStorage is a minimal StorageReader that answers SumRange calls via a
 // user-supplied function and panics on all other methods (they are unused here).
 type sumRangeStorage struct {
-	fn       func(handle observerdef.SeriesRef, start, end int64) float64
+	fn       func(ref observerdef.SeriesRef, start, end int64) float64
 	metas    map[observerdef.SeriesRef]observerdef.SeriesMeta
 	contexts map[observerdef.SeriesRef]*observerdef.MetricContext
 }
 
-func (s *sumRangeStorage) SumRange(handle observerdef.SeriesRef, start, end int64) float64 {
-	return s.fn(handle, start, end)
+func (s *sumRangeStorage) SumRange(ref observerdef.SeriesRef, start, end int64) float64 {
+	return s.fn(ref, start, end)
 }
 func (s *sumRangeStorage) ListSeries(_ observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	panic("not implemented")

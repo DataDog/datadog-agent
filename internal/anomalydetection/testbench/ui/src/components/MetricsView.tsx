@@ -52,7 +52,7 @@ function cumulativeFromStart(points: Point[]): Point[] {
 interface MetricGroup {
   key: string;
   namespace: string;
-  baseName: string;
+  name: string;
   members: SeriesInfo[];
   virtual: boolean;
 }
@@ -253,13 +253,12 @@ export function MetricsView({
   const allMetricGroups = useMemo(() => {
     const groups = new Map<string, MetricGroup>();
     allSeries.forEach((s) => {
-      const baseName = s.name;
-      const key = `${s.namespace}/${baseName}`;
+      const key = `${s.namespace}/${s.name}`;
       if (!groups.has(key)) {
         groups.set(key, {
           key,
           namespace: s.namespace,
-          baseName,
+          name: s.name,
           members: [],
           virtual: s.virtual === true,
         });
@@ -267,7 +266,7 @@ export function MetricsView({
       groups.get(key)!.members.push(s);
     });
 
-    return Array.from(groups.values()).sort((a, b) => a.baseName.localeCompare(b.baseName));
+    return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [allSeries]);
 
   const allGroupByKey = useMemo(() => {
@@ -319,7 +318,7 @@ export function MetricsView({
       .sort((a, b) => {
         const countDiff = (anomalyCountByGroup.get(b.key) ?? 0) - (anomalyCountByGroup.get(a.key) ?? 0);
         if (countDiff !== 0) return countDiff;
-        return a.baseName.localeCompare(b.baseName);
+        return a.name.localeCompare(b.name);
       })
       .slice(0, MAX_METRIC_GROUPS)
       .map((g) => g.key),
@@ -340,8 +339,8 @@ export function MetricsView({
     () =>
       visibleGroups.map((g) => ({
         key: g.key,
-        name: g.baseName,
-        displayName: g.baseName,
+        name: g.name,
+        displayName: g.name,
         virtual: g.virtual,
         metricTypes: formatMetricTypes(g.members),
       })),

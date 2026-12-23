@@ -7,6 +7,7 @@ package bench
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -91,7 +92,7 @@ func (s *stateViewStorage) compactSeriesID(fullKey string) string {
 			continue
 		}
 		if compositeTagsMatch(m.Tags, tags) {
-			return m.Ref.CompactID()
+			return strconv.FormatUint(uint64(m.Ref), 10)
 		}
 	}
 

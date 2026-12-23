@@ -455,7 +455,7 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 			_, virtual := extractorNs[m.Namespace]
 
 			allSeries = append(allSeries, seriesInfo{
-				ID:          m.Ref.CompactID(),
+				ID:          strconv.FormatUint(uint64(m.Ref), 10),
 				Namespace:   m.Namespace,
 				Name:        m.Name,
 				Host:        m.Host,
@@ -637,7 +637,7 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 	}
 
 	if seriesID == "" {
-		seriesID = foundMeta.Ref.CompactID()
+		seriesID = strconv.FormatUint(uint64(foundMeta.Ref), 10)
 	}
 
 	type anomalyMarker struct {
@@ -742,9 +742,13 @@ func (api *BenchAPI) handleAnomalies(w http.ResponseWriter, r *http.Request) {
 
 	toResponse := func(a observerdef.Anomaly) anomalyResponse {
 		title, description := observerdef.FormatAnomaly(a)
+		sourceSeriesID := ""
+		if a.SourceRef != nil {
+			sourceSeriesID = strconv.FormatUint(uint64(*a.SourceRef), 10)
+		}
 		resp := anomalyResponse{
 			Source:            a.Source.String(),
-			SourceSeriesID:    a.SourceRef.CompactID(),
+			SourceSeriesID:    sourceSeriesID,
 			DetectorName:      a.DetectorName,
 			DetectorComponent: detectorComponentMap[a.DetectorName],
 			Title:             title,
@@ -1012,8 +1016,8 @@ func (api *BenchAPI) handleCorrelations(w http.ResponseWriter, _ *http.Request) 
 		for k, m := range c.Members {
 			// Find SourceRef for this member.
 			for _, a := range c.Anomalies {
-				if a.Source.Key() == m.Key() {
-					memberIDs[k] = a.SourceRef.CompactID()
+				if a.Source.Key() == m.Key() && a.SourceRef != nil {
+					memberIDs[k] = strconv.FormatUint(uint64(*a.SourceRef), 10)
 					break
 				}
 			}
@@ -1306,7 +1310,7 @@ func (tb *Bench) scorerSnapshot() scorerScoreResponse {
 		title, description := observerdef.FormatAnomaly(anomaly)
 		sourceSeriesID := ""
 		if anomaly.SourceRef != nil {
-			sourceSeriesID = anomaly.SourceRef.CompactID()
+			sourceSeriesID = strconv.FormatUint(uint64(*anomaly.SourceRef), 10)
 		}
 		inputs = append(inputs, scorerInputResponse{
 			ScoringSecond:     input.ScoringSecond,
@@ -1626,7 +1630,7 @@ func buildScorerInput(
 	title, description := observerdef.FormatAnomaly(anomaly)
 	sourceSeriesID := ""
 	if anomaly.SourceRef != nil {
-		sourceSeriesID = anomaly.SourceRef.CompactID()
+		sourceSeriesID = strconv.FormatUint(uint64(*anomaly.SourceRef), 10)
 	}
 	return scorerInputResponse{
 		ScoringSecond:  scoringSecond,

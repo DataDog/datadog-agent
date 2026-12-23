@@ -115,7 +115,7 @@ export interface SeriesInfo {
   pointCount: number;
   /** True when the series lives in an extractor storage namespace (log-derived metrics). */
   virtual?: boolean;
-  /** Telemetry metrics: counter deltas use cumulative display; gauges display the stored avg value. */
+  /** Telemetry metrics: counter deltas use cumulative display; gauges display the folded value. */
   metricKind?: 'gauge' | 'counter';
   /** Recorded input metric types for this series, when available. */
   metricTypes?: string[];

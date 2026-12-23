@@ -136,11 +136,11 @@ func TestEngine_LogMetricsPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	require.Less(t, len(scanmw.series), scanmwBefore,
 		"ScanMW per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanmwBefore)
 	require.LessOrEqual(t, len(scanmw.series), 2,
-		"ScanMW per-series map must not exceed live series × aggregations")
+		"ScanMW per-series map must not exceed live series")
 	require.Less(t, len(scanwelch.series), scanwelchBefore,
 		"ScanWelch per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanwelchBefore)
 	require.LessOrEqual(t, len(scanwelch.series), 2,
-		"ScanWelch per-series map must not exceed live series \u00d7 aggregations")
+		"ScanWelch per-series map must not exceed live series")
 
 	// The registered stateless detector must survive the same cleanup pass.
 	_ = stateless

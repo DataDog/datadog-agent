@@ -238,7 +238,7 @@ anomaly_detection:
 	require.NotNil(t, errorCountBucketizer(extractors), "an explicit extractor disable is ignored")
 }
 
-func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
+func TestLogFailureStorageReplayParity(t *testing.T) {
 	liveDetector := NewLogFailureDetector()
 	live := newErrorCountTestEngine(liveDetector)
 	retained := newErrorCountTestEngine()

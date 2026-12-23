@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -197,12 +198,12 @@ func contributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfi
 }
 
 // seriesID returns a stable string key for deduplication.
-// Prefers SourceRef.CompactID() when available (set by the metrics pipeline);
+// Prefers SourceRef when available (set by the metrics pipeline);
 // falls back to Source.Key() otherwise. SeriesDescriptor.Key() always returns
 // a non-empty string, so the result is never "".
 func seriesID(a observerdef.Anomaly) string {
 	if a.SourceRef != nil {
-		return a.SourceRef.CompactID()
+		return strconv.FormatUint(uint64(*a.SourceRef), 10)
 	}
 	return a.Source.Key()
 }

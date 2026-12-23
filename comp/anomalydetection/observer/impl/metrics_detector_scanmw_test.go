@@ -67,7 +67,7 @@ func TestScanMW_ConfigOwnership(t *testing.T) {
 	require.Equal(t, want, d.config, "reset must preserve constructor configuration")
 }
 
-func TestScanMW_DefaultAggregations(t *testing.T) {
+func TestScanMW_DefaultFilter(t *testing.T) {
 	s := newTimeSeriesStorage()
 	add := func(key uint64, namespace string, metricType metrics.MetricType, kind observer.MetricKind) observer.SeriesRef {
 		var ref observer.SeriesRef

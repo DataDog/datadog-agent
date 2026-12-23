@@ -11,7 +11,6 @@
 package observer
 
 import (
-	"strconv"
 	"strings"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
@@ -201,11 +200,6 @@ func (sd SeriesDescriptor) Key() string {
 // ref remains stable while the series is live and is never reused; after
 // eviction it is invalid for the remainder of the storage instance lifetime.
 type SeriesRef int
-
-// CompactID returns the compact series identifier (e.g. "42").
-func (r SeriesRef) CompactID() string {
-	return strconv.Itoa(int(r))
-}
 
 // ScorerContributor is one storage-backed metric contributing to a scorer
 // episode. The reporter resolves Ref to a display name only when the event
@@ -709,32 +703,32 @@ type StorageReader interface {
 	// GetSeriesRange returns points within a time range (start, end].
 	// Start is exclusive, end is inclusive. Use start=0 to read from the beginning.
 	// Allocates a new []Point slice — see interface doc for when to prefer ForEachPoint.
-	GetSeriesRange(handle SeriesRef, start, end int64) *Series
+	GetSeriesRange(ref SeriesRef, start, end int64) *Series
 
 	// ForEachPoint calls fn for every point in the time range (start, end].
 	// The Series pointer and its contents are valid only for the duration of
 	// the callback. Uses a pooled buffer internally so steady-state calls
 	// do not allocate. Returns false if the series was not found.
-	ForEachPoint(handle SeriesRef, start, end int64, fn func(*Series, Point)) bool
+	ForEachPoint(ref SeriesRef, start, end int64, fn func(*Series, Point)) bool
 
 	// PointCountUpTo returns the number of retained logical points with timestamp
 	// <= endTime, including completed implicit zero buckets for log counts.
 	// Returns 0 if the series is not found.
-	PointCountUpTo(handle SeriesRef, endTime int64) int
+	PointCountUpTo(ref SeriesRef, endTime int64) int
 
 	// SumRange returns the sum over all points with
 	// timestamp in (start, end] without allocating any intermediate slices.
 	// Returns 0 if the series is not found or the range is empty.
 	// This is more efficient than ForEachPoint when only the aggregate total
 	// is needed (e.g. computing an average rate over a window).
-	SumRange(handle SeriesRef, start, end int64) float64
+	SumRange(ref SeriesRef, start, end int64) float64
 
 	// WriteGeneration returns a per-series counter that increments on every
 	// write to that series, including same-bucket merges and completion of
 	// implicit zero buckets. Use this to detect
 	// updates to an existing series even when its point count does not change.
 	// Returns 0 if the series is not found.
-	WriteGeneration(handle SeriesRef) int64
+	WriteGeneration(ref SeriesRef) int64
 
 	// SeriesGeneration changes when series are admitted/removed or filterable
 	// metadata changes (committed kind or unknown-to-known input type).
