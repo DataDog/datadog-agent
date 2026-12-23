@@ -103,9 +103,8 @@ type sensitiveMatch struct {
 	key, valueStart, valueEnd int
 }
 
-// findSensitiveMatches matches every pattern against the original line, unlike procutil which
-// rewrites the line pattern by pattern: in `secrets.py --token abc`, masking `--token` as the
-// value of `secrets.py` would hide the `--token` key and leak `abc`
+// findSensitiveMatches matches every pattern against the original line, so one pattern finds a key
+// that a match of another holds as its value, as `--token` is in `secrets.py --token abc`
 func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) []sensitiveMatch {
 	lower := strings.ToLower(line)
 	var matches []sensitiveMatch
