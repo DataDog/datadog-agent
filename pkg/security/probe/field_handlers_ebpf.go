@@ -98,7 +98,13 @@ func (fh *EBPFFieldHandlers) ResolveProcessCacheEntryFromPID(pid uint32) *model.
 // ResolveFilePath resolves the inode to a full path
 func (fh *EBPFFieldHandlers) ResolveFilePath(ev *model.Event, f *model.FileEvent) string {
 	if !f.IsPathnameStrResolved && len(f.PathnameStr) == 0 {
-		path, mountPath, source, origin, err := fh.resolvers.PathResolver.ResolveFullFilePath(&f.FileFields, &ev.PIDContext)
+		resolve := func() (string, string, model.MountSource, model.MountOrigin, error) {
+			if f.KernelPathnameStr != "" {
+				return fh.resolvers.PathResolver.ResolveKernelFilePath(f, &ev.PIDContext)
+			}
+			return fh.resolvers.PathResolver.ResolveFullFilePath(&f.FileFields, &ev.PIDContext)
+		}
+		path, mountPath, source, origin, err := resolve()
 		if err != nil {
 			ev.SetPathResolutionError(f, err)
 		}
@@ -121,6 +127,8 @@ func (fh *EBPFFieldHandlers) ResolveFileBasename(_ *model.Event, f *model.FileEv
 	if !f.IsBasenameStrResolved && len(f.BasenameStr) == 0 {
 		if f.PathnameStr != "" {
 			f.SetBasenameStr(path.Base(f.PathnameStr))
+		} else if f.KernelPathnameStr != "" {
+			f.SetBasenameStr(path.Base(f.KernelPathnameStr))
 		} else if f.PathKey.IsNull() {
 			f.SetBasenameStr("")
 		} else if fh.resolvers != nil && fh.resolvers.PathResolver != nil {

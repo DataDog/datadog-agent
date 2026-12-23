@@ -94,6 +94,16 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 	return r.resolveFullFilePathWithDentry(pathStr, e, pidCtx)
 }
 
+// ResolveKernelFilePath returns the path the kernel resolved with bpf_d_path, which already includes the mount point,
+// with the mount of the file.
+func (r *Resolver) ResolveKernelFilePath(e *model.FileEvent, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {
+	mountPath, source, origin, err := r.mountResolver.ResolveMountPath(e.MountID, pidCtx.Pid)
+	if err != nil {
+		return e.KernelPathnameStr, "", source, origin, &ErrPathResolutionNotCritical{Err: fmt.Errorf("mount path resolution failed for %q (mount_id=%d, pid=%d): %w", e.KernelPathnameStr, e.MountID, pidCtx.Pid, err)}
+	}
+	return e.KernelPathnameStr, mountPath, source, origin, nil
+}
+
 func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFields, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {
 	if e.IsFileless() {
 		return pathStr, "", model.MountSourceMountID, model.MountOriginEvent, nil

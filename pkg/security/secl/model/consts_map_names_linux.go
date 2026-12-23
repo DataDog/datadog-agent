@@ -88,6 +88,8 @@ var bpfMapNames = []string{
 	"netns_cache",
 	"network_flow_mo",
 	"ns_flow_to_netw",
+	"open_dpath_gen",
+	"open_dpaths",
 	"open_flags_appr",
 	"open_flags_rdon",
 	"open_samples",

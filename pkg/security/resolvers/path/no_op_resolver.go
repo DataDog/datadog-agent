@@ -31,6 +31,11 @@ func (n *NoOpResolver) ResolveFullFilePath(_ *model.FileFields, _ *model.PIDCont
 	return "", "", model.MountSourceUnknown, model.MountOriginUnknown, nil
 }
 
+// ResolveKernelFilePath returns the path the kernel resolved
+func (n *NoOpResolver) ResolveKernelFilePath(e *model.FileEvent, _ *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {
+	return e.KernelPathnameStr, "", model.MountSourceUnknown, model.MountOriginUnknown, nil
+}
+
 // SetMountRoot set the mount point information
 func (n *NoOpResolver) SetMountRoot(_ *model.Event, _ *model.Mount) error {
 	return nil

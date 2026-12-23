@@ -35,6 +35,8 @@
 #define DR_MAX_TAIL_CALL 29
 #define DR_MAX_ITERATION_DEPTH 32
 #define DR_MAX_SEGMENT_LENGTH 255
+// paths up to this size, NUL included, are resolved with bpf_d_path for the opens in fentry mode
+#define OPEN_DPATH_MAX 256
 #define DR_NO_CALLBACK -1
 
 enum TAIL_CALL_PROG_TYPE {

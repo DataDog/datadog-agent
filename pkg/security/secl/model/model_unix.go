@@ -586,6 +586,9 @@ type FileEvent struct {
 	HashState HashState `field:"-"`
 	Hashes    []string  `field:"hashes,handler:ResolveHashesFromEvent,opts:skip_ad,weight:999"` // SECLDoc[hashes] Definition:`[Experimental] List of cryptographic hashes computed for this file`
 
+	// KernelPathnameStr is the path the kernel resolved with bpf_d_path, empty when it resolved the dentries
+	KernelPathnameStr string `field:"-"`
+
 	// used to mark as already resolved, can be used in case of empty path
 	IsPathnameStrResolved bool `field:"-"`
 	IsBasenameStrResolved bool `field:"-"`

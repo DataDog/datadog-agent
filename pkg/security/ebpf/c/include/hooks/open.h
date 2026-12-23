@@ -222,6 +222,150 @@ int hook_vfs_open(ctx_t *ctx) {
 }
 
 #ifdef USE_FENTRY
+// is_current_chrooted reports whether the root of the current task isn't the root of its mount namespace, or can't be
+// read
+static __always_inline int is_current_chrooted() {
+    u64 task_struct_fs_offset, fs_struct_root_offset, task_struct_nsproxy_offset, nsproxy_mnt_ns_offset;
+    u64 mnt_namespace_root_offset, mount_mnt_offset, path_mnt_offset, path_dentry_offset, vfsmount_mnt_root_offset;
+    LOAD_CONSTANT("task_struct_fs_offset", task_struct_fs_offset);
+    LOAD_CONSTANT("fs_struct_root_offset", fs_struct_root_offset);
+    LOAD_CONSTANT("task_struct_nsproxy_offset", task_struct_nsproxy_offset);
+    LOAD_CONSTANT("nsproxy_mnt_ns_offset", nsproxy_mnt_ns_offset);
+    LOAD_CONSTANT("mnt_namespace_root_offset", mnt_namespace_root_offset);
+    LOAD_CONSTANT("mount_mnt_offset", mount_mnt_offset);
+    LOAD_CONSTANT("path_mnt_offset", path_mnt_offset);
+    LOAD_CONSTANT("path_dentry_offset", path_dentry_offset);
+    LOAD_CONSTANT("vfsmount_mnt_root_offset", vfsmount_mnt_root_offset);
+
+    void *task = (void *)bpf_get_current_task();
+
+    // root of the task
+    void *fs = NULL;
+    bpf_probe_read(&fs, sizeof(fs), task + task_struct_fs_offset);
+    if (!fs) {
+        return 1;
+    }
+    void *root_mnt = NULL;
+    void *root_dentry = NULL;
+    bpf_probe_read(&root_mnt, sizeof(root_mnt), fs + fs_struct_root_offset + path_mnt_offset);
+    bpf_probe_read(&root_dentry, sizeof(root_dentry), fs + fs_struct_root_offset + path_dentry_offset);
+
+    // root of its mount namespace
+    void *nsproxy = NULL;
+    bpf_probe_read(&nsproxy, sizeof(nsproxy), task + task_struct_nsproxy_offset);
+    if (!nsproxy) {
+        return 1;
+    }
+    void *mnt_ns = NULL;
+    bpf_probe_read(&mnt_ns, sizeof(mnt_ns), nsproxy + nsproxy_mnt_ns_offset);
+    if (!mnt_ns) {
+        return 1;
+    }
+    void *ns_root = NULL;
+    bpf_probe_read(&ns_root, sizeof(ns_root), mnt_ns + mnt_namespace_root_offset);
+    if (!ns_root) {
+        return 1;
+    }
+    void *ns_root_mnt = ns_root + mount_mnt_offset;
+    void *ns_root_dentry = NULL;
+    bpf_probe_read(&ns_root_dentry, sizeof(ns_root_dentry), ns_root_mnt + vfsmount_mnt_root_offset);
+
+    return root_mnt != ns_root_mnt || root_dentry != ns_root_dentry;
+}
+
+// open_discarded_by_inode applies the inode discarders the dentry resolver applies while it walks: on the file and on
+// its first 3 parents.
+static __always_inline int open_discarded_by_inode(struct syscall_cache_t *syscall) {
+    u32 zero = 0;
+    struct is_discarded_by_inode_t *params = bpf_map_lookup_elem(&is_discarded_by_inode_gen, &zero);
+    if (!params) {
+        return 0;
+    }
+    *params = (struct is_discarded_by_inode_t){
+        .event_type = syscall->type,
+        .now = bpf_ktime_get_ns(),
+    };
+
+    struct dentry *dentry = syscall->open.dentry;
+    struct dentry *d_parent = NULL;
+    params->discarder.path_key.mount_id = syscall->open.file.path_key.mount_id;
+    params->discarder.path_key.ino = syscall->open.file.path_key.ino;
+
+#pragma unroll
+    for (int i = 0; i <= 3; i++) {
+        params->discarder.is_leaf = i == 0;
+        if (is_discarded_by_inode(params)) {
+            return 1;
+        }
+
+        read_dentry_parent(dentry, &d_parent);
+        if (!d_parent || d_parent == dentry) {
+            break;
+        }
+        dentry = d_parent;
+        params->discarder.path_key.ino = get_dentry_ino(dentry);
+    }
+    return 0;
+}
+
+// resolve_open_dpath resolves the path of the file with bpf_d_path, in place of the dentry resolver. It returns 0 when
+// the dentry resolver has to resolve it: path too long, unlinked file, or an activity dump or a sample that must see
+// the events the discarders would drop.
+static __always_inline int resolve_open_dpath(ctx_t *ctx, struct syscall_cache_t *syscall, struct file *file) {
+    u64 open_dpath_enabled;
+    LOAD_CONSTANT("open_dpath_enabled", open_dpath_enabled);
+    if (!open_dpath_enabled || syscall->open.file.metadata.nlink == 0 || (syscall->resolver.flags & RESOLVER_FLAG_SAMPLED)) {
+        return 0;
+    }
+
+    // the cgroup resolver looks up the dentries of the cgroupfs directories in the pathnames map
+    if (syscall->state == INTERNAL || is_cgroup2fs(syscall->open.dentry)) {
+        return 0;
+    }
+
+    // bpf_d_path resolves the path from the root of the task, which a chroot changes
+    if (is_current_chrooted()) {
+        return 0;
+    }
+
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    if (is_activity_dump_running(ctx, pid_tgid >> 32, bpf_ktime_get_ns(), syscall->type)) {
+        // for the dentry resolver not to take another token of the rate limiter
+        syscall->resolver.flags |= RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING;
+        return 0;
+    }
+
+    if ((syscall->resolver.flags & RESOLVER_FLAG_APPLY_DISCARDERS) && open_discarded_by_inode(syscall)) {
+        syscall->open.resolution_deferred = 0;
+        if (syscall->state != ACCEPTED) {
+            syscall->state = DISCARDED;
+            monitor_discarded(EVENT_OPEN);
+        }
+        return 1;
+    }
+
+    u32 zero = 0;
+    struct open_dpath_t *dpath = bpf_map_lookup_elem(&open_dpath_gen, &zero);
+    if (!dpath) {
+        return 0;
+    }
+
+    // -ENAMETOOLONG when the path doesn't fit
+    long len = bpf_d_path(get_file_f_path_addr(file), dpath->path, sizeof(dpath->path));
+    if (len <= 0) {
+        return 0;
+    }
+    dpath->len = len;
+
+    if (bpf_map_update_elem(&open_dpaths, &pid_tgid, dpath, BPF_ANY) < 0) {
+        return 0;
+    }
+
+    syscall->open.resolution_deferred = 0;
+    syscall->open.dpath_resolved = 1;
+    return 1;
+}
+
 HOOK_ENTRY("security_file_open")
 int hook_security_file_open(ctx_t *ctx) {
     struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
@@ -232,6 +376,10 @@ int hook_security_file_open(ctx_t *ctx) {
     // skip the files opened on behalf of the one of the syscall, like the backing files of overlayfs
     struct file *file = (struct file *)CTX_PARM1(ctx);
     if (get_file_dentry(file) != syscall->open.dentry) {
+        return 0;
+    }
+
+    if (resolve_open_dpath(ctx, syscall, file)) {
         return 0;
     }
 
@@ -319,6 +467,36 @@ int hook_io_ftruncate(ctx_t *ctx) {
 }
 
 // used by both tail call callback and directly for tracepoints
+// fill_open_dpath copies the path resolved with bpf_d_path at the end of the event, and sends the event up to it
+static __always_inline void fill_open_dpath(struct syscall_cache_t *syscall, struct open_event_t *event) {
+    u32 size = offsetof(struct open_event_t, dpath);
+#ifdef USE_FENTRY
+    if (syscall->open.dpath_resolved) {
+        u64 pid_tgid = bpf_get_current_pid_tgid();
+        struct open_dpath_t *dpath = bpf_map_lookup_elem(&open_dpaths, &pid_tgid);
+        if (dpath) {
+            u32 len = dpath->len;
+            if (len > sizeof(event->dpath)) {
+                len = sizeof(event->dpath);
+            }
+            bpf_probe_read_kernel(event->dpath, sizeof(event->dpath), dpath->path);
+            event->dpath_len = len;
+            size += len;
+        }
+    }
+#endif
+    span_fill_set_size(size);
+}
+
+static __always_inline void delete_open_dpath(struct syscall_cache_t *syscall) {
+#ifdef USE_FENTRY
+    if (syscall->open.dpath_resolved) {
+        u64 pid_tgid = bpf_get_current_pid_tgid();
+        bpf_map_delete_elem(&open_dpaths, &pid_tgid);
+    }
+#endif
+}
+
 static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t *syscall, enum TAIL_CALL_PROG_TYPE prog_type) {
     if (IS_UNHANDLED_ERROR(syscall->retval)) {
         goto pop_and_exit;
@@ -335,7 +513,7 @@ static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t 
         goto pop_and_exit;
     }
 
-    if (syscall->resolver.ret <= 0) {
+    if (!syscall->open.dpath_resolved && syscall->resolver.ret <= 0) {
         goto pop_and_exit;
     }
 
@@ -353,6 +531,7 @@ static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t 
     event->flags = syscall->open.flags;
     event->mode = syscall->open.mode;
     event->sample_cookie = syscall->sample_cookie;
+    fill_open_dpath(syscall, event);
 
     fill_file(syscall->open.dentry, &event->file);
 
@@ -370,11 +549,13 @@ static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t 
     }
     fill_cgroup_context(entry, &event->cgroup);
 
+    delete_open_dpath(syscall);
     pop_syscall(EVENT_OPEN);
 
     span_fill_tail_call(ctx, prog_type);
 
 pop_and_exit:
+    delete_open_dpath(syscall);
     pop_syscall(EVENT_OPEN);
     return 0;
 }

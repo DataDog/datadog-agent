@@ -155,6 +155,12 @@ const (
 	OffsetNameCgroupNamespaceNs = "cgroup_namespace_ns_offset" // kernels >= 4.6, and backports
 	OffsetNameTimeNamespaceNs   = "time_namespace_ns_offset"   // kernels >= 5.6, and backports
 
+	// offsets of the root of a task and of its mount namespace, to tell a chrooted task
+	OffsetNameTaskStructFs     = "task_struct_fs_offset"
+	OffsetNameFsStructRoot     = "fs_struct_root_offset"
+	OffsetNameMntNamespaceRoot = "mnt_namespace_root_offset"
+	OffsetNameMountMnt         = "mount_mnt_offset"
+
 	// OTel TLSDESC thread pointer offsets.
 	// Used to read the thread pointer from task_struct for OTel Thread Local Context Record support.
 	// x86_64: task_struct->thread.fsbase
