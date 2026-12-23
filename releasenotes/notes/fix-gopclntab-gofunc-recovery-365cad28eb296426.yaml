@@ -1,4 +1,4 @@
 ---
 fixes:
   - |
-    Fix missing Go function metadata in symbol uploads from the Host Profiler for some stripped Go executables.
+    Fix Host Profiler symbol uploads of stripped Go 1.26+ executables that could omit inlining data.
