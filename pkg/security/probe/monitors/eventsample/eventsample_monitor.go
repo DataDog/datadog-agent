@@ -25,14 +25,13 @@ import (
 
 // Stats is used to collect kernel space metrics about event sampling.
 type Stats struct {
-	EventsTotal           uint64
-	EventsSampled         uint64
-	MaxPressure           uint64
-	SentBelowThreshold    uint64
-	DroppedBelowThreshold uint64
-	AllowedBetween        uint64
-	DroppedBetween        uint64
-	DroppedAboveCritical  uint64
+	EventsTotal          uint64
+	EventsSampled        uint64
+	MaxPressure          uint64
+	SentBelowThreshold   uint64
+	AllowedBetween       uint64
+	DroppedBetween       uint64
+	DroppedAboveCritical uint64
 }
 
 type statsIterator interface {
@@ -108,7 +107,6 @@ func (m *Monitor) SendStats() error {
 			statsByEventType[eventType].EventsTotal += stat.EventsTotal
 			statsByEventType[eventType].EventsSampled += stat.EventsSampled
 			statsByEventType[eventType].SentBelowThreshold += stat.SentBelowThreshold
-			statsByEventType[eventType].DroppedBelowThreshold += stat.DroppedBelowThreshold
 			statsByEventType[eventType].AllowedBetween += stat.AllowedBetween
 			statsByEventType[eventType].DroppedBetween += stat.DroppedBetween
 			statsByEventType[eventType].DroppedAboveCritical += stat.DroppedAboveCritical
@@ -163,10 +161,6 @@ func (m *Monitor) SendStats() error {
 
 		if stats.SentBelowThreshold != 0 {
 			_ = m.statsdClient.Count(metrics.MetricEventSampleSentBelowThreshold, int64(stats.SentBelowThreshold), tags, 1.0)
-		}
-
-		if stats.DroppedBelowThreshold != 0 {
-			_ = m.statsdClient.Count(metrics.MetricEventSampleDroppedBelowThreshold, int64(stats.DroppedBelowThreshold), tags, 1.0)
 		}
 
 		if stats.AllowedBetween != 0 {

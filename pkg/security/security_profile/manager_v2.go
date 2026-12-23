@@ -13,6 +13,7 @@ import (
 	"container/heap"
 	"container/list"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -305,12 +306,15 @@ var (
 	errWorkloadExcludedTransient = errors.New("workload excluded pending pod tags")
 )
 
+const syscallUsageValueSize = 200 // matches sizeof(struct syscall_usage_t) in structs/syscalls.h; u32 excluded is at offset 0
+
 type cgroupExclusionMap interface {
 	Put(key, value any) error
 	Delete(key any) error
 }
 
 type pidUsageMap interface {
+	Lookup(key, valueOut any) error
 	Delete(key any) error
 }
 
@@ -570,10 +574,14 @@ func (m *ManagerV2) Start(ctx context.Context) {
 			seclog.Errorf("failed to register cgroup creation listener: %v", err)
 		} else {
 			// Exclude cgroups discovered before this registration (the resolver snapshot can run first).
+			var existing []*cgroupModel.CacheEntry
 			m.resolvers.CGroupResolver.IterateCacheEntries(func(cgce *cgroupModel.CacheEntry) bool {
-				m.onCGroupCreated(cgce)
+				existing = append(existing, cgce)
 				return false
 			})
+			for _, cgce := range existing {
+				m.onCGroupCreated(cgce)
+			}
 		}
 	}
 
@@ -736,54 +744,69 @@ func (m *ManagerV2) excludeAliasCgroup(primaryInode, aliasInode uint64, reason u
 	}
 }
 
-func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
+func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry, includeContainerPIDs bool) {
 	if cgce == nil || m.syscallUsageMap == nil {
 		return
 	}
-	pids := cgce.GetPIDs()
-	if containerID := cgce.GetContainerID(); containerID != "" && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
-		for _, pid := range m.resolvers.CGroupResolver.GetContainerPIDs(containerID) {
-			if !slices.Contains(pids, pid) {
-				pids = append(pids, pid)
+	cgroupPIDs := cgce.GetPIDs()
+	seen := make(map[uint32]struct{}, len(cgroupPIDs))
+	pids := make([]uint32, 0, len(cgroupPIDs))
+	for _, pid := range cgroupPIDs {
+		if _, ok := seen[pid]; !ok {
+			seen[pid] = struct{}{}
+			pids = append(pids, pid)
+		}
+	}
+	if includeContainerPIDs {
+		if containerID := cgce.GetContainerID(); containerID != "" && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
+			for _, pid := range m.resolvers.CGroupResolver.GetContainerPIDs(containerID) {
+				if _, ok := seen[pid]; !ok {
+					seen[pid] = struct{}{}
+					pids = append(pids, pid)
+				}
 			}
 		}
 	}
+	var raw [syscallUsageValueSize]byte
 	for _, pid := range pids {
+		if err := m.syscallUsageMap.Lookup(pid, &raw); err != nil {
+			if !errors.Is(err, ebpf.ErrKeyNotExist) {
+				seclog.Debugf("couldn't look up syscall usage for pid %d: %v", pid, err)
+			}
+			continue
+		}
+		if binary.NativeEndian.Uint32(raw[:4]) == 0 {
+			continue
+		}
 		if err := m.syscallUsageMap.Delete(pid); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 			seclog.Debugf("couldn't reset syscall usage for pid %d: %v", pid, err)
 		}
 	}
 }
 
-func (m *ManagerV2) isCgroupExcluded(inode uint64) bool {
+func (m *ManagerV2) unexcludeCgroupLocked(inode uint64) bool {
+	removed := m.excludedCgroupsCache != nil && m.excludedCgroupsCache.Remove(inode)
+	err := m.excludedCgroupsMap.Delete(inode)
+	if err == nil {
+		removed = true
+	} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
+		seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
+	}
+	return removed
+}
+
+func (m *ManagerV2) unexcludeCgroup(inode uint64) bool {
 	if inode == 0 || m.excludedCgroupsMap == nil {
 		return false
 	}
-	m.excludedCgroupsLock.Lock()
-	defer m.excludedCgroupsLock.Unlock()
-	return m.excludedCgroupsCache != nil && m.excludedCgroupsCache.Contains(inode)
-}
-
-func (m *ManagerV2) unexcludeCgroupLocked(inode uint64) {
-	if m.excludedCgroupsCache != nil {
-		m.excludedCgroupsCache.Remove(inode)
-	}
-	if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-		seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
-	}
-}
-
-func (m *ManagerV2) unexcludeCgroup(inode uint64) {
-	if inode == 0 || m.excludedCgroupsMap == nil {
-		return
-	}
 
 	m.excludedCgroupsLock.Lock()
 	defer m.excludedCgroupsLock.Unlock()
 
-	m.unexcludeCgroupLocked(inode)
+	removed := m.unexcludeCgroupLocked(inode)
 	if primary, ok := m.excludedAliasOwner[inode]; ok {
 		m.detachExcludedAliasLocked(primary, inode)
+		removed = true
 	}
 	if aliases := m.excludedAliasInodes[inode]; len(aliases) > 0 {
 		delete(m.excludedAliasInodes, inode)
@@ -791,7 +814,9 @@ func (m *ManagerV2) unexcludeCgroup(inode uint64) {
 			delete(m.excludedAliasOwner, alias)
 			m.unexcludeCgroupLocked(alias)
 		}
+		removed = true
 	}
+	return removed
 }
 
 func (m *ManagerV2) isSampleSkippedByExcludedCgroup(event *model.Event, reason uint8) bool {
@@ -856,8 +881,8 @@ func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
 		m.excludeCgroup(inode, config.ExcludedCgroupHost, false)
 		return
 	}
-	m.unexcludeCgroup(inode)
-	m.resetSyscallUsageForCGroup(cgce)
+	wasExcluded := m.unexcludeCgroup(inode)
+	m.resetSyscallUsageForCGroup(cgce, wasExcluded)
 }
 
 // onCGroupDeleted is called when a cgroup is deleted from the system
@@ -2425,10 +2450,8 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 		}
 	}
 	if linked && secprof.IsEnabled() {
-		if inode := workload.GCroupCacheEntry.GetCGroupInode(); m.isCgroupExcluded(inode) {
-			m.unexcludeCgroup(inode)
-			m.resetSyscallUsageForCGroup(workload.GCroupCacheEntry)
-		}
+		m.unexcludeCgroup(workload.GCroupCacheEntry.GetCGroupInode())
+		m.resetSyscallUsageForCGroup(workload.GCroupCacheEntry, true)
 		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
 	}
 	return secprof, nil

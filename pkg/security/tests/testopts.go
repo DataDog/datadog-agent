@@ -37,7 +37,7 @@ type testOpts struct {
 	eventSamplingOpenRateUnlimited          bool
 	eventSamplingBindRate                   int
 	eventSamplingBindThreshold              int
-	eventSamplingDynamicBoostFactor         int
+	eventSamplingDynamicEnabled             bool
 	eventStreamBufferSize                   int
 	disableEventSampling                    bool
 	disableDiscarders                       bool

@@ -150,8 +150,8 @@ func TestSendStatsReadsActiveBufferWithoutOneTickLag(t *testing.T) {
 
 	openKey := uint32(model.FileOpenEventType)
 	require.NoError(t, fb.Put(openKey, []Stats{
-		{EventsTotal: 100, EventsSampled: 20, MaxPressure: 42, SentBelowThreshold: 15, DroppedBelowThreshold: 30, AllowedBetween: 5, DroppedBetween: 10, DroppedAboveCritical: 25},
-		{EventsTotal: 50, EventsSampled: 10, MaxPressure: 38, SentBelowThreshold: 10, DroppedBelowThreshold: 15},
+		{EventsTotal: 100, EventsSampled: 20, MaxPressure: 42, SentBelowThreshold: 15, AllowedBetween: 5, DroppedBetween: 10, DroppedAboveCritical: 25},
+		{EventsTotal: 50, EventsSampled: 10, MaxPressure: 38, SentBelowThreshold: 10},
 	}))
 
 	require.NoError(t, m.SendStats())
@@ -166,7 +166,6 @@ func TestSendStatsReadsActiveBufferWithoutOneTickLag(t *testing.T) {
 		{name: metrics.MetricEventSampleTotal, value: 150, tags: openTags},
 		{name: metrics.MetricEventSampleSampled, value: 30, tags: openTags},
 		{name: metrics.MetricEventSampleSentBelowThreshold, value: 25, tags: openTags},
-		{name: metrics.MetricEventSampleDroppedBelowThreshold, value: 45, tags: openTags},
 		{name: metrics.MetricEventSampleAllowedBetween, value: 5, tags: openTags},
 		{name: metrics.MetricEventSampleDroppedBetween, value: 10, tags: openTags},
 		{name: metrics.MetricEventSampleDroppedAboveCritical, value: 25, tags: openTags},

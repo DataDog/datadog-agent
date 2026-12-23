@@ -410,17 +410,10 @@ properties:
         node_type: section
         type: object
         properties:
-          boost_factor:
-            node_type: setting
-            type: integer
-            default: 5
-            comment: |-
-              Multiplier applied to the configured sampling rate below the pressure
-              threshold when dynamic sampling is enabled. Set to 0 to disable the cap.
           enabled:
             node_type: setting
             type: boolean
-            default: true
+            default: false
       open:
         node_type: section
         type: object

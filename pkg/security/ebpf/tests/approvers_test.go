@@ -124,6 +124,63 @@ func TestOpenSampleExcluded(t *testing.T) {
 	}
 }
 
+func TestStaticSamplingAdmission(t *testing.T) {
+	loader := secebpf.NewProbeLoader(&config.Config{}, true, true, false, false)
+	reader, _, err := loader.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ebpf.LoadCollectionSpecFromReader(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	constants := map[string]uint64{
+		"dynamic_sampling_enabled": 0,
+		"use_ring_buffer":          1,
+		"ring_buffer_size":         1000,
+	}
+	for _, progSpec := range spec.Programs {
+		for i := range progSpec.Instructions {
+			if ins := &progSpec.Instructions[i]; ins.IsConstantLoad(asm.DWord) {
+				if val, ok := constants[ins.Reference()]; ok {
+					ins.Constant = int64(val)
+				}
+			}
+		}
+	}
+
+	var now = time.Unix(10, 0)
+	vm := baloum.NewVM(spec, baloum.Opts{
+		Logger: &testLogger{t: t, trace: trace},
+		Fncs: baloum.Fncs{
+			TracePrintk: func(_ *baloum.VM, format string, args ...any) error {
+				t.Logf(format, args...)
+				return nil
+			},
+			KtimeGetNS: func(_ *baloum.VM) (uint64, error) {
+				return uint64(now.UnixNano()), nil
+			},
+			Sleep: func(_ *baloum.VM, duration time.Duration) error {
+				now = now.Add(duration)
+				return nil
+			},
+		},
+		RawFncs: map[asm.BuiltinFunc]func(*baloum.VM, *asm.Instruction) error{
+			asm.FnRingbufQuery: func(_ *baloum.VM, _ *asm.Instruction) error {
+				t.Fatalf("unexpected bpf_ringbuf_query call when dynamic_sampling_enabled == 0")
+				return nil
+			},
+		},
+	})
+
+	var ctx baloum.StdContext
+	code, err := vm.RunProgram(&ctx, "test/static_sampling_admission")
+	if err != nil || code != 1 {
+		t.Fatalf("unexpected error: %v, code=%d", err, code)
+	}
+}
+
 func TestDynamicSamplingAdmission(t *testing.T) {
 	loader := secebpf.NewProbeLoader(&config.Config{}, true, true, false, false)
 	reader, _, err := loader.Load()
@@ -137,10 +194,9 @@ func TestDynamicSamplingAdmission(t *testing.T) {
 
 	const ringBufferSize = 1000
 	constants := map[string]uint64{
-		"dynamic_sampling_enabled":      1,
-		"dynamic_sampling_boost_factor": 5,
-		"use_ring_buffer":               1,
-		"ring_buffer_size":              ringBufferSize,
+		"dynamic_sampling_enabled": 1,
+		"use_ring_buffer":          1,
+		"ring_buffer_size":         ringBufferSize,
 	}
 	for _, progSpec := range spec.Programs {
 		for i := range progSpec.Instructions {
@@ -159,9 +215,7 @@ func TestDynamicSamplingAdmission(t *testing.T) {
 			usages = append(usages, val)
 		}
 	}
-	appendRepeat(100, 55)
-	appendRepeat(100, 15)
-	appendRepeat(500, 3)
+	appendRepeat(100, 20)
 	appendRepeat(500, 14)
 	usages = append(usages, 900, 900, 996, 1500)
 	usages = append(usages, 100, 500, 950)

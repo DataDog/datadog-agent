@@ -10,6 +10,7 @@ package securityprofile
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -3217,6 +3218,46 @@ func (f *fakeExclusionMap) Delete(key any) error {
 	return nil
 }
 
+type fakeSyscallUsageMap struct {
+	mu      sync.Mutex
+	entries map[uint32][syscallUsageValueSize]byte
+}
+
+func newFakeSyscallUsageMap() *fakeSyscallUsageMap {
+	return &fakeSyscallUsageMap{entries: make(map[uint32][syscallUsageValueSize]byte)}
+}
+
+func (f *fakeSyscallUsageMap) put(pid, excluded uint32, periodByte uint8) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var val [syscallUsageValueSize]byte
+	binary.NativeEndian.PutUint32(val[:4], excluded)
+	val[8] = periodByte
+	f.entries[pid] = val
+}
+
+func (f *fakeSyscallUsageMap) Lookup(key, valueOut any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	val, ok := f.entries[key.(uint32)]
+	if !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	*(valueOut.(*[syscallUsageValueSize]byte)) = val
+	return nil
+}
+
+func (f *fakeSyscallUsageMap) Delete(key any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pid := key.(uint32)
+	if _, ok := f.entries[pid]; !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	delete(f.entries, pid)
+	return nil
+}
+
 type fakeFilterBundle struct {
 	excluded bool
 	match    func(workloadfilter.Filterable) bool
@@ -3446,14 +3487,16 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			},
 		}
 		excl := newFakeExclusionMap()
-		usageMap := newFakeExclusionMap()
-		require.NoError(t, usageMap.Put(uint32(42), uint8(1)))
-		require.NoError(t, usageMap.Put(uint32(43), uint8(1)))
+		usageMap := newFakeSyscallUsageMap()
+		usageMap.put(42, 1, 0)
+		usageMap.put(43, 1, 0)
+		usageMap.put(44, 0, 0x7f)
 		m.excludedCgroupsMap = excl
 		m.syscallUsageMap = usageMap
 		cgce := m.resolvers.CGroupResolver.GetCacheEntryContainerID(containerutils.ContainerID(testContainerID))
 		require.NotNil(t, cgce)
 		cgce.AddPID(42)
+		cgce.AddPID(44)
 
 		aliasCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
 			CGroupID:      containerutils.CGroupID("/docker/" + testContainerID),
@@ -3461,6 +3504,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		})
 		require.NotNil(t, aliasCG)
 		aliasCG.AddPID(43)
+		aliasCG.AddPID(42)
 
 		earlyEvt := newTestEventV2(model.ExecEventType, "v1", "known")
 		earlyEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4243
@@ -3470,6 +3514,8 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4243])
 
+		m.excludedCgroupsCache.Purge()
+
 		lateEvt := newTestEventV2(model.ExecEventType, "v1", "known")
 		lateEvt.ProcessContext.Process.ContainerContext.Tags = append(lateEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:allowed-ns")
 		p, inserted, _ = m.insertEventIntoProfile(lateEvt)
@@ -3477,7 +3523,44 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		assert.True(t, inserted)
 		assert.NotContains(t, excl.entries, uint64(4242))
 		assert.NotContains(t, excl.entries, uint64(4243))
-		assert.Empty(t, usageMap.entries)
+		assert.NotContains(t, usageMap.entries, uint32(42))
+		assert.NotContains(t, usageMap.entries, uint32(43))
+		require.Contains(t, usageMap.entries, uint32(44))
+		assert.Equal(t, uint8(0x7f), usageMap.entries[44][8])
+	})
+
+	t.Run("startup_replay_does_not_deadlock", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout = 30 * time.Minute
+		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.SyscallsEventType)
+		excl := newFakeExclusionMap()
+		require.NoError(t, excl.Put(uint64(4242), config.ExcludedCgroupHost))
+		usageMap := newFakeSyscallUsageMap()
+		usageMap.put(101, 1, 0)
+		usageMap.put(102, 0, 0x33)
+		m.excludedCgroupsMap = excl
+		m.syscallUsageMap = usageMap
+
+		hostCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      "/system.slice/sshd.service",
+			CGroupPathKey: model.PathKey{Inode: 9191, MountID: 1},
+		})
+		require.NotNil(t, hostCG)
+
+		cgce := m.resolvers.CGroupResolver.GetCacheEntryContainerID(containerutils.ContainerID(testContainerID))
+		require.NotNil(t, cgce)
+		cgce.AddPID(101)
+		cgce.AddPID(102)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		m.Start(ctx)
+
+		assert.Equal(t, config.ExcludedCgroupHost, excl.entries[9191])
+		assert.NotContains(t, excl.entries, uint64(4242))
+		assert.NotContains(t, usageMap.entries, uint32(101))
+		require.Contains(t, usageMap.entries, uint32(102))
+		assert.Equal(t, uint8(0x33), usageMap.entries[102][8])
 	})
 
 	t.Run("pod_pending_namespace_defers_kernel_exclusion", func(t *testing.T) {

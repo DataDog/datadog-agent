@@ -824,7 +824,7 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"EventSamplingOpenRateUnlimited":          opts.eventSamplingOpenRateUnlimited,
 		"EventSamplingBindRate":                   opts.eventSamplingBindRate,
 		"EventSamplingBindThreshold":              opts.eventSamplingBindThreshold,
-		"EventSamplingDynamicBoostFactor":         opts.eventSamplingDynamicBoostFactor,
+		"EventSamplingDynamicEnabled":             opts.eventSamplingDynamicEnabled,
 		"EventStreamBufferSize":                   opts.eventStreamBufferSize,
 		"DisableEventSampling":                    opts.disableEventSampling,
 		"ErpcDentryResolutionEnabled":             erpcDentryResolutionEnabled,

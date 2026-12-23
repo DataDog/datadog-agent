@@ -94,19 +94,10 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
             u8 pressure_pct = raw_pct > 100 ? 100 : (u8)raw_pct;
             u8 allowed = 0;
 
-            if (pressure_pct < SAMPLING_PRESSURE_CRITICAL) {
-                u16 effective_rate = rate;
-                if (pressure_pct < threshold) {
-                    u64 boost_factor = 5;
-                    LOAD_CONSTANT("dynamic_sampling_boost_factor", boost_factor);
-                    if (boost_factor == 0) {
-                        effective_rate = 0;
-                    } else {
-                        u64 boosted = (u64)rate * boost_factor;
-                        effective_rate = boosted > 65534 ? 65534 : (u16)boosted;
-                    }
-                }
-                allowed = (effective_rate == 0) || global_limiter_allow(limiter_key, effective_rate, 1);
+            if (pressure_pct < threshold) {
+                allowed = 1;
+            } else if (pressure_pct < SAMPLING_PRESSURE_CRITICAL) {
+                allowed = (rate == 0) || global_limiter_allow(limiter_key, rate, 1);
             }
 
             // Look up the per-CPU stats entry after all helper calls so Clang never spills
@@ -119,11 +110,7 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
                 if (pressure_pct >= SAMPLING_PRESSURE_CRITICAL) {
                     __sync_fetch_and_add(&event_stats->dropped_above_critical, 1);
                 } else if (pressure_pct < threshold) {
-                    if (allowed) {
-                        __sync_fetch_and_add(&event_stats->sent_below_threshold, 1);
-                    } else {
-                        __sync_fetch_and_add(&event_stats->dropped_below_threshold, 1);
-                    }
+                    __sync_fetch_and_add(&event_stats->sent_below_threshold, 1);
                 } else if (allowed) {
                     __sync_fetch_and_add(&event_stats->allowed_between, 1);
                 } else {
@@ -634,14 +621,20 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     monitor_event_sample_total(EVENT_OPEN);
 
-    u32 ppid = get_current_ppid();
-
     struct process_path_key_t key = {
-        .ppid = ppid,
         .process_path_key = *process_path_key,
         .file_path_key = file->path_key,
     };
-    bpf_get_current_comm(&key.comm, sizeof(key.comm));
+    if (syscall_pid_tgid != 0 && syscall_pid_tgid != bpf_get_current_pid_tgid()) {
+        key.ppid = pid;
+        struct proc_cache_t *pc = get_proc_cache(pid);
+        if (pc != NULL) {
+            __builtin_memcpy(&key.comm, &pc->entry.comm, sizeof(key.comm));
+        }
+    } else {
+        key.ppid = get_current_ppid();
+        bpf_get_current_comm(&key.comm, sizeof(key.comm));
+    }
 
     u64 now = bpf_ktime_get_ns();
 
