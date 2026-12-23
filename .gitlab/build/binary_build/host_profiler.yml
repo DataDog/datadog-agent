@@ -6,11 +6,17 @@
   stage: binary_build
   timeout: 25m
   rules:
+    # Deploy and nightly pipelines need agent-version.cache from setup_agent_version
+    # (for .bazel:setup_release_flags and nightly profiler AgentVersion).
+    - if: '$DEPLOY_AGENT == "true" || $DDR_WORKFLOW_ID != null'
+      needs:
+        - job: setup_agent_version
+          artifacts: false
     - when: on_success
+  needs: []
   script:
     - !reference [.bazel:setup_release_flags]
     - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
-  needs: ["setup_agent_version"]
   artifacts:
     expire_in: 1 day
     paths:
