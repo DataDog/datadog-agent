@@ -132,8 +132,8 @@ runtime_security_config:
     enabled: {{ .SBOMEnabled }}
     host:
       enabled: {{ .HostSBOMEnabled }}
+{{if or .WorkloadProfileStorageDir .EnableSecurityProfile}}
   activity_dump:
-    enabled: false
 {{if .WorkloadProfileStorageDir}}
     local_storage:
       output_directory: {{ .WorkloadProfileStorageDir }}
@@ -144,8 +144,8 @@ runtime_security_config:
     dump_duration: {{ .WorkloadProfilePersistencePeriod }}
 {{end}}
 {{end}}
+{{end}}
   security_profile:
-    enabled: {{ .EnableSecurityProfile }}
 {{if gt .SecurityProfileMaxImageTags 0}}
     max_image_tags: {{ .SecurityProfileMaxImageTags }}
 {{end}}

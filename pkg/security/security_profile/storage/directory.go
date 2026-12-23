@@ -431,18 +431,6 @@ func (d *Directory) GetStorageType() config.StorageType {
 	return config.LocalStorage
 }
 
-// SendTelemetry sends telemetry for the current storage
-func (d *Directory) SendTelemetry(sender statsd.ClientInterface) {
-	d.profilesLock.RLock()
-	// send the count of dumps stored locally
-	if count := d.profiles.Len(); count > 0 {
-		_ = sender.Gauge(metrics.MetricActivityDumpLocalStorageCount, float64(count), nil, 1.0)
-	}
-	d.profilesLock.RUnlock()
-
-	d.SendDeletedTelemetry(sender, metrics.MetricActivityDumpLocalStorageDeleted)
-}
-
 // SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
 // workload and reason, under the provided metric name.
 func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricName string) {

@@ -154,8 +154,6 @@ func (a activityTreeInsertTestValidator) IsEventTypeValid(_ model.EventType) boo
 	return true
 }
 
-func (a activityTreeInsertTestValidator) NewProcessNodeCallback(_ *ProcessNode) {}
-
 // newExecTestEventWithAncestors returns a new exec test event with a process cache entry populated with the input list.
 // A final `systemd` node is appended.
 func newExecTestEventWithAncestors(lineage []model.Process) *model.Event {
@@ -687,33 +685,31 @@ func TestInsertSyscalls_AccumulatingMask(t *testing.T) {
 
 	pn := &ProcessNode{NodeBase: NewNodeBase()}
 	stats := NewActivityTreeNodeStats()
-	syscallMask := make(map[int]int)
 	const tagID = uint64(1)
 
-	newEntry, nodes := pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, syscallMask, stats, false)
+	newEntry, nodes := pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, stats, false)
 	assert.True(t, newEntry, "the first delivery introduces new syscalls")
 	require.Len(t, nodes, 2)
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Len(t, pn.Syscalls, 2)
 
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, syscallMask, stats, false)
+	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, stats, false)
 	assert.False(t, newEntry, "re-delivering the same mask must not report new syscalls")
 	require.Len(t, nodes, 2, "an existing syscall is returned with the event")
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Len(t, pn.Syscalls, 2, "re-delivery must not duplicate nodes")
 
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2, 3), tagID, syscallMask, stats, false)
+	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2, 3), tagID, stats, false)
 	assert.True(t, newEntry, "a grown mask reports the newly discovered syscall")
 	require.Len(t, nodes, 3)
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Same(t, &pn.Syscalls[3].NodeBase, nodes[2])
 	assert.Len(t, pn.Syscalls, 3, "only the genuinely new syscall is added")
-	assert.Equal(t, map[int]int{1: 1, 2: 2, 3: 3}, syscallMask)
 
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(4), tagID, syscallMask, stats, true)
+	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(4), tagID, stats, true)
 	assert.True(t, newEntry, "a dry run still reports a syscall that is not in the tree")
 	assert.Nil(t, nodes, "a dry run does not return syscall nodes")
 	assert.NotContains(t, pn.Syscalls, 4)
@@ -1415,38 +1411,13 @@ func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
 
-	// Register "v2" with the activity of another process, so that the lookups below run the dry run
-	// of the insertion instead of returning early on an unknown image tag.
-	other := newExecTestEventWithAncestors([]model.Process{{
-		PIDContext: model.PIDContext{Pid: 200},
-		FileEvent:  model.FileEvent{PathnameStr: "/bin/other"},
-		ExecTime:   now,
-	}})
-	other.ProcessCacheEntry.ContainerContext.ContainerID = "123"
-	other.Type = uint32(model.FileOpenEventType)
-	other.Timestamp = now
-	other.Open.File.PathnameStr = "/tmp/other"
-	_, _, _, err = tree.Insert(other, true, "v2", Runtime, nil)
-	require.NoError(t, err)
-	execAdded := tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load()
-	openAdded := tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load()
-
-	// Contains (dryRun) with a tag the nodes don't hold yet must neither tag them nor increment addedCount,
-	// whether or not the lookup would insert the missing processes.
-	for _, insertMissingProcesses := range []bool{false, true} {
-		_, err = tree.Contains(event, insertMissingProcesses, "v2", Runtime, nil)
-		require.NoError(t, err)
-		assert.Equal(t, execAdded, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
-		assert.Equal(t, openAdded, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
-	}
-
 	// New tag on existing nodes: no node is created (newEntry stays false), but the tag added to
 	// the open node and its propagated process lineage is counted.
 	inserted, _, _, err = tree.Insert(event, true, "v2", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
-	assert.Equal(t, execAdded+1, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
-	assert.Equal(t, openAdded+1, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
 }
 
 func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {

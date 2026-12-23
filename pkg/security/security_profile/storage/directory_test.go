@@ -157,7 +157,7 @@ func TestDirectoryShortImagesBySelector(t *testing.T) {
 	require.NoError(t, err)
 
 	withShortImage := newProfileWithSelector("with", "image1", "*")
-	withShortImage.profile.PrepareNewVersion("v1", []string{"short_image:app"}, 4, 1)
+	withShortImage.profile.EnsureVersion("v1", []string{"short_image:app"}, 4)
 	withoutShortImage := newProfileWithSelector("without", "image2", "*")
 
 	for _, p := range []*profileWithSelector{withShortImage, withoutShortImage} {

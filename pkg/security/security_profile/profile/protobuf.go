@@ -317,12 +317,68 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	p.Metadata = mtdt.ProtoMetadataToMetadata(ad.Metadata)
 	p.SecurityContexts = protoToSecurityContexts(ad.SecurityContexts)
 
-	p.tags = make([]string, len(ad.Tags))
-	copy(p.tags, ad.Tags)
-
 	activity_tree.ProtoDecodeActivityTree(p.ActivityTree, ad.Tree)
 	activity_tree.ProtoDecodeMounts(p.ActivityTree, ad.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(p.ActivityTree, ad.UnattributedActivity)
+	p.ActivityTree.SyncLastSeen()
+
+	recordNodeSeen := func(nb *activity_tree.NodeBase) {
+		nb.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
+			tag := p.ActivityTree.GetTagFromID(id)
+			if tag == "" {
+				return
+			}
+			p.ensureVersionLocked(tag, nil)
+			if firstSeen > 0 {
+				p.recordVersionSeenLocked(tag, time.Unix(0, firstSeen))
+			}
+			if lastSeen > 0 {
+				p.recordVersionSeenLocked(tag, time.Unix(0, lastSeen))
+			}
+		})
+	}
+	for _, root := range p.ActivityTree.ProcessNodes {
+		recordNodeSeen(&root.NodeBase)
+	}
+	for _, mnt := range p.ActivityTree.Mounts {
+		recordNodeSeen(&mnt.NodeBase)
+	}
+	if p.ActivityTree.UnattributedActivity != nil {
+		recordNodeSeen(&p.ActivityTree.UnattributedActivity.NodeBase)
+	}
+	for id, syscalls := range p.ActivityTree.SyscallsByImageTagID() {
+		if ctx, ok := p.versionContexts[p.ActivityTree.GetTagFromID(id)]; ok {
+			ctx.Syscalls = slices.Clone(syscalls)
+		}
+	}
+
+	imageTag := utils.GetTagValue("image_tag", ad.Tags)
+	if imageTag == "" && p.Metadata.ContainerID == "" && p.Metadata.CGroupContext.CGroupID != "" {
+		imageTag = utils.GetTagValue("version", ad.Tags)
+	}
+	if len(ad.Tags) > 0 || len(ad.Syscalls) > 0 {
+		ctx, _ := p.ensureVersionLocked(imageTag, ad.Tags)
+		if !p.Metadata.Start.IsZero() && p.Metadata.Start.UnixNano() > 0 {
+			p.recordVersionSeenLocked(imageTag, p.Metadata.Start)
+		}
+		if !p.Metadata.End.IsZero() && p.Metadata.End.UnixNano() > 0 {
+			p.recordVersionSeenLocked(imageTag, p.Metadata.End)
+		}
+		if len(ad.Syscalls) > 0 {
+			ctx.Syscalls = slices.Clone(ad.Syscalls)
+		}
+	}
+	if !p.selector.IsReady() {
+		if imageName := utils.GetTagValue("image_name", ad.Tags); imageName != "" {
+			if selector, err := cgroupModel.NewWorkloadSelector(imageName, imageTag); err == nil {
+				p.selector = selector
+			}
+		} else if p.Metadata.CGroupContext.CGroupID != "" {
+			if selector, err := cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", ad.Tags), utils.GetTagValue("version", ad.Tags)); err == nil {
+				p.selector = selector
+			}
+		}
+	}
 }
 
 // encodeSecDumpProtobufForImageTagLocked encodes the profile of one image tag of a Profile to its SecDump protobuf

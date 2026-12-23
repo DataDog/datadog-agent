@@ -73,6 +73,7 @@ func (v *inventoryAgentSuite) TestInventoryAllEnabled() {
 	assert.Contains(v.T(), inventory, `"feature_network_path_connections_monitoring_enabled": true`)
 	assert.Contains(v.T(), inventory, `"feature_cspm_enabled": true`)
 	assert.Contains(v.T(), inventory, `"feature_cws_enabled": true`)
+	assert.Contains(v.T(), inventory, `"feature_cws_security_profiles_enabled": true`)
 	assert.Contains(v.T(), inventory, `"feature_usm_enabled": true`)
 	assert.Contains(v.T(), inventory, `"feature_infra_enabled": true`)
 	assert.Contains(v.T(), inventory, `"feature_autoscaling_cluster_enabled": true`)

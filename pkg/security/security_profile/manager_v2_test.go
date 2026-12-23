@@ -61,6 +61,11 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 	require.NoError(t, err)
 
 	m := &ManagerV2{
+		config: &config.Config{
+			RuntimeSecurity: &config.RuntimeSecurityConfig{
+				SecurityProfileV2Enabled: true,
+			},
+		},
 		statsdClient: &statsd.NoOpClient{},
 		localStorage: localStorage,
 		configuredStorageRequests: perFormatStorageRequests([]config.StorageRequest{
@@ -250,7 +255,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		prof := profile.New(profile.WithWorkloadSelector(selector))
 		// The short image is the workload tag copied onto the version context when tags resolve.
-		prof.PrepareNewVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1, 0)
+		prof.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1)
 		prof.Disable()
 		m.profiles[selector] = prof
 
@@ -286,7 +291,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		prof := profile.New(profile.WithWorkloadSelector(selector))
 		prof.Metadata = mtdt.Metadata{Name: "disk-only"}
-		prof.PrepareNewVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1, 0)
+		prof.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1)
 		encoded, err := prof.Encode(config.Profile)
 		require.NoError(t, err)
 		require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, prof, encoded))
@@ -491,6 +496,7 @@ func newTestManagerV2(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookie
 	timeResolver, err := ktime.NewResolver()
 	require.NoError(t, err)
 	m := &ManagerV2{
+		config:                &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{SecurityProfileV2Enabled: true}},
 		resolvers:             &resolvers.EBPFResolvers{TimeResolver: timeResolver},
 		sampleCookieMap:       cookieMap,
 		sampleRefreshReceived: atomic.NewUint64(0),
@@ -793,7 +799,6 @@ func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	m := &ManagerV2{
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
-				SecurityProfileEnabled:                                  true,
 				SecurityProfileV2Enabled:                                true,
 				SecurityProfileMaxImageTags:                             20,
 				AnomalyDetectionEnabled:                                 true,
@@ -1688,7 +1693,6 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 func TestManagerV2_ProcessEventWithoutCWS(t *testing.T) {
 	m := &ManagerV2{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileEnabled:      true,
 			SecurityProfileV2Enabled:    true,
 			SecurityProfileV2EventTypes: []model.EventType{model.ExecEventType},
 		}},
@@ -1703,6 +1707,38 @@ func TestManagerV2_ProcessEventWithoutCWS(t *testing.T) {
 
 	assert.Empty(t, m.profilePendingEvents)
 	assert.Empty(t, m.resolvedCgroups)
+}
+
+// TestManagerV2_DisabledIsNoOp verifies that with profiles disabled, NewManagerV2 leaves the local profile
+// directory alone and every ProfileManager method of the returned manager is a no-op.
+func TestManagerV2_DisabledIsNoOp(t *testing.T) {
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, "workload.profile")
+	require.NoError(t, os.WriteFile(profilePath, nil, 0o600))
+
+	cfg := &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
+		SecurityProfileV2ClearLocalProfilesOnStart: true,
+		ActivityDumpLocalStorageDirectory:          dir,
+		ActivityDumpLocalStorageMaxDumpsCount:      10,
+	}}
+	m, err := NewManagerV2(cfg, &statsd.NoOpClient{}, nil, nil, &kernel.Version{}, nil, nil, nil, "test-host", time.Now(), nil)
+	require.NoError(t, err)
+	assert.FileExists(t, profilePath)
+
+	var pm ProfileManager = m
+	pm.Start(t.Context())
+	pm.ProcessEvent(newTestEventV2(model.ExecEventType, "v1", "known"))
+	pm.DrainPendingEvents()
+	pm.HandleSampleRefresh(1)
+	assert.NoError(t, pm.SendStats())
+	_, err = pm.ListSecurityProfiles(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+	_, err = pm.SaveSecurityProfile(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+	_, err = pm.ListActivityDumps(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+	_, err = pm.StopActivityDump(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
 }
 
 // newTagResolutionTestManagerV2 builds a ManagerV2 whose ProcessEvent queues the events of the
@@ -2993,8 +3029,10 @@ func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		p := profile.New(profile.WithWorkloadSelector(selector))
-		p.PrepareNewVersion("v1", nil, 2, 1)
-		p.PrepareNewVersion("v2", nil, 2, 2)
+		p.EnsureVersion("v1", nil, 2)
+		p.RecordVersionSeen("v1", time.Unix(0, 1))
+		p.EnsureVersion("v2", nil, 2)
+		p.RecordVersionSeen("v2", time.Unix(0, 2))
 		// one node holding both tags: v1 is the least recently seen version, so its one entry is evicted
 		addNode(p, time.Now(), "v1", "v2")
 
@@ -3032,6 +3070,7 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 	m.statsdClient = recorder
 	m.config = &config.Config{
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2Enabled:                                true,
 			SecurityProfileV2EventTypes:                             []model.EventType{model.FileOpenEventType},
 			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
 			SecurityProfileV2TagResolutionMaxPendingEvents:          1000,
@@ -3090,6 +3129,7 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 	m.statsdClient = recorder
 	m.config = &config.Config{
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2Enabled:    true,
 			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
 		},
 	}
