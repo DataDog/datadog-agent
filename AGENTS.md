@@ -359,7 +359,7 @@ For a change in these categories:
 2. Link the PR in the ticket, and the ticket in the PR description.
 3. Don't merge until the compliance team has assessed the change. Plan for at least 45 days.
 
-AI agents: when a change you write or review falls in one of these categories, say so, and check that
+When a change you write or review falls in one of these categories, say so, and check that
 the PR links a FEDRAMP ticket.
 
 ## Platform Support
