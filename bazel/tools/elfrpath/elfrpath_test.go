@@ -224,25 +224,13 @@ func TestGrowRpathAndAddNeededAndSoname(t *testing.T) {
 func TestTightPHTCollision(t *testing.T) {
 	rpath := "/opt/datadog-agent/embedded/lib"
 
-	// ET_EXEC with unmovable .text immediately after PHT must fail closed.
-	execBin := buildSyntheticELF(t, elf.ELFCLASS64, elf.ET_EXEC, "", false, true)
-	if _, err := patchELF(execBin, patchOptions{setRpath: &rpath, forceRpath: true}); err == nil {
-		t.Fatalf("expected ET_EXEC PHT collision with .text to fail closed, but it succeeded")
-	}
-
-	// ET_DYN shared library with tight PHT must relocate PHT to EOF and succeed.
-	dynBin := buildSyntheticELF(t, elf.ELFCLASS64, elf.ET_DYN, "", false, true)
-	patched, err := patchELF(dynBin, patchOptions{setRpath: &rpath, forceRpath: true})
-	if err != nil {
-		t.Fatalf("expected ET_DYN PHT relocation to succeed, got: %v", err)
-	}
-	f, err := elf.NewFile(bytes.NewReader(patched))
-	if err != nil {
-		t.Fatalf("parse patched ET_DYN: %v", err)
-	}
-	defer f.Close()
-	if vals, _ := f.DynString(elf.DT_RPATH); len(vals) != 1 || vals[0] != rpath {
-		t.Errorf("DT_RPATH = %q, want %q", vals, rpath)
+	// Both ET_EXEC and ET_DYN with unmovable .text immediately after PHT must
+	// fail closed (relocating e_phoff to EOF breaks GNU BFD objcopy/strip).
+	for _, typ := range []elf.Type{elf.ET_EXEC, elf.ET_DYN} {
+		bin := buildSyntheticELF(t, elf.ELFCLASS64, typ, "", false, true)
+		if _, err := patchELF(bin, patchOptions{setRpath: &rpath, forceRpath: true}); err == nil {
+			t.Fatalf("typ=%v: expected PHT collision with .text to fail closed, but it succeeded", typ)
+		}
 	}
 }
 

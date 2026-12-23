@@ -121,7 +121,7 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 		t.Errorf("DT_RPATH = %q, want %q", vals, wantRpath)
 	}
 
-	out, err := exec.Command(patched).CombinedOutput()
+	out, err := exec.Command(patched).Output()
 	if err != nil {
 		t.Fatalf("execution failed: %v (output: %q)", err, string(out))
 	}
@@ -292,7 +292,7 @@ func TestRepeatedUpdatesDoNotLeakSegments(t *testing.T) {
 		if _, err := buildinfo.ReadFile(bin); err != nil {
 			t.Errorf("buildinfo.ReadFile after repeated updates: %v", err)
 		}
-		if out, err := exec.Command(bin).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		if out, err := exec.Command(bin).Output(); err != nil || strings.TrimSpace(string(out)) != "ok" {
 			t.Errorf("execution after repeated updates failed: err=%v out=%q", err, string(out))
 		}
 	})
@@ -323,7 +323,12 @@ func TestDifferentialReadelfAndStrip(t *testing.T) {
 		{"pure_go_stripped", runfilePath(t, "PURE_GO_PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), true, true},
 		{"shared_lib_patched", runfilePath(t, "SHARED_LIB_PATCHED"), os.Getenv("EXPECTED_RPATH"), false, false},
 		{"shared_lib_stripped", runfilePath(t, "SHARED_LIB_STRIPPED"), os.Getenv("EXPECTED_RPATH"), false, false},
+		{"relro_lib_patched", runfilePath(t, "RELRO_LIB_PATCHED"), os.Getenv("EXPECTED_RPATH"), false, false},
+		{"relro_lib_stripped", runfilePath(t, "RELRO_LIB_STRIPPED"), os.Getenv("EXPECTED_RPATH"), false, false},
 	}
+
+	objcopyPath, _ := exec.LookPath("objcopy")
+	stripPath, _ := exec.LookPath("strip")
 
 	for _, tc := range bins {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,6 +340,32 @@ func TestDifferentialReadelfAndStrip(t *testing.T) {
 			}
 			if s := strings.TrimSpace(stderr.String()); s != "" {
 				t.Errorf("llvm-readelf -aW emitted warnings:\n%s", s)
+			}
+
+			// Strict GNU binutils check: objcopy/strip must emit zero stderr warnings
+			// (catches BFD LMA adjustment warnings that exit 0 while corrupting DT_STRTAB).
+			if objcopyPath != "" && stripPath != "" && !strings.HasSuffix(tc.name, "_stripped") {
+				tmp := t.TempDir()
+				dbg := filepath.Join(tmp, "out.dbg")
+				strp := filepath.Join(tmp, "out.stripped")
+				for _, step := range []struct {
+					label string
+					bin   string
+					args  []string
+				}{
+					{"objcopy --only-keep-debug", objcopyPath, []string{"--only-keep-debug", tc.path, dbg}},
+					{"strip --strip-debug --strip-unneeded", stripPath, []string{"--strip-debug", "--strip-unneeded", "-o", strp, tc.path}},
+					{"objcopy --add-gnu-debuglink", objcopyPath, []string{"--add-gnu-debuglink=" + dbg, strp}},
+				} {
+					var ebuf bytes.Buffer
+					c := exec.Command(step.bin, step.args...)
+					c.Stderr = &ebuf
+					if err := c.Run(); err != nil {
+						t.Errorf("%s failed: %v\nstderr:\n%s", step.label, err, ebuf.String())
+					} else if s := strings.TrimSpace(ebuf.String()); s != "" {
+						t.Errorf("%s emitted warnings:\n%s", step.label, s)
+					}
+				}
 			}
 
 			// Differential check: elfrpath --print-rpath must match llvm-readelf's RPATH entry.
@@ -363,7 +394,7 @@ func TestDifferentialReadelfAndStrip(t *testing.T) {
 
 			// Execution and (for Go) buildinfo check.
 			if tc.runnable {
-				out, err := exec.Command(tc.path).CombinedOutput()
+				out, err := exec.Command(tc.path).Output()
 				if err != nil || strings.TrimSpace(string(out)) != "ok" {
 					t.Errorf("execution failed: err=%v out=%q", err, string(out))
 				}

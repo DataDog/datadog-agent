@@ -24,6 +24,7 @@ dd_agent_go_test(
     name = "elfrpath_test",
     srcs = [
         "elfrpath_test.go",
+        "fuzz_test.go",
         "prop_test.go",
     ],
     embed = [":elfrpath_lib"],

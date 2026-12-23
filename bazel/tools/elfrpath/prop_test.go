@@ -695,8 +695,8 @@ func TestPropertyRandomELFSequences(t *testing.T) {
 
 			next, err := patchELF(cur, opts)
 			if err != nil {
-				// Only ET_EXEC with unmovable .text right after PHT should ever fail closed.
-				if sp.typ == elf.ET_EXEC && sp.phtMode == phtTightText {
+				// Unmovable .text right after PHT fails closed for both ET_EXEC and ET_DYN.
+				if sp.phtMode == phtTightText {
 					break
 				}
 				t.Fatalf("%s: unexpected patchELF error: %v", ctx, err)

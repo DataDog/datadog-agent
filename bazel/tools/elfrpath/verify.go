@@ -73,8 +73,10 @@ func verifyPatchedELF(orig, patched []byte, opts patchOptions) error {
 	}
 
 	origMinVaddr := ^uint64(0)
+	origLoadCount := 0
 	for _, p := range of.Progs {
 		if p.Type == elf.PT_LOAD {
+			origLoadCount++
 			origMinVaddr = min(origMinVaddr, p.Vaddr)
 		}
 	}
@@ -121,11 +123,13 @@ func verifyPatchedELF(orig, patched []byte, opts patchOptions) error {
 		}
 	}
 
-	if pf.Type == elf.ET_EXEC && phdrProg != nil {
-		l0 := loads[0]
-		if phdrProg.Vaddr < l0.Vaddr || phdrProg.Vaddr+phdrProg.Memsz > l0.Vaddr+l0.Memsz {
-			return fmt.Errorf("verify: ET_EXEC PT_PHDR outside LOAD 0")
-		}
+	phtSize := uint64(len(pf.Progs)) * uint64(meta.phentsize)
+	l0 := loads[0]
+	if meta.phoff < l0.Off || meta.phoff+phtSize > l0.Off+l0.Filesz {
+		return fmt.Errorf("verify: PHT [0x%x,0x%x) outside LOAD 0 [0x%x,0x%x)", meta.phoff, meta.phoff+phtSize, l0.Off, l0.Off+l0.Filesz)
+	}
+	if phdrProg != nil && (phdrProg.Vaddr < l0.Vaddr || phdrProg.Vaddr+phdrProg.Memsz > l0.Vaddr+l0.Memsz) {
+		return fmt.Errorf("verify: PT_PHDR outside LOAD 0")
 	}
 	if dynProg != nil && !slices.ContainsFunc(loads, func(l *elf.Prog) bool {
 		return l.Flags&elf.PF_W != 0 && l.Vaddr <= dynProg.Vaddr && l.Vaddr+l.Memsz >= dynProg.Vaddr+dynProg.Memsz
@@ -133,7 +137,33 @@ func verifyPatchedELF(orig, patched []byte, opts patchOptions) error {
 		return fmt.Errorf("verify: PT_DYNAMIC [0x%x,0x%x) not covered by writable PT_LOAD", dynProg.Vaddr, dynProg.Vaddr+dynProg.Memsz)
 	}
 
-	phtSize := uint64(len(pf.Progs)) * uint64(meta.phentsize)
+	// Any newly appended PT_LOAD must start directly at its first SHF_ALLOC
+	// section (no unsectioned leading gap that triggers GNU BFD LMA shifts).
+	if len(loads) > origLoadCount {
+		added := loads[len(loads)-1]
+		firstSecOff := ^uint64(0)
+		for _, s := range pf.Sections {
+			if s.Flags&elf.SHF_ALLOC != 0 && s.Type != elf.SHT_NOBITS && s.FileSize > 0 &&
+				s.Offset >= added.Off && s.Offset < added.Off+added.Filesz {
+				firstSecOff = min(firstSecOff, s.Offset)
+			}
+		}
+		if firstSecOff != added.Off {
+			return fmt.Errorf("verify: appended PT_LOAD at 0x%x has unsectioned leading gap (first section at 0x%x)", added.Off, firstSecOff)
+		}
+	}
+
+	// SHF_COMPRESSED sections must retain both on-disk sh_size (FileSize) and
+	// uncompressed Chdr.Size (Size).
+	for i, os := range of.Sections {
+		if os.Flags&elf.SHF_COMPRESSED == 0 {
+			continue
+		}
+		if i >= len(pf.Sections) || pf.Sections[i].FileSize != os.FileSize || pf.Sections[i].Size != os.Size {
+			return fmt.Errorf("verify: SHF_COMPRESSED section %q size corrupted", os.Name)
+		}
+	}
+
 	shtSize := uint64(len(pf.Sections)) * uint64(meta.shentsize)
 	fSpans := []span{
 		{meta.phoff, meta.phoff + phtSize},

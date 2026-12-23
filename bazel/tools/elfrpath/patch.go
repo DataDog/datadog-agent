@@ -317,29 +317,22 @@ func placeAtEOF(
 	last := phdrs[lastLoad]
 	canExpand := last.Flags == (elf.PF_R|elf.PF_W) && last.Memsz == last.Filesz && last.Off+last.Filesz >= maxFileEnd
 
-	var baseOff, baseVaddr, newPhtSize, newPhoff, newPhVaddr uint64
-	var relocatePHT bool
+	var baseOff, baseVaddr, newPhtSize uint64
 	if canExpand {
 		baseOff = alignUp(last.Off+last.Filesz, 16)
 		baseVaddr = last.Vaddr + (baseOff - last.Off)
 	} else {
 		newPhtSize = uint64(len(phdrs)+1) * uint64(meta.phentsize)
-		extras, reloc, err := resolvePHTGrowth(data, meta, phdrs, shdrs, firstLoad, newPhtSize, toPlace)
+		extras, err := resolvePHTGrowth(data, meta, phdrs, shdrs, firstLoad, newPhtSize, toPlace)
 		if err != nil {
 			return nil, err
 		}
-		toPlace, relocatePHT = append(toPlace, extras...), reloc
+		toPlace = append(toPlace, extras...)
 		baseOff = alignUp(maxFileEnd, 0x1000)
 		baseVaddr = alignUp(maxVaddrEnd, pageSz) + (baseOff % pageSz)
 	}
 
 	curOff, curVaddr := baseOff, baseVaddr
-	if relocatePHT {
-		newPhoff, newPhVaddr = curOff, curVaddr
-		step := alignUp(newPhtSize, 16)
-		curOff, curVaddr = curOff+step, curVaddr+step
-	}
-
 	origPhdrs := slices.Clone(phdrs)
 	seenNote := map[int]bool{}
 	for _, p := range toPlace {
@@ -376,6 +369,19 @@ func placeAtEOF(
 	}
 
 	if canExpand {
+		minOff := curOff
+		for _, s := range shdrs {
+			if s.Flags&elf.SHF_ALLOC != 0 && s.Type != elf.SHT_NOBITS && s.FileSize > 0 &&
+				s.Offset >= phdrs[lastLoad].Off && s.Offset < curOff {
+				minOff = min(minOff, s.Offset)
+			}
+		}
+		if minOff > phdrs[lastLoad].Off && minOff < curOff {
+			delta := minOff - phdrs[lastLoad].Off
+			phdrs[lastLoad].Off += delta
+			phdrs[lastLoad].Vaddr += delta
+			phdrs[lastLoad].Paddr += delta
+		}
 		phdrs[lastLoad].Filesz, phdrs[lastLoad].Memsz = curOff-phdrs[lastLoad].Off, curVaddr-phdrs[lastLoad].Vaddr
 	} else {
 		phdrs = append(phdrs, elf.ProgHeader{
@@ -383,16 +389,9 @@ func placeAtEOF(
 			Off: baseOff, Vaddr: baseVaddr, Paddr: baseVaddr,
 			Filesz: curOff - baseOff, Memsz: curVaddr - baseVaddr, Align: pageSz,
 		})
-		if relocatePHT {
-			meta.phoff = newPhoff
-		}
 		for i := range phdrs {
 			if phdrs[i].Type == elf.PT_PHDR {
-				if relocatePHT {
-					setPhdrSpan(&phdrs[i], newPhoff, newPhVaddr, newPhtSize)
-				} else {
-					phdrs[i].Filesz, phdrs[i].Memsz = newPhtSize, newPhtSize
-				}
+				phdrs[i].Filesz, phdrs[i].Memsz = newPhtSize, newPhtSize
 			}
 		}
 	}
@@ -415,13 +414,10 @@ func placeAtEOF(
 func resolvePHTGrowth(
 	data []byte, meta elfMeta, phdrs []elf.ProgHeader, shdrs []elf.SectionHeader,
 	firstLoad int, newPhtSize uint64, existing []placedSec,
-) ([]placedSec, bool, error) {
+) ([]placedSec, error) {
 	phtStart, phtEnd := meta.phoff, meta.phoff+newPhtSize
 	if load0 := phdrs[firstLoad]; phtEnd > load0.Off+load0.Filesz {
-		if meta.typ == elf.ET_EXEC {
-			return nil, false, fmt.Errorf("growing PHT to 0x%x exceeds LOAD 0 end 0x%x in ET_EXEC", phtEnd, load0.Off+load0.Filesz)
-		}
-		return nil, true, nil
+		return nil, fmt.Errorf("growing PHT to 0x%x exceeds LOAD 0 end 0x%x", phtEnd, load0.Off+load0.Filesz)
 	}
 
 	overlap := map[int]bool{}
@@ -431,7 +427,7 @@ func resolvePHTGrowth(
 		}
 	}
 	if len(overlap) == 0 {
-		return nil, false, nil
+		return nil, nil
 	}
 
 	for _, ph := range phdrs {
@@ -456,15 +452,12 @@ func resolvePHTGrowth(
 			continue
 		}
 		if s.Type == elf.SHT_PROGBITS && s.Name != ".interp" {
-			if meta.typ == elf.ET_EXEC {
-				return nil, false, fmt.Errorf("growing PHT collides with unmovable section %q in ET_EXEC", s.Name)
-			}
-			return nil, true, nil
+			return nil, fmt.Errorf("growing PHT collides with unmovable section %q", s.Name)
 		}
 		if !slices.ContainsFunc(existing, func(p placedSec) bool { return p.idx == i }) {
 			secData, err := sliceSection(data, s)
 			if err != nil {
-				return nil, false, err
+				return nil, err
 			}
 			extras = append(extras, placedSec{i, secData, s.FileSize})
 		}
@@ -472,5 +465,5 @@ func resolvePHTGrowth(
 	slices.SortFunc(extras, func(a, b placedSec) int {
 		return cmp.Compare(shdrs[a.idx].Offset, shdrs[b.idx].Offset)
 	})
-	return extras, false, nil
+	return extras, nil
 }
