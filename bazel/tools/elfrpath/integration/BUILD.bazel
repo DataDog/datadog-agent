@@ -95,6 +95,30 @@ cc_binary(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+run_binary(
+    name = "librepeated_updates_patched",
+    testonly = True,
+    srcs = [":librepeated_updates.so"],
+    outs = ["librepeated_updates_patched.so"],
+    args = [
+        "--set-rpath",
+        _RPATH,
+        "--force-rpath",
+        "$(execpath :librepeated_updates.so)",
+        "--output",
+        "$@",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    tool = "//bazel/tools/elfrpath",
+)
+
+dd_strip_symbols(
+    name = "librepeated_updates_patched_stripped",
+    testonly = True,
+    src = ":librepeated_updates_patched",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 cc_binary(
     name = "liborigin_dep.so",
     testonly = True,
@@ -132,6 +156,8 @@ dd_agent_go_test(
     data = [
         ":liborigin_dep.so",
         ":librepeated_updates.so",
+        ":librepeated_updates_patched",
+        ":librepeated_updates_patched_stripped",
         ":low_vaddr_exec",
         ":low_vaddr_exec_patched",
         ":low_vaddr_exec_patched_stripped",
@@ -152,6 +178,8 @@ dd_agent_go_test(
         "PURE_GO_PATCHED_BIN": "$(rootpath :pure_go_dyn_patched)",
         "PURE_GO_PATCHED_STRIPPED_BIN": "$(rootpath :pure_go_dyn_patched_stripped)",
         "SHARED_LIB": "$(rootpath :librepeated_updates.so)",
+        "SHARED_LIB_PATCHED": "$(rootpath :librepeated_updates_patched)",
+        "SHARED_LIB_STRIPPED": "$(rootpath :librepeated_updates_patched_stripped)",
         "ORIGIN_DEP_LIB": "$(rootpath :liborigin_dep.so)",
         "ORIGIN_RUNNER_BIN": "$(rootpath :origin_runner)",
         "READELF_BIN": "$(rootpath //bazel/tools:readelf)",

@@ -313,13 +313,16 @@ func TestDifferentialReadelfAndStrip(t *testing.T) {
 		name      string
 		path      string
 		wantRpath string
+		runnable  bool
 		checkGo   bool
 	}{
-		{"low_vaddr_patched", runfilePath(t, "PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), false},
-		{"low_vaddr_repatched", runfilePath(t, "REPATCHED_BIN"), os.Getenv("EXPECTED_LONG_RPATH"), false},
-		{"low_vaddr_stripped", runfilePath(t, "PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), false},
-		{"pure_go_patched", runfilePath(t, "PURE_GO_PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), true},
-		{"pure_go_stripped", runfilePath(t, "PURE_GO_PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), true},
+		{"low_vaddr_patched", runfilePath(t, "PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), true, false},
+		{"low_vaddr_repatched", runfilePath(t, "REPATCHED_BIN"), os.Getenv("EXPECTED_LONG_RPATH"), true, false},
+		{"low_vaddr_stripped", runfilePath(t, "PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), true, false},
+		{"pure_go_patched", runfilePath(t, "PURE_GO_PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"), true, true},
+		{"pure_go_stripped", runfilePath(t, "PURE_GO_PATCHED_STRIPPED_BIN"), os.Getenv("EXPECTED_RPATH"), true, true},
+		{"shared_lib_patched", runfilePath(t, "SHARED_LIB_PATCHED"), os.Getenv("EXPECTED_RPATH"), false, false},
+		{"shared_lib_stripped", runfilePath(t, "SHARED_LIB_STRIPPED"), os.Getenv("EXPECTED_RPATH"), false, false},
 	}
 
 	for _, tc := range bins {
@@ -359,9 +362,11 @@ func TestDifferentialReadelfAndStrip(t *testing.T) {
 			}
 
 			// Execution and (for Go) buildinfo check.
-			out, err := exec.Command(tc.path).CombinedOutput()
-			if err != nil || strings.TrimSpace(string(out)) != "ok" {
-				t.Errorf("execution failed: err=%v out=%q", err, string(out))
+			if tc.runnable {
+				out, err := exec.Command(tc.path).CombinedOutput()
+				if err != nil || strings.TrimSpace(string(out)) != "ok" {
+					t.Errorf("execution failed: err=%v out=%q", err, string(out))
+				}
 			}
 			if tc.checkGo {
 				if _, err := buildinfo.ReadFile(tc.path); err != nil {

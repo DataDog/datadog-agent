@@ -284,9 +284,7 @@ func placeAtEOF(
 	pageSz := pageSizeFor(meta.machine)
 	firstLoad, lastLoad := -1, -1
 	var maxVaddrEnd, maxFileEnd uint64
-	hasInterp := false
 	for i, p := range phdrs {
-		hasInterp = hasInterp || p.Type == elf.PT_INTERP
 		if p.Type != elf.PT_LOAD {
 			continue
 		}
@@ -326,7 +324,7 @@ func placeAtEOF(
 		baseVaddr = last.Vaddr + (baseOff - last.Off)
 	} else {
 		newPhtSize = uint64(len(phdrs)+1) * uint64(meta.phentsize)
-		extras, reloc, err := resolvePHTGrowth(data, meta, phdrs, shdrs, firstLoad, newPhtSize, hasInterp, toPlace)
+		extras, reloc, err := resolvePHTGrowth(data, meta, phdrs, shdrs, firstLoad, newPhtSize, toPlace)
 		if err != nil {
 			return nil, err
 		}
@@ -416,7 +414,7 @@ func placeAtEOF(
 
 func resolvePHTGrowth(
 	data []byte, meta elfMeta, phdrs []elf.ProgHeader, shdrs []elf.SectionHeader,
-	firstLoad int, newPhtSize uint64, hasInterp bool, existing []placedSec,
+	firstLoad int, newPhtSize uint64, existing []placedSec,
 ) ([]placedSec, bool, error) {
 	phtStart, phtEnd := meta.phoff, meta.phoff+newPhtSize
 	if load0 := phdrs[firstLoad]; phtEnd > load0.Off+load0.Filesz {
@@ -434,9 +432,6 @@ func resolvePHTGrowth(
 	}
 	if len(overlap) == 0 {
 		return nil, false, nil
-	}
-	if meta.typ == elf.ET_DYN && !hasInterp {
-		return nil, true, nil
 	}
 
 	for _, ph := range phdrs {
