@@ -420,11 +420,11 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func (d *deployFlags) register(fs *flag.FlagSet) {
 	d.commonFlags.register(fs)
-	fs.StringVar(&d.agentImage, "agent-image", "", "Agent image to deploy, pulled by the cluster (default: the latest nightly of main, "+nightlyRepository+":"+nightlyTag+", by the tag that names its commit)")
+	fs.StringVar(&d.agentImage, "agent-image", "", "Agent image to deploy, pulled by the cluster (default: build the local checkout with dda build docker and side-load it into kind)")
 	fs.StringVar(&d.clusterAgentImage, "cluster-agent-image", defaultRegistry+"/cluster-agent:latest", "Cluster Agent image, pulled by the cluster")
 	fs.StringVar(&d.localImage, "local-image", "", "Local Docker image to side-load into kind and deploy as the Agent, instead of --agent-image")
 	fs.Var(&d.overlay, "overlay", "`src=dst`: copy a local file into --overlay-base at dst, build that image on the kind VM and load it into kind (repeatable), e.g. ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent")
-	fs.StringVar(&d.overlayBase, "overlay-base", "", "Base image of --overlay, pulled by the kind VM (default: the latest nightly of main, like --agent-image)")
+	fs.StringVar(&d.overlayBase, "overlay-base", "", "Base image of --overlay, pulled by the kind VM (default: the latest nightly of main, pinned to its commit)")
 	fs.StringVar(&d.installer, "installer", installerHelm, "How to install the Agent: "+installerHelm+" (the datadog chart) or "+installerOperator+" (the Datadog Operator and a DatadogAgent); deploying with one removes the Agent the other installed")
 	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults (--installer helm)")
 	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest; --installer helm)")
@@ -481,6 +481,23 @@ func cmdDeploy(args []string) error {
 	return report(res)
 }
 
+// buildDefaultImage builds the local checkout only when no artifact was selected.
+// Give each build a fresh tag so a redeploy cannot reuse pods running the previous image.
+func (d *deployFlags) buildDefaultImage(build func(string, ...string) error) error {
+	if d.agentImage != "" || d.localImage != "" || len(d.overlay) > 0 {
+		return nil
+	}
+	tag := "local-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// --registry only names the image: --no-push keeps it in the local Docker daemon.
+	// A dedicated dev environment keeps amd64 selection away from the user's default one.
+	if err := build("dda", "build", "docker", "--arch", "amd64", "--id", "staging-lite-build",
+		"--registry", "staging-lite", "--tag", tag, "--no-push"); err != nil {
+		return fmt.Errorf("building the local Agent image: %w", err)
+	}
+	d.localImage = "staging-lite/agent-e2e-tests:" + tag
+	return nil
+}
+
 // deploy returns the time spent in each step, in seconds.
 func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	timings := map[string]float64{}
@@ -498,22 +515,20 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 			return nil, err
 		}
 	}
-	// The latest nightly of main by default, the closest image to a change on main, unlike a release:
-	// as the Agent image when none is given, or as the base of an overlay. Looked up only then, so that
-	// a registry outage doesn't block a deploy that names its image.
-	needAgentImage := d.agentImage == "" && len(d.overlay) == 0 && d.localImage == ""
-	needOverlayBase := len(d.overlay) > 0 && d.overlayBase == ""
-	if needAgentImage || needOverlayBase {
+	if d.agentImage == "" && d.localImage == "" && len(d.overlay) == 0 {
+		start := time.Now()
+		if err := d.buildDefaultImage(run); err != nil {
+			return nil, err
+		}
+		timings["local_build"] = time.Since(start).Seconds()
+	}
+	// Overlays still use a pinned nightly base unless an explicit base is supplied.
+	if len(d.overlay) > 0 && d.overlayBase == "" {
 		nightly, err := latestNightly(context.Background(), http.DefaultClient)
 		if err != nil {
 			return nil, err
 		}
-		if needAgentImage {
-			d.agentImage = nightly
-		}
-		if needOverlayBase {
-			d.overlayBase = nightly
-		}
+		d.overlayBase = nightly
 	}
 	// Before anything reads the runner profile's registry credentials.
 	if err := setImagePullCredentials(context.Background(), d.agentImage, d.clusterAgentImage, d.overlayBase); err != nil {

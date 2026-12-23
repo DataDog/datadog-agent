@@ -234,7 +234,9 @@ retrieves a directory), wrapped by the `dda inv ai-sandbox.run` invoke task.
 The DDA extension forwards all arguments to the Bazel target and records usage through DDA's standard telemetry;
 keep stdout (JSON reports), stderr (progress) and exit codes intact when changing the wrapper.
 `up` provisions once and saves the outputs as a `StaticStackProvisioner` file, and later commands
-reload the environment from it without running Pulumi. `kindvm.RunWithEnv` also exports its VM
+reload the environment from it without running Pulumi. Agent installation uses the standalone
+installers outside Pulumi. Without an explicit artifact, deployment builds the local checkout with
+DDA’s quick Docker build and side-loads it into kind. `kindvm.RunWithEnv` also exports its VM
 when the environment implements `RemoteHostOutput()`.
 
 ## GCP authentication

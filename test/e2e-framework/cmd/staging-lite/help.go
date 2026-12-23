@@ -40,8 +40,8 @@ func commands() []command {
 var summaries = map[string]string{
 	"up": "Provision the environment once: an EC2 VM of agent-sandbox, a kind cluster on it and fakeintake next " +
 		"to it, without any Agent. Run it again to update it; it repairs a stack whose VM test-infra-cleaner deleted.",
-	"deploy": "Install or upgrade the Agent under test, with Helm or the Datadog Operator: the latest nightly of main " +
-		"by default, a registry image, a CI image of the agent-qa ECR, a local image, or local files overlaid on a base image.",
+	"deploy": "Install or upgrade the Agent under test, with Helm or the Datadog Operator: build the local checkout " +
+		"with dda build docker by default, or select a registry image, a CI image, an existing local image, or a file overlay.",
 	"churn":   "Create short-lived pods, and check that each one's log line reaches fakeintake.",
 	"iterate": "deploy, then churn: one iteration on a change.",
 	"repro": "Reproduce past regressions: deploy the affected version, then the fixed one, and check the first fails " +
