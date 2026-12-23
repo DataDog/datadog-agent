@@ -35,6 +35,34 @@ def _install_tool(args):
     return path, tool, result.returncode, result.stdout, result.stderr
 
 
+def _prebuild_std(path, env, verbose):
+    """Compile the Go standard library into the build cache before the parallel `go install` step.
+
+    Since Go 1.20 the standard library is not shipped precompiled, so each `go install` indexes and
+    compiles the standard packages it needs, reading their sources from GOROOT. Without this step, the
+    parallel installs all do that at the same time, which is the likely cause of intermittent "The
+    process cannot access the file because it is being used by another process" failures on Windows
+    CI. Building it once here lets the installs reuse the package index and compiled packages from
+    the build cache.
+
+    This runs in the same directory and with the same environment as `_install_tool` so that the
+    build cache keys match. A failure only prints a warning: the installs can still compile what they
+    need, and they report their own errors.
+    """
+    cmd = ['go', 'build']
+    if verbose:
+        cmd.append('-x')
+    cmd.append('std')
+    result = subprocess.run(cmd, cwd=path, env=env)
+    if result.returncode != 0:
+        print(
+            color_message(
+                f"Warning: failed to prebuild the Go standard library (in {path}), continuing with the tool installs",
+                Color.ORANGE,
+            )
+        )
+
+
 @task
 def download_tools(ctx):
     """Download all Go tools for testing."""
@@ -52,6 +80,9 @@ def install_tools(ctx: Context, max_retry: int = 3, verbose: bool = False):
             env['CC'] = os.getenv('DD_CC')
         if os.getenv('DD_CXX'):
             env['CXX'] = os.getenv('DD_CXX')
+
+        for path in TOOLS:
+            _prebuild_std(path, env, verbose)
 
         pending = [(path, tool) for path, tools in TOOLS.items() for tool in tools]
         for attempt in range(max_retry):
