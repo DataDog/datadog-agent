@@ -10,6 +10,8 @@ package com_datadoghq_script
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -36,6 +38,8 @@ type ScriptDetails struct {
 	Command         []string               `json:"command"`
 	ParameterSchema map[string]interface{} `json:"parameterSchema,omitempty"`
 	AllowedEnvVars  []string               `json:"allowedEnvVars,omitempty"`
+	// Names only: env values may be literal secrets.
+	EnvNames []string `json:"envNames,omitempty"`
 }
 
 func (h *TestConnectionHandler) Run(
@@ -59,7 +63,12 @@ func (h *TestConnectionHandler) Run(
 	}
 
 	for scriptName, scriptConf := range scriptConfig.RunPredefinedScript {
-		availableScripts[scriptName] = ScriptDetails(scriptConf)
+		availableScripts[scriptName] = ScriptDetails{
+			Command:         scriptConf.Command,
+			ParameterSchema: scriptConf.ParameterSchema,
+			AllowedEnvVars:  scriptConf.AllowedEnvVars,
+			EnvNames:        slices.Sorted(maps.Keys(scriptConf.Env)),
+		}
 	}
 
 	return &TestConnectionOutputs{
