@@ -28,24 +28,20 @@ Before a cloud run, agree on the environment owner, build, workload, duration, b
 
 ## Deploy and check a candidate
 
-Choose a distinct name using lowercase letters, digits, and dashes, at most 40 characters. Use a development image built from the local checkout as the normal validation path. `dda build docker` uses the quick `agent.hacky-dev-image-build` workflow by default, layering the local build on a base image. `--no-push` keeps the result local for side-loading into kind. A dedicated build-environment ID keeps architecture selection separate from other development environments.
+Choose a distinct name using lowercase letters, digits, and dashes, at most 40 characters. With no artifact option, `deploy` builds a development image from the local checkout automatically, side-loads it into kind, and installs it outside Pulumi. It runs the quick `agent.hacky-dev-image-build` workflow through `dda build docker`, targets Linux amd64 in the dedicated `staging-lite-build` development environment, and uses `--no-push` to keep the image local. Each invocation builds a fresh image tag.
 
-The intended staging-lite default is to perform this build automatically when no artifact is specified. Until that CLI behavior is implemented, run the explicit build-and-deploy sequence below. This example uses the logs workload; choose a workload whose evidence matches the behavior under investigation.
+This example uses the logs workload; choose a workload whose evidence matches the behavior under investigation.
 
 ```bash
 validation_name=alice-logs-fix
-image_tag=alice-logs-fix
-candidate_image="376334461865.dkr.ecr.us-east-1.amazonaws.com/agent-e2e-tests:$image_tag"
 
-dda build docker --arch amd64 --id staging-lite-build --tag "$image_tag" --no-push
 dda experimental -- staging-lite up --name "$validation_name"
-dda experimental -- staging-lite deploy --name "$validation_name" \
-  --local-image "$candidate_image"
+dda experimental -- staging-lite deploy --name "$validation_name"
 dda experimental -- staging-lite workload up --name "$validation_name" logs-generator
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
 ```
 
-Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the environment state; keep any extracted kubeconfig private. With no artifact flag, `deploy` installs a main nightly; that does not establish that a local change was exercised. Pin the Cluster Agent separately with `--cluster-agent-image` when the change involves it. Use `--chart-version` and `--values` to reproduce a particular Helm configuration.
+Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the environment state; keep any extracted kubeconfig private. Pin the Cluster Agent separately with `--cluster-agent-image` when the change involves it. Use `--chart-version` and `--values` to reproduce a particular Helm configuration.
 
 `workload check` clears fakeintake before waiting for fresh evidence and exits unsuccessfully if the required evidence does not arrive within its timeout. Coordinate checks on a reused environment. `--no-flush` retains previous data, which can include evidence produced by an earlier build.
 
@@ -53,13 +49,24 @@ A catalog check proves the assertions in that workload's evidence definition. If
 
 ## Choose an artifact path
 
-Use the local quick-build workflow above by default. Select a published image explicitly when validating a CI build or a release. Use `dda build docker` for the quick build.
+The automatic local build is the default. Explicit artifact options skip it. Select a published image when validating a CI build or a release, or build an image yourself when you need additional build options.
 
 | Situation | Deployment options |
 | --- | --- |
 | CI published the candidate (explicit override) | `--agent-image <image>` and, when relevant, `--cluster-agent-image <image>` |
 | Local development image built from the checkout (preferred) | `--local-image <image>` |
 | Only selected built files need replacing | `--overlay-base <image> --overlay <src>=<dst>`; repeat `--overlay` for more files |
+
+For example, build once with your chosen DDA options and reuse the resulting image:
+
+```bash
+image_tag=alice-logs-fix
+candidate_image="staging-lite/agent-e2e-tests:$image_tag"
+dda build docker --arch amd64 --id staging-lite-build --registry staging-lite \
+  --tag "$image_tag" --no-push
+dda experimental -- staging-lite deploy --name "$validation_name" \
+  --local-image "$candidate_image"
+```
 
 For an overlay, choose an explicit base image available to the VM, such as a published CI or release image. Record the base image, the source revision and local edits used to build the binary, and the overlaid file hashes. For example, after building a compatible binary with repository tools:
 
@@ -73,12 +80,10 @@ Overlaying the core Agent alone leaves the other binaries and libraries from the
 
 ## Iterate on the relevant behavior
 
-Keep selected catalog workloads running while changing the Agent, then check them again:
+Keep selected catalog workloads running while changing the Agent. Each default deployment rebuilds the checkout, then you can check those workloads again:
 
 ```bash
-dda build docker --arch amd64 --id staging-lite-build --tag "$image_tag" --no-push
-dda experimental -- staging-lite deploy --name "$validation_name" \
-  --local-image "$candidate_image"
+dda experimental -- staging-lite deploy --name "$validation_name"
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
 ```
 
@@ -101,7 +106,7 @@ Use `--installer operator` and a `DatadogAgent` overlay instead of Helm values:
 
 ```bash
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --installer operator --local-image "$candidate_image" \
+  --installer operator \
   --datadog-agent candidate.yaml
 ```
 
@@ -114,7 +119,7 @@ Use a dedicated environment for node-wide memory pressure:
 ```bash
 oom_name=alice-oom-check
 dda experimental -- staging-lite up --name "$oom_name" --profile dense-node-oom
-dda experimental -- staging-lite deploy --name "$oom_name" --local-image "$candidate_image"
+dda experimental -- staging-lite deploy --name "$oom_name"
 dda experimental -- staging-lite workload up --name "$oom_name" dense-node-oom
 dda experimental -- staging-lite workload check --name "$oom_name" dense-node-oom
 ```
@@ -129,7 +134,6 @@ To compare two Agent configurations on the same candidate build, provide the ove
 
 ```bash
 dda experimental -- staging-lite oom-experiment --name "$oom_name" \
-  --local-image "$candidate_image" \
   --baseline baseline.yaml --candidate candidate.yaml --duration 10m
 ```
 

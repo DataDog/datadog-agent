@@ -47,9 +47,9 @@ The environment name selects local state and contributes to the owner-qualified 
 
 ## Installing the candidate
 
-**Intended default:** build a development image from the local checkout automatically, using `dda build docker` and its quick-build path based on the existing `agent.hacky-dev-image-build` task. Install that image through the CLI outside Pulumi. This makes the checkout under investigation the default candidate; a registry or CI image remains an explicit override.
+When no artifact is specified, `deploy` and `iterate` automatically build a development image from the local checkout with `dda build docker --arch amd64 --id staging-lite-build --registry staging-lite --tag <unique-tag> --no-push`. This uses the quick-build path based on `agent.hacky-dev-image-build`, then transfers the image to the VM and imports it into kind before installing the Agent through the CLI outside Pulumi. Each build receives a fresh tag so a redeploy rolls out the new image. Build output goes to stderr; JSON reports remain on stdout. A failed build stops deployment.
 
-**Current prototype:** the automatic build-and-deploy default still needs to be wired into the CLI. The usage workflow explicitly runs `dda build docker --no-push` and deploys the resulting local image. A bare `deploy` currently selects a main nightly; it must not be treated as validation of local edits.
+Explicit `--agent-image`, `--local-image`, or `--overlay` options skip the automatic build. The dedicated DDA environment keeps amd64 selection separate from other development environments. The quick build layers local binaries on a base image; select a CI image when validating packaged artifacts or components absent from that build.
 
 The CLI supports three artifact paths:
 
@@ -59,7 +59,7 @@ The CLI supports three artifact paths:
 | Local image | The CLI transfers the image and imports it into the kind nodes | Source revision, image identity, and architecture |
 | File overlay | The CLI copies selected files to the VM, builds over a base image, and imports the result | Base image plus the hashes and build provenance of the overlaid files |
 
-The nightly image resolves to a tag naming its commit. The Cluster Agent has a separate image selection and should also be pinned when its behavior matters. The current CLI accepts image tags rather than digest-form image references.
+An overlay without `--overlay-base` uses a main nightly pinned to its commit as the base image. The Cluster Agent has a separate image selection and should also be pinned when its behavior matters. The current CLI accepts image tags rather than digest-form image references.
 
 The Helm installer (`test/e2e-framework/testing/installers/kubernetes/helm`) and Operator installer (`test/e2e-framework/testing/installers/kubernetes/operator`) operate on the same typed environment. Helm accepts values overrides; Operator accepts a `DatadogAgent` overlay and reconciles the Agent through the operator. Switching installer removes the other installation because the node Agents would compete for the same host ports. Profiles can select Operator automatically. The built-in historical regression scenarios use Helm.
 
