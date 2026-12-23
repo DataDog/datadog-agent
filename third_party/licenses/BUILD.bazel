@@ -29,5 +29,5 @@ exports_files(glob(["text/**"]))
 
 build_test(
     name = "standard_licenses_test",
-    targets = sorted(STANDARD_LICENSES.values())
+    targets = sorted(STANDARD_LICENSES.values()),
 )
