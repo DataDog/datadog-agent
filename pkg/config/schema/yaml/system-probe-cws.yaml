@@ -413,7 +413,7 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: true
+            default: false
       open:
         node_type: section
         type: object
