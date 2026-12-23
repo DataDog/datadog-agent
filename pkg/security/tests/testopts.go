@@ -35,9 +35,12 @@ type testOpts struct {
 	profilingStartupDelay                   time.Duration
 	profileReportingWaitPersistence         bool
 	eventSamplingOpenRateUnlimited          bool
-	eventSamplingBindRate                   int
-	eventSamplingBindThreshold              int
-	eventSamplingDynamicEnabled             bool
+	eventSamplingOpenEnabled                *bool
+	eventSamplingConnectEnabled             *bool
+	eventSamplingBindEnabled                *bool
+	eventSamplingBindRate                   *int
+	eventSamplingBindThreshold              *int
+	eventSamplingDynamicEnabled             *bool
 	eventStreamBufferSize                   int
 	disableEventSampling                    bool
 	disableDiscarders                       bool

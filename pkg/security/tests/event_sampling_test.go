@@ -130,11 +130,17 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		},
 	}
 
+	boolPtr := func(v bool) *bool { return &v }
+	intPtr := func(v int) *int { return &v }
+
 	test, err := newTestModule(t, nil, ruleDefs, withStaticOpts(testOpts{
 		eventStreamBufferSize:       ringBufSize,
-		eventSamplingBindRate:       bindRate,
-		eventSamplingBindThreshold:  bindThresh,
-		eventSamplingDynamicEnabled: true,
+		eventSamplingOpenEnabled:    boolPtr(false),
+		eventSamplingConnectEnabled: boolPtr(false),
+		eventSamplingBindEnabled:    boolPtr(true),
+		eventSamplingBindRate:       intPtr(bindRate),
+		eventSamplingBindThreshold:  intPtr(bindThresh),
+		eventSamplingDynamicEnabled: boolPtr(true),
 		ruleMatchHandler: func(_ *testModule, _ *model.Event, r *rules.Rule) {
 			if r.ID == fillerRuleID {
 				blocker.onFillerEvent()

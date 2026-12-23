@@ -24,15 +24,15 @@ func TestEventSamplingDefaults(t *testing.T) {
 
 	assert.True(t, cfg.EventSamplingOpenEnabled)
 	assert.Equal(t, 500, cfg.EventSamplingOpenRate)
-	assert.Equal(t, 50, cfg.EventSamplingOpenThreshold)
+	assert.Equal(t, 80, cfg.EventSamplingOpenThreshold)
 
 	assert.True(t, cfg.EventSamplingConnectEnabled)
 	assert.Equal(t, 500, cfg.EventSamplingConnectRate)
-	assert.Equal(t, 50, cfg.EventSamplingConnectThreshold)
+	assert.Equal(t, 40, cfg.EventSamplingConnectThreshold)
 
 	assert.True(t, cfg.EventSamplingBindEnabled)
 	assert.Equal(t, 500, cfg.EventSamplingBindRate)
-	assert.Equal(t, 50, cfg.EventSamplingBindThreshold)
+	assert.Equal(t, 60, cfg.EventSamplingBindThreshold)
 
 	assert.False(t, cfg.EventSamplingDynamicEnabled)
 }
@@ -75,11 +75,11 @@ func TestEventSamplingEnabledFor(t *testing.T) {
 func TestEventSamplingSanitize(t *testing.T) {
 	valid := RuntimeSecurityConfig{
 		EventSamplingOpenRate:         500,
-		EventSamplingOpenThreshold:    50,
+		EventSamplingOpenThreshold:    80,
 		EventSamplingConnectRate:      500,
-		EventSamplingConnectThreshold: 50,
+		EventSamplingConnectThreshold: 40,
 		EventSamplingBindRate:         500,
-		EventSamplingBindThreshold:    50,
+		EventSamplingBindThreshold:    60,
 	}
 	require.NoError(t, valid.sanitize())
 

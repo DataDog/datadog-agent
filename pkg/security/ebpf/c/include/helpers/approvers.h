@@ -278,7 +278,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_connect_sample(
     LOAD_CONSTANT("event_sampling_connect_enabled", enabled);
     u64 rate = 0;
     LOAD_CONSTANT("event_sampling_connect_rate", rate);
-    u64 threshold = 50;
+    u64 threshold = 40;
     LOAD_CONSTANT("event_sampling_connect_threshold", threshold);
 
     return approve_bind_connect_sample(
@@ -293,7 +293,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_sample(str
     LOAD_CONSTANT("event_sampling_bind_enabled", enabled);
     u64 rate = 0;
     LOAD_CONSTANT("event_sampling_bind_rate", rate);
-    u64 threshold = 50;
+    u64 threshold = 60;
     LOAD_CONSTANT("event_sampling_bind_threshold", threshold);
 
     return approve_bind_connect_sample(
@@ -591,7 +591,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     u64 event_sampling_open_rate = 0;
     LOAD_CONSTANT("event_sampling_open_rate", event_sampling_open_rate);
-    u64 event_sampling_open_threshold = 50;
+    u64 event_sampling_open_threshold = 80;
     LOAD_CONSTANT("event_sampling_open_threshold", event_sampling_open_threshold);
 
     u64 sample_refresh_period_ns = 0;
@@ -614,8 +614,12 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
+    if (is_open_sample_cgroup_excluded(pid, syscall_pid_tgid)) {
+        return DISCARDED;
+    }
+
     struct path_key_t *process_path_key = bpf_map_lookup_elem(&pid_path_keys, &pid);
-    if (process_path_key == NULL || is_open_sample_cgroup_excluded(pid, syscall_pid_tgid)) {
+    if (process_path_key == NULL) {
         return DISCARDED;
     }
 

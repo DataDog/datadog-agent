@@ -186,25 +186,36 @@ runtime_security_config:
       enabled: false
     connect:
       enabled: false
-{{else if .EventSamplingOpenRateUnlimited}}
+{{else if .HasEventSamplingOverrides}}
   event_sampling:
+{{if or .EventSamplingOpenRateUnlimited .EventSamplingOpenEnabled}}
     open:
+{{if .EventSamplingOpenEnabled}}
+      enabled: {{ .EventSamplingOpenEnabled }}
+{{end}}
+{{if .EventSamplingOpenRateUnlimited}}
       rate: 0
-{{else if gt .EventSamplingBindRate 0}}
-  event_sampling:
-    open:
-      enabled: false
+{{end}}
+{{end}}
+{{if .EventSamplingConnectEnabled}}
     connect:
-      enabled: false
+      enabled: {{ .EventSamplingConnectEnabled }}
+{{end}}
+{{if or .EventSamplingBindEnabled .EventSamplingBindRate .EventSamplingBindThreshold}}
     bind:
-      enabled: true
+{{if .EventSamplingBindEnabled}}
+      enabled: {{ .EventSamplingBindEnabled }}
+{{end}}
+{{if .EventSamplingBindRate}}
       rate: {{ .EventSamplingBindRate }}
-{{if gt .EventSamplingBindThreshold 0}}
+{{end}}
+{{if .EventSamplingBindThreshold}}
       threshold: {{ .EventSamplingBindThreshold }}
+{{end}}
 {{end}}
 {{if .EventSamplingDynamicEnabled}}
     dynamic:
-      enabled: true
+      enabled: {{ .EventSamplingDynamicEnabled }}
 {{end}}
 {{end}}
 

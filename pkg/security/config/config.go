@@ -436,7 +436,7 @@ type RuntimeSecurityConfig struct {
 
 	// description: EventSamplingOpenThreshold defines the ring buffer pressure percentage below which open events are always admitted when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 50
+	// default_value: 80
 	EventSamplingOpenThreshold int
 
 	// description: EventSamplingConnectEnabled defines if the agent should sample connect events
@@ -451,7 +451,7 @@ type RuntimeSecurityConfig struct {
 
 	// description: EventSamplingConnectThreshold defines the ring buffer pressure percentage below which connect events are always admitted when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 50
+	// default_value: 40
 	EventSamplingConnectThreshold int
 
 	// description: EventSamplingBindEnabled defines if the agent should sample bind events
@@ -466,7 +466,7 @@ type RuntimeSecurityConfig struct {
 
 	// description: EventSamplingBindThreshold defines the ring buffer pressure percentage below which bind events are always admitted when dynamic sampling is enabled
 	// visibility: private
-	// default_value: 50
+	// default_value: 60
 	EventSamplingBindThreshold int
 
 	// description: EventSamplingDynamicEnabled defines if event sampling should adapt based on ring buffer pressure

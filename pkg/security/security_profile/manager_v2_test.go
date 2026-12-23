@@ -3446,36 +3446,35 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			CGroupID:      containerutils.CGroupID("/docker/" + testContainerID),
 			CGroupPathKey: model.PathKey{Inode: 4244, MountID: 1},
 		})
+		subCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + testContainerID + "/sub"),
+			CGroupPathKey: model.PathKey{Inode: 4245, MountID: 1},
+		})
+		require.NotNil(t, subCG)
 
 		evt := newTestEventV2(model.ExecEventType, "v1", "known")
-		evt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4243
 		p, inserted, _ := m.insertEventIntoProfile(evt)
 		assert.Nil(t, p)
 		assert.False(t, inserted)
-		evt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4244
-		m.insertEventIntoProfile(evt)
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4243])
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4244])
+		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4245])
+
+		m.resolvers.CGroupResolver.Delete(4245)
+		m.onCGroupDeleted(subCG)
+		assert.NotContains(t, excl.entries, uint64(4245))
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4243])
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4244])
 
-		m.unexcludeCgroup(4243)
-		assert.NotContains(t, excl.entries, uint64(4243))
-		assert.Equal(t, []uint64{4244}, m.excludedAliasInodes[4242])
-
 		cgce := m.resolvers.CGroupResolver.GetCacheEntryContainerID(containerutils.ContainerID(testContainerID))
 		require.NotNil(t, cgce)
+		m.resolvers.CGroupResolver.Delete(4242)
 		m.onCGroupDeleted(cgce)
 		assert.NotContains(t, excl.entries, uint64(4242))
+		assert.NotContains(t, excl.entries, uint64(4243))
 		assert.NotContains(t, excl.entries, uint64(4244))
-		assert.Empty(t, m.excludedAliasInodes)
-		assert.Empty(t, m.excludedAliasOwner)
-
-		for i := range uint64(maxExcludedAliasesPerCgroup + 2) {
-			m.excludeAliasCgroup(4242, 8000+i, config.ExcludedCgroupProfile, false)
-		}
-		assert.Len(t, m.excludedAliasInodes[4242], maxExcludedAliasesPerCgroup)
-		assert.Contains(t, excl.entries, uint64(8000+maxExcludedAliasesPerCgroup-1))
-		assert.NotContains(t, excl.entries, uint64(8000+maxExcludedAliasesPerCgroup))
 	})
 
 	t.Run("late_namespace_include_clears_exclusion", func(t *testing.T) {
