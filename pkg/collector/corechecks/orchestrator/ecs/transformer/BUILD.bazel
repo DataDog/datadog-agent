@@ -2,9 +2,9 @@ load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
-    name = "ecs",
+    name = "transformer",
     srcs = ["task.go"],
-    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/ecs",
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/orchestrator/ecs/transformer",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/tagger/def",
@@ -18,9 +18,9 @@ go_library(
 )
 
 dd_agent_go_test(
-    name = "ecs_test",
+    name = "transformer_test",
     srcs = ["task_test.go"],
-    embed = [":ecs"],
+    embed = [":transformer"],
     gotags_sets = [[
         "cel",
         "clusterchecks",

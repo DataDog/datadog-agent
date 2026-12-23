@@ -14,15 +14,13 @@ import (
 	"go.uber.org/atomic"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
 
-// Collector is the collection process of a resource type, which the ECS collectors implement. The Kubernetes
-// collectors implement k8s.Collector.
+// Collector is the collection process of a resource type. The Kubernetes collectors implement k8s.Collector.
 type Collector interface {
 	// Init is where the collector initialization happens. It gets what the
 	// collector watches, like an informer.
@@ -60,7 +58,7 @@ type CollectorMetadata struct {
 // CollectorTags returns static tags to be added to all resources collected by the collector.
 func (cm CollectorMetadata) CollectorTags() []string {
 	// This is only set for Kubernetes collectors that rely on a dedicated resource API.
-	// This is not applicable to certain collectors like ECS Task collector or Kubernetes cluster collector.
+	// This is not applicable to certain collectors like the Kubernetes cluster collector.
 	gv := cm.GroupVersion()
 	if gv == "" {
 		return nil
@@ -98,21 +96,10 @@ type K8sCollectorRunConfig struct {
 	Namespace string
 }
 
-// ECSCollectorRunConfig is the configuration used to initialize or run the ECS collector.
-type ECSCollectorRunConfig struct {
-	WorkloadmetaStore workloadmeta.Component
-	AWSAccountID      string
-	Region            string
-	ClusterName       string
-	SystemInfo        *model.SystemInfo
-	HostName          string
-}
-
 // CollectorRunConfig is the configuration used to initialize or run the
 // collector.
 type CollectorRunConfig struct {
 	K8sCollectorRunConfig
-	ECSCollectorRunConfig
 	ClusterID           string
 	Config              *config.OrchestratorConfig
 	MsgGroupRef         *atomic.Int32

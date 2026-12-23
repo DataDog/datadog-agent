@@ -217,6 +217,5 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
-		HostName:  rcfg.HostName,
 	}
 }

@@ -1,0 +1,47 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "processor",
+    srcs = [
+        "base.go",
+        "cache.go",
+        "chunking.go",
+        "errors.go",
+        "processor.go",
+        "tags.go",
+        "task.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/orchestrator/ecs/processor",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/tagger/def",
+        "//pkg/collector/corechecks/orchestrator/ecs/transformer",
+        "//pkg/orchestrator",
+        "//pkg/orchestrator/config",
+        "//pkg/orchestrator/model",
+        "//pkg/process/util",
+        "//pkg/util/log",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_json_iterator_go//:go",
+        "@com_github_patrickmn_go_cache//:go-cache",
+        "@io_k8s_apimachinery//pkg/types",
+    ],
+)
+
+dd_agent_go_test(
+    name = "processor_test",
+    srcs = ["chunking_test.go"],
+    embed = [":processor"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
+    include_default = False,
+    deps = [
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_stretchr_testify//assert",
+    ],
+)
