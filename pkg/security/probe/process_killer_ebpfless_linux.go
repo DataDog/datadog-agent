@@ -152,13 +152,13 @@ func entryCreateTimeMillis(e *model.ProcessCacheEntry) uint64 {
 // be compared (e.g. private cgroupns without a recognized container ID), fall back to verifying
 // against the cached/reported process creation time.
 func procMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, expectedCreateTime uint64, sameCGroupNS bool) bool {
-	if info.containerID != "" && target.containerID != "" {
+	if info.containerID != "" {
 		return info.containerID == target.containerID
 	}
 	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
 		return info.cgroupID == target.cgroupID
 	}
-	if info.containerID != "" || (sameCGroupNS && info.cgroupID != "") {
+	if sameCGroupNS && info.cgroupID != "" {
 		return false
 	}
 	return expectedCreateTime != 0 && createTimeMatches(expectedCreateTime, info.createdAt)
@@ -170,13 +170,13 @@ func procMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, expected
 // is deferred to kill time where tracerMatchesTarget compares against the agent-observed
 // workload cgroup.
 func tracerMatchesHelloScope(info ebpflessProcInfo, target ebpflessKillScope, sameCGroupNS bool) bool {
-	if info.containerID != "" && target.containerID != "" {
+	if info.containerID != "" {
 		return info.containerID == target.containerID
 	}
 	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
 		return info.cgroupID == target.cgroupID
 	}
-	return !sameCGroupNS && info.containerID == "" && info.cgroupID != ""
+	return !sameCGroupNS && info.cgroupID != ""
 }
 
 // tracerMatchesTarget verifies that the live process read from procfs actually belongs
@@ -185,13 +185,13 @@ func tracerMatchesHelloScope(info ebpflessProcInfo, target ebpflessKillScope, sa
 // never falls back to create-time matching alone, because HelloMsg.PID is client-supplied
 // and its create time would otherwise match an arbitrary sibling process.
 func tracerMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, sameCGroupNS bool) bool {
-	if info.containerID != "" && target.containerID != "" {
+	if info.containerID != "" {
 		return info.containerID == target.containerID
 	}
 	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
 		return info.cgroupID == target.cgroupID
 	}
-	if !sameCGroupNS && info.containerID == "" && target.observedCGroupID != "" && info.cgroupID != "" {
+	if !sameCGroupNS && target.observedCGroupID != "" && info.cgroupID != "" {
 		return info.cgroupID == target.observedCGroupID
 	}
 	return false

@@ -1605,7 +1605,7 @@ func TestProcessKillerEBPFLessTracerFallbackRejectsSiblingPID(t *testing.T) {
 		})
 	})
 
-	t.Run("tracerMatchesTarget_different_cgroup_ns_rejects_containerized_proc_for_non_container_target", func(t *testing.T) {
+	t.Run("containerized_proc_rejected_for_non_container_target_regardless_of_cgroup_ns", func(t *testing.T) {
 		info := ebpflessProcInfo{
 			createdAt:   baseMs,
 			containerID: "ctr-2",
@@ -1615,9 +1615,13 @@ func TestProcessKillerEBPFLessTracerFallbackRejectsSiblingPID(t *testing.T) {
 			nsID:             42,
 			cgroupNSID:       88,
 			containerID:      "",
-			cgroupID:         "/app.service",
+			cgroupID:         "/system.slice/app.service",
 			observedCGroupID: "/system.slice/app.service",
 		}
-		assert.False(t, tracerMatchesTarget(info, target, false))
+		for _, sameCGroupNS := range []bool{true, false} {
+			assert.False(t, procMatchesTarget(info, target, baseMs, sameCGroupNS), "sameCGroupNS=%v", sameCGroupNS)
+			assert.False(t, tracerMatchesHelloScope(info, target, sameCGroupNS), "sameCGroupNS=%v", sameCGroupNS)
+			assert.False(t, tracerMatchesTarget(info, target, sameCGroupNS), "sameCGroupNS=%v", sameCGroupNS)
+		}
 	})
 }
