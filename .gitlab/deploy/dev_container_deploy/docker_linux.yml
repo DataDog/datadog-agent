@@ -313,15 +313,6 @@ dev_deploy-host-profiler-devtest:
     UPSTREAM_PROJECT_NAME: ddot-ebpf-dev
     UPSTREAM_COMMIT_SHA: $CI_COMMIT_SHA
 
-deploy_host_profiler_to_reliability_env_nightly:
-  extends: .trigger_relenv_base
-  rules:
-    # Only trigger if the pipeline was triggered by conductor on main in a nightly bucket branch
-    - if: $DDR_WORKFLOW_ID != null && $CI_COMMIT_BRANCH == "main" && ($BUCKET_BRANCH == "nightly" || $BUCKET_BRANCH == "oldnightly")
-      when: always
-  needs:
-    - dev_nightly-host-profiler-standalone
-
 deploy_host_profiler_to_reliability_env_devtest:
   extends: .trigger_relenv_base
   rules:
