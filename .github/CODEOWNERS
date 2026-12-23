@@ -135,6 +135,7 @@
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/upgrade-python-patch-version.yml  @DataDog/agent-integrations @DataDog/agent-devx
 /.github/workflows/buildimages-update.yml            @DataDog/agent-build @DataDog/agent-runtimes @DataDog/agent-devx
+/.github/workflows/update-renovate-base-branches.yml @DataDog/agent-build
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
 /.github/workflows/update-kubernetes-versions.yml    @DataDog/container-integrations @DataDog/agent-devx
 /.github/workflows/update-changelog.yml              @DataDog/agent-delivery @DataDog/agent-devx
@@ -778,6 +779,7 @@
 /pkg/collector/corechecks/gpu/                                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/network-device-monitoring-integrations
 /pkg/collector/corechecks/network-devices/                            @DataDog/network-device-monitoring-integrations
+/pkg/collector/corechecks/network-devices/gnmi/                       @DataDog/network-device-monitoring-core
 /pkg/collector/corechecks/orchestrator/                               @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/orchestrator/ecs/                           @DataDog/ecs-experiences
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes

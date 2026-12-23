@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -687,6 +688,84 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			assert.Contains(t, err.Error(), "access_token")
 			assert.NotContains(t, err.Error(), "sealed-access-token")
 			assert.Nil(t, credentials)
+		})
+	}
+}
+
+func TestCredentialFileErrors(t *testing.T) {
+	writeFile := func(t *testing.T, data []byte, mode os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "sensitive-name.json")
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		require.NoError(t, os.Chmod(path, mode))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		return path
+	}
+	var skipPermission string
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		skipPermission = "file permissions are not enforced here"
+	}
+
+	tests := []struct {
+		name string
+		skip string
+		path func(t *testing.T) string
+	}{
+		{name: "empty path", path: func(*testing.T) string { return "" }},
+		{name: "not found", path: func(t *testing.T) string { return filepath.Join(t.TempDir(), "sensitive-name.json") }},
+		{name: "permission denied", skip: skipPermission, path: func(t *testing.T) string { return writeFile(t, []byte("{}"), 0) }},
+		{name: "empty file", path: func(t *testing.T) string { return writeFile(t, nil, 0o600) }},
+		{name: "too large", path: func(t *testing.T) string { return writeFile(t, make([]byte, maxCredentialsFileSize+1), 0o600) }},
+	}
+	tokenKinds := []struct {
+		name  string
+		token func(path string) *privateactionspb.ConnectionToken
+	}{
+		{name: "file secret", token: func(path string) *privateactionspb.ConnectionToken {
+			return privateconnection.NewFileSecretToken([]string{privateconnection.RootTokenGroupName, "token"}, path)
+		}},
+		{name: "yaml file", token: func(path string) *privateactionspb.ConnectionToken {
+			return privateconnection.NewYamlFileToken([]string{privateconnection.RootTokenGroupName, "token"}, path)
+		}},
+	}
+
+	resolver, err := NewPrivateCredentialResolver(nil, nil)
+	require.NoError(t, err)
+	for _, tt := range tests {
+		for _, kind := range tokenKinds {
+			t.Run(tt.name+"/"+kind.name, func(t *testing.T) {
+				if tt.skip != "" {
+					t.Skip(tt.skip)
+				}
+				_, err := resolver.ResolveCredentials(context.Background(), credentialTask(tokenAuthConnection(kind.token(tt.path(t))), types.Attributes{}))
+				require.EqualError(t, err, errCredentialsFile.Error())
+			})
+		}
+	}
+}
+
+func TestCredentialFileContentIsNotLeakedInErrors(t *testing.T) {
+	const secret = "sensitive-marker"
+	tests := []struct {
+		name     string
+		contents string
+	}{
+		{name: "invalid JSON", contents: secret},
+		{name: "truncated JSON", contents: `{"auth_type":"Token Auth","credentials":["` + secret + `"`},
+		{name: "unsupported auth_type", contents: `{"auth_type":"` + secret + `","credentials":[]}`},
+	}
+
+	resolver, err := NewPrivateCredentialResolver(nil, nil)
+	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "credentials.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.contents), 0o600))
+			token := privateconnection.NewFileSecretToken([]string{privateconnection.RootTokenGroupName, "token"}, path)
+
+			_, err := resolver.ResolveCredentials(context.Background(), credentialTask(tokenAuthConnection(token), types.Attributes{}))
+
+			require.EqualError(t, err, errCredentialsFile.Error())
 		})
 	}
 }
