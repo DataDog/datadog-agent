@@ -1067,7 +1067,14 @@ func (tm *testModule) startTracing() (*tracePipeLogger, error) {
 }
 
 func (tm *testModule) validateAbnormalPaths() {
-	assert.Zero(tm.t, tm.statsdClient.Get("datadog.runtime_security.rules.rate_limiter.allow:rule_id:abnormal_path"), "abnormal error detected")
+	count := tm.statsdClient.Get("datadog.runtime_security.rules.rate_limiter.allow:rule_id:abnormal_path")
+	if count != 0 && tm.msgSender != nil {
+		if msg := tm.msgSender.getMsg(events.AbnormalPathRuleID); msg != nil {
+			assert.Zero(tm.t, count, "abnormal error detected: %s", string(msg.Data))
+			return
+		}
+	}
+	assert.Zero(tm.t, count, "abnormal error detected")
 }
 
 func (tm *testModule) validateSyscallsInFlight() {

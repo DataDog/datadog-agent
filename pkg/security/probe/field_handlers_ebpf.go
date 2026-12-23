@@ -98,7 +98,7 @@ func (fh *EBPFFieldHandlers) ResolveProcessCacheEntryFromPID(pid uint32) *model.
 // ResolveFilePath resolves the inode to a full path
 func (fh *EBPFFieldHandlers) ResolveFilePath(ev *model.Event, f *model.FileEvent) string {
 	if !f.IsPathnameStrResolved && len(f.PathnameStr) == 0 {
-		if isFailedSyscallNullFile(ev, f) {
+		if isFailedSyscallUnresolvedFile(ev, f) {
 			f.SetPathnameStr("")
 			return f.PathnameStr
 		}
@@ -125,7 +125,7 @@ func (fh *EBPFFieldHandlers) ResolveFileBasename(_ *model.Event, f *model.FileEv
 	if !f.IsBasenameStrResolved && len(f.BasenameStr) == 0 {
 		if f.PathnameStr != "" {
 			f.SetBasenameStr(path.Base(f.PathnameStr))
-		} else if f.PathKey.IsNull() {
+		} else if f.PathKey.Inode == 0 {
 			f.SetBasenameStr("")
 		} else if fh.resolvers != nil && fh.resolvers.PathResolver != nil {
 			if basename := fh.resolvers.PathResolver.ResolveBasename(&f.FileFields); basename != "" {
@@ -143,7 +143,7 @@ func (fh *EBPFFieldHandlers) ResolveFileFilesystem(ev *model.Event, f *model.Fil
 	if f.Filesystem == "" {
 		if f.IsFileless() {
 			f.Filesystem = model.TmpFS
-		} else if isFailedSyscallNullFile(ev, f) {
+		} else if f.PathKey.MountID == 0 && isFailedSyscallUnresolvedFile(ev, f) {
 			f.Filesystem = model.UnknownFS
 		} else {
 			fs, err := fh.resolvers.MountResolver.ResolveFilesystem(f.FileFields.MountID, ev.PIDContext.Pid)
@@ -156,8 +156,8 @@ func (fh *EBPFFieldHandlers) ResolveFileFilesystem(ev *model.Event, f *model.Fil
 	return f.Filesystem
 }
 
-func isFailedSyscallNullFile(ev *model.Event, f *model.FileEvent) bool {
-	if ev == nil || !f.PathKey.IsNull() {
+func isFailedSyscallUnresolvedFile(ev *model.Event, f *model.FileEvent) bool {
+	if ev == nil || f.PathKey.Inode != 0 {
 		return false
 	}
 	switch ev.GetEventType() {
@@ -677,7 +677,7 @@ func (fh *EBPFFieldHandlers) ResolveFileMetadata(event *model.Event) *model.File
 		}
 		metadata, err := fh.resolvers.FileMetadataResolver.ResolveFileMetadata(event, &event.Exec.Process.FileEvent)
 		if err != nil || metadata == nil {
-			seclog.Errorf("failed to resolve exec binary metadata: %s", err)
+			seclog.Debugf("failed to resolve exec binary metadata: %s", err)
 			return nil
 		}
 		event.Exec.FileMetadata = *metadata

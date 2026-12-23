@@ -34,10 +34,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
+	"github.com/DataDog/datadog-agent/pkg/security/events"
 	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dentry"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/hash"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
@@ -1490,4 +1492,98 @@ func TestResolveFailedSyscallNullFile(t *testing.T) {
 		assert.ErrorAs(t, ev.ProcessContext.Process.FileEvent.PathResolutionError, &critical)
 		assert.ErrorAs(t, ev.Error, &critical)
 	})
+
+	t.Run("failed unlink with mount id set and zero inode does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		require.NoError(t, fh.resolvers.MountResolver.Insert(model.Mount{
+			MountID:       49,
+			FSType:        "ext4",
+			MountPointStr: "/",
+			Path:          "/",
+			RootStr:       "/",
+			Origin:        model.MountOriginProcfs,
+		}))
+
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileUnlinkEventType)
+		ev.Unlink.Retval = -int64(unix.EACCES)
+		ev.Unlink.File.PathKey = model.PathKey{MountID: 49, Inode: 0}
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Unlink.File))
+		assert.True(t, ev.Unlink.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.Unlink.File))
+		assert.Equal(t, "ext4", fh.ResolveFileFilesystem(ev, &ev.Unlink.File))
+		assert.NoError(t, ev.Unlink.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+}
+
+func TestProcessEventTransientMountError(t *testing.T) {
+	cfg := &config.Config{
+		Probe:           &pconfig.Config{},
+		RuntimeSecurity: &config.RuntimeSecurityConfig{InternalMonitoringEnabled: true},
+	}
+	handler := &recordingCustomEventHandler{}
+	baseProbe := &Probe{Config: cfg}
+	require.NoError(t, baseProbe.AddCustomEventHandler(handler))
+
+	ep := &EBPFProbe{
+		probe:  baseProbe,
+		config: cfg,
+	}
+	monitors := NewEBPFMonitors(ep)
+
+	for _, tc := range []struct {
+		name         string
+		err          error
+		wantAbnormal bool
+	}{
+		{
+			name: "exited process during procfs sync",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("failed to resolve exec path: %w", &path.ErrPathResolution{
+					Err: fmt.Errorf("mount path resolution failed: %w", os.ErrNotExist),
+				}),
+			},
+			wantAbnormal: false,
+		},
+		{
+			name: "already unmounted mount",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("mount path resolution failed: %w", &mount.ErrMountNotFound{MountID: 396}),
+			},
+			wantAbnormal: false,
+		},
+		{
+			name: "missing dentry key",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("dentry resolution failed: %w", dentry.ErrDentryPathKeyNotFound{
+					PathKey: model.PathKey{MountID: 25, Inode: 42},
+				}),
+			},
+			wantAbnormal: true,
+		},
+		{
+			name: "truncated parents",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("dentry resolution failed: %w", dentry.ErrTruncatedParents{
+					PathKey: model.PathKey{MountID: 25, Inode: 42},
+				}),
+			},
+			wantAbnormal: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler.ruleIDs = nil
+			ev := model.NewFakeEvent()
+			ev.Error = tc.err
+			monitors.ProcessEvent(ev, nil)
+			if tc.wantAbnormal {
+				assert.Equal(t, []string{events.AbnormalPathRuleID}, handler.ruleIDs)
+			} else {
+				assert.Empty(t, handler.ruleIDs)
+			}
+		})
+	}
 }
