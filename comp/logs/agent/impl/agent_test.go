@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/atomic"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	configComponent "github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
@@ -50,10 +51,12 @@ import (
 	integrationsimpl "github.com/DataDog/datadog-agent/comp/logs/integrations/impl"
 	inventoryagent "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
 	inventoryagentmock "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/mock"
+	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	compressionfx "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/schedulers"
 	"github.com/DataDog/datadog-agent/pkg/logs/service"
@@ -531,8 +534,8 @@ type testAgentDeps struct {
 	IntakeRouting      intakerouting.Component
 }
 
-func (suite *AgentTestSuite) createDeps() Requires {
-	d := fxutil.Test[testAgentDeps](suite.T(),
+func (suite *AgentTestSuite) depOptions() []fx.Option {
+	return []fx.Option{
 		fx.Provide(func() log.Component { return logmock.New(suite.T()) }),
 		fx.Provide(func() configComponent.Component {
 			return configComponent.NewMockWithOverrides(suite.T(), suite.configOverrides)
@@ -548,7 +551,11 @@ func (suite *AgentTestSuite) createDeps() Requires {
 		auditorfx.Module(),
 		fxutil.ProvideComponentConstructor(kubehealthmock.NewProvides),
 		intakeroutingmock.Module(),
-	)
+	}
+}
+
+func (suite *AgentTestSuite) createDeps() Requires {
+	d := fxutil.Test[testAgentDeps](suite.T(), suite.depOptions()...)
 	return Requires{
 		Lc:                 d.Lc,
 		Log:                d.Log,
@@ -563,6 +570,52 @@ func (suite *AgentTestSuite) createDeps() Requires {
 		Secrets:            d.Secrets,
 		IntakeRouting:      d.IntakeRouting,
 	}
+}
+
+func (suite *AgentTestSuite) TestQuotaRCListenerRegistration() {
+	for _, tt := range []struct {
+		name       string
+		logs       bool
+		quota      bool
+		registered bool
+	}{
+		{name: "both disabled"},
+		{name: "logs only", logs: true},
+		{name: "quota only", quota: true},
+		{name: "both enabled", logs: true, quota: true, registered: true},
+	} {
+		suite.Run(tt.name, func() {
+			suite.configOverrides["logs_enabled"] = tt.logs
+			suite.configOverrides[quotaEnabledKey] = tt.quota
+			var deps struct {
+				fx.In
+				Listeners []rctypes.RCListener `group:"rCListener"`
+			}
+			// The graph is built but never started, so the logs agent does not run.
+			opts := append(suite.depOptions(),
+				fxutil.FxAgentBase(),
+				fx.Supply(fx.Annotate(suite.T(), fx.As(new(testing.TB)))),
+				fxutil.ProvideComponentConstructor(NewComponent),
+				fx.Populate(&deps),
+			)
+			fxtest.New(suite.T(), opts...)
+
+			registered := 0
+			for _, l := range deps.Listeners {
+				if l[data.ProductAgentQuotasLogs] != nil {
+					registered++
+				}
+			}
+			suite.Equal(boolToInt(tt.registered), registered)
+		})
+	}
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func TestAgentTestSuite(t *testing.T) {
