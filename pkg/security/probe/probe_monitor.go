@@ -85,7 +85,7 @@ func (m *EBPFMonitors) Init() error {
 		}
 	}
 
-	m.eventSampleMonitor, err = eventsample.NewEventSampleMonitor(p.Manager.Get(), p.statsdClient)
+	m.eventSampleMonitor, err = eventsample.NewEventSampleMonitor(p.Manager.Get(), p.Erpc, p.statsdClient, p.useRingBuffers)
 	if err != nil {
 		return fmt.Errorf("couldn't create the event sample monitor: %w", err)
 	}

@@ -62,7 +62,7 @@ BPF_HASH_MAP(netdevice_lookup_cache, u64, struct device_ifindex_t, 1024)
 BPF_HASH_MAP(fd_link_pid, u8, u32, 1)
 BPF_HASH_MAP(security_profiles, u64, struct security_profile_t, 1) // max entries will be overriden at runtime
 BPF_HASH_MAP(secprofs_syscalls, u64, struct security_profile_syscalls_t, 1) // max entries will be overriden at runtime
-BPF_LRU_MAP(excluded_cgroups, u64, u8, 1) // host/systemd cgroup inodes the v2 syscall sampler skips; populated by userspace; max entries overridden at runtime
+BPF_LRU_MAP(excluded_cgroups, u64, u8, 1) // cgroup inodes skipped by event samplers (enum excluded_cgroup_flags); max entries overridden at runtime
 BPF_HASH_MAP(auid_approvers, u32, struct event_mask_filter_t, 128)
 BPF_HASH_MAP(auid_range_approvers, u32, struct u32_range_filter_t, EVENT_MAX)
 BPF_HASH_MAP(basename_approvers, struct basename_t, struct event_mask_filter_t, 1) // max entries updated at runtime; preallocated (written only from userspace)
@@ -113,15 +113,15 @@ BPF_LRU_MAP(capabilities_usage, struct capabilities_usage_key_t, struct capabili
 BPF_LRU_MAP(syscall_usage, u32, struct syscall_usage_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(sock_cookie_pid, u64, u32, 1); // max entries will be overridden at runtime
 BPF_LRU_MAP(memfd_tracking, struct memfd_key_t, u32, 1024)
+BPF_LRU_MAP(open_samples, struct process_path_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(pid_path_keys, u32, struct path_key_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(bind_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(connect_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
 
 BPF_LRU_MAP_FLAGS(tasks_in_coredump, u64, u8, 64, BPF_F_NO_COMMON_LRU)
 BPF_LRU_MAP_FLAGS(syscalls, u64, struct syscall_cache_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime. Will be changed to BPF_TASK_STORAGE_MAP if USE_SYSCALL_TASK_STORAGE is set to 1 at runtime
 BPF_LRU_MAP_FLAGS(pathnames, struct path_key_t, struct path_leaf_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime
 BPF_LRU_MAP_FLAGS(capabilities_contexts, u32, struct capabilities_context_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime. Will be changed to BPF_TASK_STORAGE_MAP if USE_SYSCALL_TASK_STORAGE is set to 1 at runtime
-BPF_LRU_MAP_FLAGS(open_samples, struct process_path_key_t, struct sample_entry_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime
-BPF_LRU_MAP_FLAGS(pid_path_keys, u32, struct path_key_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime
-BPF_LRU_MAP_FLAGS(bind_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime
-BPF_LRU_MAP_FLAGS(connect_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime
 BPF_SK_MAP(sk_storage_meta, struct sock_meta_t, BPF_F_NO_PREALLOC);
 // sk_storage_pid stores the pid owning a socket, used for TC pid resolution through bpf_sk_lookup.
 // BPF_F_CLONE allows the storage entry to be cloned when a socket is cloned.

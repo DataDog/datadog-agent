@@ -69,6 +69,24 @@ static __always_inline struct proc_cache_t *get_proc_cache(u32 tgid) {
     return get_proc_from_cookie(pid_entry->cookie);
 }
 
+static __attribute__((always_inline)) void refresh_syscall_usage_cgroup(u32 tgid, u64 cgroup_id) {
+    struct syscall_usage_t *usage = bpf_map_lookup_elem(&syscall_usage, &tgid);
+    if (!usage) {
+        return;
+    }
+    u8 excluded = bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id) != NULL ? 1 : 0;
+    if (usage->excluded == excluded) {
+        return;
+    }
+    if (!excluded) {
+        bpf_map_delete_elem(&syscall_usage, &tgid);
+        return;
+    }
+    __builtin_memset(usage->period, 0, sizeof(usage->period));
+    usage->new_syscalls = 0;
+    usage->excluded = 1;
+}
+
 // update_proc_cache_cgroup refreshes the cached cgroup inode of the current task inline,
 // for hook points that cannot use the tail-call variant because they already chain to a
 // different tail call (e.g. resolve_dentry).
@@ -77,8 +95,9 @@ static __attribute__((always_inline)) void update_proc_cache_cgroup() {
     if (cgroup_id) {
         u32 pid = bpf_get_current_pid_tgid() >> 32;
         struct proc_cache_t *entry = get_proc_cache(pid);
-        if (entry) {
+        if (entry && entry->cgroup.path_key.ino != cgroup_id) {
             entry->cgroup.path_key.ino = cgroup_id;
+            refresh_syscall_usage_cgroup(pid, cgroup_id);
         }
     }
 }

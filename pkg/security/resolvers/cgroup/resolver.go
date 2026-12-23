@@ -167,6 +167,7 @@ func (cr *Resolver) finalizeCacheEntry(cacheEntry *cgroupModel.CacheEntry) bool 
 
 func (cr *Resolver) addPathKey(cacheEntry *cgroupModel.CacheEntry, inode uint64) {
 	if inode != 0 && inode != cacheEntry.GetCGroupInode() {
+		cacheEntry.AddCGroupInode(inode)
 		inodes := cr.extraPathKeys[cacheEntry]
 		if !slices.Contains(inodes, inode) {
 			cr.extraPathKeys[cacheEntry] = append(inodes, inode)
@@ -185,6 +186,7 @@ func (cr *Resolver) removePathKeys(cacheEntry *cgroupModel.CacheEntry) {
 }
 
 func (cr *Resolver) hasRemainingPathKey(cacheEntry *cgroupModel.CacheEntry, evictedInode uint64) bool {
+	cacheEntry.RemoveCGroupInode(evictedInode)
 	inodes, ok := cr.extraPathKeys[cacheEntry]
 	if !ok {
 		return false
@@ -720,6 +722,34 @@ func (cr *Resolver) GetContainerPIDs(id containerutils.ContainerID) []uint32 {
 		pids = append(pids, entry.GetPIDs()...)
 	}
 	return pids
+}
+
+// GetWorkloadCGroupInodes returns all cgroup inodes associated with cgce and, for container
+// workloads, any sibling live cgroups sharing its container ID.
+func (cr *Resolver) GetWorkloadCGroupInodes(cgce *cgroupModel.CacheEntry) []uint64 {
+	if cgce == nil {
+		return nil
+	}
+	containerID := cgce.GetContainerID()
+	if containerID == "" {
+		return cgce.GetCGroupInodes()
+	}
+
+	cr.Lock()
+	defer cr.Unlock()
+
+	inodes := cgce.GetCGroupInodes()
+	for _, entry := range cr.containerCGroups[containerID] {
+		if entry == cgce || entry.IsDeleted() {
+			continue
+		}
+		for _, inode := range entry.GetCGroupInodes() {
+			if !slices.Contains(inodes, inode) {
+				inodes = append(inodes, inode)
+			}
+		}
+	}
+	return inodes
 }
 
 // DelPID removes a PID from the cgroup resolver

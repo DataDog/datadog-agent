@@ -739,6 +739,41 @@ func TestSyncOrDeleteCacheEntrySkipsPIDTrackedInOtherEntry(t *testing.T) {
 	mockFS.AssertExpectations(t)
 }
 
+func TestGetWorkloadCGroupInodes(t *testing.T) {
+	mockFS := &MockCGroupFS{}
+	resolver, err := NewResolver(nil, mockFS, nil)
+	require.NoError(t, err)
+
+	var deletedInodes []uint64
+	require.NoError(t, resolver.RegisterListener(CGroupDeleted, func(cgce *cgroupModel.CacheEntry) {
+		deletedInodes = append(deletedInodes, cgce.GetCGroupInodes()...)
+	}))
+
+	const cid = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
+	primary := resolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + cid),
+		CGroupPathKey: model.PathKey{MountID: 1, Inode: 100},
+		CGroupSource:  model.CGroupSourceEvent,
+	})
+	require.NotNil(t, primary)
+	resolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + cid),
+		CGroupPathKey: model.PathKey{MountID: 2, Inode: 101},
+		CGroupSource:  model.CGroupSourceEvent,
+	})
+	sub := resolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + cid + "/sub"),
+		CGroupPathKey: model.PathKey{MountID: 1, Inode: 102},
+		CGroupSource:  model.CGroupSourceEvent,
+	})
+	require.NotNil(t, sub)
+
+	assert.ElementsMatch(t, []uint64{100, 101, 102}, resolver.GetWorkloadCGroupInodes(primary))
+
+	resolver.Delete(100)
+	assert.ElementsMatch(t, []uint64{100, 101}, deletedInodes)
+}
+
 func BenchmarkAddDelPIDNearCapacity(b *testing.B) {
 	mockFS := &MockCGroupFS{}
 	resolver, err := NewResolver(nil, mockFS, nil)

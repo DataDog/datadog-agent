@@ -9,6 +9,7 @@
 package model
 
 import (
+	"slices"
 	"sync"
 
 	"go.uber.org/atomic"
@@ -25,8 +26,9 @@ type CacheEntry struct {
 	cgroupContext    model.CGroupContext
 	containerContext model.ContainerContext
 
-	deleted atomic.Bool
-	pids    map[uint32]bool
+	deleted     atomic.Bool
+	pids        map[uint32]bool
+	extraInodes []uint64
 }
 
 // NewCacheEntry returns a new instance of a CacheEntry
@@ -80,6 +82,38 @@ func (cgce *CacheEntry) GetContainerID() containerutils.ContainerID {
 // GetCGroupInode returns the inode of the cgroup path key
 func (cgce *CacheEntry) GetCGroupInode() uint64 {
 	return cgce.cgroupContext.CGroupPathKey.Inode
+}
+
+// AddCGroupInode records an additional cgroup inode sharing this entry's cgroup path
+func (cgce *CacheEntry) AddCGroupInode(inode uint64) {
+	if inode == 0 || inode == cgce.GetCGroupInode() {
+		return
+	}
+	cgce.lock.Lock()
+	defer cgce.lock.Unlock()
+	if !slices.Contains(cgce.extraInodes, inode) {
+		cgce.extraInodes = append(cgce.extraInodes, inode)
+	}
+}
+
+// RemoveCGroupInode removes an additional cgroup inode when evicted from the path-key cache
+func (cgce *CacheEntry) RemoveCGroupInode(inode uint64) {
+	cgce.lock.Lock()
+	defer cgce.lock.Unlock()
+	cgce.extraInodes = slices.DeleteFunc(cgce.extraInodes, func(v uint64) bool {
+		return v == inode
+	})
+}
+
+// GetCGroupInodes returns all cgroup inodes associated with this cache entry
+func (cgce *CacheEntry) GetCGroupInodes() []uint64 {
+	cgce.lock.RLock()
+	defer cgce.lock.RUnlock()
+	inodes := make([]uint64, 0, 1+len(cgce.extraInodes))
+	if primary := cgce.cgroupContext.CGroupPathKey.Inode; primary != 0 {
+		inodes = append(inodes, primary)
+	}
+	return append(inodes, cgce.extraInodes...)
 }
 
 // IsCGroupContextResolved returns whether the cgroup context is resolved

@@ -21,6 +21,7 @@ import (
 	"path"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func formatOptBool(v *bool) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatBool(*v)
+}
+
+func formatOptInt(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
+}
 
 // ActionMessage is used to send a message from an action function to its callback
 type ActionMessage int
@@ -801,6 +816,14 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		}
 	}
 
+	hasEventSamplingOverrides := opts.eventSamplingOpenRateUnlimited ||
+		opts.eventSamplingOpenEnabled != nil ||
+		opts.eventSamplingConnectEnabled != nil ||
+		opts.eventSamplingBindEnabled != nil ||
+		opts.eventSamplingBindRate != nil ||
+		opts.eventSamplingBindThreshold != nil ||
+		opts.eventSamplingDynamicEnabled != nil
+
 	buffer := new(bytes.Buffer)
 	if err := tmpl.Execute(buffer, map[string]interface{}{
 		"TestPoliciesDir":                         cfgDir,
@@ -822,6 +845,14 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"ProfilingStartupDelay":                   opts.profilingStartupDelay,
 		"ProfileReportingWaitPersistence":         opts.profileReportingWaitPersistence,
 		"EventSamplingOpenRateUnlimited":          opts.eventSamplingOpenRateUnlimited,
+		"EventSamplingOpenEnabled":                formatOptBool(opts.eventSamplingOpenEnabled),
+		"EventSamplingConnectEnabled":             formatOptBool(opts.eventSamplingConnectEnabled),
+		"EventSamplingBindEnabled":                formatOptBool(opts.eventSamplingBindEnabled),
+		"EventSamplingBindRate":                   formatOptInt(opts.eventSamplingBindRate),
+		"EventSamplingBindThreshold":              formatOptInt(opts.eventSamplingBindThreshold),
+		"EventSamplingDynamicEnabled":             formatOptBool(opts.eventSamplingDynamicEnabled),
+		"HasEventSamplingOverrides":               hasEventSamplingOverrides,
+		"EventStreamBufferSize":                   opts.eventStreamBufferSize,
 		"DisableEventSampling":                    opts.disableEventSampling,
 		"ErpcDentryResolutionEnabled":             erpcDentryResolutionEnabled,
 		"MapDentryResolutionEnabled":              mapDentryResolutionEnabled,

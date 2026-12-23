@@ -93,6 +93,27 @@ int test_syscall_usage_excluded() {
     assert_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "syscall recorded for an excluded process");
     assert_zero(usage->new_syscalls, "syscall flagged as new for an excluded process");
 
+    u64 container_cgroup_id = 4242;
+    refresh_syscall_usage_cgroup(tgid, container_cgroup_id);
+    assert_null(bpf_map_lookup_elem(&syscall_usage, &tgid), "excluded usage not reset on migration to allowed cgroup");
+
+    bpf_map_delete_elem(&excluded_cgroups, &cgroup_id);
+    record_syscall_usage(tgid, SYSCALL_USAGE_TEST_SYSCALL);
+    usage = bpf_map_lookup_elem(&syscall_usage, &tgid);
+    assert_not_null(usage, "usage not recreated after migration to allowed cgroup");
+    assert_zero(usage->excluded, "migrated container cgroup remained excluded");
+    assert_not_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "syscall not recorded after cgroup migration");
+
+    u64 sub_cgroup_id = 4243;
+    refresh_syscall_usage_cgroup(tgid, sub_cgroup_id);
+    assert_not_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "intra-container cgroup move dropped period");
+
+    bpf_map_update_elem(&excluded_cgroups, &cgroup_id, &excluded, BPF_ANY);
+    refresh_syscall_usage_cgroup(tgid, cgroup_id);
+    assert_not_zero(usage->excluded, "migrated back to excluded cgroup not marked excluded");
+    assert_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "excluded migration kept pending syscalls");
+    assert_zero(usage->new_syscalls, "excluded migration kept new_syscalls flag");
+
     return 1;
 }
 

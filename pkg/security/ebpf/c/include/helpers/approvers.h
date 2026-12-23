@@ -3,6 +3,7 @@
 
 #include "constants/offsets/filesystem.h"
 #include "constants/enums.h"
+#include "helpers/process.h"
 #include "maps.h"
 #include "rate_limiter.h"
 
@@ -89,7 +90,8 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
 
         if (ring_buffer_size > 0) {
             u64 usage = bpf_ringbuf_query(&events, 0);
-            u8 pressure_pct = (u8)(usage * 100 / ring_buffer_size);
+            u64 raw_pct = (usage * 100 + ring_buffer_size / 2) / ring_buffer_size;
+            u8 pressure_pct = raw_pct > 100 ? 100 : (u8)raw_pct;
             u8 allowed = 0;
 
             if (pressure_pct < threshold) {
@@ -152,6 +154,37 @@ static u32 __attribute__((always_inline)) get_connect_tgid(struct syscall_cache_
     return get_net_syscall_tgid(syscall->connect.pid_tgid);
 }
 
+static u64 __attribute__((always_inline)) resolve_sample_cgroup_id(u32 pid, u64 syscall_pid_tgid) {
+    // When syscall_pid_tgid is set, an io_uring worker executes the request on behalf of
+    // another process, so current's cgroup is the worker's rather than the submitter's.
+    u64 cgroup_id = syscall_pid_tgid == 0 ? get_current_cgroup_id() : 0;
+    if (cgroup_id == 0) {
+        cgroup_id = get_cgroup_id(pid);
+    }
+    return cgroup_id;
+}
+
+static bool __attribute__((always_inline)) is_cgroup_excluded_by_mask(u32 pid, u64 syscall_pid_tgid, u8 mask) {
+    if (mask == 0) {
+        return false;
+    }
+
+    u64 cgroup_id = resolve_sample_cgroup_id(pid, syscall_pid_tgid);
+    if (cgroup_id == 0) {
+        return false;
+    }
+
+    u8 *excluded = bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id);
+    return excluded != NULL && (*excluded & mask) != 0;
+}
+
+static bool __attribute__((always_inline)) is_open_sample_cgroup_excluded(u32 pid, u64 syscall_pid_tgid) {
+    u64 sbom_open_usage_mask = 0;
+    LOAD_CONSTANT("sbom_open_usage_mask", sbom_open_usage_mask);
+    u8 mask = (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE) & ~(u8)sbom_open_usage_mask;
+    return is_cgroup_excluded_by_mask(pid, syscall_pid_tgid, mask);
+}
+
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
 // first hit is sampled, later hits only emit a refresh heartbeat.
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(
@@ -177,7 +210,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     }
 
     u32 pid = get_net_syscall_tgid(syscall_pid_tgid);
-    if (IS_KERNEL_THREAD(pid)) {
+    if (IS_KERNEL_THREAD(pid) || is_cgroup_excluded_by_mask(pid, syscall_pid_tgid, EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE)) {
         return DISCARDED;
     }
 
@@ -568,7 +601,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
-    u32 pid = bpf_get_current_pid_tgid() >> 32;
+    u64 syscall_pid_tgid = syscall != NULL ? syscall->open.pid_tgid : 0;
+    u32 pid = get_net_syscall_tgid(syscall_pid_tgid);
 
     // ignore kworkers
     if (IS_KERNEL_THREAD(pid)) {
@@ -580,6 +614,10 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
+    if (is_open_sample_cgroup_excluded(pid, syscall_pid_tgid)) {
+        return DISCARDED;
+    }
+
     struct path_key_t *process_path_key = bpf_map_lookup_elem(&pid_path_keys, &pid);
     if (process_path_key == NULL) {
         return DISCARDED;
@@ -587,14 +625,20 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     monitor_event_sample_total(EVENT_OPEN);
 
-    u32 ppid = get_current_ppid();
-
     struct process_path_key_t key = {
-        .ppid = ppid,
         .process_path_key = *process_path_key,
         .file_path_key = file->path_key,
     };
-    bpf_get_current_comm(&key.comm, sizeof(key.comm));
+    if (syscall_pid_tgid != 0 && syscall_pid_tgid != bpf_get_current_pid_tgid()) {
+        key.ppid = pid;
+        struct proc_cache_t *pc = get_proc_cache(pid);
+        if (pc != NULL) {
+            __builtin_memcpy(&key.comm, &pc->entry.comm, sizeof(key.comm));
+        }
+    } else {
+        key.ppid = get_current_ppid();
+        bpf_get_current_comm(&key.comm, sizeof(key.comm));
+    }
 
     u64 now = bpf_ktime_get_ns();
 
