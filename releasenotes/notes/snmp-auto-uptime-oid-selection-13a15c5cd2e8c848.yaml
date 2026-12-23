@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The SNMP integration now automatically probes ``snmpEngineTime`` alongside
+    ``sysUpTime`` and selects the best unwrapped uptime value for
+    ``snmp.sysUpTimeInstance``, preventing false reboot alerts on long-running
+    devices that exceed the 497-day 32-bit ``sysUpTime`` rollover while
+    preserving explicit profile and configuration overrides.
