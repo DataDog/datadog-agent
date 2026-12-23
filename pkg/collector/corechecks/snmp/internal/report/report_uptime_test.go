@@ -8,6 +8,7 @@ package report
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -247,73 +248,149 @@ func TestSelectBestUptime(t *testing.T) {
 		},
 	}
 
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			val, ok := selectBestUptime(tt.values, nil)
+			val, ok := selectBestUptime(tt.values, nil, now)
 			assert.Equal(t, tt.expectedOK, ok)
 			assert.Equal(t, tt.expectedValue, val)
 		})
 	}
 }
 
-func TestSelectBestUptime_EngineRestartAfterWrapPreservesContinuity(t *testing.T) {
+func TestSelectBestUptime_PreservesExactClockOffsetOnEngineRestart(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	state := NewUptimeState()
 
-	// Poll 1: device up ~1,714 days (3 wraps of 2^32 cs = 12884901888 + 1924058112 = 14808960000 cs).
+	// Poll 1: snmpEngineTime is 300s (30,000 cs) ahead of 3*2^32 + sysUpTime due to clock skew.
+	// 3*2^32 + 1924058112 = 14808960000 cs; + 300s = 14808990000 cs (148089900 s).
 	val, ok := selectBestUptime(&valuestore.ResultValueStore{
 		ScalarValues: valuestore.ScalarResultValuesType{
 			checkconfig.SysUpTimeOID:      {Value: float64(1924058112)},
-			checkconfig.SnmpEngineTimeOID: {Value: float64(148089600)},
+			checkconfig.SnmpEngineTimeOID: {Value: float64(148089900)},
 		},
-	}, state)
+	}, state, t0)
 	assert.True(t, ok)
-	assert.Equal(t, float64(14808960000), val)
-	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+	assert.Equal(t, float64(14808990000), val)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS+30000, state.offsetCS)
 
-	// Poll 2: SNMP engine restarts (snmpEngineTime resets to 5s) while sysUpTime advances +15s.
+	// Poll 2 (15s later): SNMP engine restarts to 5s while sysUpTime advances by 15s (1500 cs).
+	// Reported uptime must advance by exactly 15s with zero drop.
 	val, ok = selectBestUptime(&valuestore.ResultValueStore{
 		ScalarValues: valuestore.ScalarResultValuesType{
 			checkconfig.SysUpTimeOID:      {Value: float64(1924059612)},
 			checkconfig.SnmpEngineTimeOID: {Value: float64(5)},
 		},
-	}, state)
+	}, state, t0.Add(15*time.Second))
 	assert.True(t, ok)
-	assert.Equal(t, float64(14808961500), val)
+	assert.Equal(t, float64(14808991500), val)
+}
 
-	// Poll 3: sysUpTime approaches 2^32 while snmpEngineTime is still behind from the engine restart.
-	val, ok = selectBestUptime(&valuestore.ResultValueStore{
-		ScalarValues: valuestore.ScalarResultValuesType{
-			checkconfig.SysUpTimeOID:      {Value: float64(4294967000)},
-			checkconfig.SnmpEngineTimeOID: {Value: float64(100000)},
-		},
-	}, state)
-	assert.True(t, ok)
-	assert.Equal(t, 3*sysUpTimeWrapPeriodCS+4294967000, val)
+func TestSelectBestUptime_NearBoundaryRebootAndGenuineWrap(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	// Poll 4: sysUpTime naturally rolls over past 2^32 while snmpEngineTime (100015s > 12.04s)
-	// is still smaller than the true wrapped uptime.
-	val, ok = selectBestUptime(&valuestore.ResultValueStore{
-		ScalarValues: valuestore.ScalarResultValuesType{
-			checkconfig.SysUpTimeOID:      {Value: float64(1204)},
-			checkconfig.SnmpEngineTimeOID: {Value: float64(100015)},
-		},
-	}, state)
-	assert.True(t, ok)
-	assert.Equal(t, 4*sysUpTimeWrapPeriodCS+1204, val)
-	assert.Equal(t, 4*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+	t.Run("real reboot 100s before 2^32 on 15s poll drops cleanly to post-reboot uptime", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: 100s before 2^32 wrap on a wrapped device (3 wraps).
+		prevSys := sysUpTimeWrapPeriodCS - 10000
+		prevEngineSec := (3*sysUpTimeWrapPeriodCS + prevSys) / 100
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: prevSys},
+				checkconfig.SnmpEngineTimeOID: {Value: prevEngineSec},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, prevEngineSec*100, val)
 
-	// Poll 5: sysUpTime continues ticking after rollover; snmpEngineTime is still behind true uptime.
-	val, ok = selectBestUptime(&valuestore.ResultValueStore{
-		ScalarValues: valuestore.ScalarResultValuesType{
-			checkconfig.SysUpTimeOID:      {Value: float64(2704)},
-			checkconfig.SnmpEngineTimeOID: {Value: float64(100030)},
-		},
-	}, state)
-	assert.True(t, ok)
-	assert.Equal(t, 4*sysUpTimeWrapPeriodCS+2704, val)
+		// Poll 2 (15s later): real hardware reboot; both counters return at 12s.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(1200)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(12)},
+			},
+		}, state, t0.Add(15*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, float64(1200), val)
+		assert.Equal(t, float64(0), state.offsetCS)
+	})
+
+	t.Run("real reboot 10s before 2^32 where both counters reset is detected as reboot", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: 10s before 2^32 wrap (so wrapDeltaCS = 10s + 5s = 15s matches elapsed 15s).
+		prevSys := sysUpTimeWrapPeriodCS - 1000
+		prevEngineSec := (3*sysUpTimeWrapPeriodCS + prevSys) / 100
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: prevSys},
+				checkconfig.SnmpEngineTimeOID: {Value: prevEngineSec},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, prevEngineSec*100, val)
+
+		// Poll 2 (15s later): both sysUpTime and snmpEngineTime reset to 5s -> real reboot.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(500)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(5)},
+			},
+		}, state, t0.Add(15*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, float64(500), val)
+		assert.Equal(t, float64(0), state.offsetCS)
+	})
+
+	t.Run("genuine rollover across 2^32 matching elapsed time preserves continuity", func(t *testing.T) {
+		state := NewUptimeState()
+		// Poll 1: wrapped device (~1,714 days).
+		val, ok := selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(1924058112)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(148089600)},
+			},
+		}, state, t0)
+		assert.True(t, ok)
+		assert.Equal(t, float64(14808960000), val)
+
+		// Poll 2: SNMP engine restarted earlier; sysUpTime is 2.96s before 2^32.
+		t1 := t0.Add(274 * 24 * time.Hour)
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(4294967000)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(100000)},
+			},
+		}, state, t1)
+		assert.True(t, ok)
+		assert.Equal(t, 3*sysUpTimeWrapPeriodCS+4294967000, val)
+
+		// Poll 3 (15s later): sysUpTime naturally rolls over to 12.04s (2.96s + 12.04s = 15s)
+		// while snmpEngineTime advances monotonically to 100015s.
+		t2 := t1.Add(15 * time.Second)
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(1204)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(100015)},
+			},
+		}, state, t2)
+		assert.True(t, ok)
+		assert.Equal(t, 4*sysUpTimeWrapPeriodCS+1204, val)
+		assert.Equal(t, 4*sysUpTimeWrapPeriodCS, state.offsetCS)
+
+		// Poll 4 (15s later): sysUpTime continues ticking; snmpEngineTime is still behind true uptime.
+		val, ok = selectBestUptime(&valuestore.ResultValueStore{
+			ScalarValues: valuestore.ScalarResultValuesType{
+				checkconfig.SysUpTimeOID:      {Value: float64(2704)},
+				checkconfig.SnmpEngineTimeOID: {Value: float64(100030)},
+			},
+		}, state, t2.Add(15*time.Second))
+		assert.True(t, ok)
+		assert.Equal(t, 4*sysUpTimeWrapPeriodCS+2704, val)
+	})
 }
 
 func TestSelectBestUptime_RealRebootAfterWrapResetsOffset(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	state := NewUptimeState()
 
 	// Poll 1: wrapped device (~1,714 days).
@@ -322,10 +399,10 @@ func TestSelectBestUptime_RealRebootAfterWrapResetsOffset(t *testing.T) {
 			checkconfig.SysUpTimeOID:      {Value: float64(1924058112)},
 			checkconfig.SnmpEngineTimeOID: {Value: float64(148089600)},
 		},
-	}, state)
+	}, state, t0)
 	assert.True(t, ok)
 	assert.Equal(t, float64(14808960000), val)
-	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.wrapOffsetCS)
+	assert.Equal(t, 3*sysUpTimeWrapPeriodCS, state.offsetCS)
 
 	// Poll 2: real hardware reboot; both sysUpTime and snmpEngineTime reset to 30s.
 	val, ok = selectBestUptime(&valuestore.ResultValueStore{
@@ -333,10 +410,10 @@ func TestSelectBestUptime_RealRebootAfterWrapResetsOffset(t *testing.T) {
 			checkconfig.SysUpTimeOID:      {Value: float64(3000)},
 			checkconfig.SnmpEngineTimeOID: {Value: float64(30)},
 		},
-	}, state)
+	}, state, t0.Add(15*time.Second))
 	assert.True(t, ok)
 	assert.Equal(t, float64(3000), val)
-	assert.Equal(t, float64(0), state.wrapOffsetCS)
+	assert.Equal(t, float64(0), state.offsetCS)
 
 	// Poll 3: normal post-reboot progression.
 	val, ok = selectBestUptime(&valuestore.ResultValueStore{
@@ -344,7 +421,7 @@ func TestSelectBestUptime_RealRebootAfterWrapResetsOffset(t *testing.T) {
 			checkconfig.SysUpTimeOID:      {Value: float64(4500)},
 			checkconfig.SnmpEngineTimeOID: {Value: float64(45)},
 		},
-	}, state)
+	}, state, t0.Add(30*time.Second))
 	assert.True(t, ok)
 	assert.Equal(t, float64(4500), val)
 }

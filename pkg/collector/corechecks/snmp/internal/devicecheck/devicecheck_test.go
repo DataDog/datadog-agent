@@ -1810,6 +1810,51 @@ collect_device_metadata: false
 		require.Error(t, err)
 		assert.Equal(t, []string{checkconfig.SysUpTimeOID, checkconfig.SnmpEngineTimeOID}, deviceCk.profileCache.scalarOIDs)
 	})
+
+	t.Run("does not prune uptime candidates on response-wide SNMP error such as TooBig", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+oid_batch_size: 2
+`)
+
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, []byte(""), nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		unknownSysObjPacket := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{Name: "1.3.6.1.2.1.1.2.0", Type: gosnmp.ObjectIdentifier, Value: "1.3.6.1.4.1.99999.1"},
+			},
+		}
+		tooBigPacket := gosnmp.SnmpPacket{
+			Error:      gosnmp.TooBig,
+			ErrorIndex: 0,
+		}
+		sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+		sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&unknownSysObjPacket, nil)
+		sess.On("Get", []string{checkconfig.SysUpTimeOID, checkconfig.SnmpEngineTimeOID}).Return(&tooBigPacket, nil)
+		sess.On("Get", []string{checkconfig.SysUpTimeOID}).Return(&tooBigPacket, nil)
+
+		err = deviceCk.Run(time.Now())
+		require.Error(t, err)
+		assert.Equal(t, []string{checkconfig.SysUpTimeOID, checkconfig.SnmpEngineTimeOID}, deviceCk.profileCache.scalarOIDs)
+	})
 }
 
 func countMetricCalls(sender *mocksender.MockSender, method string, metricName string) int {

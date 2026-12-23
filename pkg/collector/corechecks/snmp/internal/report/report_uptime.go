@@ -7,6 +7,7 @@ package report
 
 import (
 	"math"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/utils"
@@ -24,17 +25,23 @@ const (
 	uptimeComparisonToleranceCS = 100.0
 	// sysUpTimeWrapPeriodCS is the 32-bit TimeTicks wrap period (2^32 centiseconds, ~497.1 days).
 	sysUpTimeWrapPeriodCS = 4294967296.0
-	// sysUpTimeWrapWindowCS is the boundary window (1 hour in centiseconds) used to distinguish
-	// a natural 32-bit sysUpTime rollover (prev near 2^32, curr near 0) from a real device reboot.
-	sysUpTimeWrapWindowCS = 360000.0
+	// sysUpTimeWrapBaseToleranceCS is the minimum tolerance (10 seconds in centiseconds) when
+	// validating a candidate 2^32 rollover against wall-clock elapsed time.
+	sysUpTimeWrapBaseToleranceCS = 1000.0
+	// sysUpTimeWrapDriftFraction is the relative clock-drift tolerance (10%) for longer poll intervals.
+	sysUpTimeWrapDriftFraction = 0.1
 )
 
-// UptimeState tracks per-device sysUpTime progression and inferred 32-bit TimeTicks wrap offset
-// so uptime remains monotonic across an SNMP engine restart after sysUpTime has wrapped.
+// UptimeState tracks per-device sysUpTime and snmpEngineTime progression plus the exact clock
+// offset between them so uptime remains monotonic across an SNMP engine restart while real
+// hardware reboots are still detected accurately even near the 2^32 TimeTicks boundary.
 type UptimeState struct {
-	hasLastSysUpTime bool
-	lastSysUpTimeCS  float64
-	wrapOffsetCS     float64
+	hasLastSysUpTime  bool
+	lastSysUpTimeCS   float64
+	hasLastEngineTime bool
+	lastEngineTimeCS  float64
+	lastSampleTime    time.Time
+	offsetCS          float64
 }
 
 // NewUptimeState returns a new UptimeState.
@@ -42,23 +49,35 @@ func NewUptimeState() *UptimeState {
 	return &UptimeState{}
 }
 
-func isSysUpTimeWrap(prevCS, currCS float64) bool {
-	return prevCS >= sysUpTimeWrapPeriodCS-sysUpTimeWrapWindowCS && currCS < sysUpTimeWrapWindowCS
+func isPlausibleSysUpTimeWrap(state *UptimeState, sysUpTimeCS float64, engineTimeCS float64, hasEngineTime bool, now time.Time) bool {
+	if state == nil || !state.hasLastSysUpTime || state.lastSampleTime.IsZero() {
+		return false
+	}
+	// If both sysUpTime and snmpEngineTime dropped simultaneously, treat it as a real hardware reboot.
+	if hasEngineTime && state.hasLastEngineTime && engineTimeCS < state.lastEngineTimeCS {
+		return false
+	}
+	elapsedCS := now.Sub(state.lastSampleTime).Seconds() * 100.0
+	if elapsedCS <= 0 {
+		return false
+	}
+	wrapDeltaCS := (sysUpTimeWrapPeriodCS - state.lastSysUpTimeCS) + sysUpTimeCS
+	toleranceCS := math.Max(sysUpTimeWrapBaseToleranceCS, elapsedCS*sysUpTimeWrapDriftFraction)
+	return math.Abs(wrapDeltaCS-elapsedCS) <= toleranceCS
 }
 
-func effectiveSysUpTime(sysUpTimeCS float64, state *UptimeState) (effectiveCS float64, nextWrapOffsetCS float64) {
-	if state == nil || state.wrapOffsetCS == 0 {
+func effectiveSysUpTime(sysUpTimeCS float64, engineTimeCS float64, hasEngineTime bool, state *UptimeState, now time.Time) (effectiveCS float64, nextOffsetCS float64) {
+	if state == nil || state.offsetCS == 0 {
 		return sysUpTimeCS, 0
 	}
 	if !state.hasLastSysUpTime || sysUpTimeCS >= state.lastSysUpTimeCS {
-		return state.wrapOffsetCS + sysUpTimeCS, state.wrapOffsetCS
+		return state.offsetCS + sysUpTimeCS, state.offsetCS
 	}
-	if isSysUpTimeWrap(state.lastSysUpTimeCS, sysUpTimeCS) {
-		nextOffset := state.wrapOffsetCS + sysUpTimeWrapPeriodCS
+	if isPlausibleSysUpTimeWrap(state, sysUpTimeCS, engineTimeCS, hasEngineTime, now) {
+		nextOffset := state.offsetCS + sysUpTimeWrapPeriodCS
 		return nextOffset + sysUpTimeCS, nextOffset
 	}
-	// sysUpTime dropped well below lastSysUpTimeCS without being near the 2^32 boundary:
-	// treat as a real hardware reboot and clear the wrap offset.
+	// sysUpTime dropped and did not match a plausible 2^32 rollover: treat as a real reboot.
 	return sysUpTimeCS, 0
 }
 
@@ -87,7 +106,7 @@ func readUptimeCandidate(values *valuestore.ResultValueStore, oid string, scaleF
 	return scaled, true
 }
 
-func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState) (float64, bool) {
+func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState, now time.Time) (float64, bool) {
 	if values == nil {
 		return 0, false
 	}
@@ -95,33 +114,45 @@ func selectBestUptime(values *valuestore.ResultValueStore, state *UptimeState) (
 	engineTimeCS, hasEngineTime := readUptimeCandidate(values, checkconfig.SnmpEngineTimeOID, snmpEngineTimeScaleFactor)
 
 	if hasSysUpTime && hasEngineTime {
-		effectiveCS, nextWrapOffsetCS := effectiveSysUpTime(sysUpTimeCS, state)
+		effectiveCS, nextOffsetCS := effectiveSysUpTime(sysUpTimeCS, engineTimeCS, true, state, now)
 		if engineTimeCS > effectiveCS+uptimeComparisonToleranceCS {
 			if state != nil {
-				wraps := math.Floor((engineTimeCS - sysUpTimeCS + uptimeComparisonToleranceCS) / sysUpTimeWrapPeriodCS)
-				state.wrapOffsetCS = wraps * sysUpTimeWrapPeriodCS
+				state.offsetCS = engineTimeCS - sysUpTimeCS
 				state.lastSysUpTimeCS = sysUpTimeCS
 				state.hasLastSysUpTime = true
+				state.lastEngineTimeCS = engineTimeCS
+				state.hasLastEngineTime = true
+				state.lastSampleTime = now
 			}
 			return engineTimeCS, true
 		}
 		if state != nil {
-			state.wrapOffsetCS = nextWrapOffsetCS
+			state.offsetCS = nextOffsetCS
 			state.lastSysUpTimeCS = sysUpTimeCS
 			state.hasLastSysUpTime = true
+			state.lastEngineTimeCS = engineTimeCS
+			state.hasLastEngineTime = true
+			state.lastSampleTime = now
 		}
 		return effectiveCS, true
 	}
 	if hasSysUpTime {
-		effectiveCS, nextWrapOffsetCS := effectiveSysUpTime(sysUpTimeCS, state)
+		effectiveCS, nextOffsetCS := effectiveSysUpTime(sysUpTimeCS, 0, false, state, now)
 		if state != nil {
-			state.wrapOffsetCS = nextWrapOffsetCS
+			state.offsetCS = nextOffsetCS
 			state.lastSysUpTimeCS = sysUpTimeCS
 			state.hasLastSysUpTime = true
+			state.hasLastEngineTime = false
+			state.lastSampleTime = now
 		}
 		return effectiveCS, true
 	}
 	if hasEngineTime {
+		if state != nil {
+			state.lastEngineTimeCS = engineTimeCS
+			state.hasLastEngineTime = true
+			state.lastSampleTime = now
+		}
 		return engineTimeCS, true
 	}
 	return 0, false
@@ -131,7 +162,7 @@ func (ms *MetricSender) reportUptime(values *valuestore.ResultValueStore, tags [
 	if ms.uptimeState == nil {
 		ms.uptimeState = NewUptimeState()
 	}
-	uptimeCS, ok := selectBestUptime(values, ms.uptimeState)
+	uptimeCS, ok := selectBestUptime(values, ms.uptimeState, TimeNow())
 	if !ok {
 		return
 	}
