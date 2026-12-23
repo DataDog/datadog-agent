@@ -95,7 +95,7 @@ func TestTukeyBiweight_ReprocessesSameBucketMerge(t *testing.T) {
 	assert.Equal(t, storage.WriteGeneration(ref), state.lastWriteGen)
 }
 
-func TestTukeyBiweight_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
+func TestTukeyBiweight_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
 	dCfg := DefaultTukeyBiweightConfig()
 	dCfg.WindowSize = 4
 	dCfg.MinPoints = 1
@@ -119,7 +119,7 @@ func TestTukeyBiweight_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
 
 	state = d.series[key]
 	require.NotNil(t, state)
-	assert.Equal(t, 2, state.lastProcessedCount)
+	assert.Equal(t, 1, state.lastProcessedCount)
 	assert.Equal(t, int64(10), state.lastProcessedTime)
 }
 

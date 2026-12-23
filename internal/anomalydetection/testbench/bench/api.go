@@ -438,12 +438,7 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 	for _, ns := range storage.listNamespaces() {
 		metas := storage.listSeriesForNamespace(ns)
 		for _, m := range metas {
-			// Aggregations share the same buckets. Count them once per series,
-			// rather than materializing the points for every aggregation.
-			pointCount := 0
-			if s := sv.GetSeriesRange(m.Ref, 0, maxTimestamp, observerdef.AggregateCount); s != nil {
-				pointCount = len(s.Points)
-			}
+			pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
 			var aggs []observerdef.Aggregate
 			if m.Namespace == "telemetry" {
 				aggs = []observerdef.Aggregate{observerdef.AggregateSum}
@@ -1296,10 +1291,7 @@ func matchesReplayScope(a observerdef.Anomaly, scope string) bool {
 	if scope == "" || scope == "global" {
 		return true
 	}
-	kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, true)
-	if ignored {
-		return false
-	}
+	kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
 	switch scope {
 	case "host":
 		return kind == severityeventsdef.ScopeKindHost
@@ -1880,10 +1872,7 @@ func (api *BenchAPI) handleScoresScoped(w http.ResponseWriter, r *http.Request) 
 	counts := make(map[scopedTimelineScopeID]int)
 	knownServices := make(map[severityeventsdef.ScopeKey]string)
 	trackAnomaly := func(a observerdef.Anomaly) {
-		kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, true)
-		if ignored {
-			return
-		}
+		kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
 		switch kind {
 		case severityeventsdef.ScopeKindHost:
 			counts[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindHost}]++

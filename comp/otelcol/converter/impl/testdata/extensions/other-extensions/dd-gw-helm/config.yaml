@@ -1,0 +1,33 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    datadog:
+        api:
+            key: ggggg77777
+            site: datadoghq.com
+        deployment_type: gateway
+    datadog/explicit:
+        api:
+            key: ggggg77777
+            site: datadoghq.com
+        gateway_service: user/gateway
+
+service:
+    telemetry:
+        resource:
+            service.name: otel-gateway
+    extensions: [datadog, datadog/explicit]
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

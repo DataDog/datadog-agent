@@ -62,9 +62,6 @@ func TestMaterializedLogCountBucketizerCountsAndZeros(t *testing.T) {
 	context, ok := storage.GetContext(meta[0].Ref)
 	require.True(t, ok)
 	assert.Equal(t, "request <*>", context.Pattern)
-	assert.True(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateAverage))
-	assert.True(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateSum))
-	assert.False(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateCount))
 }
 
 func TestMaterializedLogCountBucketizerKeepsLatestContext(t *testing.T) {

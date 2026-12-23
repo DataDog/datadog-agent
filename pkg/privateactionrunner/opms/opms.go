@@ -79,6 +79,16 @@ type PublishTaskUpdateJSONRequestPayload struct {
 	ErrorCode    aperrorpb.ActionPlatformErrorCode `json:"error_code,omitempty"`
 	ErrorDetails string                            `json:"error_details,omitempty"`
 	APIError     string                            `json:"api_error,omitempty"`
+	// SystemsOutput is sent on success and on failure, so a rotated refresh token is never lost.
+	SystemsOutput *types.SystemsOutput `json:"systems_output,omitempty"`
+}
+
+// nonEmpty keeps an empty SystemsOutput out of the payload.
+func nonEmpty(o *types.SystemsOutput) *types.SystemsOutput {
+	if len(o.GetSealedOAuth2Tokens()) == 0 {
+		return nil
+	}
+	return o
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -138,6 +148,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
+		systemsOutput *types.SystemsOutput,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -148,6 +159,7 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
+		systemsOutput *types.SystemsOutput,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
@@ -237,6 +249,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -260,8 +273,9 @@ func (c *client) PublishSuccess(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				Branch:  branch,
-				Outputs: asMap,
+				Branch:        branch,
+				Outputs:       asMap,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},
@@ -287,6 +301,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -296,8 +311,9 @@ func (c *client) PublishFailure(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				ErrorCode:    errorCode,
-				ErrorDetails: errorDetails,
+				ErrorCode:     errorCode,
+				ErrorDetails:  errorDetails,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},
