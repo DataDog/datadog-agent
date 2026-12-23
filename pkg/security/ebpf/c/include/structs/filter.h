@@ -18,6 +18,16 @@ struct approver_stats_t {
     u64 event_approved_by_flag;
     u64 event_approved_by_auid;
     u64 event_approved_by_in_upper_layer;
+    u64 event_approved_by_regex;
+};
+
+// automaton of the regular expression approvers, see pkg/security/probe/kfilters/regexdfa
+struct regex_dfa_t {
+    u64 event_mask; // event types having regular expression approvers
+    u32 start; // initial state, state 0 rejects everything
+    u32 padding;
+    u64 accept[REGEX_DFA_MAX_STATES]; // event types each state accepts
+    u16 next[REGEX_DFA_MAX_STATES][256]; // transitions, indexed by byte, byte 0 being the end of the name
 };
 
 struct event_sample_stats_t {

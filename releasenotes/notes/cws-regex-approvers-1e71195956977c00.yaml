@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    CWS: rules matching file names with regular expressions, such as
+    ``open.file.name =~ r"\.php$"``, can now be filtered in the kernel instead
+    of sending every event of their type to user space. This is disabled by
+    default: set ``event_monitoring_config.enable_regex_approvers`` to ``true``
+    to enable it. It requires the fentry event stream
+    (``event_monitoring_config.event_stream.use_fentry``).

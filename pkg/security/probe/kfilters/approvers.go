@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters/regexdfa"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model/sharedconsts"
@@ -39,6 +40,12 @@ const (
 	AUIDApproverType = "auid"
 	// InUpperLayerApproverType is the type of in upper layer approver
 	InUpperLayerApproverType = "in_upper_layer"
+	// RegexApproverType is the type of regular expression approver
+	RegexApproverType = "regex"
+
+	// RegexDFAMaxStates is the maximum number of states of the automaton of the regular expression approvers,
+	// has to be in sync with REGEX_DFA_MAX_STATES on the kernel side
+	RegexDFAMaxStates = 512
 
 	patternAffixSize = 3 // size of the prefix and suffix basename keys, has to be in sync with the kernel side of the approvers
 	// minParentBasenameSize avoids registering a parent-basename approver on a very short directory name
@@ -212,6 +219,15 @@ func (a auidRange) Intersect(other rules.Approver) ([]rules.Approver, bool) {
 	return nil, false
 }
 
+// regex approves the files whose basename matches a regular expression. The
+// regular expressions of all the event types are merged into one automaton.
+type regex struct {
+	pattern string
+}
+
+// as selective as an affix of a basename
+func (regex) Weight() int { return 200 }
+
 // upperLayer approves the events on the files of the upper layer of an overlay
 // filesystem.
 type upperLayer struct{}
@@ -229,6 +245,7 @@ func (port) ApproverOnly() bool       { return false }
 func (auid) ApproverOnly() bool       { return true }
 func (auidRange) ApproverOnly() bool  { return true }
 func (upperLayer) ApproverOnly() bool { return false }
+func (regex) ApproverOnly() bool      { return false }
 
 // The approver models, a comparison having the approvers of the kernel tests it
 // implies.
@@ -274,6 +291,42 @@ func Basename(parent bool) rules.ApproverModel {
 		}
 		return approvers(basename{key: basenameApprover{kind: parentBasename, value: dir}})
 	})
+}
+
+// Regex approves the names of the files matching a regular expression, on an
+// automaton the kernel walks over their basename. A regular expression that
+// needs too many states, or that matches every name, isn't approved.
+var Regex = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
+	pattern, ok := c.Regexp()
+	if !ok || !isRegexApprovable(pattern) {
+		return nil, false
+	}
+	return approvers(regex{pattern: pattern})
+})
+
+func isRegexApprovable(pattern string) bool {
+	dfa, err := regexdfa.Compile([]regexdfa.Entry{{Pattern: pattern, Mask: 1}}, RegexDFAMaxStates)
+	return err == nil && dfa.Accept[dfa.Start] == 0
+}
+
+// RegexEntries returns the regular expressions approving the events of an event
+// type, to merge into the automaton of the kernel.
+func RegexEntries(eventType eval.EventType, approvers rules.Approvers) ([]regexdfa.Entry, error) {
+	var entries []regexdfa.Entry
+	for _, values := range approvers {
+		for _, value := range values {
+			a, ok := value.Approver.(regex)
+			if !ok {
+				continue
+			}
+			event, err := model.ParseEvalEventType(eventType)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, regexdfa.Entry{Pattern: a.pattern, Mask: uint64(1 << (event - 1))})
+		}
+	}
+	return entries, nil
 }
 
 // Extension approves the extensions of the files on the suffix of their
@@ -429,6 +482,9 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 					auids = &rules.RangeFilterValue{Min: a.min, Max: a.max}
 				}
 				auids.Min, auids.Max = min(auids.Min, a.min), max(auids.Max, a.max)
+			case regex:
+				// the automaton is common to all the event types, see RegexEntries
+				kfilters.Add(&regexKFilter{pattern: a.pattern, eventMask: eventMask})
 			case upperLayer:
 				kfilters.Add(&eventMaskKFilter{approverType: InUpperLayerApproverType, tableName: InUpperLayerApproverKernelMapName, tableKey: ebpf.Uint32MapItem(0), eventMask: eventMask, isArrayMap: true})
 			default:

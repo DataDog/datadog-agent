@@ -97,6 +97,52 @@ func TestApproversOfExpressions(t *testing.T) {
 	}
 }
 
+func TestRegexpApprovers(t *testing.T) {
+	caps := testModel(
+		testCap{
+			Field:  "open.file.name",
+			Types:  eval.ScalarValueType | eval.RegexpValueType,
+			Weight: 200,
+		},
+		testCap{
+			Field:  "open.file.path",
+			Types:  eval.ScalarValueType,
+			Weight: 300,
+		},
+	)
+
+	for expr, expected := range map[string]map[eval.Field][]interface{}{
+		`open.file.name =~ r"\.php$"`:                           {"open.file.name": {`\.php$`}},
+		`open.file.name =~ r"^a" || open.file.name == "b"`:      {"open.file.name": {`^a`, "b"}},
+		`open.file.name in [r"^a", r"b$"]`:                      {"open.file.name": {`^a`, `b$`}},
+		`open.file.name !~ r"\.php$"`:                           nil,
+		`open.file.name =~ r"\.php$" && open.file.path == "/a"`: {"open.file.path": {"/a"}},
+	} {
+		t.Run(expr, func(t *testing.T) {
+			rs := newRuleSet()
+			AddTestRuleExpr(t, rs, expr)
+
+			approvers, _, _, err := rs.GetEventTypeApprovers("open", caps)
+			require.NoError(t, err)
+
+			if expected == nil {
+				require.Nil(t, approvers)
+				return
+			}
+
+			values := make(map[eval.Field][]interface{})
+			for field, fieldValues := range approvers {
+				for _, value := range fieldValues {
+					isRegexp := field == "open.file.name" && value.Value != "b"
+					require.Equal(t, isRegexp, value.Type == eval.RegexpValueType, "%v", value)
+					values[field] = append(values[field], value.Value)
+				}
+			}
+			require.Equal(t, expected, values)
+		})
+	}
+}
+
 // A rule is excluded from the discarders only if all its approvers are in
 // ApproverOnly mode: the events approved by another approver aren't immune to
 // the discarders.

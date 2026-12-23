@@ -18,7 +18,7 @@
 BPF_ARRAY_MAP(path_id_high, u32, PATH_ID_HIGH_MAP_SIZE)
 BPF_ARRAY_MAP(path_id_low, u32, PATH_ID_LOW_MAP_SIZE)
 BPF_ARRAY_MAP(enabled_events, u64, 1)
-BPF_ARRAY_MAP(buffer_selector, u32, 6)
+BPF_ARRAY_MAP(buffer_selector, u32, 7)
 BPF_ARRAY_MAP(dr_erpc_buffer, char[DR_ERPC_BUFFER_LENGTH * 2], 1)
 BPF_ARRAY_MAP(inode_disc_revisions, u32, REVISION_ARRAY_SIZE)
 BPF_ARRAY_MAP(discarders_revision, u32, 1)
@@ -66,6 +66,11 @@ BPF_LRU_MAP(excluded_cgroups, u64, u8, 1) // host/systemd cgroup inodes the v2 s
 BPF_HASH_MAP(auid_approvers, u32, struct event_mask_filter_t, 128)
 BPF_HASH_MAP(auid_range_approvers, u32, struct u32_range_filter_t, EVENT_MAX)
 BPF_HASH_MAP(basename_approvers, struct basename_t, struct event_mask_filter_t, 1) // max entries updated at runtime; preallocated (written only from userspace)
+#ifdef USE_FENTRY
+// the regex approvers need bounded loops, the kprobe programs have to load on older kernels
+BPF_ARRAY_MAP(fb_regex_approvers, struct regex_dfa_t, 1)
+BPF_ARRAY_MAP(bb_regex_approvers, struct regex_dfa_t, 1)
+#endif
 BPF_HASH_MAP(bind_port_approvers, u16, u8, 128)
 BPF_HASH_MAP(connect_port_approvers, u16, u8, 128)
 BPF_HASH_MAP(active_flows_spin_locks, u32, struct active_flows_spin_lock_t, 1) // max entry will be overridden at runtime

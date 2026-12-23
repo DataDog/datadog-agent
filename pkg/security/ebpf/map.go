@@ -161,6 +161,8 @@ var (
 	BufferSelectorDNSResponseFilteredMonitorKey = Uint32MapItem(4)
 	// BufferSelectorSampleMonitorKey is the key used to select the active event sample monitor buffer key
 	BufferSelectorSampleMonitorKey = Uint32MapItem(5)
+	// BufferSelectorRegexApproverKey is the key used to select the active automaton of the regex approvers
+	BufferSelectorRegexApproverKey = Uint32MapItem(6)
 	// BoolFalseMapItem is the value used to set the map entry to false
 	BoolFalseMapItem = Uint8MapItem(0)
 	// BoolTrueMapItem is the value used to set the map entry to true
