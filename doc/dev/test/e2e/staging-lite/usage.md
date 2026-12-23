@@ -1,13 +1,8 @@
 # Using staging-lite
 
-Use staging-lite to deploy an explicit Agent candidate, exercise a selected workload, and collect
-fresh evidence from a reusable Kubernetes environment. Read the [intent](intent.md) for its scope and
-the [design](design.md) for how provisioning, deployment, and observation fit together.
+Use staging-lite to deploy an explicit Agent candidate, exercise a selected workload, and collect fresh evidence from a reusable Kubernetes environment. Read the [intent](intent.md) for its scope and the [design](design.md) for how provisioning, deployment, and observation fit together.
 
-Run commands from the repository root in a checkout containing the CLI
-([#61634](https://github.com/DataDog/datadog-agent/pull/61634)) and workload catalog
-([#62109](https://github.com/DataDog/datadog-agent/pull/62109)). The OOM examples also require the
-profile and experiment support from [#62917](https://github.com/DataDog/datadog-agent/pull/62917).
+Run commands from the repository root in a checkout containing the CLI ([#61634](https://github.com/DataDog/datadog-agent/pull/61634)) and workload catalog ([#62109](https://github.com/DataDog/datadog-agent/pull/62109)). The OOM examples also require the profile and experiment support from [#62917](https://github.com/DataDog/datadog-agent/pull/62917).
 
 ## Prepare the environment
 
@@ -17,20 +12,11 @@ Complete the [E2E setup](../index.md#one-time-setup) for your GitHub team:
 dda inv e2e.setup --team=<github-team>
 ```
 
-This form is non-interactive and should run on the host. You also need AWS access to agent-sandbox,
-the configured SSH key available to the SSH agent, and network access to the VM's private address.
-Install the pinned Pulumi CLI in the Pulumi home if it is missing:
+This form is non-interactive and should run on the host. You also need AWS access to agent-sandbox, the configured SSH key available to the SSH agent, and network access to the VM's private address. The setup command prepares the E2E identity and Pulumi configuration. The E2E framework supplies the pinned Pulumi CLI and plugins through its Bazel-managed Pulumi home when provisioning starts; no separate manual Pulumi installation step is needed.
 
-```bash
-bazel run @pulumi//:install -- --destdir="$HOME/.pulumi"
-```
+Docker is needed on the driving machine when transferring a local image. The current VM and kind nodes use Linux amd64. Build the local image for that architecture with the DDA command below. A binary built natively on an arm64 workstation is unsuitable for an amd64 overlay.
 
-Docker is needed on the driving machine when transferring a local image. The current VM and kind
-nodes use Linux amd64. A binary built natively on an arm64 workstation is unsuitable for an amd64
-overlay; use a compatible CI artifact or a documented build route.
-
-Use the DDA entry point so command usage is tracked. Its help is the reference for the options
-available in the checkout:
+Use the DDA entry point so command usage is tracked. Its help is the reference for the options available in the checkout:
 
 ```bash
 dda experimental -- staging-lite help
@@ -38,73 +24,65 @@ dda experimental -- staging-lite deploy -h
 dda experimental -- staging-lite workload -h
 ```
 
-Before a cloud run, agree on the environment owner, build, workload, duration, backend destination,
-and whether the environment will be destroyed or kept. Obtain the authorization required by the
-repository workflow. The examples below describe commands to run after that decision.
+Before a cloud run, agree on the environment owner, build, workload, duration, backend destination, and whether the environment will be destroyed or kept. Obtain the authorization required by the repository workflow. The examples below describe commands to run after that decision.
 
 ## Deploy and check a candidate
 
-Choose a distinct name using lowercase letters, digits, and dashes, at most 40 characters. Replace
-the image value with a published Linux amd64 artifact containing the change. This example uses the
-logs workload; choose a workload whose evidence matches the behavior under investigation.
+Choose a distinct name using lowercase letters, digits, and dashes, at most 40 characters. Use a development image built from the local checkout as the normal validation path. `dda build docker` uses the quick `agent.hacky-dev-image-build` workflow by default, layering the local build on a base image. `--no-push` keeps the result local for side-loading into kind. A dedicated build-environment ID keeps architecture selection separate from other development environments.
+
+The intended staging-lite default is to perform this build automatically when no artifact is specified. Until that CLI behavior is implemented, run the explicit build-and-deploy sequence below. This example uses the logs workload; choose a workload whose evidence matches the behavior under investigation.
 
 ```bash
 validation_name=alice-logs-fix
-candidate_image='<registry>/agent:<commit-specific-tag>'
+image_tag=alice-logs-fix
+candidate_image="376334461865.dkr.ecr.us-east-1.amazonaws.com/agent-e2e-tests:$image_tag"
 
+dda build docker --arch amd64 --id staging-lite-build --tag "$image_tag" --no-push
 dda experimental -- staging-lite up --name "$validation_name"
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --agent-image "$candidate_image"
+  --local-image "$candidate_image"
 dda experimental -- staging-lite workload up --name "$validation_name" logs-generator
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
 ```
 
-Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the
-environment state; keep any extracted kubeconfig private. With no artifact flag,
-`deploy` installs a main nightly; that does not establish that a local change was exercised. Pin the
-Cluster Agent separately with `--cluster-agent-image` when the change involves it. Use `--chart-version`
-and `--values` to reproduce a particular Helm configuration.
+Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the environment state; keep any extracted kubeconfig private. With no artifact flag, `deploy` installs a main nightly; that does not establish that a local change was exercised. Pin the Cluster Agent separately with `--cluster-agent-image` when the change involves it. Use `--chart-version` and `--values` to reproduce a particular Helm configuration.
 
-`workload check` clears fakeintake before waiting for fresh evidence and exits unsuccessfully if the
-required evidence does not arrive within its timeout. Coordinate checks on a reused environment.
-`--no-flush` retains previous data, which can include evidence produced by an earlier build.
+`workload check` clears fakeintake before waiting for fresh evidence and exits unsuccessfully if the required evidence does not arrive within its timeout. Coordinate checks on a reused environment. `--no-flush` retains previous data, which can include evidence produced by an earlier build.
 
-A catalog check proves the assertions in that workload's evidence definition. If the change concerns
-a metric value, a tag, filtering, or another specific contract, inspect that output too. Readiness
-alone does not establish the contract. An absence assertion also needs evidence that its trigger was
-produced and that a control signal traversed the collection path.
+A catalog check proves the assertions in that workload's evidence definition. If the change concerns a metric value, a tag, filtering, or another specific contract, inspect that output too. Readiness alone does not establish the contract. An absence assertion also needs evidence that its trigger was produced and that a control signal traversed the collection path.
 
 ## Choose an artifact path
 
+Use the local quick-build workflow above by default. Select a published image explicitly when validating a CI build or a release. Use `dda build docker` for the quick build.
+
 | Situation | Deployment options |
 | --- | --- |
-| CI published the candidate | `--agent-image <image>` and, when relevant, `--cluster-agent-image <image>` |
-| An appropriate image exists locally | `--local-image <image>` |
+| CI published the candidate (explicit override) | `--agent-image <image>` and, when relevant, `--cluster-agent-image <image>` |
+| Local development image built from the checkout (preferred) | `--local-image <image>` |
 | Only selected built files need replacing | `--overlay-base <image> --overlay <src>=<dst>`; repeat `--overlay` for more files |
 
-For an overlay, record the base image, the source revision and local edits used to build the binary,
-and the overlaid file hashes. For example, after building a compatible binary with repository tools:
+For an overlay, choose an explicit base image available to the VM, such as a published CI or release image. Record the base image, the source revision and local edits used to build the binary, and the overlaid file hashes. For example, after building a compatible binary with repository tools:
 
 ```bash
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --overlay-base "$candidate_image" \
+  --overlay-base "<published-base-image>" \
   --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent
 ```
 
-Overlaying the core Agent alone leaves the other binaries and libraries from the base image in place.
-Use an artifact and environment that preserve every component involved in the claim. CI publishes Agent images as `agent-qa:<pipeline-id>-<sha8>-linux` and Cluster Agent images as
-`cluster-agent-qa:<pipeline-id>-<sha8>` in the agent-qa ECR. Use the registry access configured by
-E2E setup; consult the CLI help for image options.
+Overlaying the core Agent alone leaves the other binaries and libraries from the base image in place. Use an artifact and environment that preserve every component involved in the claim. CI publishes Agent images as `agent-qa:<pipeline-id>-<sha8>-linux` and Cluster Agent images as `cluster-agent-qa:<pipeline-id>-<sha8>` in the agent-qa ECR. Use the registry access configured by E2E setup; consult the CLI help for image options.
 
 ## Iterate on the relevant behavior
 
 Keep selected catalog workloads running while changing the Agent, then check them again:
 
 ```bash
+dda build docker --arch amd64 --id staging-lite-build --tag "$image_tag" --no-push
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --agent-image "$candidate_image"
+  --local-image "$candidate_image"
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
 ```
+
+The build and Agent-installation commands above run outside Pulumi; only infrastructure lifecycle operations use Pulumi.
 
 For short-lived pod log collection, use churn with an explicit workload and observation bound:
 
@@ -113,14 +91,9 @@ dda experimental -- staging-lite churn --name "$validation_name" \
   --pods 50 --lifetime 2s --timeout 3m --min-coverage 1
 ```
 
-`iterate` combines deployment and churn. It is convenient for that assertion; use the catalog or a
-feature-specific workload for other behavior. `repro --scenario <name>` runs the built-in historical
-regressions, including their affected/fixed release setup. Keep chart and workload conditions
-consistent when comparing a baseline with a candidate.
+`iterate` combines deployment and churn. It is convenient for that assertion; use the catalog or a feature-specific workload for other behavior. `repro --scenario <name>` runs the built-in historical regressions, including their affected/fixed release setup. Keep chart and workload conditions consistent when comparing a baseline with a candidate.
 
-Commands print JSON reports to stdout and progress to stderr. Save them separately when collecting
-artifacts, preserve the command's exit status, and share sanitized results with the reproduction
-commands.
+Commands print JSON reports to stdout and progress to stderr. Save them separately when collecting artifacts, preserve the command's exit status, and share sanitized results with the reproduction commands.
 
 ## Validate an Operator deployment
 
@@ -128,12 +101,11 @@ Use `--installer operator` and a `DatadogAgent` overlay instead of Helm values:
 
 ```bash
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --installer operator --agent-image "$candidate_image" \
+  --installer operator --local-image "$candidate_image" \
   --datadog-agent candidate.yaml
 ```
 
-Use `--operator-chart-version` to pin the Operator chart. Switching between Helm and Operator removes
-the previous installation. Confirm that a borrowed environment can be changed before doing so.
+Use `--operator-chart-version` to pin the Operator chart. Switching between Helm and Operator removes the previous installation. Confirm that a borrowed environment can be changed before doing so.
 
 ## Run a resource-pressure experiment
 
@@ -142,40 +114,30 @@ Use a dedicated environment for node-wide memory pressure:
 ```bash
 oom_name=alice-oom-check
 dda experimental -- staging-lite up --name "$oom_name" --profile dense-node-oom
-dda experimental -- staging-lite deploy --name "$oom_name" --agent-image "$candidate_image"
+dda experimental -- staging-lite deploy --name "$oom_name" --local-image "$candidate_image"
 dda experimental -- staging-lite workload up --name "$oom_name" dense-node-oom
 dda experimental -- staging-lite workload check --name "$oom_name" dense-node-oom
 ```
 
-This profile selects Operator deployment. The example check evaluates Agent survival under pressure;
-its default configuration can fail that check. Stop the pressure workload before redeploying, so the
-new Agent's pods have room to start:
+This profile selects Operator deployment. The example check evaluates Agent survival under pressure; its default configuration can fail that check. Stop the pressure workload before redeploying, so the new Agent's pods have room to start:
 
 ```bash
 dda experimental -- staging-lite workload down --name "$oom_name" dense-node-oom
 ```
 
-To compare two Agent configurations on the same candidate build, provide the overlays and a bounded
-observation window:
+To compare two Agent configurations on the same candidate build, provide the overlays and a bounded observation window:
 
 ```bash
 dda experimental -- staging-lite oom-experiment --name "$oom_name" \
-  --agent-image "$candidate_image" \
+  --local-image "$candidate_image" \
   --baseline baseline.yaml --candidate candidate.yaml --duration 10m
 ```
 
-Define acceptance criteria first. Inspect `mix_differs` and `incomplete_window`
-before drawing a conclusion: reduced workload pressure or a shortened window can invalidate a
-comparison. The command reports how kills move between Agent and application containers; fewer Agent
-kills alone does not describe the total impact.
+Define acceptance criteria first. Inspect `mix_differs` and `incomplete_window` before drawing a conclusion: reduced workload pressure or a shortened window can invalidate a comparison. The command reports how kills move between Agent and application containers; fewer Agent kills alone does not describe the total impact.
 
 ## Inspect data and capture a validation result
 
-Fakeintake is the direct observation point for payload checks; Kubernetes container state is used for
-OOM observations. If backend exploration is part of the plan, provision with `up --dddev`. That option
-forwards data and can set up shared dddev dashboards and a log index. Each subsequent `up` must keep
-`--dddev` to retain forwarding. Use the report's environment/build/time-scoped links when inspecting
-the data.
+Fakeintake is the direct observation point for payload checks; Kubernetes container state is used for OOM observations. If backend exploration is part of the plan, provision with `up --dddev`. That option forwards data and can set up shared dddev dashboards and a log index. Each subsequent `up` must keep `--dddev` to retain forwarding. Use the report's environment/build/time-scoped links when inspecting the data.
 
 A useful report includes:
 
@@ -189,17 +151,11 @@ A useful report includes:
 | Limits | Unexercised platforms, environment differences, and remaining CI checks |
 | Lifecycle | Destroyed, or retained with an owner and teardown command |
 
-The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a
-coding agent. For example: `/validate this log-collection fix, including manual validation with
-staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated
-coverage and records deployed observations separately. Turn a newly discovered regression into a
-focused automated test at the appropriate level.
+The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Turn a newly discovered regression into a focused automated test at the appropriate level.
 
 ## Recovery and cleanup
 
-If an idle VM was removed by the sandbox cleaner, `up` can repair the stale state and recreate it;
-redeploy the candidate and reapply workloads afterwards. `recover --name <name>` performs the state
-repair separately. Do not manually execute deletion commands against an old VM address.
+If an idle VM was removed by the sandbox cleaner, `up` can repair the stale state and recreate it; redeploy the candidate and reapply workloads afterwards. `recover --name <name>` performs the state repair separately. Do not manually execute deletion commands against an old VM address.
 
 When finished with an environment created for the run:
 
@@ -214,6 +170,4 @@ If you also created the dedicated OOM environment, destroy it separately:
 dda experimental -- staging-lite down --name "$oom_name"
 ```
 
-Arrange cleanup after failures and interruptions too. On a borrowed environment, follow its owner's
-restoration plan and remove only the resources created for the validation. Keep state and kubeconfig
-files private; they contain credentials. Explicitly record any environment retained for debugging.
+Arrange cleanup after failures and interruptions too. On a borrowed environment, follow its owner's restoration plan and remove only the resources created for the validation. Keep state and kubeconfig files private; they contain credentials. Explicitly record any environment retained for debugging.
