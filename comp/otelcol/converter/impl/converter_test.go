@@ -1166,6 +1166,20 @@ func TestAddComponentToPipeline_MalformedCases(t *testing.T) {
 		assert.False(t, hasPipelines)
 	})
 
+	t.Run("pipeline wrong type - not overwritten", func(t *testing.T) {
+		original := "not-a-map"
+		m := confmaputils.ConfMap{
+			"service": confmaputils.ConfMap{
+				"pipelines": confmaputils.ConfMap{
+					"metrics": original,
+				},
+			},
+		}
+		addComponentToPipeline(m, comp, "metrics")
+		pipeline := m["service"].(confmaputils.ConfMap)["pipelines"].(confmaputils.ConfMap)
+		assert.Equal(t, original, pipeline["metrics"])
+	})
+
 	t.Run("pipeline slot wrong type - not overwritten", func(t *testing.T) {
 		original := "batch"
 		m := confmaputils.ConfMap{

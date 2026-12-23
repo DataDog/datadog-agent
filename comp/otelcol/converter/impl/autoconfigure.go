@@ -344,8 +344,14 @@ func addComponentToPipeline(conf confmaputils.ConfMap, comp component, pipelineN
 	if _, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service"); !ok {
 		return
 	}
-	if _, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service::pipelines"); !ok {
+	pipelinesMap, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service::pipelines")
+	if !ok {
 		return
+	}
+	if pipelineVal, exists := pipelinesMap[pipelineName]; exists && pipelineVal != nil {
+		if _, isMap := pipelineVal.(confmaputils.ConfMap); !isMap {
+			return
+		}
 	}
 	pipeline, err := confmaputils.Ensure[confmaputils.ConfMap](conf, "service::pipelines::"+pipelineName)
 	if err != nil {
