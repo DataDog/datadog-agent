@@ -96,3 +96,15 @@ func TestShardResponsibleForKeyGoldenValues(t *testing.T) {
 		})
 	}
 }
+
+// TestREADMEOwnershipExample pins the worked example in README.md so the
+// documentation stays accurate if the hashing changes.
+func TestREADMEOwnershipExample(t *testing.T) {
+	key := NewHashKey([]string{CriterionNamespace, CriterionResource}, "shop", "deployments")
+	assert.Equal(t, HashKey("shop|deployments"), key)
+	assert.Equal(t, uint64(0x41bdc13e9262f4f5), score(key, 0))
+	assert.Equal(t, uint64(0x560dc9696a3d9bc3), score(key, 1))
+	assert.Equal(t, uint64(0x35931f431dc1f1a5), score(key, 2))
+	assert.Equal(t, uint64(0x323d290b7a0da1f6), score(key, 3))
+	assert.Equal(t, 1, ShardResponsibleForKey(4, key))
+}
