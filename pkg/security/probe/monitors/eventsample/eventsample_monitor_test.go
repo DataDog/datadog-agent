@@ -24,10 +24,12 @@ import (
 
 type fakeStatsMap struct {
 	entries map[uint32][]Stats
+	iterErr error
+	stopAt  int
 }
 
 func newFakeStatsMap() *fakeStatsMap {
-	return &fakeStatsMap{entries: make(map[uint32][]Stats)}
+	return &fakeStatsMap{entries: make(map[uint32][]Stats), stopAt: -1}
 }
 
 func (m *fakeStatsMap) Put(key, value any) error {
@@ -43,17 +45,19 @@ func (m *fakeStatsMap) Iterate() statsIterator {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	return &fakeStatsIterator{m: m, keys: keys}
+	return &fakeStatsIterator{m: m, keys: keys, err: m.iterErr, stopAt: m.stopAt}
 }
 
 type fakeStatsIterator struct {
-	m    *fakeStatsMap
-	keys []uint32
-	idx  int
+	m      *fakeStatsMap
+	keys   []uint32
+	idx    int
+	stopAt int
+	err    error
 }
 
 func (it *fakeStatsIterator) Next(keyOut, valueOut any) bool {
-	if it.idx >= len(it.keys) {
+	if it.idx >= len(it.keys) || (it.stopAt >= 0 && it.idx >= it.stopAt) {
 		return false
 	}
 	k := it.keys[it.idx]
@@ -65,7 +69,7 @@ func (it *fakeStatsIterator) Next(keyOut, valueOut any) bool {
 }
 
 func (it *fakeStatsIterator) Err() error {
-	return nil
+	return it.err
 }
 
 type fakeSelectorMap struct {
@@ -250,4 +254,38 @@ func TestSendStatsSkipsPressureMetricWithoutRingBuffers(t *testing.T) {
 
 	require.NoError(t, m.SendStats())
 	assert.Empty(t, client.gauges)
+}
+
+func TestSendStatsZerosInactiveBufferOnIteratorError(t *testing.T) {
+	fb := newFakeStatsMap()
+	bb := newFakeStatsMap()
+	selector := &fakeSelectorMap{selected: map[any]uint32{ebpf.BufferSelectorSampleMonitorKey: 0}}
+	client := &recordingStatsdClient{}
+
+	m := &Monitor{
+		statsdClient:   client,
+		stats:          [2]statsMap{fb, bb},
+		bufferSelector: selector,
+		statsZero:      make([]Stats, 2),
+		numCPU:         2,
+	}
+
+	openKey := uint32(model.FileOpenEventType)
+	bindKey := uint32(model.BindEventType)
+	fb.entries[openKey] = []Stats{{EventsTotal: 10, EventsSampled: 2}, {}}
+	fb.entries[bindKey] = []Stats{{EventsTotal: 7, EventsSampled: 3, MaxPressure: 45}, {}}
+	fb.stopAt = 1
+	fb.iterErr = errors.New("map iteration interrupted")
+
+	require.Error(t, m.SendStats())
+	assert.Equal(t, uint32(1), selector.selected[ebpf.BufferSelectorSampleMonitorKey])
+	assert.Empty(t, client.counts)
+	assert.Equal(t, []Stats{{}, {}}, fb.entries[openKey])
+	assert.Equal(t, []Stats{{}, {}}, fb.entries[bindKey])
+
+	fb.stopAt = -1
+	fb.iterErr = nil
+	require.NoError(t, m.SendStats())
+	require.NoError(t, m.SendStats())
+	assert.Empty(t, client.counts)
 }

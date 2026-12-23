@@ -237,25 +237,39 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 		require.NoError(tb, globalRateLimitersMap.Put(bindSampleLimiterKey, uint64(0)))
 	}
 
-	bindAddresses := func(tb testing.TB, addrs [][4]byte) {
-		tb.Helper()
+	tryBindAddresses := func(addrs [][4]byte) error {
 		for _, addr := range addrs {
 			fd, sockErr := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_UDP)
-			require.NoError(tb, sockErr)
+			if sockErr != nil {
+				return sockErr
+			}
 			bindErr := unix.Bind(fd, &unix.SockaddrInet4{Port: 0, Addr: addr})
 			_ = unix.Close(fd)
-			require.NoError(tb, bindErr)
+			if bindErr != nil {
+				return bindErr
+			}
 		}
+		return nil
+	}
+
+	bindAddresses := func(tb testing.TB, addrs [][4]byte) {
+		tb.Helper()
+		require.NoError(tb, tryBindAddresses(addrs))
 	}
 
 	var nextSeq uint32
-	triggerUniqueBinds := func(tb testing.TB, count int) [][4]byte {
-		tb.Helper()
+	nextUniqueBindAddrs := func(count int) [][4]byte {
 		addrs := make([][4]byte, count)
 		for i := range count {
 			nextSeq++
 			addrs[i] = [4]byte{127, 42, byte((nextSeq >> 7) & 0xff), byte(((nextSeq & 0x7f) << 1) | 1)}
 		}
+		return addrs
+	}
+
+	triggerUniqueBinds := func(tb testing.TB, count int) [][4]byte {
+		tb.Helper()
+		addrs := nextUniqueBindAddrs(count)
 		bindAddresses(tb, addrs)
 		return addrs
 	}
@@ -293,8 +307,12 @@ func TestDynamicEventSamplingPressureAndZones(t *testing.T) {
 			resetBindLimiter(t)
 			require.Eventually(t, func() bool {
 				test.eventMonitor.SendStats()
-				require.NoError(t, test.statsdClient.Flush())
-				triggerUniqueBinds(t, 1)
+				if test.statsdClient.Flush() != nil {
+					return false
+				}
+				if tryBindAddresses(nextUniqueBindAddrs(1)) != nil {
+					return false
+				}
 				test.eventMonitor.SendStats()
 				return test.statsdClient.Get(bindTotalKey) == 0
 			}, 5*time.Second, 20*time.Millisecond)

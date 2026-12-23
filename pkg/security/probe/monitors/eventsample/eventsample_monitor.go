@@ -121,6 +121,9 @@ func (m *Monitor) SendStats() error {
 		}
 	}
 	if err := iterator.Err(); err != nil {
+		for i := range uint32(model.MaxKernelEventType) {
+			_ = buffer.Put(i, m.statsZero)
+		}
 		return fmt.Errorf("failed to iterate event sample stats: %w", err)
 	}
 
