@@ -14,7 +14,8 @@ import (
 
 // fileApprovers approves the paths, the names and the extensions of the files of
 // an event type on their basename, and the paths on the basename of their parent
-// directory with parent.
+// directory with parent. The kernel tests the basenames of both files of a
+// rename or a link, whichever the field is on.
 func fileApprovers(event model.EventType, parent bool, files ...string) rules.ApproverModel {
 	var models []rules.ApproverModel
 	for _, file := range files {

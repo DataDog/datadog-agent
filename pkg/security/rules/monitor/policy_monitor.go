@@ -527,7 +527,7 @@ func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err 
 				if ruleApprovers[id][eventType] == nil {
 					ruleApprovers[id][eventType] = make(rules.Approvers)
 				}
-				ruleApprovers[id][eventType][field] = append(ruleApprovers[id][eventType][field], values...)
+				ruleApprovers[id][eventType][field] = ruleApprovers[id][eventType][field].Merge(values...)
 			}
 		}
 	}

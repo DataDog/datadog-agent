@@ -116,8 +116,8 @@ func (a basename) Weight() int {
 }
 
 // Report returns the test of the basename. The kernel reads at most
-// BasenameFilterSize-1 bytes of a name, a longer value is the prefix of the
-// names it approves.
+// BasenameFilterSize-1 bytes of a name, a value of that size or longer is the
+// prefix of the names it approves.
 func (a basename) Report() rules.ApproverTest {
 	var test rules.ApproverTest
 	switch a.key.kind {
@@ -133,9 +133,12 @@ func (a basename) Report() rules.ApproverTest {
 		// no op, the report rejects it
 		return rules.ApproverTest{Value: a.key.value, Details: map[string]interface{}{"kind": a.key.kind}}
 	}
-	if size := BasenameFilterSize - 1; len(a.key.value) > size {
-		test.Op, test.Value = rules.ApproverOpPrefix, a.key.value[:size]
-		test.Details["truncated"] = true
+	if size := BasenameFilterSize - 1; len(a.key.value) >= size {
+		test.Op = rules.ApproverOpPrefix
+		if len(a.key.value) > size {
+			test.Value = a.key.value[:size]
+			test.Details["truncated"] = true
+		}
 	}
 	return test
 }
@@ -151,7 +154,11 @@ func namedBy[T interface {
 	~int | ~uint32 | ~uint64
 	String() string
 }]() *constantNames {
-	return &constantNames{of: func(value int) string { return T(value).String() }}
+	return &constantNames{of: func(value int) string {
+		// the stringers need the constants initialized
+		model.SECLConstants()
+		return T(value).String()
+	}}
 }
 
 // details returns the details of a test of a value, its name if it has one
@@ -459,6 +466,67 @@ var UpperLayer = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver,
 	return nil, false
 })
 
+// KernelApprovers takes all the approvers of the event type since the limits of
+// the kernel are on all its rules, even to convert the approvers of one rule.
+// It is idempotent, NewKFilters converting the approvers of the report again.
+func KernelApprovers(all rules.Approvers) func(rules.Approvers) rules.Approvers {
+	var (
+		ports  = make(map[string]map[int]struct{})
+		ranges *auidRange
+	)
+	for _, values := range all {
+		for _, value := range values {
+			switch a := value.Approver.(type) {
+			case port:
+				if ports[a.table] == nil {
+					ports[a.table] = make(map[int]struct{})
+				}
+				ports[a.table][a.port] = struct{}{}
+			case auidRange:
+				if ranges == nil {
+					ranges = &auidRange{min: a.min, max: a.max}
+				}
+				ranges.min, ranges.max = min(ranges.min, a.min), max(ranges.max, a.max)
+			}
+		}
+	}
+	if ranges != nil {
+		ranges.min, ranges.max = int(uint32(ranges.min)), int(uint32(ranges.max))
+	}
+
+	return func(approvers rules.Approvers) rules.Approvers {
+		if approvers == nil {
+			return nil
+		}
+		result := make(rules.Approvers, len(approvers))
+		for field, values := range approvers {
+			var (
+				kernelValues = make(rules.FilterValues, 0, len(values))
+				replaced     bool
+			)
+			for _, value := range values {
+				switch a := value.Approver.(type) {
+				case port:
+					if len(ports[a.table]) > maxPortApprovers {
+						value.Approver, replaced = inetFamily{table: a.familyTable}, true
+					}
+				case auidRange:
+					value.Approver, value.Value, replaced = *ranges, ranges.Report().Value, true
+				case auid:
+					a.value = int(uint32(a.value))
+					value.Approver, value.Value, replaced = a, a.Report().Value, true
+				}
+				kernelValues = append(kernelValues, value)
+			}
+			if replaced {
+				kernelValues = rules.FilterValues{}.Merge(kernelValues...)
+			}
+			result[field] = kernelValues
+		}
+		return result
+	}
+}
+
 // NewKFilters returns the kernel filters of the approvers of an event type.
 func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters, error) {
 	event, err := model.ParseEvalEventType(eventType)
@@ -471,20 +539,14 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		table string
 		index uint32
 	}
-	type portKey struct {
-		table       string
-		familyTable string
-	}
 	var (
 		kfilters = newKFilters()
 		flags    = make(map[string]int)
 		noFlags  = make(map[string]bool)
 		enums    = make(map[enumKey]uint64)
-		ports    = make(map[portKey]map[int]struct{})
-		auids    *rules.RangeFilterValue
 	)
 
-	for _, values := range approvers {
+	for _, values := range KernelApprovers(approvers)(approvers) {
 		for _, value := range values {
 			switch a := value.Approver.(type) {
 			case basename:
@@ -501,35 +563,16 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 					enums[enumKey{a.table, 0}] |= 1 << (family % 64)
 				}
 			case port:
-				key := portKey{a.table, a.familyTable}
-				if ports[key] == nil {
-					ports[key] = make(map[int]struct{})
-				}
-				ports[key][a.port] = struct{}{}
+				kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: a.table, tableKey: ebpf.Uint16MapItem(a.port), value: ebpf.BoolTrueMapItem})
 			case auid:
 				kfilters.Add(&eventMaskKFilter{approverType: AUIDApproverType, tableName: auidApproversTable, tableKey: ebpf.Uint32MapItem(a.value), eventMask: eventMask})
 			case auidRange:
-				if auids == nil {
-					auids = &rules.RangeFilterValue{Min: a.min, Max: a.max}
-				}
-				auids.Min, auids.Max = min(auids.Min, a.min), max(auids.Max, a.max)
+				kfilters.Add(&hashKFilter{approverType: AUIDApproverType, tableName: auidRangeApproversTable, tableKey: event, value: ebpf.NewUInt32RangeMapItem(uint32(a.min), uint32(a.max))})
 			case upperLayer:
 				kfilters.Add(&eventMaskKFilter{approverType: InUpperLayerApproverType, tableName: InUpperLayerApproverKernelMapName, tableKey: ebpf.Uint32MapItem(0), eventMask: eventMask, isArrayMap: true})
 			default:
 				return nil, fmt.Errorf("unknown approver %T of %s", value.Approver, value.Field)
 			}
-		}
-	}
-
-	for key, tablePorts := range ports {
-		if len(tablePorts) > maxPortApprovers {
-			for _, family := range inetFamilies {
-				enums[enumKey{key.familyTable, 0}] |= 1 << (family % 64)
-			}
-			continue
-		}
-		for p := range tablePorts {
-			kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: key.table, tableKey: ebpf.Uint16MapItem(p), value: ebpf.BoolTrueMapItem})
 		}
 	}
 
@@ -542,9 +585,6 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 	}
 	for key, bitmask := range enums {
 		kfilters.Add(&arrayKFilter{approverType: FlagApproverType, tableName: key.table, index: key.index, value: ebpf.NewUint64FlagsMapItem(bitmask), zeroValue: ebpf.Uint64FlagsZeroMapItem})
-	}
-	if auids != nil {
-		kfilters.Add(&hashKFilter{approverType: AUIDApproverType, tableName: auidRangeApproversTable, tableKey: event, value: ebpf.NewUInt32RangeMapItem(uint32(auids.Min), uint32(auids.Max))})
 	}
 
 	return kfilters, nil

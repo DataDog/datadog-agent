@@ -221,6 +221,8 @@ func TestCheckPoliciesLocal(t *testing.T) {
     expression: exec.file.path == "/bin/ls"
   - id: fim_shadow
     expression: fim.write.file.path == "/etc/shadow"
+  - id: fim_auid
+    expression: fim.write.file.uid == 0 && process.auid == 1000
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.policy"), []byte(policy), 0o644))
 
@@ -280,7 +282,7 @@ func TestCheckPoliciesLocal(t *testing.T) {
 	assert.Empty(t, ls.Approvers)
 
 	// a fim rule is a rule per event type, two of them for rename
-	require.Len(t, report.Policies[0].Rules, 4)
+	require.Len(t, report.Policies[0].Rules, 5)
 	shadow := report.Policies[0].Rules[states["fim_shadow"]]
 	assert.Equal(t, []string{"chmod", "chown", "link", "open", "rename", "unlink", "utimes"}, shadow.EventTypes)
 	assert.ElementsMatch(t, []string{"chmod", "chown", "link", "open", "rename", "unlink", "utimes"}, slices.Collect(maps.Keys(shadow.Approvers)))
@@ -288,4 +290,26 @@ func TestCheckPoliciesLocal(t *testing.T) {
 	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["open"]["open.file.path"])
 	assert.Equal(t, []filterValue{{Field: "rename.file.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["rename"]["rename.file.path"])
 	assert.Equal(t, []filterValue{{Field: "rename.file.destination.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["rename"]["rename.file.destination.path"])
+
+	// both rename rules have the same approver
+	auid := report.Policies[0].Rules[states["fim_auid"]]
+	assert.Equal(t, []filterValue{{Field: "process.auid", Value: 1000., Test: test{Op: "eq", Value: 1000.}, Weight: 100}}, auid.Approvers["rename"]["process.auid"])
+}
+
+func TestCheckPoliciesLocalWindowsModel(t *testing.T) {
+	dir := t.TempDir()
+	policy := `rules:
+  - id: create_exe
+    expression: create.file.name == "x.exe"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.policy"), []byte(policy), 0o644))
+
+	var output bytes.Buffer
+	require.NoError(t, CheckPoliciesLocal(CheckPoliciesLocalParams{Dir: dir, UseWindowsModel: true}, &output))
+
+	var report map[string]interface{}
+	require.NoError(t, json.Unmarshal(output.Bytes(), &report), output.String())
+	assert.NotContains(t, report, "approvers")
+	assert.Contains(t, output.String(), `"create_exe"`)
+	assert.Contains(t, output.String(), `"loaded"`)
 }

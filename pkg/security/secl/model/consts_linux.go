@@ -1405,7 +1405,7 @@ func initSignalConstants() {
 func initSysCtlActionConstants() {
 	for k, v := range SysCtlActionConstants {
 		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
-		sysctlActionStrings[uint32(v)] = k
+		sysctlActionStrings[int(v)] = k
 	}
 }
 func initSetSockOptLevelConstants() {
@@ -2412,7 +2412,7 @@ var (
 	mmapFlagStrings                   = map[uint64]string{}
 	signalStrings                     = map[int]string{}
 	pipeBufFlagStrings                = map[int]string{}
-	sysctlActionStrings               = map[uint32]string{}
+	sysctlActionStrings               = map[int]string{}
 	rlimitStrings                     = map[int]string{}
 	cloneFlagsStrings                 = map[uint64]string{}
 	setsockoptOptNameStringsIP        = map[int]string{}
@@ -2432,7 +2432,7 @@ var (
 type SysCtlAction uint32
 
 func (t SysCtlAction) String() string {
-	return sysctlActionStrings[uint32(t)]
+	return bitmaskToString(int(t), sysctlActionStrings)
 }
 
 const (

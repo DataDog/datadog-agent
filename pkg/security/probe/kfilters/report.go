@@ -135,13 +135,21 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 		// the approvers of each rule, for the report only: a reporting error
 		// is reported, it never fails the rule set
 		rulesApprovers, reportErr := getRuleApprovers(rs, eventType, model)
+		values, exists := approvers[eventType]
+		inKernel := KernelApprovers(values)
 		for _, ra := range rulesApprovers {
-			if ra.approvers != nil {
-				filterReport.RuleApprovers[ra.rule.ID] = ra.approvers
+			if ra.approvers == nil {
+				continue
 			}
+			if !exists {
+				// the kernel runs no approvers, those of the rule alone are reported
+				inKernel = KernelApprovers(ra.approvers)
+			}
+			filterReport.RuleApprovers[ra.rule.ID] = inKernel(ra.approvers)
 		}
 
-		if values, exists := approvers[eventType]; exists {
+		if exists {
+			values = inKernel(values)
 			report.ModeReason = ModeReasonApprovers
 			report.Approvers = values
 

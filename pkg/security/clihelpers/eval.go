@@ -138,6 +138,9 @@ func evalRule(provider rules.PolicyProvider, decoder *json.Decoder, evalArgs Eva
 		if err != nil {
 			report.Error = err
 		} else {
+			for eventType, values := range approvers {
+				approvers[eventType] = kfilters.KernelApprovers(values)(values)
+			}
 			report.Approvers = approvers
 		}
 	}
@@ -493,9 +496,12 @@ func CheckPoliciesLocal(args CheckPoliciesLocalParams, writer io.Writer) error {
 		return loadErrs
 	}
 
-	report, err := kfilters.ComputeFilters(cfg, ruleSet)
-	if err != nil {
-		return err
+	// the approver models are those of the platform, not of the Windows model
+	report := &kfilters.FilterReport{}
+	if !args.UseWindowsModel {
+		if report, err = kfilters.ComputeFilters(cfg, ruleSet); err != nil {
+			return err
+		}
 	}
 
 	// the report of the ruleset_loaded event

@@ -458,6 +458,10 @@ func approve(model ApproverModel, c Comparison) (FilterValues, bool) {
 // filterValue returns the filter value of an approver of a comparison.
 func filterValue(field eval.Field, value interface{}, approver Approver) FilterValue {
 	fv := FilterValue{Field: field, Value: value, Mode: DefaultMode, Approver: approver}
+	// an intersection has no single comparison to take the value of
+	if _, ok := approver.(intersecter); ok {
+		fv.Value = approver.Report().Value
+	}
 	if approver.ApproverOnly() {
 		fv.Mode = ApproverOnlyMode
 	}

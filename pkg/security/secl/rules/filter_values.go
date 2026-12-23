@@ -26,7 +26,7 @@ const (
 type FilterValues []FilterValue
 
 // FilterValue is an approver of a field: the value of the comparison it
-// approves, the first one for an intersection, and the test the kernel
+// approves, or of its test if it can be intersected, and the test the kernel
 // approves events on.
 type FilterValue struct {
 	Field eval.Field  `json:"field"`
@@ -46,11 +46,23 @@ func (fv FilterValue) MarshalJSON() ([]byte, error) {
 		Test   *ApproverTest `json:"test,omitempty"`
 		Weight *int          `json:"weight,omitempty"`
 	}{filterValue: filterValue(fv)}
-	if fv.Approver != nil {
-		test, weight := fv.Approver.Report(), fv.Approver.Weight()
-		value.Test, value.Weight = &test, &weight
-	}
+	value.Test, value.Weight = fv.describe()
 	return json.Marshal(value)
+}
+
+// describe returns the test and the weight of the approver, if any. They are
+// left out if they panic, a reporting error never fails the rule set.
+func (fv FilterValue) describe() (test *ApproverTest, weight *int) {
+	if fv.Approver == nil {
+		return nil, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			test, weight = nil, nil
+		}
+	}()
+	t, w := fv.Approver.Report(), fv.Approver.Weight()
+	return &t, &w
 }
 
 // Merge merges to FilterValues ensuring there is no duplicate value
