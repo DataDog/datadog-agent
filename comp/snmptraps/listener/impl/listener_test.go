@@ -219,24 +219,28 @@ func TestStopAfterRestartFailsToBind(t *testing.T) {
 	s := listenerTestSetup(t, cfg)
 	l := s.Listener.(*trapListener)
 
-	// Hold the restart until the port is taken, so the restarted Listen fails to bind.
-	l.mu.Lock()
 	conn, err := net.Dial("udp", cfg.Addr())
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Write(malformedV3Header)
-	require.NoError(t, err)
-	taken := make(chan net.PacketConn, 1)
-	require.Eventually(t, func() bool {
-		c, err := net.ListenPacket("udp", cfg.Addr())
-		if err != nil {
-			return false
-		}
-		taken <- c
-		return true
-	}, 2*time.Second, 10*time.Millisecond)
-	defer (<-taken).Close()
-	l.mu.Unlock()
+
+	// Hold the restart until the port is taken, so the restarted Listen fails to bind.
+	taken := func() net.PacketConn {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		_, err := conn.Write(malformedV3Header)
+		require.NoError(t, err)
+		bound := make(chan net.PacketConn, 1)
+		require.Eventually(t, func() bool {
+			c, err := net.ListenPacket("udp", cfg.Addr())
+			if err != nil {
+				return false
+			}
+			bound <- c
+			return true
+		}, 2*time.Second, 10*time.Millisecond)
+		return <-bound
+	}()
+	defer taken.Close()
 
 	select {
 	case <-l.runDone:
