@@ -32,7 +32,7 @@
         - rtloader/**/*
       compare_to: $COMPARE_TO_BRANCH
 
-.on_adp_preflight_mode_or_e2e_changes:
+.on_adp_or_e2e_changes:
   - !reference [.except_e2e_disabled]
   - !reference [.on_e2e_infra_changes]
   - changes:
@@ -43,12 +43,8 @@
   - !reference [.on_e2e_default]
   - changes:
       paths:
-        - comp/dataplane/preflightmode/**/*
-        # Preflight mode's eligibility gate lives in the config layer, not in the component:
-        # sanitizeDataPlaneConfig decides whether data_plane.enabled stays at its default
-        # source, which is what makes the pre-flight run at all.
+        # sanitizeDataPlaneConfig decides whether ADP is enabled on a given host.
         - pkg/config/setup/config.go
-        # The pre-flight has nothing to run if ADP stops being packaged.
         - deps/agent_data_plane/**/*
       compare_to: $COMPARE_TO_BRANCH
 
@@ -103,21 +99,6 @@ new-e2e-amp-adp:
     EXTRA_PARAMS: --run "ADP"
   allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
-# Agent Data Plane preflight mode (comp/dataplane/preflightmode).
-#
-# One job per platform rather than one job running all three: preflight mode's eligibility rules
-# and DogStatsD transport differ per platform, so a shared job would leave it ambiguous which
-# platform regressed. The Windows job lives in .gitlab/windows/test/e2e/windows_observability.yml.
-new-e2e-adp-preflight-mode:
-  extends: .new_e2e_template_needs_deb_x64
-  # Manual only: with data_plane.enabled on by default, preflight mode no longer runs where ADP is
-  # installed. The suite and the component are removed in a follow-up.
-  rules:
-    - !reference [.manual]
-  variables:
-    TARGETS: ./tests/agent-data-plane/preflight-mode
-    TEAM: agent-data-plane
-    EXTRA_PARAMS: --run "TestPreflightModeLinuxSuite"
 # Agent Data Plane startup on macOS. The host comes from the shared macOS pool, which decides the
 # macOS version and architecture (Sonoma on Intel today), like the other macOS e2e jobs. Without the
 # pool, every run would get its own Dedicated Host, which bills at least 24 hours, so the job skips
