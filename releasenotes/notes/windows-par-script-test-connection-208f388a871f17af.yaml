@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Private action runner: testing a Script connection (Create and Test) now works on
+    Windows instead of failing with ``Testing script connection is not available on Windows``.
+    The test now also lists and validates ``runPredefinedPowershellScript`` entries, on every
+    platform.

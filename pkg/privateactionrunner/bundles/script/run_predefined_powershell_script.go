@@ -77,12 +77,8 @@ func (h *RunPredefinedPowershellScriptHandler) Run(
 		return nil, fmt.Errorf("powershell script %s not found", inputs.ScriptName)
 	}
 
-	// Validate that either Script or File is provided, but not both
-	if script.Script == "" && script.File == "" {
-		return nil, errors.New("either 'script' or 'file' must be specified in the configuration")
-	}
-	if script.Script != "" && script.File != "" {
-		return nil, errors.New("cannot specify both 'script' and 'file' - use one or the other")
+	if err := script.validate(); err != nil {
+		return nil, err
 	}
 
 	// Evaluate templates in the script/file/arguments

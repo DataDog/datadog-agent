@@ -3,13 +3,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build !windows
-
 package com_datadoghq_script
 
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -27,13 +27,22 @@ type TestConnectionInputs struct {
 }
 
 type TestConnectionOutputs struct {
-	ConfigurationValid bool                     `json:"configurationValid"`
-	AvailableScripts   map[string]ScriptDetails `json:"availableScripts"`
-	Errors             []string                 `json:"errors"`
+	ConfigurationValid         bool                               `json:"configurationValid"`
+	AvailableScripts           map[string]ScriptDetails           `json:"availableScripts"`
+	AvailablePowershellScripts map[string]PowershellScriptDetails `json:"availablePowershellScripts,omitempty"`
+	Errors                     []string                           `json:"errors"`
 }
 
 type ScriptDetails struct {
 	Command         []string               `json:"command"`
+	ParameterSchema map[string]interface{} `json:"parameterSchema,omitempty"`
+	AllowedEnvVars  []string               `json:"allowedEnvVars,omitempty"`
+}
+
+type PowershellScriptDetails struct {
+	Script          string                 `json:"script,omitempty"`
+	File            string                 `json:"file,omitempty"`
+	Arguments       []string               `json:"arguments,omitempty"`
 	ParameterSchema map[string]interface{} `json:"parameterSchema,omitempty"`
 	AllowedEnvVars  []string               `json:"allowedEnvVars,omitempty"`
 }
@@ -62,9 +71,21 @@ func (h *TestConnectionHandler) Run(
 		availableScripts[scriptName] = ScriptDetails(scriptConf)
 	}
 
+	availablePowershellScripts := make(map[string]PowershellScriptDetails)
+	for _, scriptName := range slices.Sorted(maps.Keys(scriptConfig.RunPredefinedPowershellScript)) {
+		scriptConf := scriptConfig.RunPredefinedPowershellScript[scriptName]
+		if err := scriptConf.validate(); err != nil {
+			configurationValid = false
+			errors = append(errors, fmt.Sprintf("powershell script %q: %v", scriptName, err))
+			continue
+		}
+		availablePowershellScripts[scriptName] = PowershellScriptDetails(scriptConf)
+	}
+
 	return &TestConnectionOutputs{
-		ConfigurationValid: configurationValid,
-		AvailableScripts:   availableScripts,
-		Errors:             errors,
+		ConfigurationValid:         configurationValid,
+		AvailableScripts:           availableScripts,
+		AvailablePowershellScripts: availablePowershellScripts,
+		Errors:                     errors,
 	}, nil
 }
