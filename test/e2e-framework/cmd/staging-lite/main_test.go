@@ -99,3 +99,68 @@ func TestChurnObservationError(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildDefaultImage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags deployFlags
+	}{
+		{"registry image", deployFlags{agentImage: "registry/agent:ci"}},
+		{"existing local image", deployFlags{localImage: "my-agent:dev"}},
+		{"overlay", deployFlags{overlay: multiFlag{"agent=/opt/agent"}}},
+	} {
+		t.Run(tc.name+" skips the build", func(t *testing.T) {
+			err := tc.flags.buildDefaultImage(func(string, ...string) error {
+				t.Fatal("an explicit artifact must not trigger a build")
+				return nil
+			})
+			assert.NoError(t, err)
+		})
+	}
+	t.Run("default builds a local amd64 image without pushing", func(t *testing.T) {
+		var d deployFlags
+		var image string
+		err := d.buildDefaultImage(func(name string, args ...string) error {
+			assert.Equal(t, "dda", name)
+			if !assert.Len(t, args, 11) {
+				return errors.New("unexpected build arguments")
+			}
+			assert.Equal(t, []string{"build", "docker", "--arch", "amd64", "--id", "staging-lite-build", "--registry", "staging-lite", "--tag"}, args[:9])
+			assert.True(t, strings.HasPrefix(args[9], "local-"))
+			assert.Equal(t, []string{"--no-push"}, args[10:])
+			image = "staging-lite/agent-e2e-tests:" + args[9]
+			return nil
+		})
+		assert.NoError(t, err)
+		assert.NotEmpty(t, image)
+		assert.Equal(t, image, d.localImage)
+		assert.Empty(t, d.agentImage)
+		assert.NoError(t, d.buildDefaultImage(func(string, ...string) error {
+			t.Fatal("a resolved image must be reused across experiment variants")
+			return nil
+		}))
+		assert.Equal(t, image, d.localImage)
+	})
+	t.Run("failed build leaves no deployable artifact", func(t *testing.T) {
+		var d deployFlags
+		failure := errors.New("build failed")
+		err := d.buildDefaultImage(func(string, ...string) error { return failure })
+		assert.ErrorIs(t, err, failure)
+		assert.Empty(t, d.localImage)
+		assert.Empty(t, d.agentImage)
+	})
+}
+
+func TestDeployStopsOnDefaultBuildFailure(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // No dda: never build an image or contact a cluster.
+	_, err := deploy(&sandboxEnv{}, deployFlags{installer: installerHelm})
+	assert.ErrorContains(t, err, "building the local Agent image")
+}
+
+func TestDeployChecksValuesBeforeBuilding(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := deploy(&sandboxEnv{}, deployFlags{installer: installerHelm, values: t.TempDir() + "/missing.yaml"})
+	if assert.Error(t, err) {
+		assert.NotContains(t, err.Error(), "building the local Agent image")
+	}
+}

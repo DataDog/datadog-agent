@@ -44,7 +44,7 @@ options.
 staging-lite up --name my-sbx
 
 # Install or upgrade the Agent, from one of:
-staging-lite deploy --name my-sbx                     # the latest nightly of main
+staging-lite deploy --name my-sbx                     # build and side-load the local checkout
 staging-lite deploy --name my-sbx --agent-image <registry>/agent:<tag>
 staging-lite deploy --name my-sbx --local-image my-agent:dev
 staging-lite deploy --name my-sbx \
@@ -67,13 +67,12 @@ lowercase letters, digits and dashes, as Pulumi would otherwise give two names t
 
 ### Deploying a change without a CI pipeline
 
-Without `--agent-image`, `--local-image` or `--overlay`, `deploy` installs the latest nightly of main: `registry.datadoghq.com/agent-dev:nightly-main-py3`,
-by the tag that names its commit (`nightly-main-<sha>-py3`), so that the report and the dddev links say which commit
-runs. It's the closest image to a change on main, where a release can be months behind. The Cluster Agent stays on
-the latest release, `registry.datadoghq.com/cluster-agent:latest`, as there is no nightly of it.
+Without `--agent-image`, `--local-image` or `--overlay`, `deploy` and `iterate` automatically build the local checkout with `dda build docker --arch amd64 --id staging-lite-build --registry staging-lite --tag <unique-tag> --no-push`. The quick build uses `agent.hacky-dev-image-build`, layering local binaries on a base image. The CLI copies the resulting `staging-lite/agent-e2e-tests:<unique-tag>` image to the VM and imports it into kind. A fresh tag rolls the Agent out on each iteration. Build progress goes to stderr, and the JSON report includes `local_build` and `side_load` timings. A build failure stops deployment.
 
-`--overlay src=dst` copies your file to the kind VM, which builds `FROM --overlay-base` (without one, the same
-latest nightly, by the tag that names its commit) with the file at `dst` and imports the image into the kind nodes. Only the overlaid files leave your
+The dedicated `staging-lite-build` DDA environment keeps architecture selection separate from your other development environments. The image remains local. Pass an explicit artifact option to reuse an existing local image, deploy a CI image, or overlay selected binaries. The Cluster Agent stays on the latest release, `registry.datadoghq.com/cluster-agent:latest`; pin it separately when its behavior matters.
+
+`--overlay src=dst` copies your file to the kind VM, which builds `FROM --overlay-base` (without one, the
+latest main nightly, pinned to its commit) with the file at `dst` and imports the image into the kind nodes. Only the overlaid files leave your
 machine, so a change takes about a minute to reach the cluster. Build the binary for Linux amd64, the architecture
 of the VM, first, e.g. with `dda inv agent.build` on an amd64 machine: on an arm64 one (Apple silicon, Datadog
 workspaces), `agent.build` doesn't cross-compile, so deploy the image of a CI pipeline instead (see
