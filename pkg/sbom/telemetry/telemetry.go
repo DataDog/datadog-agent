@@ -37,7 +37,7 @@ var (
 		commonOpts,
 	)
 	// SBOMOSFallbacks tracks sbom scans with application analyzers that
-	// reported the OS packages alone, by reason: error, timeout or size.
+	// reported the OS packages alone, by reason: error, timeout, size or crash.
 	SBOMOSFallbacks = telemetryimpl.GetCompatComponent().NewCounterWithOpts(
 		Subsystem,
 		"os_fallbacks",

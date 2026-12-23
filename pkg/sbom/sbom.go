@@ -115,7 +115,9 @@ func HostUsage() <-chan *cyclonedx_v1_4.Bom {
 // target and must not be retried. Exporting an image on a remote snapshotter
 // such as nydus to a tarball is such a case. Its layers live in the snapshotter
 // rather than the content store, so the export cannot read them however often
-// the scan is retried. A scan root the Agent cannot read is another.
+// the scan is retried. A scan root the Agent cannot read is another. The
+// scanner also wraps it for a target that its guard skips, whose scans resume
+// when the limit ends.
 var ErrScanNotSupported = errors.New("sbom scan not supported")
 
 // Report defines the report interface
@@ -133,22 +135,23 @@ const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
 // an SBOM that lists the OS packages alone because its scan with application
-// analyzers failed or ran out of time, or gave an SBOM over the size limit. It
-// tells readers of the SBOM outside the Agent that the SBOM is partial:
-// application packages missing from it may still be installed.
+// analyzers failed or ran out of time, or gave an SBOM over the size limit, or
+// the Agent ended during it. It tells readers of the SBOM outside the Agent that
+// the SBOM is partial: application packages missing from it may still be
+// installed.
 const OSFallbackProperty = "datadog:scan:OSFallback"
 
 // IsOSFallback reports whether report lists the OS packages alone because its
-// scan with application analyzers failed or ran out of time, which a report
-// tells with an OSFallback method.
+// scan with application analyzers failed or ran out of time, or the Agent ended
+// during it, which a report tells with an OSFallback method.
 func IsOSFallback(report Report) bool {
 	r, ok := report.(interface{ OSFallback() bool })
 	return ok && r.OSFallback()
 }
 
 // IsOSFallbackAfterTimeout reports whether report lists the OS packages alone
-// because its scan with application analyzers ran out of time, which a report
-// tells with an OSFallbackAfterTimeout method.
+// because its scan with application analyzers ran out of time, or the Agent
+// ended during it, which a report tells with an OSFallbackAfterTimeout method.
 func IsOSFallbackAfterTimeout(report Report) bool {
 	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
 	return ok && r.OSFallbackAfterTimeout()

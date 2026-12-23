@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -63,8 +64,10 @@ func receiveScanResult(t *testing.T, resultCh <-chan sbom.ScanResult, what strin
 // TestMain makes the done channel of the Agent's main context, which
 // workloadmeta stores share, outside every synctest bubble. Every test that
 // starts a Scanner stops it before it returns: a Scanner that stops removes the
-// temporary directory of Trivy, which the whole test binary shares.
+// temporary directory of Trivy, which the whole test binary shares. The local time
+// differs from UTC, for the tests of the log.
 func TestMain(m *testing.M) {
+	time.Local = time.FixedZone("UTC+1", 60*60)
 	ctx, _ := common.GetMainCtxCancel()
 	ctx.Done()
 	os.Exit(m.Run())
@@ -186,8 +189,8 @@ func TestRetryLogic_Error(t *testing.T) {
 				errorResult := sbom.ScanResult{Error: errors.New("scan error")}
 				expectedResult := sbom.ScanResult{Report: mockReport{id: imageID}}
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(expectedResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(errorResult).Twice()
+				mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(expectedResult).Once()
 				mockCollector.On("Channel").Return(resultCh)
 				mockCollector.On("Shutdown")
 				mockCollector.On("Type").Return(tt.st)
@@ -251,7 +254,7 @@ func TestRetryLogic_NotSupported(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult, 1)
 		unsupported := sbom.ScanResult{Error: fmt.Errorf("%w: nydus", sbom.ErrScanNotSupported)}
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(unsupported)
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(unsupported)
 		mockCollector.On("Channel").Return(resultCh)
 		mockCollector.On("Shutdown")
 		mockCollector.On("Type").Return(collectors.ContainerImageScanType)
@@ -367,8 +370,8 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: !tt.size, osFallbackTimeout: tt.timeout, osFallbackSize: tt.size}}
 				fullResult := sbom.ScanResult{Report: mockReport{id: imageID}}
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fullResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(fallbackResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(fullResult).Once()
 				mockCollector.On("Channel").Return(resultCh)
 				mockCollector.On("Shutdown")
 				mockCollector.On("Type").Return(tt.st)
@@ -407,8 +410,9 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 }
 
 // TestHandleOSFallback checks the reason that the scanner counts for a scan of the
-// OS packages alone, and that a request which failed before leaves the backoff of
-// the queue unless its application scan failed again.
+// OS packages alone, that a request which failed before leaves the backoff of the
+// queue unless its application scan failed again, and that a timeout alone makes the
+// next scan of the host read its OS packages alone.
 func TestHandleOSFallback(t *testing.T) {
 	reasons := []string{"error", "timeout", "size"}
 	for _, tt := range []struct {
@@ -416,10 +420,11 @@ func TestHandleOSFallback(t *testing.T) {
 		report       mockReport
 		wantReason   string
 		wantRequeues int
+		wantOSOnly   bool
 	}{
 		{name: "all packages"},
 		{name: "after an error", report: mockReport{osFallback: true}, wantReason: "error", wantRequeues: 2},
-		{name: "after a timeout", report: mockReport{osFallback: true, osFallbackTimeout: true}, wantReason: "timeout"},
+		{name: "after a timeout", report: mockReport{osFallback: true, osFallbackTimeout: true}, wantReason: "timeout", wantOSOnly: true},
 		{name: "over the size limit", report: mockReport{osFallbackSize: true}, wantReason: "size"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,6 +447,7 @@ func TestHandleOSFallback(t *testing.T) {
 				assert.Equal(t, want[reason], osFallbacks(t, "host", reason), reason)
 			}
 			assert.Equal(t, tt.wantRequeues, s.scanQueue.NumRequeues(request))
+			assert.Equal(t, tt.wantOSOnly, s.hostOSOnly)
 		})
 	}
 }
@@ -474,7 +480,7 @@ func TestRetryLogic_ImageDeleted(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult, 1)
 		errorResult := sbom.ScanResult{Error: errors.New("scan error")}
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(errorResult).Twice()
 		mockCollector.On("Channel").Return(resultCh)
 		mockCollector.On("Shutdown")
 		mockCollector.On("Type").Return(collectors.ContainerImageScanType)
@@ -528,7 +534,7 @@ func TestQueueRunsOneScanAtATime(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult, 2)
 		mockCollector := collectors.NewMockCollector()
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 			entered <- args.Get(1).(sbom.ScanRequest).ID()
 			<-release
 		}).Return(sbom.ScanResult{Report: mockReport{id: "/"}})
@@ -581,7 +587,7 @@ func TestRetryLogic_ContainerStopped(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult, 1)
 		errorResult := sbom.ScanResult{Error: errors.New("scan error")}
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 			mu.Lock()
 			defer mu.Unlock()
 			scanned = append(scanned, args.Get(1).(sbom.ScanRequest).ID())
@@ -630,7 +636,7 @@ func TestProcessScanAttachesImage(t *testing.T) {
 	collector.On("Options").Return(sbom.ScanOptions{})
 	collector.On("Channel").Return(resultCh)
 	collector.On("Type").Return(collectors.ContainerImageScanType)
-	collector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Error: errors.New("scan error")})
+	collector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(sbom.ScanResult{Error: errors.New("scan error")})
 	scanner := NewScanner(configmock.New(t), map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
 	defer scanner.scanQueue.ShutDown()
 
@@ -669,7 +675,7 @@ func TestRetryChannelFull(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult)
 		expectedResult := sbom.ScanResult{Report: mockReport{id: imageID}}
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(expectedResult)
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(expectedResult)
 		mockCollector.On("Channel").Return(resultCh)
 		shutdown := mockCollector.On("Shutdown")
 		mockCollector.On("Type").Return(collectors.ContainerImageScanType)
@@ -855,7 +861,7 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 				resultCh := make(chan sbom.ScanResult, 10)
 				mockCollector := collectors.NewMockCollector()
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(tt.result).Run(func(mock.Arguments) {
+				mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(tt.result).Run(func(mock.Arguments) {
 					scanned <- struct{}{}
 					if tt.overtaken {
 						store.Set(image(full))
@@ -923,7 +929,7 @@ func TestScanLeavesReportUnbuilt(t *testing.T) {
 		resultCh := make(chan sbom.ScanResult, 1)
 		mockCollector := collectors.NewMockCollector()
 		mockCollector.On("Options").Return(sbom.ScanOptions{})
-		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: countingReport{calls: &calls}})
+		mockCollector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: countingReport{calls: &calls}})
 		mockCollector.On("Channel").Return(resultCh)
 		mockCollector.On("Shutdown")
 		mockCollector.On("Type").Return(collectors.HostScanType)
@@ -943,31 +949,27 @@ func TestScanLeavesReportUnbuilt(t *testing.T) {
 	})
 }
 
-// osOnlyCollector is a mock collector that tells whether the scanner asked it
-// to scan the OS packages of its target alone.
-type osOnlyCollector struct {
-	*collectors.MockCollector
-	osOnly chan struct{}
-}
-
-func (c osOnlyCollector) ScanOSOnly() { c.osOnly <- struct{}{} }
-
-// TestScanOSOnlyAfterTimeout checks that the scanner asks a collector to scan
-// the OS packages of its target alone once its application scan ran out of
-// time, whether the OS scan that followed succeeded or not, and leaves it be
-// after an error.
+// TestScanOSOnlyAfterTimeout checks that the scans of the host read its OS
+// packages alone once its application scan ran out of time, whether the OS scan
+// that followed succeeded or not, and all of its packages after an error or
+// after the timeout of a container, whose scans always read all of them.
 func TestScanOSOnlyAfterTimeout(t *testing.T) {
+	const host, container = collectors.HostScanType, collectors.ProcfsScanType
 	unsupported := fmt.Errorf("%w: found no OS package", sbom.ErrScanNotSupported)
 	for _, tt := range []struct {
-		name       string
-		timeout    bool
-		err        error
-		wantOSOnly bool
+		name        string
+		first, next collectors.ScanType
+		timeout     bool // of the first scan
+		err         error
+		wantOSOnly  bool // the next scan
 	}{
-		{name: "after a timeout", timeout: true, wantOSOnly: true},
-		{name: "after a timeout whose OS scan failed", timeout: true, err: unsupported, wantOSOnly: true},
-		{name: "after an error"},
-		{name: "after an error whose OS scan failed", err: unsupported},
+		{name: "host after its timeout", first: host, next: host, timeout: true, wantOSOnly: true},
+		{name: "host after its timeout whose OS scan failed", first: host, next: host, timeout: true, err: unsupported, wantOSOnly: true},
+		{name: "host after an error", first: host, next: host},
+		{name: "host after an error whose OS scan failed", first: host, next: host, err: unsupported},
+		{name: "host after the timeout of a container", first: container, next: host, timeout: true},
+		{name: "container after its timeout", first: container, next: container, timeout: true},
+		{name: "container after the timeout of the host", first: host, next: container, timeout: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -975,31 +977,59 @@ func TestScanOSOnlyAfterTimeout(t *testing.T) {
 				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
 				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
 
-				mockCollector := collectors.NewMockCollector()
-				collector := osOnlyCollector{MockCollector: mockCollector, osOnly: make(chan struct{}, 2)}
 				resultCh := make(chan sbom.ScanResult, 2)
-				fallbackResult := sbom.ScanResult{Error: tt.err, Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout}}
-				mockCollector.On("Options").Return(sbom.ScanOptions{})
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
-				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: mockReport{id: "/"}}).Once()
-				mockCollector.On("Channel").Return(resultCh)
-				mockCollector.On("Shutdown")
-				mockCollector.On("Type").Return(collectors.HostScanType)
+				osOnly := make(map[collectors.ScanType][]bool)
+				byType := make(map[string]collectors.Collector)
+				for _, scanType := range []collectors.ScanType{host, container} {
+					collector := collectors.NewMockCollector()
+					record := func(args mock.Arguments) {
+						osOnly[scanType] = append(osOnly[scanType], args.Get(2).(sbom.ScanOptions).AfterTimeout)
+					}
+					collector.On("Options").Return(sbom.ScanOptions{})
+					if scanType == tt.first {
+						collector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(record).Return(sbom.ScanResult{
+							Error: tt.err, Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout},
+						}).Once()
+					}
+					collector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(record).Return(sbom.ScanResult{Report: mockReport{id: "/"}})
+					collector.On("Channel").Return(resultCh)
+					collector.On("Shutdown")
+					collector.On("Type").Return(scanType)
+					byType[string(scanType)] = collector
+				}
 
-				scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
+				scanner := NewScanner(cfg, byType, option.None[workloadmeta.Component]())
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				scanner.Start(ctx)
 
-				require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/", scanRequestType: sbom.ScanFilesystemType}))
-				receiveScanResult(t, resultCh, "fallback scan")
-				select {
-				case <-collector.osOnly:
-					assert.True(t, tt.wantOSOnly, "OS-only scans asked after an error")
-				case <-time.After(5 * time.Second):
-					assert.False(t, tt.wantOSOnly, "OS-only scans not asked after a timeout")
+				fallbacks := osFallbacks(t, string(tt.first), "timeout")
+				if tt.timeout {
+					fallbacks++
 				}
+				require.NoError(t, scanner.Scan(&scanRequest{collectorName: string(tt.first), id: "/", scanRequestType: sbom.ScanFilesystemType}))
+				receiveScanResult(t, resultCh, "fallback scan")
+				synctest.Wait()
+				assert.Equal(t, fallbacks, osFallbacks(t, string(tt.first), "timeout"))
+				osOnly[tt.next] = nil
+				require.NoError(t, scanner.Scan(&scanRequest{collectorName: string(tt.next), id: "/", scanRequestType: sbom.ScanFilesystemType}))
+				receiveScanResult(t, resultCh, "next scan")
+				synctest.Wait()
+				assert.Equal(t, tt.wantOSOnly, osOnly[tt.next][0])
 			})
 		})
 	}
+}
+
+// TestKeepOSOnly checks that the log tells once that the scans of the host read
+// its OS packages alone.
+func TestKeepOSOnly(t *testing.T) {
+	logs := captureLog(t)
+	collector := collectors.NewMockCollector()
+	collector.On("Type").Return(collectors.HostScanType)
+	s := Scanner{guard: new(guard)}
+	for range 2 {
+		s.keepOSOnly(collector, &scanRequest{collectorName: "host", id: "/"})
+	}
+	assert.Equal(t, 1, strings.Count(logs.String(), "ran out of time"))
 }

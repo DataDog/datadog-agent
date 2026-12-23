@@ -43,7 +43,7 @@ type fallback int
 const (
 	noFallback      fallback = iota
 	errorFallback            // the application scan failed
-	timeoutFallback          // the application scan ran out of time
+	timeoutFallback          // the application scan ran out of time, or the Agent ended during it
 	sizeFallback             // the SBOM of the application scan passed the size limit
 )
 
@@ -161,13 +161,15 @@ func (r *Report) ID() string {
 }
 
 // OSFallback reports whether the report lists the OS packages alone because
-// the scan with application analyzers failed or ran out of time.
+// the scan with application analyzers failed or ran out of time, or the Agent
+// ended during it.
 func (r *Report) OSFallback() bool {
 	return r != nil && (r.fallback == errorFallback || r.fallback == timeoutFallback)
 }
 
 // OSFallbackAfterTimeout reports whether the report lists the OS packages
-// alone because the application scan ran out of time.
+// alone because the application scan ran out of time, or the Agent ended during
+// it.
 func (r *Report) OSFallbackAfterTimeout() bool {
 	return r != nil && r.fallback == timeoutFallback
 }

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -67,6 +68,11 @@ type Scanner struct {
 
 	wmeta      option.Option[workloadmeta.Component]
 	collectors map[string]collectors.Collector
+
+	guard *guard
+	// hostOSOnly is set once an application scan of the host ran out of time.
+	// The scan worker alone uses it.
+	hostOSOnly bool
 }
 
 // NewScanner creates a new SBOM scanner. Call Start to start the store and its
@@ -86,6 +92,7 @@ func NewScanner(cfg config.Component, collectors map[string]collectors.Collector
 		disk:       filesystem.NewDisk(),
 		wmeta:      wmeta,
 		collectors: collectors,
+		guard:      new(guard),
 	}
 }
 
@@ -108,6 +115,7 @@ func CreateGlobalScanner(cfg config.Component, wmeta option.Option[workloadmeta.
 	}
 
 	globalScanner = NewScanner(cfg, collectors.Collectors, wmeta)
+	globalScanner.guard = agentGuard
 	return globalScanner, nil
 }
 
@@ -200,6 +208,8 @@ func sendResult(ctx context.Context, requestID string, result *sbom.ScanResult, 
 func (s *Scanner) startScanRequestHandler(ctx context.Context) {
 	go func() {
 		<-ctx.Done()
+		// A kill can end a slow stop of the Agent before it stops the guard.
+		s.guard.stop()
 		s.scanQueue.ShutDown()
 	}()
 	go func() {
@@ -256,6 +266,7 @@ func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanReques
 
 	telemetry.SBOMAttempts.Inc(request.Collector(), request.Type())
 	s.processScan(ctx, request, imgMeta, collector)
+	waitAfterScanIfNecessary(ctx, collector)
 }
 
 // hasFullSBOM reports whether s lists all the packages of its image, or those
@@ -294,8 +305,6 @@ func (s *Scanner) getImageMetadata(request sbom.ScanRequest) *workloadmeta.Conta
 }
 
 func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, imgMeta *workloadmeta.ContainerImageMetadata, collector collectors.Collector) {
-	defer waitAfterScanIfNecessary(ctx, collector)
-
 	result := s.checkDiskSpace(imgMeta, collector)
 	errorType := "disk_space"
 
@@ -371,13 +380,28 @@ func (s *Scanner) checkDiskSpace(imgMeta *workloadmeta.ContainerImageMetadata, c
 	return result
 }
 
-// performScan runs request with collector, and stamps the result with the
-// start and the duration of the scan.
+// performScan runs request with collector, within the limit that the guard sets
+// on its target, and stamps the result with the start and the duration of the
+// scan.
 func (s *Scanner) performScan(ctx context.Context, request sbom.ScanRequest, collector collectors.Collector) *sbom.ScanResult {
 	createdAt := time.Now()
-	scanResult := collector.Scan(ctx, request)
+	l := s.guard.begin(guardTarget(request))
+	if l == skipLimit {
+		return &sbom.ScanResult{
+			RequestID: request.ID(),
+			CreatedAt: createdAt,
+			Error:     fmt.Errorf("%w: the Agent ended during a scan of the OS packages of %s", sbom.ErrScanNotSupported, request.ID()),
+		}
+	}
+	opts := collector.Options()
+	opts.AfterTimeout = l == osLimit || (s.hostOSOnly && collector.Type() == collectors.HostScanType)
+	scanResult := collector.Scan(ctx, request, opts)
 	scanResult.CreatedAt = createdAt
 	scanResult.Duration = time.Since(createdAt)
+	// The heap can double before the next collection, so the garbage of this scan
+	// could take the memory of the next one, whose target the guard would hold back.
+	debug.FreeOSMemory()
+	s.guard.end()
 	return &scanResult
 }
 
@@ -385,8 +409,9 @@ func (s *Scanner) performScan(ctx context.Context, request sbom.ScanRequest, col
 // when it lists the OS packages alone, as osFallback reports, because its
 // application scan failed. A target whose application scan ran out of time
 // keeps its OS packages until the Agent restarts, since a retry would run out
-// of time too: the queue drops the request, and a collector that can scan the
-// OS packages of its target alone, as the host one, does so from then on.
+// of time too: the queue drops the request, and the later scans of the host,
+// which the SBOM check requests again, read its OS packages alone. A target that
+// the guard holds back takes the same path until its limit ends.
 func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collectors.Collector, request sbom.ScanRequest, errorType string, osFallback bool) {
 	if scanResult == nil {
 		telemetry.SBOMFailures.Inc(request.Collector(), request.Type(), "nil_scan_result")
@@ -399,7 +424,7 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 			// The OS scan that follows a timeout can fail, as the host collector
 			// fails one that finds no OS package, and still holds its report.
 			if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
-				scanOSOnly(collector, request)
+				s.keepOSOnly(collector, request)
 			}
 			// This request can never succeed, so retrying it would keep the scan
 			// worker busy forever. Drop it.
@@ -414,7 +439,7 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 	telemetry.SBOMGenerationDuration.Observe(scanResult.Duration.Seconds(), request.Collector(), request.Type())
 	if osFallback {
 		if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
-			scanOSOnly(collector, request)
+			s.keepOSOnly(collector, request)
 		} else {
 			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "error")
 			s.scanQueue.AddRateLimited(request)
@@ -426,13 +451,18 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 	s.scanQueue.Forget(request)
 }
 
-// scanOSOnly makes collector scan the OS packages of its targets alone, as its
-// application scan of request ran out of time.
-func scanOSOnly(collector collectors.Collector, request sbom.ScanRequest) {
-	telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "timeout")
-	if c, ok := collector.(collectors.OSOnlyScanner); ok {
-		c.ScanOSOnly()
+// keepOSOnly counts a scan of request that read the OS packages alone because
+// the application scan of its target ran out of time, or the Agent ended during
+// it. After a timeout, the later scans of the host read its OS packages alone.
+func (s *Scanner) keepOSOnly(collector collectors.Collector, request sbom.ScanRequest) {
+	reason := "timeout"
+	if s.guard.holds(guardTarget(request)) {
+		reason = "crash"
+	} else if collector.Type() == collectors.HostScanType && !s.hostOSOnly {
+		s.hostOSOnly = true
+		log.Warnf("The application scan of the host ran out of time: the host SBOM lists its OS packages alone until the Agent restarts")
 	}
+	telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), reason)
 }
 
 func waitAfterScanIfNecessary(ctx context.Context, collector collectors.Collector) {

@@ -48,7 +48,7 @@ func TestStopRemovesTrivyTempDir(t *testing.T) {
 		collector.On("Options").Return(sbom.ScanOptions{})
 		collector.On("Type").Return(collectors.HostScanType)
 		collector.On("Channel").Return(make(chan sbom.ScanResult, 1))
-		collector.On("Scan", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+		collector.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(mock.Arguments) {
 			if f, err := xos.CreateTemp("", "scan-"); assert.NoError(t, err) {
 				assert.NoError(t, f.Close())
 			}
@@ -61,7 +61,7 @@ func TestStopRemovesTrivyTempDir(t *testing.T) {
 		queued.On("Type").Return(collectors.HostScanType)
 		queued.On("Options").Return(sbom.ScanOptions{})
 		queued.On("Channel").Return(make(chan sbom.ScanResult, 1))
-		queued.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Error: context.Canceled})
+		queued.On("Scan", mock.Anything, mock.Anything, mock.Anything).Return(sbom.ScanResult{Error: context.Canceled})
 		queued.On("Shutdown").Run(func(mock.Arguments) {
 			assert.DirExists(t, dir, "removed before the collectors shut down")
 		})
