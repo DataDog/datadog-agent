@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type Process interface {
@@ -39,7 +40,7 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 	if len(uids) < 2 || len(gids) < 2 {
 		return nil, nil, errors.New("invalid process IDs")
 	}
-	f, err := root.Open(name)
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,20 +68,4 @@ func ReadProcessFileLimit(proc Process, root *os.Root, name string, maxFileSize 
 		return nil, nil, err
 	}
 	return b, fi, nil
-}
-
-func RootedGlob(hostroot string, glob string) []string {
-	glob = filepath.Clean(glob)
-	if !filepath.IsAbs(glob) && glob != "" {
-		return nil
-	}
-	path := filepath.Join(hostroot, glob)
-	matches, _ := filepath.Glob(path)
-	var allMatches []string
-	for _, m := range matches {
-		if m, ok := strings.CutPrefix(m, hostroot); ok && m != "" {
-			allMatches = append(allMatches, m)
-		}
-	}
-	return allMatches
 }
