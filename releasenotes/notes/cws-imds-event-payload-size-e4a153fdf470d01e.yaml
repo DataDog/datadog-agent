@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Workload Protection on Linux: system-probe no longer drops the IMDS event
+    of a request or response whose payload size is a multiple of 2048 bytes,
+    or one byte more. Payloads larger than 2048 bytes are captured from their
+    first 2048 bytes instead of a length that wrapped at 2048 bytes, and a
+    message cut there is decoded from its complete header lines, or from the
+    method and start of the URL of a longer request line. Headers past the
+    cut are not reported.
