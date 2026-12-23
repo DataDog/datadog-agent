@@ -27,10 +27,12 @@ if ("$env:WITH_FIPS" -ne "true") {
 # https://docs.openssl.org/master/man5/fips_config
 # Discussion about putting the commands in image vs entrypoint:
 # https://github.com/openssl/openssl/discussions/23920
+# -pedantic enables every run-time check the security policy requires for the Approved mode of operation
+# (e.g. tls1-prf-ems-check, drbg-no-trunc-md).
 $embeddedPath = "C:\Program Files\Datadog\Datadog Agent\embedded3"
 $fipsProviderPath = "$embeddedPath\lib\ossl-modules\fips.dll"
 $fipsConfPath = "$embeddedPath\ssl\fipsmodule.cnf"
-& "$embeddedPath\bin\openssl.exe" fipsinstall -module "$fipsProviderPath" -out "$fipsConfPath" -self_test_onload
+& "$embeddedPath\bin\openssl.exe" fipsinstall -pedantic -module "$fipsProviderPath" -out "$fipsConfPath" -self_test_onload
 $err = $LASTEXITCODE
 if ($err -ne 0) {
     Write-Error ("openssl fipsinstall exited with code: {0}" -f $err)

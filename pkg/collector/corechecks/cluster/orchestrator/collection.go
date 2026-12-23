@@ -191,8 +191,8 @@ func (m *manifestCollection) sendDeletedObjects(sender sender.Sender, b *batch, 
 	}
 }
 
-// process sends the manifests of objects of a target, in the batch of the run or directly for the resources with their
-// own payload envelope or message size limit, and returns their number.
+// process sends the manifests of objects of a target, in the batch of the run or directly for the resources that the
+// registry keeps out of the manifest buffer, and returns their number.
 func (m *manifestCollection) process(sender sender.Sender, b *batch, target discovery.Target, objects []manifest.Object, deleted bool) (int, error) {
 	metadata := k8s.NewMetadata(target.Resource, target.Version, isMetadataProducer(target.Resource))
 	ctx := k8s.NewProcessorContext(m.runCfg, metadata)
@@ -475,7 +475,7 @@ func (m *manifestCollection) newCollector(target discovery.Target) (watcher.Coll
 	return watcher.NewCluster(target, nodes, m.runCfg.APIClient.Cl, m.runCfg.ClusterID), nil
 }
 
-// newWatcher returns the watcher of a target, on the informer that the existing pipeline uses for it.
+// newWatcher returns the watcher of a target, on the informer that the check shares with the existing pipeline.
 func (m *manifestCollection) newWatcher(target discovery.Target) (*watcher.Watcher, error) {
 	informer, err := target.Resource.NewInformer(m.runCfg.OrchestratorInformerFactory, target.GVR)
 	if err != nil {

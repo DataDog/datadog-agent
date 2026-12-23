@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1084,13 +1085,30 @@ data_plane:
 	})
 }
 
+func TestDataPlaneAPIListenAddressDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		dockerDDAgent string
+		expected      string
+	}{
+		{name: "host", dockerDDAgent: "", expected: "tcp://127.0.0.1:5100"},
+		// Kubernetes HTTP probes connect to the pod IP, so loopback isn't reachable.
+		{name: "container", dockerDDAgent: "true", expected: "tcp://0.0.0.0:5100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DOCKER_DD_AGENT", tc.dockerDDAgent)
+			cfg := confFromYAML(t, "")
+			assert.Equal(t, tc.expected, cfg.GetString("data_plane.api_listen_address"))
+			assert.Equal(t, "tcp://127.0.0.1:5101", cfg.GetString("data_plane.secure_api_listen_address"))
+		})
+	}
+}
+
 func TestDataPlaneDefaults(t *testing.T) {
 	cfg := confFromYAML(t, "")
 
 	assert.True(t, cfg.GetBool("data_plane.use_new_config_stream_endpoint"))
 	assert.True(t, cfg.GetBool("data_plane.remote_agent_enabled"))
-	assert.Equal(t, "tcp://127.0.0.1:5100", cfg.GetString("data_plane.api_listen_address"))
-	assert.Equal(t, "tcp://127.0.0.1:5101", cfg.GetString("data_plane.secure_api_listen_address"))
 	assert.Equal(t, 3, cfg.GetInt("data_plane.serializer_zstd_compressor_level"))
 	assert.False(t, cfg.GetBool("data_plane.telemetry_enabled"))
 	assert.Equal(t, "tcp://0.0.0.0:5102", cfg.GetString("data_plane.telemetry_listen_addr"))
@@ -1928,6 +1946,10 @@ func TestLoadProxyFromEnv(t *testing.T) {
 	assert.Equal(t, pkgconfigmodel.SourceConfigPostInit, cfg.GetSource("proxy.http"))
 }
 
+// adpInstalled stands in for dataPlaneBinaryInstalled where a test is not about the
+// binary being missing.
+func adpInstalled() bool { return true }
+
 func TestSanitizeDataPlaneConfig(t *testing.T) {
 	tests := []struct {
 		name                  string
@@ -2054,11 +2076,11 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := newTestConf(t)
+			cfg := newTestConfWithoutOverrides(t)
 			if tt.priorRuntimeLock {
 				cfg.Set("process_manager.enabled", false, pkgconfigmodel.SourceFile)
 				cfg.Set("data_plane.enabled", tt.initialValue, pkgconfigmodel.SourceFleetPolicies)
-				sanitizeDataPlaneConfig(cfg, tt.goos, func(string) string { return "" })
+				sanitizeDataPlaneConfig(cfg, tt.goos, func(string) string { return "" }, adpInstalled)
 			}
 			cfg.Set("data_plane.enabled", tt.initialValue, pkgconfigmodel.SourceFile)
 			if tt.priorRuntimeLock {
@@ -2077,12 +2099,180 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 				}
 				return ""
 			}
-			sanitizeDataPlaneConfig(cfg, tt.goos, envLookup)
+			sanitizeDataPlaneConfig(cfg, tt.goos, envLookup, adpInstalled)
 
 			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
 			assert.Equal(t, tt.wantSource, cfg.GetSource("data_plane.enabled"))
 		})
 	}
+}
+
+// ADP subscribes to the core Agent's config stream through the remote agent registry, so with the
+// registry disabled ADP can't start and a default-on data_plane.enabled would leave nothing serving
+// DogStatsD.
+func TestSanitizeDataPlaneConfigRegistryDisabled(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	installed := func() bool { return true }
+
+	t.Run("default turns off", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.False(t, cfg.GetBool("data_plane.enabled"))
+		assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+	})
+
+	t.Run("explicit true is kept", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.True(t, cfg.GetBool("data_plane.enabled"))
+	})
+}
+
+// TestSanitizeDataPlaneConfigNotRunnable covers installs that do not ship the ADP binary (IoT,
+// Heroku, standalone DogStatsD). A default-on data_plane.enabled there would hand DogStatsD to an
+// ADP that never starts.
+func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		installed  bool
+		explicit   *bool // value set from file, nil leaves the default
+		wantValue  bool
+		wantSource pkgconfigmodel.Source
+	}{
+		{
+			name:       "linux default stays on when ADP is installed",
+			goos:       "linux",
+			installed:  true,
+			wantValue:  true,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "linux default turns off when ADP is not installed",
+			goos:       "linux",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "darwin default turns off when ADP is not installed",
+			goos:       "darwin",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "aix default turns off when ADP is not installed",
+			goos:       "aix",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "windows default turns off when ADP is not installed",
+			goos:       "windows",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			// ADP can run in its own container next to the core Agent, so an explicit
+			// true is honoured even though the binary is not on this filesystem.
+			name:       "explicit true is kept when ADP is not installed",
+			goos:       "linux",
+			installed:  false,
+			explicit:   boolPtr(true),
+			wantValue:  true,
+			wantSource: pkgconfigmodel.SourceFile,
+		},
+		{
+			name:       "explicit false is kept when ADP is installed",
+			goos:       "linux",
+			installed:  true,
+			explicit:   boolPtr(false),
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceFile,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			if tt.explicit != nil {
+				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
+			}
+			require.Equal(t, tt.explicit == nil, cfg.GetSource("data_plane.enabled") == pkgconfigmodel.SourceDefault)
+
+			noEnv := func(string) string { return "" }
+			sanitizeDataPlaneConfig(cfg, tt.goos, noEnv, func() bool { return tt.installed })
+
+			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
+			assert.Equal(t, tt.wantSource, cfg.GetSource("data_plane.enabled"))
+		})
+	}
+}
+
+func TestDataPlaneExplicitlyEnabled(t *testing.T) {
+	cfg := newTestConfWithoutOverrides(t)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg), "the default must not count as explicit")
+
+	cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+	assert.True(t, dataPlaneExplicitlyEnabled(cfg))
+
+	cfg.Set("data_plane.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg))
+}
+
+func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
+	cfg := newTestConfWithoutOverrides(t)
+	assert.True(t, cfg.GetBool("data_plane.enabled"))
+	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+}
+
+// Containers keep data_plane.enabled off by default: whether ADP runs next to the core Agent
+// depends on the container's launcher.
+func TestDataPlaneEnabledDefaultsOffInContainers(t *testing.T) {
+	t.Setenv("DOCKER_DD_AGENT", "true")
+	noEnv := func(string) string { return "" }
+	installed := func() bool { return true }
+
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos+" default is off", func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			sanitizeDataPlaneConfig(cfg, goos, noEnv, installed)
+			assert.False(t, cfg.GetBool("data_plane.enabled"))
+			assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+		})
+	}
+
+	t.Run("explicit true is kept", func(t *testing.T) {
+		// Helm and the Operator run ADP in its own container and set this explicitly.
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.True(t, cfg.GetBool("data_plane.enabled"))
+	})
+}
+
+func TestIsRunnableFile(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "executable")
+	require.NoError(t, os.WriteFile(executable, nil, 0o755))
+	notExecutable := filepath.Join(dir, "not-executable")
+	require.NoError(t, os.WriteFile(notExecutable, nil, 0o644))
+
+	if runtime.GOOS != "windows" {
+		// Windows file modes carry no exec bit, so these files only differ on other hosts.
+		assert.True(t, isRunnableFile(executable, "linux"))
+		assert.False(t, isRunnableFile(notExecutable, "linux"))
+	}
+	assert.True(t, isRunnableFile(notExecutable, "windows"), "windows has no exec bit")
+	assert.False(t, isRunnableFile(dir, "linux"), "directory")
+	assert.False(t, isRunnableFile(dir, "windows"), "directory")
+	assert.False(t, isRunnableFile(filepath.Join(dir, "missing"), "linux"))
 }
 
 func TestApplyKubernetesContainerDefaults(t *testing.T) {

@@ -539,6 +539,14 @@ properties:
     tags:
     - template_section:Common
     properties:
+      compression_level:
+        node_type: setting
+        type: integer
+        default: 0
+        comment: |-
+          Compression level for v3 metrics payloads, applied to the algorithm set by
+          `serializer_compressor_kind`. Zero or negative values compress v3 payloads
+          the same way as v2 payloads.
       series:
         node_type: section
         type: object
@@ -605,6 +613,27 @@ properties:
                 - true: v3 for every destination except Observability Pipelines Worker.
                 - datadog_only: v3 only when the destination URL is a Datadog endpoint.
                 - false: v2 everywhere.
+          max_compressed_payload_size:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum compressed size in bytes of a v3 distribution metrics payload.
+              Zero or negative values use `serializer_max_payload_size`.
+          max_uncompressed_payload_size:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum uncompressed size in bytes of a v3 distribution metrics payload.
+              Zero or negative values use `serializer_max_uncompressed_payload_size`.
+          max_points_per_payload:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum number of points in a v3 distribution metrics payload.
+              Zero or negative values remove the limit.
   forwarder_retry_queue_payloads_max_size:
     node_type: setting
     type: integer
@@ -7078,7 +7107,9 @@ properties:
       api_listen_address:
         node_type: setting
         type: string
-        default: tcp://127.0.0.1:5100
+        platform_default:
+          container: tcp://0.0.0.0:5100
+          other: tcp://127.0.0.1:5100
         comment: Listen addresses must include a URL scheme (e.g. "tcp://").
       dogstatsd:
         node_type: section
@@ -7097,8 +7128,11 @@ properties:
         node_type: setting
         type: boolean
         platform_default:
-          aix: true
-          other: false
+          container: false
+          other: true
+        comment: |-
+          The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
+          process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
       experimental:
         node_type: section
         type: object
@@ -7767,6 +7801,15 @@ properties:
             node_type: setting
             type: string
             default: ''
+      fallback_api_keys:
+        node_type: setting
+        sensitive: true
+        type: object
+        default: {}
+        env_parser: json
+        additionalProperties:
+          type: string
+        comment: Map of org UUID to a static API key that a DELA[...] additional endpoint for that org uses until delegated auth obtains its first key.
       oidc:
         node_type: section
         type: object
@@ -7775,7 +7818,7 @@ properties:
             node_type: setting
             type: string
             default: ''
-            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange.
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange. {org_uuid} in the path is replaced by the lowercase org UUID, so that each org can have its own file.
       org_uuid:
         node_type: setting
         type: string
@@ -10187,51 +10230,6 @@ properties:
     default: zstd
     tags:
     - generate_const:DefaultCompressorKind
-  serializer_experimental_use_v3_api:
-    node_type: section
-    type: object
-    properties:
-      compression_level:
-        node_type: setting
-        type: integer
-        default: 0
-      sketches:
-        node_type: section
-        type: object
-        properties:
-          beta_route:
-            node_type: setting
-            type: string
-            default: /api/intake/metrics/v3beta/sketches
-          endpoints:
-            node_type: setting
-            type: array
-            default: []
-            items:
-              type: string
-          shadow_sample_rate:
-            node_type: setting
-            type: number
-            default: 0
-          shadow_sites:
-            node_type: setting
-            type: array
-            default:
-            - datadoghq.com
-            items:
-              type: string
-          max_compressed_payload_size:
-            node_type: setting
-            type: integer
-            default: 0
-          max_uncompressed_payload_size:
-            node_type: setting
-            type: integer
-            default: 0
-          max_points_per_payload:
-            node_type: setting
-            type: integer
-            default: 0
   serializer_max_payload_size:
     node_type: setting
     type: integer

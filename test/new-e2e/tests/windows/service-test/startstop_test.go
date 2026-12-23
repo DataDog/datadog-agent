@@ -694,7 +694,8 @@ func (s *baseStartStopSuite) SetupSuite() {
 		_, err = host.Execute(cmd)
 		s.Require().NoError(err, "should increase SCM ServicesPipeTimeout for driver verifier")
 
-		windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		err = windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		s.Require().NoError(err, "host should come back after the reboot that enables driver verifier")
 	}
 
 	// Enable crash dumps
