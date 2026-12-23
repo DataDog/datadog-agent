@@ -54,7 +54,7 @@ export function ScopedSeverityTimeline({
     return () => ro.disconnect();
   }, [containerEl]);
 
-  const chartW = Math.max(200, totalW - LABEL_COL_W);
+  const chartW = Math.max(1, totalW - LABEL_COL_W);
   const tStart = timeRange ? timeRange.start : data?.timeline_start ?? 0;
   const tEnd = timeRange ? timeRange.end : data?.timeline_end ?? 0;
   const tSpan = Math.max(1, tEnd - tStart);
