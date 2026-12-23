@@ -34,14 +34,3 @@ text, named after its file. The kind is `@rules_license//licenses/spdx:<file nam
 - Most S3 objects are opensource.org HTML pages rather than license text. Of the files here, only
   Apache-2.0, LGPL-2.0, LGPL-3.0, MIT, Python-2.0 and BSD-2-Clause-Views are plain text.
 - The MIT text is a template (`<YEAR>, <COPYRIGHT HOLDER>`), and it is not the SPDX wording.
-
-## Additions not in omnibus
-
-These ids appear in `LICENSE-3rdparty.csv`, but omnibus could not resolve them, so it shipped
-no text:
-
-| Id | Text | Used by |
-|---|---|---|
-| `UPL-1.0` | `UPL` (S3) | oracle/oci-go-sdk |
-| `Public Domain` | `Public-Domain` (S3) | xi2/xz |
-| `BSD-2-Clause-Views` | SPDX license-list-data v3.27.0 | rcrowley/go-metrics |

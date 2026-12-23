@@ -15,7 +15,7 @@ exports_files(glob(["text/**"]))
         kind = license_kind_label(name),
         text = "text/" + name,
     )
-    for name in sorted({name: None for name in STANDARD_LICENSES.values()}.keys())
+    for name in sorted(STANDARD_LICENSES.values())
 ]
 
 [
@@ -29,5 +29,5 @@ exports_files(glob(["text/**"]))
 
 build_test(
     name = "standard_licenses_test",
-    targets = sorted({str(standard_license(license_id)): None for license_id in STANDARD_LICENSES}.keys()),
+    targets = sorted(STANDARD_LICENSES.values())
 )
