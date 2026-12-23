@@ -97,7 +97,8 @@ dependency is unavailable, not propagate errors or panic.
 Check the PR against the criteria in the "FedRAMP significant changes" section of `AGENTS.md`
 (cryptography, authentication, data flows, new third-party services or technologies). If it meets
 them and its description doesn't link a FEDRAMP ticket, raise it as a blocking point. When it is
-unclear whether the PR meets them, ask the author instead.
+unclear whether the PR meets them, ask the author instead. For a PR from an external contributor
+(`community` label), address the point to the Datadog reviewers, who open the ticket.
 
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,

@@ -359,6 +359,9 @@ For a change in these categories:
 2. Link the PR in the ticket, and the ticket in the PR description.
 3. Don't merge until the compliance team has assessed the change. Plan for at least 45 days.
 
+External contributors can't access the board or the guidance. They only say in the PR description that
+the change may fall in these categories, and the Datadog team reviewing the PR opens the ticket.
+
 When a change you write or review falls in one of these categories, say so, and check that
 the PR links a FEDRAMP ticket.
 
