@@ -53,7 +53,7 @@
     "snmp_traps": "Intentionally untracked. Datadog-internal SNMP traps DB published to dd-agent-omnibus S3; no public upstream to watch. Bumped manually when the traps DB is regenerated.",
     "bpftool_amd64": "Intentionally untracked. bpftool decides which kernel types the minimized BTFs keep, so a bump changes every minimized BTF and must be checked against the CO-RE objects by hand (see deps/btfhub/btfhub.MODULE.bazel).",
     "bpftool_arm64": "Shares BPFTOOL_VERSION with bpftool_amd64; bumped together.",
-    "cacert_pem": "Intentionally untracked. Bumped via a separate Datadog Synthetics-driven workflow (see deps/cacerts/cacerts.MODULE.bazel) that alerts team-agent-build on header changes; auto-PRs from Renovate would race that flow.",
+    "cacert_pem": "Intentionally untracked. Bumped via a separate Datadog Synthetics-driven workflow (see deps/cacerts/cacerts.MODULE.bazel) that alerts #agent-devx-ops on header changes; auto-PRs from Renovate would race that flow.",
     "cacert_license": "Intentionally untracked. Mozilla MPL-2.0 license text accompanying cacert_pem; updated together with cacert_pem via the same out-of-band flow.",
     "sqlite3_license": "Intentionally untracked here — version is pinned via SQLITE3_VERSION in deps/sqlite3/sqlite3.MODULE.bazel and will be tracked together with sqlite3 (see sqlite3 entry).",
     "sqlite_win": "Intentionally untracked here. Windows-only SQLite amalgamation; pinned to the same release as sqlite3 (manually kept in sync, see TODO in deps/cpython/cpython.MODULE.bazel). Will be folded in with sqlite3 in Phase 3.",
