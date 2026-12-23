@@ -88,6 +88,15 @@ static __always_inline int resolve_open_dentry(ctx_t *ctx, struct syscall_cache_
     return 0;
 }
 
+// resolve_deferred_open_dentry starts the resolution postponed by vfs_open. A rename since vfs_open changes the path
+// id: compute it again, for the resolver to cache the name it reads under the path id of this name.
+static __always_inline int resolve_deferred_open_dentry(ctx_t *ctx, struct syscall_cache_t *syscall) {
+    set_file_inode(syscall->open.dentry, &syscall->open.file, PATH_ID_INVALIDATE_TYPE_NONE);
+    syscall->resolver.key = syscall->open.file.path_key;
+
+    return resolve_open_dentry(ctx, syscall);
+}
+
 enum open_resolution_t {
     RESOLVE_NOW,
     // the path hook runs before security_file_open: the resolution waits for it
@@ -226,7 +235,7 @@ int hook_security_file_open(ctx_t *ctx) {
         return 0;
     }
 
-    return resolve_open_dentry(ctx, syscall);
+    return resolve_deferred_open_dentry(ctx, syscall);
 }
 
 HOOK_EXIT("vfs_open")
@@ -237,7 +246,7 @@ int rethook_vfs_open(ctx_t *ctx) {
         return 0;
     }
 
-    return resolve_open_dentry(ctx, syscall);
+    return resolve_deferred_open_dentry(ctx, syscall);
 }
 #endif
 
