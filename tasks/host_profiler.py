@@ -124,7 +124,7 @@ def publish(ctx, internal=False, devtest=False, git_ref=""):
     from tasks.libs.common.git import get_current_branch
     from tasks.libs.pipeline.tools import trigger_agent_pipeline
 
-    # Read by the rules of publish_internal_container_image-host_profiler_standalone and dev_deploy-host-profiler-devtest.
+    # Read by the rules of publish_internal_container_image-host_profiler_standalone and start_host_profiler_devtest.
     variables = {}
     if internal or not devtest:
         variables["PUBLISH_HOST_PROFILER_INTERNAL"] = "true"
