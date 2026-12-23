@@ -146,8 +146,8 @@ func handlersOf[H processors.Handlers](newHandlers func(tagger.Component) H) fun
 }
 
 // assertSameManifests checks that the builder of the dedicated manifest pipeline sends the manifest payloads of the
-// handlers of a kind in the existing processing, then nothing while the resource does not change. It returns the
-// manifests.
+// handlers of a kind in the existing processing, without the envelope of the custom resource definitions, then nothing
+// while the resource does not change. It returns the manifests.
 func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h processors.Handlers, b *manifest.Builder, resource metav1.Object) []interface{} {
 	t.Helper()
 	orchestrator.KubernetesResourceCache.Flush()
@@ -165,15 +165,20 @@ func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, [][]model.MessageBody{b.Messages(ctx, manifests), b.Messages(ctx, again)}, cmpopts.EquateEmpty()); diff != "" {
+	want := existing.ManifestMessages
+	for i, m := range want {
+		if crd, ok := m.(*model.CollectorManifestCRD); ok {
+			want[i] = crd.Manifest
+		}
+	}
+	if diff := cmp.Diff([][]model.MessageBody{want, {}}, [][]model.MessageBody{b.Messages(ctx, manifests), b.Messages(ctx, again)}, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("manifest payloads of two runs mismatch (-existing +dedicated pipeline):\n%s", diff)
 	}
 	return manifests
 }
 
 // TestPlainHandlersManifests checks that the builder of the dedicated manifest pipeline gives the manifests of
-// the kinds without a structured payload: no tags, no field-manager history, and the envelope of the custom resource
-// definitions.
+// the kinds without a structured payload: no tags and no field-manager history.
 func TestPlainHandlersManifests(t *testing.T) {
 	helmRelease := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1"},

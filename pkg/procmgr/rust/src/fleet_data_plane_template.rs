@@ -61,16 +61,26 @@ fn fleet_data_plane_template_names_only_evaluable_keys() {
 }
 
 #[test]
-fn fleet_data_plane_template_gate_closed_on_default_install() {
+fn fleet_data_plane_template_gate_open_on_default_install() {
     let _env = test_env_guard();
     let etc = tempfile::tempdir().expect("tempdir");
     write_agent_yaml(etc.path(), "api_key: 0000001\n");
     let gate = load_template(etc.path()).condition_config_any;
 
     assert!(
-        !condition_config_any_met(&gate),
-        "data_plane.enabled defaults to false, so ADP must not be spawned"
+        condition_config_any_met(&gate),
+        "data_plane.enabled defaults to true, so ADP must be spawned"
     );
+}
+
+#[test]
+fn fleet_data_plane_template_gate_closed_when_disabled() {
+    let _env = test_env_guard();
+    let etc = tempfile::tempdir().expect("tempdir");
+    write_agent_yaml(etc.path(), "data_plane:\n  enabled: false\n");
+    let gate = load_template(etc.path()).condition_config_any;
+
+    assert!(!condition_config_any_met(&gate));
 }
 
 #[test]
@@ -87,12 +97,15 @@ fn fleet_data_plane_template_gate_opens_when_enabled() {
 fn fleet_data_plane_template_gate_ignores_standalone_mode() {
     let _env = test_env_guard();
     let etc = tempfile::tempdir().expect("tempdir");
-    write_agent_yaml(etc.path(), "data_plane:\n  standalone_mode: true\n");
+    write_agent_yaml(
+        etc.path(),
+        "data_plane:\n  enabled: false\n  standalone_mode: true\n",
+    );
     let gate = load_template(etc.path()).condition_config_any;
 
     assert!(
         !condition_config_any_met(&gate),
-        "standalone_mode alone must not start ADP under procmgr"
+        "standalone_mode must not start ADP under procmgr when data_plane.enabled is false"
     );
 }
 

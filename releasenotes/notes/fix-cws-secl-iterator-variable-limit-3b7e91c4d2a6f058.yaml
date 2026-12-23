@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    CWS: In system-probe, rules that use an iterator variable, such as
+    ``process.ancestors[A].file.name == "bash"``, now evaluate every element
+    of the iterated field. Previously only the first 100 elements were
+    evaluated, so a process ancestor at depth 100 or more never matched.

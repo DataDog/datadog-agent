@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"runtime"
@@ -30,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
 	pkgfips "github.com/DataDog/datadog-agent/pkg/fips"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
@@ -318,7 +320,6 @@ func LoadDatadog(config pkgconfigmodel.Config, secretResolver secrets.Component,
 
 	sanitizeAPIKeyConfig(config, "api_key")
 	sanitizeAPIKeyConfig(config, "logs_config.api_key")
-	SanitizeDataPlaneConfig(config)
 	setNumWorkers(config)
 
 	flareStrippedKeys := config.GetStringSlice("flare_stripped_keys")
@@ -362,9 +363,15 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 
 		log.Infof("Configuring delegated authentication for '%s'", section.Description)
 
-		err := delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{
+		instanceProviderConfig, err := providerConfigForOrg(providerConfig, orgUUID)
+		if err != nil {
+			log.Errorf("Failed to configure delegated auth for '%s': %v; '%s' keeps its statically configured value", section.Description, err, section.APIKeyPath)
+			delegatedAuthComp.RejectInstance(section.APIKeyPath, err)
+			continue
+		}
+		err = delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{
 			Config:            config,
-			ProviderConfig:    providerConfig,
+			ProviderConfig:    instanceProviderConfig,
 			OrgUUID:           orgUUID,
 			RefreshInterval:   config.GetInt(section.DelegatedAuthPath + ".refresh_interval_mins"),
 			APIKeyConfigKey:   section.APIKeyPath,
@@ -803,13 +810,18 @@ func sanitizeAPIKeyConfig(config pkgconfigmodel.Config, key string) {
 // so tests can inject a stub without touching global state.
 // When DD_DATA_PLANE_FORCE_ENABLE=true the OS gate is skipped entirely; this
 // is intended for local development on unsupported platforms only.
-func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLookup func(string) string) {
+//
+// The dataPlaneInstalled parameter reports whether the ADP binary ships next to
+// this Agent. It is normally dataPlaneBinaryInstalled and is exposed so tests
+// can exercise both branches. See defaultDataPlaneWhenNotRunnable.
+func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if envLookup("DD_DATA_PLANE_FORCE_ENABLE") == "true" {
 		return
 	}
 
 	switch {
 	case goos == "linux", goos == "darwin", goos == "aix":
+		defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
 		return
 	case goos == "windows":
 		if config.GetBool("process_manager.enabled") {
@@ -819,13 +831,14 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
+			defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
 			return
 		}
-		if config.GetBool(DataPlaneEnabled) {
+		if dataPlaneExplicitlyEnabled(config) {
 			log.Warnf("%s requires process_manager.enabled on Windows and will be ignored", DataPlaneEnabled)
 		}
 	default:
-		if config.GetBool(DataPlaneEnabled) {
+		if dataPlaneExplicitlyEnabled(config) {
 			log.Warnf("%s is not supported on %s and will be ignored", DataPlaneEnabled, goos)
 		}
 	}
@@ -833,12 +846,58 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceAgentRuntime)
 }
 
+// dataPlaneExplicitlyEnabled reports whether data_plane.enabled is true because
+// someone set it, rather than because of its default.
+func dataPlaneExplicitlyEnabled(config pkgconfigmodel.Config) bool {
+	return config.GetBool(DataPlaneEnabled) && config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault
+}
+
 // SanitizeDataPlaneConfig applies sanitizeDataPlaneConfig for the current host.
 // It is also called after fleet policy merging because fleet policies may set
 // process_manager.enabled or data_plane.enabled after the initial LoadDatadog pass.
 func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
-	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv)
+	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv, dataPlaneBinaryOnDisk)
 }
+
+// dataPlaneBinaryOnDisk is a variable so tests can simulate an installed binary.
+var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
+
+// defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
+// no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
+// packaged like IoT agent), or when ADP couldn't get its configuration from
+// this core Agent because the remote agent registry is disabled.
+//
+// Changed at SourceDefault so that it can be overridden.
+func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
+	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
+		return
+	}
+	// ADP registers with the registry to subscribe to the config stream, so it
+	// can't start without it.
+	if config.GetBool("remote_agent.registry.enabled") && dataPlaneInstalled() {
+		return
+	}
+	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
+}
+
+// dataPlaneBinaryInstalled reports whether the ADP binary exists where the
+// packaging puts it, relative to the running executable, and can be run.
+func dataPlaneBinaryInstalled() bool {
+	return isRunnableFile(defaultpaths.GetDefaultDataPlaneBin(), runtime.GOOS)
+}
+
+// isRunnableFile reports whether path is a regular file that can be executed.
+// Windows has no exec bit, so a regular file is enough there.
+func isRunnableFile(path string, goos string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return goos == "windows" || info.Mode().Perm()&anyExecBit != 0
+}
+
+// anyExecBit is the execute permission for the owner, group or others.
+const anyExecBit fs.FileMode = 0o111
 
 // sanitizeExternalMetricsProviderChunkSize ensures the value of `external_metrics_provider.chunk_size` is within an acceptable range
 func sanitizeExternalMetricsProviderChunkSize(config pkgconfigmodel.Config) {

@@ -182,9 +182,6 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 			if !d.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			sk := scanmwStateKey{ref: ref, agg: agg}
 
 			state, exists := d.series[sk]
