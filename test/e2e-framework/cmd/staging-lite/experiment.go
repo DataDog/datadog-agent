@@ -108,20 +108,26 @@ func cmdOOMExperiment(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	// One Agent build for both variants: the latest nightly could change between them, and the change from
-	// the baseline would then mix a build and a configuration.
-	if d.agentImage == "" && d.localImage == "" && (len(d.overlay) == 0 || d.overlayBase == "") {
+	// Resolve once so both configurations run the same build, even if local sources
+	// or the latest nightly base change while the experiment is running.
+	if err := d.check(); err != nil {
+		return err
+	}
+	if err := d.buildDefaultImage(run); err != nil {
+		return err
+	}
+	if len(d.overlay) > 0 && d.overlayBase == "" {
 		nightly, err := latestNightly(ctx, http.DefaultClient)
 		if err != nil {
 			return err
 		}
-		if len(d.overlay) == 0 {
-			d.agentImage = nightly
-		} else {
-			d.overlayBase = nightly
-		}
+		d.overlayBase = nightly
 	}
-	res := map[string]any{"step": "oom-experiment", "mix": map[string]int{"guaranteed": *guaranteed, "burstable": *burstable}, "agent_image": d.agentImage}
+	image := d.agentImage
+	if d.localImage != "" {
+		image = d.localImage
+	}
+	res := map[string]any{"step": "oom-experiment", "mix": map[string]int{"guaranteed": *guaranteed, "burstable": *burstable}, "agent_image": image}
 	results := map[string]variantResult{}
 	for _, v := range []struct{ name, overlay string }{{"baseline", *baseline}, {"candidate", *candidate}} {
 		fmt.Fprintf(os.Stderr, "oom-experiment: %s\n", v.name)

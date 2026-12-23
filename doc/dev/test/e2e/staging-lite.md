@@ -183,6 +183,8 @@ staging-lite oom-experiment --name oom --candidate protected.yaml --duration 10m
 staging-lite oom-experiment --name oom --baseline today.yaml --candidate protected.yaml --guaranteed 25 --burstable 5
 ```
 
+With no artifact option, the experiment builds the local checkout once and reuses that image for both configurations. Explicit image or overlay options skip the local build. This keeps the comparison on one Agent build throughout the run.
+
 The report gives each variant's kills and kills per minute, and the change from the baseline to the candidate.
 Read `mix_differs` before comparing: it tells that fewer pods ran than asked for, e.g. Pending next to an Agent
 that requests more memory, which lowers the pressure; `incomplete_window` tells that the rates cover only the part
