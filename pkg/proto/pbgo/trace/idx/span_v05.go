@@ -30,12 +30,9 @@ func (tp *InternalTracerPayload) UnmarshalMsgDictionary(bts []byte) error {
 	stringTable := NewStringTableWithCapacity(int(min(sz, maxCollectionSize)))
 	dict := make([]uint32, sz)
 	for i := range dict {
-		var str string
-		str, bts, err = parseStringBytes(bts)
-		if err != nil {
+		if dict[i], bts, err = parseStringBytesRef(stringTable, bts); err != nil {
 			return err
 		}
-		dict[i] = stringTable.Add(str)
 	}
 	tp.Strings = stringTable
 	// read num chunks

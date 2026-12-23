@@ -193,7 +193,7 @@ func dictionaryDecodeAllocs(t *testing.T, n int, str string) uint64 {
 func TestUnmarshalMsgDictionaryAllocationsFollowDistinctStrings(t *testing.T) {
 	// Both sizes are above maxCollectionSize, so the difference is the cost of the extra entries alone.
 	const small, large = 1 << 20, 2 << 20
-	for _, str := range []string{"", "a"} {
+	for _, str := range []string{"", "a", "a-repeated-multi-byte-dictionary-string"} {
 		t.Run("repeated "+strconv.Quote(str), func(t *testing.T) {
 			perEntry := float64(dictionaryDecodeAllocs(t, large, str)-dictionaryDecodeAllocs(t, small, str)) / (large - small)
 			// One uint32 index per entry; a string slice or map sized by the entry count takes 16+ bytes.
