@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	apiwatch "k8s.io/apimachinery/pkg/watch"
 	clientset "k8s.io/client-go/kubernetes"
+	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -225,6 +226,135 @@ func (b *Builder) BuildStores() [][]cache.Store {
 	return stores
 }
 
+type resourceInfo struct {
+	name  string
+	scope store.ResourceScope
+}
+
+// resourceInfoIndex maps version-independent GroupKinds to their discovered
+// resource name and scope. For example, apps/v1 and apps/v1beta1 Deployments
+// share the {name: deployments, scope: namespaced} entry.
+type resourceInfoIndex map[schema.GroupKind]resourceInfo
+
+// resourceInfoIndexFromDiscovery builds a resource index from Kubernetes API
+// discovery data. Subresources are excluded because their scope is inherited
+// from their parent resource.
+func resourceInfoIndexFromDiscovery(resources []*v1.APIResourceList) resourceInfoIndex {
+	resourceInfos := make(resourceInfoIndex)
+	ambiguous := make(map[schema.GroupKind]struct{})
+
+	for _, resourceList := range resources {
+		if resourceList == nil {
+			continue
+		}
+
+		groupVersion, err := schema.ParseGroupVersion(resourceList.GroupVersion)
+		if err != nil {
+			log.Errorf("unable to parse discovered API group version %q: %s", resourceList.GroupVersion, err)
+			continue
+		}
+
+		for _, resource := range resourceList.APIResources {
+			// A subresource such as pods/status inherits the scope of pods.
+			if strings.Contains(resource.Name, "/") {
+				continue
+			}
+
+			groupKind := schema.GroupKind{Group: groupVersion.Group, Kind: resource.Kind}
+			if _, found := ambiguous[groupKind]; found {
+				continue
+			}
+
+			info := resourceInfo{name: resource.Name, scope: store.ResourceScopeCluster}
+			if resource.Namespaced {
+				info.scope = store.ResourceScopeNamespaced
+			}
+
+			if existing, found := resourceInfos[groupKind]; found && existing != info {
+				// Do not guess: the wrong scope could create one cluster-wide watch per
+				// namespace, and the wrong name could break resource colocation.
+				log.Errorf("discovery reported conflicting resource metadata for %s", groupKind.String())
+				delete(resourceInfos, groupKind)
+				ambiguous[groupKind] = struct{}{}
+				continue
+			}
+			resourceInfos[groupKind] = info
+		}
+	}
+
+	return resourceInfos
+}
+
+// BuildStoreFactoryRegistry enumerates enabled collectors and registers their
+// store factories without creating stores or starting reflectors.
+func (b *Builder) BuildStoreFactoryRegistry(resources []*v1.APIResourceList) *store.FactoryRegistry {
+	registry := store.NewStoreFactoryRegistry()
+	// Reuse this check's discovery result; no additional API call is needed.
+	resourceInfos := resourceInfoIndexFromDiscovery(resources)
+
+	b.ksmBuilder.WithGenerateStoresFunc(func(
+		metricFamilies []generator.FamilyGenerator,
+		expectedType interface{},
+		listWatchFunc func(kubeClient clientset.Interface, ns string, fieldSelector string) cache.ListerWatcher,
+		useAPIServerCache bool,
+		_ int64,
+	) []cache.Store {
+		if _, isConfigMap := expectedType.(*corev1.ConfigMap); isConfigMap {
+			metadataClient, err := newConfigMapMetadataClient()
+			if err == nil {
+				err = registerConfigMapMetadataFactory(b, registry, resourceInfos, metricFamilies, metadataClient, useAPIServerCache)
+			}
+			if err == nil {
+				log.Debug("Using meta.k8s.io API for configmap collection")
+				return nil
+			}
+			log.Debugf("Defaulting to kube-state-metrics for configmap collection: %v", err)
+		}
+
+		if err := registerStoreFactory(
+			b,
+			registry,
+			resourceInfos,
+			"",
+			metricFamilies,
+			expectedType,
+			b.kubeClient,
+			listWatchFunc,
+			useAPIServerCache,
+		); err != nil {
+			log.Errorf("unable to register store factory for %T: %s", expectedType, err)
+		}
+		return nil
+	})
+
+	b.ksmBuilder.WithGenerateCustomResourceStoresFunc(func(
+		resourceName string,
+		metricFamilies []generator.FamilyGenerator,
+		expectedType interface{},
+		listWatchFunc func(kubeClient interface{}, ns string, fieldSelector string) cache.ListerWatcher,
+		useAPIServerCache bool,
+		_ int64,
+	) []cache.Store {
+		if err := registerStoreFactory(
+			b,
+			registry,
+			resourceInfos,
+			resourceName,
+			metricFamilies,
+			expectedType,
+			b.sharedWatchClient(b.getCustomResourceClient(resourceName, expectedType)),
+			listWatchFunc,
+			useAPIServerCache,
+		); err != nil {
+			log.Errorf("unable to register store factory for %s: %s", resourceName, err)
+		}
+		return nil
+	})
+
+	b.ksmBuilder.BuildStores()
+	return registry
+}
+
 // WithResync is used if a resync period is configured
 func (b *Builder) WithResync(r time.Duration) {
 	b.resync = r
@@ -234,6 +364,122 @@ func (b *Builder) WithResync(r time.Duration) {
 func (b *Builder) WithUsingAPIServerCache(u bool) {
 	log.Debug("Using API server cache")
 	b.ksmBuilder.WithUsingAPIServerCache(u)
+}
+
+// expectedTypeToGroupKind maps an expectedType to one unambiguous GroupKind.
+// TODO this can be deprecated with an upstream KSM Fork change that threads the collector name through
+func expectedTypeToGroupKind(expectedType interface{}) (schema.GroupKind, error) {
+	obj, ok := expectedType.(runtime.Object)
+	if !ok {
+		return schema.GroupKind{}, fmt.Errorf("expected type %T does not implement runtime.Object", expectedType)
+	}
+
+	gvks, _, err := kubescheme.Scheme.ObjectKinds(obj)
+	if err != nil {
+		return schema.GroupKind{}, fmt.Errorf("finding GVK for %T: %w", expectedType, err)
+	}
+
+	if len(gvks) == 0 {
+		return schema.GroupKind{}, fmt.Errorf("no GroupKind found for %T", expectedType)
+	}
+
+	// Ignore API version so a factory type can match any served version.
+	groupKind := gvks[0].GroupKind()
+	for _, gvk := range gvks[1:] {
+		if gvk.GroupKind() != groupKind {
+			return schema.GroupKind{}, fmt.Errorf("expected one GroupKind for %T, found %v", expectedType, gvks)
+		}
+	}
+	return groupKind, nil
+}
+
+func resourceKey(groupKind schema.GroupKind) string {
+	group := groupKind.Group
+	if group == "" {
+		group = "core"
+	}
+	return group + "/" + groupKind.Kind
+}
+
+// sharedWatchClient returns the client a hash-sharded watch uses for a custom
+// resource factory. Extended collectors such as pods_extended list through
+// the default typed client, while standard collectors use the informer client
+// (b.kubeClient). Using the informer client for both lets them share one
+// reflector, and keeps long-lived watches off the client with a request timeout.
+func (b *Builder) sharedWatchClient(client interface{}) interface{} {
+	if _, typed := client.(clientset.Interface); typed && b.kubeClient != nil {
+		return b.kubeClient
+	}
+	return client
+}
+
+// typeName identifies a Go type by package path, so API versions that share a
+// short package name, such as autoscaling/v2 and v2beta2, stay distinct.
+func typeName(value interface{}) string {
+	t := reflect.TypeOf(value)
+	if t == nil {
+		return "<nil>"
+	}
+	depth := 0
+	for t.Kind() == reflect.Pointer {
+		depth++
+		t = t.Elem()
+	}
+	prefix := strings.Repeat("*", depth)
+	if t.PkgPath() == "" {
+		return prefix + t.String()
+	}
+	return prefix + t.PkgPath() + "." + t.Name()
+}
+
+func registerStoreFactory[T any](
+	b *Builder,
+	registry *store.FactoryRegistry,
+	resourceInfos resourceInfoIndex,
+	collector string,
+	metricFamilies []generator.FamilyGenerator,
+	expectedType interface{},
+	client T,
+	listWatchFunc func(kubeClient T, ns string, fieldSelector string) cache.ListerWatcher,
+	useAPIServerCache bool,
+) error {
+	filteredMetricFamilies := generator.FilterFamilyGenerators(b.allowDenyList, metricFamilies)
+	composedMetricGenFuncs := generator.ComposeMetricGenFuncs(filteredMetricFamilies)
+	groupKind, err := expectedTypeToGroupKind(expectedType)
+	if err != nil {
+		return fmt.Errorf("determining resource key: %w", err)
+	}
+	resourceInfo, found := resourceInfos[groupKind]
+	if !found {
+		// Neither default is safe: one can miss stores and the other can duplicate them.
+		return fmt.Errorf("resource metadata for %s was not found in API discovery", groupKind.String())
+	}
+
+	key := resourceKey(groupKind)
+	fieldSelector := b.fieldSelectorFor(groupKind)
+	registry.RegisterWatchSource(
+		key,
+		resourceInfo.name,
+		collector,
+		resourceInfo.scope,
+		store.SharedWatchSource{
+			// Everything that changes what the reflector lists, watches and
+			// decodes. The collector is deliberately absent: a standard
+			// collector and its extended variant (pods and pods_extended)
+			// watch the same objects and share one reflector, each feeding
+			// its own store. Metric generation is per store.
+			Fingerprint: fmt.Sprintf("%s|%s|type=%s|client=%s|fieldSelector=%s|apiServerCache=%t|resync=%s",
+				key, resourceInfo.name, typeName(expectedType), typeName(client), fieldSelector, useAPIServerCache, b.resync),
+			NewStore: func() cache.Store {
+				return b.createStoreForType(composedMetricGenFuncs, expectedType)
+			},
+			Start: func(ctx context.Context, sink cache.Store, ns string) {
+				listWatch := listWatchFunc(client, ns, fieldSelector)
+				b.startReflector(ctx, expectedType, sink, listWatch, useAPIServerCache)
+			},
+		},
+	)
+	return nil
 }
 
 // GenerateStores is used to generate new Metrics Store for Metrics Families
@@ -272,7 +518,7 @@ func GenerateStores[T any](
 			handlePodCollection(b, store, client, listWatchFunc, corev1.NamespaceAll, useAPIServerCache)
 		} else {
 			listWatcher := listWatchFunc(client, corev1.NamespaceAll, b.fieldSelectorFilter)
-			b.startReflector(expectedType, store, listWatcher, useAPIServerCache)
+			b.startReflector(b.ctx, expectedType, store, listWatcher, useAPIServerCache)
 		}
 		return []cache.Store{store}
 
@@ -287,7 +533,7 @@ func GenerateStores[T any](
 			handlePodCollection(b, store, client, listWatchFunc, ns, useAPIServerCache)
 		} else {
 			listWatcher := listWatchFunc(client, ns, b.fieldSelectorFilter)
-			b.startReflector(expectedType, store, listWatcher, useAPIServerCache)
+			b.startReflector(b.ctx, expectedType, store, listWatcher, useAPIServerCache)
 		}
 		stores = append(stores, store)
 	}
@@ -352,16 +598,19 @@ func (b *Builder) GenerateCustomResourceStoresFunc(
 // startReflector creates a Kubernetes client-go reflector with the given
 // listWatcher for each given namespace and registers it with the given store.
 func (b *Builder) startReflector(
+	ctx context.Context,
 	expectedType interface{},
 	store cache.Store,
 	listWatcher cache.ListerWatcher,
 	useAPIServerCache bool,
 ) {
 	if useAPIServerCache {
-		listWatcher = newCacheEnabledListerWatcher(b.ctx, listWatcher)
+		// Bind lists to the reflector's context: a shared reflector can outlive
+		// the check whose builder created it.
+		listWatcher = newCacheEnabledListerWatcher(ctx, listWatcher)
 	}
 	reflector := cache.NewReflector(listWatcher, expectedType, store, b.resync)
-	go reflector.Run(b.ctx.Done())
+	go reflector.Run(ctx.Done())
 }
 
 type cacheEnabledListerWatcher struct {
@@ -425,22 +674,41 @@ func handlePodCollection[T any](b *Builder, store cache.Store, client T, listWat
 		return
 	}
 
-	fieldSelector := b.fieldSelectorFilter
-	if b.collectOnlyUnassignedPods {
-		// spec.nodeName is set to empty for unassigned pods. This ignores
-		// b.fieldSelectorFilter, but I think it's not used.
-		fieldSelector = "spec.nodeName="
-	}
-
-	listWatcher := listWatchFunc(client, namespace, fieldSelector)
-	b.startReflector(&corev1.Pod{}, store, listWatcher, useAPIServerCache)
+	listWatcher := listWatchFunc(client, namespace, b.podFieldSelector())
+	b.startReflector(b.ctx, &corev1.Pod{}, store, listWatcher, useAPIServerCache)
 }
 
-func generateConfigMapStores(
-	b *Builder,
-	metricFamilies []generator.FamilyGenerator,
-	useAPIServerCache bool,
-) ([]cache.Store, error) {
+// unassignedPodsFieldSelector matches pods not yet scheduled to a node.
+const unassignedPodsFieldSelector = "spec.nodeName="
+
+// podFieldSelector returns the field selector for pod watches. In
+// cluster_unassigned mode the node agents collect scheduled pods from their
+// kubelet, so the cluster-side watch must only see unassigned ones. This
+// ignores b.fieldSelectorFilter, which is not set in practice.
+func (b *Builder) podFieldSelector() string {
+	if b.collectOnlyUnassignedPods {
+		return unassignedPodsFieldSelector
+	}
+	return b.fieldSelectorFilter
+}
+
+// fieldSelectorFor returns the field selector for a hash-sharded watch of
+// groupKind. Pod collectors, including pods_extended, follow the same rule as
+// the eager path.
+func (b *Builder) fieldSelectorFor(groupKind schema.GroupKind) string {
+	if groupKind == (schema.GroupKind{Kind: "Pod"}) {
+		return b.podFieldSelector()
+	}
+	return b.fieldSelectorFilter
+}
+
+// configMapGVR is the resource listed through the metadata-only API.
+var configMapGVR = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"}
+
+// newConfigMapMetadataClient returns a client for the meta.k8s.io API. KSM's
+// ConfigMap metrics only read metadata, so listing PartialObjectMetadata
+// avoids transferring and decoding ConfigMap data.
+func newConfigMapMetadataClient() (metadata.Interface, error) {
 	restConfig, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create in-cluster config for metadata client: %w", err)
@@ -451,12 +719,46 @@ func generateConfigMapStores(
 	if err != nil {
 		return nil, fmt.Errorf("failed to create metadata client: %w", err)
 	}
+	return metadataClient, nil
+}
 
-	gvr := schema.GroupVersionResource{
-		Group:    "",
-		Version:  "v1",
-		Resource: "configmaps",
+// registerConfigMapMetadataFactory registers the ConfigMap collector for
+// hash-sharded watches through the metadata-only API, matching the eager path.
+// The metadata client type is part of the watch key, so this watch is never
+// shared with a full ConfigMap watch.
+func registerConfigMapMetadataFactory(
+	b *Builder,
+	registry *store.FactoryRegistry,
+	resourceInfos resourceInfoIndex,
+	metricFamilies []generator.FamilyGenerator,
+	metadataClient metadata.Interface,
+	useAPIServerCache bool,
+) error {
+	return registerStoreFactory(
+		b,
+		registry,
+		resourceInfos,
+		"",
+		metricFamilies,
+		&corev1.ConfigMap{},
+		metadataClient,
+		func(client metadata.Interface, ns string, _ string) cache.ListerWatcher {
+			return createConfigMapListWatch(client, configMapGVR, ns)
+		},
+		useAPIServerCache,
+	)
+}
+
+func generateConfigMapStores(
+	b *Builder,
+	metricFamilies []generator.FamilyGenerator,
+	useAPIServerCache bool,
+) ([]cache.Store, error) {
+	metadataClient, err := newConfigMapMetadataClient()
+	if err != nil {
+		return nil, err
 	}
+	gvr := configMapGVR
 
 	filteredMetricFamilies := generator.FilterFamilyGenerators(b.allowDenyList, metricFamilies)
 	composedMetricGenFuncs := generator.ComposeMetricGenFuncs(filteredMetricFamilies)
@@ -467,14 +769,14 @@ func generateConfigMapStores(
 		log.Infof("Using NamespaceAll for ConfigMap collection.")
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
 		listWatcher := createConfigMapListWatch(metadataClient, gvr, v1.NamespaceAll)
-		b.startReflector(&corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
+		b.startReflector(b.ctx, &corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		return []cache.Store{store}, nil
 	}
 
 	for _, ns := range b.namespaces {
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
 		listWatcher := createConfigMapListWatch(metadataClient, gvr, ns)
-		b.startReflector(&corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
+		b.startReflector(b.ctx, &corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		stores = append(stores, store)
 	}
 

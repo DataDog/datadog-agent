@@ -10,6 +10,7 @@ package ksm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -47,7 +48,9 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	kubestatemetrics "github.com/DataDog/datadog-agent/pkg/kubestatemetrics/builder"
+	"github.com/DataDog/datadog-agent/pkg/kubestatemetrics/sharding"
 	ksmstore "github.com/DataDog/datadog-agent/pkg/kubestatemetrics/store"
+	pkgcommon "github.com/DataDog/datadog-agent/pkg/util/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	hostnameUtil "github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
@@ -333,6 +336,25 @@ type KSMConfig struct {
 	// the sole authoritative source. Off by default (legacy behavior). Set by
 	// the operator/helm on the suppressing instances alongside that deployment.
 	ClusterAggregatesEnabled bool `yaml:"cluster_aggregates_enabled"`
+
+	// Hash sharding fields
+	ShardCriteria []string `yaml:"shard_criteria"`
+	ShardID       int      `yaml:"shard_id"`
+	ShardCount    int      `yaml:"shard_count"`
+
+	// ColocateResources assigns every collector in a group to the shard chosen
+	// for the group's first collector, for example [deployments, replicasets].
+	ColocateResources [][]string `yaml:"colocate_resources"`
+}
+
+type storeState struct {
+	mu      sync.Mutex
+	eager   [][]cache.Store
+	sharded *ksmstore.SharedShardStores
+	// release detaches sharded from its shared watch subscriptions.
+	release   func()
+	cancel    context.CancelFunc
+	cancelled bool
 }
 
 // KSMCheck wraps the config and the metric stores needed to run the check
@@ -341,10 +363,11 @@ type KSMCheck struct {
 	agentConfig                model.Config
 	instance                   *KSMConfig
 	tagCache                   map[string]map[string]string
-	allStores                  [][]cache.Store
+	resourceColocation         map[string]string
+	stores                     storeState
+	sharedWatches              *ksmstore.SharedWatchManager
 	telemetry                  *telemetryCache
 	tagger                     tagger.Component
-	cancel                     context.CancelFunc
 	cancelCR                   context.CancelFunc
 	crMu                       sync.Mutex
 	isCLCRunner                bool
@@ -422,6 +445,10 @@ func (k *KSMCheck) Configure(senderManager sender.SenderManager, integrationConf
 	}
 
 	err = k.instance.parse(config)
+	if err != nil {
+		return err
+	}
+	k.resourceColocation, err = buildResourceColocation(k.instance)
 	if err != nil {
 		return err
 	}
@@ -584,6 +611,7 @@ func (k *KSMCheck) buildStores() error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	builder.WithContext(ctx)
+	hashSharded := len(k.instance.ShardCriteria) > 0
 
 	resyncPeriod := k.instance.ResyncPeriod
 	if resyncPeriod == 0 {
@@ -592,12 +620,16 @@ func (k *KSMCheck) buildStores() error {
 
 	builder.WithResync(time.Duration(resyncPeriod) * time.Second)
 
-	builder.WithGenerateStoresFunc(builder.GenerateStores)
+	if !hashSharded {
+		builder.WithGenerateStoresFunc(builder.GenerateStores)
+	}
 
 	// configure custom resources required for extended features and
 	// compatibility across deprecated/removed versions of APIs
 	cr := k.discoverCustomResources(apiServerClient, collectors, resources)
-	builder.WithGenerateCustomResourceStoresFunc(builder.GenerateCustomResourceStoresFunc)
+	if !hashSharded {
+		builder.WithGenerateCustomResourceStoresFunc(builder.GenerateCustomResourceStoresFunc)
+	}
 	builder.WithCustomResourceStoreFactories(cr.factories...)
 	builder.WithCustomResourceClients(cr.clients)
 
@@ -645,15 +677,59 @@ func (k *KSMCheck) buildStores() error {
 	// Configure builder to enable callbacks for specific resource types
 	builder.WithCallbacksForResources(callbackResourceTypes)
 
-	// Start the collection process
-	k.allStores = builder.BuildStores()
+	// Start the collection process. Hash shards subscribe to the cluster-wide
+	// watches shared by every shard in this process; other instances build
+	// their own eager stores.
+	if hashSharded {
+		if k.sharedWatches == nil {
+			cancel()
+			return errors.New("cannot start hash-sharded KSM without a shared watch manager")
+		}
 
-	// Cancel the old reflectors after the new store is created. Cancelling the
-	// old context ensures previous reflectors release their resources.
-	if k.cancel != nil {
-		k.cancel()
+		storeFactoryRegistry := builder.BuildStoreFactoryRegistry(resources)
+		sharedStores := ksmstore.NewSharedShardStores(k.sharedWatches, storeFactoryRegistry, ksmstore.ShardConfig{
+			ShardCriteria:      k.instance.ShardCriteria,
+			ResourceColocation: k.resourceColocation,
+			ShardCount:         k.instance.ShardCount,
+			ShardID:            k.instance.ShardID,
+		}, []string(namespaces))
+		return k.replaceStores(nil, sharedStores, sharedStores.Close, cancel)
 	}
-	k.cancel = cancel
+
+	return k.replaceStores(builder.BuildStores(), nil, nil, cancel)
+}
+
+func (k *KSMCheck) replaceStores(
+	allStores [][]cache.Store,
+	shardStores *ksmstore.SharedShardStores,
+	release func(),
+	cancel context.CancelFunc,
+) error {
+	k.stores.mu.Lock()
+	if k.stores.cancelled {
+		k.stores.mu.Unlock()
+		if release != nil {
+			release()
+		}
+		cancel()
+		return context.Canceled
+	}
+
+	oldRelease := k.stores.release
+	oldCancel := k.stores.cancel
+	k.stores.eager = allStores
+	k.stores.sharded = shardStores
+	k.stores.release = release
+	k.stores.cancel = cancel
+	k.stores.mu.Unlock()
+
+	// Detach the old event sources before their reflector contexts are cancelled.
+	if oldRelease != nil {
+		oldRelease()
+	}
+	if oldCancel != nil {
+		oldCancel()
+	}
 
 	return nil
 }
@@ -697,6 +773,24 @@ func filterUnknownCollectors(collectors []string, resources []*v1.APIResourceLis
 
 func (c *KSMConfig) parse(data []byte) error {
 	return yaml.Unmarshal(data, c)
+}
+
+func buildResourceColocation(config *KSMConfig) (map[string]string, error) {
+	// Colocation only changes the resource portion of a hash key.
+	if !slices.Contains(config.ShardCriteria, sharding.CriterionResource) {
+		return nil, nil
+	}
+
+	collectors := config.Collectors
+	if len(collectors) == 0 {
+		collectors = defaultCollectors()
+	}
+
+	resourceColocation, err := sharding.BuildResourceColocation(config.ColocateResources, collectors)
+	if err != nil {
+		return nil, fmt.Errorf("invalid colocate_resources: %w", err)
+	}
+	return resourceColocation, nil
 }
 
 func (c *KSMConfig) usesCustomResourceMetrics() bool {
@@ -974,7 +1068,8 @@ func (k *KSMCheck) Run() error {
 	defer sender.Commit()
 
 	labelJoiner := newLabelJoiner(k.instance.labelJoins)
-	for _, stores := range k.allStores {
+	allStores := k.storeSnapshot()
+	for _, stores := range allStores {
 		for _, store := range stores {
 			var metricsStore *ksmstore.MetricsStore
 			if ms, ok := store.(*ksmstore.MetricsStore); ok {
@@ -989,7 +1084,7 @@ func (k *KSMCheck) Run() error {
 	}
 
 	currentTime := time.Now()
-	for _, stores := range k.allStores {
+	for _, stores := range allStores {
 		for _, store := range stores {
 			var metricsStore *ksmstore.MetricsStore
 			if ms, ok := store.(*ksmstore.MetricsStore); ok {
@@ -1009,11 +1104,36 @@ func (k *KSMCheck) Run() error {
 	return nil
 }
 
+func (k *KSMCheck) storeSnapshot() [][]cache.Store {
+	k.stores.mu.Lock()
+	eagerStores := k.stores.eager
+	shardStores := k.stores.sharded
+	k.stores.mu.Unlock()
+
+	if shardStores != nil {
+		return [][]cache.Store{shardStores.Snapshot()}
+	}
+	return eagerStores
+}
+
 // Cancel is called when the check is unscheduled, it stops the informers used by the metrics store
 func (k *KSMCheck) Cancel() {
 	log.Infof("Shutting down informers used by the check '%s'", k.ID())
-	if k.cancel != nil {
-		k.cancel()
+	k.stores.mu.Lock()
+	k.stores.cancelled = true
+	release := k.stores.release
+	cancel := k.stores.cancel
+	k.stores.release = nil
+	k.stores.cancel = nil
+	k.stores.eager = nil
+	k.stores.sharded = nil
+	k.stores.mu.Unlock()
+
+	if release != nil {
+		release()
+	}
+	if cancel != nil {
+		cancel()
 	}
 	k.crMu.Lock()
 	if k.cancelCR != nil {
@@ -1660,13 +1780,15 @@ func (k *KSMCheck) sendTelemetry(s sender.Sender) {
 
 // Factory creates a new check factory
 func Factory(tagger tagger.Component, wmeta workloadmeta.Component) option.Option[func() check.Check] {
+	mainCtx, _ := pkgcommon.GetMainCtxCancel()
+	sharedWatches := ksmstore.NewSharedWatchManager(mainCtx)
 	return option.New(func() check.Check {
-		return newCheck(tagger, wmeta)
+		return newCheck(tagger, wmeta, sharedWatches)
 	})
 }
 
-func newCheck(tagger tagger.Component, wmeta workloadmeta.Component) check.Check {
-	return newKSMCheck(
+func newCheck(tagger tagger.Component, wmeta workloadmeta.Component, sharedWatches *ksmstore.SharedWatchManager) check.Check {
+	check := newKSMCheck(
 		core.NewCheckBase(CheckName),
 		&KSMConfig{
 			LabelsMapper: make(map[string]string),
@@ -1676,6 +1798,8 @@ func newCheck(tagger tagger.Component, wmeta workloadmeta.Component) check.Check
 		tagger,
 		wmeta,
 	)
+	check.sharedWatches = sharedWatches
+	return check
 }
 
 // KubeStateMetricsFactoryWithParam is used only by test/benchmarks/kubernetes_state
@@ -1694,7 +1818,7 @@ func KubeStateMetricsFactoryWithParam(labelsMapper map[string]string, labelJoins
 		tagger,
 		nil,
 	)
-	check.allStores = allStores
+	check.stores.eager = allStores
 	// Configure() is skipped here, so initRetry is never set up by SetupRetrier and
 	// would otherwise stay at its zero-value NeedSetup status, making Run() return
 	// immediately with a nil error on every call without processing any metrics.

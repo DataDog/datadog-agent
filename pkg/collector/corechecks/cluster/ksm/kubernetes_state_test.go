@@ -8,6 +8,7 @@
 package ksm
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
@@ -53,6 +54,52 @@ type metricsExpected struct {
 	name     string
 	tags     []string
 	hostname string
+}
+
+func TestBuildResourceColocationUsesDefaultCollectors(t *testing.T) {
+	config := &KSMConfig{
+		ShardCriteria:     []string{"resource"},
+		ColocateResources: [][]string{{"deployments", "replicasets"}},
+	}
+
+	resourceColocation, err := buildResourceColocation(config)
+	require.NoError(t, err)
+	require.Equal(t, "deployments", resourceColocation["replicasets"])
+}
+
+func TestBuildResourceColocationRejectsCollectorNotEnabled(t *testing.T) {
+	config := &KSMConfig{
+		Collectors:        []string{"deployments"},
+		ShardCriteria:     []string{"resource"},
+		ColocateResources: [][]string{{"deployments", "replicasets"}},
+	}
+
+	_, err := buildResourceColocation(config)
+	require.EqualError(t, err, `invalid colocate_resources: colocated resource "replicasets" is not an enabled collector`)
+}
+
+func TestBuildResourceColocationIgnoredWithoutResourceSharding(t *testing.T) {
+	config := &KSMConfig{
+		Collectors:        []string{"deployments"},
+		ShardCriteria:     []string{"namespace"},
+		ColocateResources: [][]string{{"deployments", "replicasets"}},
+	}
+
+	resourceColocation, err := buildResourceColocation(config)
+	require.NoError(t, err)
+	require.Nil(t, resourceColocation)
+}
+
+func TestReplaceStoresReleasesPreviousShardStores(t *testing.T) {
+	k := &KSMCheck{}
+	released := 0
+	require.NoError(t, k.replaceStores(nil, nil, func() { released++ }, func() {}))
+	require.NoError(t, k.replaceStores(nil, nil, func() { released++ }, func() {}))
+	require.Equal(t, 1, released, "replacing stores releases the previous event sources")
+	k.Cancel()
+	require.Equal(t, 2, released, "cancel releases the current event sources")
+	require.ErrorIs(t, k.replaceStores(nil, nil, func() { released++ }, func() {}), context.Canceled)
+	require.Equal(t, 3, released, "stores built after cancel are released immediately")
 }
 
 func TestProcessMetrics(t *testing.T) {
