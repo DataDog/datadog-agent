@@ -7767,6 +7767,15 @@ properties:
             node_type: setting
             type: string
             default: ''
+      fallback_api_keys:
+        node_type: setting
+        sensitive: true
+        type: object
+        default: {}
+        env_parser: json
+        additionalProperties:
+          type: string
+        comment: Map of org UUID to a static API key that a DELA[...] additional endpoint for that org uses until delegated auth obtains its first key.
       oidc:
         node_type: section
         type: object
@@ -7775,7 +7784,7 @@ properties:
             node_type: setting
             type: string
             default: ''
-            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange.
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange. {org_uuid} in the path is replaced by the lowercase org UUID, so that each org can have its own file.
       org_uuid:
         node_type: setting
         type: string

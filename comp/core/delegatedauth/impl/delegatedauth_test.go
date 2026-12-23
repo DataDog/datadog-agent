@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -2132,6 +2133,160 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
 }
 
+// Endpoints share one startup deadline, so earlier hung exchanges can use it up before an instance's turn.
+func TestAddInstanceWritesFallbackWhenStartupDeadlineAlreadyPassed(t *testing.T) {
+	const directive = "DELA[second-org-uuid, oidc]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			exchanges := 0
+			comp := &delegatedAuthComponent{
+				instances: make(map[string]*authInstance),
+				clock:     clock.NewMock(),
+				exchangeAPIKey: func(context.Context, *authInstance) (*string, error) {
+					exchanges++
+					key := "delegated-key"
+					return &key, nil
+				},
+			}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+			params.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: filepath.Join(t.TempDir(), "token")}
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+				require.NoError(t, comp.replaceInstance(context.Background(), params.APIKeyConfigKey, nil))
+			})
+
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+			assert.Zero(t, exchanges, "the exchange is left to the background recovery")
+			comp.mu.RLock()
+			recovery := comp.startupRecoveries[params.APIKeyConfigKey]
+			comp.mu.RUnlock()
+			require.NotNil(t, recovery)
+
+			require.NoError(t, comp.addInstanceOnce(context.Background(), params), "the recovery's attempt")
+			assert.Equal(t, 1, exchanges)
+			assert.Equal(t, "delegated-key", test.currentKey(mockConfig), "the delegated key replaces the fallback")
+		})
+	}
+}
+
+// The late fallback write replaces the directive, so a retry that finds no provider must look for the fallback key instead.
+func TestAddInstanceRecoveryStopsWithoutProviderAfterLateFallback(t *testing.T) {
+	const directive = "DELA[second-org-uuid, aws]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	original := detectAWSCredentialSource
+	detectAWSCredentialSource = func(context.Context) (string, error) {
+		return "", errors.New("no AWS credentials found")
+	}
+	t.Cleanup(func() { detectAWSCredentialSource = original })
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			comp := &delegatedAuthComponent{instances: make(map[string]*authInstance), clock: clock.NewMock()}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+			})
+			require.Equal(t, "fallback-key", test.currentKey(mockConfig))
+
+			require.ErrorIs(t, comp.addInstanceOnce(context.Background(), params), errDelegatedAuthDisabled, "the recovery's attempt")
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+		})
+	}
+}
+
 func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
@@ -2295,6 +2450,47 @@ func TestStatusPopulateInfo_StartupRecoveryIsReported(t *testing.T) {
 	require.NoError(t, comp.Text(false, &buffer))
 	assert.Contains(t, buffer.String(), "Next Retry: "+nextRetry.Format(time.RFC3339))
 	assert.NotContains(t, buffer.String(), "<no value>")
+}
+
+func TestRejectedInstanceIsReported(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	var text, html bytes.Buffer
+	require.NoError(t, comp.Text(false, &text))
+	require.NoError(t, comp.HTML(false, &html))
+	for _, output := range []string{text.String(), html.String()} {
+		assert.Contains(t, output, "Status: Invalid configuration")
+		assert.Contains(t, output, "Error: token_file is missing")
+		assert.NotContains(t, output, "ot enabled")
+		assert.NotContains(t, output, "<no value>")
+	}
+
+	_, err := comp.GetWorkloadToken(context.Background(), "api_key", common.WorkloadTokenRequest{})
+	require.EqualError(t, err, `delegated auth instance "api_key" is unavailable: invalid configuration: token_file is missing`)
+}
+
+func TestRejectionDoesNotHideRegisteredInstance(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.instances["api_key"] = &authInstance{}
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, "Pending", stats["instances"].(map[string]map[string]interface{})["api_key"]["Status"])
+}
+
+func TestAddInstanceClearsRejection(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.addInstanceAttempt = func(context.Context, delegatedauth.InstanceParams) error { return nil }
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+	require.NoError(t, comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+		Config: mock.New(t), OrgUUID: "org-uuid", APIKeyConfigKey: "api_key",
+	}))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, false, stats["enabled"])
 }
 
 func TestStatusPopulateInfo_NoCredentialSourceBeforeFirstAttempt(t *testing.T) {
