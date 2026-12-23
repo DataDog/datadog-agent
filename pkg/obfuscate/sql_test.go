@@ -3249,11 +3249,41 @@ func TestSQLTableNamesSkipLiteralsAfterFrom(t *testing.T) {
 			out:    "SELECT * FROM t WHERE a IS DISTINCT FROM ?",
 			tables: "t",
 		},
-		// must not regress: identifiers after FROM and JOIN are still table names
+		{
+			in:     "INSERT INTO /* secret */ users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "",
+		},
+		{
+			in:     "UPDATE /* secret */ users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "",
+		},
+		{
+			in:     "SELECT * FROM t FOR UPDATE;",
+			out:    "SELECT * FROM t FOR UPDATE",
+			tables: "t",
+		},
+		{
+			in:     "SELECT * INTO 'secret' FROM t",
+			out:    "SELECT * INTO ? FROM t",
+			tables: "t",
+		},
+		// must not regress: identifiers after FROM, JOIN, UPDATE and INTO are still table names
 		{
 			in:     "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = 'x'",
 			out:    "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = ?",
 			tables: "users,orders",
+		},
+		{
+			in:     "INSERT INTO users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "users",
+		},
+		{
+			in:     "UPDATE users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "users",
 		},
 	} {
 		for _, dbms := range []string{"", DBMSMySQL, DBMSPostgres, DBMSSQLServer, DBMSOracle} {
