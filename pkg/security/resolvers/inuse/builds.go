@@ -579,24 +579,28 @@ func pathDevice(root, p string) uint64 {
 }
 
 // fileStat is the identity of a file, its birth time, in unix seconds, where
-// the file system keeps one, else 0, and its owner.
+// the file system keeps one, else 0, its change time, in unix seconds and the
+// nanoseconds past them, and its owner.
 type fileStat struct {
-	id    fileID
-	btime int64
-	uid   uint32
+	id        fileID
+	btime     int64
+	ctime     int64
+	ctimeNsec int64
+	uid       uint32
 }
 
 // statx is unix.Statx, which tests replace.
 var statx = unix.Statx
 
-// statFile returns the fileStat of the file at p, with the statx flags flags.
+// statFile returns the fileStat of the file at p, with the statx flags flags,
+// and a zero one on an error.
 // AT_STATX_DONT_SYNC reads from the attribute cache when the file system
 // keeps one, sparing a file of NFS or FUSE the round trip of a getattr. statx
 // came in Linux 4.11, and older kernels take stat or lstat, with a birth time
 // of 0.
 func statFile(p string, flags int) (fileStat, error) {
 	var stx unix.Statx_t
-	err := statx(unix.AT_FDCWD, p, flags|unix.AT_STATX_DONT_SYNC, unix.STATX_INO|unix.STATX_BTIME|unix.STATX_UID, &stx)
+	err := statx(unix.AT_FDCWD, p, flags|unix.AT_STATX_DONT_SYNC, unix.STATX_INO|unix.STATX_BTIME|unix.STATX_CTIME|unix.STATX_UID, &stx)
 	if errors.Is(err, unix.ENOSYS) {
 		var stat unix.Stat_t
 		if flags&unix.AT_SYMLINK_NOFOLLOW != 0 {
@@ -604,9 +608,9 @@ func statFile(p string, flags int) (fileStat, error) {
 		} else {
 			err = unix.Stat(p, &stat)
 		}
-		return fileStat{id: fileID{dev: uint64(stat.Dev), ino: stat.Ino}, uid: stat.Uid}, err
+		return fileStat{id: fileID{dev: uint64(stat.Dev), ino: stat.Ino}, ctime: stat.Ctim.Sec, ctimeNsec: stat.Ctim.Nsec, uid: stat.Uid}, err
 	}
-	st := fileStat{id: fileID{dev: unix.Mkdev(stx.Dev_major, stx.Dev_minor), ino: stx.Ino}, uid: stx.Uid}
+	st := fileStat{id: fileID{dev: unix.Mkdev(stx.Dev_major, stx.Dev_minor), ino: stx.Ino}, ctime: stx.Ctime.Sec, ctimeNsec: int64(stx.Ctime.Nsec), uid: stx.Uid}
 	if stx.Mask&unix.STATX_BTIME != 0 {
 		st.btime = stx.Btime.Sec
 	}
