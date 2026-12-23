@@ -226,7 +226,30 @@ func runPipelines(t *testing.T, chk *OrchestratorCheck, mockSender *mocksender.M
 	if chk.manifests != nil {
 		chk.manifests.Run(mockSender)
 	}
-	return sentPayloadsOf(t, mockSender.Calls)
+	sent := sentPayloadsOf(t, mockSender.Calls)
+	// The dedicated manifest pipeline sends the custom resources and their definitions without the envelopes of the
+	// existing pipeline, which hold the same manifest payloads.
+	if !chk.orchestratorConfig.ManifestPipelineEnabled {
+		sent.Manifests = withoutEnvelopes(sent.Manifests)
+	}
+	return sent
+}
+
+// withoutEnvelopes replaces the custom resource and definition envelopes of messages with the manifest payloads that
+// they hold.
+func withoutEnvelopes(messages []model.MessageBody) []model.MessageBody {
+	var plain []model.MessageBody
+	for _, message := range messages {
+		switch m := message.(type) {
+		case *model.CollectorManifestCR:
+			plain = append(plain, m.Manifest)
+		case *model.CollectorManifestCRD:
+			plain = append(plain, m.Manifest)
+		default:
+			plain = append(plain, m)
+		}
+	}
+	return plain
 }
 
 // sentPayloads are the messages that a sender received.
@@ -421,7 +444,9 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 		}, 10*time.Second, 10*time.Millisecond)
 
 		// The deleted resources of the collectors are sent in no fixed order.
-		slices.SortFunc(sent.Manifests, func(a, b model.MessageBody) int { return strings.Compare(fmt.Sprintf("%T", a), fmt.Sprintf("%T", b)) })
+		slices.SortFunc(sent.Manifests, func(a, b model.MessageBody) int {
+			return strings.Compare(a.(*model.CollectorManifest).Manifests[0].Uid, b.(*model.CollectorManifest).Manifests[0].Uid)
+		})
 		// The existing processing replaces the deletion time of an unstructured object with its own.
 		for _, m := range sortedManifests(sent.Manifests) {
 			m.Content = deletionTime.ReplaceAll(m.Content, []byte(`"deletionTimestamp":"deleted"`))
@@ -430,7 +455,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 	}
 
 	want := assertPipelinesAgree(t, send, func(s sentPayloads) sentPayloads { return sentPayloads{Manifests: s.Manifests} })
-	require.Equal(t, [][]string{{"*process.CollectorDeployment"}, {"*process.CollectorManifest", "*process.CollectorManifestCR"}},
+	require.Equal(t, [][]string{{"*process.CollectorDeployment"}, {"*process.CollectorManifest", "*process.CollectorManifest"}},
 		[][]string{messageTypes(want.Metadata), messageTypes(want.Manifests)})
 }
 
@@ -470,7 +495,7 @@ func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 
 	// These collectors send no structured payloads, so manifests_only sends the same.
 	want := assertPipelinesAgree(t, run, func(r [2]sentPayloads) [2]sentPayloads { return r })
-	require.Equal(t, [][]string{nil, {"*process.CollectorManifestCRD", "*process.CollectorManifestCR"}},
+	require.Equal(t, [][]string{nil, {"*process.CollectorManifest", "*process.CollectorManifest"}},
 		[][]string{messageTypes(want[0].Metadata), messageTypes(want[0].Manifests)})
 	require.Equal(t, sentPayloads{}, want[1])
 }

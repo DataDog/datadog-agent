@@ -210,7 +210,7 @@ func sendNativeHistograms(t *testing.T, md pmetric.Metrics) *fakeintakeclient.Cl
 	cfg := configmock.New(t)
 	cfg.SetInTest("dd_url", fi.URL())
 	cfg.SetInTest("api_key", "00000000000000000000000000000000")
-	cfg.SetInTest("serializer_experimental_use_v3_api.sketches.endpoints", []string{fi.URL()})
+	cfg.SetInTest("use_v3_api.distributions.endpoints", map[string]string{fi.URL(): "true"})
 	logger := logmock.New(t)
 	eds, err := configutils.GetMultipleEndpoints(cfg)
 	require.NoError(t, err)

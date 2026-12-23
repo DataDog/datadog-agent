@@ -2048,7 +2048,7 @@ func createDDOTMetricsExporter(ctx context.Context, s serializer.MetricSerialize
 func v3SketchPointsWithGate(t *testing.T, enabled bool) int {
 	setNativeHistogramsGate(t, enabled)
 	s, fwd := newTestAgentSerializer(t, map[string]any{
-		"serializer_experimental_use_v3_api.sketches.endpoints": []string{"http://intake.example.test"},
+		"use_v3_api.distributions.endpoints": map[string]string{"http://intake.example.test": "true"},
 	})
 	ctx := t.Context()
 	exp, err := createDDOTMetricsExporter(ctx, s, datadogconfig.HistogramModeCounters)
@@ -2073,8 +2073,8 @@ func TestNativeOTelHistogramsGateRequiresV3Sketches(t *testing.T) {
 
 	t.Run("v2 destinations", func(t *testing.T) {
 		s, _ := newTestAgentSerializer(t, map[string]any{
-			"serializer_experimental_use_v3_api.sketches.endpoints": []string{"http://intake.example.test"},
-			"additional_endpoints": map[string][]string{"http://proxy.example.test": {"alt_key"}},
+			"use_v3_api.distributions.endpoints": map[string]string{"http://intake.example.test": "true"},
+			"additional_endpoints":               map[string][]string{"http://proxy.example.test": {"alt_key"}},
 		})
 		_, err := createDDOTMetricsExporter(ctx, s, "")
 		require.Error(t, err)
