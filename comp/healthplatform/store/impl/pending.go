@@ -60,6 +60,7 @@ const (
 // issueEntry is the admission state of one issue: its base, and the change it has pending on top of it.
 type issueEntry struct {
 	id         string
+	owner      string // opaque reconciliation owner
 	base       entryBase
 	heldName   string    // IssueName, when held
 	resolvedAt time.Time // when resolved
@@ -109,6 +110,7 @@ func newPendingState() pendingState {
 type takenChange struct {
 	kind        pendingKind
 	issueID     string
+	owner       string
 	issue       *healthplatform.Issue
 	charged     bool
 	chargedType string
@@ -215,6 +217,11 @@ func (e *issueEntry) startsLifecycle(name string) bool {
 func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
+	return h.admitReportLocked(issue)
+}
+
+// admitReportLocked records the change while the caller holds pendingMu.
+func (h *healthPlatformImpl) admitReportLocked(issue *healthplatform.Issue) bool {
 	if h.phase == phaseStopping {
 		return false
 	}
@@ -258,6 +265,11 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
+	return h.admitResolutionLocked(issueID)
+}
+
+// admitResolutionLocked records the change while the caller holds pendingMu.
+func (h *healthPlatformImpl) admitResolutionLocked(issueID string) bool {
 	if h.phase == phaseStopping {
 		return false
 	}
@@ -320,7 +332,7 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 // markRestored records the restored issues, unless a change admitted before restore already gave them a base, and
 // drops the resolutions admitted while loading of issues the store doesn't hold. From then on, admission knows every
 // issue the store holds, and the worker only gets resolutions that may change something.
-func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map[string]time.Time) {
+func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map[string]time.Time, owners map[string]string) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	s := &h.pendingState
@@ -332,6 +344,9 @@ func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map
 		if e == nil {
 			e = &issueEntry{id: id}
 			s.entries[id] = e
+		}
+		if e.owner == "" {
+			e.owner = owners[id]
 		}
 		if e.base == baseUnknown {
 			e.base, e.heldName = baseHeld, name
@@ -448,6 +463,7 @@ func (s *pendingState) take() (changes []takenChange, barriers []func(), ok bool
 		e := s.queue.Remove(s.queue.Front()).(*issueEntry)
 		changes = append(changes, takenChange{
 			kind: e.pending, issueID: e.id, issue: e.issue, charged: e.charged, chargedType: e.chargedType, unknown: e.unknown,
+			owner: e.owner,
 		})
 		switch {
 		case e.pending != pendingResolve:
@@ -491,7 +507,7 @@ func (h *healthPlatformImpl) applyPending() bool {
 	for _, change := range changes {
 		switch change.kind {
 		case pendingReport:
-			h.apply(func() { h.applyReport(change.issue) })
+			h.apply(func() { h.applyReport(change.issue, change.owner) })
 		case pendingResolve:
 			h.apply(func() { h.resolveIssue(change.issueID) })
 		}

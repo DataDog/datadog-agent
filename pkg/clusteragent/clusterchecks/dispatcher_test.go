@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	adscheduler "github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
@@ -120,8 +121,11 @@ func TestExcludeEndpoint(t *testing.T) {
 }
 
 func TestExclusionChangeThroughController(t *testing.T) {
-	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger, nil)
+	// Use the no-op tagger: the fake tagger starts a workloadmeta store outside
+	// the synctest bubble, and its asynchronous health registrations race with
+	// the scheduler controller's, which can leave the global health catalog's
+	// done channel created inside the bubble and closed from outside it.
+	dispatcher := newDispatcher(nooptagger.NewComponent(), nil)
 
 	synctest.Test(t, func(t *testing.T) {
 		controller := adscheduler.NewControllerAndStart()
@@ -586,7 +590,7 @@ func TestUnscheduleDanglingConfig(t *testing.T) {
 func TestRemoveConfigDanglingGauge(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	dispatcher := newDispatcher(fakeTagger, nil)
-	gauge := danglingConfigs.WithValues(le.JoinLeaderValue)
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "")
 	initial := gauge.Get()
 
 	config := generateIntegration("dangling-gauge-check")

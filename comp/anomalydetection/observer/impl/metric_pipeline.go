@@ -92,7 +92,7 @@ func newMetricPipeline(
 // newDefaultMetricPipeline builds the kind-routed metric composition.
 // stableCfg and linearCfg may be nil to select their defaults (stable enabled,
 // linear disabled).
-func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
+func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, kindMatcherCfg *observer.MetricKindMatcherConfig, anomalyCutoff bool) (*MetricPipeline, error) {
 	stableConfig := DefaultStablePipelineConfig()
 	if stableCfg != nil {
 		stableConfig = *stableCfg
@@ -141,7 +141,11 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 			metricAggregations: metricAggregations,
 		})
 	}
-	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	matcherConfig := DefaultMetricKindMatcherConfig()
+	if kindMatcherCfg != nil {
+		matcherConfig = *kindMatcherCfg
+	}
+	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(matcherConfig))
 	if err != nil {
 		return nil, err
 	}

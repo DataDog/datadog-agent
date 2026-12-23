@@ -1,0 +1,24 @@
+---
+upgrade:
+  - |
+    In ``service`` injection mode, the Admission Controller now injects
+    ``DD_AGENT_HOST`` as an absolute FQDN with a trailing dot by default
+    (``<local_service_name>.<namespace>.svc.cluster.local.``) to avoid
+    unnecessary DNS search-domain lookups caused by Kubernetes' default
+    ``ndots:5`` setting. While most setups are unaffected, proxies, TLS
+    verification, or service meshes that strictly match the ``Host`` header or
+    certificate SAN without a trailing dot (for example, Istio < 1.27 with
+    Envoy's ``strip_trailing_host_dot`` disabled) may reject requests. To
+    restore the previous behavior without modifying workloads, set
+    ``admission_controller.inject_config.cluster_domain`` to ``cluster.local``
+    (or ``DD_ADMISSION_CONTROLLER_INJECT_CONFIG_CLUSTER_DOMAIN=cluster.local``)
+    in the Cluster Agent configuration.
+fixes:
+  - |
+    Append a trailing dot by default to the ``DD_AGENT_HOST`` service hostname
+    injected by the Admission Controller in ``service`` mode
+    (``<local_service_name>.<namespace>.svc.cluster.local.``) to prevent
+    excessive ``NXDOMAIN`` queries in CoreDNS from search-domain expansion, and
+    add ``admission_controller.inject_config.cluster_domain`` (env var
+    ``DD_ADMISSION_CONTROLLER_INJECT_CONFIG_CLUSTER_DOMAIN``) to customize the
+    cluster domain or omit the trailing dot.

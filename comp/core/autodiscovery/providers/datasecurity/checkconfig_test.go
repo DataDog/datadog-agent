@@ -30,7 +30,7 @@ const toYAMLRule = `{
   }
 }`
 
-const toYAMLWant = `min_collection_interval: 0
+const toYAMLWant = `run_once: true
 scan_data:
     - connection:
         dbname: app
@@ -73,6 +73,7 @@ task_id: task-1
 
 func TestCheckInstanceToYAML(t *testing.T) {
 	inst := checkInstance{
+		RunOnce:       true,
 		TaskID:        "task-1",
 		ScanningRules: []json.RawMessage{json.RawMessage(toYAMLRule)},
 		ScanData: []checkSubTask{{

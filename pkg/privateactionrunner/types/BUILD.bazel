@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "types",
@@ -14,5 +15,19 @@ go_library(
         "//pkg/privateactionrunner/libs/privateconnection",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
         "//pkg/proto/pbgo/privateactionrunner/privateactions",
+    ],
+)
+
+dd_agent_go_test(
+    name = "types_test",
+    srcs = [
+        "key_test.go",
+        "task_test.go",
+    ],
+    embed = [":types"],
+    deps = [
+        "//pkg/proto/pbgo/privateactionrunner/privateactions",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

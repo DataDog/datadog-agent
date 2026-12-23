@@ -22,6 +22,36 @@ type Task struct {
 		Attributes *Attributes `json:"attributes,omitempty"`
 	} `json:"data,omitempty"`
 	Raw []byte `json:"-"`
+
+	systemsOutput         SystemsOutput
+	systemsOutputDisabled bool
+}
+
+// SystemsOutput is what a task returns to Datadog beside its action's result.
+type SystemsOutput struct {
+	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog.
+	SealedOAuth2Tokens []byte `json:"sealed_oauth2_tokens"`
+}
+
+// GetSealedOAuth2Tokens is nil-safe.
+func (o *SystemsOutput) GetSealedOAuth2Tokens() []byte {
+	if o == nil {
+		return nil
+	}
+	return o.SealedOAuth2Tokens
+}
+
+// DisableSystemsOutput is called by runners that can't send the SystemsOutput with the task result.
+func (task *Task) DisableSystemsOutput() {
+	task.systemsOutputDisabled = true
+}
+
+// SystemsOutput is nil when the task's runner can't send one.
+func (task *Task) SystemsOutput() *SystemsOutput {
+	if task == nil || task.systemsOutputDisabled {
+		return nil
+	}
+	return &task.systemsOutput
 }
 
 type Attributes struct {

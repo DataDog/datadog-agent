@@ -27,6 +27,14 @@ Path B — external reporters (direct)                                          
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`. Remote agents such as system-probe publish `HealthIssueReport` snapshots containing the issue name, context and tags; their templates must be registered in the Core Agent, which owns issue construction and IDs.
 
+The Remote Agent Registry (RaR) contributes a `remotehealth.Provider` through the `healthplatform_remote_provider` fx group for on-demand health queries; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls providers in that group every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when at least one provider has a non-nil `Collect` and the health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
+
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. RaR drops results from sessions no longer registered under the same flavor and folds the remaining results into one snapshot per flavor. Remotehealth aggregates snapshots with the same owner across providers; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues(owner, issues, true)`, resolving only that owner’s omitted active or pending issues; the reconcile owner is persisted with the issue in local state. If any session or issue build fails, the poll passes `resolveOmitted=false` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Owners absent from snapshots for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+
+Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without a callable provider do not poll.
+
+The GPU check preserves remote issues when resolving its local issues. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
+
 Sub-package roles:
 
 | Sub-package | Role |
@@ -35,6 +43,7 @@ Sub-package roles:
 | `issueregistry/` | Consumes the `healthplatform_issue` Fx value group into a `Registry` at startup |
 | `runner/` | Executes `HealthCheckFunc`, translates `IssueReport` → proto `Issue` via the registry (falls back to a minimal proto when no template is registered) |
 | `scheduler/` | Drives periodic checks on a timer |
+| `remotehealth/` | Polls grouped remote health providers, builds issues, and reconciles them through the store |
 | `store/` | Persists the current issue set across agent restarts |
 | `egress/` | Periodically fetches issues from the store and sends them |
 | `forwarder/` | Stateless HTTP client; POSTs a `HealthReport` to the Datadog intake |
@@ -200,7 +209,7 @@ Declare every context key your module reads as a package-private `const` at the 
       Text:  "Check known issues for version " + checkVersion,
   })
   ```
-- When the error type determines different remediation paths, use a helper (`buildAnnotationContent`, `buildSourceSpecificContent`, etc.) to keep `BuildIssue` readable — see `ad-misconfiguration/annotation_issue.go`
+- When the error type determines different remediation paths, use a helper (such as `buildAnnotationContent`) to keep `BuildIssue` readable — see `ad-misconfiguration/annotation_issue.go`
 
 ---
 
@@ -322,7 +331,7 @@ The pattern (see `TestIssueStateLifecycleForwarded`):
 1. Start an in-process fakeintake server: `fi := fakeintakeserver.NewServer(...); fi.Start()`
 2. Boot the full bundle with `fxutil.Test`, pointing `health_platform.forwarder.dd_url` at `fi.URL()`
 3. Trigger the condition by calling `store.ReportIssue(...)` or `scheduler.Schedule(...)`
-4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_NEW`, `ISSUE_STATE_RESOLVED`)
+4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_ACTIVE`, `ISSUE_STATE_RESOLVED`)
 
 Use this when the issue is triggered by agent-internal logic (a startup check, a config validation) and does not require a specific OS environment.
 

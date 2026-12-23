@@ -95,13 +95,38 @@ def build_testbench(ctx):
     _build_testbench(ctx)
 
 
+def _resolve_main_base_commit(ctx) -> str:
+    for ref in ("origin/main", "main"):
+        result = ctx.run(f"git merge-base {ref} HEAD", hide=True, warn=True)
+        if result and result.ok and result.stdout.strip():
+            return result.stdout.strip()
+    return ""
+
+
 def _build_testbench(ctx, *, env: dict[str, str] | None = None):
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
-    ctx.run(
-        "go build -C internal/anomalydetection/testbench -tags python,anomalydetectiontestbench -o ../../../bin/anomalydetection-testbench .",
-        env=env or {},
-    )
+    commit = os.environ.get("CI_COMMIT_SHA", "").strip()
+    if not commit:
+        result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
+        if result and result.ok:
+            commit = result.stdout.strip()
+            status = ctx.run("git status --porcelain", hide=True, warn=True)
+            if commit and status and status.ok and status.stdout.strip():
+                commit = f"{commit}-dirty"
+    main_base = _resolve_main_base_commit(ctx)
+    cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
+    ldflags = []
+    if commit:
+        ldflags.append(f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}")
+    if main_base:
+        ldflags.append(
+            f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={main_base}"
+        )
+    if ldflags:
+        cmd.extend(["-ldflags", " ".join(ldflags)])
+    cmd.extend(["-o", "../../../bin/anomalydetection-testbench", "."])
+    ctx.run(join_command(cmd), env=env or {})
 
 
 # --- Run ---
@@ -143,7 +168,7 @@ def launch_testbench(
     only: str = "",
     api_port: int = 8080,
     ui_port: int = 5173,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Launches the anomalydetection-testbench backend (and UI in interactive mode).
@@ -663,7 +688,7 @@ def eval_scenarios(
     aws_profile: str = "",
     local: bool = False,
     retain_parquet: bool = False,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
     scoped: bool = False,
     scoped_host_max_severity: str = "high",
 ) -> dict:
@@ -939,7 +964,7 @@ def eval_tp(
     sigma: float = 30.0,
     only: str = "",
     build: bool = True,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Runs TP metric scoring: replays scenarios with the testbench passthrough adapter and scores
@@ -1041,7 +1066,7 @@ def eval_combinations(
     force_enable: str = "",
     force_disable: str = "",
     scenarios: str = "",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Gaussian F1 eval on n component combinations and rank them.
@@ -1281,7 +1306,7 @@ def _bayesian_evaluation_inputs(
     scenarios: str,
     lock: str,
     eval_backend: str,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Return the score-affecting inputs used to validate resumable runs."""
     selected_scenarios = sorted(_require_local_scenarios(scenarios)) if eval_backend == "local" else []
@@ -1316,7 +1341,7 @@ def _run_bayesian_runs(
     run_logger: StepLogger | None = None,
     step_label_prefix: str = "",
     resume: bool = False,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Run M independent Bayesian optimisations on a fixed component set.
 
@@ -1445,7 +1470,7 @@ def eval_bayesian(
     ddeval_workflow_timeout: int = 7200,
     resume: bool = False,
     _logger: StepLogger | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Bayesian hyperparameter optimization (Optuna TPE) for a fixed set of observer components.
@@ -1502,8 +1527,6 @@ def eval_bayesian(
     """
     import pickle
 
-    if use_metric_pipeline and eval_backend != "local":
-        raise Exit("--use-metric-pipeline is supported only for local evaluation")
     validate_workflow_components(use_metric_pipeline, components, only, lock)
     detectors = workflow_detectors(use_metric_pipeline)
 
@@ -1994,7 +2017,7 @@ def eval_pipeline(
     ddeval_testbench_sha256: str = "",
     ddeval_workflow_timeout: int = 7200,
     time_mode: str = "historical",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Full pipeline fine-tuning: Bayesian search over component combinations, then deep tuning on the winner.
@@ -2054,8 +2077,6 @@ def eval_pipeline(
     validate_workflow_components(use_metric_pipeline, force_enable, force_disable)
     if use_metric_pipeline and "metric_pipeline" in {name.strip() for name in force_disable.split(",")}:
         raise Exit("The metric pipeline cannot be disabled through component selections")
-    if use_metric_pipeline and eval_backend != "local":
-        raise Exit("--use-metric-pipeline is supported only for local evaluation")
     if time_mode not in ("historical", "trigger"):
         raise Exit("--time-mode must be 'historical' or 'trigger'")
     sigma = float(sigma)
@@ -2373,7 +2394,7 @@ def eval_component(
     lock: str = "",
     timeout: int = 300,
     scenarios: str = "",
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ):
     """
     Evaluate whether adding a component improves observer accuracy via Bayesian optimization.

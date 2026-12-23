@@ -57,6 +57,7 @@ func fastScopedScorerConfig() ScopedAnomalyScorerConfig {
 	cfg.Alpha = 0.99
 	cfg.SaturationK = 1.0
 	cfg.WindowSecs = 5
+	cfg.ReorderingWindowSecs = 0
 	return ScopedAnomalyScorerConfig{Scorer: cfg}
 }
 
@@ -581,18 +582,16 @@ func TestScopedAnomalyScorerDrainAnomalyCounts(t *testing.T) {
 	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101))
 	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 99, "service:checkout")) // dropped by lateAnomalyIgnore
 
-	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	scoped, host, workload, unscoped := router.drainDetailedAnomalyCounts()
 	require.EqualValues(t, 2, scoped)
 	require.Zero(t, host)
 	require.Zero(t, workload)
-	require.Zero(t, ignored)
 	require.EqualValues(t, 1, unscoped)
 
-	scoped, host, workload, ignored, unscoped = router.drainDetailedAnomalyCounts()
+	scoped, host, workload, unscoped = router.drainDetailedAnomalyCounts()
 	require.Zero(t, scoped)
 	require.Zero(t, host)
 	require.Zero(t, workload)
-	require.Zero(t, ignored)
 	require.Zero(t, unscoped)
 }
 
@@ -873,16 +872,18 @@ anomaly_detection:
 }
 
 func TestScopedAnomalyScorer_ClassifyAnomalyScope(t *testing.T) {
-	kind, svc, ignored := classifyAnomalyScope(makeServiceMetricAnomaly("cpu", 10, "service:web"), true)
-	require.False(t, ignored)
+	kind, svc := classifyAnomalyScope(makeServiceMetricAnomaly("cpu", 10, "service:web"), true)
 	require.Equal(t, severityeventsdef.ScopeKindService, kind)
 	require.Equal(t, "web", svc)
 
-	// datadog.* self-metrics are always ignored, even with a service tag.
-	_, _, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10), true)
-	require.True(t, ignored)
-	_, _, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10, "service:datadog-agent"), true)
-	require.True(t, ignored)
+	// Non-observer datadog.* metrics classify normally by service or host.
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10), true)
+	require.Equal(t, severityeventsdef.ScopeKindHost, kind)
+	require.Empty(t, svc)
+
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10, "service:datadog-agent"), true)
+	require.Equal(t, severityeventsdef.ScopeKindService, kind)
+	require.Equal(t, "datadog-agent", svc)
 
 	// Log-derived anomalies (Context != nil) without a service route to workload.
 	logAnomaly := observerdef.Anomaly{
@@ -893,31 +894,26 @@ func TestScopedAnomalyScorer_ClassifyAnomalyScope(t *testing.T) {
 		},
 		Context: &observerdef.MetricContext{Example: "connection refused"},
 	}
-	kind, svc, ignored = classifyAnomalyScope(logAnomaly, true)
-	require.False(t, ignored)
+	kind, svc = classifyAnomalyScope(logAnomaly, true)
 	require.Equal(t, severityeventsdef.ScopeKindWorkload, kind)
 	require.Empty(t, svc)
 
 	// Workload-tagged anomalies route to workload when HostAndWorkloadEnabled is true.
-	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), true)
-	require.False(t, ignored)
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), true)
 	require.Equal(t, severityeventsdef.ScopeKindWorkload, kind)
 	require.Empty(t, svc)
 
-	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("kubernetes.memory.usage", 10, "pod_name:web-1"), true)
-	require.False(t, ignored)
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("kubernetes.memory.usage", 10, "pod_name:web-1"), true)
 	require.Equal(t, severityeventsdef.ScopeKindWorkload, kind)
 	require.Empty(t, svc)
 
 	// When HostAndWorkloadEnabled is false, workload tag scan is skipped (returns host, dropped by ProcessAnomaly).
-	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), false)
-	require.False(t, ignored)
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), false)
 	require.Equal(t, severityeventsdef.ScopeKindHost, kind)
 	require.Empty(t, svc)
 
 	// Unscoped metric without workload tags routes to host.
-	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("system.cpu.user", 10, "host:web-1"), true)
-	require.False(t, ignored)
+	kind, svc = classifyAnomalyScope(makeServiceMetricAnomaly("system.cpu.user", 10, "host:web-1"), true)
 	require.Equal(t, severityeventsdef.ScopeKindHost, kind)
 	require.Empty(t, svc)
 }
@@ -947,11 +943,10 @@ func TestScopedAnomalyScorer_HostAndWorkloadRoutingAndLifecycle(t *testing.T) {
 	router.ProcessAnomaly(makeServiceMetricAnomaly("datadog.agent.running", 100, "service:agent"))
 	router.Advance(100)
 
-	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
-	require.Zero(t, scoped)
+	scoped, host, workload, unscoped := router.drainDetailedAnomalyCounts()
+	require.EqualValues(t, 1, scoped)
 	require.EqualValues(t, 2, host)
 	require.EqualValues(t, 1, workload)
-	require.EqualValues(t, 1, ignored)
 	require.Zero(t, unscoped)
 
 	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_host"))
@@ -1041,11 +1036,10 @@ func TestScopedAnomalyScorer_IndependentHostAndWorkloadGating(t *testing.T) {
 	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 100, "host:web-1"))
 	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 100, "container_id:abc"))
 
-	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	scoped, host, workload, unscoped := router.drainDetailedAnomalyCounts()
 	require.Zero(t, scoped)
 	require.EqualValues(t, 1, host)
 	require.Zero(t, workload)
-	require.Zero(t, ignored)
 	require.EqualValues(t, 1, unscoped)
 }
 
@@ -1066,11 +1060,10 @@ func TestScopedAnomalyScorer_FilterWatchedScopesAllowsHostAndWorkload(t *testing
 	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 101, "container_id:abc"))
 	router.Advance(101)
 
-	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	scoped, host, workload, unscoped := router.drainDetailedAnomalyCounts()
 	require.Zero(t, scoped)
 	require.EqualValues(t, 1, host)
 	require.EqualValues(t, 1, workload)
-	require.Zero(t, ignored)
 	require.Zero(t, unscoped)
 	require.Zero(t, router.ActiveScopeCount())
 
