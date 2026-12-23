@@ -147,7 +147,7 @@ func (b *Builder) Build(ctx *processors.K8sProcessorContext, objects []Object) (
 
 // Messages groups the manifests of a collector into payloads.
 func (b *Builder) Messages(ctx *processors.K8sProcessorContext, manifests []interface{}) []model.MessageBody {
-	return processors.ChunkManifest(ctx, legacyEnvelope(ctx), manifests)
+	return processors.ChunkManifest(ctx, common.BaseHandlers{}.BuildManifestMessageBody, manifests)
 }
 
 // prepare returns an object ready to marshal, unless the pipeline already sent its version.
