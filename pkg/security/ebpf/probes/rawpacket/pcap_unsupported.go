@@ -45,6 +45,11 @@ func (opts *ProgOpts) WithDropStatsMapFd(_ int) *ProgOpts {
 	return opts
 }
 
+// WithRateLimiter limits the packets each rule sends per second, using one slot of the rate limiter map per rule.
+func (opts *ProgOpts) WithRateLimiter(_ int, _ int) *ProgOpts {
+	return opts
+}
+
 // FilterToInsts compile a bpf filter expression
 func FilterToInsts(_ int, _ Filter, _ ProgOpts) (asm.Instructions, error) {
 	return asm.Instructions{}, errors.New("not supported")

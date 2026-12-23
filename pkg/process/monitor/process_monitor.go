@@ -490,19 +490,24 @@ func (pm *ProcessMonitor) Stop() {
 }
 
 // InitializeEventConsumer initializes the event consumer with the event handling.
-func InitializeEventConsumer(consumer *consumers.ProcessConsumer) {
-	consumer.SubscribeExec(func(pid uint32) {
+// It returns a function that unsubscribes the process monitor from the consumer.
+func InitializeEventConsumer(consumer *consumers.ProcessConsumer) func() {
+	unsubscribeExec := consumer.SubscribeExec(func(pid uint32) {
 		processMonitor.tel.events.Add(1)
 		processMonitor.tel.exec.Add(1)
 		if processMonitor.hasExecCallbacks.Load() {
 			processMonitor.handleProcessExec(pid)
 		}
 	})
-	consumer.SubscribeExit(func(pid uint32) {
+	unsubscribeExit := consumer.SubscribeExit(func(pid uint32) {
 		processMonitor.tel.events.Add(1)
 		processMonitor.tel.exit.Add(1)
 		if processMonitor.hasExitCallbacks.Load() {
 			processMonitor.handleProcessExit(pid)
 		}
 	})
+	return func() {
+		unsubscribeExec()
+		unsubscribeExit()
+	}
 }

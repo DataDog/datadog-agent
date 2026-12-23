@@ -29,16 +29,17 @@ copy_file(
     out = "libgcc_eh.a",
 )
 
-# lld reads a non-archive libc.a as a linker script. The static libc.a of
-# glibc < 2.34 calls _init/_fini, which hermetic-llvm's empty crti.o/crtn.o do
-# not define, and _Unwind_*, which rules_go's external link does not get from
-# hermetic-llvm's libunwind. No member of these archives has a .init section,
-# so glibc's crti.o/crtn.o still form a complete _init although they are not
-# the first and last link inputs.
+# lld reads a non-archive libc.a as a linker script. Static glibc < 2.34
+# calls _init/_fini (undefined in hermetic-llvm's empty crti.o/crtn.o) and
+# _Unwind_* (needed by rules_go external links). List libpthread.a before
+# libc_real.a so libunwind.a's .deplibs pthread request does not pull
+# lowlevellock.o after libc-lowlevellock.o (duplicate __lll_lock_wait_private).
+# None of these members have a .init section, so crti.o/crtn.o still form a
+# complete _init despite not being first and last link inputs.
 write_file(
     name = "libc_script",
     out = "libc.a",
-    content = ["GROUP ( libc_real.a crti.o crtn.o libgcc_eh.a )"],
+    content = ["GROUP ( libpthread.a libc_real.a crti.o crtn.o libgcc_eh.a )"],
 )
 
 copy_to_directory(

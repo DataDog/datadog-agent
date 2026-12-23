@@ -45,7 +45,7 @@ require (
 	github.com/hashicorp/go-version v1.9.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kr/pretty v0.3.1
-	github.com/pulumi/pulumi-aws/sdk/v7 v7.56.0
+	github.com/pulumi/pulumi-aws/sdk/v7 v7.58.0
 	github.com/pulumi/pulumi-awsx/sdk/v3 v3.15.0
 	github.com/pulumi/pulumi-kubernetes/sdk/v4 v4.35.2
 	github.com/pulumi/pulumi/sdk/v3 v3.280.0
@@ -297,12 +297,12 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/pulumi/appdash v0.0.0-20231130102222-75f619a67231 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/authorization/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/compute/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/managedidentity/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.0 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/authorization/v3 v3.32.2 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/compute/v3 v3.32.2 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3 v3.32.2 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/managedidentity/v3 v3.32.2 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.2 // indirect
+	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.2 // indirect
 	github.com/pulumi/pulumi-cloud-sdk/go v1.20261201.0 // indirect
 	github.com/pulumi/pulumi-command/sdk v1.3.0 // indirect
 	github.com/pulumi/pulumi-docker-build/sdk/go/dockerbuild v0.0.3 // indirect
