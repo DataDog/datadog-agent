@@ -13,7 +13,7 @@ index 40402a6..1b5e987 100644
 +# ERROR_PATH_NOT_FOUND. Materialize the invoked multicall tools as regular
 +# files so they remain plain PE binaries across cross-mount cache moves.
 +_WINDOWS_MATERIALIZE_TOOLS_CMDS = [
-+    "$ErrorActionPreference = 'Stop'; Push-Location bin; try { $d = (Get-Location).Path; $src = Join-Path $d 'llvm.exe'; foreach ($n in @('clang-cl.exe','lld-link.exe','llvm-lib.exe','llvm-profdata.exe','llvm-nm.exe','llvm-strip.exe','llvm-ml.exe','c++filt.exe','llvm-ar.exe','clang.exe','clang++.exe')) { $dst = Join-Path $d $n; try { [IO.File]::Delete($dst) } catch { if ([IO.Directory]::Exists($dst)) { [IO.Directory]::Delete($dst) } else { throw } }; [IO.File]::Copy($src, $dst, $true) } } finally { Pop-Location }",
++    "$ErrorActionPreference = 'Stop'; Push-Location bin; try { $d = (Get-Location).Path; $src = Join-Path $d 'llvm.exe'; foreach ($n in @('clang-cl.exe','lld-link.exe','llvm-lib.exe','llvm-profdata.exe','llvm-nm.exe','llvm-strip.exe','llvm-ml.exe','llvm-rc.exe','c++filt.exe','llvm-ar.exe','clang.exe','clang++.exe')) { $dst = Join-Path $d $n; try { [IO.File]::Delete($dst) } catch { if ([IO.Directory]::Exists($dst)) { [IO.Directory]::Delete($dst) } else { throw } }; [IO.File]::Copy($src, $dst, $true) } } finally { Pop-Location }",
 +]
 +
  def _llvm_toolchain_minimal_impl(module_ctx):

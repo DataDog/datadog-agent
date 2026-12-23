@@ -1,8 +1,10 @@
 """Windows x64 MSVC source lists, rules, and transitions for the native CPython build."""
 
+load("@bazel_skylib//rules/directory:providers.bzl", "DirectoryInfo")
 load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//deps/cpython:srcs.bzl", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS")
 
+_FEATURES = "//command_line_option:features"
 _PLATFORMS = "//command_line_option:platforms"
 _WINDOWS_MSVC = Label("//bazel/platforms:windows_x86_64_msvc")
 
@@ -82,6 +84,117 @@ windows_msvc_plain_shared_library = rule(
         ),
     },
     provides = [CcSharedLibraryInfo],
+)
+
+def _to_windows_msvc_static_crt_impl(settings, _attr):
+    features = [f for f in settings[_FEATURES] if f != "dynamic_link_msvcrt"]
+    for flag in ("-dynamic_link_msvcrt", "static_link_msvcrt"):
+        if flag not in features:
+            features.append(flag)
+    return _FDO_CLEAR | {
+        _FEATURES: features,
+        _PLATFORMS: [str(_WINDOWS_MSVC)],
+    }
+
+_to_windows_msvc_static_crt = transition(
+    implementation = _to_windows_msvc_static_crt_impl,
+    inputs = [_FEATURES],
+    outputs = [_FEATURES, _PLATFORMS] + _FDO_CLEAR.keys(),
+)
+
+def _windows_msvc_static_crt_binary_impl(ctx):
+    return [DefaultInfo(files = ctx.attr.target[0][DefaultInfo].files)]
+
+windows_msvc_static_crt_binary = rule(
+    implementation = _windows_msvc_static_crt_binary_impl,
+    doc = "Builds a Windows MSVC executable with static CRT (/MT) so copied launchers (e.g. venvlauncher) do not depend on vcruntime140.dll.",
+    attrs = {
+        "target": attr.label(
+            cfg = _to_windows_msvc_static_crt,
+            executable = True,
+            mandatory = True,
+        ),
+    },
+)
+
+def _windows_rc_impl(ctx):
+    src = ctx.file.src
+    pp = ctx.actions.declare_file(ctx.label.name + ".rc.pp")
+    res = ctx.actions.declare_file(ctx.label.name + ".res")
+
+    pkg_root = ctx.label.workspace_root
+    if ctx.label.package:
+        pkg_root = (pkg_root + "/" + ctx.label.package) if pkg_root else ctx.label.package
+
+    sdk_dirs = [d[DirectoryInfo] for d in ctx.attr._winsdk_includes]
+
+    pp_args = ctx.actions.args()
+    pp_args.add_all(["-E", "-xc", "-DRC_INVOKED"])
+    for d in ctx.attr.defines:
+        pp_args.add("-D" + d)
+    for inc in ctx.attr.includes:
+        pp_args.add("-I", (pkg_root + "/" + inc) if pkg_root else inc)
+    for sdk in sdk_dirs:
+        pp_args.add("-isystem", sdk.path)
+    pp_args.add(src)
+    pp_args.add("-o", pp)
+
+    ctx.actions.run(
+        executable = ctx.executable._clang,
+        arguments = [pp_args],
+        inputs = depset(
+            [src] + ctx.files.headers,
+            transitive = [sdk.transitive_files for sdk in sdk_dirs],
+        ),
+        outputs = [pp],
+        mnemonic = "WindowsRcPreprocess",
+        progress_message = "Preprocessing Windows resource " + src.short_path,
+    )
+
+    rc_args = ctx.actions.args()
+    rc_args.add_all(["/no-preprocess", "/C", "1252", "/L", "0x0409", "/I", src.dirname, "/FO", res, pp])
+
+    ctx.actions.run(
+        executable = ctx.executable._llvm_rc,
+        arguments = [rc_args],
+        inputs = [pp] + ctx.files.data,
+        outputs = [res],
+        mnemonic = "WindowsRcCompile",
+        progress_message = "Compiling Windows resource %{output}",
+    )
+
+    return [DefaultInfo(files = depset([res]))]
+
+windows_rc = rule(
+    implementation = _windows_rc_impl,
+    doc = "Preprocesses a Windows .rc script with Clang and compiles it to a COFF .res file with llvm-rc.",
+    attrs = {
+        "data": attr.label_list(allow_files = True),
+        "defines": attr.string_list(),
+        "headers": attr.label_list(allow_files = True),
+        "includes": attr.string_list(default = ["PC", "Include"]),
+        "src": attr.label(allow_single_file = [".rc"], mandatory = True),
+        "_clang": attr.label(
+            allow_single_file = True,
+            cfg = "exec",
+            default = Label("@llvm//tools:clang"),
+            executable = True,
+        ),
+        "_llvm_rc": attr.label(
+            allow_single_file = True,
+            cfg = "exec",
+            default = Label("@llvm//tools:llvm-rc"),
+            executable = True,
+        ),
+        "_winsdk_includes": attr.label_list(
+            default = [
+                Label("@llvm//runtimes/msvc:winsdk_um_include"),
+                Label("@llvm//runtimes/msvc:winsdk_shared_include"),
+                Label("@llvm//runtimes/msvc:winsdk_ucrt_include"),
+            ],
+            providers = [DirectoryInfo],
+        ),
+    },
 )
 
 WINDOWS_MSVC_COMPATIBLE = [
@@ -221,6 +334,10 @@ WINDOWS_SHARED_MODULES = {
         "defines": ["USING_MALLOC_CLOSURE_DOT_C=1"],
         "deps": ["@libffi//:ffi"],
         "dynamic_deps": ["@libffi//:libffi-8"],
+        "linkopts": [
+            "/EXPORT:DllGetClassObject,PRIVATE",
+            "/EXPORT:DllCanUnloadNow,PRIVATE",
+        ],
     },
     "_elementtree": {
         "srcs": ["Modules/_elementtree.c"] + LIBEXPAT_SRCS,

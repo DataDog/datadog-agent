@@ -3,7 +3,7 @@ load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dep
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//deps/cpython:macros.bzl", "cpython_frozen_modules", "cpython_shared_modules")
 load("@@//deps/cpython:srcs.bzl", "BUILTIN_MODULES", "FROZEN_MODULES", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS", "MACOS_SHARED_MODULES", "MODULE_SRCS", "OBJECT_SRCS", "PARSER_SRCS", "PLATFORMS", "PYTHON_SRCS", "SHARED_MODULES", "sysconfig_vars")
-load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "windows_msvc_exec_tool", "windows_msvc_plain_shared_library")
+load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "windows_msvc_exec_tool", "windows_msvc_plain_shared_library", "windows_msvc_static_crt_binary", "windows_rc")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
@@ -1063,10 +1063,33 @@ cc_library(
     alwayslink = True,
 )
 
+PYTHON_WIN_FIELD3 = str(int(PYTHON_VERSION.split(".")[2]) * 1000 + 150)
+
+WIN_RC_HEADERS = [
+    "Include/cpython/modsupport.h",
+    "Include/modsupport.h",
+    "Include/patchlevel.h",
+    "PC/python_ver_rc.h",
+]
+
+windows_rc(
+    name = "win_libpython_res",
+    src = "PC/python_nt.rc",
+    data = ["PC/python.manifest"],
+    defines = [
+        "FIELD3=" + PYTHON_WIN_FIELD3,
+        'ORIGINAL_FILENAME="python{}.dll"'.format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
 cc_shared_library(
     name = "win_libpython",
+    additional_linker_inputs = [":win_libpython_res"],
     shared_lib_name = "python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    user_link_flags = ["$(execpath :win_libpython_res)"],
     deps = [
         ":win_core",
         ":win_frozen",
@@ -1206,13 +1229,29 @@ filegroup(
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
+windows_rc(
+    name = "win_python_res",
+    src = "PC/python_exe.rc",
+    data = [
+        "PC/icons/python.ico",
+        "PC/python.manifest",
+    ],
+    defines = ["FIELD3=" + PYTHON_WIN_FIELD3],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
 cc_binary(
     name = "win_python",
     srcs = ["Programs/python.c"],
-    additional_linker_inputs = [":win_libpython_pgo_import_library"],
+    additional_linker_inputs = [
+        ":win_libpython_pgo_import_library",
+        ":win_python_res",
+    ],
     copts = WINDOWS_COPTS,
     linkopts = [
         "$(execpath :win_libpython_pgo_import_library)",
+        "$(execpath :win_python_res)",
         "/STACK:2000000",
         "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
     ],
@@ -1227,13 +1266,29 @@ cc_binary(
     deps = [":win_headers"],
 )
 
+windows_rc(
+    name = "win_pythonw_res",
+    src = "PC/pythonw_exe.rc",
+    data = [
+        "PC/icons/pythonw.ico",
+        "PC/python.manifest",
+    ],
+    defines = ["FIELD3=" + PYTHON_WIN_FIELD3],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
 cc_binary(
     name = "win_pythonw",
     srcs = ["PC/WinMain.c"],
-    additional_linker_inputs = [":win_libpython_pgo_import_library"],
+    additional_linker_inputs = [
+        ":win_libpython_pgo_import_library",
+        ":win_pythonw_res",
+    ],
     copts = WINDOWS_COPTS,
     linkopts = [
         "$(execpath :win_libpython_pgo_import_library)",
+        "$(execpath :win_pythonw_res)",
         "/SUBSYSTEM:WINDOWS",
         "/STACK:2000000",
         "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
@@ -1261,37 +1316,77 @@ cc_library(
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
 )
 
+windows_rc(
+    name = "win_python3dll_res",
+    src = "PC/python_nt.rc",
+    data = ["PC/python.manifest"],
+    defines = [
+        "FIELD3=" + PYTHON_WIN_FIELD3,
+        'ORIGINAL_FILENAME="python3.dll"',
+    ],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
 cc_shared_library(
     name = "win_python3dll",
+    additional_linker_inputs = [":win_python3dll_res"],
     shared_lib_name = "python3.dll",
     target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-    user_link_flags = ["/NOENTRY"],
+    user_link_flags = [
+        "$(execpath :win_python3dll_res)",
+        "/NOENTRY",
+    ],
     deps = [":win_python3dll_lib"],
 )
 
 [
-    cc_binary(
-        name = "win_" + name,
-        srcs = ["PC/venvlauncher.c"],
-        copts = WINDOWS_COPTS,
-        linkopts = [
-            "pathcch.lib",
-            "/SUBSYSTEM:" + subsystem,
-        ] + WINDOWS_DEFAULT_LIBS,
-        local_defines = [
-            "NDEBUG",
-            "WIN32",
-            "_WIN64",
-            "_MBCS",
-            'EXENAME=L\\"{}\\"'.format(exe),
-            define,
-        ],
-        target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-        deps = [":win_headers"],
+    (
+        windows_rc(
+            name = "win_" + name + "_res",
+            src = "PC/pylauncher.rc",
+            data = [
+                icon,
+                "PC/launcher-usage.txt",
+                "PC/python.manifest",
+            ],
+            defines = [
+                "FIELD3=" + PYTHON_WIN_FIELD3,
+                icon_define,
+            ],
+            headers = WIN_RC_HEADERS,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        cc_binary(
+            name = "win_" + name + "_bin",
+            srcs = ["PC/venvlauncher.c"],
+            additional_linker_inputs = [":win_" + name + "_res"],
+            copts = WINDOWS_COPTS,
+            linkopts = [
+                "$(execpath :win_" + name + "_res)",
+                "pathcch.lib",
+                "/SUBSYSTEM:" + subsystem,
+            ] + WINDOWS_DEFAULT_LIBS,
+            local_defines = [
+                "NDEBUG",
+                "WIN32",
+                "_WIN64",
+                "_MBCS",
+                'EXENAME=L\\"{}\\"'.format(exe),
+                define,
+            ],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+            deps = [":win_headers"],
+        ),
+        windows_msvc_static_crt_binary(
+            name = "win_" + name,
+            target = ":win_" + name + "_bin",
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
     )
-    for name, exe, define, subsystem in [
-        ("venvlauncher", "python.exe", "_CONSOLE", "CONSOLE"),
-        ("venvwlauncher", "pythonw.exe", "_WINDOWS", "WINDOWS"),
+    for name, exe, define, subsystem, icon_define, icon in [
+        ("venvlauncher", "python.exe", "_CONSOLE", "CONSOLE", "PY_ICON", "PC/icons/python.ico"),
+        ("venvwlauncher", "pythonw.exe", "_WINDOWS", "WINDOWS", "PYW_ICON", "PC/icons/pythonw.ico"),
     ]
 ]
 
@@ -1313,18 +1408,36 @@ cc_shared_library(
 ]
 
 [
-    cc_shared_library(
-        name = "win_module_" + name,
-        additional_linker_inputs = [":win_libpython_pgo_import_library"],
-        dynamic_deps = module.get("dynamic_deps", []),
-        shared_lib_name = name + ".pyd",
-        tags = ["manual"],
-        target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
-        user_link_flags = [
-            "$(execpath :win_libpython_pgo_import_library)",
-            "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
-        ] + module.get("linkopts", []) + WINDOWS_DEFAULT_LIBS,
-        deps = [":win_module_{}_lib".format(name)],
+    (
+        windows_rc(
+            name = "win_module_" + name + "_res",
+            src = "PC/python_nt.rc",
+            data = ["PC/python.manifest"],
+            defines = [
+                "FIELD3=" + PYTHON_WIN_FIELD3,
+                'ORIGINAL_FILENAME="{}.pyd"'.format(name),
+            ],
+            headers = WIN_RC_HEADERS,
+            tags = ["manual"],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        cc_shared_library(
+            name = "win_module_" + name,
+            additional_linker_inputs = [
+                ":win_libpython_pgo_import_library",
+                ":win_module_" + name + "_res",
+            ],
+            dynamic_deps = module.get("dynamic_deps", []),
+            shared_lib_name = name + ".pyd",
+            tags = ["manual"],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+            user_link_flags = [
+                "$(execpath :win_libpython_pgo_import_library)",
+                "$(execpath :win_module_" + name + "_res)",
+                "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+            ] + module.get("linkopts", []) + WINDOWS_DEFAULT_LIBS,
+            deps = [":win_module_{}_lib".format(name)],
+        ),
     )
     for name, module in WINDOWS_SHARED_MODULES.items()
 ]
@@ -1440,8 +1553,8 @@ copy_to_directory(
         "win_python.exe": "python.exe",
         "win_python3dll.if.lib": "libs/python3.lib",
         "win_pythonw.exe": "pythonw.exe",
-        "win_venvlauncher.exe": "Lib/venv/scripts/nt/venvlauncher.exe",
-        "win_venvwlauncher.exe": "Lib/venv/scripts/nt/venvwlauncher.exe",
+        "win_venvlauncher_bin.exe": "Lib/venv/scripts/nt/venvlauncher.exe",
+        "win_venvwlauncher_bin.exe": "Lib/venv/scripts/nt/venvwlauncher.exe",
     } | {
         name + ".pyd": "DLLs/{}.pyd".format(name)
         for name in WINDOWS_SHARED_MODULES
