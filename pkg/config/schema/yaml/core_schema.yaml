@@ -7128,8 +7128,11 @@ properties:
         node_type: setting
         type: boolean
         platform_default:
-          aix: true
-          other: false
+          container: false
+          other: true
+        comment: |-
+          The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
+          process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
       experimental:
         node_type: section
         type: object
