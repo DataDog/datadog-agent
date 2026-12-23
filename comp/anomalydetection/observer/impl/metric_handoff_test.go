@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"testing"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
@@ -135,7 +136,7 @@ func TestMetricHandoffRejectsNameOnlyRuleBeforeSnapshot(t *testing.T) {
 	assert.Len(t, ch, 0)
 }
 
-func TestMetricHandoffDefersTagDependentRule(t *testing.T) {
+func TestMetricHandoffRejectsTagDependentRulePreQueue(t *testing.T) {
 	filter, err := newMetricsFilterRules([]metricsProcessingRule{{
 		Type:        excludeAtMatch,
 		Name:        "drop_dev_requests",
@@ -152,10 +153,82 @@ func TestMetricHandoffDefersTagDependentRule(t *testing.T) {
 		timestamp: 123,
 	}
 
+	// contextKey == 0 evaluates tag rules pre-queue without caching.
 	require.False(t, h.observeMetricAndReportDrop(sample, 0))
-	queued := <-ch
-	require.True(t, queued.metric.precheck.needsTags)
-	assert.Nil(t, prepareMetricHandoff(queued.source, queued.metric, filter, nil).metric)
+	assert.Len(t, ch, 0)
+
+	// contextKey != 0 caches the rejection so subsequent calls do not read tags.
+	const key uint64 = 4242
+	require.False(t, h.observeMetricAndReportDrop(sample, key))
+	assert.Len(t, ch, 0)
+	require.False(t, h.observeMetricAndReportDrop(&precheckOnlyMetricView{
+		name: "requests",
+	}, key))
+	assert.Len(t, ch, 0)
+}
+
+func TestMetricHandoffUnifiedCacheInvalidationAndMixedTypes(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	filter.typeFilter = 1<<uint(metrics.GaugeType+1) | 1<<uint(metrics.CountType+1)
+
+	ch := make(chan observation, 8)
+	h := &handle{metricsCh: ch, source: "dogstatsd", sourceHash: fnv64aString("dogstatsd"), filter: filter}
+
+	// Default config with no user rules, service filter, or muted series allocates no cache buckets.
+	gaugeSample := &metricObs{
+		name:       "http.requests",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:web"}),
+		timestamp:  100,
+	}
+	const key uint64 = 9001
+	require.False(t, h.observeMetricAndReportDrop(gaugeSample, key))
+	require.Len(t, ch, 1)
+	<-ch
+	assert.Nil(t, h.cache.buckets)
+
+	// Enabling a service filter allocates the cache and rejects disallowed services.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	require.False(t, h.observeMetricAndReportDrop(gaugeSample, key))
+	assert.Len(t, ch, 0)
+	require.NotNil(t, h.cache.buckets)
+
+	// Cache hit drops without reading tags.
+	require.False(t, h.observeMetricAndReportDrop(&precheckOnlyMetricView{
+		name:       "http.requests",
+		metricType: metrics.GaugeType,
+	}, key))
+	assert.Len(t, ch, 0)
+
+	// Updating the service filter invalidates the cache so the same key is now allowed.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"web"}))
+	require.False(t, h.observeMetricAndReportDrop(gaugeSample, key))
+	require.Len(t, ch, 1)
+	<-ch
+
+	// Baseline muting invalidates the cache and drops the muted series pre-queue.
+	seriesKey := h.seriesKeyForSource("dogstatsd", key)
+	filter.publishMutedSnapshot(map[uint64]struct{}{seriesKey: {}})
+	require.False(t, h.observeMetricAndReportDrop(&precheckOnlyMetricView{
+		name:       "http.requests",
+		metricType: metrics.GaugeType,
+	}, key))
+	assert.Len(t, ch, 0)
+
+	// Clearing muted entries invalidates the cache again.
+	filter.clearMuted()
+	require.False(t, h.observeMetricAndReportDrop(gaugeSample, key))
+	require.Len(t, ch, 1)
+	<-ch
+
+	// Mixed metric types sharing the same contextKey are filtered independently by isMetricTypeAllowed.
+	disallowedHist := &precheckOnlyMetricView{
+		name:       "http.requests",
+		metricType: metrics.HistogramType,
+	}
+	require.False(t, h.observeMetricAndReportDrop(disallowedHist, key))
+	assert.Len(t, ch, 0)
 }
 
 func TestMetricTypesReachStorageThroughLiveAndReplayIngest(t *testing.T) {

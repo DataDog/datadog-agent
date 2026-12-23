@@ -185,25 +185,26 @@ func BenchmarkMetricFilterV1Rules(b *testing.B) {
 
 func BenchmarkHandleObserveMetricV1RulesParallelRejectedMetric(b *testing.B) {
 	telemetryComp := telemetryimpl.NewMock(b)
-
-	h := &handle{
-		source:    "check",
-		filter:    newV1MetricFilter(b),
-		telemetry: newObserverTelemetry(telemetryComp),
-	}
-	h.initTelemetryHandles()
+	filter := newV1MetricFilter(b)
+	tel := newObserverTelemetry(telemetryComp)
 	sample := highLoadMetric("kubernetes.pod.count")
 	contextKey := testContextKeyFor(sample)
-	if h.observeMetricAndReportDrop(sample, contextKey) {
-		b.Fatal("expected metric to be rejected by processing rules")
-	}
 
 	b.ReportAllocs()
 	b.SetParallelism(4)
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
+		workerHandle := &handle{
+			source:    "check",
+			filter:    filter,
+			telemetry: tel,
+		}
+		workerHandle.initTelemetryHandles()
+		if workerHandle.observeMetricAndReportDrop(sample, contextKey) {
+			panic("expected metric to be rejected by processing rules")
+		}
 		for pb.Next() {
-			if h.observeMetricAndReportDrop(sample, contextKey) {
+			if workerHandle.observeMetricAndReportDrop(sample, contextKey) {
 				panic("expected metric to be rejected by processing rules")
 			}
 		}
@@ -244,13 +245,17 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 				telemetryComp = telemetryimpl.NewMock(b)
 			}
 
-			h := &handle{
-				source: "check",
-				filter: newV1MetricFilter(b),
-			}
+			filter := newV1MetricFilter(b)
+			var tel *observerTelemetry
 			if withTelemetry {
-				h.telemetry = newObserverTelemetry(telemetryComp)
-				h.initTelemetryHandles()
+				tel = newObserverTelemetry(telemetryComp)
+			}
+			newWorkerHandle := func() *handle {
+				wh := &handle{source: "check", filter: filter, telemetry: tel}
+				if withTelemetry {
+					wh.initTelemetryHandles()
+				}
+				return wh
 			}
 			checkSample := highLoadMetric("kubernetes.pod.count")
 			agentSample := highLoadMetric("datadog.agent.running")
@@ -266,29 +271,32 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 			warmName := tc.warmName
 			warmSample, warmContextKey := sampleFor(warmName)
 
-			// Initialize the cache and its first counter before timing.
-			if h.observeMetricAndReportDrop(warmSample, warmContextKey) {
-				b.Fatal("expected warm-up metric to be rejected by processing rules")
-			}
-
 			b.ReportAllocs()
 			b.ResetTimer()
 			if !tc.alternate {
 				sample, contextKey := sampleFor(tc.hotName)
 				b.RunParallel(func(pb *testing.PB) {
+					wh := newWorkerHandle()
+					if wh.observeMetricAndReportDrop(warmSample, warmContextKey) {
+						panic("expected warm-up metric to be rejected by processing rules")
+					}
 					for pb.Next() {
-						if h.observeMetricAndReportDrop(sample, contextKey) {
+						if wh.observeMetricAndReportDrop(sample, contextKey) {
 							panic("expected metric to be rejected by processing rules")
 						}
 					}
 				})
 			} else {
 				b.RunParallel(func(pb *testing.PB) {
+					wh := newWorkerHandle()
+					if wh.observeMetricAndReportDrop(warmSample, warmContextKey) {
+						panic("expected warm-up metric to be rejected by processing rules")
+					}
 					localIteration := 0
 					for pb.Next() {
 						name := rejectedMetricNameForIteration(tc, localIteration)
 						sample, contextKey := sampleFor(name)
-						if h.observeMetricAndReportDrop(sample, contextKey) {
+						if wh.observeMetricAndReportDrop(sample, contextKey) {
 							panic("expected metric to be rejected by processing rules")
 						}
 						localIteration++
@@ -297,7 +305,7 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 			}
 			b.StopTimer()
 			// Drain any interval tail so all variants assert the same totals.
-			publishFilteredMetricsForTest(h)
+			publishFilteredMetricsForTest(newWorkerHandle())
 
 			if telemetryComp == nil {
 				return
@@ -509,37 +517,38 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		}()
 		filter := &metricsFilterRules{}
 		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 
 		const cardinality = 10000
-		for idx := uint64(1); idx <= cardinality; idx++ {
-			key := idx * 2654435761
-			if idx%100 == 0 {
-				h.ObserveMetric(allowedMetric, key)
-			} else {
-				h.ObserveMetric(rejectedMetric, key)
-			}
-		}
-
 		var counter atomic.Uint64
-		h.dropCount.Store(0)
+		var totalDrops atomic.Int64
 		b.ReportAllocs()
 		b.ResetTimer()
 		b.RunParallel(func(pb *testing.PB) {
+			wh := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+			for idx := uint64(1); idx <= cardinality; idx++ {
+				key := idx * 2654435761
+				if idx%100 == 0 {
+					wh.ObserveMetric(allowedMetric, key)
+				} else {
+					wh.ObserveMetric(rejectedMetric, key)
+				}
+			}
+			wh.dropCount.Store(0)
 			local := counter.Add(1) * 131
 			for pb.Next() {
 				local++
 				idx := (local % cardinality) + 1
 				key := idx * 2654435761
 				if idx%100 == 0 {
-					h.ObserveMetric(allowedMetric, key)
+					wh.ObserveMetric(allowedMetric, key)
 				} else {
-					h.ObserveMetric(rejectedMetric, key)
+					wh.ObserveMetric(rejectedMetric, key)
 				}
 			}
+			totalDrops.Add(wh.dropCount.Load())
 		})
 		b.StopTimer()
-		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+		b.ReportMetric(float64(totalDrops.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
 	})
@@ -591,27 +600,29 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 				_ = prepareMetricHandoff(obs.source, obs.metric, filter, keyGen)
 			}
 		}()
-		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 
 		const cardinality = 10000
 		var counter atomic.Uint64
+		var totalDrops atomic.Int64
 		b.ReportAllocs()
 		b.ResetTimer()
 		b.RunParallel(func(pb *testing.PB) {
+			wh := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 			local := counter.Add(1) * 131
 			for pb.Next() {
 				local++
 				idx := (local % cardinality) + 1
 				key := idx * 2654435761
 				if idx%100 == 0 {
-					h.ObserveMetric(allowedMetric, key)
+					wh.ObserveMetric(allowedMetric, key)
 				} else {
-					h.ObserveMetric(rejectedMetric, key)
+					wh.ObserveMetric(rejectedMetric, key)
 				}
 			}
+			totalDrops.Add(wh.dropCount.Load())
 		})
 		b.StopTimer()
-		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+		b.ReportMetric(float64(totalDrops.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
 	})
