@@ -8,7 +8,9 @@
 package collectors
 
 import (
+	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
@@ -73,17 +75,38 @@ func NewSharedInformers(clients InformerClients, namespace string, resync time.D
 	return &SharedInformers{Clients: clients, Namespace: namespace, Resync: resync}
 }
 
-// Informer returns the informer of a key, which newInformer creates on first use.
+// Informer returns the informer of a key, which newInformer creates on first use. Both pipelines run the informer, and
+// only the first run starts it.
 func (s *SharedInformers) Informer(key SharedInformerKey, newInformer func() cache.SharedIndexInformer) cache.SharedIndexInformer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	informer, found := s.informers[key]
 	if !found {
-		informer = newInformer()
+		informer = &runOnceInformer{SharedIndexInformer: newInformer()}
 		if s.informers == nil {
 			s.informers = map[SharedInformerKey]cache.SharedIndexInformer{}
 		}
 		s.informers[key] = informer
 	}
 	return informer
+}
+
+// runOnceInformer ignores the runs after the first one, which client-go would log a warning for.
+type runOnceInformer struct {
+	cache.SharedIndexInformer
+	started atomic.Bool
+}
+
+// Run starts the informer on its first call and returns at once on the next ones.
+func (i *runOnceInformer) Run(stopCh <-chan struct{}) {
+	if i.started.CompareAndSwap(false, true) {
+		i.SharedIndexInformer.Run(stopCh)
+	}
+}
+
+// RunWithContext starts the informer on its first call and returns at once on the next ones.
+func (i *runOnceInformer) RunWithContext(ctx context.Context) {
+	if i.started.CompareAndSwap(false, true) {
+		i.SharedIndexInformer.RunWithContext(ctx)
+	}
 }
