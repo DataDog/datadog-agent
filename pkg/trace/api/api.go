@@ -959,11 +959,16 @@ func (r *HTTPReceiver) handleStats(w http.ResponseWriter, req *http.Request) {
 	rd := apiutil.NewLimitedReader(req.Body, limit)
 	req.Header.Set("Accept", "application/msgpack")
 	in := &pb.ClientStatsPayload{}
-	// Decode from the buffered body: the streaming decoder allocates each string
-	// at its declared length before reading it.
-	body, err := io.ReadAll(rd)
-	if err == nil {
-		_, err = in.UnmarshalMsg(body)
+	var err error
+	if req.ContentLength > r.conf.MaxRequestBytes {
+		err = apiutil.ErrLimitedReaderLimitReached
+	} else {
+		// Decode from the buffered body: the streaming decoder allocates each string
+		// at its declared length before reading it.
+		var body []byte
+		if body, err = io.ReadAll(rd); err == nil {
+			_, err = in.UnmarshalMsg(body)
+		}
 	}
 	if err != nil {
 		log.Errorf("Error decoding pb.ClientStatsPayload: %v", err)

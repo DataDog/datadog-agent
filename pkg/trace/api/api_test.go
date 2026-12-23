@@ -1526,7 +1526,7 @@ func TestHandleStatsDecodeBounds(t *testing.T) {
 		assert.Nil(t, gotp)
 		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(declared/8))
 	})
-	t.Run("body over limit", func(t *testing.T) {
+	t.Run("body over limit with unknown length", func(t *testing.T) {
 		cfg := newTestReceiverConfig()
 		cfg.MaxRequestBytes = 16
 		rcv := newTestReceiverFromConfig(cfg)
@@ -1537,10 +1537,32 @@ func TestHandleStatsDecodeBounds(t *testing.T) {
 		require.NoError(t, err)
 		require.Greater(t, int64(len(payload)), cfg.MaxRequestBytes)
 
+		req := httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload))
+		req.ContentLength = -1
 		rec := httptest.NewRecorder()
-		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+		rcv.handleStats(rec, req)
 
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+	})
+	t.Run("content length over limit", func(t *testing.T) {
+		payload, err := testutil.StatsPayloadSample().MarshalMsg(nil)
+		require.NoError(t, err)
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = int64(len(payload))
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		body := bytes.NewReader(payload)
+		req := httptest.NewRequest(http.MethodPost, "/v0.6/stats", body)
+		req.ContentLength = cfg.MaxRequestBytes + 1
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Equal(t, len(payload), body.Len(), "body should not be read")
 		gotp, _, _, _ := mockProcessor.Got()
 		assert.Nil(t, gotp)
 	})
