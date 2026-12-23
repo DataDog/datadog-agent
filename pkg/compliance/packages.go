@@ -141,7 +141,7 @@ func findRpmPackage(path string, names []string) *packageInfo {
 		return nil
 	}
 	for _, pkg := range pkgs {
-		if !packageNameMatch(names, pkg.Name) {
+		if packageNameMatch(names, pkg.Name) {
 			return &packageInfo{
 				Name:    pkg.Name,
 				Version: pkg.Version,
