@@ -1062,6 +1062,8 @@ func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uin
 }
 
 func (p *EBPFResolver) deleteEntry(pid uint32, exitTime time.Time) {
+	p.clearProcFallbackLimit(pid)
+
 	// Start by updating the exit timestamp of the pid cache entry
 	entry, ok := p.entryCache[pid]
 	if !ok {
@@ -1074,7 +1076,6 @@ func (p *EBPFResolver) deleteEntry(pid uint32, exitTime time.Time) {
 
 	markExecChainExited(entry, exitTime)
 	delete(p.entryCache, entry.Pid)
-	p.clearProcFallbackLimit(entry.Pid)
 }
 
 // DeleteEntry tries to delete an entry in the process cache

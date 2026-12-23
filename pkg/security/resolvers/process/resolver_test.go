@@ -1865,6 +1865,24 @@ func TestReparentProcfsFallbackRateLimit(t *testing.T) {
 		assert.Equal(t, reusedPID, child2.ProcessCacheEntry.Ancestor.Pid)
 		assert.Equal(t, int64(2), resolver.reparentProcfsResolutionOk.Load())
 		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+
+		// DeleteEntry on an uncached PID with a charged limiter (e.g. a prior failed
+		// procfs lookup before exit) also clears the cooldown so PID reuse is not throttled.
+		resolver.DeleteEntry(reusedPID, time.Now())
+		assert.Nil(t, resolver.entryCache[reusedPID])
+		require.True(t, resolver.procFallbackLimiter.Allow(reusedPID))
+		resolver.DeleteEntry(reusedPID, time.Now())
+
+		child3 := newFakeForkEvent(int(reusedPID), 5_000_072, 100, resolver)
+		resolver.Lock()
+		resolver.entryCache[child3.ProcessCacheEntry.Pid] = child3.ProcessCacheEntry
+		resolver.Unlock()
+
+		resolver.TryReparentFromProcfs(child3.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		require.NotNil(t, child3.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, reusedPID, child3.ProcessCacheEntry.Ancestor.Pid)
+		assert.Equal(t, int64(3), resolver.reparentProcfsResolutionOk.Load())
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
 	})
 }
 
