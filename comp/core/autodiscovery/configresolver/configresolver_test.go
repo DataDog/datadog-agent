@@ -103,6 +103,15 @@ func (s *dummyService) GetImageName() string {
 	return ""
 }
 
+// noExtraConfigService mirrors the kubelet pod service, whose GetExtraConfig errors for every key.
+type noExtraConfigService struct {
+	dummyService
+}
+
+func (s *noExtraConfigService) GetExtraConfig(key string) (string, error) {
+	return "", fmt.Errorf("extra config %q is not supported", key)
+}
+
 func TestResolve(t *testing.T) {
 	// Prepare envvars for test
 	t.Setenv("test_envvar_key", "test_value")
@@ -829,6 +838,72 @@ func TestResolve(t *testing.T) {
 				Instances:     []integration.Data{integration.Data("pod_name: redis\npod_namespace: default\npod_uid: 05567616-cb47-41ea-af04-295c1297e957\ntags:\n    - foo:bar\n")},
 				ServiceID:     "a5901276aed1",
 				PodNamespace:  "default",
+			},
+		},
+		{
+			testName: "template namespace kept when the service has no extra config",
+			svc: &noExtraConfigService{dummyService{
+				ID:            "kubernetes_pod://9f1c7a52",
+				ADIdentifiers: []string{"kubernetes_pod://9f1c7a52"},
+				Hosts:         map[string]string{"pod": "10.3.2.1"},
+			}},
+			tpl: integration.Config{
+				Name:          "http_check",
+				ADIdentifiers: []string{"kube_endpoint_uid://team-a/web/10.3.2.1", "kubernetes_pod://9f1c7a52"},
+				Instances:     []integration.Data{integration.Data("host: %%host%%")},
+				NodeName:      "node-1",
+				PodNamespace:  "team-a",
+			},
+			out: integration.Config{
+				Name:          "http_check",
+				ADIdentifiers: []string{"kube_endpoint_uid://team-a/web/10.3.2.1", "kubernetes_pod://9f1c7a52"},
+				Instances:     []integration.Data{integration.Data("host: 10.3.2.1\ntags:\n    - foo:bar\n")},
+				ServiceID:     "kubernetes_pod://9f1c7a52",
+				NodeName:      "node-1",
+				PodNamespace:  "team-a",
+			},
+		},
+		{
+			testName: "template namespace kept when the service namespace is empty",
+			svc: &dummyService{
+				ID:            "kubernetes_pod://9f1c7a52",
+				ADIdentifiers: []string{"kubernetes_pod://9f1c7a52"},
+				Hosts:         map[string]string{"pod": "10.3.2.1"},
+			},
+			tpl: integration.Config{
+				Name:          "http_check",
+				ADIdentifiers: []string{"kubernetes_pod://9f1c7a52"},
+				Instances:     []integration.Data{integration.Data("host: %%host%%")},
+				PodNamespace:  "team-a",
+			},
+			out: integration.Config{
+				Name:          "http_check",
+				ADIdentifiers: []string{"kubernetes_pod://9f1c7a52"},
+				Instances:     []integration.Data{integration.Data("host: 10.3.2.1\ntags:\n    - foo:bar\n")},
+				ServiceID:     "kubernetes_pod://9f1c7a52",
+				PodNamespace:  "team-a",
+			},
+		},
+		{
+			testName: "service namespace takes precedence over the template namespace",
+			svc: &dummyService{
+				ID:            "a5901276aed1",
+				ADIdentifiers: []string{"redis"},
+				Hosts:         map[string]string{"pod": "10.3.2.1"},
+				ExtraConfig:   map[string]string{"namespace": "team-b"},
+			},
+			tpl: integration.Config{
+				Name:          "redis",
+				ADIdentifiers: []string{"redis"},
+				Instances:     []integration.Data{integration.Data("host: %%host%%")},
+				PodNamespace:  "team-a",
+			},
+			out: integration.Config{
+				Name:          "redis",
+				ADIdentifiers: []string{"redis"},
+				Instances:     []integration.Data{integration.Data("host: 10.3.2.1\ntags:\n    - foo:bar\n")},
+				ServiceID:     "a5901276aed1",
+				PodNamespace:  "team-b",
 			},
 		},
 		{
