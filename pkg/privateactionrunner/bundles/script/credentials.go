@@ -57,6 +57,17 @@ type RunPredefinedPowershellScriptConfig struct {
 	AllowedEnvVars  []string               `yaml:"allowedEnvVars,omitempty"`
 }
 
+// validate checks that exactly one of Script or File is set.
+func (c RunPredefinedPowershellScriptConfig) validate() error {
+	if c.Script == "" && c.File == "" {
+		return errors.New("either 'script' or 'file' must be specified in the configuration")
+	}
+	if c.Script != "" && c.File != "" {
+		return errors.New("cannot specify both 'script' and 'file' - use one or the other")
+	}
+	return nil
+}
+
 func parseCredentials(credentials *privateconnection.PrivateCredentials) (*ScriptBundleConfig, error) {
 	tokens := credentials.AsTokenMap()
 	stringConfig := tokens["configFileLocation"] // The credential resolver has loaded the content of the file.
