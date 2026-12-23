@@ -275,8 +275,8 @@ github.com/google/go-intervals v0.0.2 h1:FGrVEiUnTRKR8yE04qzXYaJMtnIYqobR5QbblK3
 github.com/google/go-intervals v0.0.2/go.mod h1:MkaR3LNRfeKLPmqgJYs4E66z5InYjmCjbbr4TQlcT6Y=
 github.com/google/licensecheck v0.3.1 h1:QoxgoDkaeC4nFrtGN1jV7IPmDCHFNIVh54e5hSt6sPs=
 github.com/google/licensecheck v0.3.1/go.mod h1:ORkR35t/JjW+emNKtfJDII0zlciG9JgbT7SmsohlHmY=
-github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 h1:/TMHBw5BY5bamucwagl3SB8jhi9AVZ1OG18bHLyLoY0=
-github.com/google/pprof v0.0.0-20261207092506-5fc685c84086/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
+github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b h1:G+b90VS1nyca4ZPJMNtUHO9VEue9bFx0pa90Diwj8Ac=
+github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 h1:El6M4kTTCOh6aBiKaUGG7oYTSPP8MxqL4YI3kZKwcP4=
 github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510/go.mod h1:pupxD2MaaD3pAXIBCelhxNneeOaAeabZDe5s4K6zSpQ=
 github.com/gordonklaus/ineffassign v0.2.0 h1:Uths4KnmwxNJNzq87fwQQDDnbNb7De00VOk9Nu0TySs=
@@ -432,8 +432,8 @@ github.com/nishanths/predeclared v0.4.0 h1:NZn9MaHqi7Pda8q/8yWS+XXiZ/kCqpLfVhgW0
 github.com/nishanths/predeclared v0.4.0/go.mod h1:tRjoYcAbmxIXGXjPiGfniPRN/4W8Sd0IbO3Glnl9uqs=
 github.com/nunnatsa/ginkgolinter v0.24.0 h1:Mp0EagluLFP98JatP6nqp/gGEoljNG97uf9AcxcBVy8=
 github.com/nunnatsa/ginkgolinter v0.24.0/go.mod h1:2ZMRuzX6+3XXyY6UZOwb6n+MCocVGbkIsDBC4vuWz5c=
-github.com/onsi/ginkgo/v2 v2.36.0 h1:l8YMuxq4X1Pm4ePlMPUJEtctUbTiy+nsmqhAXMGDulY=
-github.com/onsi/ginkgo/v2 v2.36.0/go.mod h1:kkLpw3y0uKVZHejGixkC77HvXTQt25F6RaUIKHQym4I=
+github.com/onsi/ginkgo/v2 v2.37.0 h1:BvjLVnxfyeQIBZDHuKXMpbW/rJWfegBxsGkw7n04mTA=
+github.com/onsi/ginkgo/v2 v2.37.0/go.mod h1:kkLpw3y0uKVZHejGixkC77HvXTQt25F6RaUIKHQym4I=
 github.com/onsi/gomega v1.45.0 h1:xpeWdsohlUzRxFUutPre5uxBMq/Nf/P4WjkD652KCsc=
 github.com/onsi/gomega v1.45.0/go.mod h1:vBqSWf+GIMFRzr/kB1YAXm/6xEIPEBSUaxo2FuZUFRo=
 github.com/otiai10/copy v1.2.0/go.mod h1:rrF5dJ5F0t/EWSYODDu4j9/vEeYHMkc8jt0zJChqQWw=

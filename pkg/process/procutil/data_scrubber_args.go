@@ -6,7 +6,9 @@
 package procutil
 
 import (
+	"bytes"
 	"cmp"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,9 +26,16 @@ const (
 
 	// argumentDelimiters separate a key from its value inside one argument.
 	argumentDelimiters = "=:" + blanks
+
+	// maxFlagLen bounds the words flagValue tests with isSecretKey.
+	maxFlagLen = 256
+
+	// quotes holds the bytes flagValue trims from the ends of a flag: the
+	// quotes, and the backslash and PowerShell backtick that escape them.
+	quotes = "\"'\\`"
 )
 
-// span is a run of bytes [start, end) of an argument that the scrubber hides.
+// span is a run of bytes [start, end) of a text that the scrubber hides.
 // An empty span still prints as redactedValue.
 type span struct{ start, end int }
 
@@ -63,8 +72,8 @@ func (ds *DataScrubber) scrubArgs(cmdline []string) ([]string, bool) {
 			}
 		}
 		// A key that ends an argument takes the next argument, but only as a
-		// flag when it lies in a hidden value: the rest of an argument that a
-		// key starts, or a word the patterns hide.
+		// flag when it lies in the value after prefix[i], in one that wordSpans
+		// replaces in text, or in an argument that an earlier one redacts.
 		if several && ds.isSecretKey(last) {
 			text, _ := ds.wordSpans(arg, script[i])
 			_, end, _ := ends(text)
@@ -92,8 +101,8 @@ func (ds *DataScrubber) scrubArgs(cmdline []string) ([]string, bool) {
 	for i := range cmdline {
 		switch {
 		case redacted[i]:
-			// A value takes the next argument only through a key written as
-			// a flag, so in --password --api_key KEY, KEY goes too.
+			// In a redacted argument, only a key written as a flag takes the
+			// next one, so in --password --api_key KEY, KEY goes too.
 			if !isFlag(takes[i]) {
 				continue
 			}
@@ -232,9 +241,8 @@ func (ds *DataScrubber) isSecretKey(word string) bool {
 	return !strings.ContainsAny(word, "=:") && ds.namesSecret(word)
 }
 
-// wordSpans returns arg with each secret's value inside it replaced, and the
-// spans of arg those values held. In a script, the patterns read the first
-// word as a key too.
+// wordSpans returns the text and the spans valueSpans returns for arg with
+// blanksAsSpaces. In a script, the patterns read the first word as a key too.
 func (ds *DataScrubber) wordSpans(arg string, script bool) (string, []span) {
 	if !script {
 		return ds.valueSpans(arg, true)
@@ -246,13 +254,13 @@ func (ds *DataScrubber) wordSpans(arg string, script bool) (string, []span) {
 	return text[1:], spans
 }
 
-// valueSpans runs the patterns over text one at a time, as ScrubCommand does,
-// and returns text with each byte of a value replaced by '*', and the spans
-// of text the values held. A value ends at its closing quote when quoted,
-// else at the first whitespace. With blanksAsSpaces, the patterns read every
-// blank as a space.
+// valueSpans runs the patterns over text one at a time, each reading text with
+// the values found before it replaced by '*'. It returns text with every value
+// so replaced, and the spans of text the values held. The spans also hold what
+// flagValue finds after a value, which stays in the text except where a pattern
+// finds a value. With blanksAsSpaces, the patterns read every blank as a space.
 func (ds *DataScrubber) valueSpans(text string, blanksAsSpaces bool) (string, []span) {
-	lower := strings.ToLower(text) // the fast checks read text, as in ScrubCommand
+	lower := strings.ToLower(text) // the fast checks read the original text
 	var cur, match []byte
 	var spans []span
 	for _, pattern := range ds.SensitivePatterns {
@@ -281,6 +289,9 @@ func (ds *DataScrubber) valueSpans(text string, blanksAsSpaces bool) (string, []
 			}
 			s := span{pos + m[value], pos + m[value+1]}
 			spans = append(spans, s)
+			if v, ok := ds.flagValue(match, s); ok {
+				spans = append(spans, v)
+			}
 			for k := s.start; k < s.end; k++ {
 				cur[k], match[k] = '*', '*'
 			}
@@ -291,4 +302,29 @@ func (ds *DataScrubber) valueSpans(text string, blanksAsSpaces bool) (string, []
 		return text, nil
 	}
 	return string(cur), spans
+}
+
+// flagValuePattern reads the value after a flag: past any bytes up to
+// whitespace, = or :, then past that delimiter. Windows splits arguments at
+// tabs too.
+var flagValuePattern = regexp.MustCompile(`^[^\s=:]*(?:\s+|=|:)` + valuePattern)
+
+// flagValue returns the span of the value after v, a value in text, when v
+// follows a space and is a flag that names a secret, bare or in quotes, of at
+// most maxFlagLen bytes with its quotes.
+func (ds *DataScrubber) flagValue(text []byte, v span) (span, bool) {
+	word := text[v.start:v.end]
+	flag := bytes.TrimLeft(word, quotes)
+	if text[v.start-1] != ' ' || len(flag) == 0 || (flag[0] != '-' && flag[0] != '/') {
+		return span{}, false
+	}
+	if len(word) > maxFlagLen || bytes.ContainsAny(word, blanks) || !ds.isSecretKey(string(bytes.Trim(word, quotes))) {
+		return span{}, false
+	}
+	m := flagValuePattern.FindSubmatchIndex(text[v.end:])
+	if m == nil {
+		return span{}, false
+	}
+	value := 2 * flagValuePattern.SubexpIndex("value")
+	return span{v.end + m[value], v.end + m[value+1]}, true
 }

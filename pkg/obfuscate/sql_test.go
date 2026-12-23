@@ -3228,6 +3228,78 @@ func TestSQLOracleQuotingDBMS(t *testing.T) {
 	assert.Equal(t, "SELECT ? FROM dual", oq.Query)
 }
 
+func TestSQLTableNamesSkipLiteralsAfterFrom(t *testing.T) {
+	for _, tt := range []struct {
+		in     string
+		out    string
+		tables string
+	}{
+		{
+			in:     "SELECT * FROM t WHERE a IS DISTINCT FROM 'hunter2'",
+			out:    "SELECT * FROM t WHERE a IS DISTINCT FROM ?",
+			tables: "t",
+		},
+		{
+			in:     "SELECT TRIM(BOTH 'x' FROM 'secretvalue')",
+			out:    "SELECT TRIM ( BOTH ? FROM ? )",
+			tables: "",
+		},
+		{
+			in:     "SELECT * FROM t WHERE a IS DISTINCT FROM $$hunter2$$",
+			out:    "SELECT * FROM t WHERE a IS DISTINCT FROM ?",
+			tables: "t",
+		},
+		{
+			in:     "INSERT INTO /* secret */ users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "",
+		},
+		{
+			in:     "UPDATE /* secret */ users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "",
+		},
+		{
+			in:     "SELECT * FROM t FOR UPDATE;",
+			out:    "SELECT * FROM t FOR UPDATE",
+			tables: "t",
+		},
+		{
+			in:     "SELECT * INTO 'secret' FROM t",
+			out:    "SELECT * INTO ? FROM t",
+			tables: "t",
+		},
+		// must not regress: identifiers after FROM, JOIN, UPDATE and INTO are still table names
+		{
+			in:     "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = 'x'",
+			out:    "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = ?",
+			tables: "users,orders",
+		},
+		{
+			in:     "INSERT INTO users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "users",
+		},
+		{
+			in:     "UPDATE users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "users",
+		},
+	} {
+		for _, dbms := range []string{"", DBMSMySQL, DBMSPostgres, DBMSSQLServer, DBMSOracle} {
+			t.Run(dbms+"/"+tt.in, func(t *testing.T) {
+				oq, err := NewObfuscator(Config{}).ObfuscateSQLStringWithOptions(tt.in, &SQLConfig{
+					DBMS:       dbms,
+					TableNames: true,
+				}, "")
+				require.NoError(t, err)
+				assert.Equal(t, tt.out, oq.Query)
+				assert.Equal(t, tt.tables, oq.Metadata.TablesCSV)
+			})
+		}
+	}
+}
+
 func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 	// An unterminated Oracle alternative quoted string must fail closed rather
 	// than leak its contents.

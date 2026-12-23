@@ -32,7 +32,8 @@ message SBOMUsage {
     // ObservedSince is when the recording of the workload started, in unix
     // seconds.
     int64 ObservedSince = 5;
-    // Truncated reports that the recorder reached its bound of keys.
+    // Truncated reports that the recorder left runs out, so that a file absent
+    // from Keys may have run.
     bool Truncated = 6;
     uint32 KeyKind = 7;
     string ImageID = 8;
