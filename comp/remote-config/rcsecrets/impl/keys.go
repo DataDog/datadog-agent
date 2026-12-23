@@ -20,19 +20,21 @@ import (
 
 const (
 	keyValidity = time.Minute
-	// Each delivery prepares one key, so this bounds concurrent deliveries.
-	maxLiveKeys = 32
+	// Each delivery's key is removed when it is taken or expires, so the limit
+	// is only reached if keys pile up because something is wrong.
+	maxLiveKeys = 256
 
 	// TODO(RC-3274): use the named value once libdd-rc defines a KeyType for
-	// HPKE MLKEM768-P256 / HKDF-SHA256 / AES-256-GCM.
+	// HPKE MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM.
 	keyType = rcsecretsv1.KeyType(3)
 )
 
 // Secrets are sealed with HPKE (RFC 9180) to a hybrid post-quantum KEM;
-// classical-only KEMs are not allowed for new key encapsulation.
+// classical-only KEMs are not allowed for new key encapsulation. ML-KEM-1024,
+// P-384 and SHA-384 follow the CNSA suites Remote Config is moving to.
 var (
-	kem  = hpke.MLKEM768P256()
-	kdf  = hpke.HKDFSHA256()
+	kem  = hpke.MLKEM1024P384()
+	kdf  = hpke.HKDFSHA384()
 	aead = hpke.AES256GCM()
 )
 
@@ -55,7 +57,11 @@ type keyEntry struct {
 
 // keyStore holds the private half of each delivery's key pair in memory only.
 // Keys are single use and short-lived, so a sealed secret can be opened at most
-// once and only shortly after the backend asked for the key.
+// once and only shortly after the backend asked for the key. Never log a
+// private key or an encryption context ID.
+//
+// Key memory is not locked, so the OS may swap it to disk, and Go cannot
+// reliably zero it. The short validity and single use bound that exposure.
 type keyStore struct {
 	mu       sync.Mutex
 	keys     map[keyID]*keyEntry
@@ -87,7 +93,6 @@ func (s *keyStore) NewEncryptionKey(product, contextID string) (rcsecrets.Encryp
 		return rcsecrets.EncryptionKey{}, err
 	}
 	publicKey := key.PublicKey().Bytes()
-	// Never log the private key or the encryption context ID.
 	s.logger.Infof("remote config secrets key pair generated (product=%s, key_type=%s, public_key_size=%d, public_key_fingerprint=%s, validity=%s, live_keys=%d)",
 		product, keyType, len(publicKey), publicKeyFingerprint(publicKey), s.validity, liveKeys)
 	return rcsecrets.EncryptionKey{
@@ -102,7 +107,6 @@ func (s *keyStore) add(id keyID, key hpke.PrivateKey) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeLocked(id)
-	s.removeExpiredLocked()
 	if len(s.keys) >= s.max {
 		return 0, errTooManyKeys
 	}
@@ -130,10 +134,12 @@ func (s *keyStore) take(product, contextID string) (*opener, error) {
 	return &opener{key: entry.key}, nil
 }
 
+// expire runs when a key's timer fires. The timer may fire after the key was
+// taken or replaced, so only the entry it was created for is deleted.
 func (s *keyStore) expire(id keyID, entry *keyEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.keys[id] == entry {
+	if current, ok := s.keys[id]; ok && current == entry {
 		delete(s.keys, id)
 	}
 }
@@ -142,15 +148,6 @@ func (s *keyStore) removeLocked(id keyID) {
 	if entry, ok := s.keys[id]; ok {
 		entry.timer.Stop()
 		delete(s.keys, id)
-	}
-}
-
-func (s *keyStore) removeExpiredLocked() {
-	now := s.now()
-	for id, entry := range s.keys {
-		if !now.Before(entry.expires) {
-			s.removeLocked(id)
-		}
 	}
 }
 

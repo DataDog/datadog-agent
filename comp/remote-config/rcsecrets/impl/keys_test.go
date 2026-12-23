@@ -140,6 +140,7 @@ func TestKeyExpires(t *testing.T) {
 
 func TestKeyIsDiscardedWhenItExpires(t *testing.T) {
 	store := newKeyStore(logmock.New(t))
+	store.max = 1
 	store.validity = 10 * time.Millisecond
 	newKey(t, store, "ctx-1")
 
@@ -148,6 +149,28 @@ func TestKeyIsDiscardedWhenItExpires(t *testing.T) {
 		defer store.mu.Unlock()
 		return len(store.keys) == 0
 	}, 5*time.Second, 5*time.Millisecond)
+	_, err := store.NewEncryptionKey(testProduct, "ctx-2")
+	require.NoError(t, err, "an expired key frees its slot")
+}
+
+func TestStaleTimerKeepsNewerKey(t *testing.T) {
+	store, _ := newTestKeyStore(t, maxLiveKeys)
+	id := keyID{product: testProduct, contextID: "ctx-1"}
+	newKey(t, store, "ctx-1")
+	store.mu.Lock()
+	stale := store.keys[id]
+	store.mu.Unlock()
+	newerKey := newKey(t, store, "ctx-1")
+
+	// The replaced key's timer can fire after replacement despite Stop.
+	store.expire(id, stale)
+	opener, err := store.take(testProduct, "ctx-1")
+	require.NoError(t, err, "a stale timer must not remove the newer key")
+	_, err = opener.open(nil, sealTo(t, newerKey, nil, []byte("secret")))
+	require.NoError(t, err)
+
+	store.expire(id, stale)
+	require.Empty(t, store.keys)
 }
 
 func TestKeyReplacesPreviousKeyForSameDelivery(t *testing.T) {
@@ -166,7 +189,7 @@ func TestKeyReplacesPreviousKeyForSameDelivery(t *testing.T) {
 }
 
 func TestKeyLimit(t *testing.T) {
-	store, now := newTestKeyStore(t, 2)
+	store, _ := newTestKeyStore(t, 2)
 	newKey(t, store, "ctx-1")
 	newKey(t, store, "ctx-2")
 	_, err := store.NewEncryptionKey(testProduct, "ctx-3")
@@ -176,10 +199,6 @@ func TestKeyLimit(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.NewEncryptionKey(testProduct, "ctx-3")
 	require.NoError(t, err, "a taken key frees its slot")
-
-	*now = now.Add(keyValidity)
-	_, err = store.NewEncryptionKey(testProduct, "ctx-4")
-	require.NoError(t, err, "expired keys free their slots")
 }
 
 func TestKeyConcurrentTakeSucceedsOnce(t *testing.T) {
