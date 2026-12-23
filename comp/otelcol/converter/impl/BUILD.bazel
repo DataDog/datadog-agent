@@ -37,6 +37,7 @@ dd_agent_go_test(
         "//comp/core/config",
         "//comp/core/hostname/hostnameinterface/def",
         "//pkg/config/model",
+        "//pkg/util/confmaputils",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_opentelemetry_go_collector_confmap//:confmap",
