@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usergroup"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	stime "github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -82,6 +83,12 @@ func NewTestEBPFResolver(
 		p.reparentSuccessStats[tag] = atomic.NewInt64(0)
 		p.reparentFailedStats[tag] = atomic.NewInt64(0)
 	}
+
+	limiter, err := utils.NewLimiter[uint32](128, numAllowedPIDsToResolvePerPeriod, procFallbackLimiterPeriod)
+	if err != nil {
+		return nil, err
+	}
+	p.procFallbackLimiter = limiter
 
 	return p, nil
 }

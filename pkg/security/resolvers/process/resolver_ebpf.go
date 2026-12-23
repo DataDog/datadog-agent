@@ -225,7 +225,7 @@ func (p *EBPFResolver) reparentTo(entry *model.ProcessCacheEntry, newPPid uint32
 	}
 
 	newParent := p.entryCache[newPPid]
-	if newParent == nil {
+	if newParent == nil && p.allowProcFallback(newPPid) {
 		newParent = p.resolveFromProcfs(newPPid, 0, procResolveMaxDepth, newEntryCb)
 		if newParent != nil {
 			p.reparentProcfsResolutionOk.Inc()
@@ -1116,14 +1116,12 @@ func (p *EBPFResolver) resolve(pid, tid, ppid uint32, inode uint64, useProcFS bo
 		return nil
 	}
 
-	if p.procFallbackLimiter.Allow(pid) {
+	if p.allowProcFallback(pid) {
 		// fallback to /proc, the in-kernel LRU may have deleted the entry
 		if entry := p.resolveFromProcfs(pid, inode, procResolveMaxDepth, newEntryCb); entry != nil {
 			p.hitsStats[metrics.ProcFSTag].Inc()
 			return entry
 		}
-	} else {
-		p.procFallbackLimiterDrop.Inc()
 	}
 
 	p.missStats.Inc()
@@ -1327,6 +1325,17 @@ func (p *EBPFResolver) resolveFromKernelMaps(pid, tid, ppid uint32, inode uint64
 	return entry
 }
 
+// allowProcFallback checks whether a procfs fallback lookup is allowed for pid
+// by procFallbackLimiter, incrementing procFallbackLimiterDrop when throttled.
+// Must be called with the lock held.
+func (p *EBPFResolver) allowProcFallback(pid uint32) bool {
+	if p.procFallbackLimiter == nil || p.procFallbackLimiter.Allow(pid) {
+		return true
+	}
+	p.procFallbackLimiterDrop.Inc()
+	return false
+}
+
 // ResolveFromProcfs resolves the entry from procfs
 func (p *EBPFResolver) ResolveFromProcfs(pid uint32, inode uint64, newEntryCb func(*model.ProcessCacheEntry, error)) *model.ProcessCacheEntry {
 	p.Lock()
@@ -1363,7 +1372,7 @@ func (p *EBPFResolver) resolveFromProcfs(pid uint32, inode uint64, maxDepth int,
 	}
 
 	ppid := uint32(filledProc.Ppid)
-	if ppid != 0 && p.entryCache[ppid] == nil {
+	if maxDepth > 1 && ppid != 0 && p.entryCache[ppid] == nil && p.allowProcFallback(ppid) {
 		// do not use the inode from the pid context on the parent
 		// it may be a different process
 		p.resolveFromProcfs(ppid, 0, maxDepth-1, newEntryCb)

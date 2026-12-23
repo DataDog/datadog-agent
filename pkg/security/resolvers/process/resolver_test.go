@@ -1671,6 +1671,111 @@ func TestTryReparentFromKernelPPid(t *testing.T) {
 	})
 }
 
+func TestReparentProcfsFallbackRateLimit(t *testing.T) {
+	t.Run("throttles-repeated-unresolvable-parent", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		// Use a PID above pid_max (4,194,304) so procfs resolution always fails.
+		const missingParentPID = 5_000_099
+
+		init1 := newFakeForkEvent(0, 1, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(init1, model.CGroupContext{}, nil))
+
+		child := newFakeForkEvent(missingParentPID, 5_000_050, 100, resolver)
+		resolver.Lock()
+		resolver.entryCache[child.ProcessCacheEntry.Pid] = child.ProcessCacheEntry
+		resolver.Unlock()
+
+		// First attempt is allowed and tries procfs resolution once.
+		resolver.TryReparentFromProcfs(child.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		assert.Nil(t, child.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, int64(1), resolver.reparentProcfsResolutionFail.Load())
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+		assert.Equal(t, int64(1), resolver.reparentFailedStats[metrics.ReparentCallpathSetProcessContext].Load())
+
+		// Subsequent attempts within the limiter window are dropped without retrying procfs.
+		resolver.TryReparentFromProcfs(child.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		resolver.TryReparentFromProcfs(child.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		assert.Nil(t, child.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, int64(1), resolver.reparentProcfsResolutionFail.Load())
+		assert.Equal(t, int64(2), resolver.procFallbackLimiterDrop.Load())
+		assert.Equal(t, int64(3), resolver.reparentFailedStats[metrics.ReparentCallpathSetProcessContext].Load())
+
+		// Kernel-PPid reparenting to the same unresolvable parent is also throttled.
+		otherParent := newFakeForkEvent(1, 5_000_051, 100, resolver)
+		otherChild := newFakeForkEvent(5_000_051, 5_000_052, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(otherParent, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(otherChild, model.CGroupContext{}, nil))
+
+		resolver.TryReparentFromKernelPPid(otherChild.ProcessCacheEntry, missingParentPID, nil)
+		assert.Equal(t, int64(1), resolver.reparentProcfsResolutionFail.Load())
+		assert.Equal(t, int64(3), resolver.procFallbackLimiterDrop.Load())
+		assert.Equal(t, int64(1), resolver.reparentFailedStats[metrics.ReparentCallpathKernelPPid].Load())
+
+		// Once the parent is present in the cache, reparenting succeeds immediately
+		// without consulting the procfs fallback limiter.
+		parent := newFakeForkEvent(1, missingParentPID, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(parent, model.CGroupContext{}, nil))
+
+		resolver.TryReparentFromProcfs(child.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		assert.Same(t, parent.ProcessCacheEntry, child.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, int64(3), resolver.procFallbackLimiterDrop.Load())
+		assert.Equal(t, int64(1), resolver.reparentSuccessStats[metrics.ReparentCallpathSetProcessContext].Load())
+		assertChildrenConsistency(t, resolver)
+	})
+
+	t.Run("nil-limiter-allows-fallback", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+		resolver.procFallbackLimiter = nil
+
+		init1 := newFakeForkEvent(0, 1, 100, resolver)
+		parent := newFakeForkEvent(1, 5_000_060, 100, resolver)
+		child := newFakeForkEvent(5_000_060, 5_000_061, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(init1, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(parent, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(child, model.CGroupContext{}, nil))
+
+		resolver.TryReparentFromKernelPPid(child.ProcessCacheEntry, 5_000_099, nil)
+		resolver.TryReparentFromKernelPPid(child.ProcessCacheEntry, 5_000_099, nil)
+		assert.Equal(t, int64(2), resolver.reparentProcfsResolutionFail.Load())
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+	})
+
+	t.Run("recursive-parent-lookup-throttled-in-resolveFromProcfs", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+		resolver.procCacheMap = newFakeEBPMap()
+		resolver.pidCacheMap = newFakeEBPMap()
+		resolver.inodeFileMap = newFakeEBPMap()
+
+		cmd := exec.Command("sleep", "60")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		childPID := uint32(cmd.Process.Pid)
+		parentPID := uint32(os.Getpid())
+
+		// Exhaust the fallback budget for our own PID (the child's parent).
+		require.True(t, resolver.procFallbackLimiter.Allow(parentPID))
+
+		// At maxDepth=1, recursion does not occur and must not consume or drop a parent token.
+		entry := resolver.resolveFromProcfs(childPID, 0, 1, nil)
+		require.NotNil(t, entry)
+		assert.Nil(t, resolver.entryCache[parentPID])
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+
+		// At maxDepth>1, the missing parent lookup is throttled while the readable child still resolves.
+		entry = resolver.resolveFromProcfs(childPID, 0, procResolveMaxDepth, nil)
+		require.NotNil(t, entry)
+		assert.Nil(t, resolver.entryCache[parentPID])
+		assert.Equal(t, int64(1), resolver.procFallbackLimiterDrop.Load())
+	})
+}
+
 // TestAWSSecurityCredentialsScopedToProcess ensures AWS security credentials
 // obtained from an IMDS request are attributed only to the process that made
 // the request, and never leak onto its ancestors. This is a regression test
