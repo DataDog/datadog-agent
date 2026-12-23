@@ -57,11 +57,11 @@ func DefaultLogFailureConfig() LogFailureConfig {
 }
 
 func validLogFailureWeight(weight float64) bool {
-	return !math.IsNaN(weight) && !math.IsInf(weight, 0) && weight > 0 && weight <= maxLogFailureWeight
+	return weight > 0 && weight <= maxLogFailureWeight
 }
 
 func validNonNegativeFinite(value float64) bool {
-	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
+	return value >= 0 && !math.IsInf(value, 1)
 }
 
 // readLogFailureConfig reads the Agent's failure_weight. An invalid value falls
@@ -121,19 +121,13 @@ func NewLogFailureDetector() *LogFailureDetector {
 
 // newLogFailureDetector receives configuration validated by the catalog.
 func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
-	scan := NewScanMWDetector(ScanMWConfig{
-		MinPoints:  cfg.MinPoints,
-		MaxPoints:  cfg.MaxPoints,
-		MinSegment: cfg.MinSegment,
-	})
-	// Mirror ScanMW's normalized window parameters so effectiveConfig reflects
-	// the live detector even when callers construct LogFailureConfig directly.
-	cfg.MinPoints = scan.config.MinPoints
-	cfg.MaxPoints = scan.config.MaxPoints
-	cfg.MinSegment = scan.config.MinSegment
 	return &LogFailureDetector{
-		config:   cfg,
-		detector: scan,
+		config: cfg,
+		detector: NewScanMWDetector(ScanMWConfig{
+			MinPoints:  cfg.MinPoints,
+			MaxPoints:  cfg.MaxPoints,
+			MinSegment: cfg.MinSegment,
+		}),
 	}
 }
 
@@ -169,11 +163,10 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	}
 
 	innerFilter := observer.DetectionFilter{
-		Namespace:         LogErrorCountExtractorName,
-		MetricKind:        filter.MetricKind,
-		MetricType:        filter.MetricType,
-		ExcludeNamespaces: filter.ExcludeNamespaces,
-		Aggregations:      []observer.Aggregate{observer.AggregateSum},
+		Namespace:    LogErrorCountExtractorName,
+		MetricKind:   filter.MetricKind,
+		MetricType:   filter.MetricType,
+		Aggregations: []observer.Aggregate{observer.AggregateSum},
 	}
 	result := d.detector.Detect(storage, dataTime, innerFilter)
 	if len(result.Anomalies) == 0 {
@@ -188,7 +181,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		before := anomaly.LevelChange.BeforeMedian
 		after := anomaly.LevelChange.AfterMedian
 		delta := after - before
-		if math.IsNaN(delta) || math.IsInf(delta, 0) || delta <= 0 || delta < d.config.MinDelta {
+		if !(delta > 0) || delta < d.config.MinDelta || math.IsInf(delta, 1) {
 			continue
 		}
 		if d.config.MinRelativeChange > 0 && !meetsRelativeChange(before, after, d.config.MinRelativeChange) {

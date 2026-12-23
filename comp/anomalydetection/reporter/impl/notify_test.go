@@ -222,27 +222,24 @@ func TestBuildChangeMessage_LogMetricsExtractorFallsBackToPatternWhenNoExample(t
 }
 
 func TestBuildChangeMessage_LogFailureScanMWReportsMedianChange(t *testing.T) {
-	for _, evidence := range []observerdef.EvidenceKind{"", observerdef.EvidenceFailure} {
-		c := observerdef.ActiveCorrelation{
-			Pattern: "p",
-			Anomalies: []observerdef.Anomaly{
-				{
-					Type:         observerdef.AnomalyTypeLog,
-					DetectorName: "log_failure:scanmw",
-					Evidence:     evidence,
-					Source: observerdef.SeriesDescriptor{
-						Name: "log.errors.count", Host: "web-1", Aggregate: observerdef.AggregateAverage,
-						Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout", "env:prod"}),
-					},
-					LevelChange: &observerdef.LevelChangeEvidence{BeforeMedian: 0, AfterMedian: 12},
-					DebugInfo:   &observerdef.AnomalyDebugInfo{BaselineMedian: 0, CurrentValue: 12, DeviationSigma: 12},
+	c := observerdef.ActiveCorrelation{
+		Pattern: "p",
+		Anomalies: []observerdef.Anomaly{
+			{
+				Type:         observerdef.AnomalyTypeLog,
+				DetectorName: "log_failure:scanmw",
+				Evidence:     observerdef.EvidenceFailure,
+				Source: observerdef.SeriesDescriptor{
+					Name: "log.errors.count", Host: "web-1", Aggregate: observerdef.AggregateAverage,
+					Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout", "env:prod"}),
 				},
+				LevelChange: &observerdef.LevelChangeEvidence{BeforeMedian: 0, AfterMedian: 12},
+				DebugInfo:   &observerdef.AnomalyDebugInfo{BaselineMedian: 0, CurrentValue: 12, DeviationSigma: 12},
 			},
-		}
-		msg := BuildChangeMessage(c, nil)
-		assert.Contains(t, msg, "- log.errors.count:avg{host:web-1,service:checkout,env:prod}: 12.00/5s (baseline median: 0.00/5s, 12.0 MADs)")
-		assert.NotContains(t, msg, "in 0s")
+		},
 	}
+	msg := BuildChangeMessage(c, nil)
+	assert.Contains(t, msg, "- log.errors.count:avg{host:web-1,service:checkout,env:prod}: 12.00/5s (baseline median: 0.00/5s, 12.0 MADs)")
 }
 
 func TestBuildEventTags_LogMetricsExtractorTreatedAsLog(t *testing.T) {

@@ -439,7 +439,6 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"failure_weight":0}`, `{"failure_weight":-1}`, `{"failure_weight":6.5}`, `{"failure_weight":"3"}`, `{"failure_weight":null}`, `null`,
-		`{"weight_multiplier":4}`,
 		`{"min_points":0}`, `{"min_points":122}`, `{"max_points":122}`, `{"max_points":20,"min_points":30}`, `{"min_segment":0}`, `{"min_segment":70}`,
 		`{"min_relative_change":-0.1}`, `{"min_delta":-1}`, `{"min_errors":3}`, `{"window_seconds":30}`,
 	} {

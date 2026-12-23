@@ -1525,7 +1525,7 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	st, ok := h.stateAt(first+2, cfg.AnomalyScorerConfig, scorer.algorithm)
 	require.True(t, ok)
 	require.Equal(t, boundary, st)
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, failureWeight: 1}}}, h.journal)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, multiplier: 1}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
