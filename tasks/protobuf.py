@@ -31,6 +31,8 @@ def generate(ctx, pre_commit=False):
         # We could look for the regex '.*_[0-9]+' and filter that, but this is good enough.
         if target.endswith("_pb_go"):
             bazel("run", target)
+    # The msgp and mockgen outputs in pkg/proto are still listed in //:write_all.
+    bazel("run", "//:write_all")
 
     # Check the generated files were properly committed
     current_unstaged_proto_files = set(get_unstaged_files(ctx, re_filter=proto_file, include_deleted_files=True))
