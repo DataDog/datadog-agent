@@ -30,14 +30,14 @@ require (
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
 	github.com/pkg/sftp v1.13.13
-	github.com/pulumi/pulumi-aws/sdk/v7 v7.56.0
+	github.com/pulumi/pulumi-aws/sdk/v7 v7.58.0
 	github.com/pulumi/pulumi-awsx/sdk/v3 v3.15.0
-	github.com/pulumi/pulumi-azure-native-sdk/authorization/v3 v3.32.0
-	github.com/pulumi/pulumi-azure-native-sdk/compute/v3 v3.32.0
-	github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3 v3.32.0
-	github.com/pulumi/pulumi-azure-native-sdk/managedidentity/v3 v3.32.0
-	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.0
-	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.0
+	github.com/pulumi/pulumi-azure-native-sdk/authorization/v3 v3.32.2
+	github.com/pulumi/pulumi-azure-native-sdk/compute/v3 v3.32.2
+	github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3 v3.32.2
+	github.com/pulumi/pulumi-azure-native-sdk/managedidentity/v3 v3.32.2
+	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.2
+	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.2
 	github.com/pulumi/pulumi-command/sdk v1.3.0
 	github.com/pulumi/pulumi-docker/sdk/v5 v5.3.0
 	github.com/pulumi/pulumi-eks/sdk/v4 v4.6.0

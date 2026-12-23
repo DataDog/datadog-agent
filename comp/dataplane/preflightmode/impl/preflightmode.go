@@ -14,9 +14,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
@@ -34,8 +34,9 @@ import (
 )
 
 const (
-	// workDirName is the directory, under run_path, holding the generated config, ADP's
-	// own log file and the throwaway DogStatsD socket.
+	// workDirName is the directory, under run_path, holding the generated config and the
+	// throwaway DogStatsD socket. When run_path cannot hold it, prepareWorkDir falls back to a
+	// directory elsewhere.
 	workDirName = "adp-preflight"
 
 	// listenerPollInterval and listenerTimeout bound how long we wait for ADP to bind
@@ -123,6 +124,9 @@ type preflightModeComponent struct {
 	// out captures ADP's output. Created up front and never reassigned, because preflight
 	// mode runs exactly once per Agent start.
 	out *capture
+	// activeWorkDir is the working directory prepare chose, or nil before then. Atomic because
+	// stop reads it from another goroutine when the run does not unwind in time.
+	activeWorkDir atomic.Pointer[string]
 
 	ctxCancel context.CancelFunc
 	done      chan struct{}
@@ -256,40 +260,25 @@ func (d *preflightModeComponent) stopTimeout() time.Duration {
 	return timeout
 }
 
-// workDir is the directory holding the generated config and the throwaway socket.
+// workDir is the directory holding the generated config and the throwaway socket, or "" when
+// prepare has not created one.
 func (d *preflightModeComponent) workDir() string {
-	if d.config == nil {
-		return ""
+	if dir := d.activeWorkDir.Load(); dir != nil {
+		return *dir
 	}
-	runPath := d.config.GetString("run_path")
-	if runPath == "" {
-		return ""
-	}
-	return filepath.Join(runPath, workDirName)
+	return ""
 }
 
 // run performs one complete pre-flight: prepare, spawn, probe, stop, scan, report.
 // prepare sets up the working directory and generated config, returning a command ready to
 // start along with the endpoint ADP will bind.
 func (d *preflightModeComponent) prepare(ctx context.Context) (*exec.Cmd, listener, error) {
-	workDir := d.workDir()
-	// A run that was killed mid-flight may have left a stale socket and config behind.
-	if err := os.RemoveAll(workDir); err != nil {
-		d.log.Warnf("Could not clear a stale %s: %v", workDir, err)
+	workDir, l, err := d.prepareWorkDir()
+	if err != nil {
+		return nil, l, err
 	}
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		return nil, listener{}, atStage(spawnStageWorkDir, fmt.Errorf("could not create %s: %w", workDir, err))
-	}
-	// Lock the directory down before anything sensitive goes into it, so the generated config
-	// is never on disk with weaker permissions than it ends up with. See secureWorkDir.
-	if err := secureWorkDir(workDir); err != nil {
-		return nil, listener{}, atStage(spawnStageWorkDirPermissions, err)
-	}
-
-	l := newListener(workDir)
-	if err := l.validate(); err != nil {
-		return nil, l, atStage(spawnStageSocketPath, fmt.Errorf("unusable DogStatsD endpoint under %s: %w", workDir, err))
-	}
+	// Recorded before anything sensitive is written, so the cleanup in run and stop removes it.
+	d.activeWorkDir.Store(&workDir)
 
 	// See buildPreflightConfig for why this must be resolved here rather than read from config.
 	hostname, err := d.hostname.Get(ctx)
@@ -341,12 +330,19 @@ func (d *preflightModeComponent) run(ctx context.Context) {
 	}()
 	// The generated config holds the Agent's credentials, so it must not outlive the run.
 	defer func() {
-		if err := os.RemoveAll(d.workDir()); err != nil {
-			d.log.Warnf("Could not clean up %s: %v", d.workDir(), err)
+		if dir := d.workDir(); dir != "" {
+			if err := os.RemoveAll(dir); err != nil {
+				d.log.Warnf("Could not clean up %s: %v", dir, err)
+			}
 		}
 	}()
 
 	cmd, l, err := d.prepare(ctx)
+	if errors.Is(err, errNoWritableWorkDir) {
+		d.log.Infof("Agent Data Plane preflight mode cannot run, because it has nowhere to write its working directory: %v", err)
+		o.skip(skipReasonNoWritableDir)
+		return
+	}
 	if err != nil {
 		d.log.Warnf("Agent Data Plane preflight mode could not prepare a run: %v", err)
 		o.addSpawnFailure(err)
@@ -422,7 +418,7 @@ func (d *preflightModeComponent) run(ctx context.Context) {
 		o.add(findingOutputDropped)
 	}
 	o.records = records
-	if hasErrors(records) {
+	if hasUnexpectedErrors(records) {
 		o.add(findingErrorsInLog)
 	}
 	if hasUnexpectedWarnings(records) {

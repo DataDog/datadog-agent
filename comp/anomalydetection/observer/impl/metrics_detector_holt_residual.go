@@ -242,9 +242,6 @@ func (d *HoltResidualDetector) Detect(storage observer.StorageReader, dataTime i
 			if !d.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			sk := holtStateKey{ref: ref, agg: agg}
 			state, exists := d.series[sk]
 			if !exists && status.pointCount < d.config.WarmupPoints {

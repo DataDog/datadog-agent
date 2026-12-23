@@ -181,8 +181,8 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			keyToService[severityeventsdef.ScopeKeyForService(svc)] = svc
 		}
 		for _, a := range sv.Anomalies() {
-			kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled)
-			if !ignored && kind == severityeventsdef.ScopeKindService && svc != "" {
+			kind, svc := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled)
+			if kind == severityeventsdef.ScopeKindService && svc != "" {
 				k := severityeventsdef.ScopeKeyForService(svc)
 				if _, exists := keyToService[k]; !exists {
 					keyToService[k] = svc

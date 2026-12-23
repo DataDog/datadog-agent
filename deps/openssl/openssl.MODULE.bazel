@@ -1,6 +1,6 @@
-constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-openssl_archive = use_repo_rule("//deps/openssl:openssl_repo.bzl", "openssl_archive")
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
 
 OPENSSL_VERSION = "3.5.10"
 
@@ -15,14 +15,11 @@ constants_repo(
     },
 )
 
-openssl_archive(
+http_archive(
     name = "openssl",
     build_file = "//deps/openssl:openssl.BUILD.bazel",
     files = {
         "datadog-aix.conf": "//deps/openssl:datadog-aix.conf",
-        "native.bzl": "//deps/openssl:overlay/native.bzl",
-        "sources.bzl": "//deps/openssl:overlay/sources.bzl",
-        "generate.pl": "//deps/openssl:overlay/generate.pl",
     },
     patch_strip = 1,
     patches = [
