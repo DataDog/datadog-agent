@@ -302,21 +302,28 @@ dev_deploy-host-profiler-devtest:
   variables:
     DEVTEST: "1"
 
-.trigger_relenv_base:
-  stage: dev_container_deploy
-  trigger:
-    branch: master
-    project: DataDog/apm-reliability/datadog-reliability-env
-  variables:
-    UPSTREAM_BRANCH: $CI_COMMIT_REF_NAME
-    UPSTREAM_PROJECT_ID: $CI_PROJECT_ID
-    UPSTREAM_PROJECT_NAME: ddot-ebpf-dev
-    UPSTREAM_COMMIT_SHA: $CI_COMMIT_SHA
-
 deploy_host_profiler_to_reliability_env_devtest:
-  extends: .trigger_relenv_base
+  stage: dev_container_deploy
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success
   needs:
     - dev_deploy-host-profiler-devtest
+  # Global variables would override those of the reliability env pipeline.
+  inherit:
+    variables: false
+  trigger:
+    project: DataDog/apm-reliability/datadog-reliability-env
+    branch: master
+    # Covers the publish only, the deploy happens later in Conductor.
+    strategy: depend
+  variables:
+    CONDUCTOR_TARGET: native
+    PUBLISH_ON_DEMAND: "true"
+  parallel:
+    matrix:
+      # Matrix variables are forwarded: naming one APP would override APP in every downstream job.
+      - APPS: rp-native-fullhost-standalone
+        BAZEL_TARGETS: fullhost-standalone
+      - APPS: rp-native-fullhost-bundled
+        BAZEL_TARGETS: fullhost-bundled
