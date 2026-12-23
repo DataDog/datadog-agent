@@ -6,6 +6,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -4534,8 +4535,7 @@ func TestTracerDecisionMakerPrefersRealDecision(t *testing.T) {
 }
 
 func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
-	value := strings.Repeat("v", 1000)
-	newResourceSpans := func(resourceAttrs, scopeAttrs int, traceSizes []int) ptrace.ResourceSpans {
+	newResourceSpans := func(value string, resourceAttrs, scopeAttrs int, traceSizes []int) ptrace.ResourceSpans {
 		traces := ptrace.NewTraces()
 		rspans := traces.ResourceSpans().AppendEmpty()
 		rspans.Resource().Attributes().PutInt("process.pid", 1)
@@ -4571,22 +4571,26 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 	for _, tt := range []struct {
 		name                      string
 		resourceAttrs, scopeAttrs int
+		valueLen                  int
 		traceSizes                []int
 		wantSplit                 bool
 	}{
 		{name: "within limit", resourceAttrs: 200, traceSizes: []int{10, 10}},
 		{name: "resource attributes", resourceAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true},
 		{name: "scope attributes", scopeAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true},
+		// The estimated total exceeds the 32-bit int range.
+		{name: "large attribute", resourceAttrs: 1, valueLen: 1 << 20, traceSizes: []int{1024, 1024}, wantSplit: true},
 	} {
+		value := strings.Repeat("v", cmp.Or(tt.valueLen, 1000))
 		for _, legacy := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/legacy=%t", tt.name, legacy), func(t *testing.T) {
 				cfg := NewTestConfig(t)
 				if legacy {
 					cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
 				}
-				out := make(chan *Payload, 16)
+				out := make(chan *Payload, 128)
 				rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-				rspans := newResourceSpans(tt.resourceAttrs, tt.scopeAttrs, tt.traceSizes)
+				rspans := newResourceSpans(value, tt.resourceAttrs, tt.scopeAttrs, tt.traceSizes)
 				if !tt.wantSplit {
 					assert.Zero(t, testing.AllocsPerRun(10, func() { splitResourceSpans(rspans) }))
 				}
@@ -4616,7 +4620,7 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 							}
 						}
 					}
-					assert.LessOrEqual(t, spans*spanBytes, maxCopiedAttributeBytesPerPayload, "repeated attributes of payload %d", payloads)
+					assert.LessOrEqual(t, int64(spans)*spanBytes, int64(maxCopiedAttributeBytesPerPayload), "repeated attributes of payload %d", payloads)
 				}
 
 				if tt.wantSplit {
@@ -4628,7 +4632,7 @@ func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
 				for i, size := range tt.traceSizes {
 					traceID := uint64(i + 1)
 					assert.Equal(t, size, spansByTrace[traceID], "spans of trace %d", traceID)
-					if size*spanBytes <= maxCopiedAttributeBytesPerPayload {
+					if int64(size)*spanBytes <= maxCopiedAttributeBytesPerPayload {
 						assert.Equal(t, 1, payloadsByTrace[traceID], "payloads holding trace %d", traceID)
 					}
 				}

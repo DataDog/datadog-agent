@@ -334,19 +334,20 @@ func (o *OTLPReceiver) convertResourceSpans(ctx context.Context, rspans ptrace.R
 const maxCopiedAttributeBytesPerPayload = 32 << 20
 
 // copiedAttributeBytes estimates the memory that copying the attributes in m into the tags of one span takes.
-func copiedAttributeBytes(m pcommon.Map) int {
+// It returns an int64 so that totals over many spans do not overflow on 32-bit platforms.
+func copiedAttributeBytes(m pcommon.Map) int64 {
 	// entryOverhead approximates the map slot and string headers of one span tag.
 	const entryOverhead = 64
-	n := 0
+	var n int64
 	for k, v := range m.All() {
-		n += entryOverhead + len(k)
+		n += entryOverhead + int64(len(k))
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
-			n += len(v.Str())
+			n += int64(len(v.Str()))
 		case pcommon.ValueTypeBytes:
-			n += base64.StdEncoding.EncodedLen(v.Bytes().Len())
+			n += int64(base64.StdEncoding.EncodedLen(v.Bytes().Len()))
 		case pcommon.ValueTypeMap, pcommon.ValueTypeSlice:
-			n += len(v.AsString())
+			n += int64(len(v.AsString()))
 		default:
 			n += 32
 		}
@@ -363,16 +364,16 @@ type spanIndex struct{ scope, span int }
 func splitResourceSpans(rspans ptrace.ResourceSpans) [][]spanIndex {
 	resourceBytes := copiedAttributeBytes(rspans.Resource().Attributes())
 	scopes := rspans.ScopeSpans()
-	total := 0
+	var total int64
 	for i := range scopes.Len() {
 		ss := scopes.At(i)
-		total += (resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())) * ss.Spans().Len()
+		total += (resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())) * int64(ss.Spans().Len())
 	}
 	if total <= maxCopiedAttributeBytesPerPayload {
 		return nil
 	}
 
-	spanBytes := make([]int, scopes.Len())
+	spanBytes := make([]int64, scopes.Len())
 	traceByID := make(map[uint64]int)
 	var traces [][]spanIndex
 	for i := range scopes.Len() {
@@ -392,9 +393,9 @@ func splitResourceSpans(rspans ptrace.ResourceSpans) [][]spanIndex {
 
 	var batches [][]spanIndex
 	var batch []spanIndex
-	var batchBytes int
+	var batchBytes int64
 	for _, trace := range traces {
-		traceBytes := 0
+		var traceBytes int64
 		for _, s := range trace {
 			traceBytes += spanBytes[s.scope]
 		}
