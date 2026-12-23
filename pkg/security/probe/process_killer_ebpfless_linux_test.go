@@ -383,6 +383,13 @@ func TestProcessKillerEBPFLessTracerFallbackNotArmedForAttachedMode(t *testing.T
 		h.setProc(100, "/cws-instrumentation-volume/cws-instrumentation", 1000)
 		h.setProc(200, "/usr/bin/caddy", 2000)
 
+		origGetProcInfo := h.killer.getProcInfoFn
+		helloProbed := false
+		h.killer.getProcInfoFn = func(pid uint32) (ebpflessProcInfo, error) {
+			helloProbed = true
+			return origGetProcInfo(pid)
+		}
+
 		h.probe.handleClientMsg(h.client, &ebpfless.Message{
 			Type: ebpfless.MessageTypeHello,
 			Hello: &ebpfless.HelloMsg{
@@ -393,6 +400,10 @@ func TestProcessKillerEBPFLessTracerFallbackNotArmedForAttachedMode(t *testing.T
 				ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
 			},
 		})
+		assert.False(t, helloProbed, "AttachedMode Hello must not probe procfs for tracer fallback")
+		assert.Zero(t, h.client.tracerCreateTime)
+		h.killer.getProcInfoFn = origGetProcInfo
+
 		entry := h.probe.Resolvers.ProcessResolver.AddExecEntry(
 			process.CacheResolverKey{Pid: 200, NSID: 42}, 1,
 			"/usr/bin/caddy", []string{"caddy"}, false, nil, false,
@@ -773,7 +784,11 @@ func TestProcessKillerEBPFLessZeroPIDNamespaceRejected(t *testing.T) {
 			h.client.killing = true
 			h.probe.Unlock()
 
-			h.probe.onTracerKillFallbackTimeout(h.client, 40*time.Millisecond)
+			h.probe.onTracerKillFallbackTimeout(h.client, ebpflessKillScope{
+				nsID:        tc.targetNSID,
+				containerID: "ctr-1",
+				cgroupID:    "/ecs/task1/ctr-1",
+			}, 40*time.Millisecond)
 			assert.Empty(t, h.tracerKilled())
 		})
 	}
@@ -1484,5 +1499,125 @@ func TestProcessKillerEBPFLessTracerFallbackRejectsSiblingPID(t *testing.T) {
 		assert.Zero(t, h.client.tracerCreateTime)
 		_, ok := h.probe.containerContexts["ctr-1"]
 		assert.True(t, ok, "PID-namespaced Hello must still register container context for tracing")
+	})
+
+	t.Run("shared_cgroup_path_with_different_container_id_does_not_cross_signal_sibling_client", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
+
+			// Sibling client cl2 belongs to ctr-2 (valid tracer PID 300 in ctr-2),
+			// but reports the same cgroup path as ctr-1 (e.g. private cgroupns or forged CGroupID).
+			c3, c4 := net.Pipe()
+			t.Cleanup(func() {
+				_ = c3.Close()
+				_ = c4.Close()
+			})
+			cl2 := &client{conn: c3, probe: h.probe}
+			h.probe.Lock()
+			h.probe.clients[c3] = cl2
+			h.probe.Unlock()
+
+			h.setProcWithContext(100, "/cws-instrumentation-volume/cws-instrumentation", baseMs, "ctr-1", "/docker/ctr-1")
+			h.setProcWithContext(200, "/usr/bin/app", baseMs+100, "ctr-1", "/docker/ctr-1")
+			h.setProcWithContext(300, "/cws-instrumentation-volume/cws-instrumentation", baseMs+200, "ctr-2", "/docker/ctr-2")
+
+			h.probe.handleClientMsg(cl2, &ebpfless.Message{
+				Type: ebpfless.MessageTypeHello,
+				Hello: &ebpfless.HelloMsg{
+					NSID:             42,
+					PID:              300,
+					Mode:             ebpfless.WrappedMode,
+					CGroupID:         "/worker",
+					ContainerContext: &ebpfless.ContainerContext{ID: "ctr-2"},
+				},
+			})
+			require.Equal(t, baseMs+200, cl2.tracerCreateTime)
+
+			// Before ctr-1's own client registers, findClientLocked must NOT match cl2 for ctr-1.
+			h.probe.Lock()
+			assert.Nil(t, h.probe.findClientLocked(42, "ctr-1", "/worker"))
+			h.probe.Unlock()
+
+			// Register ctr-1's real client with the same relative cgroup path "/worker".
+			h.probe.handleClientMsg(h.client, &ebpfless.Message{
+				Type: ebpfless.MessageTypeHello,
+				Hello: &ebpfless.HelloMsg{
+					NSID:             42,
+					PID:              100,
+					Mode:             ebpfless.WrappedMode,
+					CGroupID:         "/worker",
+					ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
+				},
+			})
+
+			entry := h.probe.Resolvers.ProcessResolver.AddExecEntry(
+				process.CacheResolverKey{Pid: 200, NSID: 42}, 100,
+				"/usr/bin/app", []string{"app"}, false, nil, false,
+				"ctr-1", "/worker", (baseMs+100)*uint64(time.Millisecond), "",
+			)
+			ev := model.NewFakeEvent()
+			ev.ProcessCacheEntry = entry
+			ev.ProcessContext = &entry.ProcessContext
+
+			rule, kd := makeEBPFLessKillRule("cgroup", "SIGKILL")
+			killed, _ := h.probe.processKiller.KillAndReport(kd, rule, ev)
+			require.True(t, killed)
+
+			select {
+			case rec := <-h.tracerCh:
+				assert.Equal(t, recordedTracerKill{pid: 100, createTime: baseMs}, rec)
+			case <-time.After(time.Second):
+				t.Fatal("expected ctr-1's tracer fallback to fire")
+			}
+			assert.Equal(t, []recordedTracerKill{{pid: 100, createTime: baseMs}}, h.tracerKilled())
+		})
+	})
+
+	t.Run("timeout_validates_against_original_workload_scope_not_client_fields", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
+
+			h.setProcWithContext(200, "/usr/bin/app", baseMs+100, "ctr-1", "/docker/ctr-1")
+			h.setProcWithContext(300, "/usr/bin/sibling", baseMs, "ctr-2", "/docker/ctr-2")
+
+			// Client omits containerID and matches by cgroupID, with a sibling PID in ctr-2.
+			h.probe.Lock()
+			h.client.nsID = 42
+			h.client.mode = ebpfless.WrappedMode
+			h.client.containerID = ""
+			h.client.cgroupID = "/worker"
+			h.client.tracerPID = 300
+			h.client.tracerCreateTime = baseMs
+			h.probe.Unlock()
+
+			// Workload kill targets ctr-1. Even though findClientLocked falls back to h.client
+			// via cgroupID "/worker", timeout validation must use ctr-1's scope and reject PID 300.
+			h.probe.armContainerKillFallback(ebpflessKillScope{
+				nsID:             42,
+				containerID:      "ctr-1",
+				cgroupID:         "/worker",
+				observedCGroupID: "/docker/ctr-1",
+			})
+
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			assert.Empty(t, h.tracerKilled(), "timeout must validate tracer against original workload scope ctr-1")
+		})
+	})
+
+	t.Run("tracerMatchesTarget_different_cgroup_ns_rejects_containerized_proc_for_non_container_target", func(t *testing.T) {
+		info := ebpflessProcInfo{
+			createdAt:   baseMs,
+			containerID: "ctr-2",
+			cgroupID:    "/system.slice/app.service",
+		}
+		target := ebpflessKillScope{
+			nsID:             42,
+			cgroupNSID:       88,
+			containerID:      "",
+			cgroupID:         "/app.service",
+			observedCGroupID: "/system.slice/app.service",
+		}
+		assert.False(t, tracerMatchesTarget(info, target, false))
 	})
 }

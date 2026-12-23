@@ -191,7 +191,7 @@ func tracerMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, sameCG
 	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
 		return info.cgroupID == target.cgroupID
 	}
-	if !sameCGroupNS && target.observedCGroupID != "" && info.cgroupID != "" {
+	if !sameCGroupNS && info.containerID == "" && target.observedCGroupID != "" && info.cgroupID != "" {
 		return info.cgroupID == target.observedCGroupID
 	}
 	return false
