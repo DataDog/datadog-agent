@@ -858,14 +858,17 @@ var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
 // no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
-// packaged like IoT agent).
+// packaged like IoT agent), or when ADP couldn't get its configuration from
+// this core Agent because the remote agent registry is disabled.
 //
 // Changed at SourceDefault so that it can be overridden.
 func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
 	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
 		return
 	}
-	if dataPlaneInstalled() {
+	// ADP registers with the registry to subscribe to the config stream, so it
+	// can't start without it.
+	if config.GetBool("remote_agent.registry.enabled") && dataPlaneInstalled() {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
