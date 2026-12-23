@@ -4,8 +4,6 @@ setup_agent_version:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   script:
-    - git sparse-checkout set --cone tasks .dda tools
-    - git checkout --quiet "$CI_COMMIT_SHA"
     - |
       if ! dda inv -- -e agent.version --cache-version > build.env; then
         echo "Failed to get agent version"
@@ -27,7 +25,6 @@ setup_agent_version:
     DISABLE_GIT_CACHE: true
     GIT_DEPTH: 0  # git describe --tags needs reachable tags
     GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --filter=tree:0"
-    GIT_CHECKOUT: "false"
 
 cancel-prev-pipelines:
   stage: .pre
