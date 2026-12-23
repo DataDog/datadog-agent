@@ -14,6 +14,7 @@ go_library(
         "//comp/core/tagger/types",
         "//comp/logs/agent/config",
         "//comp/logs/auditor/def",
+        "//pkg/config/setup",
         "//pkg/logs/internal/decoder",
         "//pkg/logs/internal/framer",
         "//pkg/logs/internal/parsers/dockerstream",
