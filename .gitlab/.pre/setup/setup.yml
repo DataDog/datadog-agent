@@ -24,6 +24,7 @@ setup_agent_version:
   variables:
     DISABLE_GIT_CACHE: true
     GIT_DEPTH: 0  # git describe --tags needs reachable tags
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --filter=tree:0"  # git describe only needs commits and tags, not historical trees/blobs
 
 cancel-prev-pipelines:
   stage: .pre
