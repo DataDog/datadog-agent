@@ -311,7 +311,7 @@ dev_deploy-host-profiler-devtest:
   extends: .publish_host_profiler_base
   rules:
     - !reference [.except_light_pipeline]
-    # Not manual: that needs allow_failure, and a failed publish must not trigger the reliability env.
+    # Not manual: without allow_failure it blocks the pipeline, with it a failed publish still triggers the reliability env.
     - when: on_success
   needs:
     - docker_build_host_profiler_standalone_amd64
@@ -328,9 +328,10 @@ deploy_host_profiler_to_reliability_env_devtest:
     - when: on_success
   needs:
     - dev_deploy-host-profiler-devtest
-  # Global variables would override those of the reliability env pipeline.
+  # Other global variables would override those of the reliability env pipeline.
+  # The linter sets CI_COMMIT_BRANCH as a global, and the rules need it.
   inherit:
-    variables: false
+    variables: [CI_COMMIT_BRANCH]
   trigger:
     project: DataDog/apm-reliability/datadog-reliability-env
     branch: master
