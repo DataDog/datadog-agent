@@ -42,9 +42,12 @@ class TestRepositoryDiscovery(unittest.TestCase):
         symbols = {e["symbol"] for e in record["evidence"]}
         self.assertTrue(
             {
-                "RegisterModuleFactory",
-                "GetAllModules",
+                "NewComponent",
                 "Registry.RegisterModule",
+                "Bundle",
+                "Module",
+                "newModules",
+                "Provides",
                 "bootstrapBuiltInHealthChecks",
                 "scheduler.Schedule",
                 "scheduler.tick",
@@ -57,6 +60,12 @@ class TestRepositoryDiscovery(unittest.TestCase):
         self.assertTrue(any(c["expression"] == "linux || windows" for c in record["build_constraints"]))
         self.assertTrue(record["identity"]["scope"])
         self.assertTrue(record["paths"][0]["resolution"])
+        self.assertTrue(
+            any(
+                e["file"] == "comp/healthplatform/issueregistry/impl/registry.go" and e["symbol"] == "NewComponent"
+                for e in record["evidence"]
+            )
+        )
 
     def test_shared_docker_check_preserves_second_identity(self):
         record = self.by_type["docker_socket_unavailable"]
@@ -159,6 +168,13 @@ class TestRepositoryDiscovery(unittest.TestCase):
         self.assertIn("Check.resolveIssuesByName", symbols)
         self.assertNotIn("Check.resolveNvmlIssues", symbols)
         self.assertNotIn("Check.syncSysprobeDataHealthIssue", symbols)
+        sysprobe = self.by_type["gpu_system-probe_data_unavailable"]
+        source = (ROOT / "pkg/collector/corechecks/gpu/gpu.go").read_text().splitlines()
+        recovery = next(i for i, line in enumerate(source, 1) if "ResolveIssue(currentID)" in line)
+        self.assertIn(
+            ("Check.syncSysprobeDataHealthIssue", recovery),
+            {(e["symbol"], e["line"]) for p in sysprobe["paths"] for e in p["resolution"]},
+        )
         periodic = self.by_type["docker_socket_permission"]
         self.assertTrue(
             all(e["file"].endswith("scheduler/impl/scheduler.go") for p in periodic["paths"] for e in p["resolution"])
@@ -195,6 +211,22 @@ class TestRepositoryDiscovery(unittest.TestCase):
                 for g in p["config_gates"]
             )
         )
+        conditional = self.by_type["read-only_filesystem_error"]
+        self.assertEqual(conditional["mechanism"], "health_check")
+        self.assertTrue(
+            any(
+                "Conditional fx group registration" in text and "!env.IsContainerized()" in text
+                for text in conditional["unresolved"]
+            )
+        )
+        guards = [
+            (field, e.get("expression"))
+            for p in conditional["paths"]
+            for field in ("detection", "registration")
+            for e in p[field]
+        ]
+        self.assertIn(("registration", "!env.IsContainerized()"), guards)
+        self.assertNotIn(("detection", "!env.IsContainerized()"), guards)
 
     def test_config_builders_assign_identity_after_shared_payload_construction(self):
         for package, issue_type, builder in (
@@ -370,6 +402,64 @@ func (m *Module) BuiltInPeriodicHealthCheck() *run.BuiltInPeriodicHealthCheck {
                 for text in r["unresolved"]
             )
         )
+
+    def test_builtin_requires_fx_group_registration_and_bundle_wiring(self):
+        source = '''package renamed
+import (
+    compdef "github.com/DataDog/datadog-agent/comp/def"
+    issues "github.com/DataDog/datadog-agent/comp/healthplatform/issues"
+    run "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
+    fx "github.com/DataDog/datadog-agent/pkg/util/fxutil"
+)
+const IssueName = "Fixture Issue"
+const IssueType = "fixture_issue"
+const IssueID = "fixture-issue"
+type issueModule struct{}
+type otherModule struct{}
+type Provides struct {
+    compdef.Out
+    Module issues.Module `group:"healthplatform_issue"`
+}
+func Module() fx.Module { return fx.Component(fx.ProvideComponentConstructor(newModule)) }
+func newModule() Provides { return provideModule() }
+func provideModule() Provides { return Provides{Module: &issueModule{}} }
+func (m *issueModule) BuiltInStartupHealthCheck() *run.BuiltInHealthCheck {
+    return &run.BuiltInHealthCheck{Source: "fixture", Fn: Detect}
+}
+func Detect() ([]run.IssueReport, error) {
+    return []run.IssueReport{{IssueName: IssueName, IssueID: IssueID}}, nil
+}
+'''
+        bundle = '''package healthplatform
+import (
+    registered "github.com/DataDog/datadog-agent/comp/healthplatform/issues/different-directory-name"
+    "github.com/DataDog/datadog-agent/pkg/util/fxutil"
+)
+func Bundle() fxutil.BundleOptions { return fxutil.Bundle(registered.Module()) }
+'''
+        for label, module_source, bundle_source, expected in (
+            ('registered', source, bundle, 'health_check'),
+            ('untagged', source.replace('`group:"healthplatform_issue"`', ''), bundle, 'unknown'),
+            ('wrong group', source.replace('group:"healthplatform_issue"', 'group:"other"'), bundle, 'unknown'),
+            ('unwired', source, bundle.replace('registered.Module()', ''), 'unknown'),
+            ('blank import', source, bundle.replace('registered "', '_ "'), 'unknown'),
+            ('wrong module type', source.replace('&issueModule{}', '&otherModule{}'), bundle, 'unknown'),
+        ):
+            with self.subTest(label=label):
+                module_path = self.directory / 'module.go'
+                module_path.write_text(module_source, encoding='utf-8')
+                bundle_path = self.root / 'comp/healthplatform/bundle.go'
+                bundle_path.write_text(bundle_source, encoding='utf-8')
+                records = discover(SourceIndex(parse_sources(self.root, [module_path, bundle_path])))
+                record = next(r for r in records if r['identity']['type'] == 'fixture_issue')
+                self.assertEqual(record['mechanism'], expected)
+                message = (
+                    'Built-in callback found, but fx group registration and bundle wiring were not both established'
+                )
+                self.assertEqual(message in record['unresolved'], expected == 'unknown')
+                if expected == 'health_check':
+                    symbols = {e['symbol'] for p in record['paths'] for e in p['registration']}
+                    self.assertTrue({'Module', 'newModule', 'provideModule', 'Provides'} <= symbols)
 
     def test_distinct_calls_in_one_function_keep_distinct_mechanisms(self):
         source = (

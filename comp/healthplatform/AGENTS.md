@@ -53,8 +53,9 @@ Likewise, collector execution can call an injected reporter directly. Trace
 as wiring; adapters alone do not establish the producer's detection predicate.
 
 For Path A, verify a non-nil built-in callback or a direct `runner.Run` caller.
-This revision uses module factories and `Registry.RegisterModule`, not an Fx
-`group:"healthplatform_issue"`. One check may report several identities, and
+A built-in check is registered when its package's `Module()` provides it to the
+`healthplatform_issue` Fx value group and `bundle.go` lists that `Module()`; a
+constructor may also return an empty `Provides` to opt out. One check may report several identities, and
 direct reporters may share a package without `module.go`. Preserve competing
 candidates and unresolved dispatch; source discovery does not establish which
 build variants or config gates are active in a deployed Agent. Keep this tooling

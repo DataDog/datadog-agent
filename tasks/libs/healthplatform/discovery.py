@@ -27,6 +27,7 @@ import (
     "go/parser"
     "go/token"
     "os"
+    "reflect"
     "strconv"
     "strings"
 )
@@ -115,9 +116,16 @@ func main() {
                             decls = append(decls, M{"kind":d.Tok.String(), "name":name.Name, "line":positions.Position(name.Pos()).Line, "value":value, "type":expr(spec.Type)})
                         }
                     case *ast.TypeSpec:
-                        fields := M{}
-                        if s, ok := spec.Type.(*ast.StructType); ok { fields = fieldTypes(s.Fields) }
-                        decls = append(decls, M{"kind":"type", "name":spec.Name.Name, "line":positions.Position(spec.Pos()).Line, "fields":fields})
+                        fields, fieldGroups := M{}, M{}
+                        if s, ok := spec.Type.(*ast.StructType); ok {
+                            fields = fieldTypes(s.Fields)
+                            for _, field := range s.Fields.List {
+                                if field.Tag == nil { continue }
+                                tag, _ := strconv.Unquote(field.Tag.Value)
+                                for _, name := range field.Names { fieldGroups[name.Name] = M{"group":reflect.StructTag(tag).Get("group"), "line":positions.Position(field.Pos()).Line, "text":text(field)} }
+                            }
+                        }
+                        decls = append(decls, M{"kind":"type", "name":spec.Name.Name, "line":positions.Position(spec.Pos()).Line, "fields":fields, "field_groups":fieldGroups})
                     }
                 }
             case *ast.FuncDecl:
@@ -923,10 +931,9 @@ def _base_path(mechanism, trigger, transport='in_process'):
 
 def _infrastructure(index, periodic):
     chain = [
-        ('comp/healthplatform/issues/module.go', 'RegisterModuleFactory'),
-        ('comp/healthplatform/issues/module.go', 'GetAllModules'),
         ('comp/healthplatform/issueregistry/impl/registry.go', 'NewComponent'),
         ('comp/healthplatform/issues/registry.go', 'Registry.RegisterModule'),
+        ('comp/healthplatform/bundle.go', 'Bundle'),
         ('comp/healthplatform/bundle.go', 'bootstrapBuiltInHealthChecks'),
     ]
     if periodic:
@@ -983,20 +990,43 @@ def _payload_evidence(index, path, payload):
 
 def _registrations(index, function):
     registrations = set()
+    evidence, predicates = [], []
     for key, owner in index.functions.items():
-        if owner['package'] != function['package'] or owner['name'] != 'init':
+        if owner['package'] != function['package'] or owner['name'] != 'Module' or owner['recv']:
             continue
         for call in owner['calls']:
-            if call['x'].get('name') != 'RegisterModuleFactory':
+            target = call['x']
+            if (
+                target['kind'] != 'selector'
+                or target['name'] != 'ProvideComponentConstructor'
+                or index._import(target['x'], owner) != 'pkg/util/fxutil'
+            ):
                 continue
-            factories = set().union(set(), *(index.targets(a, owner) for a in call['args']))
-            for factory in index.closure(factories, package=owner['package']):
-                if any(
-                    (function['package'], function['recv']) in index.type_of(r, index.functions[factory])
-                    for r in index.functions[factory]['returns']
-                ):
-                    registrations.add(key)
-    return registrations
+            constructors = set().union(set(), *(index.targets(a, owner) for a in call['args']))
+            for constructor in constructors:
+                for producer in index.closure({constructor}, package=owner['package']):
+                    context = index.functions[producer]
+                    for returned in context['returns']:
+                        if returned['kind'] != 'composite':
+                            continue
+                        for result_type in index.type_of(returned, context):
+                            declaration = index.types.get(result_type)
+                            if not declaration:
+                                continue
+                            for element in returned['elements']:
+                                if element['kind'] != 'keyvalue':
+                                    continue
+                                field = declaration['field_groups'].get(element['x'].get('name'), {})
+                                if field.get('group') != 'healthplatform_issue' or (
+                                    function['package'],
+                                    function['recv'],
+                                ) not in index.type_of(element['y'], context):
+                                    continue
+                                registrations.update({key, constructor, producer})
+                                evidence.extend([_evidence(declaration, field), _evidence(context, element)])
+                                guards, _, _ = _call_context(index, context, returned)
+                                predicates.extend(guards)
+    return registrations, _unique(evidence), _unique(predicates)
 
 
 def _builtins(index, identities, trace):
@@ -1014,11 +1044,13 @@ def _builtins(index, identities, trace):
         ]
         periodic = function['name'] == 'BuiltInPeriodicHealthCheck'
         infrastructure, missing = _infrastructure(index, periodic)
-        registrations = _registrations(index, function)
+        registrations, registration_evidence, registration_guards = _registrations(index, function)
         imported = any(
-            MODULE + function['package'] in f['import_paths']
-            for f in index.files.values()
-            if f['file'] == 'comp/healthplatform/bundle.go'
+            call['x']['kind'] == 'selector'
+            and call['x']['name'] == 'Module'
+            and index._import(call['x']['x'], bundle) == function['package']
+            for bundle in index.find('comp/healthplatform/bundle.go', 'Bundle')
+            for call in bundle['calls']
         )
         for owner, callback in callbacks:
             trace.unresolved = []
@@ -1031,10 +1063,15 @@ def _builtins(index, identities, trace):
                 result['registration'] = [_evidence(function), _evidence(owner, callback)] + _function_evidence(
                     index, registrations
                 )
+                result['registration'].extend(registration_evidence + registration_guards)
                 result['wiring'] = _function_evidence(
                     index, infrastructure, 'registration and execution infrastructure'
                 )
                 result['unresolved'] = list(missing)
+                result['unresolved'].extend(
+                    f"Conditional fx group registration is not evaluated: {guard['expression']} ({guard['reference']})"
+                    for guard in registration_guards
+                )
                 result['unresolved'].extend(item[0] for item in trace.unresolved)
                 result['wiring'].extend(item[1] for item in trace.unresolved)
                 if payload:
@@ -1054,7 +1091,7 @@ def _builtins(index, identities, trace):
                     )
                 if not registrations or not imported:
                     result['unresolved'].append(
-                        'Built-in callback found, but active factory registration and bundle import were not both established'
+                        'Built-in callback found, but fx group registration and bundle wiring were not both established'
                     )
                 for key in infrastructure:
                     f = index.functions[key]
@@ -1075,7 +1112,9 @@ def _builtins(index, identities, trace):
                                 and bool(call['x'].get('name') == 'Schedule') == periodic
                             ):
                                 result['detection'].extend(_site_predicates(f, call))
-                result['config_gates'] = _config_gates(index, trace, result['detection']) + _global_gate(index, trace)
+                result['config_gates'] = _config_gates(
+                    index, trace, result['detection'] + registration_guards
+                ) + _global_gate(index, trace)
                 result['unresolved'].append(
                     f"Configuration dependencies beyond the recorded branch guards are unverified: {_evidence(owner, callback)['reference']}"
                 )
@@ -1162,6 +1201,9 @@ def _resolution(index, trace, candidate, reporter, scope):
                             ):
                                 matches = True
                                 binding_evidence.append(_evidence(caller, invocation))
+            if argument['kind'] == 'ident' and function['key'] == reporter['key']:
+                # A local binding matches only inside the function that set the reported ID.
+                matches = matches or any(item['expression'] == argument['text'] for item in scope)
             if argument['kind'] == 'selector':
                 for item in scope:
                     if (
@@ -1418,7 +1460,7 @@ def classify_repository(root, issue=None, path=None):
         "unresolved": [
             "Static discovery resolves local aliases, declared receiver types, and simple helper calls; dynamic interfaces and remote/Python producer code require inspection",
             "Source variants are indexed together; explicit build constraints, implicit filename OS/architecture restrictions, runtime configuration, and deployment reachability are not evaluated",
-            "The current built-in registration chain uses RegisterModuleFactory/GetAllModules/RegisterModule; no healthplatform_issue Fx group is assumed",
+            "Built-in registration is recognized only as a healthplatform_issue fx group field returned by a Module() constructor that bundle.go lists; other registration routes are not traced",
         ]
         + (["No matching issue identity or reporting path was established"] if not records else []),
     }

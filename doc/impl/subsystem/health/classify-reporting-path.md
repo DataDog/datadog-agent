@@ -85,11 +85,15 @@ create a minimal issue when a template is unavailable. A direct `runner.Run`
 caller also uses the `health_check` mechanism, but its trigger comes from that
 caller.
 
-This revision registers factories through `issues.RegisterModuleFactory`,
-loads them with `issues.GetAllModules`, and calls `Registry.RegisterModule`.
-It does not use a `group:"healthplatform_issue"` Fx group. Inspect
-the actual registration chain when analyzing another revision; do not infer an
-edge from an older architecture description.
+An issue package's `Module()` passes its constructor to
+`fxutil.ProvideComponentConstructor`. The constructor returns a `Provides` struct
+whose fields carry the `group:"healthplatform_issue"` tag, and `bundle.go` lists
+the package's `Module()`. The issue registry component receives the group in
+`issueregistry/impl/registry.go:NewComponent`, skips nil members, and calls
+`Registry.RegisterModule`. A constructor that returns an empty `Provides` opts the
+module out, so treat that guard as a configuration gate. Inspect the actual
+registration chain when analyzing another revision; do not infer an edge from an
+older architecture description.
 
 Check resolution as well as reporting: the built-in startup and scheduler paths
 compare previously active IDs with the IDs returned by successful runs. A failed
