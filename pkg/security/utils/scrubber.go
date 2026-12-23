@@ -113,9 +113,15 @@ func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) 
 			continue
 		}
 		k, v := 2*p.Re.SubexpIndex("key"), 2*p.Re.SubexpIndex("value")
-		for _, m := range p.Re.FindAllStringSubmatchIndex(line, -1) {
-			key := line[m[k]:m[k+1]]
-			matches = append(matches, sensitiveMatch{m[k] + len(key) - len(strings.TrimLeft(key, " ")), m[v], m[v+1]})
+		// each search starts after the last key, so a pattern also finds a key in its own last value
+		for pos := 0; ; {
+			m := p.Re.FindStringSubmatchIndex(line[pos:])
+			if m == nil {
+				break
+			}
+			key := line[pos+m[k] : pos+m[k+1]]
+			matches = append(matches, sensitiveMatch{pos + m[k] + len(key) - len(strings.TrimLeft(key, " ")), pos + m[v], pos + m[v+1]})
+			pos += m[k+1]
 		}
 	}
 	slices.SortFunc(matches, func(a, b sensitiveMatch) int { return cmp.Compare(a.key, b.key) })
