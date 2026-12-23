@@ -59,7 +59,8 @@ const (
 	// contract.
 	spanCtxMalformed
 	// spanCtxUnpublished: zeroed OTEL_CTX header signature or seqlock timestamp 0
-	// (publisher mid-update or not yet published).
+	// (publisher mid-update or not yet published), or a TLS relocation the
+	// dynamic loader has not applied yet.
 	spanCtxUnpublished
 	// spanCtxTorn: the payload changed under us on every attempt.
 	spanCtxTorn
@@ -119,16 +120,6 @@ func (s spanCtxStatus) Tag() string {
 	return "status:" + s.String()
 }
 
-// warn reports whether s is worth surfacing at warn level
-func (s spanCtxStatus) warn() bool {
-	switch s {
-	case spanCtxUnsupported, spanCtxMalformed, spanCtxTorn, spanCtxUnreadable, spanCtxQueueFull, spanCtxMapError, spanCtxUnknown:
-		return true
-	default:
-		return false
-	}
-}
-
 // isVanishedTargetError reports whether err is how a target that stopped
 // existing mid-resolution surfaces: a /proc entry or a mapped file that is gone
 // by the time we open it, or a memory read against a dead process.
@@ -161,7 +152,7 @@ func classifySpanCtxError(err error) spanCtxStatus {
 		return spanCtxUnreadable
 	case errors.Is(err, errSpanCtxMalformed), errors.Is(err, golabels.ErrMalformed):
 		return spanCtxMalformed
-	case errors.Is(err, otelprocessctx.ErrUnpublished):
+	case errors.Is(err, otelprocessctx.ErrUnpublished), errors.Is(err, otelthreadctx.ErrUnpublished):
 		return spanCtxUnpublished
 	case errors.Is(err, otelprocessctx.ErrTorn):
 		return spanCtxTorn
@@ -254,6 +245,20 @@ func (s spanCtxKey) metric() string {
 	return failed
 }
 
+// warn reports whether s is worth surfacing at warn level
+func (s spanCtxKey) warn() bool {
+	switch s.status {
+	case spanCtxMalformed:
+		// Any process can name a mapping OTEL_CTX and put anything in it, so a
+		// malformed process context says nothing about the agent.
+		return s.step != spanCtxStepProcessCtx
+	case spanCtxUnsupported, spanCtxTorn, spanCtxUnreadable, spanCtxQueueFull, spanCtxMapError, spanCtxUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // newSpanCtxStats builds the span context counters upfront.
 func newSpanCtxStats() map[spanCtxKey]*atomic.Int64 {
 	stats := make(map[spanCtxKey]*atomic.Int64)
@@ -324,7 +329,7 @@ func (p *EBPFResolver) reportSpanCtxError(step spanCtxStep, pid uint32, err erro
 	status := classifySpanCtxError(err)
 	p.countSpanCtx(step, status)
 
-	if status.warn() {
+	if (spanCtxKey{step: step, status: status}).warn() {
 		seclog.Warnf("%s for pid %d: %s [%s]", step, pid, err, status)
 	} else {
 		seclog.Debugf("%s for pid %d: %s [%s]", step, pid, err, status)
@@ -339,7 +344,7 @@ func (p *EBPFResolver) countLookup(step spanCtxStep, err error) {
 	if err == nil {
 		return
 	}
-	if status.warn() {
+	if (spanCtxKey{step: step, status: status}).warn() {
 		seclog.Warnf("%s: %s [%s]", step, err, status)
 	} else {
 		seclog.Debugf("%s: %s [%s]", step, err, status)

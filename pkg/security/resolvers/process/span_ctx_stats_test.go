@@ -15,9 +15,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.opentelemetry.io/ebpf-profiler/tls"
 
 	"github.com/DataDog/datadog-agent/pkg/security/golabels"
 	"github.com/DataDog/datadog-agent/pkg/security/otelprocessctx"
+	"github.com/DataDog/datadog-agent/pkg/security/otelthreadctx"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/golabelsctx"
 )
 
@@ -62,11 +64,24 @@ func TestClassifySpanCtxError(t *testing.T) {
 			err:  fmt.Errorf("%w: bad signature", otelprocessctx.ErrMalformed),
 			want: spanCtxMalformed,
 		},
+		{
+			name: "unapplied TLS relocation",
+			err:  fmt.Errorf("%w: locate: %w", otelthreadctx.ErrUnpublished, tls.ErrUnresolved),
+			want: spanCtxUnpublished,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, classifySpanCtxError(tc.err))
 		})
+	}
+}
+
+func TestSpanCtxKeyWarn(t *testing.T) {
+	for step := range spanCtxStepLast {
+		assert.Equal(t, step != spanCtxStepProcessCtx, spanCtxKey{step: step, status: spanCtxMalformed}.warn(), "malformed: %s", step)
+		assert.True(t, spanCtxKey{step: step, status: spanCtxUnsupported}.warn(), "unsupported: %s", step)
+		assert.False(t, spanCtxKey{step: step, status: spanCtxUnpublished}.warn(), "unpublished: %s", step)
 	}
 }

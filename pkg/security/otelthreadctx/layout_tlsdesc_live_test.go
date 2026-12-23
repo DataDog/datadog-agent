@@ -13,10 +13,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/ebpf-profiler/libpf/pfelf"
 	"go.opentelemetry.io/ebpf-profiler/tls"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
@@ -67,6 +70,40 @@ func TestLiveDlopenBigTLSDescResolution(t *testing.T) {
 	require.NotZero(t, res.moduleID, "dlopen of _big must resolve through the DTV")
 	require.Zero(t, res.tlsOffset, "otel_thread_ctx_v1 is at offset 0 of the TLS block")
 	require.NotZero(t, res.dtvInfo.multiplier)
+}
+
+// TestLiveUnappliedTLSDescIsUnpublished points the descriptor of a real TLSDESC
+// module at zeroed memory of this process, which is what the slot holds between
+// the mapping of the module and its relocation.
+func TestLiveUnappliedTLSDescIsUnpublished(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("needs the otel_tls tester artifacts from the Bazel test rule")
+	}
+	elfFile, err := pfelf.Open(otelTLSTestArtifact(t, "OTEL_TLS_TEST_BIG_SO"))
+	require.NoError(t, err)
+	defer elfFile.Close()
+
+	sym := findOTelTLSSymbol(elfFile, otelTLSSymbolName)
+	require.NotNil(t, sym)
+	tlsVar, err := tls.Resolve(elfFile, sym)
+	require.NoError(t, err)
+
+	// Var does not expose the descriptor's address, so every address it could
+	// have within the module is zeroed.
+	size := 0
+	for _, prog := range elfFile.Progs {
+		size = max(size, int(prog.Vaddr+prog.Memsz))
+	}
+	zeroed, err := unix.Mmap(-1, 0, size, unix.PROT_READ, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+	require.NoError(t, err)
+	defer func() { _ = unix.Munmap(zeroed) }()
+
+	target := NewTarget(kernel.ProcFSRoot())
+	target.Reset(uint32(os.Getpid()))
+	_, err = target.locateOTelTLS(uint64(uintptr(unsafe.Pointer(&zeroed[0]))), tlsVar)
+	require.ErrorIs(t, err, tls.ErrUnresolved)
+	require.ErrorIs(t, err, ErrUnpublished)
+	require.NotErrorIs(t, err, ErrMalformed)
 }
 
 func isBazelTest() bool {
