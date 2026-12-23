@@ -627,11 +627,6 @@ mkdir -p "$EMBEDDED_DESTDIR/lib"
 mkdir -p "$EMBEDDED_DESTDIR/include"
 mkdir -p "$EMBEDDED_DESTDIR/share"
 
-# ─── Check load-time dependencies ─────────────────────────────────────────────
-# Fail now rather than in 11-assemble, which repeats the check over the whole
-# package once the Python extensions are built.
-sh "$SCRIPT_DIR/../lib/check-xcoff-imports.sh" "$STAGING/opt/datadog-agent" "$EMBEDDED_DESTDIR"
-
 # --- Mark complete ---
 mkdir -p "$(dirname "$SENTINEL")"
 touch "$SENTINEL"

@@ -372,7 +372,7 @@ func TestHoltResidual_ReprocessesSameBucketMergeAndDoesNotSkipLatePoints(t *test
 	assert.Equal(t, storage.WriteGeneration(ref), state.lastWriteGen)
 }
 
-func TestHoltResidual_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
+func TestHoltResidual_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
 	dCfg := DefaultHoltResidualConfig()
 	dCfg.WarmupPoints = 1
 	dCfg.ResidualWindow = 4
@@ -397,8 +397,8 @@ func TestHoltResidual_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
 	state = d.series[key]
 	require.NotNil(t, state)
 	assert.True(t, state.warmedUp)
-	assert.Len(t, state.resWin, 1)
-	assert.Equal(t, 2, state.lastProcessedCount)
+	assert.Empty(t, state.resWin)
+	assert.Equal(t, 1, state.lastProcessedCount)
 	assert.Equal(t, int64(10), state.lastProcessedTime)
 }
 

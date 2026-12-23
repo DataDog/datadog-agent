@@ -76,23 +76,139 @@ func TestIsPauseContainer(t *testing.T) {
 }
 
 func TestIsAgentContainer(t *testing.T) {
+	sp, _ := newTestSourceProvider()
+
 	cases := []struct {
-		image string
-		want  bool
+		shortName string
+		fullName  string
+		want      bool
 	}{
-		{"datadog-agent", true},
-		{"gcr.io/datadoghq/datadog-agent", true},
-		{"dd-agent", true},
-		{"DD-AGENT", true},
-		{"nginx", false},
-		{"my-datadog-agent-sidecar", true},
+		{shortName: "datadog-agent", want: true},
+		{shortName: "gcr.io/datadoghq/datadog-agent", want: true},
+		{shortName: "agent", fullName: "gcr.io/datadoghq/agent", want: true},
+		{shortName: "agent", fullName: "datadog/agent", want: true},
+		{shortName: "dd-agent", want: true},
+		{shortName: "DD-AGENT", want: true},
+		{shortName: "cluster-agent", want: true},
+		{shortName: "agent-ddot", want: true},
+		{shortName: "ddot-collector", want: true},
+		{shortName: "registry.datadoghq.com/ddot-collector", want: true},
+		{shortName: "ddot-ebpf", want: true},
+		{shortName: "gcr.io/datadoghq/ddot-ebpf", want: true},
+		{shortName: "dogstatsd", want: true},
+		{shortName: "gcr.io/datadoghq/dogstatsd", want: true},
+		{shortName: "nginx", want: false},
+		{shortName: "vault-agent", fullName: "hashicorp/vault-agent", want: false},
+		{shortName: "consul-agent", fullName: "hashicorp/consul-agent", want: false},
+		{shortName: "travel-agent", fullName: "acme/travel-agent", want: false},
+		{shortName: "dogstatsd-exporter", fullName: "acme/dogstatsd-exporter", want: false},
+		{shortName: "system-probe-monitor", fullName: "acme/system-probe-monitor", want: false},
+		{shortName: "agent", fullName: "mycompany/agent", want: false},
 	}
 	for _, tc := range cases {
 		c := &workloadmeta.Container{
-			Image: workloadmeta.ContainerImage{ShortName: tc.image},
+			Image: workloadmeta.ContainerImage{
+				ShortName: tc.shortName,
+				Name:      tc.fullName,
+			},
 		}
-		assert.Equal(t, tc.want, isAgentContainer(c), "image=%q", tc.image)
+		assert.Equal(t, tc.want, sp.isAgentContainer(c), "shortName=%q fullName=%q", tc.shortName, tc.fullName)
 	}
+}
+
+func TestIsAgentContainer_PodSidecar(t *testing.T) {
+	store := newWMetaMock(t)
+	sp, _ := newTestSourceProvider()
+	sp.wmeta = store
+	sp.selfContainerID = func() (string, error) { return "agent-id", nil }
+
+	// Agent's own DaemonSet pod (no special pod labels required): sibling sidecar is excluded.
+	agentPod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-123",
+		},
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "DaemonSet", Name: "custom-dd-ds"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{
+				ID:    "agent-id",
+				Image: workloadmeta.ContainerImage{ShortName: "custom-build"},
+			},
+			{
+				ID:    "sidecar-id",
+				Image: workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+			},
+		},
+	}
+	store.Set(agentPod)
+
+	cSelf := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "agent-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "custom-build"},
+		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+	}
+	cSidecar := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "sidecar-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+	}
+	store.Set(cSelf)
+	store.Set(cSidecar)
+
+	assert.True(t, sp.isAgentContainer(cSelf), "self container should be excluded even with custom image name")
+	assert.True(t, sp.isAgentContainer(cSidecar), "sidecar in the running Agent's DaemonSet pod should be excluded")
+
+	// Non-DaemonSet pod where Agent itself runs as an injected sidecar (e.g. EKS Fargate):
+	// the app container must still be preserved.
+	fargatePod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-fargate",
+		},
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "ReplicaSet", Name: "checkout-abc"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{ID: "fargate-agent-id", Image: workloadmeta.ContainerImage{ShortName: "agent"}},
+			{ID: "fargate-app-id", Image: workloadmeta.ContainerImage{ShortName: "checkout"}},
+		},
+	}
+	store.Set(fargatePod)
+	cFargateApp := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "fargate-app-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "checkout"},
+		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-fargate"},
+	}
+	store.Set(cFargateApp)
+
+	spFargate, _ := newTestSourceProvider()
+	spFargate.wmeta = store
+	spFargate.selfContainerID = func() (string, error) { return "fargate-agent-id", nil }
+	assert.False(t, spFargate.isAgentContainer(cFargateApp), "app container sharing a non-DaemonSet pod with an Agent sidecar must not be excluded")
+
+	// Unrelated DaemonSet pod on the same node: never excluded.
+	otherDSPod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-other-ds",
+		},
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "DaemonSet", Name: "node-helper"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{ID: "helper-id", Image: workloadmeta.ContainerImage{ShortName: "node-helper"}},
+			{ID: "vault-agent-id", Image: workloadmeta.ContainerImage{ShortName: "vault-agent"}},
+		},
+	}
+	store.Set(otherDSPod)
+	cHelper := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "helper-id"},
+		Image:    workloadmeta.ContainerImage{ShortName: "node-helper"},
+		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-other-ds"},
+	}
+	assert.False(t, sp.isAgentContainer(cHelper), "container in another DaemonSet pod must not be excluded")
 }
 
 func TestHandleSet_AddsRunningContainer(t *testing.T) {

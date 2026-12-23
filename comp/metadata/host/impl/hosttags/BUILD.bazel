@@ -45,6 +45,7 @@ dd_agent_go_test(
         "//pkg/config/mock",
         "//pkg/config/model",
         "//pkg/inventory/systeminfo",
+        "//pkg/util/cache",
         "//pkg/util/cloudproviders",
         "//pkg/util/cloudproviders/azure",
         "//pkg/util/cloudproviders/gce",

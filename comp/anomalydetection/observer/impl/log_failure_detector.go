@@ -116,15 +116,12 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	if slices.Contains(filter.ExcludeNamespaces, LogErrorCountExtractorName) {
 		return out
 	}
-	aggs, n := detectorAggregations(filter.Aggregations)
-	aggs, n = detectorTypeAggregations(metrics.CountType, filter, aggs, n)
-	allowed := false
-	for _, agg := range aggs[:n] {
-		if agg == observer.AggregateAverage {
-			allowed = true
+	if len(filter.MetricAggregations) > 0 {
+		aggs, n := detectorTypeAggregations(metrics.CountType, filter, [3]observer.Aggregate{}, 0)
+		if !slices.Contains(aggs[:n], observer.AggregateSum) {
+			return out
 		}
-	}
-	if !allowed {
+	} else if len(filter.Aggregations) > 0 && !slices.Contains(filter.Aggregations, observer.AggregateSum) {
 		return out
 	}
 	// No model warmup: ready from the first check, so the baseline window
@@ -156,15 +153,15 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		// visible long after it completed. Judge each new bucket by the window
 		// ending at that bucket: late analysis neither drops nor re-reports it,
 		// and zero counts or old buckets cannot renew evidence.
-		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateAverage, d.points)
+		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateSum, d.points)
 		latest, total, ok := d.newestQualifiedBucket(d.points, newAfter)
 		if !ok {
 			continue
 		}
-		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateAverage}
+		ref := observer.QueryHandle{Ref: meta.Ref, Aggregate: observer.AggregateSum}
 		out.Anomalies = append(out.Anomalies, observer.Anomaly{
 			Type:      observer.AnomalyTypeLog,
-			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateAverage},
+			Source:    observer.SeriesDescriptor{Namespace: meta.Namespace, Name: meta.Name, Host: meta.Host, Tags: meta.Tags, Aggregate: observer.AggregateSum},
 			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
 			Evidence: observer.EvidenceFailure, FailureWeight: d.config.FailureWeight,
 			DebugInfo: &observer.AnomalyDebugInfo{

@@ -590,7 +590,7 @@ func TestUnscheduleDanglingConfig(t *testing.T) {
 func TestRemoveConfigDanglingGauge(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	dispatcher := newDispatcher(fakeTagger, nil)
-	gauge := danglingConfigs.WithValues(le.JoinLeaderValue)
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "")
 	initial := gauge.Get()
 
 	config := generateIntegration("dangling-gauge-check")

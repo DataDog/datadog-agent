@@ -49,7 +49,7 @@ dd_agent_go_test(
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/impl",
         "//pkg/clusteragent/admission/common",
-        "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/common/testutil",
         "//pkg/clusteragent/appsec/config",
         "@com_github_prometheus_client_model//go",
         "@com_github_stretchr_testify//assert",

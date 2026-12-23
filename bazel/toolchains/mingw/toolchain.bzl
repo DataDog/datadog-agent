@@ -36,6 +36,7 @@ _TOOL_NAMES = [
 def _impl(ctx):
     gpp_tool = tool(path = "bin/g++.exe")
     gcc_tool = tool(path = "bin/gcc.exe")
+    as_tool = tool(path = "bin/as.exe")
     ar_tool = tool(path = "bin/ar.exe")
 
     tool_paths = [
@@ -91,25 +92,10 @@ def _impl(ctx):
         ],
     )
 
-    archive_param_file_feature = feature(
-        name = "archive_param_file",
-        enabled = True,
-    )
-
-    gcc_quoting_for_param_files_feature = feature(
-        name = "gcc_quoting_for_param_files",
-        enabled = True,
-    )
-
     return [
         cc_common.create_cc_toolchain_config_info(
             ctx = ctx,
-            features = [
-                default_feature,
-                archiver_flags_feature,
-                archive_param_file_feature,
-                gcc_quoting_for_param_files_feature,
-            ],
+            features = [default_feature, archiver_flags_feature],
             toolchain_identifier = "mingw-toolchain",
             host_system_name = "nothing",
             target_system_name = "nothing",
@@ -136,29 +122,26 @@ def _impl(ctx):
                     enabled = True,
                     tools = [gcc_tool],
                 ),
-                # .s files go through gcc so compiler flags (-O2, -g, -D..., -c) are accepted by the driver.
+                # .s files (pure assembly) go straight to as.
                 action_config(
                     action_name = ACTION_NAMES.assemble,
                     enabled = True,
-                    tools = [gcc_tool],
+                    tools = [as_tool],
                 ),
                 # g++ for linking covers both C and C++ link cases.
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_executable,
                     enabled = True,
-                    implies = ["linker_param_file"],
                     tools = [gpp_tool],
                 ),
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_dynamic_library,
                     enabled = True,
-                    implies = ["linker_param_file"],
                     tools = [gpp_tool],
                 ),
                 action_config(
                     action_name = ACTION_NAMES.cpp_link_static_library,
                     enabled = True,
-                    implies = ["linker_param_file"],
                     tools = [ar_tool],
                 ),
             ],
