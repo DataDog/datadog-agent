@@ -6,13 +6,16 @@
 package guiimpl
 
 import (
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,8 +77,13 @@ func Test_guiHTTPFlow(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 
-	var intentToken string
-	t.Run("intent token sets cookie and redirects to index", func(t *testing.T) {
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	// A cookie set by an earlier version, which the browser would still hold.
+	jar.SetCookies(serverURL, []*http.Cookie{{Name: "accessToken", Value: "legacy", Path: "/"}})
+
+	var intentToken, accessToken string
+	t.Run("intent token returns a page storing the access token", func(t *testing.T) {
 		rr := httptest.NewRecorder()
 		g.getIntentToken(rr, httptest.NewRequest(http.MethodGet, "/gui/intent", nil))
 		require.Equal(t, http.StatusOK, rr.Code)
@@ -87,15 +95,62 @@ func Test_guiHTTPFlow(t *testing.T) {
 		defer resp.Body.Close()
 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, "/", resp.Request.URL.Path)
-		cookies := jar.Cookies(resp.Request.URL)
-		require.Len(t, cookies, 1)
+		assert.Equal(t, "/auth", resp.Request.URL.Path)
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		assert.Equal(t, "text/html; charset=utf-8", resp.Header.Get("Content-Type"))
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		match := regexp.MustCompile(`localStorage\.setItem\("accessToken", ("[^"]*")\)`).FindSubmatch(body)
+		require.NotNil(t, match, "page must store the token: %s", body)
+		require.NoError(t, json.Unmarshal(match[1], &accessToken))
+		require.NoError(t, g.auth.ValidateToken(accessToken))
+		assert.Contains(t, string(body), `window.location.replace("/")`)
+
+		cookies := resp.Cookies()
+		require.Len(t, cookies, 1, "only the legacy cookie removal may be set")
 		assert.Equal(t, "accessToken", cookies[0].Name)
-		assert.NotEmpty(t, cookies[0].Value)
+		assert.Empty(t, cookies[0].Value)
+		assert.Equal(t, "/", cookies[0].Path)
+		assert.Less(t, cookies[0].MaxAge, 0)
+		assert.Empty(t, jar.Cookies(serverURL), "legacy cookie must be removed")
 	})
 
+	t.Run("access token in a cookie is rejected", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/agent/ping", nil)
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "accessToken", Value: accessToken})
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	})
+
+	for name, header := range map[string]string{
+		"without scheme": accessToken,
+		"basic scheme":   "Basic " + accessToken,
+		"empty bearer":   "Bearer ",
+	} {
+		t.Run("authorization header "+name+" is rejected", func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, server.URL+"/agent/ping", nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", header)
+
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		})
+	}
+
 	t.Run("authenticated ping returns a number", func(t *testing.T) {
-		resp, err := client.Post(server.URL+"/agent/ping", "", nil)
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/agent/ping", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+
+		resp, err := client.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 
@@ -117,6 +172,7 @@ func Test_guiHTTPFlow(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/agent/ping", nil)
 		require.NoError(t, err)
 		req.Header.Set("Origin", "http://evil.example")
+		req.Header.Set("Authorization", "Bearer "+accessToken)
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
@@ -177,6 +233,7 @@ func Test_guiHTTPFlow(t *testing.T) {
 		before := count()
 		req, err := http.NewRequest(tc.method, server.URL+tc.path, nil)
 		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+accessToken)
 		resp, err := client.Do(req)
 		require.NoError(t, err)
 		resp.Body.Close()
@@ -211,7 +268,7 @@ func Test_getAccessToken_intentTokenExpiry(t *testing.T) {
 		rr := httptest.NewRecorder()
 		g.getAccessToken(rr, req)
 
-		assert.Equal(t, http.StatusFound, rr.Code)
+		assert.Equal(t, http.StatusOK, rr.Code)
 	})
 
 	t.Run("expired token is rejected and consumed", func(t *testing.T) {
