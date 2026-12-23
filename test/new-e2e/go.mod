@@ -27,11 +27,11 @@ require (
 	github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068
 	github.com/DataDog/datadog-go/v5 v5.9.2-0.20261118144720-1114bfec5a3d
 	github.com/DataDog/datadog-operator/api v0.0.0-20261009182314-b5af0bdd655b
-	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.30
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.354.0
-	github.com/aws/aws-sdk-go-v2/service/ecs v1.107.1
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
+	github.com/aws/aws-sdk-go-v2 v1.50.0
+	github.com/aws/aws-sdk-go-v2/config v1.34.0
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.355.0
+	github.com/aws/aws-sdk-go-v2/service/ecs v1.108.0
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0
 	github.com/cenkalti/backoff/v7 v7.0.3
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 	github.com/digitalocean/go-libvirt v0.0.0-20240812180835-9c6c0a310c6c
@@ -127,26 +127,26 @@ require (
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/aws/aws-sdk-go v1.55.8 // indirect
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.11 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.93.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.71.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/eks v1.107.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.17 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 // indirect
+	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.31 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.0 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.14 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.17 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.17 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17 // indirect
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.94.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/eks v1.108.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.29 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.18 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.17 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.17 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.0 // indirect
 	github.com/aws/session-manager-plugin v0.0.0-20241119210807-82dc72922492 // indirect
-	github.com/aws/smithy-go v1.29.0 // indirect
+	github.com/aws/smithy-go v1.30.1 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/bazelbuild/rules_go v0.66.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -223,7 +223,6 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
 	github.com/google/go-tpm v0.9.9-0.20260124013517-8f8f42cba0de // indirect
-	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
 	github.com/gosuri/uitable v0.0.4 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
@@ -239,7 +238,7 @@ require (
 	github.com/jmoiron/sqlx v1.4.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/kr/text v0.2.0 // indirect

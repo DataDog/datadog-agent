@@ -1627,7 +1627,6 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/deployment": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/executor": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/tempfile": ["test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability": ["test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],

@@ -486,6 +486,7 @@ dd_agent_go_test(
         "marshallers_test.go",
         "model_test.go",
         "mount_flags_test.go",
+        "process_ancestors_iterator_test.go",
         "process_cache_entry_unix_test.go",
         "strings_test.go",
         "unmarshallers_fuzz_linux_test.go",

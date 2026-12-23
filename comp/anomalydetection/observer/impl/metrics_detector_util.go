@@ -132,6 +132,7 @@ func reuseScanIndexedValues(dst []scanIndexedValue, size int) []scanIndexedValue
 
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
+	selection.Namespace = filter.Namespace
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
 	if len(filter.MetricTypes) > 0 {
 		selection.MetricTypes = slices.Clone(filter.MetricTypes)

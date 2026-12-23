@@ -116,7 +116,8 @@ type Config struct {
 	// listeners only)
 	LogsExcluded bool `json:"logs_excluded"` // (include in digest: false)
 
-	// PodNamespace is the k8s namespace for the container being monitored if any
+	// PodNamespace is the k8s namespace the config belongs to, if any: the
+	// service namespace, or the template namespace when the service reports none
 	PodNamespace string `json:"pod_namespace"` // (include in digest: false)
 
 	// ImageName is the container image name if any

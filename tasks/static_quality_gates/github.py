@@ -61,7 +61,7 @@ def get_team_members(team_slug: str) -> set[str]:
     Get the GitHub logins of all members of a team.
 
     Args:
-        team_slug: The team's slug (e.g. "agent-build")
+        team_slug: The team's slug (e.g. "agent-devx")
 
     Returns:
         The set of member logins.

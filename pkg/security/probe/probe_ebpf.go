@@ -1271,15 +1271,13 @@ func procfsScript(entry *model.ProcessCacheEntry) string {
 
 // creditScript records the run of script by entry, a process read from procfs,
 // with the usage recorder. The path comes from the arguments of the process,
-// resolved through its root, so it goes to the recorder alone rather than to
-// the rule engine and its discarders, which take the paths the kernel
-// resolves.
+// so it goes to the recorder alone, which resolves it through the root of the
+// process, rather than to the rule engine and its discarders, which take the
+// paths the kernel resolves.
 func (p *EBPFProbe) creditScript(entry *model.ProcessCacheEntry, script string) {
-	if p.Resolvers.UsageRecorder == nil {
-		return
+	if p.Resolvers.UsageRecorder != nil {
+		p.Resolvers.UsageRecorder.RecordScript(&entry.ProcessContext, script)
 	}
-	file := procfs.StatScript(entry.Pid, script)
-	p.Resolvers.UsageRecorder.RecordRun(&entry.ProcessContext, &file)
 }
 
 // newSyntheticUnknownLoaderEntry returns a transient PCE used as the anchor for

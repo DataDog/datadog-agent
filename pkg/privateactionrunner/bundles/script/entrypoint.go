@@ -18,7 +18,6 @@ func NewScript() *Script {
 		actions: map[string]types.Action{
 			"runPredefinedScript":           NewRunPredefinedScriptHandler(),
 			"runPredefinedPowershellScript": NewRunPredefinedPowershellScriptHandler(),
-			"runShellScript":                NewRunShellScriptHandler(),
 			"testConnection":                NewTestConnectionHandler(),
 			"enrichScript":                  NewEnrichScriptHandler(),
 		},

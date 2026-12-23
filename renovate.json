@@ -1,6 +1,6 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit"],
+    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", ":semanticCommits"],
     "description": "No Renovate branch or PR creation from 07:00 to midnight (Europe/Paris), Monday to Friday. Every packageRules schedule must stay inside this window.",
     "timezone": "Europe/Paris",
     "schedule": ["* 0-6 * * 1-5", "* * * * 0,6"],
@@ -292,6 +292,12 @@
         "description": "Release branches: normal updates wait for approval; security fixes do not.",
         "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
         "dependencyDashboardApproval": true
+      },
+      {
+        "description": "Release branches: No security updates for code that is not shipped.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "matchFileNames": ["test/**", "**/testdata/**", "**/mock/**", "**/testutil/**", "**/testutils/**", "internal/anomalydetection/testbench/**"],
+        "enabled": false
       }
     ],
     "customManagers" : [

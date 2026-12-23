@@ -1,0 +1,10 @@
+---
+security:
+  - |
+    Workload Protection now hides the value of a sensitive word that a
+    sensitive flag takes as its value when the flag itself is the value of
+    another sensitive word, as ``abc`` in
+    ``mysql --password --api_key tokenfile abc``. It showed that value. It
+    can also hide the word after two sensitive keys in a row, such as
+    ``--name`` in
+    ``docker service create --secret db_password --secret db_root_password --name mysql``.

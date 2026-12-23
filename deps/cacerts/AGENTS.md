@@ -24,7 +24,7 @@ as our trusted root store. Source: https://curl.se/docs/caextract.html
 default; pass `--write` to edit the file).
 
 There is a cron job that watches curl.se for new dates and alerts
-`#team-agent-build` in Slack
+`#agent-devx-ops` in Slack
 (https://app.datadoghq.com/synthetics/details/pya-ptn-xnv) — that alert is
 the usual trigger for this update. There's no need to rush a release: new
 root certs are phased in gradually, so the old bundle keeps working for a

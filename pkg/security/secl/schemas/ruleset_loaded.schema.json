@@ -15,6 +15,9 @@
                 "$ref": "#/$defs/policy"
             }
         },
+        "filters": {
+            "$ref": "#/$defs/filters"
+        },
         "date": {
             "$ref": "datetime.schema.json"
         }
@@ -152,12 +155,203 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "event_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "approvers": {
+                    "description": "Approvers of the rule by event type",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/$defs/approvers"
+                    }
                 }
             },
             "required": [
                 "id",
                 "status",
                 "expression"
+            ]
+        },
+        "filters": {
+            "description": "In-kernel filtering of the ruleset",
+            "type": "object",
+            "properties": {
+                "approvers": {
+                    "description": "In-kernel filtering by event type",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/$defs/event_type_filter"
+                    }
+                },
+                "discarders": {
+                    "type": "object",
+                    "properties": {
+                        "supported": {
+                            "type": ["array", "null"],
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "invalid": {
+                            "type": ["array", "null"],
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "rule_id": {
+                                        "type": "string"
+                                    },
+                                    "field": {
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "rule_id",
+                                    "field"
+                                ]
+                            }
+                        }
+                    },
+                    "required": [
+                        "supported",
+                        "invalid"
+                    ]
+                },
+                "stats": {
+                    "type": "object",
+                    "properties": {
+                        "per_field_stats": {
+                            "description": "Number of rules approved on each field",
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "required": [
+                        "per_field_stats"
+                    ]
+                }
+            }
+        },
+        "event_type_filter": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "no filter",
+                        "accept",
+                        "deny"
+                    ]
+                },
+                "mode_reason": {
+                    "type": "string",
+                    "enum": [
+                        "approvers",
+                        "rules_without_approvers",
+                        "no_approver_model",
+                        "approvers_disabled",
+                        "kernel_filters_disabled"
+                    ]
+                },
+                "approvers": {
+                    "$ref": "#/$defs/approvers"
+                },
+                "accept_mode_rules": {
+                    "description": "Rules without approvers",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "rule_id": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "rule_id"
+                        ]
+                    }
+                },
+                "approvers_only": {
+                    "description": "Fields with approvers not used to generate discarders",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "report_error": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "mode"
+            ]
+        },
+        "approvers": {
+            "description": "Approvers by field",
+            "type": "object",
+            "additionalProperties": {
+                "type": "array",
+                "items": {
+                    "$ref": "#/$defs/approver"
+                }
+            }
+        },
+        "approver": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": ["string", "number", "object", "array", "boolean", "null"]
+                },
+                "mode": {
+                    "type": "integer"
+                },
+                "test": {
+                    "type": "object",
+                    "properties": {
+                        "of": {
+                            "type": "string"
+                        },
+                        "op": {
+                            "type": "string",
+                            "enum": [
+                                "eq",
+                                "prefix",
+                                "suffix",
+                                "glob",
+                                "any_bit",
+                                "no_bits",
+                                "in_mod_64",
+                                "range"
+                            ]
+                        },
+                        "value": {
+                            "type": ["string", "number", "object", "array", "boolean", "null"]
+                        },
+                        "details": {
+                            "type": "object"
+                        }
+                    },
+                    "required": [
+                        "op",
+                        "value"
+                    ]
+                },
+                "weight": {
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "field",
+                "value",
+                "mode"
             ]
         },
         "action": {
