@@ -126,6 +126,10 @@ nav:
       - Writing tests: dev/test/e2e/write.md
       - Test dependencies: dev/test/e2e/dependency.md
       - Custom AMIs: dev/test/e2e/ami.md
+      - Staging lite:
+        - Intent: dev/test/e2e/staging-lite/intent.md
+        - Design: dev/test/e2e/staging-lite/design.md
+        - Usage: dev/test/e2e/staging-lite/usage.md
       - Performance benchmark:
         - dev/test/e2e/benchmarkeks/index.md
         - How it works: dev/test/e2e/benchmarkeks/how-it-works.md
