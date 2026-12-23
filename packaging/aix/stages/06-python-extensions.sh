@@ -236,7 +236,7 @@ else
     # ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
     log "Pre-installing maturin (required for --no-build-isolation cryptography build)"
     ARFLAGS="" \
-        $PIP install "maturin>=1,<2"
+        $PIP install "maturin==1.16.0"
     log "maturin installed"
 
     # Throwaway pip cache: the default one may hold a wheel built by an older
