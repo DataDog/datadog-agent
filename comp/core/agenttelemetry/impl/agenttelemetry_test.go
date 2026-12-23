@@ -3373,7 +3373,7 @@ func TestDataPlanePreflightModeResultExport(t *testing.T) {
 
 	// No profiles are configured, so the default profiles apply.
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
 	require.True(t, a.enabled)
 	a.start()

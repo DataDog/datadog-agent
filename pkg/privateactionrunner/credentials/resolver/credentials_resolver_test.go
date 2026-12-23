@@ -6,6 +6,7 @@
 package resolver
 
 import (
+	"context"
 	"crypto/hpke"
 	"fmt"
 	"os"
