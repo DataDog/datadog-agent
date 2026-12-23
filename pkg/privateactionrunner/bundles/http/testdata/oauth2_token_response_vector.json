@@ -1,0 +1,7 @@
+{
+  "plaintext_json": "{\"v\":1,\"task_id\":\"00000000-0000-4000-8000-000000000001\",\"status\":200,\"body\":\"{\\\"access_token\\\":\\\"at-test\\\",\\\"refresh_token\\\":\\\"rt-test\\\",\\\"expires_in\\\":300}\"}",
+  "private_key_b64": "akaVm3zVyb8WMCMqkSXA60WWVvyEQA3KhcbPTBS9y7Y=",
+  "public_key_b64": "BN33i7mr7oCWhzL2pznJ7jJl6mIjQA7ew2HJlnNbkkYlAbV7yngMiujAQIZtzloXqtu1yyg/GGEvslfBDt7lAQA=",
+  "sealed_b64": "BLou+ctrfRIG41QCaUrZpEDlPAj6t6TcC2ajrUfJC0hNB3dK0liOcjtP7MnYp8zyEJ5Vq1VhhCljMMFniKx7E5c0c5vukscM7icCvx9R+AkJmBBByfdyF+B3WBFBLbpcdkdi3FCXpR0nzAu/awEAyGGLZu8fpidBTLWP+BJIxCGBel3ECa1k20wJnMS9Mt18045tFm/XzQQ+IX8JxMlgARp+qa+DleUS0X7lHQJMpypjFBnf9noKqzx18VsW9uYCCd2wIf/nLTspUxPLyD9wd/epUSiC8bNG+iyLHAi/mvnsdgUH8JmRzEXCYiOM06M=",
+  "task_id": "00000000-0000-4000-8000-000000000001"
+}

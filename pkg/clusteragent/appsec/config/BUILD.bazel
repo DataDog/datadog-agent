@@ -40,7 +40,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/log/mock",
-        "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/common/testutil",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

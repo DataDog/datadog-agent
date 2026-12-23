@@ -248,10 +248,14 @@ func detectorSelectedAggregate(aggregate observer.Aggregate, requested []observe
 	return detectorAggregations([]observer.Aggregate{aggregate})
 }
 
+func aggregateMask(agg observer.Aggregate) uint8 {
+	return 1 << uint8(agg)
+}
+
 // detectorAggregations returns valid, unique selections in invocation order.
 func detectorAggregations(requested []observer.Aggregate) (values [3]observer.Aggregate, count int) {
 	if len(requested) == 0 {
-		return [3]observer.Aggregate{observer.AggregateAverage, observer.AggregateCount}, 2
+		return [3]observer.Aggregate{observer.AggregateAverage}, 1
 	}
 	var seen uint8
 	for _, agg := range requested {
@@ -291,12 +295,6 @@ type seriesRefLister interface {
 	ListSeriesRefsInto(filter observer.SeriesFilter, dst []observer.SeriesRef) []observer.SeriesRef
 }
 
-// seriesAggregateSupport is an optional policy for series whose stored point
-// representation gives only some aggregations useful semantics.
-type seriesAggregateSupport interface {
-	SupportsAggregate(ref observer.SeriesRef, agg observer.Aggregate) bool
-}
-
 // tailPointReader is implemented by storage that can snapshot a bounded tail
 // without first materializing the whole retained range.
 type tailPointReader interface {
@@ -329,13 +327,6 @@ func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, e
 		appendPoint(series, p)
 	})
 	return meta, dst
-}
-
-func supportsSeriesAggregate(storage observer.StorageReader, ref observer.SeriesRef, agg observer.Aggregate) bool {
-	if support, ok := storage.(seriesAggregateSupport); ok {
-		return support.SupportsAggregate(ref, agg)
-	}
-	return true
 }
 
 func listSeriesRefs(storage observer.StorageReader, filter observer.SeriesFilter, dst []observer.SeriesRef) []observer.SeriesRef {

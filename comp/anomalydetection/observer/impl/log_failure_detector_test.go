@@ -262,9 +262,13 @@ func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
 	}
 	require.NotEmpty(t, want)
 	require.Equal(t, want, got, "preloaded future buckets cannot affect an earlier decision")
+	for _, anomaly := range want {
+		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+	}
 	countOnly := NewLogFailureDetector()
 	require.Empty(t, countOnly.Detect(retained.storage, 129, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateCount}}).Anomalies)
 	require.False(t, countOnly.Ready())
+	require.Empty(t, countOnly.Detect(retained.storage, 129, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}).Anomalies)
 	other := newTimeSeriesStorage()
 	other.Add("application", logErrorCountMetric, 3, 104, nil)
 	other.Add("application", logErrorCountMetric, 3, 109, nil)
