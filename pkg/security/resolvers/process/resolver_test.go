@@ -1774,6 +1774,98 @@ func TestReparentProcfsFallbackRateLimit(t *testing.T) {
 		assert.Nil(t, resolver.entryCache[parentPID])
 		assert.Equal(t, int64(1), resolver.procFallbackLimiterDrop.Load())
 	})
+
+	t.Run("exited-parent-reparenting-throttled-in-tryReparentEntryFromProcfs", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		cmd := exec.Command("sleep", "60")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		childPID := uint32(cmd.Process.Pid)
+		realParentPID := uint32(os.Getpid())
+		require.NotEqual(t, uint32(1), realParentPID)
+
+		// Build: init(1) -> fakeParent(5_000_080) -> child(childPID), with realParentPID absent from cache.
+		const fakeParentPID = 5_000_080
+		init1 := newFakeForkEvent(0, 1, 100, resolver)
+		fakeParent := newFakeForkEvent(1, fakeParentPID, 100, resolver)
+		child := newFakeForkEvent(fakeParentPID, int(childPID), 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(init1, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(fakeParent, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(child, model.CGroupContext{}, nil))
+
+		// Mark fakeParent as exited so TryReparentFromProcfs takes the tryReparentEntryFromProcfs path.
+		resolver.DeleteEntry(fakeParentPID, time.Now())
+
+		// Pre-exhaust the fallback budget for realParentPID (simulating an unreadable shim parent).
+		require.True(t, resolver.procFallbackLimiter.Allow(realParentPID))
+
+		resolver.TryReparentFromProcfs(child.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		assert.Same(t, fakeParent.ProcessCacheEntry, child.ProcessCacheEntry.Ancestor)
+		assert.Nil(t, resolver.entryCache[realParentPID])
+		assert.Equal(t, int64(0), resolver.reparentProcfsResolutionOk.Load())
+		assert.Equal(t, int64(0), resolver.reparentProcfsResolutionFail.Load())
+		assert.Equal(t, int64(1), resolver.procFallbackLimiterDrop.Load())
+		assert.Equal(t, int64(1), resolver.reparentFailedStats[metrics.ReparentCallpathSetProcessContext].Load())
+	})
+
+	t.Run("reused-pid-not-throttled-after-success-or-delete", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+		resolver.procCacheMap = newFakeEBPMap()
+		resolver.pidCacheMap = newFakeEBPMap()
+		resolver.inodeFileMap = newFakeEBPMap()
+
+		cmd := exec.Command("sleep", "60")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		reusedPID := uint32(cmd.Process.Pid)
+		selfPID := os.Getpid()
+		require.NotEqual(t, 1, selfPID)
+
+		// Pre-populate init(1) -> self so procfs resolution of reusedPID stops at self
+		// and does not walk above the test process into host ancestors.
+		init1 := newFakeForkEvent(0, 1, 100, resolver)
+		self := newFakeForkEvent(1, selfPID, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(init1, model.CGroupContext{}, nil))
+		require.NoError(t, resolver.AddForkEntry(self, model.CGroupContext{}, nil))
+
+		// First reparenting resolves reusedPID from procfs and must not leave it throttled.
+		child1 := newFakeForkEvent(int(reusedPID), 5_000_070, 100, resolver)
+		resolver.Lock()
+		resolver.entryCache[child1.ProcessCacheEntry.Pid] = child1.ProcessCacheEntry
+		resolver.Unlock()
+
+		resolver.TryReparentFromProcfs(child1.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		require.NotNil(t, child1.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, reusedPID, child1.ProcessCacheEntry.Ancestor.Pid)
+		assert.Equal(t, int64(1), resolver.reparentProcfsResolutionOk.Load())
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+
+		// Even if another fallback charged the limiter before exit, DeleteEntry clears it.
+		require.True(t, resolver.procFallbackLimiter.Allow(reusedPID))
+		resolver.DeleteEntry(reusedPID, time.Now())
+		assert.Nil(t, resolver.entryCache[reusedPID])
+
+		// A subsequent lookup for the reused PID succeeds without being throttled.
+		child2 := newFakeForkEvent(int(reusedPID), 5_000_071, 100, resolver)
+		resolver.Lock()
+		resolver.entryCache[child2.ProcessCacheEntry.Pid] = child2.ProcessCacheEntry
+		resolver.Unlock()
+
+		resolver.TryReparentFromProcfs(child2.ProcessCacheEntry, metrics.ReparentCallpathSetProcessContext, nil)
+		require.NotNil(t, child2.ProcessCacheEntry.Ancestor)
+		assert.Equal(t, reusedPID, child2.ProcessCacheEntry.Ancestor.Pid)
+		assert.Equal(t, int64(2), resolver.reparentProcfsResolutionOk.Load())
+		assert.Equal(t, int64(0), resolver.procFallbackLimiterDrop.Load())
+	})
 }
 
 // TestAWSSecurityCredentialsScopedToProcess ensures AWS security credentials

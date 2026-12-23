@@ -9,9 +9,11 @@
 package utils
 
 import (
-	"github.com/stretchr/testify/assert"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLimiter_Allow(t *testing.T) {
@@ -81,4 +83,15 @@ func TestLimiter_Allow(t *testing.T) {
 			assert.Equal(t, tt.wantStats, stats)
 		})
 	}
+}
+
+func TestLimiter_Remove(t *testing.T) {
+	limiter, err := NewLimiter[uint32](4, 1, time.Minute)
+	require.NoError(t, err)
+
+	assert.True(t, limiter.Allow(42))
+	assert.False(t, limiter.Allow(42))
+
+	limiter.Remove(42)
+	assert.True(t, limiter.Allow(42))
 }

@@ -228,6 +228,7 @@ func (p *EBPFResolver) reparentTo(entry *model.ProcessCacheEntry, newPPid uint32
 	if newParent == nil && p.allowProcFallback(newPPid) {
 		newParent = p.resolveFromProcfs(newPPid, 0, procResolveMaxDepth, newEntryCb)
 		if newParent != nil {
+			p.clearProcFallbackLimit(newPPid)
 			p.reparentProcfsResolutionOk.Inc()
 		} else {
 			p.reparentProcfsResolutionFail.Inc()
@@ -1073,6 +1074,7 @@ func (p *EBPFResolver) deleteEntry(pid uint32, exitTime time.Time) {
 
 	markExecChainExited(entry, exitTime)
 	delete(p.entryCache, entry.Pid)
+	p.clearProcFallbackLimit(entry.Pid)
 }
 
 // DeleteEntry tries to delete an entry in the process cache
@@ -1336,6 +1338,15 @@ func (p *EBPFResolver) allowProcFallback(pid uint32) bool {
 	return false
 }
 
+// clearProcFallbackLimit removes pid from procFallbackLimiter so a successful
+// parent lookup or subsequent PID reuse after exit is not throttled.
+// Must be called with the lock held.
+func (p *EBPFResolver) clearProcFallbackLimit(pid uint32) {
+	if p.procFallbackLimiter != nil {
+		p.procFallbackLimiter.Remove(pid)
+	}
+}
+
 // ResolveFromProcfs resolves the entry from procfs
 func (p *EBPFResolver) ResolveFromProcfs(pid uint32, inode uint64, newEntryCb func(*model.ProcessCacheEntry, error)) *model.ProcessCacheEntry {
 	p.Lock()
@@ -1375,7 +1386,9 @@ func (p *EBPFResolver) resolveFromProcfs(pid uint32, inode uint64, maxDepth int,
 	if maxDepth > 1 && ppid != 0 && p.entryCache[ppid] == nil && p.allowProcFallback(ppid) {
 		// do not use the inode from the pid context on the parent
 		// it may be a different process
-		p.resolveFromProcfs(ppid, 0, maxDepth-1, newEntryCb)
+		if p.resolveFromProcfs(ppid, 0, maxDepth-1, newEntryCb) != nil {
+			p.clearProcFallbackLimit(ppid)
+		}
 	}
 
 	return p.newEntryFromProcfs(proc, filledProc, inode, model.ProcessCacheEntryFromProcFS, newEntryCb)

@@ -100,3 +100,8 @@ func (l *Limiter[K]) Count(k K) {
 		l.init(k)
 	}
 }
+
+// Remove deletes the key from the limiter cache so future attempts are not throttled by prior state
+func (l *Limiter[K]) Remove(k K) {
+	l.cache.Remove(k)
+}
