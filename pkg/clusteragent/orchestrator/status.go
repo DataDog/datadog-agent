@@ -32,17 +32,18 @@ import (
 )
 
 type stats struct {
-	// Resource is the node type of the existing pipeline, or the resource of the dedicated manifest pipeline.
+	orchestrator.CheckStats
+	NodeType  string
+	TotalHits int64
+	TotalMiss int64
+}
+
+// resourceStats holds the statistics of the last run of a resource of the dedicated manifest pipeline. It has its own
+// status key so that CacheInformation keeps the existing pipeline's JSON fields.
+type resourceStats struct {
 	Resource  string
 	CacheHits int
 	CacheMiss int
-	// Total holds the totals since the agent started, which only the existing pipeline counts.
-	Total *totals
-}
-
-type totals struct {
-	Hits int64
-	Miss int64
 }
 
 // GetStatus returns status info for the orchestrator explorer.
@@ -149,27 +150,30 @@ func setCacheInformationDCAMode(status map[string]interface{}) {
 	cacheMiss := make(map[string]int64)
 	json.Unmarshal(cacheMissJSON, &cacheMiss) //nolint:errcheck
 	status["CacheMiss"] = cacheMiss
-	cacheStats := make(map[string]stats)
-
 	// get cache efficiency, which the dedicated manifest pipeline records per resource when it runs
 	if orchcfg.ManifestPipelineEnabled() {
+		resources := make(map[string]resourceStats)
 		for _, s := range orchestrator.Stats() {
 			if s.LastRun != nil {
-				cacheStats[s.Resource] = stats{Resource: s.Resource, CacheHits: s.LastRun.CacheHits, CacheMiss: s.LastRun.CacheMiss}
+				resources[s.Resource] = resourceStats{Resource: s.Resource, CacheHits: s.LastRun.CacheHits, CacheMiss: s.LastRun.CacheMiss}
 			}
 		}
-		status["CacheInformation"] = cacheStats
+		status["ResourceCacheInformation"] = resources
 		return
 	}
+	cacheStats := make(map[string]stats)
 	for _, node := range pkgorchestratormodel.NodeTypes() {
 		if value, found := orchestrator.KubernetesResourceCache.Get(orchestrator.BuildStatsKey(node)); found {
 			orcStats := value.(orchestrator.CheckStats)
-			cacheStats[node.String()+"sStats"] = stats{
-				Resource:  orcStats.String(),
-				CacheHits: orcStats.CacheHits,
-				CacheMiss: orcStats.CacheMiss,
-				Total:     &totals{Hits: cacheHits[orcStats.String()], Miss: cacheMiss[orcStats.String()]},
+			totalMiss := cacheMiss[orcStats.String()]
+			totalHit := cacheHits[orcStats.String()]
+			s := stats{
+				CheckStats: orcStats,
+				NodeType:   orcStats.String(),
+				TotalHits:  totalHit,
+				TotalMiss:  totalMiss,
 			}
+			cacheStats[node.String()+"sStats"] = s
 		}
 	}
 	status["CacheInformation"] = cacheStats

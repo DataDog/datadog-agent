@@ -52,8 +52,12 @@
   ===========
     Elements in the cache: {{.CacheNumber}}
 {{range $index, $element := .CacheInformation}}
+    {{ $element.NodeType }}
+      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}}) | Total: (Hits: {{$element.TotalHits}} Miss: {{$element.TotalMiss}})
+{{end}}
+{{- range $index, $element := .ResourceCacheInformation}}
     {{ $element.Resource }}
-      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}}){{with $element.Total}} | Total: (Hits: {{.Hits}} Miss: {{.Miss}}){{end}}
+      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}})
 {{end}}
 {{- if .SkippedResources }}
   =================
