@@ -1914,8 +1914,14 @@ type KubernetesPod struct {
 	RuntimeClass               string                   `protobuf:"bytes,14,opt,name=runtimeClass,proto3" json:"runtimeClass,omitempty"`
 	EphemeralContainers        []*OrchestratorContainer `protobuf:"bytes,15,rep,name=ephemeralContainers,proto3" json:"ephemeralContainers,omitempty"`
 	SecurityContext            *PodSecurityContext      `protobuf:"bytes,16,opt,name=securityContext,proto3" json:"securityContext,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// host namespace fields are only set for pods collected on the node
+	HostNetwork bool `protobuf:"varint,17,opt,name=hostNetwork,proto3" json:"hostNetwork,omitempty"`
+	HostPID     bool `protobuf:"varint,18,opt,name=hostPID,proto3" json:"hostPID,omitempty"`
+	HostIPC     bool `protobuf:"varint,19,opt,name=hostIPC,proto3" json:"hostIPC,omitempty"`
+	// unset when spec.hostUsers is unset, which Kubernetes reads as true
+	HostUsers     *bool `protobuf:"varint,20,opt,name=hostUsers,proto3,oneof" json:"hostUsers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KubernetesPod) Reset() {
@@ -2058,6 +2064,34 @@ func (x *KubernetesPod) GetSecurityContext() *PodSecurityContext {
 		return x.SecurityContext
 	}
 	return nil
+}
+
+func (x *KubernetesPod) GetHostNetwork() bool {
+	if x != nil {
+		return x.HostNetwork
+	}
+	return false
+}
+
+func (x *KubernetesPod) GetHostPID() bool {
+	if x != nil {
+		return x.HostPID
+	}
+	return false
+}
+
+func (x *KubernetesPod) GetHostIPC() bool {
+	if x != nil {
+		return x.HostIPC
+	}
+	return false
+}
+
+func (x *KubernetesPod) GetHostUsers() bool {
+	if x != nil && x.HostUsers != nil {
+		return *x.HostUsers
+	}
+	return false
 }
 
 type ECSTask struct {
@@ -3013,7 +3047,7 @@ const file_datadog_workloadmeta_workloadmeta_proto_rawDesc = "" +
 	"\x15OrchestratorContainer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12:\n" +
-	"\x05image\x18\x03 \x01(\v2$.datadog.workloadmeta.ContainerImageR\x05image\"\xde\a\n" +
+	"\x05image\x18\x03 \x01(\v2$.datadog.workloadmeta.ContainerImageR\x05image\"\xe5\b\n" +
 	"\rKubernetesPod\x12F\n" +
 	"\bentityId\x18\x01 \x01(\v2*.datadog.workloadmeta.WorkloadmetaEntityIdR\bentityId\x12@\n" +
 	"\n" +
@@ -3035,10 +3069,16 @@ const file_datadog_workloadmeta_workloadmeta_proto_rawDesc = "" +
 	"\x0eInitContainers\x18\r \x03(\v2+.datadog.workloadmeta.OrchestratorContainerR\x0eInitContainers\x12\"\n" +
 	"\fruntimeClass\x18\x0e \x01(\tR\fruntimeClass\x12]\n" +
 	"\x13ephemeralContainers\x18\x0f \x03(\v2+.datadog.workloadmeta.OrchestratorContainerR\x13ephemeralContainers\x12R\n" +
-	"\x0fsecurityContext\x18\x10 \x01(\v2(.datadog.workloadmeta.PodSecurityContextR\x0fsecurityContext\x1aB\n" +
+	"\x0fsecurityContext\x18\x10 \x01(\v2(.datadog.workloadmeta.PodSecurityContextR\x0fsecurityContext\x12 \n" +
+	"\vhostNetwork\x18\x11 \x01(\bR\vhostNetwork\x12\x18\n" +
+	"\ahostPID\x18\x12 \x01(\bR\ahostPID\x12\x18\n" +
+	"\ahostIPC\x18\x13 \x01(\bR\ahostIPC\x12!\n" +
+	"\thostUsers\x18\x14 \x01(\bH\x00R\thostUsers\x88\x01\x01\x1aB\n" +
 	"\x14NamespaceLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x91\x06\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\f\n" +
+	"\n" +
+	"_hostUsers\"\x91\x06\n" +
 	"\aECSTask\x12F\n" +
 	"\bentityId\x18\x01 \x01(\v2*.datadog.workloadmeta.WorkloadmetaEntityIdR\bentityId\x12@\n" +
 	"\n" +
@@ -3307,6 +3347,7 @@ func file_datadog_workloadmeta_workloadmeta_proto_init() {
 	file_datadog_workloadmeta_workloadmeta_proto_msgTypes[11].OneofWrappers = []any{}
 	file_datadog_workloadmeta_workloadmeta_proto_msgTypes[14].OneofWrappers = []any{}
 	file_datadog_workloadmeta_workloadmeta_proto_msgTypes[16].OneofWrappers = []any{}
+	file_datadog_workloadmeta_workloadmeta_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

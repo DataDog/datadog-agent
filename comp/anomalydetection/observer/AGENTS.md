@@ -40,10 +40,11 @@ and the testbench use the same engine.
 | `def/component.go` | Component interface (GetHandle, DumpMetrics, SubscribeSeverityEvents) |
 | `def/types.go` | Handle, View types, Detector, Correlator, StorageReader, Anomaly, CorrelatorEvent, etc. |
 | `impl/engine.go` | Pipeline orchestration: ingest, advance, detect, correlate, replay |
-| `impl/storage.go` | In-memory bucketed time-series storage (1s buckets, read-time aggregation) |
+| `impl/storage.go` | In-memory append-only time-series storage (1s buckets, write-time folding) |
 | `impl/scheduler.go` | Scheduling policy: when to advance analysis |
 | `impl/observer.go` | Fx component: lifecycle, channel loop, handle creation, log tap |
 | `impl/component_catalog.go` | Registry of all detectors, correlators, extractors |
+| `impl/effective_config.go` | Resolved post-normalization `EffectiveObserverConfig` snapshot for testbench introspection |
 | `impl/agent_logs.go` | Agent internal log tap (source: `agent_logs`) |
 | `impl/log_pattern_extractor.go` | Log → virtual metrics via pattern clustering |
 | `impl/log_metrics_extractor.go` | Log → virtual metrics: bounded fuzzy pattern counts (`log.pattern.<id>.count`) at 0.6, plus JSON numeric fields |
@@ -100,9 +101,11 @@ shared storage series budget remains separate.
 `anomaly_detection.detectors.log_metrics_extractor` separately configures the
 shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
 (default 0.6) within each source/service/env/host group. Internal limits are 3,000
-patterns globally, 1,024 per group and 256 groups. Patterns expire on the next
-ingested log after four hours of data-time inactivity. Evictions clear the
-associated storage, detector and bucketizer state.
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
 The log metrics extractor's pattern-count gauge is separate from the log pattern
 extractor's gauge. Both extractors remain enabled by default.
 
@@ -117,6 +120,7 @@ anomaly_detection:
     window: 30s
     anomaly_reordering_window: 0s
     late_anomaly_behavior: clamp # or ignore
+    scoring_algorithm: max_weight_saturation # or mean_saturation
     low_threshold: 0.030
     high_threshold: 0.060
     output:
@@ -190,11 +194,13 @@ logs chronologically through the same scheduler as streaming. Pre-extracting all
 logs can evict earlier patterns before detection; analyzing metrics separately
 can make baseline qualification remove data before the actual replay.
 
-### Read-time aggregation
+### Single-value append-only storage
 
-Storage keeps sum/count summary stats per 1-second bucket.
-Aggregation kind (avg, sum, count) is chosen when reading, not when
-writing. Detectors can pick any aggregation without re-ingesting data.
+Storage keeps one folded value per 1-second bucket (`sum` for counter types,
+`avg` via latest-bucket sum/count for gauge, rate, and unknown types).
+Storage is append-only: writes older than a series' latest bucket are dropped
+so historical buckets never mutate (only eviction and retention trimming remove
+old points) and detectors can keep incremental computed state safely.
 
 With log time buckets enabled, completed log-count intervals are logical points:
 storage keeps nonzero counts and compact interval spans, generating zeros during
@@ -272,22 +278,29 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
-(`enabled: false` by default; testbench params use `linear`). When enabled,
-`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
-(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
-overrides (`warmup_points`, `residual_window`).
+(`enabled: true` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route by default to a `LinearPipeline` wrapping slope
+`ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
+with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
+overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
+(`warmup_points`, `residual_window`) selects `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
-`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
-submissions rather than event values. Other types remain unrouted.
+the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
+`CountType`, `CounterType`, and `MonotonicCountType` (sum). Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
 
-With the pipeline enabled, storage converts `MonotonicCount` to increments before
-bucketing. First readings and resets seed a baseline without a point; unchanged
-totals emit zero. Conversion state belongs to the series, survives analysis resets,
-and is removed on eviction. Older readings cannot rewind it. Unequal reporting
-intervals and DogStatsD sampling probabilities are not corrected.
+With the pipeline enabled, storage converts `MonotonicCount` to increments and
+`Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before
+bucketing. First readings, resets, and same-second `Rate` readings (`dt == 0`)
+seed or update the reference without a point; unchanged totals emit zero.
+Conversion state belongs to the series, survives analysis resets, and is removed
+on eviction. Older readings cannot rewind it. Unequal reporting intervals for
+non-`Rate` counters and DogStatsD sampling probabilities are not corrected.
 
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
@@ -324,6 +337,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 `metricDropHandle` so external metrics are dropped at the edge. `ObserveLog`
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
+
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
 
 ### Tag ownership and host identity
 
@@ -394,6 +414,22 @@ in `AnomalyDebugInfo`; output consumers call `observer/def.FormatAnomaly` only
 after deciding to render text. The dedup key uses the source ref, aggregate,
 detector name, and timestamp. Do not format text in detection,
 scoring, or deduplication.
+
+### Effective configuration
+
+`DebugView.GetEffectiveConfig()` (`impl/effective_config.go`) snapshots the
+resolved, post-normalization observer configuration for testbench
+reproducibility.
+
+- Catalog components with tunable parameters must implement `effectiveConfig() any`.
+- New top-level engine/pipeline/subsystem configs (outside the catalog) must be
+  wired into `EffectiveObserverConfig` and `buildEffectiveObserverConfig`.
+- Changes to `StablePipelineConfig` or `LinearPipelineConfig` must update their
+  `effectiveConfig()` methods and round-trip tests in `impl/effective_config_test.go`.
+- Keep `EffectiveConfig`, `TestbenchParamsFile`, and `ReplayParams` in
+  `internal/anomalydetection/testbench/bench/params.go` in sync with
+  `EffectiveObserverConfig` (enforced by `TestEffectiveConfig_ObserverSchemaParity`)
+  so headless `effective_config` output round-trips through `--config`.
 
 ## Common Pitfalls
 

@@ -62,6 +62,8 @@ type TukeyBiweightDetector struct {
 	cachedGen    uint64
 }
 
+func (d *TukeyBiweightDetector) effectiveConfig() any { return d.config }
+
 // TukeyBiweightConfig contains construction-time statistical parameters.
 type TukeyBiweightConfig struct {
 	// WindowSize bounds the IRLS window (default: 80).
@@ -190,9 +192,6 @@ func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime 
 
 		seriesAggregations, seriesCount := detectorTypeAggregations(meta.MetricType, filter, aggregations, numAggregations)
 		for _, agg := range seriesAggregations[:seriesCount] {
-			if !supportsSeriesAggregate(storage, meta.Ref, agg) {
-				continue
-			}
 			sk := tbStateKey{ref: meta.Ref, agg: agg}
 
 			state, exists := d.series[sk]
@@ -322,7 +321,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	// weighted mean. Break early on convergence.
 	for iter := 0; iter < d.config.IRLSIterations; iter++ {
 		num, den := 0.0, 0.0
-		for j := 0; j < n; j++ {
+		for j := range n {
 			u := (xs[j] - mu) / (c * sigma)
 			if math.Abs(u) >= 1.0 {
 				continue
@@ -346,7 +345,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	// (d) Recompute sigma from the biweight-weighted residuals. Same trimming
 	// rule as the mu update so points beyond c·sigma still contribute zero.
 	s2num, s2den := 0.0, 0.0
-	for j := 0; j < n; j++ {
+	for j := range n {
 		u := (xs[j] - mu) / (c * sigma)
 		if math.Abs(u) >= 1.0 {
 			continue

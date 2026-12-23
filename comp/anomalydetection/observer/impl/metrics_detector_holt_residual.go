@@ -120,6 +120,8 @@ type HoltResidualDetector struct {
 	scratch []float64
 }
 
+func (d *HoltResidualDetector) effectiveConfig() any { return d.config }
+
 // HoltResidualConfig contains construction-time statistical parameters.
 type HoltResidualConfig struct {
 	// Alpha is the level smoothing factor (0..1). Higher = more reactive.
@@ -238,9 +240,6 @@ func (d *HoltResidualDetector) Detect(storage observer.StorageReader, dataTime i
 
 		for _, agg := range aggregations[:numAggregations] {
 			if !d.selection.allows(i, agg) {
-				continue
-			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
 			sk := holtStateKey{ref: ref, agg: agg}

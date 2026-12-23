@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    SNMP traps rejected for an unknown community string no longer tag the
+    ``datadog.snmp_traps.received`` and ``datadog.snmp_traps.invalid_packet``
+    metrics with ``snmp_device``. This keeps the number of metric contexts
+    fixed when traps arrive from many source addresses. Accepted traps keep
+    the ``snmp_device`` tag.

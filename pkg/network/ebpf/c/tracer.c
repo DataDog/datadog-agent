@@ -51,6 +51,24 @@ int socket__classifier_tls_hello_continuation(struct __sk_buff *skb) {
     return 0;
 }
 
+SEC("socket/classifier_quic")
+int socket__classifier_quic(struct __sk_buff *skb) {
+    quic_copy_initials(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_server_hello_continuation")
+int socket__classifier_tls_server_hello_continuation(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_server_hello_continuation(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_client_hello_groups")
+int socket__classifier_tls_client_hello_groups(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_client_hello_groups(skb);
+    return 0;
+}
+
 SEC("socket/classifier_queues")
 int socket__classifier_queues(struct __sk_buff *skb) {
     protocol_classifier_entrypoint_queues(skb);

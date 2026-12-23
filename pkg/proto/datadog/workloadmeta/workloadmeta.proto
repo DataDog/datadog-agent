@@ -223,6 +223,12 @@ message KubernetesPod {
   string runtimeClass = 14;
   repeated OrchestratorContainer ephemeralContainers = 15;
   PodSecurityContext securityContext = 16;
+  // host namespace fields are only set for pods collected on the node
+  bool hostNetwork = 17;
+  bool hostPID = 18;
+  bool hostIPC = 19;
+  // unset when spec.hostUsers is unset, which Kubernetes reads as true
+  optional bool hostUsers = 20;
 }
 
 enum ECSLaunchType {

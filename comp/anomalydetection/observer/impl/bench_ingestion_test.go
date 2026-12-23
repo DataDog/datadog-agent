@@ -26,7 +26,7 @@ func buildSyntheticStorage(numSeries, numSeconds int) *timeSeriesStorage {
 	rng := rand.New(rand.NewSource(42))
 	storage := newTimeSeriesStorage()
 	for sec := int64(0); sec < int64(numSeconds); sec++ {
-		for s := 0; s < numSeries; s++ {
+		for s := range numSeries {
 			name := fmt.Sprintf("metric_%d", s)
 			value := 100.0 + rng.Float64()*10
 			if sec > int64(numSeconds*2/3) {
@@ -41,11 +41,10 @@ func buildSyntheticStorage(numSeries, numSeconds int) *timeSeriesStorage {
 // BenchmarkIngestion_SeriesCount ramps the number of series, measuring raw write cost.
 func BenchmarkIngestion_SeriesCount(b *testing.B) {
 	for _, numSeries := range []int{50, 200, 500, 2000} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			rng := rand.New(rand.NewSource(42))
 			obs := make([]*metricObs, numSeries)
-			for s := 0; s < numSeries; s++ {
+			for s := range numSeries {
 				obs[s] = &metricObs{
 					name:      fmt.Sprintf("metric_%d", s),
 					value:     100.0 + rng.Float64()*10,
@@ -123,35 +122,38 @@ func BenchmarkMetricFilterV1RulesCompositeSegments(b *testing.B) {
 }
 
 // BenchmarkStorage_BucketCounts measures the allocation cost of retaining a
-// 30-second window when buckets contain either one sample (the common metric
-// path) or repeated same-second samples that require explicit counts.
+// 30-second window for gauge and counter same-second merges without count slices.
 func BenchmarkStorage_BucketCounts(b *testing.B) {
 	const (
 		numSeries  = 200
 		numSeconds = 30
 	)
 	names := make([]string, numSeries)
+	keys := make([]uint64, numSeries)
 	for i := range names {
 		names[i] = fmt.Sprintf("metric_%d", i)
+		keys[i] = storageKeyForCompositeIdentity("ns", names[i], "", tagset.CompositeTags{})
 	}
 
-	for _, samplesPerBucket := range []int{1, 4} {
-		b.Run(fmt.Sprintf("samples=%d", samplesPerBucket), func(b *testing.B) {
-			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
-				storage := newTimeSeriesStorageWith(StorageConfig{PointRetentionSecs: numSeconds})
-				for sec := int64(0); sec < numSeconds; sec++ {
-					for series, name := range names {
-						for sample := 0; sample < samplesPerBucket; sample++ {
-							storage.Add("ns", name, float64(series+sample), sec, nil)
+	for _, metricType := range []metrics.MetricType{metrics.GaugeType, metrics.CountType} {
+		for _, samplesPerBucket := range []int{1, 4} {
+			b.Run(fmt.Sprintf("type=%s/samples=%d", metricType.String(), samplesPerBucket), func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					storage := newTimeSeriesStorageWith(StorageConfig{PointRetentionSecs: numSeconds})
+					for sec := range int64(numSeconds) {
+						for series, name := range names {
+							for sample := range samplesPerBucket {
+								storage.AddWithKeyAndHostComposite("ns", name, "", float64(series+sample), sec, tagset.CompositeTags{}, keys[series], metricType)
+							}
 						}
 					}
+					if got := storage.TotalSeriesCount(); got != numSeries {
+						b.Fatalf("series count = %d, want %d", got, numSeries)
+					}
 				}
-				if got := storage.TotalSeriesCount(); got != numSeries {
-					b.Fatalf("series count = %d, want %d", got, numSeries)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -189,6 +191,7 @@ func BenchmarkHandleObserveMetricV1RulesParallelRejectedMetric(b *testing.B) {
 		filter:    newV1MetricFilter(b),
 		telemetry: newObserverTelemetry(telemetryComp),
 	}
+	h.initTelemetryHandles()
 	sample := highLoadMetric("kubernetes.pod.count")
 	contextKey := testContextKeyFor(sample)
 	if h.observeMetricAndReportDrop(sample, contextKey) {
@@ -234,7 +237,6 @@ func rejectedMetricNameForIteration(_ rejectedMetricTelemetryCase, iteration int
 
 func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 	for _, tc := range rejectedMetricTelemetryCases() {
-		tc := tc
 		b.Run(tc.name, func(b *testing.B) {
 			var telemetryComp telemetry.Component
 			withTelemetry := tc.name != "warm_handle_source/alternate_sources_no_telemetry"
@@ -248,6 +250,7 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 			}
 			if withTelemetry {
 				h.telemetry = newObserverTelemetry(telemetryComp)
+				h.initTelemetryHandles()
 			}
 			checkSample := highLoadMetric("kubernetes.pod.count")
 			agentSample := highLoadMetric("datadog.agent.running")
@@ -611,5 +614,35 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
+	})
+}
+
+func BenchmarkAcceptedMetricTelemetry(b *testing.B) {
+	b.Run("direct_inc", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		tel.recordMetricAcceptedDirect("dogstatsd")
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tel.recordMetricAcceptedDirect("dogstatsd")
+		}
+	})
+
+	b.Run("batched_1024", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.flush(tel)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			pending.add("dogstatsd")
+			if i&1023 == 1023 {
+				pending.flush(tel)
+			}
+		}
+		pending.flush(tel)
 	})
 }

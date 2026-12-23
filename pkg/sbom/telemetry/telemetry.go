@@ -61,9 +61,31 @@ var (
 	SBOMExportSize = telemetryimpl.GetCompatComponent().NewHistogramWithOpts(
 		Subsystem,
 		"export_size",
-		[]string{"source", "scan_ref"},
+		[]string{"source"},
 		"Size of the archive written on disk",
 		[]float64{10_000_000, 50_000_000, 100_000_000, 200_000_000, 400_000_000, 600_000_000, 800_000_000, 1_000_000_000, 1_500_000_000},
+		commonOpts,
+	)
+
+	// SBOMUsageIndexSize is the size in bytes of the usage index of each SBOM,
+	// which runtime usage enrichment builds with its scan.
+	SBOMUsageIndexSize = telemetryimpl.GetCompatComponent().NewHistogramWithOpts(
+		Subsystem,
+		"usage_index_size",
+		[]string{},
+		"Size in bytes of the usage index of an SBOM",
+		[]float64{10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000},
+		commonOpts,
+	)
+
+	// SBOMUsageReports counts the reports of the files that ran that the
+	// core agent receives from system-probe, by the kind of the message and
+	// whether the core agent took the report.
+	SBOMUsageReports = telemetryimpl.GetCompatComponent().NewCounterWithOpts(
+		Subsystem,
+		"usage_reports",
+		[]string{"kind", "status"},
+		"Number of usage reports received from system-probe by (kind, status)",
 		commonOpts,
 	)
 

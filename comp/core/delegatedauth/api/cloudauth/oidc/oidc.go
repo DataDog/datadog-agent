@@ -9,8 +9,12 @@ package oidc
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"path/filepath"
 	"time"
+
+	oidctoken "github.com/DataDog/datadog-api-client-go/v2/auth/oidc/token"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
@@ -45,4 +49,27 @@ func (a *OIDCAuth) GenerateAuthProof(ctx context.Context, _ pkgconfigmodel.Reade
 		return "", errors.New("missing delegated auth configuration")
 	}
 	return proof(a.tokenFile, config.OrgUUID, a.now())
+}
+
+func proof(tokenFile, orgUUID string, now time.Time) (string, error) {
+	if orgUUID == "" {
+		return "", errors.New("missing org UUID in delegated token configuration")
+	}
+	content, err := oidctoken.ReadFile(tokenFile)
+	if err != nil {
+		// The path can contain the org UUID, which must stay out of logs and flares.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = fmt.Errorf("reading the workload token file set by delegated_auth.oidc.token_file: %w", pathErr.Err)
+		}
+		return "", err
+	}
+	token, err := oidctoken.Normalize(string(content))
+	if err != nil {
+		return "", err
+	}
+	if err := oidctoken.CheckDatadogScoped(token, orgUUID, now); err != nil {
+		return "", err
+	}
+	return common.OIDCProofPrefix + token, nil
 }

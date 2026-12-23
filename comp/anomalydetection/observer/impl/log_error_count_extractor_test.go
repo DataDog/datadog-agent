@@ -81,8 +81,6 @@ func TestLogErrorCountPoolsPatternsBeforeFirstError(t *testing.T) {
 	require.Equal(t, []observerdef.Point{{Timestamp: 114, Value: 2}}, series.Points)
 	meta := e.storage.ListSeries(observerdef.WorkloadSeriesFilter())
 	require.Len(t, meta, 1)
-	require.True(t, e.storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateAverage))
-	require.False(t, e.storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateCount))
 }
 
 func TestLogErrorCountMissingIntervalsAndServiceIsolation(t *testing.T) {
@@ -122,14 +120,15 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 	tel := newObserverTelemetry(telComp)
 	e.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
 	// Non-error logs take no pending state, so they cannot crowd out errors.
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "info", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:quiet%d", i)}})
 	}
 	require.Empty(t, e.errorCounts.series)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:s%d", i)}})
 	}
 	require.Len(t, e.errorCounts.series, 256)
+	tel.flushEngine()
 	require.Equal(t, 44.0, observerMetric(t, telComp, telemetryErrorCountCapacityDropped, nil).GetCounter().GetValue())
 	for sec := int64(105); sec < 200; sec += 5 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: sec * 1000, tags: []string{"service:s0"}})
