@@ -42,6 +42,7 @@ go_library(
         "getsketch.go",
         "getsketchnames.go",
         "gettraces.go",
+        "metadatalimit.go",
         "override.go",
         "rc.go",
         "rcadd.go",

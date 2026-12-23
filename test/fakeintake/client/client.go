@@ -46,6 +46,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -670,6 +671,39 @@ func (c *Client) ConfigureOverride(override api.ResponseOverride) error {
 		return fmt.Errorf("error code %v", resp.StatusCode)
 	}
 	return nil
+}
+
+// ConfigureMetadataLimit sets the metadata size limits the fakeintake advertises and applies on
+// an endpoint, and resets the endpoint's stats. See api.MetadataLimit.
+func (c *Client) ConfigureMetadataLimit(limit api.MetadataLimit) error {
+	buf := new(bytes.Buffer)
+	if err := json.NewEncoder(buf).Encode(limit); err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Post(c.fakeIntakeURL+"/fakeintake/configure/metadatalimit", "application/json", buf)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("error code %v", resp.StatusCode)
+	}
+	return nil
+}
+
+// GetMetadataLimitStats returns the stats of the metadata limit configured on an endpoint.
+func (c *Client) GetMetadataLimitStats(endpoint string) (api.MetadataLimitStats, error) {
+	var stats api.MetadataLimitStats
+	resp, err := c.httpClient.Get(c.fakeIntakeURL + "/fakeintake/metadatalimit/stats?endpoint=" + url.QueryEscape(endpoint))
+	if err != nil {
+		return stats, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return stats, fmt.Errorf("error code %v", resp.StatusCode)
+	}
+	err = json.NewDecoder(resp.Body).Decode(&stats)
+	return stats, err
 }
 
 // GetLastAPIKey returns the last apiKey sent with a payload to the intake

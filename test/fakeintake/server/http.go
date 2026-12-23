@@ -16,11 +16,15 @@ type httpResponse struct {
 	statusCode  int
 	data        interface{}
 	body        []byte
+	headers     map[string]string
 }
 
 func writeHTTPResponse(w http.ResponseWriter, response httpResponse) {
 	if response.contentType != "" {
 		w.Header().Set("Content-Type", response.contentType)
+	}
+	for k, v := range response.headers {
+		w.Header().Set(k, v)
 	}
 	w.WriteHeader(response.statusCode)
 	if len(response.body) > 0 {
