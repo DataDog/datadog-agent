@@ -18,20 +18,16 @@ filegroup(
 )
 """
 
-def _license_name(name):
-    # Simplified URL-encoding for the name based on what omnibus did
-    return "THIRD-PARTY-" + name.replace(" ", "%20")
-
 def _third_party_licenses_repository_impl(repo_ctx):
     content = repo_ctx.read(repo_ctx.attr.manifest)
     names = [line for line in content.splitlines() if line]
 
-    to_download = {}
     files = []
     for name in sorted(names):
-        spdx_name = name.replace(' ', '-')
+        spdx_name = name.replace(" ", "-")
+
         # This is a bit of a hack to go to the text files directly.
-        files.append("@@//third_party/licenses:text/{name}".format(name=spdx_name))
+        files.append("@@//third_party/licenses:text/{name}".format(name = spdx_name))
 
     repo_ctx.file(
         "BUILD.bazel",
