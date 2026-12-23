@@ -258,3 +258,49 @@ func TestTCleanupHookIsNoOpAfterNormalTeardown(t *testing.T) {
 	// re-run cleanup, Destroy would have been called twice.
 	p.AssertNumberOfCalls(t, "Destroy", 1)
 }
+
+// existingEnvProvisioner records, at each provisioning, whether the suite marked the environment as existing.
+type existingEnvProvisioner struct {
+	id       string
+	existing []bool
+}
+
+var _ provisioners.UntypedProvisioner = &existingEnvProvisioner{}
+
+func (p *existingEnvProvisioner) ID() string {
+	return p.id
+}
+
+func (p *existingEnvProvisioner) Provision(ctx context.Context, _ string, _ io.Writer) (provisioners.RawResources, error) {
+	p.existing = append(p.existing, provisioners.IsExistingEnv(ctx))
+	return makeTestEnvResources(), nil
+}
+
+func (p *existingEnvProvisioner) Destroy(context.Context, string, io.Writer) error {
+	return nil
+}
+
+type testExistingEnvSuite struct {
+	BaseSuite[testEnv]
+
+	updated *existingEnvProvisioner
+}
+
+func (s *testExistingEnvSuite) TestA() {
+	s.UpdateEnv(s.updated)
+}
+
+// TestB makes BeforeTest restore the original provisioner.
+func (s *testExistingEnvSuite) TestB() {}
+
+// TestExistingEnvOnlyAfterSetupSuite verifies that provisioners are told the environment exists,
+// so must not be recreated, by UpdateEnv and BeforeTest but not by the initial provisioning.
+func TestExistingEnvOnlyAfterSetupSuite(t *testing.T) {
+	original := &existingEnvProvisioner{id: "original"}
+	updated := &existingEnvProvisioner{id: "updated"}
+
+	Run(t, &testExistingEnvSuite{updated: updated}, WithProvisioner(original))
+
+	require.Equal(t, []bool{false, true}, original.existing, "SetupSuite, then BeforeTest of TestB")
+	require.Equal(t, []bool{true}, updated.existing, "UpdateEnv in TestA")
+}

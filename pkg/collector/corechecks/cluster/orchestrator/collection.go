@@ -191,8 +191,8 @@ func (m *manifestCollection) sendDeletedObjects(sender sender.Sender, b *batch, 
 	}
 }
 
-// process sends the manifests of objects of a target, in the batch of the run or directly for the resources with their
-// own payload envelope or message size limit, and returns their number.
+// process sends the manifests of objects of a target, in the batch of the run or directly for the resources that the
+// registry keeps out of the manifest buffer, and returns their number.
 func (m *manifestCollection) process(sender sender.Sender, b *batch, target discovery.Target, objects []manifest.Object, deleted bool) (int, error) {
 	metadata := k8s.NewMetadata(target.Resource, target.Version, isMetadataProducer(target.Resource))
 	ctx := k8s.NewProcessorContext(m.runCfg, metadata)

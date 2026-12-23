@@ -1,6 +1,6 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit"],
+    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", ":semanticCommits"],
     "description": "No Renovate branch or PR creation from 07:00 to midnight (Europe/Paris), Monday to Friday. Every packageRules schedule must stay inside this window.",
     "timezone": "Europe/Paris",
     "schedule": ["* 0-6 * * 1-5", "* * * * 0,6"],
@@ -15,7 +15,7 @@
     "gitIgnoredAuthors": ["200755185+dd-octo-sts[bot]@users.noreply.github.com"],
     "platformCommit": "enabled",
     "postUpdateOptions": ["gomodUpdateImportPaths"],
-    "baseBranchPatterns": ["$default", "7.86.x", "7.87.x"],
+    "baseBranchPatterns": ["$default", "7.87.x"],
     "osvVulnerabilityAlerts": true,
     "packageRules": [
       {

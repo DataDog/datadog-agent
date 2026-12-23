@@ -84,7 +84,6 @@ func loadManifest(artifactDirectory string) (*Manifest, error) {
 
 	manifest := &Manifest{}
 	decoder := json.NewDecoder(bytes.NewReader(contents))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(manifest); err != nil {
 		return nil, fmt.Errorf("could not decode authored-script manifest: %w", err)
 	}
