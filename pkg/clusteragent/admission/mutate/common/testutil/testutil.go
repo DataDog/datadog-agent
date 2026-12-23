@@ -5,7 +5,9 @@
 
 //go:build kubeapiserver && test
 
-package common
+// Package testutil provides fake pods, stores, configs and mutators to test
+// the admission webhook mutators.
+package testutil
 
 import (
 	"context"
@@ -56,7 +58,8 @@ func FakeEnvWithFieldRefValue(name, value string) corev1.EnvVar {
 	}
 }
 
-func fakeEnv(name string) corev1.EnvVar {
+// FakeEnv returns an env var with the given name and a value derived from it
+func FakeEnv(name string) corev1.EnvVar {
 	return corev1.EnvVar{
 		Name:  name,
 		Value: name + "-env-value",
@@ -68,8 +71,8 @@ func FakeContainer(name string) corev1.Container {
 	return corev1.Container{
 		Name: name,
 		Env: []corev1.EnvVar{
-			fakeEnv(name + "-env-foo"),
-			fakeEnv(name + "-env-bar"),
+			FakeEnv(name + "-env-foo"),
+			FakeEnv(name + "-env-bar"),
 		},
 	}
 }
@@ -86,7 +89,8 @@ func FakePodWithContainer(name string, containers ...corev1.Container) *corev1.P
 	}
 }
 
-func fakePodWithInitContainer(name string, containers ...corev1.Container) *corev1.Pod {
+// FakePodWithInitContainer returns a pod with the given name and init containers
+func FakePodWithInitContainer(name string, containers ...corev1.Container) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
@@ -125,7 +129,7 @@ func FakePodWithAnnotation(k, v string) *corev1.Pod {
 			},
 		},
 	}
-	return withContainer(pod, "-container")
+	return WithContainer(pod, "-container")
 }
 
 // FakePodSpec describes a pod we are going to create.
@@ -220,12 +224,12 @@ func FakePodWithAnnotations(as map[string]string) *corev1.Pod {
 			Annotations: as,
 		},
 	}
-	return withContainer(pod, "-container")
+	return WithContainer(pod, "-container")
 }
 
 // FakePodWithEnv returns a pod with the given env var
 func FakePodWithEnv(name, env string) *corev1.Pod {
-	return FakePodWithContainer(name, corev1.Container{Name: name + "-container", Env: []corev1.EnvVar{fakeEnv(env)}})
+	return FakePodWithContainer(name, corev1.Container{Name: name + "-container", Env: []corev1.EnvVar{FakeEnv(env)}})
 }
 
 // FakePodWithEnvValue returns a pod with the given env var value
@@ -254,7 +258,9 @@ func FakePodWithNamespace(name, namespace string) *corev1.Pod {
 	return pod
 }
 
-func fakePodWithVolume(podName, volumeName, mountPath string) *corev1.Pod {
+// FakePodWithVolume returns a pod with the given name and a volume mounted in
+// its container at the given path
+func FakePodWithVolume(podName, volumeName, mountPath string) *corev1.Pod {
 	pod := FakePod(podName)
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volumeName})
 	pod.Spec.Containers[0].VolumeMounts = append(pod.Spec.Containers[0].VolumeMounts, corev1.VolumeMount{Name: volumeName, MountPath: mountPath})
@@ -271,7 +277,9 @@ func FakePodWithResources(name string, reqs corev1.ResourceRequirements) *corev1
 	return FakePodWithContainer(name, corev1.Container{Name: name + "-container", Resources: reqs})
 }
 
-func withContainer(pod *corev1.Pod, nameSuffix string) *corev1.Pod {
+// WithContainer adds a container to the given pod, named after the pod with the
+// given suffix
+func WithContainer(pod *corev1.Pod, nameSuffix string) *corev1.Pod {
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: pod.Name + nameSuffix})
 	return pod
 }

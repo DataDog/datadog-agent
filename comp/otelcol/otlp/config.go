@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/configcheck"
 	coreconfig "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -97,6 +98,7 @@ func FromAgentConfig(cfg config.Reader) (PipelineConfig, error) {
 		log.Warn("otlp_config.metrics.infra_attributes.as_tags is ignored because otlp_config.metrics.resource_attributes_as_tags is enabled: the latter already promotes custom tags onto metrics")
 		metricsInfraAttrsAsTags = false
 	}
+	metricsTagCardinality := readMetricsTagCardinality(metricsConfigMap)
 	mc, err := normalizeMetricsConfig(metricsConfigMap, false)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("failed to normalize metrics config: %w", err))
@@ -124,6 +126,7 @@ func FromAgentConfig(cfg config.Reader) (PipelineConfig, error) {
 		TracesContainerTagPromotion:  tracesContainerTagPromotion,
 		LogsTagsAsDDTags:             logsTagsAsDDTags,
 		MetricsInfraAttrsAsTags:      metricsInfraAttrsAsTags,
+		MetricsTagCardinality:        metricsTagCardinality,
 		MetricsBatch:                 metricsBatchConfig.ToStringMap(),
 		Logs:                         logsConfig.ToStringMap(),
 		Debug:                        debugMap,
@@ -225,6 +228,24 @@ func isUnixTransport(transport string) bool {
 		return true
 	}
 	return false
+}
+
+// readMetricsTagCardinality returns otlp_config.metrics.tag_cardinality in its
+// canonical form, for the metrics pipeline's infraattributes processor.
+//
+// An unsupported value logs a warning and falls back to "low" rather than
+// failing the OTLP pipeline, because from 7.71 the setting was silently
+// ignored and a typo there did not stop the Agent from starting.
+func readMetricsTagCardinality(metricsConfigMap map[string]interface{}) string {
+	raw := cast.ToString(metricsConfigMap["tag_cardinality"])
+	if raw == "" {
+		return ""
+	}
+	card, err := taggertypes.StringToTagCardinality(raw)
+	if err != nil {
+		log.Warnf("otlp_config.metrics.tag_cardinality: %v; falling back to %q", err, taggertypes.LowCardinalityString)
+	}
+	return taggertypes.TagCardinalityToString(card)
 }
 
 func normalizeMetricsConfig(metricsConfigMap map[string]interface{}, strict bool) (map[string]interface{}, error) {

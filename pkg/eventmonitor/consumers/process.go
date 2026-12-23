@@ -71,7 +71,8 @@ var _ eventmonitor.EventConsumer = &ProcessConsumer{}
 // NewProcessConsumer creates a new ProcessConsumer, registering itself with the
 // given event monitor. This function should be called with the EventMonitor
 // instance created in cmd/system-probe/modules/eventmonitor.go:createEventMonitorModule.
-// For tests, use consumers/testutil.NewTestProcessConsumer, which also initializes the event stream for testing accordingly
+// For tests, use consumers/testutil.SharedTestProcessConsumer. It shares one event monitor across the
+// test binary, because closing an event monitor in every test can deadlock some kernels.
 func NewProcessConsumer(id string, chanSize int, eventTypes []ProcessConsumerEventTypes, evm *eventmonitor.EventMonitor) (*ProcessConsumer, error) {
 	pc := &ProcessConsumer{
 		id:         id,

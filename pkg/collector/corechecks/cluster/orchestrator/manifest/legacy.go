@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	vpav1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
 
-	model "github.com/DataDog/agent-payload/v5/process"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	kubetypes "github.com/DataDog/datadog-agent/internal/third_party/kubernetes/pkg/kubelet/types"
@@ -38,32 +37,6 @@ import (
 // legacyType returns the node type of the manifests, which the payload still carries.
 func legacyType(ctx *processors.K8sProcessorContext) int32 {
 	return int32(ctx.GetNodeType())
-}
-
-// legacyEnvelope returns the payload envelope of a kind: custom resources, their definitions and the cluster keep
-// their own.
-func legacyEnvelope(ctx *processors.K8sProcessorContext) func(processors.ProcessorContext, []interface{}, int) model.MessageBody {
-	switch ctx.GetNodeType() {
-	case orchestrator.K8sCR:
-		return func(ctx processors.ProcessorContext, manifests []interface{}, groupSize int) model.MessageBody {
-			return common.ExtractCRManifests(ctx, manifests, groupSize)
-		}
-	case orchestrator.K8sCRD:
-		return func(ctx processors.ProcessorContext, manifests []interface{}, groupSize int) model.MessageBody {
-			return common.ExtractCRDManifests(ctx, manifests, groupSize)
-		}
-	case orchestrator.K8sCluster:
-		return func(ctx processors.ProcessorContext, manifests []interface{}, groupSize int) model.MessageBody {
-			m := common.ExtractModelManifests(ctx, manifests, groupSize)
-			// The cluster payload has no group size or system information.
-			m.GroupSize, m.SystemInfo = 0, nil
-			return m
-		}
-	default:
-		return func(ctx processors.ProcessorContext, manifests []interface{}, groupSize int) model.MessageBody {
-			return common.ExtractModelManifests(ctx, manifests, groupSize)
-		}
-	}
 }
 
 // legacyPreparePod prepares a pod like the existing pod processing, whose version hashes the pod model with its tags,

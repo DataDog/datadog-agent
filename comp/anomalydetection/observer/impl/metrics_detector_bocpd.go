@@ -207,9 +207,6 @@ func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, f
 			if !b.selection.allows(i, agg) {
 				continue
 			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
 			sk := bocpdStateKey{ref: ref, agg: agg}
 
 			state, exists := b.series[sk]
