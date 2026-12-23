@@ -491,6 +491,7 @@ func deepCopyFileEvent(fieldToCopy FileEvent, c deepCopyContext) FileEvent {
 	copied.Hashes = deepCopystringArr(fieldToCopy.Hashes, c)
 	copied.IsBasenameStrResolved = fieldToCopy.IsBasenameStrResolved
 	copied.IsPathnameStrResolved = fieldToCopy.IsPathnameStrResolved
+	copied.KernelPathnameStr = fieldToCopy.KernelPathnameStr
 	copied.MountDetached = fieldToCopy.MountDetached
 	copied.MountOrigin = fieldToCopy.MountOrigin
 	copied.MountPath = fieldToCopy.MountPath

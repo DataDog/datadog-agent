@@ -414,6 +414,11 @@ struct open_event_t {
     u32 flags;
     u32 mode;
     u64 sample_cookie;
+    // path resolved with bpf_d_path, sent up to dpath_len bytes. dpath_len is 0 when the path was resolved by the
+    // dentry resolver
+    u32 dpath_len;
+    u32 dpath_padding;
+    char dpath[OPEN_DPATH_MAX];
 };
 
 struct ptrace_event_t {

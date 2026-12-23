@@ -66,6 +66,8 @@ struct syscall_cache_t {
             u64 pid_tgid;
             // the dentry resolution waits for security_file_open, or for the exit of vfs_open
             u8 resolution_deferred;
+            // the path was resolved with bpf_d_path, in open_dpaths
+            u8 dpath_resolved;
         } open;
 
         struct {

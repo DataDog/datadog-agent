@@ -14,6 +14,13 @@ struct pid_path_key_t {
     struct path_key_t path_key;
 };
 
+// open_dpath_t is the path of an open, resolved with bpf_d_path
+struct open_dpath_t {
+    u32 len; // NUL included
+    u32 padding;
+    char path[OPEN_DPATH_MAX];
+};
+
 struct path_leaf_t {
     struct path_key_t key;
     struct path_key_t parent;

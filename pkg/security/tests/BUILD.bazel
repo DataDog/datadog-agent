@@ -206,6 +206,7 @@ dd_agent_go_test(
         "network_tcx_test.go",
         "network_test.go",
         "ondemand_test.go",
+        "open_dpath_test.go",
         "open_test.go",
         "open_tree_test.go",
         "overlayfs_test.go",

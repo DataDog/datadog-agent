@@ -567,7 +567,23 @@ func (e *OpenEvent) UnmarshalBinary(data []byte) (int, error) {
 	e.Flags = binary.NativeEndian.Uint32(data[0:4])
 	e.Mode = binary.NativeEndian.Uint32(data[4:8])
 	e.SampleCookie = binary.NativeEndian.Uint64(data[8:16])
-	return n + 16, nil
+	n += 16
+
+	// the path resolved with bpf_d_path, sent up to its length, NUL included
+	data = data[16:]
+	if len(data) < 8 {
+		return n, ErrNotEnoughData
+	}
+	pathLen := int(binary.NativeEndian.Uint32(data[0:4]))
+	n += 8
+	if pathLen == 0 {
+		return n, nil
+	}
+	if len(data) < 8+pathLen {
+		return n, ErrNotEnoughData
+	}
+	e.File.KernelPathnameStr, _ = UnmarshalString(data[8:8+pathLen], pathLen)
+	return n + pathLen, nil
 }
 
 // UnmarshalBinary unmarshalls a binary representation of itself

@@ -1369,7 +1369,9 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 			// as an abnormal path.
 			file := event.Open.File
 			if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
-				if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
+				if file.KernelPathnameStr != "" {
+					file.SetPathnameStr(file.KernelPathnameStr)
+				} else if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
 					file.SetPathnameStr(path)
 				}
 			}
@@ -3442,6 +3444,11 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			Name:  "do_fork_input",
 			Value: getDoForkInput(p.kernelVersion),
+		},
+		manager.ConstantEditor{
+			// bpf_d_path is allowed from security_file_open since kernel 5.11
+			Name:  "open_dpath_enabled",
+			Value: utils.BoolTouint64(p.useFentry && p.kernelVersion.Code >= kernel.Kernel5_11),
 		},
 		manager.ConstantEditor{
 			Name:  "do_dentry_open_without_inode",

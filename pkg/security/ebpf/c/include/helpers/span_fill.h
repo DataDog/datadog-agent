@@ -31,6 +31,15 @@ static void *__attribute__((always_inline)) span_fill_prepare(u64 event_type, u3
     __evt;                                                                                                \
 })
 
+// span_fill_set_size sets the number of bytes of the event to send, for the events of variable size
+static void __attribute__((always_inline)) span_fill_set_size(u32 size) {
+    u32 zero = 0;
+    struct span_fill_slot_t *slot = bpf_map_lookup_elem(&span_fill_event, &zero);
+    if (slot) {
+        slot->size = size;
+    }
+}
+
 // Indices into span_fill_progs / span_fill_tp_progs (see maps.h).
 enum SPAN_FILL_KEY {
     SPAN_FILL_KEY_GENERIC = 0,    // generic program over the shared span_fill_event slot

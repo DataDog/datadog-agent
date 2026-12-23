@@ -17,6 +17,7 @@ type ResolverInterface interface {
 	ResolveBasename(e *model.FileFields) string
 	ResolveDentryFilePath(e *model.FileFields) (string, error)
 	ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error)
+	ResolveKernelFilePath(e *model.FileEvent, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error)
 	SetMountRoot(ev *model.Event, e *model.Mount) error
 	ResolveMountRoot(ev *model.Event, e *model.Mount) (string, error)
 	SetMountPoint(ev *model.Event, e *model.Mount) error
