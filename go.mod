@@ -354,7 +354,7 @@ require (
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/netsampler/goflow2 v1.3.8
 	github.com/oliveagle/jsonpath v0.1.4
-	github.com/open-policy-agent/opa v1.23.2
+	github.com/open-policy-agent/opa v1.23.3
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/datadogextension v0.167.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension v0.167.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/datadog v0.167.0
