@@ -1572,3 +1572,40 @@ platform_transition_filegroup(
     }),
     visibility = ["//visibility:public"],
 )
+
+exports_files(
+    ["Makefile.pre.in"],
+    visibility = ["@@//deps/cpython:__pkg__"],
+)
+
+filegroup(
+    name = "srcs_sync_inputs",
+    srcs = [
+        "Makefile.pre.in",
+        "Modules/Setup.bootstrap.in",
+        "Modules/Setup.stdlib.in",
+        "Modules/config.c.in",
+        "Modules/getpath.py",
+        "Tools/build/freeze_modules.py",
+        "Tools/freeze/flag.py",
+    ] + glob(
+        [
+            "Lib/**/*.py",
+            "Modules/**/*.c",
+            "Objects/**/*.c",
+            "PC/**/*.c",
+            "PC/**/*.cpp",
+            "PC/**/*.rc",
+            "PCbuild/*.vcxproj",
+            "Parser/**/*.c",
+            "Programs/**/*.c",
+            "Python/**/*.S",
+            "Python/**/*.c",
+        ],
+        exclude = [
+            "Lib/**/__pycache__/**",
+            "Lib/test/**",
+        ],
+    ),
+    visibility = ["@@//deps/cpython:__pkg__"],
+)

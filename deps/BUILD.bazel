@@ -3,6 +3,11 @@ load("@rules_python//python:pip.bzl", "compile_pip_requirements")
 
 package(default_visibility = ["//visibility:private"])
 
+exports_files(
+    ["cpython.BUILD.bazel"],
+    visibility = ["//deps/cpython:__pkg__"],
+)
+
 compile_pip_requirements(
     name = "py_dev_requirements",
     src = "py_dev_requirements.txt",
