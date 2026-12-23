@@ -289,7 +289,12 @@ When that's not enough, common advanced patterns:
   programs when no typed environment fits.
 - **`s.UpdateEnv(provisioner)`** — re-provision the agent mid-suite (e.g., change
   config, toggle features) without destroying the underlying infra. Widely used
-  but error-prone; may be removed in the future.
+  but error-prone; may be removed in the future. If the update fails, the test
+  fails with that error: the stack manager only destroys and recreates a stack to
+  recover from a known flaky error (`ReCreate` in `testing/utils/infra/retriable_errors.go`)
+  during the initial provisioning in `SetupSuite`. `UpdateEnv` and `BeforeTest`
+  pass `provisioners.WithExistingEnv` in the context, which the Pulumi provisioner
+  turns into `infra.WithoutReCreate()`.
 - **Faster kind-on-VM stacks** — opt-in `kindvm` run options:
   `WithFakeintakeOnHost()` runs the fakeintake as a container on the kind VM instead
   of on ECS Fargate (minutes off the stack up and destroy; dddev forwarding is off

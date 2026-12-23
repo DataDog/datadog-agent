@@ -109,14 +109,13 @@ anomaly_detection:
     margin_pct: 0.1
     output:
       cooldown: 2s
-  detectors:
-    bocpd:
-      enabled: true
-      warmup_points: 5
-    holt_residual:
-      enabled: false
-    tukey_biweight:
-      enabled: false
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 5
 ` + baselineAnalysisDisabledYAML
 
 	e2e.Run(t, &smartSeverityProfilesSuite{}, e2e.WithProvisioner(

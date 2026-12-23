@@ -33,6 +33,11 @@ func (sv *stateView) GetSeriesRange(ref observerdef.SeriesRef, start, end int64,
 	return sv.engine.storage.GetSeriesRange(ref, start, end, agg)
 }
 
+// PointCountUpTo returns the retained logical point count through endTime.
+func (sv *stateView) PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int {
+	return sv.engine.storage.PointCountUpTo(ref, endTime)
+}
+
 // ScenarioBounds returns the time bounds of stored data.
 func (sv *stateView) ScenarioBounds() (start int64, end int64, ok bool) {
 	return sv.engine.storage.TimeBounds()

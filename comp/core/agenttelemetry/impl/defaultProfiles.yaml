@@ -599,6 +599,8 @@ profiles:
           - kind
       - name: cluster_checks.configs_dispatched
       - name: cluster_checks.configs_dangling
+        preserve_tags:
+          - runner_group
       - name: cluster_checks.configs_info
         preserve_tags:
           - check_name

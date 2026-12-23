@@ -80,14 +80,13 @@ anomaly_detection:
     enabled: true
   logs:
     enabled: false
-  detectors:
-    bocpd:
-      enabled: true
-      warmup_points: 5
-    holt_residual:
-      enabled: false
-    tukey_biweight:
-      enabled: false
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 5
 ` + baselineAnalysisDisabledYAML
 	e2e.Run(t, &scorerHelperSuite{}, e2e.WithProvisioner(
 		awshost.Provisioner(

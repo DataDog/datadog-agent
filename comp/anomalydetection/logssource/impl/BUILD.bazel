@@ -34,7 +34,7 @@ go_library(
         "//comp/logs-library/processor/ottl",
         "//comp/logs/agent/config",
         "//comp/logs/agent/flare",
-        "//comp/logs/auditor/def",
+        "//comp/logs/auditor/impl-none",
         "//pkg/config/model",
         "//pkg/logs/launchers",
         "//pkg/logs/launchers/container",
@@ -49,6 +49,8 @@ go_library(
         "//pkg/logs/tailers/file",
         "//pkg/logs/types",
         "//pkg/logs/util/opener",
+        "//pkg/util/containers/metrics/provider",
+        "//pkg/util/containers/metrics/system",
         "//pkg/util/option",
     ],
 )
@@ -66,6 +68,7 @@ dd_agent_go_test(
     deps = [
         "//comp/anomalydetection/observer/def",
         "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/log/def",
         "//comp/core/log/mock",
         "//comp/core/workloadfilter/def",

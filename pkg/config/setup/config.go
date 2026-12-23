@@ -363,9 +363,15 @@ func configureDelegatedAuth(ctx context.Context, config pkgconfigmodel.Config, d
 
 		log.Infof("Configuring delegated authentication for '%s'", section.Description)
 
-		err := delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{
+		instanceProviderConfig, err := providerConfigForOrg(providerConfig, orgUUID)
+		if err != nil {
+			log.Errorf("Failed to configure delegated auth for '%s': %v; '%s' keeps its statically configured value", section.Description, err, section.APIKeyPath)
+			delegatedAuthComp.RejectInstance(section.APIKeyPath, err)
+			continue
+		}
+		err = delegatedAuthComp.AddInstance(startupCtx, delegatedauth.InstanceParams{
 			Config:            config,
-			ProviderConfig:    providerConfig,
+			ProviderConfig:    instanceProviderConfig,
 			OrgUUID:           orgUUID,
 			RefreshInterval:   config.GetInt(section.DelegatedAuthPath + ".refresh_interval_mins"),
 			APIKeyConfigKey:   section.APIKeyPath,

@@ -16,6 +16,7 @@ import (
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/DataDog/agent-payload/v5/sbom"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -91,6 +92,27 @@ const (
 	ldconfigCopy   = "/usr/local/bin/sbom-ldconfig"
 )
 
+// idlePackage is the dpkg package the agent subtest installs and leaves idle.
+// Its binary of the same name is a copy of true.
+const idlePackage = "sbom-idle-test"
+
+// jmxfetchJar is the jar of JMXFetch, which the Agent runs for the JMX checks
+// alone.
+const jmxfetchJar = "/opt/datadog-agent/bin/agent/dist/jmx/jmxfetch.jar"
+
+// importingCheck is the Python check the agent subtest runs. Its module,
+// importingCheckModule, imports datadog-checks-base, as all Python checks do.
+const (
+	importingCheck       = "sbom_import"
+	importingCheckModule = `from datadog_checks.base import AgentCheck
+
+
+class SBOMImportCheck(AgentCheck):
+    def check(self, instance):
+        pass
+`
+)
+
 // buildDeb returns the script that builds version of the dpkg package name,
 // which ships a copy of the file src as dst, and prints the path of the
 // package.
@@ -126,6 +148,8 @@ func TestSBOMHostInstallUsageSuite(t *testing.T) {
 				agentparams.WithAgentConfig(hostInstallUsageAgentConfig),
 				agentparams.WithSystemProbeConfig(hostInstallUsageSystemProbeConfig),
 				agentparams.WithIntegration("sbom.d", hostInstallUsageSBOMCheck),
+				agentparams.WithIntegration(importingCheck+".d", "init_config:\ninstances: [{}]\n"),
+				agentparams.WithFile("/etc/datadog-agent/checks.d/"+importingCheck+".py", importingCheckModule, true),
 			),
 		),
 	)))
@@ -370,8 +394,8 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 
 	// While the usage of the host was recorded for less than its window, the
 	// unseen packages lose their runtime properties, and cron, running since
-	// before the Agent, carries its usage. Past the window, every package
-	// carries them, and the unseen ones read "0". sudo keeps the usage, and so
+	// before the Agent, carries its usage. Past the window, most OS packages
+	// carry them, and the unseen ones read "0". sudo keeps the usage, and so
 	// the host SBOMs, coming.
 	s.Run("observation-window", func() {
 		s.EventuallyWithTf(func(c *assert.CollectT) {
@@ -706,28 +730,117 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 			assert.GreaterOrEqualf(c, libcBinTS, startedAt, "libc-bin LastSeenRunning %d predates the run of ldconfig at %d", libcBinTS, startedAt)
 		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s in use after the scan of the copy of ldconfig", readPackage)
 	})
+
+	// The host scans of the core agent open the executables and the archives
+	// of the host, and those idle since startedAt stay out of use: the binary
+	// of idlePackage, and jmxfetch.jar until cat reads it. What the core agent
+	// runs counts: ddtrivy, which it alone holds, and what a check imports.
+	s.Run("agent", func() {
+		s.T().Cleanup(func() {
+			_, _ = host.Execute("sudo dpkg --purge " + idlePackage)
+		})
+		deb := strings.TrimSpace(host.MustExecute(buildDeb(idlePackage, "1.0", "/usr/bin/true", "/usr/bin/"+idlePackage)))
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			_, err := host.Execute("sudo dpkg -i " + deb)
+			require.NoErrorf(c, err, "dpkg -i %s", deb)
+		}, 10*time.Minute, 10*time.Second, "dpkg never installed %s", deb)
+		startedAt := s.hostInt("date +%s")
+		// The opens of a scan show in the host SBOM of the next scan: the SBOM
+		// to check comes a period and the forward of the opens after startedAt.
+		scanned := time.Unix(startedAt, 0).Add(hostInstallUsageWindow + 30*time.Second)
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			_, err := host.Execute("sudo datadog-agent check " + importingCheck)
+			require.NoErrorf(c, err, "sudo datadog-agent check %s", importingCheck)
+
+			sboms := hostUsageSBOMs(c, s.Fakeintake)
+			require.NotEmpty(c, sboms, "no host SBOM with a body in fake intake yet")
+			newest := lo.MaxBy(sboms, func(a, b usageSBOM) bool { return a.collected.After(b.collected) })
+			require.Truef(c, newest.collected.After(scanned), "the newest host SBOM, of %s, can lack the opens of the host scans since %d", newest.collected, startedAt)
+			_, pastWindow := usageWindowOf(newest, hostInstallUsageWindow)
+			require.Truef(c, pastWindow, "the newest host SBOM, of %s, went out in the usage window", newest.collected)
+			for _, comp := range applicationComponents(newest.components) {
+				assertApplicationUsage(c, "the host SBOM", comp)
+			}
+			baseTS := componentLastSeen(c, newest.components, "datadog-checks-base")
+			ddtrivyTS := componentLastSeen(c, newest.components, "github.com/DataDog/ddtrivy")
+			jmxfetchTS := componentLastSeen(c, newest.components, "jmxfetch")
+			idle := findComponent(newest.components, idlePackage)
+			require.NotNilf(c, idle, "no %s in the host SBOM", idlePackage)
+			idleTS, stamped := lastSeenRunning(idle)
+			require.Truef(c, stamped, "%s carries no %s", idlePackage, propLastSeenRunning)
+			s.T().Logf("PKG-IN-USE[host] agent: LastSeenRunning of datadog-checks-base=%d, of ddtrivy=%d, of jmxfetch=%d, of %s=%d, startedAt=%d", baseTS, ddtrivyTS, jmxfetchTS, idlePackage, idleTS, startedAt)
+			require.GreaterOrEqualf(c, baseTS, startedAt, "datadog-checks-base not in use since the run of %s yet", importingCheck)
+			assert.GreaterOrEqual(c, ddtrivyTS, startedAt, "ddtrivy not in use since the run of the core agent")
+			assert.Lessf(c, jmxfetchTS, startedAt, "the host scans put jmxfetch in use since %d", startedAt)
+			assert.Zero(c, idleTS, "the host scans put %s in use", idlePackage)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported datadog-checks-base and ddtrivy in use, with jmxfetch and %s idle", idlePackage)
+
+		readAt := s.hostInt("date +%s")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			_, err := host.Execute("sudo cat " + jmxfetchJar + " >/dev/null")
+			require.NoErrorf(c, err, "cat %s", jmxfetchJar)
+
+			ts := componentLastSeen(c, newestHostSBOM(c, s.Fakeintake, time.Time{}), "jmxfetch")
+			s.T().Logf("PKG-IN-USE[host] agent: LastSeenRunning of jmxfetch=%d, readAt=%d", ts, readAt)
+			assert.GreaterOrEqual(c, ts, readAt, "jmxfetch not in use since the read of its jar")
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported jmxfetch in use after the read of its jar")
+	})
+}
+
+// componentLastSeen returns the LastSeenRunning of the component name of
+// comps, or 0 when it carries none.
+func componentLastSeen(c require.TestingT, comps []*cyclonedx_v1_4.Component, name string) int64 {
+	comp := findComponent(comps, name)
+	require.NotNilf(c, comp, "no %s in the host SBOM", name)
+	ts, _ := lastSeenRunning(comp)
+	return ts
 }
 
 // hiddenStaticDir hides usr/share/rapidfort/curated.json, a static path of the
 // RapidFort analyzer, one of the OS analyzers, from dd-agent.
 const hiddenStaticDir = "/usr/share/rapidfort"
 
-// TestUnreadableStaticPath checks that the host scan names the directory that
-// hides a static path of the OS analyzers, and keeps /root quiet, which hides
-// root/buildinfo/content_manifests on every host.
+// osOnlyDropIn is a drop-in of the Agent's unit that runs its host scans with
+// the os analyzer alone.
+const osOnlyDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-os-only.conf"
+
+// agentLogTime is the layout of the time that starts each line of the Agent's
+// log, in the time zone of the host.
+const agentLogTime = "2006-01-02 15:04:05 MST"
+
+// TestUnreadableStaticPath checks that an OS-only host scan names the directory
+// that hides a static path from dd-agent, and keeps /root quiet, which hides
+// root/buildinfo/content_manifests. A scan for languages would name /root.
 func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 	host := s.Env().RemoteHost
-	host.MustExecute(fmt.Sprintf("sudo install -d -m 0700 %[1]s && sudo touch %[1]s/curated.json", hiddenStaticDir))
-	s.T().Cleanup(func() { host.MustExecute("sudo rm -rf " + hiddenStaticDir) })
+	s.T().Cleanup(func() {
+		host.MustExecute("sudo rm -rf " + hiddenStaticDir + " " + osOnlyDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
+	})
+	host.MustExecute(fmt.Sprintf(`set -e
+sudo install -d -m 0700 %[1]s
+sudo touch %[1]s/curated.json
+sudo mkdir -p %[2]s
+printf '[Service]\nEnvironment=DD_SBOM_HOST_ANALYZERS=os\n' | sudo tee %[3]s >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl stop datadog-agent`, hiddenStaticDir, path.Dir(osOnlyDropIn), osOnlyDropIn))
+	// The stop takes the form of the times of the log, so that both parse in
+	// the same zone.
+	stopped, err := time.Parse(agentLogTime, strings.TrimSpace(host.MustExecute("date '+%Y-%m-%d %H:%M:%S %Z'")))
+	s.Require().NoError(err)
+	host.MustExecute("sudo systemctl start datadog-agent")
 
 	s.EventuallyWithTf(func(c *assert.CollectT) {
 		out, err := host.Execute("sudo grep -h 'SBOM scan of / could not read' /var/log/datadog/agent.log")
 		require.NoError(c, err, "the Agent logged no unreadable path yet")
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		last := lines[len(lines)-1]
+		stamp, _, _ := strings.Cut(last, " | ")
+		at, err := time.Parse(agentLogTime, stamp)
+		require.NoErrorf(c, err, "no time at the start of %q", last)
+		require.Truef(c, at.After(stopped), "no host scan logged its unreadable paths since the restart at %s yet", stopped)
 		assert.Contains(c, last, strconv.Quote(hiddenStaticDir))
-		assert.NotContains(c, last, strconv.Quote("/root"))
-	}, 10*time.Minute, 15*time.Second, "the Agent never logged %s as unreadable", hiddenStaticDir)
+		assert.NotRegexp(c, `"/root[/"]`, last)
+	}, 10*time.Minute, 15*time.Second, "no host scan logged %s as unreadable with /root quiet", hiddenStaticDir)
 }
 
 // The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a

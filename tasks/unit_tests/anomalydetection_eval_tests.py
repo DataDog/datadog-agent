@@ -117,6 +117,7 @@ class TestAblationConfig(unittest.TestCase):
             trial=None,
             components=["anomaly_scorer"],
             locked={"anomaly_scorer"},
+            use_metric_pipeline=False,
         )["components"]
 
         self.assertEqual(components["bocpd"]["warmup_points"], 20)
@@ -170,7 +171,7 @@ class TestPipelineResume(unittest.TestCase):
         cases = [
             ("matching", {}, self.evaluation_inputs, True),
             ("partial", {"completed_trials": 3}, self.evaluation_inputs, False),
-            ("different workflow", {}, {**self.evaluation_inputs, "use_metric_pipeline": True}, False),
+            ("different workflow", {}, {**self.evaluation_inputs, "use_metric_pipeline": False}, False),
             (
                 "missing workflow identity",
                 {"evaluation_inputs": {k: v for k, v in self.evaluation_inputs.items() if k != "use_metric_pipeline"}},
@@ -219,11 +220,11 @@ class TestLocalF1Pipeline(unittest.TestCase):
     def test_missing_scenarios_abort_before_build_or_output_changes(self):
         tasks = [
             (eval_scenarios, {"local": True}),
-            (eval_tp, {"only": "bocpd"}),
+            (eval_tp, {"only": "log_failure"}),
             (eval_combinations, {}),
             (eval_bayesian, {}),
             (eval_pipeline, {}),
-            (eval_component, {"component": "bocpd"}),
+            (eval_component, {"component": "anomaly_scorer"}),
         ]
         for task, kwargs in tasks:
             with (
@@ -304,12 +305,12 @@ class TestLocalF1Pipeline(unittest.TestCase):
                     scenario="example",
                     local=True,
                     scenarios_dir=root,
-                    only="bocpd",
+                    only="log_failure",
                     build=False,
                     main_report_path=os.path.join(root, "report.json"),
                     scenario_output_dir=root,
                 )
-            self.assertIn("--only anomaly_scorer,bocpd", ctx.run.call_args_list[0].args[0])
+            self.assertIn("--only anomaly_scorer,log_failure", ctx.run.call_args_list[0].args[0])
             self.assertEqual(report["metadata"]["example"]["num_recovery_fps"], 1)
             self.assertEqual(report["metadata"]["example"]["scoring_version"], F1_SCORING_VERSION)
 
@@ -355,16 +356,9 @@ class TestMetricWorkflow(unittest.TestCase):
         config = _build_optuna_config(None, ["metric_pipeline", "anomaly_scorer"], {"anomaly_scorer"})
         self.assertNotIn("metric_pipeline", config["components"])
         for name in DETECTORS:
-            self.assertFalse(config["components"][name]["enabled"])
+            self.assertNotIn(name, config["components"])
         with self.assertRaisesRegex(ValueError, "unavailable"):
             validate_workflow_components(True, "scanmw")
-
-    def test_remote_workflow_selection_is_rejected_before_submission(self):
-        for task in (eval_bayesian, eval_pipeline):
-            with self.subTest(task=task.name), patch("tasks.anomalydetection._remote_ablation") as remote:
-                with self.assertRaisesRegex(Exit, "only for local"):
-                    task.body(Mock(), eval_backend="ddeval", use_metric_pipeline=True)
-                remote.assert_not_called()
 
     def test_ddeval_forwards_trigger_mode_and_rejects_invalid_mode(self):
         for task in (eval_bayesian, eval_pipeline):
@@ -412,7 +406,7 @@ class TestMetricWorkflow(unittest.TestCase):
             with open(replay.call_args.kwargs["config"]) as f:
                 config = json.load(f)
             self.assertTrue(config["use_metric_pipeline"])
-            self.assertTrue(all(not config["components"][name]["enabled"] for name in DETECTORS))
+            self.assertTrue(all(name not in config["components"] for name in DETECTORS))
 
     def test_tp_evaluation_forwards_workflow(self):
         with (

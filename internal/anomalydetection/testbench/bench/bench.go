@@ -680,7 +680,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(countOrdered, func(i, j int) bool { return countOrdered[i].Timestamp < countOrdered[j].Timestamp })
 	for _, e := range countOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil, metrics.CountType)
 	}
 	cardOrdered := make([]byTimestampEntry, 0, len(byTimestampCardinality))
 	for ts, set := range byTimestampCardinality {
@@ -688,7 +688,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(cardOrdered, func(i, j int) bool { return cardOrdered[i].Timestamp < cardOrdered[j].Timestamp })
 	for _, e := range cardOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil, metrics.GaugeType)
 	}
 }
 
@@ -842,6 +842,7 @@ func (tb *Bench) captureEffectiveConfigLocked() error {
 		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
 		Stable:            obsCfg.StablePipeline,
 		Linear:            obsCfg.LinearPipeline,
+		KindMatcher:       obsCfg.KindMatcher,
 		Components:        obsCfg.Components,
 		LogTimeBuckets:    obsCfg.LogCountBuckets,
 		Baseline:          obsCfg.Baseline,
@@ -974,12 +975,9 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 // observer components.
 func (tb *Bench) catalogEntries() []observerimpl.CatalogEntry {
 	entries := observerimpl.TestbenchCatalogEntries()
-	if !tb.settings.UseMetricPipeline {
-		return entries
-	}
 	filtered := make([]observerimpl.CatalogEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Kind != "detector" {
+		if entry.Kind != "detector" || entry.Name == observerimpl.LogFailureDetectorName {
 			filtered = append(filtered, entry)
 		}
 	}
@@ -1188,7 +1186,7 @@ func (tb *Bench) feedRawObservations() {
 		} else {
 			entry := tb.rawLogs[logIndex]
 			tb.debug.IngestLogAndAdvance("parquet", entry)
-			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil)
+			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil, metrics.CountType)
 			logIndex++
 		}
 	}

@@ -106,7 +106,7 @@ func (s *usmHTTPSuite) TestLoadHTTPBinary() {
 	for _, debug := range bpfDebugValues() {
 		t.Run(fmt.Sprintf("debug %v", debug), func(t *testing.T) {
 			cfg.BPFDebug = debug
-			setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+			setupUSMTLSMonitor(t, cfg)
 		})
 	}
 }
@@ -134,7 +134,7 @@ func (s *usmHTTPSuite) testSimple(t *testing.T, isIPv6 bool) {
 	t.Cleanup(cancel)
 	require.NoError(t, proxy.WaitForConnectionReady(unixPath))
 
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	if s.isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyProcess.Process.Pid, utils.ManualTracingFallbackEnabled)
 	}
@@ -257,7 +257,7 @@ func TestGoTLSMapCleanup(t *testing.T) {
 	})
 	t.Cleanup(srvDoneFn)
 
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 
 	mapsName := []string{
 		connectionTupleByGoTLSMap,
@@ -346,7 +346,7 @@ func (s *usmHTTPSuite) testHTTPConsumerFunctionality(t *testing.T, isIPv6 bool, 
 	t.Cleanup(cancel)
 	require.NoError(t, proxy.WaitForConnectionReady(unixPath))
 
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	if s.isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyProcess.Process.Pid, utils.ManualTracingFallbackEnabled)
 	}
