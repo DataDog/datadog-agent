@@ -188,7 +188,11 @@ class SrcsSyncTest(unittest.TestCase):
             "LIBRARY_OBJS=\t\\\n\t\tPython/extra_lib.o \\\n",
         )
         mf = fx.cpython / "Makefile.pre.in"
-        mf.write_text(mf.read_text(encoding="utf-8") + "\nPARSER_OBJS += Parser/extra_parser.o\n", encoding="utf-8")
+        mf.write_text(
+            mf.read_text(encoding="utf-8")
+            + "\nPARSER_OBJS += Parser/extra_parser.o\n  PYTHON_OBJS += Modules/getpath_noop.o\n",
+            encoding="utf-8",
+        )
         rc, stderr = fx.run()
         self.assertEqual(rc, 1)
         self.assertIn("LIBRARY_OBJS_OMIT_FROZEN", stderr)
@@ -196,6 +200,7 @@ class SrcsSyncTest(unittest.TestCase):
         self.assertIn("LIBRARY_OBJS", stderr)
         self.assertIn("Python/extra_lib.c", stderr)
         self.assertIn("Parser/extra_parser.c", stderr)
+        self.assertIn("Modules/getpath_noop.c", stderr)
 
     def test_unix_unsupported_makefile_assignment_fails_closed(self) -> None:
         fx = self._clone()
@@ -238,6 +243,25 @@ class SrcsSyncTest(unittest.TestCase):
         self.assertIn("[unix: core select() branches]", stderr)
         self.assertIn("[unix: macos_modules]", stderr)
 
+    def test_unix_swapped_getpath_and_frozen_srcs_rejected(self) -> None:
+        fx = self._clone()
+        build_txt = fx.cpython_build.read_text(encoding="utf-8")
+        build_txt = build_txt.replace(
+            'name = "getpath",\n    srcs = ["Modules/getpath.c"],',
+            'name = "getpath",\n    srcs = ["Python/frozen.c"],',
+            1,
+        )
+        build_txt = build_txt.replace(
+            'name = "frozen",\n    srcs = ["Python/frozen.c"],',
+            'name = "frozen",\n    srcs = ["Modules/getpath.c"],',
+            1,
+        )
+        fx.cpython_build.write_text(build_txt, encoding="utf-8")
+        rc, stderr = fx.run()
+        self.assertEqual(rc, 1)
+        self.assertIn("[unix: getpath srcs]", stderr)
+        self.assertIn("[unix: frozen srcs]", stderr)
+
     def test_unix_setup_and_freeze_drift_rejected(self) -> None:
         fx = self._clone()
         fx.edit_cpython(
@@ -268,6 +292,28 @@ class SrcsSyncTest(unittest.TestCase):
         rc, stderr = fx.run()
         self.assertEqual(rc, 2)
         self.assertIn("missing or empty Include attribute on <ClCompile>", stderr)
+
+        # Well-formed XML with malformed <ClCompile> even when ExcludedFromBuild=true.
+        fx_ex = self._clone()
+        fx_ex.edit_cpython(
+            "PCbuild/python.vcxproj",
+            r'<ClCompile Include="..\Programs\python.c" />',
+            "<ClCompile><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>",
+        )
+        rc, stderr = fx_ex.run()
+        self.assertEqual(rc, 2)
+        self.assertIn("missing or empty Include attribute on <ClCompile>", stderr)
+
+        # Well-formed XML with nested Choose/When/ItemGroup source item.
+        fx_nested = self._clone()
+        fx_nested.edit_cpython(
+            "PCbuild/python.vcxproj",
+            "\n</Project>",
+            '\n  <Choose><When Condition="true"><ItemGroup><ClCompile Include="..\\Programs\\extra.c" /></ItemGroup></When></Choose>\n</Project>',
+        )
+        rc, stderr = fx_nested.run()
+        self.assertEqual(rc, 2)
+        self.assertIn("unsupported nested <ClCompile> at Project/Choose/When/ItemGroup/ClCompile", stderr)
 
         # Well-formed XML with empty ResourceCompile Include attribute.
         fx2 = self._clone()

@@ -139,7 +139,7 @@ _RULE_ATTRS = ("srcs", "src", "out", "template", "deps", "textual_hdrs", "module
 _VALID_CL_SUFFIXES = (".c", ".cpp", ".cc", ".cxx", ".S", ".asm")
 
 _AUTOCONF_GUARD_RE = re.compile(r"^@[A-Z0-9_]+@")
-_MAKEFILE_ASSIGN_RE = re.compile(r"^(?:(override|export)\s+)?([A-Za-z0-9_]+)\s*(\+=|::=|:=|\?=|!=|=)\s*(.*)$")
+_MAKEFILE_ASSIGN_RE = re.compile(r"^ *(?:(override|export)\s+)?([A-Za-z0-9_]+)\s*(\+=|::=|:=|\?=|!=|=)\s*(.*)$")
 _MAKEFILE_REF_RE = re.compile(r"^\$\(([A-Za-z0-9_]+)\)$")
 _AUTOCONF_TOKEN_RE = re.compile(r"^@[A-Z0-9_]+@$")
 _MSBUILD_MACRO_RE = re.compile(r"^\$\([A-Za-z0-9_]+\)/")
@@ -372,32 +372,53 @@ def parse_vcxproj(path: Path) -> tuple[set[str], set[str], set[str]]:
     macro_srcs: set[str] = set()
     rc_srcs: set[str] = set()
 
-    for item_group in root.findall("ms:ItemGroup", ns):
-        for elem in item_group.findall("ms:ClCompile", ns):
-            if _is_unconditionally_excluded(elem, ns):
-                continue
-            norm = _require_vcxproj_include(elem, "ClCompile", path)
-            if not norm.endswith(_VALID_CL_SUFFIXES):
-                raise SyncInputError(f"unsupported ClCompile source {norm!r} in {path}")
-            if norm.startswith("../"):
-                cl_srcs.add(norm[3:])
-            elif norm.startswith("$(mpdecimalDir)/"):
-                cl_srcs.add("Modules/_decimal/" + norm[len("$(mpdecimalDir)/") :])
-            elif "$(" in norm:
-                if not _MSBUILD_MACRO_RE.match(norm):
-                    raise SyncInputError(f"unsupported MSBuild macro path {norm!r} in {path}")
-                macro_srcs.add(norm)
+    cl_tag = f"{{{MSBUILD_NS}}}ClCompile"
+    rc_tag = f"{{{MSBUILD_NS}}}ResourceCompile"
+
+    def _walk(elem: ET.Element, trail: tuple[str, ...]) -> None:
+        for child in elem:
+            local_tag = child.tag.split("}", 1)[-1]
+            cur = (*trail, local_tag)
+            if child.tag in (cl_tag, rc_tag):
+                if cur == ("Project", "ItemGroup", local_tag):
+                    norm = _require_vcxproj_include(child, local_tag, path)
+                    if child.tag == cl_tag:
+                        if not norm.endswith(_VALID_CL_SUFFIXES):
+                            raise SyncInputError(f"unsupported ClCompile source {norm!r} in {path}")
+                        if (
+                            "$(" in norm
+                            and not norm.startswith("$(mpdecimalDir)/")
+                            and not _MSBUILD_MACRO_RE.match(norm)
+                        ):
+                            raise SyncInputError(f"unsupported MSBuild macro path {norm!r} in {path}")
+                        if _is_unconditionally_excluded(child, ns):
+                            continue
+                        if norm.startswith("../"):
+                            cl_srcs.add(norm[3:])
+                        elif norm.startswith("$(mpdecimalDir)/"):
+                            cl_srcs.add("Modules/_decimal/" + norm[len("$(mpdecimalDir)/") :])
+                        elif "$(" in norm:
+                            macro_srcs.add(norm)
+                        else:
+                            cl_srcs.add(norm)
+                    else:
+                        if not norm.endswith(".rc") or "$(" in norm:
+                            raise SyncInputError(f"unsupported ResourceCompile source {norm!r} in {path}")
+                        if _is_unconditionally_excluded(child, ns):
+                            continue
+                        rc_srcs.add(norm[3:] if norm.startswith("../") else norm)
+                elif cur in (
+                    ("Project", "ItemDefinitionGroup", local_tag),
+                    ("Project", "Target", "ItemGroup", local_tag),
+                ):
+                    if "Include" in child.attrib or "Remove" in child.attrib:
+                        raise SyncInputError(f"unsupported source item <{local_tag}> at {'/'.join(cur)} in {path}")
+                else:
+                    raise SyncInputError(f"unsupported nested <{local_tag}> at {'/'.join(cur)} in {path}")
             else:
-                cl_srcs.add(norm)
+                _walk(child, cur)
 
-        for elem in item_group.findall("ms:ResourceCompile", ns):
-            if _is_unconditionally_excluded(elem, ns):
-                continue
-            norm = _require_vcxproj_include(elem, "ResourceCompile", path)
-            if not norm.endswith(".rc") or "$(" in norm:
-                raise SyncInputError(f"unsupported ResourceCompile source {norm!r} in {path}")
-            rc_srcs.add(norm[3:] if norm.startswith("../") else norm)
-
+    _walk(root, ("Project",))
     return cl_srcs, macro_srcs, rc_srcs
 
 
@@ -873,6 +894,10 @@ def _check_unix_makefile(
     getpath_srcs = _require_rule_str_list(build_rules, "getpath")
     frozen_srcs = _require_rule_str_list(build_rules, "frozen")
     all_listed_files.update([*getpath_srcs, *frozen_srcs])
+    if diff := _format_diff("unix: getpath srcs", {"Modules/getpath.c"}, set(getpath_srcs)):
+        errors.append(diff)
+    if diff := _format_diff("unix: frozen srcs", {"Python/frozen.c"}, set(frozen_srcs)):
+        errors.append(diff)
 
     lib_omit_frozen_bazel = (
         set(core_srcs_val.common) | {config_c_out} | (set(core_with_defines) - {"Python/dynload_shlib.c"})
