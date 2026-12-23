@@ -44,6 +44,7 @@ import (
 	cmdversion "github.com/DataDog/datadog-agent/cmd/agent/subcommands/version"
 	cmdworkloadfilterlist "github.com/DataDog/datadog-agent/cmd/agent/subcommands/workloadfilterlist"
 	cmdworkloadlist "github.com/DataDog/datadog-agent/cmd/agent/subcommands/workloadlist"
+	rcx509clientfx "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/fx"
 )
 
 // AgentSubcommands returns SubcommandFactories for the subcommands supported
@@ -68,7 +69,7 @@ func AgentSubcommands() []command.SubcommandFactory {
 		cmdanalyzelogs.Commands,
 		cmdremoteconfig.Commands,
 		cmdremotecommand.Commands,
-		cmdrun.Commands,
+		cmdrun.CommandsWith(rcx509clientfx.Module()),
 		cmdsecret.Commands,
 		cmdsnmp.Commands,
 		cmdstatus.Commands,
