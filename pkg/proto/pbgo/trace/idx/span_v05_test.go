@@ -7,133 +7,14 @@
 package idx
 
 import (
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	vmsgp "github.com/vmihailenco/msgpack/v5"
 )
-
-func TestBuildStringTable(t *testing.T) {
-	t.Run("empty input", func(t *testing.T) {
-		table, newZeroRef := buildStringTable([]string{})
-		assert.NotNil(t, table)
-		assert.Equal(t, uint32(0), newZeroRef)
-		assert.Equal(t, 1, table.Len())
-		assert.Equal(t, "", table.Get(0))
-	})
-
-	t.Run("empty string already at index 0", func(t *testing.T) {
-		input := []string{"", "service", "name", "resource"}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		assert.Equal(t, uint32(0), newZeroRef)
-		assert.Equal(t, 4, table.Len())
-		assert.Equal(t, "", table.Get(0))
-		assert.Equal(t, "service", table.Get(1))
-		assert.Equal(t, "name", table.Get(2))
-		assert.Equal(t, "resource", table.Get(3))
-	})
-
-	t.Run("empty string at index 2 - swap scenario", func(t *testing.T) {
-		input := []string{"service", "name", "", "resource"}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		// The string that was at index 0 ("service") is now at index 2
-		assert.Equal(t, uint32(2), newZeroRef)
-		assert.Equal(t, 4, table.Len())
-		// Empty string should be at index 0
-		assert.Equal(t, "", table.Get(0))
-		assert.Equal(t, "name", table.Get(1))
-		// Original index 0 string ("service") should now be at index 2
-		assert.Equal(t, "service", table.Get(2))
-		assert.Equal(t, "resource", table.Get(3))
-	})
-
-	t.Run("empty string at last index - swap scenario", func(t *testing.T) {
-		input := []string{"service", "name", "resource", ""}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		// The string that was at index 0 ("service") is now at index 3
-		assert.Equal(t, uint32(3), newZeroRef)
-		assert.Equal(t, 4, table.Len())
-		// Empty string should be at index 0
-		assert.Equal(t, "", table.Get(0))
-		assert.Equal(t, "name", table.Get(1))
-		assert.Equal(t, "resource", table.Get(2))
-		// Original index 0 string ("service") should now be at index 3
-		assert.Equal(t, "service", table.Get(3))
-	})
-
-	t.Run("no empty string - append scenario", func(t *testing.T) {
-		input := []string{"service", "name", "resource"}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		// The string that was at index 0 ("service") is now at the end (index 3)
-		assert.Equal(t, uint32(3), newZeroRef)
-		assert.Equal(t, 4, table.Len())
-		// Empty string should be at index 0
-		assert.Equal(t, "", table.Get(0))
-		assert.Equal(t, "name", table.Get(1))
-		assert.Equal(t, "resource", table.Get(2))
-		// Original index 0 string ("service") should be appended at the end
-		assert.Equal(t, "service", table.Get(3))
-	})
-
-	t.Run("single non-empty string", func(t *testing.T) {
-		input := []string{"service"}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		// The string that was at index 0 ("service") is now at index 1
-		assert.Equal(t, uint32(1), newZeroRef)
-		assert.Equal(t, 2, table.Len())
-		// Empty string should be at index 0
-		assert.Equal(t, "", table.Get(0))
-		// Original string should be appended at the end
-		assert.Equal(t, "service", table.Get(1))
-	})
-
-	t.Run("single empty string", func(t *testing.T) {
-		input := []string{""}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		assert.Equal(t, uint32(0), newZeroRef)
-		assert.Equal(t, 1, table.Len())
-		assert.Equal(t, "", table.Get(0))
-	})
-
-	t.Run("multiple empty strings", func(t *testing.T) {
-		// Only the first occurrence should matter
-		input := []string{"service", "", "name", ""}
-		table, newZeroRef := buildStringTable(input)
-		assert.NotNil(t, table)
-		// The string that was at index 0 ("service") is swapped with first empty string at index 1
-		assert.Equal(t, uint32(1), newZeroRef)
-		assert.Equal(t, 4, table.Len())
-		// Empty string should be at index 0
-		assert.Equal(t, "", table.Get(0))
-		// Original index 0 string ("service") should now be at index 1
-		assert.Equal(t, "service", table.Get(1))
-		assert.Equal(t, "name", table.Get(2))
-		// Second empty string remains
-		assert.Equal(t, "", table.Get(3))
-	})
-
-	t.Run("preserves string references correctly", func(t *testing.T) {
-		// Test that the returned newZeroRef correctly points to the moved string
-		input := []string{"original-zero", "one", "two", ""}
-		table, newZeroRef := buildStringTable(input)
-		require.NotNil(t, table)
-
-		// Verify the table structure
-		assert.Equal(t, "", table.Get(0), "empty string should be at index 0")
-		assert.Equal(t, "original-zero", table.Get(newZeroRef), "newZeroRef should point to original index 0 value")
-
-		// Verify other strings remain accessible at their correct indices
-		assert.Equal(t, "one", table.Get(1))
-		assert.Equal(t, "two", table.Get(2))
-	})
-}
 
 var data = [2]interface{}{
 	0: []string{
@@ -238,4 +119,85 @@ func TestUnmarshalMsgDictionaryRejectsInvalidStringRef(t *testing.T) {
 	var tp InternalTracerPayload
 	err := tp.UnmarshalMsgDictionary([]byte("\x91\x90\x91\x91\x9c\x0000000000\x80\x800"))
 	assert.EqualError(t, err, "dictionary index 0 out of range")
+}
+
+// v05Span returns a v05 span whose service, name, resource and type use the given dictionary indices.
+func v05Span(service, name, resource, typ int) [12]interface{} {
+	return [12]interface{}{service, name, resource, uint64(1), uint64(2), uint64(0), int64(0), int64(0), 0,
+		map[interface{}]interface{}{}, map[interface{}]float64{}, typ}
+}
+
+func TestUnmarshalMsgDictionaryStringRefs(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		dict     []string
+		distinct int
+	}{
+		{"empty string at index 0", []string{"", "service", "name", "resource"}, 4},
+		{"empty string at index 2", []string{"service", "name", "", "resource"}, 4},
+		{"empty string at last index", []string{"service", "name", "resource", ""}, 4},
+		{"no empty string", []string{"service", "name", "resource", "web"}, 5},
+		{"repeated strings", []string{"service", "service", "", "service"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := vmsgp.Marshal([2]interface{}{tc.dict, [][][12]interface{}{{v05Span(0, 1, 2, 3)}}})
+			require.NoError(t, err)
+			var tp InternalTracerPayload
+			require.NoError(t, tp.UnmarshalMsgDictionary(b))
+
+			sp := tp.Chunks[0].Spans[0]
+			assert.Equal(t, tc.dict[0], sp.Service())
+			assert.Equal(t, tc.dict[1], sp.Name())
+			assert.Equal(t, tc.dict[2], sp.Resource())
+			assert.Equal(t, tc.dict[3], sp.Type())
+			assert.Equal(t, "", tp.Strings.Get(0))
+			// Each distinct string is stored once; the span tag adds "_dd.convertedv1" and "v05".
+			assert.Equal(t, tc.distinct+2, tp.Strings.Len())
+			for i, str := range tc.dict {
+				assert.Equal(t, str, tp.Strings.Get(tp.Strings.Lookup(str)), "dictionary entry %d", i)
+			}
+		})
+	}
+
+	t.Run("repeated strings share one index", func(t *testing.T) {
+		b, err := vmsgp.Marshal([2]interface{}{[]string{"a", "b", "a", "b"}, [][][12]interface{}{{v05Span(0, 2, 1, 3)}}})
+		require.NoError(t, err)
+		var tp InternalTracerPayload
+		require.NoError(t, tp.UnmarshalMsgDictionary(b))
+		sp := tp.Chunks[0].Spans[0]
+		assert.Equal(t, sp.span.ServiceRef, sp.span.NameRef)
+		assert.Equal(t, sp.span.ResourceRef, sp.span.TypeRef)
+		assert.NotEqual(t, sp.span.ServiceRef, sp.span.ResourceRef)
+	})
+}
+
+// dictionaryDecodeAllocs returns the bytes allocated decoding a v05 payload whose dictionary holds n copies of str.
+func dictionaryDecodeAllocs(t *testing.T, n int, str string) uint64 {
+	dict := make([]string, n)
+	for i := range dict {
+		dict[i] = str
+	}
+	b, err := vmsgp.Marshal([2]interface{}{dict, [][][12]interface{}{{v05Span(n-1, 0, 0, 0)}}})
+	require.NoError(t, err)
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	var tp InternalTracerPayload
+	require.NoError(t, tp.UnmarshalMsgDictionary(b))
+	runtime.ReadMemStats(&after)
+	require.Equal(t, str, tp.Chunks[0].Spans[0].Service())
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestUnmarshalMsgDictionaryAllocationsFollowDistinctStrings(t *testing.T) {
+	// Both sizes are above maxCollectionSize, so the difference is the cost of the extra entries alone.
+	const small, large = 1 << 20, 2 << 20
+	for _, str := range []string{"", "a", "a-repeated-multi-byte-dictionary-string"} {
+		t.Run("repeated "+strconv.Quote(str), func(t *testing.T) {
+			perEntry := float64(dictionaryDecodeAllocs(t, large, str)-dictionaryDecodeAllocs(t, small, str)) / (large - small)
+			// One uint32 index per entry; a string slice or map sized by the entry count takes 16+ bytes.
+			assert.Less(t, perEntry, 8.0)
+		})
+	}
 }

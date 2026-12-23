@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    APM: The trace-agent now stores each distinct string of a ``/v0.5/traces``
+    dictionary once when trace conversion is enabled (the default), so
+    dictionaries with many repeated entries take far less memory to decode. A
+    span field that references the empty string at a dictionary position
+    other than the first now decodes as the empty string instead of the
+    dictionary's first string.

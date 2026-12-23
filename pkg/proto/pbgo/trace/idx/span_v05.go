@@ -13,37 +13,6 @@ import (
 	"github.com/tinylib/msgp/msgp"
 )
 
-// buildStringTable builds a string table from a list of unique v05 strings
-// However, unlike the v05 array, the string table expects that the 0 index is always the empty string
-// To get around this we swap whatever string is at index 0 with the location of the empty string (if present), or append it to the end
-// We then return the string table and the new location for string ref `0` (0 if unchanged)
-func buildStringTable(v05Strings []string) (*StringTable, uint32) {
-	if len(v05Strings) == 0 {
-		return NewStringTable(), 0
-	}
-	if v05Strings[0] == "" {
-		// The empty string is already at index 0, so we can just use the string table as is
-		return StringTableFromArray(v05Strings), 0
-	}
-	emptyStringIndex := uint32(0)
-	for i, str := range v05Strings {
-		if str == "" {
-			emptyStringIndex = uint32(i)
-			break
-		}
-	}
-	newZeroRef := emptyStringIndex
-	if emptyStringIndex != 0 {
-		v05Strings[0], v05Strings[emptyStringIndex] = v05Strings[emptyStringIndex], v05Strings[0]
-	} else {
-		// The empty string is not present, so we append the 0th string to the end and set the first index to the empty string
-		v05Strings = append(v05Strings, v05Strings[0])
-		v05Strings[0] = ""
-		newZeroRef = uint32(len(v05Strings) - 1)
-	}
-	return StringTableFromArray(v05Strings), newZeroRef
-}
-
 // UnmarshalMsgDictionary decodes a InternalTracerPayload using the specification from the v0.5 endpoint.
 // For details, see the documentation for endpoint v0.5 in pkg/trace/api/version.go
 func (tp *InternalTracerPayload) UnmarshalMsgDictionary(bts []byte) error {
@@ -56,17 +25,15 @@ func (tp *InternalTracerPayload) UnmarshalMsgDictionary(bts []byte) error {
 	if sz, bts, err = safeReadDictionaryHeaderBytes(bts); err != nil {
 		return err
 	}
-	dict := make([]string, sz)
+	// Intern each entry as it is read and keep only its table index, so storage follows the distinct
+	// strings rather than the declared entry count.
+	stringTable := NewStringTableWithCapacity(int(min(sz, maxCollectionSize)))
+	dict := make([]uint32, sz)
 	for i := range dict {
-		var str string
-		str, bts, err = parseStringBytes(bts)
-		if err != nil {
+		if dict[i], bts, err = parseStringBytesRef(stringTable, bts); err != nil {
 			return err
 		}
-		dict[i] = str
 	}
-	dictSize := sz
-	stringTable, newZeroRef := buildStringTable(dict)
 	tp.Strings = stringTable
 	// read num chunks
 	sz, bts, err = safeReadHeaderBytes(bts, msgp.ReadArrayHeaderBytes)
@@ -99,7 +66,7 @@ func (tp *InternalTracerPayload) UnmarshalMsgDictionary(bts []byte) error {
 			if tp.Chunks[i].Spans[j] == nil {
 				tp.Chunks[i].Spans[j] = NewInternalSpan(stringTable, &Span{})
 			}
-			if bts, err = tp.Chunks[i].Spans[j].UnmarshalMsgDictionaryConverted(bts, convertedFields, dictSize, newZeroRef); err != nil {
+			if bts, err = tp.Chunks[i].Spans[j].UnmarshalMsgDictionaryConverted(bts, convertedFields, dict); err != nil {
 				return err
 			}
 			if !convertedTagSet {
@@ -121,28 +88,25 @@ func (tp *InternalTracerPayload) UnmarshalMsgDictionary(bts []byte) error {
 // has.
 const spanPropertyCount = 12
 
-func readV05StringRef(dictSize uint32, newZeroRef uint32, bts []byte) (uint32, []byte, error) {
+// readV05StringRef reads a v05 dictionary index and returns the string table index it maps to.
+func readV05StringRef(dict []uint32, bts []byte) (uint32, []byte, error) {
 	var parsedRef uint32
 	var err error
 	parsedRef, bts, err = msgp.ReadUint32Bytes(bts)
 	if err != nil {
 		return 0, bts, err
 	}
-	if parsedRef >= dictSize {
+	if parsedRef >= uint32(len(dict)) {
 		return 0, bts, fmt.Errorf("dictionary index %d out of range", parsedRef)
 	}
-	if parsedRef == 0 && newZeroRef != 0 {
-		// This string was moved from index 0 to index newZeroRef, so we return the new index
-		return newZeroRef, bts, nil
-	}
-	return parsedRef, bts, nil
+	return dict[parsedRef], bts, nil
 }
 
 // UnmarshalMsgDictionaryConverted decodes a v05 span directly into an InternalSpan, for details, see the documentation for endpoint v0.5
 // in pkg/trace/api/version.go
 // The provided InternalSpan must have a pre-populated Strings field
-// newZeroRef is the new location for string ref `0` (0 if unchanged) see buildStringTable for more details
-func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFields *SpanConvertedFields, dictSize uint32, newZeroRef uint32) ([]byte, error) {
+// dict maps each v05 dictionary index to its index in the span's string table
+func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFields *SpanConvertedFields, dict []uint32) ([]byte, error) {
 	var (
 		sz  uint32
 		err error
@@ -155,17 +119,17 @@ func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFiel
 		return bts, errors.New("encoded span needs exactly 12 elements in array")
 	}
 	// Service (0)
-	s.span.ServiceRef, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+	s.span.ServiceRef, bts, err = readV05StringRef(dict, bts)
 	if err != nil {
 		return bts, err
 	}
 	// Name (1)
-	s.span.NameRef, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+	s.span.NameRef, bts, err = readV05StringRef(dict, bts)
 	if err != nil {
 		return bts, err
 	}
 	// Resource (2)
-	s.span.ResourceRef, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+	s.span.ResourceRef, bts, err = readV05StringRef(dict, bts)
 	if err != nil {
 		return bts, err
 	}
@@ -224,11 +188,11 @@ func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFiel
 		refs := make([]AnyValue_StringValueRef, sz)
 		for i := uint32(0); i < sz; i++ {
 			var key, val uint32
-			key, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+			key, bts, err = readV05StringRef(dict, bts)
 			if err != nil {
 				return bts, err
 			}
-			val, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+			val, bts, err = readV05StringRef(dict, bts)
 			if err != nil {
 				return bts, err
 			}
@@ -259,7 +223,7 @@ func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFiel
 				key uint32
 				val float64
 			)
-			key, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+			key, bts, err = readV05StringRef(dict, bts)
 			if err != nil {
 				return bts, err
 			}
@@ -274,7 +238,7 @@ func (s *InternalSpan) UnmarshalMsgDictionaryConverted(bts []byte, convertedFiel
 		}
 	}
 	// Type (11)
-	s.span.TypeRef, bts, err = readV05StringRef(dictSize, newZeroRef, bts)
+	s.span.TypeRef, bts, err = readV05StringRef(dict, bts)
 	if err != nil {
 		return bts, err
 	}
