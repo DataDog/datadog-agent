@@ -1,0 +1,11 @@
+--- a/output.go
++++ b/output.go
+@@ -227,7 +227,7 @@
+ 	case H1TITLE:
+ 		w.sp().inline("<h1 class=\"title\">", elt)
+ 	case H1, H2, H3, H4, H5, H6:
+-		h := "<h" + string('1'+elt.key-H1) + ">" /* assumes H1 ... H6 are in order */
++		h := "<h" + string(rune('1'+elt.key-H1)) + ">" /* assumes H1 ... H6 are in order */
+ 		w.sp().inline(h, elt)
+ 	case PLAIN:
+ 		w.br().children(elt)
