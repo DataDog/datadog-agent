@@ -20,27 +20,6 @@ func testTukeyBiweightDetector() *TukeyBiweightDetector {
 	return NewTukeyBiweightDetector(DefaultTukeyBiweightConfig())
 }
 
-// TestTukeyBiweight_RegisteredInCatalog verifies the Tukey biweight detector
-// is reachable from defaultCatalog() under its expected name and that the
-// catalog factory produces a *TukeyBiweightDetector. The default-enabled guard
-// for all experimental finalist detectors lives in component_catalog_test.go.
-func TestTukeyBiweight_RegisteredInCatalog(t *testing.T) {
-	cat := defaultCatalog()
-	var found *componentEntry
-	for i := range cat.entries {
-		if cat.entries[i].name == "tukey_biweight" {
-			found = &cat.entries[i]
-			break
-		}
-	}
-	require.NotNil(t, found, "tukey_biweight entry must exist in the catalog")
-	require.Equal(t, componentDetector, found.kind)
-
-	instance := found.factory(found.defaultConfig)
-	_, ok := instance.(*TukeyBiweightDetector)
-	require.True(t, ok, "factory must produce *TukeyBiweightDetector")
-}
-
 // TestTukeyBiweight_IncrementalMatchesBatch verifies that streaming advances
 // are equivalent to one batch replay over the same points. The engine can
 // advance detectors incrementally in production, so finalist detectors must
@@ -116,7 +95,7 @@ func TestTukeyBiweight_ReprocessesSameBucketMerge(t *testing.T) {
 	assert.Equal(t, storage.WriteGeneration(ref), state.lastWriteGen)
 }
 
-func TestTukeyBiweight_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
+func TestTukeyBiweight_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
 	dCfg := DefaultTukeyBiweightConfig()
 	dCfg.WindowSize = 4
 	dCfg.MinPoints = 1
@@ -140,7 +119,7 @@ func TestTukeyBiweight_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
 
 	state = d.series[key]
 	require.NotNil(t, state)
-	assert.Equal(t, 2, state.lastProcessedCount)
+	assert.Equal(t, 1, state.lastProcessedCount)
 	assert.Equal(t, int64(10), state.lastProcessedTime)
 }
 

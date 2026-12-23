@@ -48,11 +48,7 @@ func sendRoutedMetrics(t *testing.T, version string, sketch bool, dogstatsdOnly 
 	cfg.SetInTest("api_key", "fake-key")
 	cfg.SetInTest("additional_endpoints", map[string][]string{routingSecondary: {"fake-key"}, routingEmpty: {"fake-key"}, routingNoMatch: {"fake-key"}})
 	cfg.SetInTest("use_v3_api.series.enabled", strconv.FormatBool(version == "v3"))
-	cfg.SetInTest("serializer_experimental_use_v3_api.sketches.endpoints", []string{})
-	if version == "v3" {
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.endpoints", []string{routingPrimary, routingSecondary, routingEmpty, routingNoMatch})
-	}
-	cfg.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 0)
+	cfg.SetInTest("use_v3_api.distributions.enabled", strconv.FormatBool(version == "v3"))
 	cfg.SetInTest("serializer_compressor_kind", "zstd")
 	cfg.SetInTest(configutils.MetricsEndpointRoutingKey+".metric_allowlist", map[string][]string{routingSecondary: {"critical.slo", "normalized_metric", "literal-name"}, routingEmpty: {}, routingNoMatch: {"never.sent"}})
 	cfg.SetInTest(configutils.MetricsEndpointRoutingKey+".metric_prefix_allowlist", map[string][]string{routingSecondary: {"billing."}})

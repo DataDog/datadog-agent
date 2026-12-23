@@ -124,6 +124,10 @@ type DeviceMetadata struct {
 	DeviceType     string       `json:"device_type,omitempty"`
 	AgentHostname  string       `json:"agent_hostname,omitempty"`
 	InventoryID    string       `json:"inventory_id,omitempty"`
+	// MetadataCollectedAt is the Unix time (seconds) of the poll the identity fields come from.
+	// Set only when they are the last known values of an unreachable device, unset when
+	// they were just collected.
+	MetadataCollectedAt int64 `json:"metadata_collected_at,omitempty"`
 }
 
 // DeviceOID device scan oid data
@@ -182,6 +186,9 @@ type InterfaceMetadata struct {
 	IsPhysical    *bool         `json:"is_physical,omitempty"`    // true for physical ethernet interface types (6, 62, 69, 117)
 	MerakiEnabled *bool         `json:"meraki_enabled,omitempty"` // enabled bool for Meraki devices, use a pointer to determine if the value was actually sent
 	MerakiStatus  string        `json:"meraki_status,omitempty"`  // status for Meraki devices
+	// Integration selects how the backend builds the interface ID: raw-ID integrations
+	// (e.g. gnmi) use <device_id>:<raw_id_type>-<raw_id>, others the ifIndex. Empty means snmp.
+	Integration string `json:"integration,omitempty"`
 }
 
 // IPAddressMetadata contains ip address metadata

@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    When both Workload Protection and SBOM usage enrichment
+    (``sbom.enrichment.usage.enabled``) are disabled, ``system-probe``'s event
+    monitor no longer attaches its file, mount and credential hooks. These hooks are only
+    used by Workload Protection and SBOM usage enrichment. The event monitor
+    still runs for Cloud Network Monitoring process events and other process
+    lifecycle consumers, with about 120 fewer kernel hooks. This shortens
+    ``system-probe`` shutdown and removes eBPF overhead from syscalls such as
+    ``open``, ``rename`` and ``mount``.

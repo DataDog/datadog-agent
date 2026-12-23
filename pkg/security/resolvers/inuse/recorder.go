@@ -454,12 +454,11 @@ func (r *Recorder) RecordRun(pc *model.ProcessContext, file *model.FileEvent) {
 	r.record(pc, file, false)
 }
 
-// RecordOpen records the open of file by the process of pc, when file can
-// hold code and the process may run it. The open of a host file counts once
-// it has waited settleDelay, and only if the file is still at its path then
-// and holds code.
+// RecordOpen records the open of file by the process of pc when file can hold
+// code, unless ReadsCode or AgentScans reports true. The open of a host file
+// counts after settleDelay, if the file is still at its path and holds code.
 func (r *Recorder) RecordOpen(pc *model.ProcessContext, file *model.FileEvent) {
-	if !HoldsCode(file) || ReadsCode(pc) || IsDir(file.Mode) {
+	if !HoldsCode(file) || ReadsCode(pc) || AgentScans(pc, file) || IsDir(file.Mode) {
 		return
 	}
 	r.record(pc, file, true)
