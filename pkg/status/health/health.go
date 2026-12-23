@@ -29,6 +29,9 @@ type component struct {
 	name       string
 	healthChan chan time.Time
 	healthy    bool
+	// Until the first successful periodic ping, a free slot proves the
+	// component has read at least one of the initial deadlines.
+	pending bool
 	// if set to true, once the check is healthy, we mark it as healthy forever and we stop checking it
 	once bool
 }
@@ -43,7 +46,6 @@ type catalog struct {
 func newCatalog() *catalog {
 	return &catalog{
 		components: make(map[*Handle]*component),
-		latestRun:  time.Now(), // Start healthy
 	}
 }
 
@@ -53,6 +55,7 @@ func (c *catalog) register(name string, options ...Option) *Handle {
 	defer c.Unlock()
 
 	if len(c.components) == 0 {
+		c.latestRun = time.Now()
 		c.done = make(chan struct{})
 		go c.run(c.done)
 	}
@@ -60,7 +63,7 @@ func (c *catalog) register(name string, options ...Option) *Handle {
 	component := &component{
 		name:       name,
 		healthChan: make(chan time.Time, bufferSize),
-		healthy:    false,
+		pending:    true,
 	}
 
 	for _, option := range options {
@@ -71,7 +74,7 @@ func (c *catalog) register(name string, options ...Option) *Handle {
 		C: component.healthChan,
 	}
 
-	// Start with a full channel to component is unhealthy until its first read
+	// Start with a full channel so the component is unhealthy until its first read.
 	for range bufferSize {
 		component.healthChan <- time.Now().Add(pingFrequency)
 	}
@@ -115,6 +118,7 @@ func (c *catalog) pingComponents(healthDeadline time.Time) bool {
 		}
 		select {
 		case component.healthChan <- healthDeadline:
+			component.pending = false
 			component.healthy = true
 		default:
 			component.healthy = false
@@ -167,7 +171,7 @@ func (c *catalog) getStatus() Status {
 
 	// Check components
 	for _, component := range c.components {
-		if component.healthy {
+		if component.healthy || (component.pending && len(component.healthChan) < cap(component.healthChan)) {
 			status.Healthy = append(status.Healthy, component.name)
 		} else {
 			status.Unhealthy = append(status.Unhealthy, component.name)
