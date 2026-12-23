@@ -24,6 +24,8 @@ import (
 	compConfig "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
@@ -96,6 +98,7 @@ type mockReport struct {
 	tags              []string
 	osFallback        bool
 	osFallbackTimeout bool
+	osFallbackSize    bool
 }
 
 // ToCycloneDX returns a mock BOM
@@ -112,6 +115,12 @@ func (m mockReport) OSFallback() bool {
 // alone because its application scan ran out of time
 func (m mockReport) OSFallbackAfterTimeout() bool {
 	return m.osFallbackTimeout
+}
+
+// OSFallbackForSize reports whether the report lists the OS packages alone
+// because the SBOM of its application scan passed the size limit
+func (m mockReport) OSFallbackForSize() bool {
+	return m.osFallbackSize
 }
 
 // ID returns the report ID
@@ -272,25 +281,61 @@ func TestRetryLogic_NotSupported(t *testing.T) {
 	})
 }
 
+// osFallbacks returns how many scans of the collector named source read the OS
+// packages alone for reason.
+func osFallbacks(t *testing.T, source, reason string) float64 {
+	t.Helper()
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	var n float64
+	for _, family := range families {
+		if family.GetName() != "sbom_os_fallbacks" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			labels := make(map[string]string)
+			for _, l := range m.GetLabel() {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["source"] == source && labels["reason"] == reason {
+				n += m.GetCounter().GetValue()
+			}
+		}
+	}
+	return n
+}
+
 // TestRetryLogic_OSFallback checks that a scan listing the OS packages alone
-// is delivered, and retried when its application scan failed. One whose
+// is delivered and counted, and retried when its application scan failed. One whose
 // application scan ran out of time keeps the OS packages, since a retry would
-// run out of time too.
+// run out of time too, and so does one whose SBOM passed the size limit.
 func TestRetryLogic_OSFallback(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		st          collectors.ScanType
 		timeout     bool
+		size        bool
 		wantRetried bool
 	}{
 		{name: "container image scan after an error", st: collectors.ContainerImageScanType, wantRetried: true},
 		{name: "container image scan after a timeout", st: collectors.ContainerImageScanType, timeout: true},
+		{name: "container image scan over the size limit", st: collectors.ContainerImageScanType, size: true},
 		{name: "procfs scan after an error", st: collectors.ProcfsScanType, wantRetried: true},
 		{name: "procfs scan after a timeout", st: collectors.ProcfsScanType, timeout: true},
+		{name: "procfs scan over the size limit", st: collectors.ProcfsScanType, size: true},
 		{name: "host scan after an error", st: collectors.HostScanType, wantRetried: true},
 		{name: "host scan after a timeout", st: collectors.HostScanType, timeout: true},
+		{name: "host scan over the size limit", st: collectors.HostScanType, size: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			reason := "error"
+			if tt.timeout {
+				reason = "timeout"
+			} else if tt.size {
+				reason = "size"
+			}
+			before := osFallbacks(t, "mock", reason)
+			defer func() { assert.Equal(t, before+1, osFallbacks(t, "mock", reason)) }()
 			synctest.Test(t, func(t *testing.T) {
 				cfg := configmock.New(t)
 
@@ -319,7 +364,7 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 				collName := "mock"
 				mockCollector := collectors.NewMockCollector()
 				resultCh := make(chan sbom.ScanResult, 1)
-				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: true, osFallbackTimeout: tt.timeout}}
+				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: !tt.size, osFallbackTimeout: tt.timeout, osFallbackSize: tt.size}}
 				fullResult := sbom.ScanResult{Report: mockReport{id: imageID}}
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
 				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
@@ -357,6 +402,46 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 				case <-time.After(time.Second):
 				}
 			})
+		})
+	}
+}
+
+// TestHandleOSFallback checks the reason that the scanner counts for a scan of the
+// OS packages alone, and that a request which failed before leaves the backoff of
+// the queue unless its application scan failed again.
+func TestHandleOSFallback(t *testing.T) {
+	reasons := []string{"error", "timeout", "size"}
+	for _, tt := range []struct {
+		name         string
+		report       mockReport
+		wantReason   string
+		wantRequeues int
+	}{
+		{name: "all packages"},
+		{name: "after an error", report: mockReport{osFallback: true}, wantReason: "error", wantRequeues: 2},
+		{name: "after a timeout", report: mockReport{osFallback: true, osFallbackTimeout: true}, wantReason: "timeout"},
+		{name: "over the size limit", report: mockReport{osFallbackSize: true}, wantReason: "size"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			collector := collectors.NewMockCollector()
+			collector.On("Type").Return(collectors.HostScanType)
+			s := NewScanner(configmock.New(t), nil, option.None[workloadmeta.Component]())
+			defer s.scanQueue.ShutDown()
+			request := &scanRequest{collectorName: "host", id: "/"}
+			s.scanQueue.AddRateLimited(request)
+
+			want := make(map[string]float64)
+			for _, reason := range reasons {
+				want[reason] = osFallbacks(t, "host", reason)
+			}
+			if tt.wantReason != "" {
+				want[tt.wantReason]++
+			}
+			s.handleScanResult(&sbom.ScanResult{Report: tt.report}, collector, request, "scan", tt.report.osFallback)
+			for _, reason := range reasons {
+				assert.Equal(t, want[reason], osFallbacks(t, "host", reason), reason)
+			}
+			assert.Equal(t, tt.wantRequeues, s.scanQueue.NumRequeues(request))
 		})
 	}
 }
