@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	providerTypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -404,6 +406,57 @@ func TestGetConfigErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParsePodKeepsConfigsAlongsideErrors(t *testing.T) {
+	check := &types.PrometheusCheck{
+		Instances: []*types.OpenmetricsInstance{
+			{PrometheusURL: "http://%%host%%:9090/metrics"},
+			{},
+		},
+	}
+	require.NoError(t, check.Init(1))
+
+	wmeta := newMockWorkloadMeta(t)
+	wmeta.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindContainer,
+			ID:   "container-id",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name: "container-name",
+		},
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+	})
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod-id",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name: "pod-name",
+			Annotations: map[string]string{
+				"prometheus.io/scrape": "true",
+				"prometheus.io/path":   "metrics",
+			},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{
+				ID:   "container-id",
+				Name: "container-name",
+			},
+		},
+	}
+
+	provider := &PrometheusPodsConfigProvider{
+		workloadmetaStore: wmeta,
+		checks:            []*types.PrometheusCheck{check},
+	}
+	configs, errs := provider.parsePod(pod)
+
+	require.Len(t, configs, 1)
+	assert.Equal(t, []integration.Data{integration.Data(`{"prometheus_url":"http://%%host%%:9090/metrics","namespace":"","metrics":["*"]}`)}, configs[0].Instances)
+	assert.Len(t, errs, 1)
 }
 
 func newMockWorkloadMeta(t *testing.T) workloadmetamock.Mock {
