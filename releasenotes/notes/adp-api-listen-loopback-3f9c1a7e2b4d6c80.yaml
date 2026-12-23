@@ -1,8 +1,9 @@
 ---
 security:
   - |
-    The Agent Data Plane (ADP) API servers now listen on the loopback interface by default.
-    ``data_plane.api_listen_address`` defaults to ``tcp://127.0.0.1:5100`` and
-    ``data_plane.secure_api_listen_address`` defaults to ``tcp://127.0.0.1:5101``,
-    instead of binding all interfaces (``0.0.0.0``). To expose these APIs on other
-    interfaces, set the listen addresses explicitly.
+    The Agent Data Plane (ADP) API servers now listen on the loopback interface by default,
+    instead of binding all interfaces (``0.0.0.0``). ``data_plane.secure_api_listen_address``
+    defaults to ``tcp://127.0.0.1:5101``. ``data_plane.api_listen_address`` defaults to
+    ``tcp://127.0.0.1:5100``, except in containers, where it still defaults to
+    ``tcp://0.0.0.0:5100`` so that Kubernetes can reach the health probes. To expose these
+    APIs on other interfaces, set the listen addresses explicitly.
