@@ -55,9 +55,6 @@ _TOP_LEVEL_ASSIGN_RE = re.compile(r'^(\w+)\s*=\s*(.+)$', re.MULTILINE)
 # Locate the start of a `url =` or `urls =` field within a block body.
 _URL_FIELD_RE = re.compile(r'^\s*urls?\s*=\s*', re.MULTILINE)
 
-# Repository rules in deps/**/*.MODULE.bazel that declare native external deps.
-_DEP_CALL_NAMES = ("http_archive", "http_file", "openssl_archive")
-
 # Safe builtins allowed when evaluating top-level Starlark scalar expressions.
 # Starlark is a Python subset; these cover all constructs used in the file.
 _SAFE_BUILTINS: dict = {"__builtins__": {}}
@@ -75,10 +72,10 @@ def _parse_top_level_namespace(text: str) -> dict:
     expressions that reference these variables.
     """
     namespace: dict = {}
-    # Only consider lines that appear before the first native dep call so we
-    # don't accidentally pick up block-internal assignments.
+    # Only consider lines that appear before the first http_archive/http_file
+    # call so we don't accidentally pick up block-internal assignments.
     preamble_end = min(
-        (text.index(f"{call}(") for call in _DEP_CALL_NAMES if f"{call}(" in text),
+        (text.index(marker) for marker in ("http_archive(", "http_file(") if marker in text),
         default=len(text),
     )
     preamble = text[:preamble_end]
@@ -163,7 +160,7 @@ def _parse_deps_dir(deps_dir: Path) -> set[str]:
     names: set[str] = set()
     for path in deps_dir.rglob("*.MODULE.bazel"):
         text = path.read_text()
-        for call in _DEP_CALL_NAMES:
+        for call in ("http_archive", "http_file"):
             names |= _extract_call_names(text, call, path)
     return names
 

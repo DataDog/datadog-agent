@@ -75,6 +75,20 @@ func truncateTelemetryTag(text string, limit int) string {
 	return b.String()
 }
 
+// runCommandTag returns the rshell.run.command value: text scrubbed and truncated to
+// maxRunCommandTagBytes. Of a longer text, only the kept part is scrubbed, so the cost doesn't grow
+// with the script.
+func runCommandTag(text string) string {
+	if len(text) <= maxRunCommandTagBytes {
+		return truncateTelemetryTag(scrubCommandText(text), maxRunCommandTagBytes)
+	}
+	kept := scrubCommandText(text[:commandTagCut(text, maxRunCommandTagBytes)])
+	if len(kept) > maxRunCommandTagBytes {
+		return truncateTelemetryTag(kept, maxRunCommandTagBytes)
+	}
+	return kept + telemetryTruncatedMark
+}
+
 // commandFlagsTag joins flags into the comma-padded rshell.command.flags value.
 // Flags are never cut mid-name, so an exact "*,-n,*" query stays reliable; the
 // first flag that would push the value past maxCommandFlagsTagBytes ends the

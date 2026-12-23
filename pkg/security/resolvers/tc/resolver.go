@@ -28,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 // ProgramKey is used to uniquely identify a tc program. It must hold exactly the fields that make
@@ -68,6 +69,8 @@ type Resolver struct {
 	attachMode manager.TCAttachMode
 	programs   map[ProgramKey]programEntry
 	staleLinks atomic.Int64
+	// resolveLinkLayout resolves the layout of the packets of a device, and is only replaced by tests
+	resolveLinkLayout func(device model.NetDevice, netnsHandle *os.File) (linkLayout, error)
 }
 
 // NewResolver returns a TC resolver, whose attach mode is read once from a config already checked against the kernel
@@ -78,9 +81,10 @@ func NewResolver(config *config.Config) *Resolver {
 	}
 
 	return &Resolver{
-		config:     config,
-		attachMode: attachMode,
-		programs:   make(map[ProgramKey]programEntry),
+		config:            config,
+		attachMode:        attachMode,
+		programs:          make(map[ProgramKey]programEntry),
+		resolveLinkLayout: resolveLinkLayout,
 	}
 }
 
@@ -164,25 +168,60 @@ func (tcr *Resolver) selectTCProbes() manager.ProbesSelector {
 	return &activatedProbes
 }
 
+// programKey returns the key of the program of the provided TC probe on the provided device
+func programKey(tcProbe *manager.Probe, device model.NetDevice) ProgramKey {
+	return ProgramKey{
+		UID:              tcProbe.UID,
+		FuncName:         tcProbe.EBPFFuncName,
+		IfIndex:          device.IfIndex,
+		NetNS:            device.NetNS,
+		NetworkDirection: tcProbe.NetworkDirection,
+	}
+}
+
+// hasMissingProgram returns true if at least one of the provided TC probes isn't attached to the provided device
+func (tcr *Resolver) hasMissingProgram(device model.NetDevice, tcProbes []*manager.Probe) bool {
+	tcr.RLock()
+	defer tcr.RUnlock()
+
+	return slices.ContainsFunc(tcProbes, func(tcProbe *manager.Probe) bool {
+		_, ok := tcr.programs[programKey(tcProbe, device)]
+		return !ok
+	})
+}
+
 // SetupNewTCClassifierWithNetNSHandle creates and attaches TC probes on the provided device. WARNING: this function
 // will not close the provided netns handle, so the caller of this function needs to take care of it.
 func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice, netnsHandle *os.File, m *manager.Manager) error {
+	tcProbes := probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled)
+
+	var (
+		layout         linkLayout
+		layoutResolved bool
+	)
+	// the link type requires a netlink request in the network namespace of the device, so it is resolved before
+	// locking the resolver, and only when at least one program has to be cloned
+	if tcr.hasMissingProgram(device, tcProbes) {
+		var err error
+		if layout, err = tcr.resolveLinkLayout(device, netnsHandle); err != nil {
+			// return now since we won't be able to attach anything at all
+			return err
+		}
+		layoutResolved = true
+	}
+
 	tcr.probesLock.Lock()
 	defer tcr.probesLock.Unlock()
 	tcr.Lock()
 	defer tcr.Unlock()
 
-	var combinedErr multierror.Error
-	var staleFiltersChecked bool
-	for _, tcProbe := range probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled) {
+	var (
+		combinedErr         multierror.Error
+		staleFiltersChecked bool
+	)
+	for _, tcProbe := range tcProbes {
 		// make sure we're not overriding an existing network probe
-		progKey := ProgramKey{
-			UID:              tcProbe.UID,
-			FuncName:         tcProbe.EBPFFuncName,
-			IfIndex:          device.IfIndex,
-			NetNS:            device.NetNS,
-			NetworkDirection: tcProbe.NetworkDirection,
-		}
+		progKey := programKey(tcProbe, device)
 		// skip if probe already attached, but keep track of the latest name of the interface
 		if entry, ok := tcr.programs[progKey]; ok {
 			if entry.deviceName != device.Name {
@@ -202,14 +241,28 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		newProbe.KeepProgramSpec = false
 		tcr.setAttachPoint(newProbe)
 
-		netnsEditor := []manager.ConstantEditor{
+		if !layoutResolved {
+			// the programs of the device were removed since they were checked: resolve the link type now
+			var err error
+			if layout, err = tcr.resolveLinkLayout(device, netnsHandle); err != nil {
+				// return now since we won't be able to attach anything at all
+				return err
+			}
+			layoutResolved = true
+		}
+
+		constantEditors := []manager.ConstantEditor{
 			{
 				Name:  "netns",
 				Value: uint64(device.NetNS),
 			},
+			{
+				Name:  "tc_l3_device",
+				Value: utils.BoolTouint64(layout.isL3(tcProbe.NetworkDirection)),
+			},
 		}
 
-		if err := m.CloneProgram(probes.SecurityAgentUID, newProbe, netnsEditor, nil); err != nil {
+		if err := m.CloneProgram(probes.SecurityAgentUID, newProbe, constantEditors, nil); err != nil {
 			linkNotFoundErr := &netlink.LinkNotFoundError{}
 			if errors.As(err, linkNotFoundErr) {
 				// return now since we won't be able to attach anything at all
