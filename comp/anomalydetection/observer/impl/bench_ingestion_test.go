@@ -122,35 +122,38 @@ func BenchmarkMetricFilterV1RulesCompositeSegments(b *testing.B) {
 }
 
 // BenchmarkStorage_BucketCounts measures the allocation cost of retaining a
-// 30-second window when buckets contain either one sample (the common metric
-// path) or repeated same-second samples that require explicit counts.
+// 30-second window for gauge and counter same-second merges without count slices.
 func BenchmarkStorage_BucketCounts(b *testing.B) {
 	const (
 		numSeries  = 200
 		numSeconds = 30
 	)
 	names := make([]string, numSeries)
+	keys := make([]uint64, numSeries)
 	for i := range names {
 		names[i] = fmt.Sprintf("metric_%d", i)
+		keys[i] = storageKeyForCompositeIdentity("ns", names[i], "", tagset.CompositeTags{})
 	}
 
-	for _, samplesPerBucket := range []int{1, 4} {
-		b.Run(fmt.Sprintf("samples=%d", samplesPerBucket), func(b *testing.B) {
-			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
-				storage := newTimeSeriesStorageWith(StorageConfig{PointRetentionSecs: numSeconds})
-				for sec := range int64(numSeconds) {
-					for series, name := range names {
-						for sample := range samplesPerBucket {
-							storage.Add("ns", name, float64(series+sample), sec, nil)
+	for _, metricType := range []metrics.MetricType{metrics.GaugeType, metrics.CountType} {
+		for _, samplesPerBucket := range []int{1, 4} {
+			b.Run(fmt.Sprintf("type=%s/samples=%d", metricType.String(), samplesPerBucket), func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					storage := newTimeSeriesStorageWith(StorageConfig{PointRetentionSecs: numSeconds})
+					for sec := range int64(numSeconds) {
+						for series, name := range names {
+							for sample := range samplesPerBucket {
+								storage.AddWithKeyAndHostComposite("ns", name, "", float64(series+sample), sec, tagset.CompositeTags{}, keys[series], metricType)
+							}
 						}
 					}
+					if got := storage.TotalSeriesCount(); got != numSeries {
+						b.Fatalf("series count = %d, want %d", got, numSeries)
+					}
 				}
-				if got := storage.TotalSeriesCount(); got != numSeries {
-					b.Fatalf("series count = %d, want %d", got, numSeries)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 
