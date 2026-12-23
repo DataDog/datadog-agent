@@ -36,21 +36,19 @@ const (
 	// still staying below HighThreshold on a single one-shot changepoint.
 	defaultLogFailureWeight            = 4.0
 	maxLogFailureWeight                = 6.0
-	defaultLogFailureMinPoints         = 30
-	defaultLogFailureMaxPoints         = scanMaxPoints
 	maxLogFailureRetainedPoints        = int(defaultLogCountRetentionSeconds/defaultLogCountBucketSeconds) + 1
-	defaultLogFailureMinSegment        = 12
 	defaultLogFailureMinRelativeChange = defaultStableMinRelativeChange
 	defaultLogFailureMinDelta          = 1.0
 )
 
 // DefaultLogFailureConfig returns the default error-rate ScanMW configuration.
 func DefaultLogFailureConfig() LogFailureConfig {
+	scan := DefaultScanMWConfig()
 	return LogFailureConfig{
 		FailureWeight:     defaultLogFailureWeight,
-		MinPoints:         defaultLogFailureMinPoints,
-		MaxPoints:         defaultLogFailureMaxPoints,
-		MinSegment:        defaultLogFailureMinSegment,
+		MinPoints:         scan.MinPoints,
+		MaxPoints:         scan.MaxPoints,
+		MinSegment:        scan.MinSegment,
 		MinRelativeChange: defaultLogFailureMinRelativeChange,
 		MinDelta:          defaultLogFailureMinDelta,
 	}
@@ -184,7 +182,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		if !(delta > 0) || delta < d.config.MinDelta || math.IsInf(delta, 1) {
 			continue
 		}
-		if d.config.MinRelativeChange > 0 && !meetsRelativeChange(before, after, d.config.MinRelativeChange) {
+		if !meetsRelativeChange(before, after, d.config.MinRelativeChange) {
 			continue
 		}
 		anomaly.Type = observer.AnomalyTypeLog
