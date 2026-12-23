@@ -2408,8 +2408,9 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 		}
 	}
 	if linked && secprof.IsEnabled() {
-		m.unexcludeCgroups(m.workloadCGroupInodes(workload.GCroupCacheEntry))
-		m.resetSyscallUsageForCGroup(workload.GCroupCacheEntry)
+		if m.unexcludeCgroups(m.workloadCGroupInodes(workload.GCroupCacheEntry)) {
+			m.resetSyscallUsageForCGroup(workload.GCroupCacheEntry)
+		}
 		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
 	}
 	return secprof, nil
