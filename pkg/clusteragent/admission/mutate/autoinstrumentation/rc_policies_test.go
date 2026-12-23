@@ -15,7 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/dd-policy-engine/go/policies"
 )
@@ -255,7 +255,7 @@ func TestRemotePolicies_BlockedPodIsAnnotated(t *testing.T) {
 		m := newMatchMutator(t, rcDisabledCfg, newMatchTestWmeta(t))
 		require.NoError(t, m.SetRemotePolicies([]policies.Policy{deny}))
 
-		pod := mutatecommon.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
+		pod := testutil.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
 		require.False(t, m.ShouldMutatePod(pod))
 
 		// The webhook can be reinvoked: the result must be the same.
@@ -279,7 +279,7 @@ func TestRemotePolicies_BlockedPodIsAnnotated(t *testing.T) {
 		m := newMatchMutator(t, rcCatchAllCfg, newMatchTestWmeta(t))
 		require.NoError(t, m.SetRemotePolicies([]policies.Policy{deny}))
 
-		pod := mutatecommon.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
+		pod := testutil.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
 		require.False(t, m.ShouldMutatePod(pod))
 		mutated, err := m.MutatePod(pod, "ns", nil)
 		require.NoError(t, err)
@@ -304,7 +304,7 @@ func TestRemotePolicies_BlockedPodIsAnnotated(t *testing.T) {
 		m := newMatchMutator(t, rcDisabledCfg, newMatchTestWmeta(t))
 		require.NoError(t, m.SetRemotePolicies([]policies.Policy{deny}))
 
-		pod := mutatecommon.FakePodSpec{NS: "ns", Labels: map[string]string{
+		pod := testutil.FakePodSpec{NS: "ns", Labels: map[string]string{
 			"app":                             "db",
 			"admission.datadoghq.com/enabled": "false",
 		}}.Create()
@@ -320,7 +320,7 @@ func TestRemotePolicies_BlockedPodIsAnnotated(t *testing.T) {
 		allow := podLabelPolicy("allow-db", "app", "db", true, nil)
 		require.NoError(t, m.SetRemotePolicies([]policies.Policy{allow}))
 
-		pod := mutatecommon.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
+		pod := testutil.FakePodSpec{NS: "ns", Labels: map[string]string{"app": "db"}}.Create()
 		mutated, err := m.MutatePod(pod, "ns", nil)
 		require.NoError(t, err)
 		require.True(t, mutated)

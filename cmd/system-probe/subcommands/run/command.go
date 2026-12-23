@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -373,6 +374,10 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 		deps.Log.Warnf("cannot setup core dumps: %s, core dumps might not be available after a crash", err)
 	}
 
+	if runtime.GOOS == "linux" && deps.SysprobeConfig.IsConfigured(oomScoreAdjKey) {
+		setOOMScoreAdj(deps.SysprobeConfig.GetInt(oomScoreAdjKey), deps.Log)
+	}
+
 	if deps.SysprobeConfig.GetBool("system_probe_config.memory_controller.enabled") {
 		memoryPressureLevels := deps.SysprobeConfig.GetStringMapString("system_probe_config.memory_controller.pressure_levels")
 		memoryThresholds := deps.SysprobeConfig.GetStringMapString("system_probe_config.memory_controller.thresholds")
@@ -470,6 +475,26 @@ func newDebugPortServer(port int, telemetryHandler http.Handler) *http.Server {
 
 func isValidPort(port int) bool {
 	return port > 0 && port < 65536
+}
+
+const oomScoreAdjKey = "system_probe_config.oom_score_adj"
+
+func setOOMScoreAdj(target int, log log.Component) {
+	current, err := utils.GetOOMScoreAdj()
+	if err != nil {
+		log.Warnf("cannot read OOM score adjustment: %s", err)
+		return
+	}
+
+	if current == target {
+		return
+	}
+
+	if err := utils.SetOOMScoreAdj(target); err != nil {
+		log.Warnf("cannot set OOM score adjustment from %d to %d: %s", current, target, err)
+		return
+	}
+	log.Infof("changed OOM score adjustment from %d to %d", current, target)
 }
 
 func logUserAndGroupID(log log.Component) {

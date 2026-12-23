@@ -320,18 +320,18 @@ func linearPipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
 	return p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline).detector.(*ScanMWDetector)
 }
 
-func TestDefaultMetricPipelineLinearDisabledByDefault(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, nil, true)
+func TestDefaultMetricPipelineLinearEnabledByDefault(t *testing.T) {
+	p, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
-	require.Len(t, p.registrations, 1)
+	require.Len(t, p.registrations, 2)
 	_, hasStable := p.byKind[observer.STABLE]
 	_, hasLinear := p.byKind[observer.LINEAR]
 	require.True(t, hasStable)
-	require.False(t, hasLinear, "linear route must be disabled by default")
+	require.True(t, hasLinear, "linear route must be enabled by default")
 }
 
 func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
+	p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), nil, true)
 	require.NoError(t, err)
 	linear := p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline)
 	scanmw := linearPipelineInnerScanMW(p)
@@ -427,7 +427,7 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
+			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), nil, true)
 			require.NoError(t, err)
 			s := newTimeSeriesStorage()
 			e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
@@ -471,7 +471,7 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 }
 
 func TestEngineMetricPipelineDetectsStableRateWithVariableDt(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, nil, true)
+	p, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	s := newDetectorTestStorage()
 	e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
@@ -1214,7 +1214,7 @@ func BenchmarkDefaultMetricPipelineLinear(b *testing.B) {
 	for _, numSeries := range []int{5, 200, 2000} {
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			s := newTimeSeriesStorage()
-			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
+			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), nil, true)
 			require.NoError(b, err)
 			add := func(ts int64) {
 				for series := 1; series <= numSeries; series++ {
@@ -1279,7 +1279,7 @@ func stablePipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
 }
 
 func TestMetricPipelineReusesEmptySelections(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, nil, true)
+	p, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	s := &filterTestStorage{timeSeriesStorage: newDetectorTestStorage()}
 	addPipelinePoints(s.timeSeriesStorage, 1, 1, 40, metrics.GaugeType)
@@ -1299,7 +1299,7 @@ func TestMetricPipelineReusesEmptySelections(t *testing.T) {
 }
 
 func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
