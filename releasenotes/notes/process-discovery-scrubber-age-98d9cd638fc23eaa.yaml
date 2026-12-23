@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Process discovery now clears the cache of its process argument scrubber
+    every 25 runs, about 100 hours at the default interval, as Live
+    Processes does. The cache kept an entry for every process that
+    discovery saw, so the Agent's memory grew with its uptime on hosts
+    that start many processes.

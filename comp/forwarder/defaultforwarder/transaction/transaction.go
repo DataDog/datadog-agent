@@ -14,6 +14,7 @@ import (
 	"expvar"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"strconv"
@@ -404,9 +405,7 @@ func (t *HTTPTransaction) internalProcess(ctx context.Context, config config.Com
 		transactionsSentRequestErrors.Add(1)
 		return 0, nil, nil
 	}
-	for k, v := range t.Headers {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, t.Headers)
 	if t.Resolver != nil {
 		t.Resolver.Authorize(t.APIKeyIndex, req.Header, log)
 	}

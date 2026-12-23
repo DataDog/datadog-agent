@@ -6,11 +6,38 @@
 package api
 
 import (
+	"context"
+	"net/http"
 	"time"
 
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV2"
+	"github.com/cenkalti/backoff/v7"
 )
+
+// agentRuleConflictTimeout bounds how long agent rule changes are retried while
+// the backend answers 409 Conflict. Agent rules of an org are compiled into a
+// single policy, so concurrent e2e jobs updating it conflict with each other.
+const agentRuleConflictTimeout = 2 * time.Minute
+
+// retryOnConflict runs op until it succeeds, fails with an error other than a
+// 409 Conflict, or agentRuleConflictTimeout elapses. op gets a context bounded by
+// agentRuleConflictTimeout, so that the timeout also cuts in-flight requests short.
+func retryOnConflict[T any](c *Client, op func(ctx context.Context) (T, *http.Response, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(c.ctx, agentRuleConflictTimeout)
+	defer cancel()
+
+	return backoff.Retry(ctx, func() (T, error) {
+		res, r, err := op(ctx)
+		if r != nil {
+			_ = r.Body.Close()
+		}
+		if err != nil && (r == nil || r.StatusCode != http.StatusConflict) {
+			return res, backoff.Permanent(err)
+		}
+		return res, err
+	}, backoff.WithBackOff(backoff.NewExponentialBackOff()), backoff.WithMaxElapsedTime(agentRuleConflictTimeout))
+}
 
 func (c *Client) getSignals(query string) (*datadogV2.SecurityMonitoringSignalsListResponse, error) {
 	now := time.Now().UTC()
@@ -59,12 +86,12 @@ func (c *Client) CreateCwsSignalRule(name string, msg string, agentRuleID string
 		SecurityMonitoringStandardRuleCreatePayload: &datadogV2.SecurityMonitoringStandardRuleCreatePayload{
 			Cases: []datadogV2.SecurityMonitoringRuleCaseCreate{
 				{
-					Condition: datadog.PtrString("a > 0"),
+					Condition: new("a > 0"),
 					Status:    datadogV2.SECURITYMONITORINGRULESEVERITY_INFO,
 				},
 			},
 
-			HasExtendedTitle: datadog.PtrBool(true),
+			HasExtendedTitle: new(true),
 			IsEnabled:        true,
 			Name:             name,
 			Message:          msg,
@@ -78,8 +105,8 @@ func (c *Client) CreateCwsSignalRule(name string, msg string, agentRuleID string
 			Queries: []datadogV2.SecurityMonitoringStandardRuleQuery{
 				{
 					Aggregation: &aggregation,
-					Query:       datadog.PtrString("@agent.rule_id:" + agentRuleID),
-					Name:        datadog.PtrString("a"),
+					Query:       new("@agent.rule_id:" + agentRuleID),
+					Name:        new("a"),
 				},
 			},
 			Tags: tags,
@@ -106,7 +133,7 @@ func (c *Client) CreateCWSAgentRule(name string, msg string, secl string, filter
 		Data: datadogV2.CloudWorkloadSecurityAgentRuleCreateData{
 			Attributes: datadogV2.CloudWorkloadSecurityAgentRuleCreateAttributes{
 				Description: &msg,
-				Enabled:     datadog.PtrBool(true),
+				Enabled:     new(true),
 				Expression:  secl,
 				Name:        name,
 				Filters:     filters,
@@ -117,10 +144,9 @@ func (c *Client) CreateCWSAgentRule(name string, msg string, secl string, filter
 
 	api := datadogV2.NewCSMThreatsApi(c.api)
 
-	response, r, err := api.CreateCSMThreatsAgentRule(c.ctx, body)
-	if r != nil {
-		_ = r.Body.Close()
-	}
+	response, err := retryOnConflict(c, func(ctx context.Context) (datadogV2.CloudWorkloadSecurityAgentRuleResponse, *http.Response, error) {
+		return api.CreateCSMThreatsAgentRule(ctx, body)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -141,9 +167,9 @@ func (c *Client) DeleteSignalRule(ruleID string) error {
 // DeleteAgentRule deletes an agent rule
 func (c *Client) DeleteAgentRule(ruleID string) error {
 	api := datadogV2.NewCSMThreatsApi(c.api)
-	r, err := api.DeleteCSMThreatsAgentRule(c.ctx, ruleID)
-	if r != nil {
-		_ = r.Body.Close()
-	}
+	_, err := retryOnConflict(c, func(ctx context.Context) (struct{}, *http.Response, error) {
+		r, err := api.DeleteCSMThreatsAgentRule(ctx, ruleID)
+		return struct{}{}, r, err
+	})
 	return err
 }

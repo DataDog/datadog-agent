@@ -1,0 +1,21 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of ``HSETEX`` commands that don't follow the
+    ``FIELDS numfields field value ...`` layout. Values are no longer kept when
+    the ``FIELDS`` block is missing, as in ``HSETEX key seconds field value``,
+    or when ``numfields`` is missing or invalid. Condition and expiration flags
+    placed after the field/value pairs, such as ``EX 60``, are now kept instead
+    of being replaced with ``?``, and so is Valkey's ``NX``/``XX`` key
+    condition. For ``HSETEX`` and ``MSETEX``, an ``EX``,
+    ``PX``, ``EXAT`` or ``PXAT`` flag is only kept when its argument is an
+    integer, so a non-numeric argument after it is now replaced with ``?``.
+  - |
+    APM: Redis obfuscation now replaces the username of the ``USER`` filter in
+    ``CLIENT KILL`` commands with ``?``, as it already does for ``ACL``
+    commands.
+  - |
+    APM: Redis obfuscation of ``HSETEX``, ``MSETEX``, ``EVAL``, ``EVAL_RO``,
+    ``EVALSHA``, ``EVALSHA_RO``, ``FCALL`` and ``FCALL_RO`` now gives the same
+    output on 32-bit platforms as on 64-bit ones when the number of fields or
+    keys is larger than 2147483647.

@@ -40,9 +40,9 @@ type ConnectNode struct {
 	Protocol       uint16
 }
 
-// SocketNode is used to store a Socket node and associated events
+// SocketNode groups the bind and connect nodes of an address family. It has no base node of its own: its bind and
+// connect nodes hold the seen and last anomaly sent, and the socket node exists as long as it holds one of them.
 type SocketNode struct {
-	NodeBase
 	Family         string
 	GenerationType NodeGenerationType
 	Bind           []*BindNode
@@ -56,7 +56,6 @@ type SocketNode struct {
 // and only charge sn.size() at socket creation time.
 func (sn *SocketNode) size() int64 {
 	s := int64(unsafe.Sizeof(*sn))
-	s += seenBytes(sn.NodeBase)
 	s += int64(len(sn.Family))
 	s += sliceBackingBytes(cap(sn.Bind), unsafe.Sizeof((*BindNode)(nil)))
 	for _, bind := range sn.Bind {
@@ -109,9 +108,9 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 	return sn.Family == toMatch.Family
 }
 
-// evictImageTag removes the imageTag from each owned BindNode, dropping binds that have
-// no remaining tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
-// of bindSize() for every dropped BindNode — the caller subtracts this from Stats.SizeBytes
+// evictImageTag removes the imageTag from each owned bind and connect node, dropping the ones that have no remaining
+// tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
+// of bindSize() and connectSize() for every dropped BindNode and ConnectNode — the caller subtracts this from Stats.SizeBytes
 // and additionally subtracts sn.size() if the socket itself ends up empty.
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	var removed int64
@@ -142,17 +141,16 @@ func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	return len(newBind) == 0 && len(newConnect) == 0, removed
 }
 
-// evictBeforeTimestamp evicts bind/connect children by their own NodeBase timestamps (a
-// SocketNode's base is only stamped by TagAllNodes, not on insert, so it can't drive child
-// eviction). Returns (socketIsEmpty, bytesRemoved): the caller subtracts bytesRemoved and, when
-// empty, sn.size(). A childless socket carries no info, so it's reported empty regardless of base.
-func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
+// evictBefore runs the eviction tick on the bind and connect nodes of the socket: each one loses the image tags whose
+// last seen is before the given timestamp, and is removed once it has none left. Returns (socketIsEmpty,
+// bytesRemoved): the caller subtracts bytesRemoved and, when empty, sn.size().
+func (sn *SocketNode) evictBefore(before time.Time) (bool, int64) {
 	var removed int64
 
 	// Filter in place, clearing the tail so evicted pointers aren't pinned (mirrors evictImageTag).
 	newBind := sn.Bind[:0]
 	for _, bind := range sn.Bind {
-		if bind.NodeBase.EvictBeforeTimestamp(before) > 0 && bind.SeenIsEmpty() {
+		if bind.evictLeafBefore(before) {
 			removed += bindSize(bind)
 			continue
 		}
@@ -163,7 +161,7 @@ func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 
 	newConnect := sn.Connect[:0]
 	for _, conn := range sn.Connect {
-		if conn.NodeBase.EvictBeforeTimestamp(before) > 0 && conn.SeenIsEmpty() {
+		if conn.evictLeafBefore(before) {
 			removed += connectSize(conn)
 			continue
 		}
@@ -171,9 +169,6 @@ func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 	}
 	clear(sn.Connect[len(newConnect):])
 	sn.Connect = newConnect
-
-	// Age out the socket's own image-tag timestamps so stale tags don't accumulate.
-	sn.NodeBase.EvictBeforeTimestamp(before)
 
 	return len(sn.Bind) == 0 && len(sn.Connect) == 0, removed
 }
@@ -189,11 +184,10 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			}
-			if imageTagID == 0 || n.HasImageTag(imageTagID) {
-				return false, &n.NodeBase
-			}
-			n.AppendImageTagID(imageTagID, event.ResolveEventTime())
 			return false, &n.NodeBase
 		}
 	}
@@ -218,12 +212,10 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 
 // NewSocketNode returns a new SocketNode instance
 func NewSocketNode(family string, generationType NodeGenerationType) *SocketNode {
-	node := &SocketNode{
+	return &SocketNode{
 		Family:         family,
 		GenerationType: generationType,
 	}
-	node.NodeBase = NewNodeBase()
-	return node
 }
 
 // InsertConnectEvent inserts a connect event inside a socket node. When a new ConnectNode is
@@ -234,11 +226,10 @@ func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.E
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			}
-			if imageTagID == 0 || n.HasImageTag(imageTagID) {
-				return false, &n.NodeBase
-			}
-			n.AppendImageTagID(imageTagID, event.ResolveEventTime())
 			return false, &n.NodeBase
 		}
 	}

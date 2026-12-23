@@ -52,8 +52,7 @@ func cmdRunCtxFuzz(ctx context.Context, t *testing.T, script string) (stdout, st
 	runErr := runner.Run(ctx, prog)
 	exitCode = 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else if ctx.Err() != nil {
 			exitCode = -1

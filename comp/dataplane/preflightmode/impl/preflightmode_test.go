@@ -57,6 +57,7 @@ const (
 	modeNormal           = "normal"
 	modeErrors           = "errors"
 	modeInvalidAPIKey    = "invalid_api_key"
+	modeMRFAdvisory      = "mrf_advisory"
 	modeIncompatibleKeys = "incompatible_keys"
 	modeExitEarly        = "exit_early"
 	modeCrash            = "crash"
@@ -91,6 +92,7 @@ var (
 	siteDefault       = fakeSite{file: "bin/agent-data-plane/src/main.rs", line: 1}
 	siteNetError      = fakeSite{file: "lib/saluki-io/src/net/mod.rs", line: 412}
 	siteInvalidAPIKey = fakeSite{file: "lib/saluki-components/src/common/datadog/validation.rs", line: 286}
+	siteMRFAdvisory   = fakeSite{file: "bin/agent-data-plane/src/cli/run.rs", line: 341}
 	siteCompatError   = fakeSite{file: "lib/agent-data-plane-config-system/src/compatibility.rs", line: 59}
 )
 
@@ -256,6 +258,15 @@ func runFakeDataPlane() int {
 			"Datadog API key is invalid.", siteInvalidAPIKey)
 	}
 
+	if mode == modeMRFAdvisory {
+		// The real binary logs this at WARN when Multi-Region Failover is enabled without a
+		// failover API key or site.
+		adpLogAt(os.Stderr, "WARN", "agent_data_plane::cli::run",
+			"Multi-Region Failover is enabled, but multi_region_failover.api_key and one of "+
+				"multi_region_failover.dd_url or multi_region_failover.site are required for metrics forwarding.",
+			siteMRFAdvisory)
+	}
+
 	// The real binary only handles SIGINT; see the stopSignal comment in terminate_nix.go.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT)
@@ -359,6 +370,9 @@ func newHarness(t *testing.T, mode string, tweak func(pkgconfigmodel.Config)) *h
 	// The real window is 90s; every lifecycle test would pay that in wall clock.
 	setPreflightModeDuration(t, cfg, 3*time.Second)
 	cfg.Set("run_path", shortTempDir(t), pkgconfigmodel.SourceAgentRuntime)
+	// No fallback by default, so a test that breaks run_path sees that failure rather than a run
+	// in the host's real temporary directory. The fallback tests set their own.
+	useFallbackWorkDirParents(t)
 	cfg.Set("api_key", "0123456789abcdef0123456789abcdef", pkgconfigmodel.SourceFile)
 	cfg.Set(DataPlaneStopTimeout, 2, pkgconfigmodel.SourceAgentRuntime)
 	if tweak != nil {
@@ -586,6 +600,19 @@ func TestPreflightModeInvalidAPIKey(t *testing.T) {
 	// is not a finding, so it contributes no location either.
 	assert.Equal(t, []sourceLocation{siteInvalidAPIKey.location()},
 		h.findingLocations(t, findingWarningsInLog))
+}
+
+// TestPreflightModeMRFAdvisory covers a configuration problem the Core Agent has too: it is
+// reported as an advisory with its log site, and it does not make the run fail.
+func TestPreflightModeMRFAdvisory(t *testing.T) {
+	h := newHarness(t, modeMRFAdvisory, nil)
+	h.runToCompletion(t)
+
+	assert.Equal(t, resultClean, h.result(t), "an advisory must not become the run's result")
+	assert.Zero(t, h.findingCount(t, findingWarningsInLog), "an advisory must not count as a warning")
+	assert.Equal(t, 1.0, h.findingCount(t, findingConfigAdvisory))
+	assert.Equal(t, []sourceLocation{siteMRFAdvisory.location()},
+		h.findingLocations(t, findingConfigAdvisory))
 }
 
 func TestPreflightModeExitsEarly(t *testing.T) {
@@ -900,10 +927,15 @@ func TestReportCarriesEveryLabel(t *testing.T) {
 	require.True(t, ok)
 	workerRec, ok := parseRecord(realErrorSupervisor)
 	require.True(t, ok)
+	// The MRF warning is logged from agent_data_plane::cli::run, which is a config_key subject
+	// target, but it carries no key field, so config_key must stay empty.
+	mrfRec, ok := parseRecord(realWarnMRFMissingAPIKey)
+	require.True(t, ok)
 
-	o := &outcome{records: []logRecord{keyRec, workerRec}}
+	o := &outcome{records: []logRecord{keyRec, workerRec, mrfRec}}
 	o.addSpawnFailure(atStage(spawnStageWorkDir, &fs.PathError{Op: "mkdir", Path: "/x", Err: syscall.EROFS}))
 	o.add(findingErrorsInLog)
+	o.add(findingConfigAdvisory)
 
 	tlm := telemetrymock.New(t)
 	newReporter(logmock.New(t), tlm).report(o)
@@ -930,6 +962,11 @@ func TestReportCarriesEveryLabel(t *testing.T) {
 			labelFinding:    string(findingErrorsInLog),
 			labelSourceFile: "lib/saluki-core/src/runtime/supervisor.rs", labelSourceLine: "938",
 			labelConfigKey: "", labelWorkerName: "primary", labelSpawnStage: "", labelSpawnError: "",
+		},
+		{
+			labelFinding:    string(findingConfigAdvisory),
+			labelSourceFile: "bin/agent-data-plane/src/cli/run.rs", labelSourceLine: "341",
+			labelConfigKey: "", labelWorkerName: "", labelSpawnStage: "", labelSpawnError: "",
 		},
 	}, got)
 }
@@ -964,7 +1001,8 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 
 // TestPreflightModeUnbindableSocketPath covers a run_path long enough that the socket cannot be
 // bound. Without the up-front check this surfaces from ADP as a bare "invalid argument",
-// which is not diagnosable from telemetry alone.
+// which is not diagnosable from telemetry alone. The harness configures no fallback, so the
+// failure is reported; TestPrepareWorkDirFallsBackFromALongSocketPath covers the fallback.
 func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 	base := shortTempDir(t)
 	// Nest until run_path alone is past the limit.
@@ -982,7 +1020,9 @@ func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 }
 
 // TestPreflightModeUncreatableWorkDir covers a run_path the Agent cannot create the working
-// directory under, as on a read-only filesystem, and checks the error class is reported.
+// directory under for a reason other than a read-only filesystem or denied access, with no
+// fallback, and checks the error class is reported. Those two reasons are a skip instead; see
+// TestPreflightModeSkippedWithoutWritableDirectory.
 func TestPreflightModeUncreatableWorkDir(t *testing.T) {
 	// A regular file where run_path should be a directory: creating anything under it fails
 	// with ENOTDIR whatever user the test runs as, which a read-only mode would not.

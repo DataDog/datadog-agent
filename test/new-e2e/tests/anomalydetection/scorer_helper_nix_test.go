@@ -77,14 +77,13 @@ anomaly_detection:
     enabled: true
   logs:
     enabled: false
-  detectors:
-    bocpd:
-      enabled: true
-      warmup_points: 5
-    holt_residual:
-      enabled: false
-    tukey_biweight:
-      enabled: false
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 5
 ` + baselineAnalysisDisabledYAML
 	e2e.Run(t, &scorerHelperSuite{}, e2e.WithProvisioner(
 		awshost.Provisioner(
@@ -129,13 +128,13 @@ func (s *scorerHelperSuite) TestScorerHelperEmitsSeverityTransitionOnMultiSeries
 		// Phase 1: baseline — send one point per second on each series.
 		// All 20 series run in lockstep using the same ticker so they spike together.
 		s.T().Logf("sending %d baseline points on %d series...", baselinePoints, seriesCount)
-		for i := 0; i < baselinePoints; i++ {
+		for i := range baselinePoints {
 			select {
 			case <-ctx.Done():
 				return
 			default:
 			}
-			for n := 0; n < seriesCount; n++ {
+			for n := range seriesCount {
 				sendGauge(s, fmt.Sprintf("%s%d", metricPrefix, n), baseline)
 			}
 			if (i+1)%5 == 0 {
@@ -151,13 +150,13 @@ func (s *scorerHelperSuite) TestScorerHelperEmitsSeverityTransitionOnMultiSeries
 		// Phase 2: spike — all 20 series simultaneously so the scorer sees
 		// 20 concurrent anomaly sources in the same advance window.
 		s.T().Logf("sending %d spike points on %d series...", spikePoints, seriesCount)
-		for i := 0; i < spikePoints; i++ {
+		for i := range spikePoints {
 			select {
 			case <-ctx.Done():
 				return
 			default:
 			}
-			for n := 0; n < seriesCount; n++ {
+			for n := range seriesCount {
 				sendGauge(s, fmt.Sprintf("%s%d", metricPrefix, n), spike)
 			}
 			if (i+1)%5 == 0 {

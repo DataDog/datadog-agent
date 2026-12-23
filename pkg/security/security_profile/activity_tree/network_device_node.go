@@ -62,7 +62,7 @@ func (netdevice *NetworkDeviceNode) evictImageTag(imageTagID uint64) (bool, int6
 func (netdevice *NetworkDeviceNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 	var removed int64
 	for key, flow := range netdevice.FlowNodes {
-		if flow.EvictBeforeTimestamp(before) > 0 && flow.SeenIsEmpty() {
+		if flow.evictLeafBefore(before) {
 			removed += flow.size()
 			delete(netdevice.FlowNodes, key)
 		}
@@ -80,7 +80,11 @@ func (netdevice *NetworkDeviceNode) insertNetworkFlowMonitorEvent(event *model.N
 		existingNode, ok := netdevice.FlowNodes[flow.GetFiveTuple()]
 		if ok {
 			if !dryRun {
-				existingNode.addFlow(flow, evt, imageTagID)
+				delta, added := existingNode.addFlow(flow, evt, imageTagID)
+				stats.SizeBytes += delta
+				if added {
+					stats.markTagAdded()
+				}
 			}
 		} else {
 			newFlow = true

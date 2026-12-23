@@ -37,6 +37,10 @@ type Manifest struct {
 	ParameterEnvMapping map[string]string     `json:"parameterEnvMapping"`
 	SetSessionEnvVars   []EnvironmentVariable `json:"setSessionEnvVars"`
 	Dependencies        []Dependency          `json:"dependencies"`
+	// OutputFormat "json" returns stdout parsed as JSON instead of as a string.
+	OutputFormat string `json:"outputFormat,omitempty"`
+	// OutputSchema documents the output for the Action Catalog. It is accepted but not used.
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 }
 
 // Command is a resolved script entrypoint and the arguments passed to it.
@@ -80,7 +84,6 @@ func loadManifest(artifactDirectory string) (*Manifest, error) {
 
 	manifest := &Manifest{}
 	decoder := json.NewDecoder(bytes.NewReader(contents))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(manifest); err != nil {
 		return nil, fmt.Errorf("could not decode authored-script manifest: %w", err)
 	}
@@ -106,6 +109,11 @@ func validateManifest(manifest *Manifest) error {
 	}
 	if manifest.Command.Entrypoint == "" {
 		return errors.New("authored-script manifest command is required")
+	}
+	switch manifest.OutputFormat {
+	case "", OutputFormatJSON:
+	default:
+		return fmt.Errorf("unsupported authored-script manifest output format %q", manifest.OutputFormat)
 	}
 	if err := validateManifestEnvironmentVariables("session", manifest.SetSessionEnvVars); err != nil {
 		return err

@@ -69,7 +69,13 @@ LIBXML2_VERSION="2.15.4"    # built from source (AIX Toolbox also available but 
 LIBXML2_CONFIGURE_FLAGS="--without-python --with-schematron --disable-static"
 # Flags are part of the cache key so a flag change rebuilds libxml2
 LIBXML2_CACHE_KEY="${LIBXML2_VERSION}-$(echo "$LIBXML2_CONFIGURE_FLAGS" | cksum | cut -d' ' -f1)"
-LIBXSLT_VERSION="1.1.45"   # from AIX Toolbox (yum install libxslt-devel; source build fails on AIX)
+LIBXSLT_VERSION="1.1.45"   # built from source against the embedded libxml2
+LIBXSLT_SHA256="9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e"
+# Crypto off, as on Linux (deps/libxslt): libexslt would import libgcrypt.
+LIBXSLT_CONFIGURE_FLAGS="--without-python --without-crypto --without-debugger --disable-static"
+# Flags and the libxml2 cache key are part of the cache key, so a change to
+# either rebuilds libxslt
+LIBXSLT_CACHE_KEY="${LIBXSLT_VERSION}-$(echo "$LIBXSLT_CONFIGURE_FLAGS" | cksum | cut -d' ' -f1)-libxml2-${LIBXML2_CACHE_KEY}"
 
 # These are sourced from AIX Toolbox (build from source fails on AIX)
 LIBFFI_VERSION="3.4.4"     # yum install libffi-devel
@@ -104,16 +110,19 @@ lib_mark() {
 
 # ─── Per-library artifact cache ────────────────────────────────────────────────
 #
-# Built-from-source libraries (zlib, bzip2, OpenSSL, xz, libxml2) are archived
-# after their first successful build. On subsequent clean builds, if the pinned
-# version matches, the archive is restored directly into $STAGING — no recompile.
+# Built-from-source libraries (zlib, bzip2, OpenSSL, xz, sqlite, libxml2,
+# libxslt) are archived after their first successful build. On subsequent clean
+# builds, if the pinned version matches, the archive is restored directly into
+# $STAGING — no recompile.
 #
 # Cache key: $LIB_CACHE/<name>-<version>.tar.gz (libxml2 adds a hash of its
 # configure flags, OpenSSL a hash of its patch to the same end)
 # Format:    cpio archive (relative to $STAGING), gzip-compressed.
 #
-# Toolbox libraries (libffi, ncurses, readline, sqlite, libxslt) are not
-# cached; they are simple file copies taking < 1 second.
+# libxslt also hashes its configure flags and includes the libxml2 cache key.
+#
+# Toolbox libraries (libffi, ncurses, readline, libiconv) are not cached; they
+# are simple file copies taking < 1 second.
 #
 mkdir -p "$LIB_CACHE"
 
@@ -498,30 +507,74 @@ else
     CURRENT_LIB=
 fi
 
-# ── libxslt (AIX Toolbox: yum install libxslt-devel) ─────────────────────────
+# ── libxslt and libexslt (build from source) ─────────────────────────────────
 #
-# libxslt source build fails on AIX (configure-generated Makefile has incorrect
-# include paths, causing fatal errors for libxslt.h during compilation).
-# The AIX Toolbox provides libxslt 1.1.45.
+# Built against the embedded libxml2. lxml links both libraries, and the
+# ibm_was check needs lxml. IBM Toolbox's prebuilt copies cannot be shipped:
+# they import /opt/freeware/lib/libxml2.a by stored path, which the loader
+# resolves without LIBPATH, and libexslt also imports libgcrypt and
+# libgpg-error, which the package does not ship.
 #
-stage_toolbox_lib libxslt "$LIBXSLT_VERSION" \
-    /opt/freeware/lib/libxslt.a
-# Also stage libexslt (EXSLT extension library, needed by lxml)
-[ -f /opt/freeware/lib/libexslt.a ] && \
-    cp /opt/freeware/lib/libexslt.a "$EMBEDDED_DESTDIR/lib/"
-# Headers: copy libxslt/ and libexslt/ include subdirectories
-for xdir in libxslt libexslt; do
-    if [ -d "/opt/freeware/include/$xdir" ]; then
-        mkdir -p "$EMBEDDED_DESTDIR/include/$xdir"
-        cp /opt/freeware/include/"$xdir"/*.h "$EMBEDDED_DESTDIR/include/$xdir/"
+# Set both LIBXML_CFLAGS and LIBXML_LIBS: libxslt configure gives these
+# precedence over pkg-config and xml2-config, whose metadata may describe the
+# Toolbox installation or the final prefix rather than the staging tree.
+# The old source-build failure was recorded only as an include-path error;
+# explicit staging paths avoid relying on build-host dependency discovery.
+if lib_done libxslt "$LIBXSLT_CACHE_KEY"; then
+    log "libxslt ${LIBXSLT_VERSION} already installed — skipping"
+elif lib_cache_restore libxslt "$LIBXSLT_CACHE_KEY"; then
+    :
+else
+    CURRENT_LIB="libxslt-${LIBXSLT_VERSION}"
+    log "Building libxslt ${LIBXSLT_VERSION} against the embedded libxml2"
+    TARBALL="$BUILD_DIR/sources/libxslt-${LIBXSLT_VERSION}.tar.xz"
+    LIBXSLT_MINOR=$(echo "$LIBXSLT_VERSION" | sed 's/\.[0-9]*$//')
+    [ -f "$TARBALL" ] || curl -fSL -o "$TARBALL" \
+        "https://download.gnome.org/sources/libxslt/${LIBXSLT_MINOR}/libxslt-${LIBXSLT_VERSION}.tar.xz"
+    # Verify cached sources too, before extraction. AIX has no sha256sum.
+    _digest=$(openssl dgst -sha256 "$TARBALL")
+    _actual=$(printf '%s\n' "$_digest" | awk '{print $NF}')
+    if [ "$_actual" != "$LIBXSLT_SHA256" ]; then
+        log "ERROR: libxslt source checksum mismatch (expected $LIBXSLT_SHA256, got $_actual)"
+        rm -f "$TARBALL"
+        exit 1
     fi
-done
-# pkg-config
-for lib in libxslt libexslt; do
-    if [ -f "/opt/freeware/lib/pkgconfig/${lib}.pc" ]; then
-        cp "/opt/freeware/lib/pkgconfig/${lib}.pc" "$EMBEDDED_DESTDIR/lib/pkgconfig/"
+    # Touch pre-timestamp before compile so install files are strictly newer (AIX has 1s mtime)
+    _pre="$BUILD_DIR/.lib-pre-libxslt"
+    touch "$_pre"
+    rm -rf "$BUILD_DIR/build/libxslt-${LIBXSLT_VERSION}"
+    extract_xz "$TARBALL" "$BUILD_DIR/build"
+    cd "$BUILD_DIR/build/libxslt-${LIBXSLT_VERSION}"
+    # libtool writes configure's ARFLAGS into an unquoted shell assignment.
+    # Keep it one word; OBJECT_MODE=64 already selects 64-bit archives.
+    # shellcheck disable=SC2086
+    ARFLAGS=-cru LIBXML_CFLAGS="-I$EMBEDDED_DESTDIR/include/libxml2" \
+    LIBXML_LIBS="-L$EMBEDDED_DESTDIR/lib -lxml2" \
+        ./configure --prefix="$EMBEDDED" $LIBXSLT_CONFIGURE_FLAGS
+    make -j"$NPROC"
+    # The automake dependency files list every header each object was
+    # compiled with. Fail if none came from the staged libxml2 (or there is
+    # no dependency tracking to check), or if any came from the Toolbox
+    # libxml2, libxslt or libexslt headers in /opt/freeware/include.
+    _deps=$(find . \( -name '*.Plo' -o -name '*.Po' \) -type f)
+    # shellcheck disable=SC2086
+    if [ -z "$_deps" ] || ! grep -l -F "$EMBEDDED_DESTDIR/include/libxml2/" $_deps >/dev/null; then
+        log "ERROR: no libxslt object records the staged libxml2 headers"
+        exit 1
     fi
-done
+    # shellcheck disable=SC2086
+    if grep -l -E '/opt/freeware/include/lib(xml2|xslt|exslt)/' $_deps; then
+        log "ERROR: libxslt was compiled against AIX Toolbox headers (files above)"
+        exit 1
+    fi
+    make install DESTDIR="$STAGING"
+    lib_cache_save libxslt "$LIBXSLT_CACHE_KEY" "$_pre"
+    rm -f "$_pre"
+    cd "$BUILD_DIR"
+    lib_mark libxslt "$LIBXSLT_CACHE_KEY"
+    log "libxslt ${LIBXSLT_VERSION} done"
+    CURRENT_LIB=
+fi
 
 # ── libiconv (AIX Toolbox: yum install libiconv) ─────────────────────────────
 #

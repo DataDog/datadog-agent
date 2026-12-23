@@ -317,6 +317,8 @@ export interface ReplayStats {
 
 export type LateBehavior = 'clamp' | 'ignore';
 
+export type ScoringAlgorithm = 'max_weight_saturation' | 'mean_saturation';
+
 /** Tunable parameters for the anomaly scoring pipeline. */
 export interface ScorerConfig {
   alpha: number;
@@ -328,6 +330,8 @@ export interface ScorerConfig {
   anomaly_reordering_window_secs?: number;
   /** How late evidence older than the reordering window is handled. */
   late_anomaly_behavior?: LateBehavior;
+  /** Input combination formula used before EWMA smoothing. */
+  scoring_algorithm?: ScoringAlgorithm;
   /** Minimum seconds between de-escalation callbacks. Included in /api/scores/config response. */
   cooldown_secs: number;
   /** Per-detector score-to-level thresholds: [low, medium, high, xhigh]. */
@@ -402,6 +406,31 @@ export interface ScoreState {
   input_delay?: DelayStats;
   high_crossing_delay?: DelayStats;
   outside_window_count?: number;
+}
+
+export interface ScopedTimelineInterval {
+  start: number;
+  end: number;
+  level: number;
+}
+
+export interface ScopedTimelineRow {
+  id: string;
+  kind: 'host' | 'workload' | 'service';
+  label: string;
+  anomaly_count: number;
+  medium_secs: number;
+  high_secs: number;
+  max_level: number;
+  intervals?: ScopedTimelineInterval[];
+  historical_high_timestamps?: number[];
+}
+
+export interface ScopedTimelineResponse {
+  available: boolean;
+  timeline_start: number;
+  timeline_end: number;
+  rows: ScopedTimelineRow[];
 }
 
 class ApiClient {
@@ -535,8 +564,16 @@ class ApiClient {
     return this.fetch('/scores/config');
   }
 
-  async replayScores(config: ScorerConfig, mode?: string): Promise<ScoreState> {
+  async replayScores(config: ScorerConfig, mode?: string, scope?: string): Promise<ScoreState> {
     return this.fetch('/scores/replay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...config, mode, scope }),
+    });
+  }
+
+  async getScopedTimeline(config: ScorerConfig, mode?: string): Promise<ScopedTimelineResponse> {
+    return this.fetch('/scores/scoped', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...config, mode }),

@@ -84,6 +84,8 @@ const (
 	ProfileNXOS     ProfileName = "nxos"
 	ProfilePanOS    ProfileName = "pan-os"
 	ProfileTMOS     ProfileName = "tmos"
+	ProfileUniFi    ProfileName = "unifi"
+	ProfileUniFiOS  ProfileName = "unifi-os"
 )
 
 // DefaultProfiles is the built-in set of NCM device profiles, keyed by profile name.
@@ -452,8 +454,8 @@ var DefaultProfiles = Map{
 	ProfileTMOS: {
 		Name: ProfileTMOS,
 		Commands: CommandSet{
-			Verify:     MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
-			GetRunning: MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			Verify:     MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			GetRunning: MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
 		},
 		Redactions: []RedactionRule{
 			MkRedaction(`^([\s\t]*)secret \S+`, WithReplacement("${1}secret <secret hidden>")),
@@ -462,6 +464,57 @@ var DefaultProfiles = Map{
 			MkRedaction(`^(\s*)community \S+`, WithReplacement("${1}community <secret hidden>")),
 			MkRedaction(`^(\s*)community-name \S+`, WithReplacement("${1}community-name <secret hidden>")),
 			MkRedaction(`^([\s\t]*\S*)encrypted \S+$`, WithReplacement("${1}encrypted <secret hidden>")),
+		},
+	},
+
+	ProfileUniFi: {
+		Name: ProfileUniFi,
+		Commands: CommandSet{
+			Verify: MkCommand("mca-cli-op info",
+				Expect(`(?m)^Model:\s+\S+`),
+				Expect(`(?m)^Version:\s+\S+`),
+				Expect(`(?m)^MAC Address:\s+\S+`),
+				Expect(`(?m)^Status:\s+\S+`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:-?(?:ba|a|da|z|k)?sh|mca-cli-op):.*(?i:not found|Permission denied)`),
+			),
+			GetRunning: MkCommand("cat /tmp/system.cfg",
+				Expect(`(?m)^unifi\.version=`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:cat|-?(?:ba|a|da|z|k)?sh):.*(?i:No such file or directory|Permission denied)`),
+			),
+			GetVersion: MkCommand("mca-cli-op info"),
+		},
+		Redactions: []RedactionRule{
+			MkRedaction(`(?m)^((?:unifi|switch\.wevent|syslog\.remote)\.key)=.+`, WithReplacement("${1}=<secret hidden>")),
+			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?(?:password|passwd|passphrase|secret|token|psk|(?:iapp|private|auth|priv)_key))=.+`, WithReplacement("${1}=<secret hidden>")),
+			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?snmp[._]community)=.+`, WithReplacement("${1}=<secret hidden>")),
+		},
+	},
+
+	ProfileUniFiOS: {
+		Name: ProfileUniFiOS,
+		Commands: CommandSet{
+			Verify: MkCommand("ubnt-device-info summary",
+				Expect(`Device information summary:`),
+				Expect(`(?m)^\s*(?:Family|Model):\s+.*UniFi`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:-?(?:ba|a|da|z|k)?sh|ubnt-device-info):.*(?i:not found|Permission denied)`),
+			),
+			GetRunning: MkCommand("cat /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state",
+				Expect(`(?s)^\s*\{`),
+				Expect(`"interfaces"\s*:`),
+				Expect(`"services"\s*:`),
+				Expect(`"versionFormat"\s*:`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:cat|-?(?:ba|a|da|z|k)?sh):.*(?i:No such file or directory|Permission denied)`),
+			),
+			GetVersion: MkCommand("ubnt-device-info summary"),
+		},
+		Redactions: []RedactionRule{
+			// Redact non-empty JSON string values for secret keys while preserving
+			// surrounding quotes (valid JSON), empty strings (""), and non-secret keys
+			// such as "publicKey" or "keychain". Real ubios-udapi-server.state is a
+			// typed JSON tree with no nested escaped JSON credential blobs, so nested
+			// escaped JSON strings are intentionally out of scope (keeping (^|[^\])
+			// prevents corrupting escaped quotes inside ordinary string values).
+			MkRedaction(`(^|[^\\])("(?i:[A-Za-z0-9_]*(?:password|passwd|passphrase|secret|token|psk|private_?key|pre_?shared_?key|api_?key|auth_?key|priv_?key|secret_?key|community(?:_?string|_?name)?)|key)"\s*:\s*")(?:[^"\\\r\n]|\\.)+"`, WithReplacement("$1$2<secret hidden>\""), WithMultiline()),
 		},
 	},
 }

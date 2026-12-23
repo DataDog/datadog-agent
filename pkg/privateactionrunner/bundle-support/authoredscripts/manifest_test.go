@@ -67,6 +67,43 @@ func TestLoadManifest_WithSessionEnvVars(t *testing.T) {
 	assert.Equal(t, environmentKindValue, manifest.SetSessionEnvVars[0].Kind)
 }
 
+func TestLoadManifest_WithOutputFormatAndSchema(t *testing.T) {
+	contents := `
+{
+  "schema-version": "v1",
+  "version": "0.0.1",
+  "fqn": "com.datadoghq.authoredscripts.echo",
+  "command": {"entrypoint": "run.sh"},
+  "outputFormat": "json",
+  "outputSchema": {
+    "type": "object",
+    "properties": {"state": {"$ref": "#/$defs/state"}},
+    "$defs": {"state": {"type": "string"}}
+  }
+}
+`
+	manifest, err := loadManifest(writeManifest(t, contents))
+
+	require.NoError(t, err)
+	assert.Equal(t, OutputFormatJSON, manifest.OutputFormat)
+	assert.NotEmpty(t, manifest.OutputSchema)
+}
+
+func TestLoadManifest_WithoutOutputFormat(t *testing.T) {
+	manifest, err := loadManifest(writeManifest(t, validManifest))
+
+	require.NoError(t, err)
+	assert.Empty(t, manifest.OutputFormat)
+}
+
+func TestLoadManifest_UnsupportedOutputFormat(t *testing.T) {
+	contents := `{"schema-version": "v1", "version": "0.0.1", "fqn": "com.datadoghq.authoredscripts.echo", "command": {"entrypoint": "run.sh"}, "outputFormat": "yaml"}`
+
+	_, err := loadManifest(writeManifest(t, contents))
+
+	require.ErrorContains(t, err, `unsupported authored-script manifest output format "yaml"`)
+}
+
 func TestLoadManifest_MissingManifestFile(t *testing.T) {
 	artifactDirectory := t.TempDir()
 
@@ -75,21 +112,24 @@ func TestLoadManifest_MissingManifestFile(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestLoadManifest_RejectsUnknownField(t *testing.T) {
+// Manifests produced by newer catalog versions may carry fields this Agent does not
+// know about yet; they must be ignored so older Agents can still run those scripts.
+func TestLoadManifest_IgnoresUnknownFields(t *testing.T) {
 	contents := `
 {
   "schema-version": "v1",
   "version": "0.0.1",
   "fqn": "com.datadoghq.authoredscripts.echo",
-  "command": {"entrypoint": "run.sh"},
+  "command": {"entrypoint": "run.sh", "unexpectedNestedField": "x"},
   "unexpectedField": true
 }
 `
 	artifactDirectory := writeManifest(t, contents)
 
-	_, err := loadManifest(artifactDirectory)
+	manifest, err := loadManifest(artifactDirectory)
 
-	require.Error(t, err)
+	require.NoError(t, err)
+	assert.Equal(t, "run.sh", manifest.Command.Entrypoint)
 }
 
 func TestLoadManifest_RejectsMultipleDocuments(t *testing.T) {

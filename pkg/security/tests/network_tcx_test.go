@@ -18,20 +18,23 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cenkalti/backoff/v7"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/link"
 	"github.com/stretchr/testify/assert"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
+	"github.com/DataDog/datadog-agent/pkg/security/ebpf/probes"
 	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	secnetns "github.com/DataDog/datadog-agent/pkg/security/resolvers/netns"
@@ -73,6 +76,29 @@ func TestTCX(t *testing.T) {
 	tcxSupported := kv.HasTCX()
 	rawPacketSupported := !sprobe.IsRawPacketNotSupported(kv)
 
+	// before the module of the group first attaches to lo
+	staleFilters := addStaleTCFilters(t, "lo", probes.GetTCProbes(true, rawPacketSupported))
+
+	t.Run("upgrade", func(t *testing.T) {
+		test, err := newTestModule(t, nil, []*rules.RuleDefinition{tcxTestRule})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer test.CloseTest()
+
+		err = retry(t, func() error {
+			names, err := tcFilterNames("lo")
+			if err != nil {
+				return err
+			}
+			if left := slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(staleFilters, name) }); len(left) > 0 {
+				return fmt.Errorf("stale filters left on lo: %v", left)
+			}
+			return nil
+		}, backoff.WithBackOff(backoff.NewConstantBackOff(200*time.Millisecond)), backoff.WithMaxTries(50))
+		assert.NoError(t, err)
+	})
+
 	t.Run("mode", func(t *testing.T) {
 		test, err := newTestModule(t, nil, []*rules.RuleDefinition{tcxTestRule})
 		if err != nil {
@@ -97,12 +123,6 @@ func TestTCX(t *testing.T) {
 			t.Fatal(err)
 		}
 		assert.Equal(t, tcxSupported, status.GetEnvironment().GetUseTCX())
-
-		// TCX is requested explicitly by the config of the group
-		hasWarning := slices.ContainsFunc(status.GetEnvironment().GetWarnings(), func(warning string) bool {
-			return strings.Contains(warning, "network.tcx.enabled")
-		})
-		assert.Equal(t, !tcxSupported, hasWarning, "TCX warning in %v", status.GetEnvironment().GetWarnings())
 	})
 
 	t.Run("dns", func(t *testing.T) {
@@ -491,6 +511,121 @@ func runInTestNetns(nsPath *utils.NSPath, fn func() error) error {
 	defer ns.Close()
 
 	return tc.RunInNetNS(ns, fn)
+}
+
+// above PID_MAX_LIMIT
+const staleFilterPID = 1<<22 + 1
+
+var nonAlphanumeric = regexp.MustCompile("[^a-zA-Z0-9]")
+
+func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) []string {
+	tb.Helper()
+
+	device, err := netlink.LinkByName(ifName)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	nsID, err := getCurrentNetns()
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	qdisc := &netlink.GenericQdisc{
+		QdiscAttrs: netlink.QdiscAttrs{
+			LinkIndex: device.Attrs().Index,
+			Handle:    netlink.MakeHandle(0xffff, 0),
+			Parent:    netlink.HANDLE_CLSACT,
+		},
+		QdiscType: "clsact",
+	}
+	if err := netlink.QdiscAdd(qdisc); err == nil {
+		tb.Cleanup(func() { _ = netlink.QdiscDel(qdisc) })
+	} else if !errors.Is(err, unix.EEXIST) {
+		tb.Fatalf("couldn't add a clsact qdisc to %s: %v", ifName, err)
+	}
+
+	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
+		Name:    "stale_classifier",
+		Type:    ebpf.SchedCLS,
+		License: "Apache-2.0",
+		Instructions: asm.Instructions{
+			asm.Mov.Imm(asm.R0, probes.TCActUnspec),
+			asm.Return(),
+		},
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		_ = prog.Close()
+	})
+
+	var names []string
+	// list them again for their handles: deleting with a zero handle removes every filter of the priority
+	tb.Cleanup(func() {
+		for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
+			filters, _ := netlink.FilterList(device, parent)
+			for _, filter := range filters {
+				if bpfFilter, ok := filter.(*netlink.BpfFilter); ok && slices.Contains(names, bpfFilter.Name) {
+					_ = netlink.FilterDel(filter)
+				}
+			}
+		}
+	})
+	for _, tcProbe := range tcProbes {
+		section := "classifier/egress"
+		if tcProbe.NetworkDirection == manager.Ingress {
+			section = "classifier/ingress"
+		}
+
+		key := tc.ProgramKey{
+			UID:              tcProbe.UID,
+			FuncName:         tcProbe.EBPFFuncName,
+			IfIndex:          uint32(device.Attrs().Index),
+			NetNS:            nsID,
+			NetworkDirection: tcProbe.NetworkDirection,
+		}
+		name := nonAlphanumeric.ReplaceAllString(fmt.Sprintf("%s_%s_%d", section, key.Key(), staleFilterPID), "_")
+
+		filter := &netlink.BpfFilter{
+			FilterAttrs: netlink.FilterAttrs{
+				LinkIndex: device.Attrs().Index,
+				Parent:    clsactParent(tcProbe.NetworkDirection),
+				Priority:  10,
+				Protocol:  unix.ETH_P_ALL,
+			},
+			Fd:           prog.FD(),
+			Name:         name,
+			DirectAction: true,
+		}
+		if err := netlink.FilterAdd(filter); err != nil {
+			tb.Fatalf("couldn't add filter %s to %s: %v", name, ifName, err)
+		}
+		names = append(names, name)
+	}
+
+	return names
+}
+
+func tcFilterNames(ifName string) ([]string, error) {
+	device, err := netlink.LinkByName(ifName)
+	if err != nil {
+		return nil, err
+	}
+
+	var names []string
+	for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
+		filters, err := netlink.FilterList(device, parent)
+		if err != nil {
+			return nil, err
+		}
+		for _, filter := range filters {
+			if bpfFilter, ok := filter.(*netlink.BpfFilter); ok {
+				names = append(names, bpfFilter.Name)
+			}
+		}
+	}
+	return names, nil
 }
 
 // lookupIPAtPort returns a lookup that sends its A queries to a local port, whether or not a server answers them
