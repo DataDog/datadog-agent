@@ -8,12 +8,14 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
 	"flag"
 	"fmt"
 	"log"
 	"math"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/binfo"
@@ -24,6 +26,7 @@ import (
 const probeID = 0
 
 type checker struct {
+	want     []byte
 	steady   bool
 	last     map[uint64]uint64
 	events   uint64
@@ -53,15 +56,24 @@ func (c *checker) event(ev *proto.Event) {
 		c.badFloat++
 		c.note("worker %d seq %d: float %v", w, seq, f)
 	}
-	want := fmt.Sprintf("w%d-%d", w, seq)
+	// The expected string is built in a reused buffer: at millions of
+	// events a second, allocating here makes the agent fall behind and the
+	// ring drop events.
+	want := c.want[:0]
 	switch {
 	case w >= 2000:
-		want = "fp"
+		want = append(want, "fp"...)
 	case w >= 1000:
-		want = "tight"
+		want = append(want, "tight"...)
+	default:
+		want = append(want, 'w')
+		want = strconv.AppendUint(want, w, 10)
+		want = append(want, '-')
+		want = strconv.AppendUint(want, seq, 10)
 	}
-	got := string(ev.Str[:ev.StrLen])
-	if ev.Flags&proto.EvStrFault != 0 || uint64(len(want)) != slen || got != want {
+	c.want = want
+	got := ev.Str[:ev.StrLen]
+	if ev.Flags&proto.EvStrFault != 0 || uint64(len(want)) != slen || !bytes.Equal(got, want) {
 		c.badStr++
 		c.note("worker %d seq %d: string %q (len %d), want %q", w, seq, got, slen, want)
 	}

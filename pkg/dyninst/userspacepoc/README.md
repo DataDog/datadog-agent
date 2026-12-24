@@ -273,6 +273,17 @@ The agent checks every event:
 
 - **Order.** Each worker's sequence numbers must strictly increase. In steady
   mode, gaps are also errors unless the ring dropped events.
+
+Every hit writes an event, so the agent has to keep up with 4M events a
+second on one thread while the target's threads keep every CPU busy. The
+ring holds 65,536 events, about 16ms at that rate, so any longer pause in
+the agent drops events. The checks used to allocate twice per event
+(`fmt.Sprintf` and a string conversion), which cost 190ns an event and
+kept the agent busy 75% of the time: on the arm64 VM steady runs dropped
+0.1% of events (0.3% with four more busy processes), and on amd64 0.9%.
+The runtime counted every drop and the agent's gaps matched the count
+exactly. Without the allocations the checks take 40ns an event, the agent
+is busy 17% of the time, and the same runs drop nothing.
 - **Values.** The captured string and float must equal the expected ones,
   and the goroutine ID must look sane.
 
