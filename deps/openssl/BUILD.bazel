@@ -1,5 +1,5 @@
 load("@openssl_constants//:constants.bzl", "VERSION")
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library", "cc_test")
 load("@rules_python//python:py_test.bzl", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":buildinf_test.bzl", "buildinf_test_suite")
@@ -54,6 +54,15 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+_SHARED_LINK_COMPATIBLE = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+}) + select({
+    "@platforms//cpu:armv7": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 # Exercise the same pair of packaged dynamic dependencies used by libcurl.
 cc_test(
     name = "shared_link_test",
@@ -63,13 +72,35 @@ cc_test(
         "@openssl//:libssl_shared_pkg",
         "@openssl//:libcrypto_shared_pkg",
     ],
-    target_compatible_with = select({
-        "@platforms//os:linux": [],
-        "@platforms//os:macos": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }) + select({
-        "@platforms//cpu:armv7": ["@platforms//:incompatible"],
+    target_compatible_with = _SHARED_LINK_COMPATIBLE,
+    deps = ["@openssl//:headers"],
+)
+
+# Exercise a cc_shared_library depending on @openssl via cc_library.deps without explicit dynamic_deps.
+cc_library(
+    name = "_shared_dep_consumer_lib",
+    srcs = ["shared_dep_consumer.c"],
+    tags = ["manual"],
+    target_compatible_with = _SHARED_LINK_COMPATIBLE,
+    deps = ["@openssl"],
+)
+
+cc_shared_library(
+    name = "_shared_dep_consumer",
+    tags = ["manual"],
+    target_compatible_with = _SHARED_LINK_COMPATIBLE,
+    deps = [":_shared_dep_consumer_lib"],
+)
+
+cc_test(
+    name = "shared_dep_link_test",
+    size = "small",
+    srcs = ["shared_dep_link_test.c"],
+    args = ["$(rootpath :_shared_dep_consumer)"],
+    data = [":_shared_dep_consumer"],
+    linkopts = select({
+        "@platforms//os:linux": ["-ldl"],
         "//conditions:default": [],
     }),
-    deps = ["@openssl//:headers"],
+    target_compatible_with = _SHARED_LINK_COMPATIBLE,
 )
