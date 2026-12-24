@@ -1,0 +1,126 @@
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@bazel_skylib//rules:select_file.bzl", "select_file")
+load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
+load("@llvm//rules/experimental:llvm_workload.bzl", "llvm_workload")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+load("@rules_python//python:py_test.bzl", "py_test")
+
+_MSVC = [
+    "@llvm//constraints/windows/abi:msvc",
+    "@platforms//os:windows",
+]
+
+[
+    (
+        select_file(
+            name = dll + "_raw",
+            srcs = "@msvc_runtime//:vc_redist_x64",
+            subpath = "/" + dll,
+            tags = ["manual"],
+            target_compatible_with = _MSVC,
+        ),
+        copy_file(
+            name = dll + "_copy",
+            src = ":" + dll + "_raw",
+            out = dll,
+            tags = ["manual"],
+            target_compatible_with = _MSVC,
+        ),
+    )
+    for dll in [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    ]
+]
+
+filegroup(
+    name = "vcruntime",
+    srcs = [
+        ":vcruntime140.dll_copy",
+        ":vcruntime140_1.dll_copy",
+    ],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
+
+cc_library(
+    name = "work",
+    srcs = ["work.c"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
+
+cc_shared_library(
+    name = "work_dll",
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
+
+cc_binary(
+    name = "driver",
+    srcs = ["driver.c"],
+    data = [":vcruntime"],
+    dynamic_deps = [":work_dll"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
+
+llvm_workload(
+    name = "workload",
+    tags = ["manual"],
+)
+
+llvm_fdo_shared_library(
+    name = "work_dll_pgo",
+    driver = ":driver",
+    tags = ["manual"],
+    target = ":work_dll",
+    target_compatible_with = _MSVC,
+    workloads = [":workload"],
+)
+
+cc_binary(
+    name = "driver_pgo",
+    srcs = ["driver.c"],
+    data = [":vcruntime"],
+    dynamic_deps = [":work_dll_pgo"],
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+    deps = [":work"],
+)
+
+copy_to_directory(
+    name = "driver_pgo_bundle",
+    srcs = [
+        ":driver_pgo",
+        ":vcruntime",
+        ":work_dll_pgo",
+    ],
+    out = "driver_pgo_bundle",
+    tags = ["manual"],
+    target_compatible_with = _MSVC,
+)
+
+platform_transition_filegroup(
+    name = "driver_pgo_bundle_win",
+    srcs = [":driver_pgo_bundle"],
+    target_compatible_with = ["@platforms//os:windows"],
+    target_platform = "//bazel/platforms:windows_x86_64_msvc",
+)
+
+py_test(
+    name = "llvm_pgo_test",
+    srcs = ["llvm_pgo_test.py"],
+    data = [":driver_pgo_bundle_win"],
+    env = {
+        "DRIVER_PGO": "$(rlocationpath :driver_pgo_bundle_win)/driver_pgo.exe",
+    },
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = ["@rules_python//python/runfiles"],
+)

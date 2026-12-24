@@ -81,6 +81,7 @@ toolchain(
     target_compatible_with = [
         "@platforms//os:windows",
         "@platforms//cpu:x86_64",
+        "@llvm//constraints/windows/abi:gnu",
     ],
     toolchain = ":mingw_cc_toolchain_definition",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",

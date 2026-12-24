@@ -71,6 +71,7 @@ common --repo_env=GOTOOLCHAIN=local # Extend https://github.com/bazel-contrib/ru
 common --repo_env=PACKAGE_VERSION # Keep in sync with env_vars in MODULE.bazel
 common --repo_env=REPIN=1 # Reduce MODULE.bazel.lock churn when --lockfile_mode=[update|refresh] trigger
 common --repo_env=SIGN_MAC # Keep in sync with env_vars in MODULE.bazel
+common --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 # required by @windows_support (hermetic-llvm MSVC sysroot) under strict_repo_env
 common --repo_env=BAZEL_TOOLCHAINS_MSVC_ACCEPT_MICROSOFT_VISUAL_STUDIO_BUILDTOOLS_EULA=1 # common so bazel mod tidy resolves the MSVC extension on every host
 common --repo_env=XDG_CACHE_HOME # https://wiki.archlinux.org/title/XDG_Base_Directory
 # Variables to override release.json values
@@ -150,6 +151,8 @@ common:windows --strategy=standalone # Valid values are: [dynamic_worker, standa
 common:windows --enable_runfiles
 common:windows --host_linkopt=-static # MinGW otherwise links its runtime DLLs, which actions cannot find
 common:windows --host_platform=//bazel/platforms:windows_x86_64 # auto-detection misses the ABI rules_rs selects on
+# Keep windows_x86_64 (MinGW) first for exec actions while allowing FDO training actions targeting windows_x86_64_msvc to execute on Windows hosts.
+common:windows --extra_execution_platforms=//bazel/platforms:windows_x86_64,//bazel/platforms:windows_x86_64_msvc
 common:windows --repo_env=BAZEL_SH=C:/tools/msys64/usr/bin/bash.exe # for https://github.com/bazelbuild/bazel/pull/26927
 common:windows --repo_env=PIP_CACHE_DIR # https://pip.pypa.io/en/stable/topics/caching/#default-paths
 common:windows --repo_env=SYSTEMDRIVE # needed by vswhere to locate the VS installer instance database
