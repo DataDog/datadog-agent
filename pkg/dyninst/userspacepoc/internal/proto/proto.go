@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 6
+	Version   = 7
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -101,8 +101,9 @@ type Probe struct {
 	NStores  uint32
 	Stores   [MaxFXStores]FXStore
 
-	RelocPC uint64
-	OrigPC  uint64
+	RelocPC  uint64
+	OrigPC   uint64
+	RelocLen uint64
 
 	Faults     uint64
 	Disabled   uint32

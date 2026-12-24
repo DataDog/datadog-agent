@@ -305,7 +305,9 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 			return nil, err
 		}
 		if !amd64 && !opts.NoFaultRemap {
-			pr.RelocPC, pr.OrigPC = p.DisplacedARM64(tramp), p.Site
+			pr.OrigPC, pr.RelocLen = p.Site, 4
+			// RelocPC goes last: the runtime reads it first.
+			atomic.StoreUint64(&pr.RelocPC, p.DisplacedARM64(tramp))
 		}
 		pr.Enabled = 1
 		if _, err := c.Do(proto.OpPatch, p.Site, 0, p.Site, p.Site+uint64(p.Len), patch); err != nil {

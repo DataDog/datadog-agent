@@ -801,12 +801,13 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
     return;
   }
-  for (int i = 0; i < DYNPOC_MAX_PROBES && (sig == SIGSEGV || sig == SIGBUS);
+  for (int i = 0; i < DYNPOC_MAX_PROBES &&
+                  (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE);
        i++) {
     struct dynpoc_probe *p = &shm->probes[i];
     uint64_t reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
-    if (reloc != 0 && reloc == *pc) {
-      *pc = p->orig_pc;
+    if (reloc != 0 && *pc - reloc < p->reloc_len) {
+      *pc = p->orig_pc + (*pc - reloc);
       __atomic_fetch_add(&shm->stat_fault_remaps, 1, __ATOMIC_RELAXED);
       break;
     }
