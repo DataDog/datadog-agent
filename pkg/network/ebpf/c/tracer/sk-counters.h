@@ -413,11 +413,11 @@ static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
     return sto;
 }
 
-// sk_counters_close syncs a closing connection and returns its conn_stats key in key. Returns false
-// when the socket isn't tracked; key is then unchanged.
 // PF_KTHREAD from include/linux/sched.h, which BTF doesn't carry
 #define SK_COUNTERS_PF_KTHREAD 0x00200000
 
+// sk_counters_close syncs a closing connection and returns its conn_stats key in key. Returns false
+// when the socket isn't tracked; key is then unchanged.
 static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key) {
     tcp_sk_counters_t *sto = sk_counters_lookup(sk);
     if (!sto) {
