@@ -11,7 +11,14 @@ mkdir -p bin
 go build -o bin/testprog ./cmd/testprog
 go build -o bin/agent ./cmd/agent
 out=$(mktemp)
-LD_PRELOAD=$PWD/runtime/libdynpoc.so ./bin/testprog -duration ${tsecs}s ${TARGET_FLAGS:-} >"$out" 2>&1 &
+lib=$PWD/runtime/libdynpoc.so
+# LOAD=dlopen starts the runtime from the running program, as a tracer would;
+# the default is LD_PRELOAD.
+if [ "${LOAD:-preload}" = dlopen ]; then
+  ./bin/testprog -duration ${tsecs}s -dlopen "$lib" ${TARGET_FLAGS:-} >"$out" 2>&1 &
+else
+  LD_PRELOAD=$lib ./bin/testprog -duration ${tsecs}s ${TARGET_FLAGS:-} >"$out" 2>&1 &
+fi
 tpid=$!
 sleep 1
 set +e

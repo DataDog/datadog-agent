@@ -8,7 +8,30 @@
 package main
 
 /*
+#cgo LDFLAGS: -ldl
+#include <dlfcn.h>
+#include <stdlib.h>
+
 static int cgo_add(int a, int b) { return a + b; }
+
+// load_dynpoc does what a tracer does to start the probe runtime in a
+// running program: dlopen libdynpoc.so, whose constructor starts it, then
+// call dynpoc_start, which reports the result (and starts the runtime if the
+// process set DYNPOC_NO_AUTOSTART=1). It returns 0 or a negative errno; on a
+// dlopen or dlsym failure it returns -1 and sets *err.
+static int load_dynpoc(const char *path, const char **err) {
+	void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	if (!h) {
+		*err = dlerror();
+		return -1;
+	}
+	int (*start)(void) = (int (*)(void))dlsym(h, "dynpoc_start");
+	if (!start) {
+		*err = dlerror();
+		return -1;
+	}
+	return start();
+}
 */
 import "C"
 
@@ -25,6 +48,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 // probed is the probe target. It is not a leaf, so it has a stack-bound
@@ -85,9 +109,18 @@ func main() {
 		"with signal.Notify after -steal-after (tests the runtime moving its "+
 		"stop signal)")
 	stealAfter := flag.Duration("steal-after", 3*time.Second, "see -steal-signal")
+	dlopenPath := flag.String("dlopen", "", "libdynpoc.so to load with dlopen "+
+		"after -dlopen-after, as a tracer would, instead of LD_PRELOAD")
+	dlopenAfter := flag.Duration("dlopen-after", 2*time.Second, "see -dlopen")
 	flag.Parse()
 
 	fmt.Printf("pid %d workers %d\n", os.Getpid(), *workers)
+	if *dlopenPath != "" {
+		go func() {
+			time.Sleep(*dlopenAfter)
+			loadDynpoc(*dlopenPath)
+		}()
+	}
 
 	runtime.SetCPUProfileRate(1000)
 	_ = pprof.StartCPUProfile(io.Discard)
@@ -196,4 +229,20 @@ func main() {
 		fmt.Printf("worker %d last %d\n", w, l)
 	}
 	fmt.Println("target OK")
+}
+
+// loadDynpoc starts the probe runtime from a running program, while the
+// workers are calling the probe targets.
+func loadDynpoc(path string) {
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	var cerr *C.char
+	if r := C.load_dynpoc(cpath, &cerr); r != 0 {
+		msg := fmt.Sprintf("errno %d", -r)
+		if cerr != nil {
+			msg = C.GoString(cerr)
+		}
+		panic("loading " + path + ": " + msg)
+	}
+	fmt.Println("dynpoc started with dlopen")
 }

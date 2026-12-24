@@ -1,7 +1,9 @@
 // libdynpoc.so: the in-process half of the userspace probe PoC.
 //
-// Loaded into a cgo (glibc) Go program with LD_PRELOAD. A constructor maps a
-// shared-memory file (/dev/shm/dynpoc.<pid>) and starts a control thread that
+// Loaded into a cgo (glibc) Go program with LD_PRELOAD, or with dlopen by
+// code already running in the program (a tracer). dynpoc_start, which the
+// constructor calls unless DYNPOC_NO_AUTOSTART=1, maps a shared-memory file
+// (/dev/shm/dynpoc.<pid>) and starts a control thread that
 // executes commands from the agent: allocate trampoline memory near program
 // text, write trampolines, and patch program text while every other thread is
 // stopped. The probe handler (dynpoc_handler_*) runs on the g0 stack of the
@@ -975,7 +977,41 @@ static void *control_main(void *arg) {
   return NULL;
 }
 
+static char shm_path[64];
+
+// dynpoc_shm_path returns the path of the shared-memory file, or NULL before
+// dynpoc_start succeeds. A tracer reports it to the agent.
+__attribute__((visibility("default"))) const char *dynpoc_shm_path(void) {
+  return shm ? shm_path : NULL;
+}
+
+static int start_locked(void);
+
+// dynpoc_start starts the runtime: it creates the shared memory and the
+// control thread. It returns 0, or a negative errno. Calling it again after
+// it succeeded does nothing; calling it again after a failure retries.
+__attribute__((visibility("default"))) int dynpoc_start(void) {
+  static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  static int started;
+  pthread_mutex_lock(&mu);
+  int r = 0;
+  if (!started) {
+    r = start_locked();
+    started = r == 0;
+  }
+  pthread_mutex_unlock(&mu);
+  return r;
+}
+
 __attribute__((constructor)) static void dynpoc_init(void) {
+  const char *no = getenv("DYNPOC_NO_AUTOSTART");
+  if (no && no[0] == '1') {
+    return;
+  }
+  dynpoc_start();
+}
+
+static int start_locked(void) {
   self_pid = getpid();
   const char *nostw = getenv("DYNPOC_NO_STW");
   stw_disabled = nostw && nostw[0] == '1';
@@ -983,29 +1019,35 @@ __attribute__((constructor)) static void dynpoc_init(void) {
   const char *clob = getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
   page_size = sysconf(_SC_PAGESIZE);
-  char path[64];
-  snprintf(path, sizeof(path), "/dev/shm/dynpoc.%d", (int)self_pid);
-  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  snprintf(shm_path, sizeof(shm_path), "/dev/shm/dynpoc.%d", (int)self_pid);
+  int fd = open(shm_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) {
+    int e = errno;
     perror("dynpoc: open shm");
-    return;
+    return -e;
   }
   size_t sz = sizeof(struct dynpoc_shm);
   if (ftruncate(fd, (off_t)sz) != 0) {
+    int e = errno;
     perror("dynpoc: ftruncate");
     close(fd);
-    return;
+    unlink(shm_path);
+    return -e;
   }
   void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
   if (p == MAP_FAILED) {
+    int e = errno;
     perror("dynpoc: mmap");
-    return;
+    unlink(shm_path);
+    return -e;
   }
-  shm = p;
+  struct dynpoc_shm *s = p;
   for (uint64_t i = 0; i < DYNPOC_RING_SLOTS; i++) {
-    shm->ring[i].seq = i;
+    s->ring[i].seq = i;
   }
+  // Published before the control thread starts, which reads it.
+  shm = s;
   shm->pid = (uint64_t)self_pid;
   shm->shm_size = sz;
   shm->ring_offset = __builtin_offsetof(struct dynpoc_shm, ring);
@@ -1022,9 +1064,14 @@ __attribute__((constructor)) static void dynpoc_init(void) {
   __atomic_store_n(&shm->magic, DYNPOC_MAGIC, __ATOMIC_RELEASE);
 
   pthread_t t;
-  if (pthread_create(&t, NULL, control_main, NULL) != 0) {
-    perror("dynpoc: pthread_create");
-    return;
+  int e = pthread_create(&t, NULL, control_main, NULL);
+  if (e != 0) {
+    fprintf(stderr, "dynpoc: pthread_create: %s\n", strerror(e));
+    munmap(p, sz);
+    shm = NULL;
+    unlink(shm_path);
+    return -e;
   }
   pthread_detach(t);
+  return 0;
 }
