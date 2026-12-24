@@ -482,14 +482,14 @@ func Initialize(paths ...string) error {
 		cache.Cache.Set(pythonInfoCacheKey, PythonVersion, cache.NoExpiration)
 
 		PythonPath = C.GoString(pyInfo.path)
-		PythonFIPSMode = int(pyInfo.fips_mode)
+		pythonFIPSMode = int(pyInfo.fips_mode)
 		C.free_py_info(rtloader, pyInfo)
 	} else {
 		log.Errorf("Could not query python information: %s", C.GoString(C.get_error(rtloader)))
 	}
 
 	goFIPSEnabled, _ := fips.Enabled()
-	if warning := pythonFIPSMismatchWarning(goFIPSEnabled, PythonFIPSMode); warning != "" {
+	if warning := pythonFIPSMismatchWarning(goFIPSEnabled, pythonFIPSMode); warning != "" {
 		log.Warnf("%s", warning)
 	}
 

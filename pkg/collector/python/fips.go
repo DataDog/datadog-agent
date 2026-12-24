@@ -8,14 +8,15 @@
 // Package python implements the layer to interact with the Python interpreter.
 package python
 
-// PythonFIPSMode is the OpenSSL FIPS mode of the embedded interpreter, as reported
+// pythonFIPSMode is the OpenSSL FIPS mode of the embedded interpreter, as reported
 // by its `_hashlib`: -1 unknown, 0 not enabled, 1 enabled. It stays -1 until the
 // interpreter is initialized.
-var PythonFIPSMode = -1
+var pythonFIPSMode = -1
 
-// GetPythonFIPSMode returns the OpenSSL FIPS mode of the embedded interpreter.
+// GetPythonFIPSMode returns the OpenSSL FIPS mode of the embedded interpreter:
+// -1 unknown (or the agent was built without python), 0 not enabled, 1 enabled.
 func GetPythonFIPSMode() int {
-	return PythonFIPSMode
+	return pythonFIPSMode
 }
 
 // pythonFIPSMismatchWarning returns a warning to log when the agent's own crypto

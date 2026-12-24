@@ -205,7 +205,7 @@ py_info_t *Three::getPyInfo()
     if (fips_mode && PyLong_Check(fips_mode)) {
         long value = PyLong_AsLong(fips_mode);
         if (!PyErr_Occurred()) {
-            info->fips_mode = (int)value;
+            info->fips_mode = (value != 0) ? 1 : 0;
         }
     }
     PyErr_Clear();
