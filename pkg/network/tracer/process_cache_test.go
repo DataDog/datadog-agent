@@ -98,11 +98,13 @@ func TestProcessCacheAdd(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
+		// distinct processes with one pid start far more than sameProcessTolerance apart
+		const sec = int64(time.Second)
 
 		for i := 0; i < maxProcessListSize+1; i++ {
 			pc.add(&events.Process{
 				Pid:       1234,
-				StartTime: int64(i),
+				StartTime: int64(i) * sec,
 			})
 		}
 
@@ -112,10 +114,10 @@ func TestProcessCacheAdd(t *testing.T) {
 
 		// verify all other processes are correct
 		for i := 1; i < maxProcessListSize+1; i++ {
-			p, ok = pc.Get(1234, int64(i))
+			p, ok = pc.Get(1234, int64(i)*sec)
 			require.True(t, ok)
 			assert.Equal(t, uint32(1234), p.Pid)
-			assert.Equal(t, int64(i), p.StartTime)
+			assert.Equal(t, int64(i)*sec, p.StartTime)
 		}
 	})
 
@@ -124,27 +126,29 @@ func TestProcessCacheAdd(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
+		// distinct processes with one pid start far more than sameProcessTolerance apart
+		const sec = int64(time.Second)
 
 		pc.add(&events.Process{
 			Pid:       1234,
-			StartTime: 1,
+			StartTime: 1 * sec,
 		})
 
 		pc.add(&events.Process{
 			Pid:       1234,
-			StartTime: 2,
+			StartTime: 2 * sec,
 		})
 
 		pc.add(&events.Process{
 			Pid:       1234,
-			StartTime: 3,
+			StartTime: 3 * sec,
 		})
 
-		p, ok := pc.Get(1234, 1)
+		p, ok := pc.Get(1234, 1*sec)
 		assert.False(t, ok)
 		require.Nil(t, p)
 
-		for _, startTime := range []int64{2, 3} {
+		for _, startTime := range []int64{2 * sec, 3 * sec} {
 			p, ok = pc.Get(1234, startTime)
 			assert.True(t, ok)
 			require.NotNil(t, p)
@@ -155,15 +159,15 @@ func TestProcessCacheAdd(t *testing.T) {
 		// replace pid 1234 with 4567
 		pc.add(&events.Process{
 			Pid:       4567,
-			StartTime: 2,
+			StartTime: 2 * sec,
 		})
 
 		pc.add(&events.Process{
 			Pid:       4567,
-			StartTime: 3,
+			StartTime: 3 * sec,
 		})
 
-		for _, startTime := range []int64{1, 2, 3} {
+		for _, startTime := range []int64{1 * sec, 2 * sec, 3 * sec} {
 			p, ok = pc.Get(1234, startTime)
 			assert.False(t, ok)
 			assert.Nil(t, p)
@@ -237,20 +241,22 @@ func TestProcessCacheGet(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, pc)
 	t.Cleanup(pc.Stop)
+	// distinct processes with one pid start far more than sameProcessTolerance apart
+	const sec = int64(time.Second)
 
 	pc.add(&events.Process{
 		Pid:       1234,
-		StartTime: 5,
+		StartTime: 5 * sec,
 	})
 
 	pc.add(&events.Process{
 		Pid:       1234,
-		StartTime: 14,
+		StartTime: 14 * sec,
 	})
 
 	pc.add(&events.Process{
 		Pid:       1234,
-		StartTime: 10,
+		StartTime: 10 * sec,
 	})
 
 	t.Run("pid not found", func(t *testing.T) {
@@ -265,16 +271,16 @@ func TestProcessCacheGet(t *testing.T) {
 		ok        bool
 		startTime int64
 	}{
-		{ts: 1, ok: false, startTime: 5},
-		{ts: 5, ok: true, startTime: 5},
-		{ts: 6, ok: true, startTime: 5},
-		{ts: 9, ok: true, startTime: 5},
-		{ts: 10, ok: true, startTime: 10},
-		{ts: 11, ok: true, startTime: 10},
-		{ts: 12, ok: true, startTime: 10},
-		{ts: 14, ok: true, startTime: 14},
-		{ts: 15, ok: true, startTime: 14},
-		{ts: 16, ok: true, startTime: 14},
+		{ts: 1 * sec, ok: false, startTime: 5 * sec},
+		{ts: 5 * sec, ok: true, startTime: 5 * sec},
+		{ts: 6 * sec, ok: true, startTime: 5 * sec},
+		{ts: 9 * sec, ok: true, startTime: 5 * sec},
+		{ts: 10 * sec, ok: true, startTime: 10 * sec},
+		{ts: 11 * sec, ok: true, startTime: 10 * sec},
+		{ts: 12 * sec, ok: true, startTime: 10 * sec},
+		{ts: 14 * sec, ok: true, startTime: 14 * sec},
+		{ts: 15 * sec, ok: true, startTime: 14 * sec},
+		{ts: 16 * sec, ok: true, startTime: 14 * sec},
 	}
 
 	for i, te := range tests {
@@ -311,7 +317,7 @@ func TestGetAllPIDTags(t *testing.T) {
 		})
 		pc.add(&events.Process{
 			Pid:       100,
-			StartTime: 5,
+			StartTime: int64(5 * time.Second),
 			Tags:      []*intern.Value{intern.GetByString("service:new")},
 		})
 
@@ -387,4 +393,54 @@ func TestGetAllPIDTags(t *testing.T) {
 		result := pc.GetAllPIDTags()
 		assert.ElementsMatch(t, []string{"service:ok", "env:test"}, result[500])
 	})
+}
+
+func TestProcessCacheExecReplacesFork(t *testing.T) {
+	pc, err := newProcessCache(10)
+	require.NoError(t, err)
+	t.Cleanup(pc.Stop)
+
+	const forkTime = int64(1000 * time.Second)
+	cid := intern.GetByString("ctr")
+	pc.add(&events.Process{Pid: 1234, StartTime: forkTime, ContainerID: cid})
+	// the exec carries the same fork time, converted to wall-clock time a little differently
+	pc.add(&events.Process{Pid: 1234, StartTime: forkTime + 500, ContainerID: cid, Tags: []*intern.Value{intern.GetByString("service:app")}})
+
+	assert.Equal(t, 1, pc.cache.Len())
+	require.Len(t, pc.cacheByPid[1234], 1)
+	p, ok := pc.Get(1234, forkTime+int64(time.Second))
+	require.True(t, ok)
+	assert.Equal(t, []*intern.Value{intern.GetByString("service:app")}, p.Tags)
+
+	// a later process with the same pid is a separate entry
+	pc.add(&events.Process{Pid: 1234, StartTime: forkTime + int64(time.Minute), ContainerID: cid})
+	assert.Equal(t, 2, pc.cache.Len())
+	assert.Len(t, pc.cacheByPid[1234], 2)
+}
+
+func TestProcessCacheEarlyEvicts(t *testing.T) {
+	pc, err := newProcessCache(1)
+	require.NoError(t, err)
+	t.Cleanup(pc.Stop)
+	now := time.Unix(1_000_000, 0)
+	pc.now = func() time.Time { return now }
+	early := func() float64 { return processCacheTelemetry.earlyEvicts.WithValues().Get() }
+
+	before := early()
+	pc.add(&events.Process{Pid: 1, StartTime: 1})
+	now = now.Add(earlyEvictionAge - time.Second)
+	// evicts pid 1, added less than a check interval before
+	pc.add(&events.Process{Pid: 2, StartTime: 1})
+	assert.Equal(t, before+1, early())
+
+	now = now.Add(earlyEvictionAge)
+	// evicts pid 2, added a check interval before
+	pc.add(&events.Process{Pid: 3, StartTime: 1})
+	assert.Equal(t, before+1, early())
+
+	// a removal by Trim is not an eviction
+	now = now.Add(defaultExpiry + time.Second)
+	pc.Trim()
+	assert.Equal(t, 0, pc.cache.Len())
+	assert.Equal(t, before+1, early())
 }
