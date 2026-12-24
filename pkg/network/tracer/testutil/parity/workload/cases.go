@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -33,17 +34,19 @@ const ioTimeout = 10 * time.Second
 
 // loopbacks are the loopback addresses each family-parameterized case runs on
 var loopbacks = []struct {
-	name string
-	ip   string
+	name     string
+	ip       string
+	wildcard string
 }{
-	{"v4", "127.0.0.1"},
-	{"v6", "::1"},
+	{"v4", "127.0.0.1", "0.0.0.0"},
+	{"v6", "::1", "::"},
 }
 
-// Default returns the first-cut set of cases: TCP short-lived, long-lived and
-// large transfers, sendfile, refused and reset connects, connected and
-// unconnected UDP, MSG_PEEK, all over loopback in v4 and v6, plus TCP in a
-// second network namespace.
+// Default returns every case: TCP short-lived, long-lived and large
+// transfers, sendfile, refused and reset connects, writes after the peer
+// closed (EPIPE), long-lived TLS, connected and unconnected UDP, musl-style
+// DNS lookups, MSG_PEEK, all over loopback in v4 and v6, plus IPv4 clients of
+// a dual-stack UDP server, and TCP in a second network namespace.
 func Default() []Case {
 	var cases []Case
 	for _, lo := range loopbacks {
@@ -58,9 +61,16 @@ func Default() []Case {
 			Case{"udp_connected_" + lo.name, func(tb testing.TB, rec *Recorder) { udpExchange(tb, rec, ip, true, 5, 512) }},
 			Case{"udp_unconnected_" + lo.name, func(tb testing.TB, rec *Recorder) { udpExchange(tb, rec, ip, false, 5, 512) }},
 			Case{"udp_peek_" + lo.name, func(tb testing.TB, rec *Recorder) { udpPeek(tb, rec, ip, 300) }},
+			Case{"tcp_epipe_" + lo.name, func(tb testing.TB, rec *Recorder) { tcpEPIPE(tb, rec, ip, 3) }},
+			Case{"tls_long_lived_" + lo.name, func(tb testing.TB, rec *Recorder) { tlsLongLived(tb, rec, ip, 5, 1000) }},
+			Case{"dns_musl_" + lo.name, func(tb testing.TB, rec *Recorder) { muslDNS(tb, rec, lo.wildcard, ip, 3) }},
 		)
 	}
-	cases = append(cases, Case{"tcp_netns_v4", tcpInNetNS})
+	cases = append(cases,
+		Case{"dns_musl_v4_on_dual_stack", func(tb testing.TB, rec *Recorder) { muslDNS(tb, rec, "::", "127.0.0.1", 3) }},
+		Case{"udp_dual_stack_server_v4_client", func(tb testing.TB, rec *Recorder) { udpDualStackServer(tb, rec, 5, 512) }},
+		Case{"tcp_netns_v4", tcpInNetNS},
+	)
 	return cases
 }
 
@@ -158,7 +168,8 @@ func tcpLongLived(tb testing.TB, rec *Recorder, ip string, rounds, size int) {
 
 	c, err := net.DialTimeout("tcp", ln.Addr().String(), ioTimeout)
 	require.NoError(tb, err)
-	tb.Cleanup(func() { c.Close() })
+	// keep it open until the tracers have been read
+	rec.Defer(func() { c.Close() })
 	require.NoError(tb, c.SetDeadline(time.Now().Add(ioTimeout)))
 
 	msg, buf := payload(size), make([]byte, size)
@@ -169,7 +180,7 @@ func tcpLongLived(tb testing.TB, rec *Recorder, ip string, rounds, size int) {
 		require.NoError(tb, err)
 	}
 	total := rounds * size
-	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(total, total), tcpBytes(total, total))
+	rec.ExpectOpenPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(total, total), tcpBytes(total, total))
 }
 
 // tcpSendfile sends size bytes with sendfile(2), exercising tcp_sendpage /
@@ -347,6 +358,12 @@ func udpPeek(tb testing.TB, rec *Recorder, ip string, size int) {
 
 // tcpInNetNS runs a short TCP exchange entirely inside a new network namespace
 func tcpInNetNS(tb testing.TB, rec *Recorder) {
+	if os.Geteuid() != 0 {
+		tb.Skip("creating a network namespace requires root")
+	}
+	if _, err := exec.LookPath("ip"); err != nil {
+		tb.Skipf("creating a network namespace requires the ip command: %v", err)
+	}
 	ns := netlinktestutil.AddNS(tb)
 	testutil.RunCommands(tb, []string{fmt.Sprintf("ip -n %s link set lo up", ns)}, false)
 	h, err := vnetns.GetFromName(ns)

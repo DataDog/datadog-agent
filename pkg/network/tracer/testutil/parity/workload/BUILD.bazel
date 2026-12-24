@@ -5,6 +5,7 @@ go_library(
     name = "workload",
     srcs = [
         "cases.go",
+        "cases_cluster.go",
         "workload.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity/workload",
@@ -16,6 +17,7 @@ go_library(
             "//pkg/network/testutil",
             "//pkg/network/tracer/testutil/parity",
             "//pkg/util/kernel/netns",
+            "@com_github_miekg_dns//:dns",
             "@com_github_stretchr_testify//require",
             "@com_github_vishvananda_netns//:netns",
         ],
@@ -25,6 +27,7 @@ go_library(
             "//pkg/network/testutil",
             "//pkg/network/tracer/testutil/parity",
             "//pkg/util/kernel/netns",
+            "@com_github_miekg_dns//:dns",
             "@com_github_stretchr_testify//require",
             "@com_github_vishvananda_netns//:netns",
         ],
