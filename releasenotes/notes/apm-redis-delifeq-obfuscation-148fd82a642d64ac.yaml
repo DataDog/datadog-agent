@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Redis obfuscation now replaces the value of Valkey's ``DELIFEQ``
+    command with ``?``. This value is often a lock or session token, and was
+    previously kept.
