@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Universal Service Monitoring now traces the TLS traffic of Go programs that are
+    already running when it starts right away, instead of up to 30 seconds later.
