@@ -29,17 +29,21 @@ import (
 
 // StartServer starts the HTTP and gRPC servers for the system-probe, which registers endpoints from all enabled modules.
 func StartServer(cfg *sysconfigtypes.Config, settings settings.Component, rcclient rcclient.Component, deps module.FactoryDependencies) error {
+	mux := http.NewServeMux()
+
+	err := module.Register(cfg, mux, modules.All(), rcclient, deps)
+	if err != nil {
+		return fmt.Errorf("failed to create system probe: %s", err)
+	}
+
+	// Create the listener only after all modules have finished initializing.
+	// This prevents readiness probes from queuing in the kernel accept backlog
+	// while modules load: before this point, dials get an immediate connection
+	// refused instead of hanging for the response-header timeout and then
+	// bursting into concurrency-limit rejections once serving starts.
 	conn, err := server.NewListener(cfg.SocketAddress)
 	if err != nil {
 		return err
-	}
-
-	mux := http.NewServeMux()
-
-	err = module.Register(cfg, mux, modules.All(), rcclient, deps)
-	if err != nil {
-		_ = conn.Close()
-		return fmt.Errorf("failed to create system probe: %s", err)
 	}
 
 	// Register stats endpoint. Note that this endpoint is also used by core
