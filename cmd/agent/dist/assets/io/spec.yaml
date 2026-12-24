@@ -35,6 +35,18 @@ files:
 
         Set this to `true` to send a lowercased `device` tag value.
         This option has no effect on non-Windows platforms.
+    - name: collect_queue_metrics
+      fleet_configurable: true
+      required: false
+      value:
+        type: boolean
+        example: false
+        default: false
+      description: |
+        Linux only. Set this to `true` to also send the read_ahead_kb,
+        optimal_io_size, max_sectors_kb and nr_requests values from
+        /sys/block/<DEVICE>/queue/ as `system.io.queue.<NAME>` gauges. Devices
+        without that directory, such as partitions, are skipped.
   - template: instances
     options:
     - name: tags
