@@ -10,7 +10,7 @@ Some regressions appear when the Agent encounters a particular combination of wo
 
 Automated E2E tests preserve those boundaries, but provisioning a fresh environment for each exploratory iteration is expensive in time and cloud resources. A developer may need several attempts to identify the conditions that matter before they can write a focused regression test. A shared staging cluster can expose the problem, but its background traffic and changing configuration make controlled comparisons harder. Maintaining that shared cluster adds cost, and concurrent testing can make its availability and test conditions unreliable.
 
-Staging-lite keeps the infrastructure warm while the build, configuration, and workload change. Developers can investigate an issue with the same command interface that a coding agent uses.
+Staging-lite keeps the infrastructure sandboxed and warm while the build, configuration, and workload change. Developers can investigate an issue with the same command interface that a coding agent uses.
 
 ## Intended users and outcomes
 
