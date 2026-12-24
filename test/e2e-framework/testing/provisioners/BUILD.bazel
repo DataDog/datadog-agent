@@ -5,6 +5,7 @@ go_library(
     name = "provisioners",
     srcs = [
         "file_provisioner.go",
+        "json_stack_provisioner.go",
         "provisioners.go",
         "pulumi_provisioner.go",
         "static_stack_provisioner.go",

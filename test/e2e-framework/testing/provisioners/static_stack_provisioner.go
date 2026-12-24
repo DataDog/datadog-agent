@@ -82,7 +82,7 @@ const (
 // those helpers carry no [components.Importable] fields themselves.
 //
 //	// OK — CoverageBase is a value embed with no Importable fields.
-//	// wireEnv skips it and still finds RemoteHost, FakeIntake, Agent, Updater.
+//	// wireStaticEnv skips it and still finds RemoteHost, FakeIntake, Agent, Updater.
 //	type Host struct {
 //	    CoverageBase                      // skipped (Struct, not Ptr)
 //	    RemoteHost *components.RemoteHost // → key "remoteHost"
@@ -92,7 +92,7 @@ const (
 //	}
 //
 // Embedding another environment struct by value does NOT work: its component
-// pointer fields are invisible to wireEnv because Go reflection reports only
+// pointer fields are invisible to wireStaticEnv because Go reflection reports only
 // the direct (non-promoted) fields at the outermost level.
 //
 //	// NOT OK — RemoteHost, FakeIntake, Agent, Updater inside Host are never seen.
@@ -111,7 +111,6 @@ const (
 type StaticStackProvisioner[Env any] struct {
 	id       string
 	filePath string
-	jsonData []byte
 }
 
 var _ TypedProvisioner[any] = &StaticStackProvisioner[any]{}
@@ -129,16 +128,6 @@ func NewStaticStackProvisioner[Env any](id string, filePath string) *StaticStack
 	}
 }
 
-// NewStaticStackProvisionerFromJSON reads an in-memory descriptor, using the same
-// resource mapping as NewStaticStackProvisioner. It copies data so callers can
-// discard or reuse their buffer. This allows decrypted credentials to stay in memory.
-func NewStaticStackProvisionerFromJSON[Env any](id string, data []byte) *StaticStackProvisioner[Env] {
-	p := NewStaticStackProvisioner[Env](id, "")
-	p.jsonData = make([]byte, len(data))
-	copy(p.jsonData, data)
-	return p
-}
-
 // ID returns the provisioner's identifier.
 func (fp *StaticStackProvisioner[Env]) ID() string {
 	return fp.id
@@ -152,7 +141,7 @@ func (fp *StaticStackProvisioner[Env]) ProvisionEnv(_ context.Context, _ string,
 		return nil, err
 	}
 
-	if err := fp.wireEnv(env, resources); err != nil {
+	if err := wireStaticEnv(env, resources); err != nil {
 		return nil, err
 	}
 
@@ -167,19 +156,17 @@ func (fp *StaticStackProvisioner[Env]) Destroy(context.Context, string, io.Write
 // readResources reads the single JSON file and expands its top-level keys into
 // separate RawResources entries.  Keys prefixed with "_" are ignored.
 func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
-	data := fp.jsonData
-	source := "in-memory descriptor"
-	if data == nil {
-		source = fp.filePath
-		// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
-		fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
-		var err error
-		data, err = os.ReadFile(fp.filePath)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
-		}
+	// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
+	fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
+	data, err := os.ReadFile(fp.filePath)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
 	}
+	return parseStaticResources(data, fp.filePath)
+}
 
+// parseStaticResources expands a JSON descriptor into resource entries, ignoring metadata.
+func parseStaticResources(data []byte, source string) (RawResources, error) {
 	var topLevel map[string]json.RawMessage
 	if err := json.Unmarshal(data, &topLevel); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", source, err)
@@ -195,14 +182,14 @@ func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
 	return resources, nil
 }
 
-// wireEnv iterates over the exported fields of *Env.  For each field that
+// wireStaticEnv iterates over the exported fields of *Env.  For each field that
 // implements [components.Importable] it resolves a resource key (see the
 // [StaticStackProvisioner] type-level doc for the full naming rules) and then:
 //   - match found: calls SetKey so that BuildEnvFromResources can locate and
 //     unmarshal the payload.
 //   - no match: sets the field to nil so that BuildEnvFromResources skips it
 //     without error.
-func (fp *StaticStackProvisioner[Env]) wireEnv(env *Env, resources RawResources) error {
+func wireStaticEnv[Env any](env *Env, resources RawResources) error {
 	importableType := reflect.TypeOf((*components.Importable)(nil)).Elem()
 
 	envValue := reflect.ValueOf(env).Elem()

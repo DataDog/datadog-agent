@@ -51,7 +51,7 @@ const (
 	LocalPrivateKeyPath StoreKey = StoreKey(components.CloudProviderLocal + PrivateKeyPathSuffix)
 	// LocalPublicKeyPath public ssh key path
 	LocalPublicKeyPath StoreKey = "local_public_key_path"
-	// PulumiPassword config file parameter name
+	// PulumiPassword is the passphrase resolved from the environment or a secret store.
 	PulumiPassword StoreKey = "pulumi_password"
 	// SkipDeleteOnFailure keep the stack on test failure
 	SkipDeleteOnFailure StoreKey = "skip_delete_on_failure"

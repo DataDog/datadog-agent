@@ -113,11 +113,10 @@ func (pp *PulumiProvisioner[Env]) ProvisionEnv(ctx context.Context, stackName st
 	return resources, nil
 }
 
-// dumpRawResources renders resources for logging. For any key marked secret in secretKeys,
-// only the "password" field is redacted so Pulumi secrets (e.g. the Windows admin password)
-// never appear in plain text in CI/test logs, while the rest of the resource (address,
-// username, port, ...) stays visible. The real values are still returned via RawResources
-// for in-process use.
+// dumpRawResources renders resources for logging. It redacts "password" fields
+// from outputs marked secret in secretKeys and "kubeConfig" fields from every
+// output, regardless of its Pulumi secret status. Other resource fields remain
+// visible. The original values are returned via RawResources for in-process use.
 func dumpRawResources(resources RawResources, secretKeys map[string]bool) string {
 	var builder strings.Builder
 	for key, value := range resources {
