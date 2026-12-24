@@ -1660,3 +1660,26 @@ func TestCapRequestsToLimitsDoesNotModifyRecommendation(t *testing.T) {
 	assert.Equal(t, "1Gi", got.Requests.Memory().String())
 	assert.Equal(t, "2Gi", reco.Requests.Memory().String(), "the recommendation is shared with the store")
 }
+
+func TestRequestsAboveLimitsReasonDoesNotDependOnPodOrder(t *testing.T) {
+	// The recommendation only sets a limit: it is the same for all pods, but each one has its own request.
+	recommendation := &model.VerticalScalingValues{
+		ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{{
+			Name:   "app",
+			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+		}},
+	}
+	podWithMemoryRequest := func(request uint64) *workloadmeta.KubernetesPod {
+		return &workloadmeta.KubernetesPod{Containers: []workloadmeta.OrchestratorContainer{{
+			Name:      "app",
+			Resources: workloadmeta.ContainerResources{MemoryRequest: &request},
+		}}}
+	}
+	low, high := podWithMemoryRequest(2<<30), podWithMemoryRequest(3<<30)
+
+	for _, pods := range [][]*workloadmeta.KubernetesPod{{low, high}, {high, low}} {
+		err := requestsAboveLimitsReason(recommendation, pods)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "app (memory request 3Gi, limit 1Gi)")
+	}
+}

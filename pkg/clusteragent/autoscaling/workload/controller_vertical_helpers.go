@@ -674,8 +674,8 @@ func containerResourceRequirements(r workloadmeta.ContainerResources) corev1.Res
 }
 
 // requestsAboveLimitsReason returns the VerticalScalingLimited reason when requests are capped to the
-// limits of the containers of at least one pod, nil otherwise. When pods have different limits, the
-// lowest one is reported, so that the message does not depend on the order of the pods.
+// limits of the containers of at least one pod, nil otherwise. When pods differ, the lowest limit is
+// reported, then the highest request, so that the message does not depend on the order of the pods.
 func requestsAboveLimitsReason(recommendation *model.VerticalScalingValues, pods []*workloadmeta.KubernetesPod) error {
 	var details []string
 	for _, reco := range recommendation.ContainerResources {
@@ -692,7 +692,9 @@ func requestsAboveLimitsReason(recommendation *model.VerticalScalingValues, pods
 					}
 					_, capped := capRequestsToLimits(reco, containerResourceRequirements(containers[i].Resources))
 					for _, r := range capped {
-						if previous, found := lowest[r.resource]; !found || r.limit.Cmp(previous.limit) < 0 {
+						previous, found := lowest[r.resource]
+						order := r.limit.Cmp(previous.limit)
+						if !found || order < 0 || (order == 0 && r.request.Cmp(previous.request) > 0) {
 							lowest[r.resource] = r
 						}
 					}
