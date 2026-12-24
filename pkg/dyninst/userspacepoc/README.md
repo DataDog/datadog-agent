@@ -45,6 +45,7 @@ There are two modes:
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through; `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
 | `run-dn.sh` | The same for phase 2: `./run-dn.sh [agent secs] [target secs]`. |
+| `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 
 ## How a probe is installed
@@ -170,8 +171,9 @@ The **handler** works like this:
 - It reads the goroutine ID through `g`, and the thread ID from `m.procid`
   (Go records it there for every M).
 - It captures integer, float and string arguments from the saved registers.
-  String bytes are read with `process_vm_readv`, so a bad pointer fails
-  instead of faulting. This is the analogue of `bpf_probe_read_user`.
+  String bytes are read with `dynpoc_copy_user`, so a bad pointer fails
+  instead of faulting. This is the analogue of `bpf_probe_read_user` (see
+  [Guarded runs](#guarded-runs)).
 - It publishes an event to a lock-free bounded MPSC ring (Vyukov) in
   `/dev/shm/dynpoc.<pid>`, timestamped with the vDSO's `clock_gettime`.
 
@@ -347,10 +349,12 @@ These numbers cover the whole path:
 - the `fxsave` (now XSAVE) or q-register save,
 - the ring claim,
 - `clock_gettime`, and
-- one `process_vm_readv` syscall for the string.
+- one `process_vm_readv` syscall for the string (since replaced by a
+  guarded copy).
 
-The syscall is likely the largest part. A kernel uprobe is a trap into the
-kernel on every hit; this PoC did not measure one for comparison.
+These were measured before the guarded copy; the syscall was likely the
+largest part. For the comparison with uprobes, see
+[Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf).
 
 **Negative control.** With `DYNPOC_NO_STW=1`, the runtime writes the patch
 bytes with no stop-the-world. In 3 out of 3 x86 toggle runs, the target
@@ -471,8 +475,8 @@ kernel and libbpf headers it includes:
   - HASH and LRU_HASH: open addressing under a spinlock.
   - RINGBUF: a byte ring in the shared memory with the kernel's record format
     (8-byte header with a busy bit, data padded to 8).
-- **Helpers.** `bpf_probe_read_user` is `process_vm_readv` on the own
-  process, so a bad pointer is an error, not a crash. `bpf_loop` is a loop,
+- **Helpers.** `bpf_probe_read_user` is a guarded copy
+  (`dynpoc_copy_user`), so a bad pointer is an error, not a crash. `bpf_loop` is a loop,
   `bpf_ktime_get_ns` is `CLOCK_MONOTONIC` (the same clock), and
   `bpf_get_attach_cookie` returns the cookie of the probe being run.
 - **Load-time constants** (`volatile const`) are in read-only data; the
@@ -513,8 +517,6 @@ Decisions and differences from the kernel path:
   [Line probes](#line-probes)).
 - Float arguments are reported as unavailable, as with eBPF (the program
   sees only general-purpose registers).
-- `bpf_probe_read_user` is a system call per read. A fault-tolerant `memcpy`
-  (a SIGSEGV handler with a recovery point) would be much cheaper.
 - Hash-map values are not reclaimed RCU-style: a deleted slot can be reused
   while another thread still holds a pointer to it.
 - The program's statistics maps (`stats_buf`, `metrics_buf`) are in the
@@ -682,10 +684,11 @@ in the context as its recovery point. A run ends in one of three ways:
   point. The kernel restores the thread's signal mask on `sigreturn`,
   so nothing longjmps out of a signal handler.
 - **It runs over budget.** The control thread's housekeeping (every 1ms)
-  looks at busy contexts. Once a run has lasted a budget of wall time, it
-  reads that thread's CPU clock, and once the thread has used a budget of
-  CPU since then it sends the runtime's stop signal to that thread, again
-  every budget until the run ends. The stop handler takes the same abort
+  looks at busy contexts. Runs do not read the clock: the watchdog times a
+  run from when it first sees it. Once a run has lasted a budget of wall
+  time, the watchdog reads that thread's CPU clock, and once the thread
+  has used a budget of CPU since then it sends the runtime's stop signal
+  to that thread, again every budget until the run ends. The stop handler takes the same abort
   path when it finds the interrupted SP in that run. The budget is in CPU
   time (20ms by default, `-run-budget`) so that a descheduled thread is
   not mistaken for a hung run.
@@ -695,7 +698,8 @@ and the caller then undoes what the run left behind:
 
 - **Locks.** Map and ring spinlocks store their owner's context ID, and
   the context records which lock it holds. The cleanup releases it with a
-  compare-and-swap.
+  compare-and-swap. Waiters yield the CPU after a short spin, so that one
+  waiting on a descheduled holder does not use up its CPU budget.
 - **Ring reservations.** The context records the record it reserved; the
   cleanup marks it discarded (a flag next to the busy bit) and commits
   it, so the consumer skips it instead of stopping at it forever.
@@ -718,6 +722,17 @@ injection points are compiled into the runtime and enabled per probe):
 | `stack` | recurses into its context's guard page |
 | `hang` | spins until stopped |
 
+`badread` instead runs `testprog -bad-pointers`, where one in 64 requests
+passed to `main.handle` has `Next` pointing at a `PROT_NONE` page, so the
+probe reads a bad address. `bpf_probe_read_user` is `dynpoc_copy_user`, an
+assembly copy whose loads may fault: the fault handler resumes a fault
+inside it at a fixup that returns an error, the way the kernel's exception
+table handles copies from user memory, so the read fails as in BPF and
+the run goes on. The case checks that such reads happened (about 1,500 in
+5s) and that no run was aborted. The snapshots that hit the bad pointer do
+not decode ("root data item marked as a failed read"), with eBPF as well:
+that is dyninst's handling of a failed read, not the runtime's.
+
 `run-faults.sh` runs each one for 5s against `testprog` with a fault
 limit high enough to keep the probes on (injected every 1000 runs; 5000
 for `stack`, 20000 for `hang`, with a 5ms budget), plus `disable` with
@@ -736,6 +751,7 @@ Aborted runs per case:
 | `stack` | 3,389 | 4,256 |
 | `hang` | 630, over budget | 632, over budget |
 | `disable` | 2; both probes disabled and unpatched | the same |
+| `badread` | 0, with about 1,500 failed reads | the same |
 
 Both architectures also passed with the other start method (amd64
 preloaded, arm64 `goload`). `lock` and `ring` abort only a dozen runs
@@ -775,7 +791,7 @@ decoded.
 - **Wild writes.** A run that writes through a bad pointer into the
   target's memory, rather than faulting, corrupts it silently. The
   program reads the target only through `bpf_probe_read_user`
-  (`process_vm_readv`), so only the runtime's own maps and rings are
+  (`dynpoc_copy_user`), so only the runtime's own maps and rings are
   written to, but a bug there is not contained. Memory protection keys
   (`pkey_mprotect`, available on the EC2 instance) could keep the
   target's memory read-only while a run executes, on amd64 at least.
@@ -785,6 +801,65 @@ decoded.
 - **Trampolines are never freed**, also after a reset.
 - **A lost lease costs the probes** but nothing else: the runtime cannot
   tell a dead agent from one that is stuck for longer than the period.
+
+## Cost of a probe hit compared to eBPF
+
+`run-bench.sh` measures what a hit costs the probed goroutine, with the
+runtime and with eBPF. Both run the same program: dnagent compiles a log
+probe on `benchprog`'s `main.probed(worker, seq int, s string, f
+float64)` with dyninst, and either loads it into the runtime or, with
+`-ebpf`, loads it into the kernel with dyninst's loader and attaches it
+with uprobes, as system-probe does. `benchprog` calls `main.probed` in a
+loop and prints its call rate. Each mode runs 15s with the agent attached
+for 11s, and the median rate over the attached seconds gives the time per
+call. The cost of a hit is that time minus the time with no probe (2.4-3.2
+ns). "Program" is the CPU time the kernel reports for the eBPF program
+itself (`RuntimeStats`), which excludes the uprobe's trap.
+
+Time per hit, one goroutine:
+
+| | arm64 runtime | arm64 eBPF | amd64 runtime | amd64 eBPF |
+|---|---|---|---|---|
+| Throttled (1000 snapshots/s) | 155 ns | 1,237 ns (program 63 ns) | 284 ns | 4,493 ns (program 69 ns) |
+| Snapshot on every hit | 647 ns | 4,346 ns (program 3,244 ns) | 903 ns | 6,763 ns (program 2,161 ns) |
+
+Four goroutines (on 8 vCPUs):
+
+| | arm64 runtime | arm64 eBPF | amd64 runtime | amd64 eBPF |
+|---|---|---|---|---|
+| Throttled | 837 ns | 1,564 ns (program 94 ns) | 762 ns | 4,992 ns (program 172 ns) |
+| Snapshot on every hit | 1,761 ns | 4,280 ns (program 2,773 ns) | 1,642 ns | 6,822 ns (program 1,636 ns) |
+
+arm64 is the Parallels VM on Apple silicon (kernel 6.8, one uprobe per
+attach point); amd64 is the EC2 c7i.2xlarge, a Sapphire Rapids VM
+(kernel 7.0, `uprobe_multi`). Go 1.27.
+
+- **Throttled hits** are where most hits land in production. The
+  uprobe's trap into the kernel and back costs 1.2us on arm64 and 4.4us
+  on amd64, against a program that takes under 100ns. The runtime's
+  patched branch, register save and stack switch, with the same throttling
+  logic, cost 155ns and 284ns: 8 and 16 times cheaper.
+- **Snapshots** cost 4.3-6.8us with eBPF, of which the program is
+  1.6-3.2us. In the runtime the whole hit costs 0.65-0.9us. Before the
+  guarded copy, when each `bpf_probe_read_user` was a `process_vm_readv`
+  system call, a snapshot cost 3.1us (arm64) and 3.4us (amd64).
+- **Contention.** With four goroutines the runtime's throttled hit costs 5
+  (arm64) and 2.7 (amd64) times more than with one, while the eBPF one
+  grows much less. Each hit increments counters that every thread shares
+  (the probe's hit count, the runtime's statistics) and updates the
+  probe's throttling state, so the cache lines bounce between CPUs.
+  Per-context counters would likely remove most of it; not done.
+- Loading the runtime without a probe costs nothing measurable on arm64.
+  On amd64 with four goroutines the call took 3.90ns instead of 3.17ns;
+  not investigated.
+
+These are lower bounds: the loop keeps every cache warm, and the snapshot
+is small (two ints, a short string and a float, plus the stack). The
+arm64 eBPF runs at a snapshot per hit, and at four goroutines also the
+throttled one, decoded half of the events they checked with "root data
+item marked as a failed read" and delivered more records than hits. That
+does not change the timing, but it is a dyninst bug under investigation;
+the runtime's events all decoded.
 
 ## Running
 
@@ -832,6 +907,13 @@ Fault isolation and agent crashes:
 
 ```bash
 ./run-crash.sh
+```
+
+The cost of a hit (the eBPF modes need `sudo` and the event program built
+with `bazel build //pkg/dyninst/ebpf:dyninst_event` on Linux):
+
+```bash
+BPF_OBJ=bazel-bin/pkg/dyninst/ebpf/dyninst_event.o ./run-bench.sh 1
 ```
 
 Line probes (arm64), next to the default entry probes:
