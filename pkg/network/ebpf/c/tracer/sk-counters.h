@@ -216,25 +216,28 @@ static __always_inline void sk_counters_freeze_sent(struct sock *sk, struct tcp_
 // 512-byte combined stack limit on 6.8 (7.0 accepts it).
 static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
     __u32 segs_in = tp->segs_in, segs_out = tp->segs_out, write_seq = tp->write_seq, copied_seq = tp->copied_seq;
-    if (segs_in == sto->last_segs_in && segs_out == sto->last_segs_out && write_seq == sto->last_write_seq &&
-        copied_seq == sto->last_copied_seq) {
-        return;
-    }
-    sto->last_segs_in = segs_in;
-    sto->last_segs_out = segs_out;
-    sto->last_write_seq = write_seq;
-    sto->last_copied_seq = copied_seq;
+    // Nothing moved since the last sync: only the classification may have, as the socket filter records
+    // the protocol and TLS tags after the segments that carry them, so it's still merged below.
+    bool moved = segs_in != sto->last_segs_in || segs_out != sto->last_segs_out || write_seq != sto->last_write_seq ||
+                 copied_seq != sto->last_copied_seq;
 
     conn_tuple_t t = sto->tup;
     __u64 sent = 0, recv = 0;
-    sk_counters_read(sk, tp, sto, &sent, &recv);
-    if (sent < sto->reported_sent || recv < sto->reported_recv) {
-        // The counters only grow, so this sample is older than one already reported: a poll racing a
-        // close (the iterator doesn't take the socket lock). Writing it would report less, or, after the
-        // close's flush, recreate the entry with a negative delta.
-        return;
+    bool changed = false;
+    if (moved) {
+        sto->last_segs_in = segs_in;
+        sto->last_segs_out = segs_out;
+        sto->last_write_seq = write_seq;
+        sto->last_copied_seq = copied_seq;
+        sk_counters_read(sk, tp, sto, &sent, &recv);
+        if (sent < sto->reported_sent || recv < sto->reported_recv) {
+            // The counters only grow, so this sample is older than one already reported: a poll racing a
+            // close (the iterator doesn't take the socket lock). Writing it would report less, or, after the
+            // close's flush, recreate the entry with a negative delta.
+            return;
+        }
+        changed = sent != sto->reported_sent || recv != sto->reported_recv;
     }
-    bool changed = sent != sto->reported_sent || recv != sto->reported_recv;
 
     conn_stats_ts_t *val = bpf_map_lookup_elem(&conn_stats, &t);
     if (!val) {
@@ -253,6 +256,9 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
 
     if (is_protocol_classification_supported()) {
         update_protocol_classification_information(&t, val);
+    }
+    if (!moved) {
+        return;
     }
 
     if (changed) {
