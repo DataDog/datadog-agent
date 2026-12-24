@@ -31,7 +31,7 @@ type encryptedState struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
-// statePassphrase uses the same sources and precedence as the E2E Pulumi commands.
+// statePassphrase checks explicit Pulumi settings before the runner secret store.
 // An empty passphrase is rejected rather than silently writing unprotected state.
 func statePassphrase() (string, error) {
 	passphrase, set := os.LookupEnv("PULUMI_CONFIG_PASSPHRASE")
@@ -51,7 +51,7 @@ func statePassphrase() (string, error) {
 		}
 	}
 	if passphrase == "" {
-		return "", errors.New("an E2E Pulumi passphrase is required: configure it with `dda inv e2e.setup`, PULUMI_CONFIG_PASSPHRASE, or PULUMI_CONFIG_PASSPHRASE_FILE")
+		return "", errors.New("a non-empty Pulumi passphrase is required: set PULUMI_CONFIG_PASSPHRASE (for example, from your OS credential store), PULUMI_CONFIG_PASSPHRASE_FILE, or E2E_PULUMI_PASSWORD")
 	}
 	return passphrase, nil
 }

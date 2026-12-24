@@ -16,7 +16,7 @@ This is a prototype. Its workloads reproduce three past regressions, see [Reprod
 ## Prerequisites
 
 - The [E2E one-time setup](index.md#one-time-setup) (`dda inv e2e.setup --team=<github-team>`): the keypair, the
-  Pulumi passphrase and the AWS SSO profiles staging-lite uses.
+  AWS SSO profiles staging-lite uses.
 - To deploy a locally built image, Docker on the machine running the commands. If its CLI is missing, staging-lite prints Docker installation instructions before building or transferring the image.
 - Your SSH key loaded, e.g. 1Password's SSH agent unlocked: Pulumi reaches the VM over SSH. `up` checks the agent holds
   the key of the keypair (`aws.publicKeyPath` of `~/.test_infra_config.yaml`) before it starts, rather than wait on
@@ -244,7 +244,7 @@ Two lessons from writing them, worth keeping for the next scenario:
 
 `up` encrypts the environment snapshot, including the kubeconfig, in `~/.cache/staging-lite/<name>.json`. It uses Pulumi’s passphrase crypter with a fresh salt and writes atomically with mode `0600` in a directory created with mode `0700`. Set `STAGING_LITE_STATE_DIR` to keep snapshots elsewhere.
 
-The passphrase follows the E2E/Pulumi settings: `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile configured by `dda inv e2e.setup`. An empty passphrase is refused. Existing plaintext snapshots are encrypted before use; failed migration leaves the original snapshot intact. Incorrect passphrases, corrupt state, and unsupported versions stop the command.
+The passphrase follows the E2E/Pulumi settings: `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile’s secret store (`E2E_PULUMI_PASSWORD` locally). Keep the passphrase in an OS credential store and export it into the command environment; do not add it to the YAML configuration. An empty passphrase is refused. Existing plaintext snapshots are encrypted before use; failed migration leaves the original snapshot intact. Incorrect passphrases, corrupt state, and unsupported versions stop the command.
 
 ### Kubernetes access
 
