@@ -610,7 +610,8 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 	}
 
 	if err := t.trackExistingSocketCounters(); err != nil {
-		return fmt.Errorf("error tracking pre-existing TCP connections: %w", err)
+		// the close path recovers an untracked connection, with its lifetime counters
+		log.Warnf("socket counters: error tracking pre-existing TCP connections, which will be reported at close: %s", err)
 	}
 
 	ddebpf.AddProbeFDMappings(t.m.Manager)
