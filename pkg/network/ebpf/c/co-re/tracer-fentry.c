@@ -724,9 +724,14 @@ int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     struct tcp_sock *tp = tcp_sk_btf(sk);
     handle_tcp_stats_btf(&t, sk, tp, TCP_ESTABLISHED);
     handle_message(&t, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE, sk);
-    // normally already tracked from tcp_connect
-    if (sk_counters_enabled() && !sk_counters_lookup(sk)) {
-        sk_counters_track(sk, tp, &t, false);
+    // normally already tracked from tcp_connect, which couldn't know the receive baseline yet
+    if (sk_counters_enabled() && tp) {
+        tcp_sk_counters_t *sto = sk_counters_lookup(sk);
+        if (sto) {
+            sk_counters_set_recv_base(tp, sto);
+        } else {
+            sk_counters_track(sk, tp, &t, false);
+        }
     }
 
     log_debug("fentry/tcp_connect: netns: %u, sport: %u, dport: %u", t.netns, t.sport, t.dport);

@@ -400,6 +400,18 @@ static __always_inline void sk_counters_track_connect(struct sock *sk, u64 pid_t
     sk_counters_mark_side(&t);
 }
 
+// sk_counters_set_recv_base sets the receive baseline of an active open tracked at tcp_connect. At
+// fentry/tcp_finish_connect, which holds the socket lock, rcv_nxt is the peer's ISN + 1 and stable, where a poll
+// deriving it from two unlocked reads could race a segment and count it out for the connection's lifetime.
+static __always_inline void sk_counters_set_recv_base(struct tcp_sock *tp, tcp_sk_counters_t *sto) {
+    if (!sto->recv_base_lazy) {
+        return;
+    }
+    sto->base_copied_seq = tp->rcv_nxt - (__u32)tp->bytes_received;
+    barrier();
+    sto->recv_base_lazy = 0;
+}
+
 // sk_counters_track_existing starts tracking a socket found by the startup walk. It counts from now,
 // like the syscall probes do for connections that predate the tracer.
 static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tgid) {
