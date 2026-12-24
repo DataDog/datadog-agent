@@ -14,6 +14,7 @@
 
 # Config files for various CI systems / tasks
 /.*                                             @DataDog/agent-devx
+/.dda/extend/commands/experimental/staging_lite/   @pducolin @DataDog/agent-devx
 /.claude/settings.json                          @DataDog/agent-devx
 /.claude/agents/tend.md                         @DataDog/single-machine-performance
 /.claude/agents/weed.md                         @DataDog/single-machine-performance
@@ -467,6 +468,7 @@
 /docs/public/hostname/                                       @DataDog/agent-runtimes
 /doc/impl/subsystem/telemetry/dogstatsd.*                    @DataDog/agent-metric-pipelines
 /doc/dev/test/e2e/benchmarkeks/                              @DataDog/container-integrations
+/doc/dev/test/e2e/staging-lite.md                           @pducolin @DataDog/agent-devx
 /docs/public/guidelines/deprecated-components-documentation/ @DataDog/agent-runtimes
 
 # These files are owned by all teams, but assigning them to @DataDog/agent-community-eng causes a lot of spam
@@ -1180,6 +1182,7 @@
 /test/integration/docker/                                       @DataDog/opentelemetry-agent
 /test/e2e-framework/AGENTS.md                                   @DataDog/agent-devx
 /test/e2e-framework/CLAUDE.md                                   @DataDog/agent-devx
+/test/e2e-framework/cmd/staging-lite/                           @pducolin @DataDog/agent-devx
 /test/e2e-framework/testing/testcommon/check                    @DataDog/agent-runtimes
 /test/e2e-framework/testing/utils/e2e/client/ecs/               @DataDog/ecs-experiences
 /test/e2e-framework/testing/provisioners/aws/ecs/               @DataDog/ecs-experiences
