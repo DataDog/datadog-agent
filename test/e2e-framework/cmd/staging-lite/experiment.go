@@ -117,7 +117,7 @@ func cmdOOMExperiment(args []string) error {
 	if err := d.check(); err != nil {
 		return err
 	}
-	if err := d.buildDefaultImage(run); err != nil {
+	if err := d.buildDefaultImage(runLocalImageBuild); err != nil {
 		return err
 	}
 	if len(d.overlay) > 0 && d.overlayBase == "" {
