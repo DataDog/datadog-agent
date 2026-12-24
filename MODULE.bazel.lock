@@ -1247,24 +1247,9 @@
           "version": "v1.2.0"
         },
         {
-          "importpath": "buf.build/go/protoyaml",
-          "sum": "h1:z4oVoFicbpPefhT7WAykxUdfp0yEQlhMQ2mCZOY5V38=",
-          "version": "v0.7.0"
-        },
-        {
           "importpath": "buf.build/go/standard",
           "sum": "h1:njYKSWoLiq2i5O7y2bPPU2Yzp7iAU0Wk9KJ2OoAhNiU=",
           "version": "v0.1.1-0.20260325175353-2b287e071df5"
-        },
-        {
-          "importpath": "cloud.google.com/go/accessapproval",
-          "sum": "h1:axlU03FRiXDNupsmPG7LKzuS4Enk1gf598M62lWVB74=",
-          "version": "v1.8.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/accesscontextmanager",
-          "sum": "h1:8zVoeiBa4erMCLEXltOcqVEsZhS26JZ5/Vrgs59eQiI=",
-          "version": "v1.9.3"
         },
         {
           "importpath": "cloud.google.com/go/aiplatform",
@@ -1277,64 +1262,14 @@
           "version": "v0.25.3"
         },
         {
-          "importpath": "cloud.google.com/go/apigateway",
-          "sum": "h1:Mn7cC5iWJz+cSMS/Hb+N2410CpZ6c8XpJKaexBl0Gxs=",
-          "version": "v1.7.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/apigeeconnect",
-          "sum": "h1:Wlr+30Tha0SMCvQYZKdrh+HkpOyl0CQFSlzeY/Gg1gs=",
-          "version": "v1.7.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/apigeeregistry",
-          "sum": "h1:j9CJg/oC884OX5cDpiwNt1ZlDXNV6Zb9Mp1YmRrOG0k=",
-          "version": "v0.9.3"
-        },
-        {
           "importpath": "cloud.google.com/go/appengine",
           "sum": "h1:Bk9KUJ2CsRQ6hMhdCn5Dwd9wAswbcXz4g4oNLJr8zuA=",
           "version": "v1.17.1"
         },
         {
-          "importpath": "cloud.google.com/go/area120",
-          "sum": "h1:dPQ07rW4eku8OgNWDOaQaVGcE4+XfhH8BSbVwdVQ+wU=",
-          "version": "v0.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/artifactregistry",
-          "sum": "h1:ZNXGB6+T7VmWdf6//VqxLdZ/sk0no8W0ujanHeJwDRw=",
-          "version": "v1.16.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/asset",
-          "sum": "h1:6oNgjcs5KCPGBD71G0IccK6TfeFsEtBTyQ3Q+Dn09bs=",
-          "version": "v1.20.4"
-        },
-        {
-          "importpath": "cloud.google.com/go/assuredworkloads",
-          "sum": "h1:RU1WhF1zMggdXAZ+ezYTn4Eh/FdiX7sz8lLXGERn4Po=",
-          "version": "v1.12.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/automl",
-          "sum": "h1:vkD+hQ75SMINMgJBT/KDpFYvfQLzJbtIQZdw0AWq8Rs=",
-          "version": "v1.14.4"
-        },
-        {
-          "importpath": "cloud.google.com/go/baremetalsolution",
-          "sum": "h1:OL+KT+wCumdDhG44aeqGAdkwdT8Wa4Lh+o4INM+CQjw=",
-          "version": "v1.3.3"
-        },
-        {
           "importpath": "cloud.google.com/go/batch",
           "sum": "h1:TLfFZJXu+89CGbDK2mMql8f6HHFXarr8uUsaQ6wKatU=",
           "version": "v1.11.5"
-        },
-        {
-          "importpath": "cloud.google.com/go/beyondcorp",
-          "sum": "h1:ezavJc0Gzh4N8zBskO/DnUVMWPa8lqH/tmQSyaknmCA=",
-          "version": "v1.1.3"
         },
         {
           "importpath": "cloud.google.com/go/bigquery",
@@ -1345,26 +1280,6 @@
           "importpath": "cloud.google.com/go/bigtable",
           "sum": "h1:eIgi3QLcN4aq8p6n9U/zPgmHeBP34sm9FiKq4ik/ZoY=",
           "version": "v1.34.0"
-        },
-        {
-          "importpath": "cloud.google.com/go/billing",
-          "sum": "h1:xMlO3hc5BI0s23tRB40bL40xSpxUR1x3E07Y5/VWcjU=",
-          "version": "v1.20.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/binaryauthorization",
-          "sum": "h1:X8JRfmk0/vyRqLusEyAPr0nZCK6RKae9omB4lrit0XI=",
-          "version": "v1.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/certificatemanager",
-          "sum": "h1:2UP31fg7b+y3F0OmNbPHOKPEJ+6LOMfxAXX4p8xGCy4=",
-          "version": "v1.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/channel",
-          "sum": "h1:oHyO3QAZ6kdf6SwqnUTBz50ND6Nk2rxZtboUiF4dgLE=",
-          "version": "v1.19.2"
         },
         {
           "importpath": "cloud.google.com/go/cloudbuild",
@@ -1380,11 +1295,6 @@
           "importpath": "cloud.google.com/go/cloudtasks",
           "sum": "h1:1lmHhUXtVKfgTl3VQ9zRqZWttOraVKnevyqGSsKojmM=",
           "version": "v1.21.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/contactcenterinsights",
-          "sum": "h1:xJoZbX0HM1zht8KxAB38hs2v4Hcl+vXGLo454LrdwxA=",
-          "version": "v1.17.1"
         },
         {
           "importpath": "cloud.google.com/go/container",
@@ -1407,21 +1317,6 @@
           "version": "v0.18.1"
         },
         {
-          "importpath": "cloud.google.com/go/dataform",
-          "sum": "h1:ZpGkZV8OyhUhvN/tfLffU2ki5ERTtqOunkIaiVAhmw0=",
-          "version": "v0.10.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/datafusion",
-          "sum": "h1:FTMtsf2nfGGlDCuE84/RvVaCcTIYE7WQSB0noeO0cwI=",
-          "version": "v1.8.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/datalabeling",
-          "sum": "h1:PqoA3gnOWaLcHCnqoZe4jh3jmiv6+Z7W2xUUkw/j4jE=",
-          "version": "v0.9.3"
-        },
-        {
           "importpath": "cloud.google.com/go/dataplex",
           "sum": "h1:oswf105Cr2EwHrW2n7wk3nRZQf7hCe3apE/GqJ8yjvY=",
           "version": "v1.21.0"
@@ -1430,16 +1325,6 @@
           "importpath": "cloud.google.com/go/dataproc/v2",
           "sum": "h1:0AlNQBHE3v3ySsNdwo5wPeqh5AAQpFOiJe/+0zKw43Q=",
           "version": "v2.28.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/dataqna",
-          "sum": "h1:lGUj2FYs650EUPDMV6plWBAoh8qH9Bu1KCz1PUYF2VY=",
-          "version": "v0.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/datastore",
-          "sum": "h1:NNpXoyEqIJmZFc0ACcwBEaXnmscUpcG4NkKnbCePmiM=",
-          "version": "v1.20.0"
         },
         {
           "importpath": "cloud.google.com/go/datastream",
@@ -1472,56 +1357,6 @@
           "version": "v0.18.1"
         },
         {
-          "importpath": "cloud.google.com/go/edgecontainer",
-          "sum": "h1:SwQuHQiheVfL7b5ar/AXDberiaqr/yiue8X55AdWnZU=",
-          "version": "v1.4.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/errorreporting",
-          "sum": "h1:isaoPwWX8kbAOea4qahcmttoS79+gQhvKsfg5L5AgH8=",
-          "version": "v0.3.2"
-        },
-        {
-          "importpath": "cloud.google.com/go/essentialcontacts",
-          "sum": "h1:Paw495vxVyKuAgcQ2NQk09iRZBhPYRytknydEnvzcv4=",
-          "version": "v1.7.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/eventarc",
-          "sum": "h1:RMymT7R87LaxKugOKwooOoheWXUm1NMeOfh3CVU9g54=",
-          "version": "v1.15.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/filestore",
-          "sum": "h1:vTXQI5qYKZ8dmCyHN+zVfaMyXCYbyZNM0CkPzpPUn7Q=",
-          "version": "v1.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/firestore",
-          "sum": "h1:cuydCaLS7Vl2SatAeivXyhbhDEIR8BDmtn4egDhIn2s=",
-          "version": "v1.18.0"
-        },
-        {
-          "importpath": "cloud.google.com/go/functions",
-          "sum": "h1:V0vCHSgFTUqKn57+PUXp1UfQY0/aMkveAw7wXeM3Lq0=",
-          "version": "v1.19.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/gkebackup",
-          "sum": "h1:djdExe/QgoKdp1gnIO1G5BoO1o/yGQOQJJEZ4QKTEXQ=",
-          "version": "v1.6.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/gkeconnect",
-          "sum": "h1:YVpR0vlHSP/wD74PXEbKua4Aamud+wiYm4TiewNjD3M=",
-          "version": "v0.12.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/gkehub",
-          "sum": "h1:yZ6lNJ9rNIoQmWrG14dB3+BFjS/EIRBf7Bo6jc5QWlE=",
-          "version": "v0.15.3"
-        },
-        {
           "importpath": "cloud.google.com/go/gkemulticloud",
           "sum": "h1:8Z1rWFbnNGgB3KMFbg8OCiIiw2Hl1nxZWwZGU740XRs=",
           "version": "v1.5.0"
@@ -1542,21 +1377,6 @@
           "version": "v1.15.1"
         },
         {
-          "importpath": "cloud.google.com/go/iap",
-          "sum": "h1:OWNYFHPyIBNHEAEFdVKOltYWe0g3izSrpFJW6Iidovk=",
-          "version": "v1.10.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/ids",
-          "sum": "h1:wbFF7twu0XScFr+dtsVxTTttbFIRYt/SJjZiHFidtYE=",
-          "version": "v1.5.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/iot",
-          "sum": "h1:aPWYQ+A1NX6ou/5U0nFAiXWdVT8OBxZYVZt2fBl2gWA=",
-          "version": "v1.8.3"
-        },
-        {
           "importpath": "cloud.google.com/go/kms",
           "sum": "h1:aQQ8esAIVZ1atdJRxihhdxGQ64/zEbJoJnCz/ydSmKg=",
           "version": "v1.20.5"
@@ -1565,11 +1385,6 @@
           "importpath": "cloud.google.com/go/language",
           "sum": "h1:d4FHDvdbqS3TsvASLPpYfMDMkpJYCtqDzv1CStrqwbw=",
           "version": "v1.20.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/lifesciences",
-          "sum": "h1:Z05C+Ui953f0EQx9hJ1la6+QQl8ADrIs3iNwP5Elkpg=",
-          "version": "v0.10.3"
         },
         {
           "importpath": "cloud.google.com/go/logging",
@@ -1582,29 +1397,9 @@
           "version": "v1.5.0"
         },
         {
-          "importpath": "cloud.google.com/go/managedidentities",
-          "sum": "h1:b9xGs24BIjfyvLgCtJoClOZpPi8d8owPgWe5JEINgaY=",
-          "version": "v1.7.3"
-        },
-        {
           "importpath": "cloud.google.com/go/maps",
           "sum": "h1:u7U/DieTxYYMDyvHQ00la5ayXLjDImTfnhdAsyPZXyY=",
           "version": "v1.17.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/mediatranslation",
-          "sum": "h1:nRBjeaMLipw05Br+qDAlSCcCQAAlat4mvpafztbEVgc=",
-          "version": "v0.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/memcache",
-          "sum": "h1:XH/qT3GbbSH//R0JTqR77lRpBxaa0N9sHgAzfwbTrv0=",
-          "version": "v1.11.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/metastore",
-          "sum": "h1:jDqeCw6NGDRAPT9+2Y/EjnWAB0BfCcUfmPLOyhB0eHs=",
-          "version": "v1.14.3"
         },
         {
           "importpath": "cloud.google.com/go/monitoring",
@@ -1612,29 +1407,9 @@
           "version": "v1.30.0"
         },
         {
-          "importpath": "cloud.google.com/go/networkconnectivity",
-          "sum": "h1:YsVhG71ZC4FkqCP2oCI55x/JeGFyd7738Lt8iNTrzJw=",
-          "version": "v1.16.1"
-        },
-        {
           "importpath": "cloud.google.com/go/networkmanagement",
           "sum": "h1:nnOEtE8HGt5zm0SZ0TUTAKAqSQaLdqALW56/0yBoyAg=",
           "version": "v1.17.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/networksecurity",
-          "sum": "h1:JLJBFbxc8D7/OS81MyRoKhc2OvnVJxy5VMoQqqAhA7k=",
-          "version": "v0.10.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/notebooks",
-          "sum": "h1:+9DrGJcZhCu6B2t0JJorekjIUBvg/KvBmXJYGmfvVvA=",
-          "version": "v1.12.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/optimization",
-          "sum": "h1:JwQjjoBZJpsoMQe/3mhVBMVZuSdagHg2pGOnwh2Jk+E=",
-          "version": "v1.7.3"
         },
         {
           "importpath": "cloud.google.com/go/orchestration",
@@ -1642,54 +1417,14 @@
           "version": "v1.11.3"
         },
         {
-          "importpath": "cloud.google.com/go/orgpolicy",
-          "sum": "h1:WFvgmjq/FO5GiXlhebltA9N14KdbLMcgG88ME+SWeBo=",
-          "version": "v1.14.2"
-        },
-        {
-          "importpath": "cloud.google.com/go/osconfig",
-          "sum": "h1:cyf1PMK5c2/WOIr5r2lxjH/XBJMA9P4zC8Tm10i0z3M=",
-          "version": "v1.14.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/oslogin",
-          "sum": "h1:yomxnFPk+ye0zd0mJ15nn9fH4Ns7ex4xA3ll+u2q59A=",
-          "version": "v1.14.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/phishingprotection",
-          "sum": "h1:T5mGFV0ggBKg3qt9myFRiGJu+nIUucuHLAtVpAuQ08I=",
-          "version": "v0.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/policytroubleshooter",
-          "sum": "h1:ekIWI8JbKkpOfrgH/THGamQE/D16tcVBYJyrkseVcYI=",
-          "version": "v1.11.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/privatecatalog",
-          "sum": "h1:fu2LABMi7CgZORQ2oNGbc0hoZ0FTqLkjGqIgAV/Kc7U=",
-          "version": "v0.10.4"
-        },
-        {
           "importpath": "cloud.google.com/go/pubsub",
           "sum": "h1:prYj8EEAAAwkp6WNoGTE4ahe0DgHoyJd5Pbop931zow=",
           "version": "v1.45.3"
         },
         {
-          "importpath": "cloud.google.com/go/pubsublite",
-          "sum": "h1:jLQozsEVr+c6tOU13vDugtnaBSUy/PD5zK6mhm+uF1Y=",
-          "version": "v1.8.2"
-        },
-        {
           "importpath": "cloud.google.com/go/recaptchaenterprise/v2",
           "sum": "h1:8tyxuDlUnyNsLd3Pf2qfdj6pjwE5UxQCLJdmPX8NIpk=",
           "version": "v2.19.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/recommendationengine",
-          "sum": "h1:kBpcYPx4ys4lrDGKp4OhP2uy8h7UjlmLW/qoO5Xb2bY=",
-          "version": "v0.9.3"
         },
         {
           "importpath": "cloud.google.com/go/recommender",
@@ -1700,16 +1435,6 @@
           "importpath": "cloud.google.com/go/redis",
           "sum": "h1:ROQXi5dCDSJCVezt/2nD1g+Ym0T6sio3DIzZ56NgMZI=",
           "version": "v1.17.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/resourcemanager",
-          "sum": "h1:SHOMw0kX0xWratC5Vb5VULBeWiGlPYAs82kiZqNtWpM=",
-          "version": "v1.10.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/retail",
-          "sum": "h1:PT6CUlazIFIOLLJnV+bPBtiSH8iusKZ+FZRzZYFt2vk=",
-          "version": "v1.19.2"
         },
         {
           "importpath": "cloud.google.com/go/run",
@@ -1727,11 +1452,6 @@
           "version": "v1.14.3"
         },
         {
-          "importpath": "cloud.google.com/go/security",
-          "sum": "h1:ya9gfY1ign6Yy25VMMMgZ9xy7D/TczDB0ElXcyWmEVE=",
-          "version": "v1.18.3"
-        },
-        {
           "importpath": "cloud.google.com/go/securitycenter",
           "sum": "h1:vCc/0Wz3H4dV/wZsHaO77xe8kq70EWXPFAv+OtSbJQU=",
           "version": "v1.49.1"
@@ -1742,39 +1462,14 @@
           "version": "v1.19.1"
         },
         {
-          "importpath": "cloud.google.com/go/shell",
-          "sum": "h1:mjYgUsOtV3jl9xvDmcvlRRmA64deEPf52zOfuc68b/g=",
-          "version": "v1.8.3"
-        },
-        {
           "importpath": "cloud.google.com/go/spanner",
           "sum": "h1:cvrlbFmxR/b27SHyRWgwaF6WbtiNceFZo5zwIoZ66nQ=",
           "version": "v1.96.2"
         },
         {
-          "importpath": "cloud.google.com/go/speech",
-          "sum": "h1:qvURtJs7BQzQhbxWxwai0pT79S8KLVKJ/4W8igVkt1Y=",
-          "version": "v1.26.0"
-        },
-        {
           "importpath": "cloud.google.com/go/storage",
           "sum": "h1:LQNHn0rRF94jVFfF3e416IzdQqIufa5GfF6HilQxb80=",
           "version": "v1.70.0"
-        },
-        {
-          "importpath": "cloud.google.com/go/storagetransfer",
-          "sum": "h1:W3v9A7MGBN7H9sAFstyciwP/1XEQhUhZfrjclmDnpMs=",
-          "version": "v1.12.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/talent",
-          "sum": "h1:olv+s2g+LGXeJi+MYF1wI44/TwHaVnO0N7PiucVf5ZQ=",
-          "version": "v1.8.0"
-        },
-        {
-          "importpath": "cloud.google.com/go/texttospeech",
-          "sum": "h1:YF/RdNb+jUEp22cIZCvqiFjfA5OxGE+Dxss3mhXU7oQ=",
-          "version": "v1.11.0"
         },
         {
           "importpath": "cloud.google.com/go/tpu",
@@ -1787,11 +1482,6 @@
           "version": "v1.11.5"
         },
         {
-          "importpath": "cloud.google.com/go/translate",
-          "sum": "h1:XJ7LipYJi80BCgVk2lx1fwc7DIYM6oV2qx1G4IAGQ5w=",
-          "version": "v1.12.3"
-        },
-        {
           "importpath": "cloud.google.com/go/video",
           "sum": "h1:NbX2lE8fI+M0sJ0VwGhoE/Ry2hhWDI/wpCqEqs7roB0=",
           "version": "v1.36.0"
@@ -1800,41 +1490,6 @@
           "importpath": "cloud.google.com/go/videointelligence",
           "sum": "h1:ORaY3U8KptmWHxJ9q3hQdvfcVtnl/ti6M1W/3xjCPfo=",
           "version": "v1.19.1"
-        },
-        {
-          "importpath": "cloud.google.com/go/vision/v2",
-          "sum": "h1:dPvfDuPqPH+Yscf0f2f1RprvKkoo+N/j0a+IbLYX7Cs=",
-          "version": "v2.9.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/vmmigration",
-          "sum": "h1:dpCQq3pj2HnKdbvGTftdWymm3r4ovF7JW5z8xBcO2x4=",
-          "version": "v1.8.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/vmwareengine",
-          "sum": "h1:TfuQr5j7qriINulUMotaC/+27SQaW2thIkF3Gb6VJ38=",
-          "version": "v1.3.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/vpcaccess",
-          "sum": "h1:vxVaoFM64M/ht619c4wZNF0iq0QPaMWElOh7Ns4r41A=",
-          "version": "v1.8.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/webrisk",
-          "sum": "h1:yh0v/5n49VO4/i9pYfDm1gLJUj1Ph3Xzegn8WvK9YRA=",
-          "version": "v1.10.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/websecurityscanner",
-          "sum": "h1:/uxhVCWKXzPw5pVfnBOVjaSiQ6Bm0tDExDOCLV40thw=",
-          "version": "v1.7.3"
-        },
-        {
-          "importpath": "cloud.google.com/go/workflows",
-          "sum": "h1:lNFDMranJymDEB7cTI7DI9czbc1WU0RWY9KCEv9zuDY=",
-          "version": "v1.13.3"
         },
         {
           "importpath": "code.cloudfoundry.org/debugserver",
@@ -1880,11 +1535,6 @@
           "importpath": "github.com/GoogleCloudPlatform/confidential-space/server",
           "sum": "h1:DoeEFwEGBdqcawmpiWtSsSVVZ+wk3zpqvcvssO2JLmY=",
           "version": "v0.0.0-20260522213940-e5c6d01a3007"
-        },
-        {
-          "importpath": "github.com/GoogleCloudPlatform/grpc-gcp-go/grpcgcp",
-          "sum": "h1:BzsL0qE7LvtTEtXG7Dt5NS1EP0CQwI21HZfj9aGghhw=",
-          "version": "v1.6.0"
         },
         {
           "importpath": "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric",
@@ -2000,11 +1650,6 @@
           "importpath": "github.com/coreos/go-oidc",
           "sum": "h1:6W0vGJR3Tu0r0PwfmjOrRZSlfxeEln8dsejt3ZWIvwo=",
           "version": "v2.5.0+incompatible"
-        },
-        {
-          "importpath": "github.com/cpuguy83/go-md2man/v2",
-          "sum": "h1:zbFlGlXEAKlwXpmvle3d8Oe3YnkKIK4xSRTd3sHPnBo=",
-          "version": "v2.0.7"
         },
         {
           "importpath": "github.com/denisenkom/go-mssqldb",
@@ -2157,11 +1802,6 @@
           "version": "v0.11.1"
         },
         {
-          "importpath": "github.com/segmentio/encoding",
-          "sum": "h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfvNt0=",
-          "version": "v0.5.4"
-        },
-        {
           "importpath": "github.com/sigstore/protobuf-specs",
           "sum": "h1:/5OPaNuolRJmQfeZLayJGFXMpsRJEdgC6ah1/+7Px7U=",
           "version": "v0.5.1"
@@ -2200,11 +1840,6 @@
           "importpath": "github.com/urfave/cli",
           "sum": "h1:SYzXoiPfQjHBbkYxbew5prZHS1TOLT3ierW8SYLqtVQ=",
           "version": "v1.22.17"
-        },
-        {
-          "importpath": "github.com/urfave/cli/v2",
-          "sum": "h1:bH59vdhbjLv3LAvIu6gd0usJHgoTTPhCFib8qqOwXYU=",
-          "version": "v2.27.7"
         },
         {
           "importpath": "github.com/vbatts/tar-split",
@@ -2272,204 +1907,79 @@
           "version": "v0.37.4"
         },
         {
-          "importpath": "github.com/VividCortex/ewma",
-          "sum": "h1:f58SaIzcDXrSy3kWaHNvuJgJ3Nmz59Zji6XoJR/q1ow=",
-          "version": "v1.2.0"
-        },
-        {
-          "importpath": "github.com/acomagu/bufpipe",
-          "sum": "h1:fxAGrHZTgQ9w5QqVItgzwj235/uYZYgbXitB+dLupOk=",
-          "version": "v1.0.3"
-        },
-        {
-          "importpath": "github.com/bytedance/sonic",
-          "sum": "h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=",
-          "version": "v1.15.0"
-        },
-        {
-          "importpath": "github.com/bytedance/sonic/loader",
-          "sum": "h1:gXH3KVnatgY7loH5/TkeVyXPfESoqSBSBEiDd5VjlgE=",
-          "version": "v0.5.0"
-        },
-        {
-          "importpath": "github.com/census-instrumentation/opencensus-proto",
-          "sum": "h1:iKLQ0xPNFxR/2hzXZMrBo8f1j86j5WHzznCCQxV/b8g=",
-          "version": "v0.4.1"
-        },
-        {
-          "importpath": "github.com/charmbracelet/x/exp/golden",
-          "sum": "h1:pk6gmGpCE7F3FcjaOEKYriCvpmIN4+6OS/RD0vm4uIA=",
-          "version": "v0.0.0-20250806222409-83e3a29d542f"
-        },
-        {
-          "importpath": "github.com/chzyer/logex",
-          "sum": "h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=",
-          "version": "v1.2.1"
-        },
-        {
-          "importpath": "github.com/chzyer/test",
-          "sum": "h1:p3BQDXSxOhOG0P9z6/hGnII4LGiEPOYBhs8asl/fC04=",
-          "version": "v1.0.0"
-        },
-        {
-          "importpath": "github.com/cloudwego/base64x",
-          "sum": "h1:t11wG9AECkCDk5fMSoxmufanudBtJ+/HemLstXDLI2M=",
-          "version": "v0.1.6"
-        },
-        {
-          "importpath": "github.com/containerd/console",
-          "sum": "h1:R0ymNeydRqH2DmakFNdmjR2k0t7UPuiOV/N/27/qqsc=",
-          "version": "v1.0.5"
-        },
-        {
-          "importpath": "github.com/containers/image/v5",
-          "sum": "h1:GcxYQyAHRF/pLqR4p4RpvKllnNL8mOBn0eZnqJbfTwk=",
-          "version": "v5.36.2"
-        },
-        {
-          "importpath": "github.com/containers/storage",
-          "sum": "h1:11Zu68MXsEQGBBd+GadPrHPpWeqjKS8hJDGiAHgIqDs=",
-          "version": "v1.59.1"
-        },
-        {
-          "importpath": "github.com/coreos/go-iptables",
-          "sum": "h1:MPc2P89IhuVpLI7ETL/2tx3XZ61VeICZjYqDEgNsPRc=",
-          "version": "v0.8.0"
-        },
-        {
-          "importpath": "github.com/emersion/go-sasl",
-          "sum": "h1:oP4q0fw+fOSWn3DfFi4EXdT+B+gTtzx8GC9xsc26Znk=",
-          "version": "v0.0.0-20241020182733-b788ff22d5a6"
-        },
-        {
-          "importpath": "github.com/emersion/go-smtp",
-          "sum": "h1:g6AfoF140mvW0vLNPD/LuCBLEAdlxOjIXqbIkJIS6Wk=",
-          "version": "v0.24.0"
-        },
-        {
-          "importpath": "github.com/gin-contrib/sse",
-          "sum": "h1:n0w2GMuUpWDVp7qSpvze6fAu9iRxJY4Hmj6AmBOU05w=",
-          "version": "v1.1.0"
-        },
-        {
-          "importpath": "github.com/go-playground/validator/v10",
-          "sum": "h1:f3zDSN/zOma+w6+1Wswgd9fLkdwy06ntQJp0BBvFG0w=",
-          "version": "v10.30.1"
-        },
-        {
-          "importpath": "github.com/goccmack/gocc",
-          "sum": "h1:PHv20lcM1Erz+kovS+c07DnDFp6X5cvghndtTXuEyfE=",
-          "version": "v1.0.2"
-        },
-        {
-          "importpath": "github.com/google/addlicense",
-          "sum": "h1:W+DP4A639JGkcwBGMDvjSurZHvaq2FN0pP7se9czsKA=",
-          "version": "v1.2.0"
-        },
-        {
-          "importpath": "github.com/google/go-configfs-tsm",
-          "sum": "h1:SG12DWUUM5igxm+//YX5Yq4vhdoRnOG9HkCodkOn+YU=",
-          "version": "v0.3.3-0.20240919001351-b4b5b84fdcbc"
-        },
-        {
-          "importpath": "github.com/google/licenseclassifier",
-          "sum": "h1:8THAWyz8RWzYr1KHeDWUTxx4Sl2kIzKDRDxhcr4lhww=",
-          "version": "v0.0.0-20250213175939-b5d1a3369749"
-        },
-        {
-          "importpath": "github.com/konsorten/go-windows-terminal-sequences",
-          "sum": "h1:DB17ag19krx9CFsz4o3enTrPXyIXCl+2iCXH/aMAp9s=",
-          "version": "v1.0.2"
-        },
-        {
-          "importpath": "github.com/leodido/go-urn",
-          "sum": "h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=",
-          "version": "v1.4.0"
-        },
-        {
-          "importpath": "github.com/lyft/protoc-gen-star/v2",
-          "sum": "h1:JDlNKttNIRd68AAIychs0AqEpO8/I/WYi01OQ7Raw6Q=",
-          "version": "v2.0.4"
-        },
-        {
-          "importpath": "github.com/moby/sys/symlink",
-          "sum": "h1:GZX89mEZ9u53f97npBy4Rc3vJKj7JBDj/PN2I22GrNU=",
-          "version": "v0.3.0"
-        },
-        {
-          "importpath": "github.com/mozilla/tls-observatory",
-          "sum": "h1:gOlpekCwR+xjqedQsHo1c7aUSixaQUIe3sAcEeDCMLc=",
-          "version": "v0.0.0-20250923143331-eef96233227e"
-        },
-        {
-          "importpath": "github.com/ncw/swift",
-          "sum": "h1:luHjjTNtekIEvHg5KdAFIBaH7bWfNkefwFnpDffSIks=",
-          "version": "v1.0.53"
-        },
-        {
-          "importpath": "github.com/nsf/jsondiff",
-          "sum": "h1:4YV96Dzy2csSnhzl14/Qk5YsSrKAQusGsIADDn/4/g8=",
-          "version": "v0.0.0-20260207060731-8e8d90c4c0ac"
-        },
-        {
-          "importpath": "github.com/openshift/build-machinery-go",
-          "sum": "h1:+Sp5GGnjHDhT/a/nQ1xdp43UscBMr7G5wxsYotyhzJ4=",
-          "version": "v0.0.0-20250530140348-dc5b2804eeee"
-        },
-        {
-          "importpath": "github.com/oschwald/geoip2-golang",
-          "sum": "h1:uvD3O6fXAXs+usU+UGExshpdP13GAqp4GBrzN7IgKZc=",
-          "version": "v1.9.0"
-        },
-        {
-          "importpath": "github.com/oschwald/maxminddb-golang",
-          "sum": "h1:aSXMqYR/EPNjGE8epgqwDay+P30hCBZIveY0WZbAWh0=",
-          "version": "v1.11.0"
-        },
-        {
-          "importpath": "github.com/segmentio/asm",
-          "sum": "h1:DTNbBqs57ioxAD4PrArqftgypG4/qNpXoJx8TVXxPR0=",
-          "version": "v1.2.1"
-        },
-        {
-          "importpath": "github.com/yuin/goldmark",
-          "sum": "h1:fVcFKWvrslecOb/tg+Cc05dkeYx540o0FuFt3nUVDoE=",
-          "version": "v1.4.13"
-        },
-        {
-          "importpath": "go.elastic.co/go-licence-detector",
-          "sum": "h1:B/SQPnz1gFJMcqogZPhgmq9RSOrHPnlQ0csxjUZnsW0=",
-          "version": "v0.10.0"
-        },
-        {
-          "importpath": "gocloud.dev",
-          "sum": "h1:qBKd9jZkBKEghYbP/uThpomhedK5s2Gy6Lz7h/zYYrM=",
-          "version": "v0.41.0"
-        },
-        {
           "importpath": "golang.org/x/image",
           "sum": "h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=",
           "version": "v0.49.0"
         },
         {
-          "importpath": "modernc.org/ccgo/v3",
-          "sum": "h1:KbDR3ZAVU+wiLyMESPtbtE/Add4elztFyfsWoNTgxS0=",
-          "version": "v3.16.15"
-        },
-        {
-          "importpath": "periph.io/x/host/v3",
-          "sum": "h1:g4g5xE1XZtDiGl1UAJaUur1aT7uNiFLMkyMEiZ7IHII=",
-          "version": "v3.8.5"
-        },
-        {
-          "importpath": "sigs.k8s.io/kubectl-validate",
-          "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
-          "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
-        },
-        {
           "importpath": "github.com/envoyproxy/go-control-plane",
           "sum": "h1:7g8SJv4OrVcLT4yfkzIbsTcwLBwyLu8gKb/yCf3Loxk=",
           "version": "v0.14.1-0.20260409050421-3f47accd6e14"
+        },
+        {
+          "importpath": "github.com/DataDog/datadog-go",
+          "sum": "h1:fNGaYSuObuQb5nzeTQqowRAd9bpDIRRV4/gUtIBjh8Q=",
+          "version": "v4.8.3+incompatible"
+        },
+        {
+          "importpath": "github.com/PuerkitoBio/goquery",
+          "sum": "h1:mqHbjD7Jmnul4DTR24LKTjo1uUmHUh072kteGV+xpFM=",
+          "version": "v1.13.0"
+        },
+        {
+          "importpath": "github.com/andybalholm/cascadia",
+          "sum": "h1:vM2lgh0Vru9Vwyfm4cQqWP2HHMW0u0+2PAW7Q38Qufg=",
+          "version": "v1.3.4"
+        },
+        {
+          "importpath": "github.com/anthropics/anthropic-sdk-go",
+          "sum": "h1:A82J+yHEMbQ3+7ObCagOX4tVm1uyBhELCHd2dDYZYuo=",
+          "version": "v1.82.0"
+        },
+        {
+          "importpath": "github.com/aws/amazon-vpc-resource-controller-k8s",
+          "sum": "h1:S6fvZf7+Xjho4LLo2AdxT3x9yaOJ37Ly/eGQd+ASWi4=",
+          "version": "v1.8.2"
+        },
+        {
+          "importpath": "github.com/aws/aws-sdk-go-v2/feature/s3/manager",
+          "sum": "h1:6VFPH/Zi9xYFMJKPQOX5URYkQoXRWeJ7V/7Y6ZDYoms=",
+          "version": "v1.17.69"
+        },
+        {
+          "importpath": "github.com/aws/aws-sdk-go-v2/service/fis",
+          "sum": "h1:Y0lAiBT92SPZEAu0sXrRYBQdhsem6vS5yoxBwj5I4Xs=",
+          "version": "v1.46.1"
+        },
+        {
+          "importpath": "github.com/gookit/color",
+          "sum": "h1:m6E49x+KftGaspcLtPLMsyci2ARhWIUW0PUV1owMlhs=",
+          "version": "v1.6.3"
+        },
+        {
+          "importpath": "github.com/oapi-codegen/runtime",
+          "sum": "h1:t7358VYPvNbWJ9gdAkIK/smVeHpBf6yp8VTsaZsb/7k=",
+          "version": "v1.7.0"
+        },
+        {
+          "importpath": "github.com/openai/openai-go/v3",
+          "sum": "h1:MIBQQt9kEfdRtiOwQy3LV4vZ+82401prZD+IoUraEw4=",
+          "version": "v3.82.0"
+        },
+        {
+          "importpath": "github.com/sigstore/sigstore",
+          "sum": "h1:7Dcpt+ibnltHQZ8XhaU0dFmhHaf/T491eJfA9WDex4Y=",
+          "version": "v1.10.9"
+        },
+        {
+          "importpath": "github.com/spiffe/go-spiffe/v2",
+          "sum": "h1:jUEsvCMD6fH25J8K/w3q/XnIx8W1lb8+YLaEEHIjHmc=",
+          "version": "v2.8.2"
+        },
+        {
+          "importpath": "google.golang.org/genai",
+          "sum": "h1:K0hzYSuREgwxstn5jq3hQvjgEi10Adp9RKKEdc+CYNo=",
+          "version": "v1.75.0"
         }
       ],
       "required_mod_files_v1": [
