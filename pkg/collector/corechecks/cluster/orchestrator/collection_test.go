@@ -379,6 +379,27 @@ func messageTypes(messages []model.MessageBody) []string {
 	return messageTypes
 }
 
+// runPayloads is what a run sent, with the manifests out of their payloads.
+type runPayloads struct {
+	Metadata  []model.MessageBody
+	Manifests []*model.Manifest
+}
+
+// withoutGrouping returns what a run sent without the grouping of the manifests into payloads: the dedicated manifest
+// pipeline puts the manifests of all its collectors in shared payloads.
+func withoutGrouping(s sentPayloads) runPayloads {
+	return runPayloads{Metadata: s.Metadata, Manifests: sortedManifests(s.Manifests)}
+}
+
+// manifestUIDs returns the UIDs of manifests.
+func manifestUIDs(manifests []*model.Manifest) []string {
+	var uids []string
+	for _, m := range manifests {
+		uids = append(uids, m.Uid)
+	}
+	return uids
+}
+
 // sortedManifests returns the manifests of messages sorted by UID, without the grouping into payloads, which the
 // pipelines do in their own order.
 func sortedManifests(messages []model.MessageBody) []*model.Manifest {
@@ -416,10 +437,6 @@ func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 	deps := registry.Dependencies{Tagger: taggerfxmock.SetupFakeTagger(t)}
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName, utilTypes.NamespaceName, utilTypes.DeploymentName}}
 
-	type runPayloads struct {
-		Metadata  []model.MessageBody
-		Manifests []*model.Manifest
-	}
 	type runs struct {
 		Payloads [2]runPayloads
 		// Stats are the cache statistics that the runs set last.
@@ -436,8 +453,7 @@ func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
 		)
 		var got runs
 		for i := range got.Payloads {
-			sent := runPipelines(t, chk, mockSender)
-			got.Payloads[i] = runPayloads{Metadata: sent.Metadata, Manifests: sortedManifests(sent.Manifests)}
+			got.Payloads[i] = withoutGrouping(runPipelines(t, chk, mockSender))
 		}
 		got.Stats = map[pkgorchestratormodel.NodeType]interface{}{}
 		for _, nodeType := range []pkgorchestratormodel.NodeType{pkgorchestratormodel.K8sCluster, pkgorchestratormodel.K8sNamespace, pkgorchestratormodel.K8sDeployment} {
@@ -468,7 +484,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.DeploymentName}, CRDCollectors: []string{metrics.GroupVersion().String() + "/" + metrics.Resource}}
 
 	// send runs the check, deletes its objects and runs it until it sent their deletions, which it returns.
-	send := func(cfg *orchcfg.OrchestratorConfig) sentPayloads {
+	send := func(cfg *orchcfg.OrchestratorConfig) runPayloads {
 		orchestrator.KubernetesResourceCache.Flush()
 		orchestrator.KubernetesManifestCache().Flush()
 		// The objects are being deleted, so that both pipelines send the same deletion time.
@@ -523,25 +539,23 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 			return len(sortedManifests(sent.Manifests)) == 2 && len(sent.Metadata) == wantMetadata
 		}, 10*time.Second, 10*time.Millisecond)
 
-		// The deleted resources of the collectors are sent in no fixed order.
-		slices.SortFunc(sent.Manifests, func(a, b model.MessageBody) int {
-			return strings.Compare(a.(*model.CollectorManifest).Manifests[0].Uid, b.(*model.CollectorManifest).Manifests[0].Uid)
-		})
+		got := withoutGrouping(sent)
 		// The existing processing replaces the deletion time of an unstructured object with its own.
-		for _, m := range sortedManifests(sent.Manifests) {
+		for _, m := range got.Manifests {
 			m.Content = deletionTime.ReplaceAll(m.Content, []byte(`"deletionTimestamp":"deleted"`))
 		}
-		return sent
+		return got
 	}
 
-	want := assertPipelinesAgree(t, send, func(s sentPayloads) sentPayloads { return sentPayloads{Manifests: s.Manifests} })
-	require.Equal(t, [][]string{{"*process.CollectorDeployment"}, {"*process.CollectorManifest", "*process.CollectorManifest"}},
-		[][]string{messageTypes(want.Metadata), messageTypes(want.Manifests)})
+	want := assertPipelinesAgree(t, send, func(s runPayloads) runPayloads { return runPayloads{Manifests: s.Manifests} })
+	require.Equal(t, [][]string{{"*process.CollectorDeployment"}, {"deleted", "deleted-metric-uid"}},
+		[][]string{messageTypes(want.Metadata), manifestUIDs(want.Manifests)})
 }
 
 // TestManifestCollectionRunsManifestOnlyCollectors runs the collectors of a CRD and a custom resource, which send only
 // manifests, against a fake API server, with and without the dedicated manifest pipeline. With it, the existing pipeline
-// skips them and the dedicated manifest pipeline sends the same payloads, and nothing on a run where no resource changed.
+// skips them and the dedicated manifest pipeline sends the same manifests in one payload, and nothing on a run where no
+// resource changed.
 func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 	gvr := schema.GroupVersionResource{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadogmetrics"}
 	server := newFakeAPIServer(t, []runtime.Object{
@@ -570,11 +584,17 @@ func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 		return sent
 	}
 
+	runWithoutGrouping := func(cfg *orchcfg.OrchestratorConfig) [2]runPayloads {
+		r := run(cfg)
+		return [2]runPayloads{withoutGrouping(r[0]), withoutGrouping(r[1])}
+	}
+
 	// These collectors send no structured payloads, so manifests_only sends the same.
-	want := assertPipelinesAgree(t, run, func(r [2]sentPayloads) [2]sentPayloads { return r })
-	require.Equal(t, [][]string{nil, {"*process.CollectorManifest", "*process.CollectorManifest"}},
-		[][]string{messageTypes(want[0].Metadata), messageTypes(want[0].Manifests)})
-	require.Equal(t, sentPayloads{}, want[1])
+	want := assertPipelinesAgree(t, runWithoutGrouping, func(r [2]runPayloads) [2]runPayloads { return r })
+	require.Equal(t, [][]string{nil, {"crd-uid", "metric-uid"}}, [][]string{messageTypes(want[0].Metadata), manifestUIDs(want[0].Manifests)})
+	require.Equal(t, runPayloads{}, want[1])
+	// The existing pipeline sends the CRD and the custom resource apart, and the dedicated manifest pipeline together.
+	require.Equal(t, []string{"*process.CollectorManifest"}, messageTypes(run(newPipelineTestConfig(manifestsOnly))[0].Manifests))
 }
 
 // TestManifestCollectionReportsSkippedCollectors checks that the check status shows a skipped collector once per run:
