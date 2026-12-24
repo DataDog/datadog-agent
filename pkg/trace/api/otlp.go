@@ -7,6 +7,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -306,14 +307,143 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 	if o.isStopped.Load() {
 		return source.Source{}, errors.New("OTLPReceiver in trace agent is already stopped")
 	}
-	if o.conf.HasFeature("disable_receive_resource_spans_v2") {
-		p, src := o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler)
+	// The V1 conversion copies only the scope name and version onto each span, not the scope attributes.
+	batches := splitResourceSpans(rspans, !o.conf.HasFeature("disable_receive_resource_spans_v2"))
+	if batches == nil {
+		p, src := o.convertResourceSpans(ctx, rspans, httpHeader, hostFromAttributesHandler)
 		o.out <- p
 		return src, nil
 	}
-	p, src := o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler)
-	o.out <- p
+	var src source.Source
+	for _, batch := range batches {
+		var p *Payload
+		p, src = o.convertResourceSpans(ctx, newResourceSpansBatch(rspans, batch), httpHeader, hostFromAttributesHandler)
+		o.out <- p
+	}
 	return src, nil
+}
+
+func (o *OTLPReceiver) convertResourceSpans(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
+	if o.conf.HasFeature("disable_receive_resource_spans_v2") {
+		return o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler)
+	}
+	return o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler)
+}
+
+// maxCopiedAttributeBytesPerPayload bounds the estimated size of the resource and scope attributes that the
+// conversion repeats on every span of one payload, as computed by copiedAttributeBytes.
+const maxCopiedAttributeBytesPerPayload = 32 << 20
+
+// copiedAttributeBytes estimates the memory that copying the attributes in m into the tags of one span takes.
+// It returns an int64 so that totals over many spans do not overflow on 32-bit platforms.
+func copiedAttributeBytes(m pcommon.Map) int64 {
+	// entryOverhead approximates the map slot and string headers of one span tag.
+	const entryOverhead = 64
+	var n int64
+	for k, v := range m.All() {
+		n += entryOverhead + int64(len(k))
+		switch v.Type() {
+		case pcommon.ValueTypeStr:
+			n += int64(len(v.Str()))
+		case pcommon.ValueTypeBytes:
+			n += int64(base64.StdEncoding.EncodedLen(v.Bytes().Len()))
+		case pcommon.ValueTypeMap, pcommon.ValueTypeSlice:
+			n += int64(len(v.AsString()))
+		default:
+			n += 32
+		}
+	}
+	return n
+}
+
+// spanIndex locates a span in a ResourceSpans.
+type spanIndex struct{ scope, span int }
+
+// splitResourceSpans returns nil if the spans of rspans can be converted into one payload within
+// maxCopiedAttributeBytesPerPayload. Otherwise, it returns the spans in batches that each stay within that limit
+// or hold a single span. The spans of a trace stay in one batch unless they exceed the limit on their own.
+// Scope attributes count only if copyScopeAttributes is set.
+func splitResourceSpans(rspans ptrace.ResourceSpans, copyScopeAttributes bool) [][]spanIndex {
+	resourceBytes := copiedAttributeBytes(rspans.Resource().Attributes())
+	scopes := rspans.ScopeSpans()
+	bytesPerSpan := func(ss ptrace.ScopeSpans) int64 {
+		if !copyScopeAttributes {
+			return resourceBytes
+		}
+		return resourceBytes + copiedAttributeBytes(ss.Scope().Attributes())
+	}
+	var total int64
+	for i := range scopes.Len() {
+		ss := scopes.At(i)
+		total += bytesPerSpan(ss) * int64(ss.Spans().Len())
+	}
+	if total <= maxCopiedAttributeBytesPerPayload {
+		return nil
+	}
+
+	spanBytes := make([]int64, scopes.Len())
+	traceByID := make(map[uint64]int)
+	var traces [][]spanIndex
+	for i := range scopes.Len() {
+		ss := scopes.At(i)
+		spanBytes[i] = bytesPerSpan(ss)
+		for j := range ss.Spans().Len() {
+			traceID := transform.OTelTraceIDToUint64(ss.Spans().At(j).TraceID())
+			t, ok := traceByID[traceID]
+			if !ok {
+				t = len(traces)
+				traceByID[traceID] = t
+				traces = append(traces, nil)
+			}
+			traces[t] = append(traces[t], spanIndex{scope: i, span: j})
+		}
+	}
+
+	var batches [][]spanIndex
+	var batch []spanIndex
+	var batchBytes int64
+	for _, trace := range traces {
+		var traceBytes int64
+		for _, s := range trace {
+			traceBytes += spanBytes[s.scope]
+		}
+		for k, s := range trace {
+			// Keep the whole trace with the batch if it fits; past its first span, only a trace
+			// that exceeds the limit on its own needs a new batch.
+			next := spanBytes[s.scope]
+			if k == 0 {
+				next = traceBytes
+			}
+			if len(batch) > 0 && batchBytes+next > maxCopiedAttributeBytesPerPayload {
+				batches = append(batches, batch)
+				batch, batchBytes = nil, 0
+			}
+			batch = append(batch, s)
+			batchBytes += spanBytes[s.scope]
+		}
+	}
+	return append(batches, batch)
+}
+
+// newResourceSpansBatch returns a copy of rspans that holds only the spans in batch.
+func newResourceSpansBatch(rspans ptrace.ResourceSpans, batch []spanIndex) ptrace.ResourceSpans {
+	out := ptrace.NewResourceSpans()
+	rspans.Resource().CopyTo(out.Resource())
+	out.SetSchemaUrl(rspans.SchemaUrl())
+	scope := -1
+	var spans ptrace.SpanSlice
+	for _, s := range batch {
+		in := rspans.ScopeSpans().At(s.scope)
+		if s.scope != scope {
+			scope = s.scope
+			ss := out.ScopeSpans().AppendEmpty()
+			in.Scope().CopyTo(ss.Scope())
+			ss.SetSchemaUrl(in.SchemaUrl())
+			spans = ss.Spans()
+		}
+		in.Spans().At(s.span).CopyTo(spans.AppendEmpty())
+	}
+	return out
 }
 
 // otlpResourceV2 holds the resource-level values that receiveResourceSpansV2 and

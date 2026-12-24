@@ -6,6 +6,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -4530,5 +4531,120 @@ func TestTracerDecisionMakerPrefersRealDecision(t *testing.T) {
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.expected, got)
 		})
+	}
+}
+
+func TestOTLPReceiveResourceSpansSplitsRepeatedAttributes(t *testing.T) {
+	newResourceSpans := func(value string, resourceAttrs, scopeAttrs int, traceSizes []int) ptrace.ResourceSpans {
+		traces := ptrace.NewTraces()
+		rspans := traces.ResourceSpans().AppendEmpty()
+		rspans.Resource().Attributes().PutInt("process.pid", 1)
+		for i := range resourceAttrs {
+			rspans.Resource().Attributes().PutStr(fmt.Sprintf("resource.%03d", i), value)
+		}
+		scopeSpans := rspans.ScopeSpans().AppendEmpty()
+		scopeSpans.Scope().SetName("scope")
+		for i := range scopeAttrs {
+			scopeSpans.Scope().Attributes().PutStr(fmt.Sprintf("scope.%03d", i), value)
+		}
+		// Interleave the spans of the traces, as a batching exporter does.
+		for j := 0; ; j++ {
+			added := false
+			for i, size := range traceSizes {
+				if j >= size {
+					continue
+				}
+				span := scopeSpans.Spans().AppendEmpty()
+				span.SetName("span")
+				span.SetTraceID(pcommon.TraceID{15: byte(i + 1)})
+				span.SetSpanID(pcommon.SpanID{6: byte(i + 1), 7: byte(j + 1)})
+				added = true
+			}
+			if !added {
+				break
+			}
+		}
+		traces.MarkReadOnly()
+		return rspans
+	}
+
+	for _, tt := range []struct {
+		name                       string
+		resourceAttrs, scopeAttrs  int
+		valueLen                   int
+		traceSizes                 []int
+		wantSplit, wantLegacySplit bool
+	}{
+		{name: "within limit", resourceAttrs: 200, traceSizes: []int{10, 10}},
+		{name: "resource attributes", resourceAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true, wantLegacySplit: true},
+		// The legacy conversion does not copy scope attributes.
+		{name: "scope attributes", scopeAttrs: 200, traceSizes: []int{70, 70, 70, 70, 400}, wantSplit: true},
+		// The estimated total exceeds the 32-bit int range.
+		{name: "large attribute", resourceAttrs: 1, valueLen: 1 << 20, traceSizes: []int{1024, 1024}, wantSplit: true, wantLegacySplit: true},
+	} {
+		value := strings.Repeat("v", cmp.Or(tt.valueLen, 1000))
+		for _, legacy := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/legacy=%t", tt.name, legacy), func(t *testing.T) {
+				cfg := NewTestConfig(t)
+				if legacy {
+					cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
+				}
+				out := make(chan *Payload, 128)
+				rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+				rspans := newResourceSpans(value, tt.resourceAttrs, tt.scopeAttrs, tt.traceSizes)
+				wantSplit := tt.wantSplit
+				if legacy {
+					wantSplit = tt.wantLegacySplit
+				}
+				if !wantSplit {
+					assert.Zero(t, testing.AllocsPerRun(10, func() { splitResourceSpans(rspans, !legacy) }))
+				}
+				_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+				require.NoError(t, err)
+				close(out)
+
+				spanBytes := copiedAttributeBytes(rspans.Resource().Attributes())
+				if !legacy {
+					spanBytes += copiedAttributeBytes(rspans.ScopeSpans().At(0).Scope().Attributes())
+				}
+				payloadsByTrace := make(map[uint64]int)
+				spansByTrace := make(map[uint64]int)
+				payloads := 0
+				for p := range out {
+					payloads++
+					spans := 0
+					for _, chunk := range p.TracerPayload.Chunks {
+						spans += len(chunk.Spans)
+						payloadsByTrace[chunk.Spans[0].TraceID]++
+						for _, span := range chunk.Spans {
+							spansByTrace[span.TraceID]++
+							for i := range tt.resourceAttrs {
+								require.Equal(t, value, span.Meta[fmt.Sprintf("resource.%03d", i)])
+							}
+							if !legacy {
+								for i := range tt.scopeAttrs {
+									require.Equal(t, value, span.Meta[fmt.Sprintf("scope.%03d", i)])
+								}
+							}
+						}
+					}
+					assert.LessOrEqual(t, int64(spans)*spanBytes, int64(maxCopiedAttributeBytesPerPayload), "repeated attributes of payload %d", payloads)
+				}
+
+				if wantSplit {
+					assert.Greater(t, payloads, 1)
+				} else {
+					assert.Equal(t, 1, payloads)
+				}
+				require.Len(t, spansByTrace, len(tt.traceSizes))
+				for i, size := range tt.traceSizes {
+					traceID := uint64(i + 1)
+					assert.Equal(t, size, spansByTrace[traceID], "spans of trace %d", traceID)
+					if int64(size)*spanBytes <= maxCopiedAttributeBytesPerPayload {
+						assert.Equal(t, 1, payloadsByTrace[traceID], "payloads holding trace %d", traceID)
+					}
+				}
+			})
+		}
 	}
 }

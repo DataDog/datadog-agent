@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    APM: The OTLP trace ingest of the trace-agent, also used by the Datadog
+    exporter of the DDOT Collector, now converts the spans of a resource into
+    several payloads when the resource and scope attributes repeated on every
+    span would exceed about 32 MiB. The spans of a trace stay in one payload
+    unless the trace alone exceeds that size; such a trace is split, and its
+    top-level spans and any explicit sampling priority are determined for each
+    part separately. This bounds the memory used to convert large batches.
+    APM stats computed from OTLP spans, as in the Datadog connector, no longer
+    reserve span tag space for resource attributes that are not copied.
