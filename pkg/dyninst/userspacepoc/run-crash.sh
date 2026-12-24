@@ -4,6 +4,7 @@
 # the probes itself; then a second agent attaches to the same target and
 # works normally:
 #   ./run-crash.sh
+# AGENT_FLAGS passes extra flags to both agents (for example -funcs).
 # The inspection step reads /proc/<pid>/mem, which needs ptrace access to
 # the target (sudo, unless kernel.yama.ptrace_scope is 0).
 set -euo pipefail
@@ -20,7 +21,7 @@ tpid=$!
 sleep 1
 set +e
 echo "--- agent 1: crashes 2s after attaching (lease 500ms)"
-./bin/dnagent -pid $tpid -duration 30s -lease 500ms -crash-after 2s -show 0 2>&1 |
+./bin/dnagent -pid $tpid -duration 30s -lease 500ms -crash-after 2s -show 0 ${AGENT_FLAGS:-} 2>&1 |
   grep -E "attached|crashing"
 s1=${PIPESTATUS[0]}
 echo "agent 1 exit $s1"
@@ -29,7 +30,7 @@ echo "--- inspection"
 sudo ./bin/dnagent -pid $tpid -inspect
 s2=$?
 echo "--- agent 2"
-./bin/dnagent -pid $tpid -duration 4s -show 0 2>&1 | grep -E "removed|^hits|^aborted|OK"
+./bin/dnagent -pid $tpid -duration 4s -show 0 ${AGENT_FLAGS:-} 2>&1 | grep -E "removed|^hits|^aborted|OK"
 s3=${PIPESTATUS[0]}
 wait $tpid
 st=$?

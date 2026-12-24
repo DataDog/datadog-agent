@@ -149,6 +149,8 @@ type Options struct {
 	// instructions are, so that a fault in one is not reported at its
 	// original PC.
 	NoFaultRemap bool
+	// LinePatch says how amd64 line probes may patch their site.
+	LinePatch plan.AMD64Patch
 }
 
 type site struct {
@@ -246,9 +248,10 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 			// The probe runs at the line's PC itself, so the program sees
 			// the registers and stack as they are: no prologue to emulate.
 			if amd64 {
-				return nil, fmt.Errorf("%s (attach pc %#x): line probes are arm64-only", fn, ap.PC)
+				p, err = plan.AMD64At(f, ap.PC, opts.LinePatch)
+			} else {
+				p, err = plan.ARM64At(f.Addr, f.Code, ap.PC)
 			}
-			p, err = plan.ARM64At(f.Addr, f.Code, ap.PC)
 			fx = &plan.Effects{}
 		} else if amd64 {
 			p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints)
@@ -264,8 +267,22 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s (attach pc %#x): %w", fn, ap.PC, err)
 		}
-		log.Printf("%s: entry %#x, patch site %#x, injection pc %#x (+%d), "+
-			"prologue effects %+v", fn, f.Addr, p.Site, ap.PC, ap.PC-f.Addr, *fx)
+		for _, o := range ses.sites {
+			if p.Site < o.p.Site+uint64(o.p.Len) && o.p.Site < p.Site+uint64(p.Len) {
+				return nil, fmt.Errorf("%s (attach pc %#x): patch [%#x, %#x) "+
+					"overlaps the patch at %#x", fn, ap.PC, p.Site,
+					p.Site+uint64(p.Len), o.p.Site)
+			}
+		}
+		kind := "entry"
+		switch {
+		case p.Trap():
+			kind = "line, int3"
+		case cp.linePCs[ap.PC]:
+			kind = fmt.Sprintf("line, %d-byte region", p.Len)
+		}
+		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d), "+
+			"prologue effects %+v", fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr, *fx)
 		pr := &s.Probes[i]
 		*pr = proto.Probe{}
 		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
@@ -304,10 +321,19 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		if _, err := c.Do(proto.OpWrite, tramp, 0, 0, 0, stub); err != nil {
 			return nil, err
 		}
-		if !amd64 && !opts.NoFaultRemap {
-			pr.OrigPC, pr.RelocLen = p.Site, 4
+		if !opts.NoFaultRemap {
 			// RelocPC goes last: the runtime reads it first.
-			atomic.StoreUint64(&pr.RelocPC, p.DisplacedARM64(tramp))
+			if !amd64 {
+				pr.OrigPC, pr.RelocLen = p.Site, 4
+				atomic.StoreUint64(&pr.RelocPC, p.DisplacedARM64(tramp))
+			} else if reloc, n := p.DisplacedAMD64(tramp); p.IsLine() && n > 0 {
+				pr.OrigPC, pr.RelocLen = p.Site, n
+				atomic.StoreUint64(&pr.RelocPC, reloc)
+			}
+		}
+		if p.Trap() {
+			pr.TrapStub = tramp
+			atomic.StoreUint64(&pr.TrapPC, p.Site)
 		}
 		pr.Enabled = 1
 		if _, err := c.Do(proto.OpPatch, p.Site, 0, p.Site, p.Site+uint64(p.Len), patch); err != nil {

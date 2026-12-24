@@ -156,9 +156,10 @@ func runAgentless() error {
 	}
 	fmt.Printf("agentless: hits %d, events %d (%d bytes), decode errors %d, "+
 		"ring drops %d, per probe %v; decoding thread cpu %v (%v per event); "+
-		"aborted runs %d\n",
+		"aborted runs %d; faults in displaced instructions %d, int3 hits %d\n",
 		st.Hits, k.Events, k.Bytes, k.DecodeErrs, s.OutRing.Dropped, k.PerProbe,
-		pollCPU.Round(time.Millisecond), perEvent, s.StatAbortsFault+s.StatAbortsBudget)
+		pollCPU.Round(time.Millisecond), perEvent, s.StatAbortsFault+s.StatAbortsBudget,
+		s.StatFaultRemaps, s.StatTrapHits)
 	switch {
 	case k.Events == 0:
 		return errors.New("no snapshots")

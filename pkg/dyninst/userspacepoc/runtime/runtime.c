@@ -801,6 +801,20 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
     return;
   }
+#if defined(__x86_64__)
+  // An int3 line-probe site: the thread continues at the probe's stub, as
+  // if a jmp had been there. The stub runs the displaced instruction and
+  // jumps back after it.
+  for (int i = 0; i < DYNPOC_MAX_PROBES && sig == SIGTRAP; i++) {
+    struct dynpoc_probe *p = &shm->probes[i];
+    uint64_t trap = __atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE);
+    if (trap != 0 && trap + 1 == *pc) {
+      *pc = p->trap_stub;
+      __atomic_fetch_add(&shm->stat_trap_hits, 1, __ATOMIC_RELAXED);
+      return;
+    }
+  }
+#endif
   for (int i = 0; i < DYNPOC_MAX_PROBES &&
                   (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE);
        i++) {

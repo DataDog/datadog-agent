@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 7
+#define DYNPOC_VERSION 8
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -145,6 +145,12 @@ struct dynpoc_probe {
   uint64_t orig_pc;
   uint64_t reloc_len;
 
+  // amd64 line probes patched with an int3 at trap_pc: the runtime's
+  // SIGTRAP handler sends a thread that executed it to the stub at
+  // trap_stub. trap_pc is 0 if unused.
+  uint64_t trap_pc;
+  uint64_t trap_stub;
+
   // Fault isolation. A run that faults or exceeds the run budget is
   // aborted: the target continues as if the probe had not fired. faults
   // counts aborted runs; once it reaches shm.fault_limit, the runtime clears
@@ -269,6 +275,7 @@ struct dynpoc_shm {
   uint64_t stat_lease_expiries;       // Times the agent's lease ran out.
   uint64_t stat_sites_restored;       // Sites restored by OP_RESET or lease.
   uint64_t stat_copy_faults;          // Guarded reads of a bad address.
+  uint64_t stat_trap_hits;            // int3 sites sent to their stubs.
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

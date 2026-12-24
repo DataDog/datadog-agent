@@ -36,7 +36,9 @@ median() {
     awk -v g="$g" '{ a[NR] = $1 } END { m = a[int((NR + 1) / 2)];
       printf "%.0f calls/s, %.2f ns per call", m, 1e9 * g / m }'
 }
-agentflags="-funcs main.probed -duration 11s -show 0 -decode 1000"
+# FUNCS overrides the probe (for example a line probe, main.probed@main.go:34)
+# and AGENT_FLAGS adds dnagent flags.
+agentflags="-funcs ${FUNCS:-main.probed} -duration 11s -show 0 -decode 1000 ${AGENT_FLAGS:-}"
 fail=0
 for mode in $modes; do
   pre=() agent=()

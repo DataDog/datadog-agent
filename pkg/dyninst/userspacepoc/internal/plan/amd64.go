@@ -23,6 +23,12 @@ type Plan struct {
 	morestack uint64
 	// arm64: the displaced instruction.
 	insn uint32
+	// amd64 line probes: the displaced instructions, whether the patch is
+	// an int3, and the bytes of the displaced instructions copied with
+	// their lengths unchanged.
+	disp     []displaced
+	trap     bool
+	relocLen uint64
 }
 
 // AMD64 plans an entry probe.
@@ -41,18 +47,9 @@ type Plan struct {
 // The trampoline runs the relocated check before the probe, so a call that
 // goes through morestack and restarts at the entry fires the probe once.
 func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange) (*Plan, error) {
-	type insn struct {
-		off  int
-		inst x86asm.Inst
-	}
-	var insns []insn
-	for off := 0; off < len(code); {
-		inst, err := x86asm.Decode(code[off:], 64)
-		if err != nil {
-			return nil, fmt.Errorf("decode at +%#x: %w", off, err)
-		}
-		insns = append(insns, insn{off, inst})
-		off += inst.Len
+	insns, err := decodeAMD64(code)
+	if err != nil {
+		return nil, err
 	}
 	ci := -1
 	for i := 0; i < 2 && i < len(insns); i++ {
@@ -126,19 +123,23 @@ func rel32(from, to uint64) (uint32, error) {
 }
 
 // StubAMD64 generates the per-probe stub at address tramp. See
-// runtime/tramp_amd64.S for the frame it builds.
+// runtime/tramp_amd64.S for the frame it builds. An entry probe's stub runs
+// the relocated stack-bound check before the probe; a line probe's runs the
+// displaced instructions after it.
 func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	var b []byte
 	pc := func() uint64 { return tramp + uint64(len(b)) }
 	put32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }
 
-	b = append(b, p.cmp...)
-	b = append(b, 0x0f, 0x86) // jbe rel32
-	r, err := rel32(pc()+4, p.morestack)
-	if err != nil {
-		return nil, err
+	if !p.IsLine() {
+		b = append(b, p.cmp...)
+		b = append(b, 0x0f, 0x86) // jbe rel32
+		r, err := rel32(pc()+4, p.morestack)
+		if err != nil {
+			return nil, err
+		}
+		put32(r)
 	}
-	put32(r)
 	b = append(b, 0x9c)       // pushfq
 	b = append(b, 0x41, 0x54) // push r12
 	b = append(b, 0x41, 0x55) // push r13
@@ -156,17 +157,36 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	b = append(b, 0x41, 0x5d)                   // pop r13
 	b = append(b, 0x41, 0x5c)                   // pop r12
 	b = append(b, 0x9d)                         // popfq
-	b = append(b, 0xe9)                         // jmp rel32
-	r, err = rel32(pc()+4, p.Site+uint64(p.Len))
-	if err != nil {
-		return nil, err
+	var retFix []int
+	if p.IsLine() {
+		if len(b) != stubDisplacedAMD64 {
+			return nil, fmt.Errorf("displaced instructions at stub offset %d, "+
+				"want %d", len(b), stubDisplacedAMD64)
+		}
+		var err error
+		if b, retFix, err = p.emitDisplacedAMD64(b, tramp); err != nil {
+			return nil, err
+		}
+	} else {
+		b = append(b, 0xe9) // jmp rel32
+		r, err := rel32(pc()+4, p.Site+uint64(p.Len))
+		if err != nil {
+			return nil, err
+		}
+		put32(r)
 	}
-	put32(r)
 	for len(b)%8 != 0 {
 		b = append(b, 0xcc)
 	}
 	commonPtr := len(b)
 	b = binary.LittleEndian.AppendUint64(b, common)
+	if len(retFix) > 0 {
+		retLit := len(b)
+		b = binary.LittleEndian.AppendUint64(b, p.returnAddrAMD64())
+		for _, f := range retFix {
+			binary.LittleEndian.PutUint32(b[f:], uint32(int32(retLit-(f+4))))
+		}
+	}
 
 	binary.LittleEndian.PutUint32(b[leaFix:], uint32(int32(resume-(leaFix+4))))
 	binary.LittleEndian.PutUint32(b[jmpFix:], uint32(int32(commonPtr-(jmpFix+4))))
@@ -174,8 +194,11 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 }
 
 // PatchAMD64 returns the bytes written over the region: a jmp to the
-// trampoline, padded with int3.
+// trampoline, padded with int3, or a lone int3 for a trap site.
 func (p *Plan) PatchAMD64(tramp uint64) ([]byte, error) {
+	if p.trap {
+		return []byte{0xcc}, nil
+	}
 	r, err := rel32(p.Site+5, tramp)
 	if err != nil {
 		return nil, err

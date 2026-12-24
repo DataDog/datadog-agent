@@ -27,13 +27,17 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/output"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/driver"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/plan"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
 )
 
 func main() {
 	pid := flag.Int("pid", 0, "target pid")
 	funcs := flag.String("funcs", "main.probed,main.handle", "comma-separated probes: "+
-		"function names for entry probes, function@file:line for line probes (arm64 only)")
+		"function names for entry probes, function@file:line for line probes")
+	linePatch := flag.String("line-patch", "auto", "how amd64 line probes "+
+		"patch their site: jmp (only where a safe region exists), int3, or "+
+		"auto (jmp where it is safe, int3 elsewhere)")
 	rate := flag.Float64("rate", 1000, "snapshots per second per probe")
 	duration := flag.Duration("duration", 5*time.Second, "how long to probe")
 	show := flag.Int("show", 2, "snapshots to print per probe")
@@ -127,6 +131,10 @@ func main() {
 		log.Fatal(err)
 	}
 	s := c.S
+	lp, err := plan.ParseAMD64Patch(*linePatch)
+	if err != nil {
+		log.Fatal(err)
+	}
 	ses, err := driver.Attach(c, cp, driver.Options{
 		FaultLimit:   *faultLimit,
 		RunBudget:    *runBudget,
@@ -134,6 +142,7 @@ func main() {
 		Inject:       injectMode,
 		InjectEvery:  uint32(*injectEvery),
 		NoFaultRemap: *noRemap,
+		LinePatch:    lp,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -164,9 +173,9 @@ func main() {
 	hits, faults := st.Hits, st.Faults
 	fmt.Printf("hits %d, program runs %d, events %d (%d bytes), decode errors %d, "+
 		"ring drops %d, per probe %v, missing types %d, faults in displaced "+
-		"instructions %d\n",
+		"instructions %d, int3 hits %d\n",
 		hits, s.StatDNRuns, k.Events, k.Bytes, k.DecodeErrs, s.OutRing.Dropped,
-		k.PerProbe, len(k.Missing), s.StatFaultRemaps)
+		k.PerProbe, len(k.Missing), s.StatFaultRemaps, s.StatTrapHits)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
 		"%d); per probe %v; probes disabled by the runtime %d; reads of bad "+
