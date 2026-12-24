@@ -8,12 +8,15 @@
 package utils
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 type mockProcess struct {
@@ -419,5 +422,91 @@ func TestReadProcessFileLimit_PathHandling(t *testing.T) {
 				assert.NotNil(t, fileInfo)
 			}
 		})
+	}
+}
+
+// within returns f's result, failing the test if f does not return within 10
+// seconds. Assertions stay on the test goroutine.
+func within[T any](t *testing.T, f func() T) T {
+	t.Helper()
+	done := make(chan T, 1)
+	go func() { done <- f() }()
+	var v T
+	select {
+	case v = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("call did not return")
+	}
+	return v
+}
+
+func TestOpenRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "regular")
+	require.NoError(t, os.WriteFile(regular, []byte("content"), 0o644))
+	fifo := filepath.Join(dir, "fifo")
+	require.NoError(t, unix.Mkfifo(fifo, 0o644))
+	sock := filepath.Join(dir, "sock")
+	l, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	defer l.Close()
+
+	f, fi, err := OpenRegularFile(regular)
+	require.NoError(t, err)
+	defer f.Close()
+	assert.Equal(t, int64(7), fi.Size())
+	b := make([]byte, 16)
+	n, err := f.Read(b)
+	require.NoError(t, err)
+	assert.Equal(t, "content", string(b[:n]))
+
+	type result struct {
+		f   *os.File
+		fi  os.FileInfo
+		err error
+	}
+	// open(2) fails on a socket with a different error, so only the check
+	// before opening reports it as not a regular file.
+	for name, want := range map[string]string{
+		fifo: "fifo is not a regular file",
+		sock: "sock is not a regular file",
+		dir:  "is a directory",
+	} {
+		r := within(t, func() result {
+			f, fi, err := OpenRegularFile(name)
+			return result{f, fi, err}
+		})
+		if r.f != nil {
+			r.f.Close()
+		}
+		assert.ErrorContains(t, r.err, want)
+		assert.Nil(t, r.f)
+		assert.Nil(t, r.fi)
+	}
+}
+
+func TestReadProcessFileLimitNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, unix.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
+	l, err := net.Listen("unix", filepath.Join(dir, "sock"))
+	require.NoError(t, err)
+	defer l.Close()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	type result struct {
+		b   []byte
+		fi  os.FileInfo
+		err error
+	}
+	for _, name := range []string{"fifo", "sock"} {
+		r := within(t, func() result {
+			b, fi, err := ReadProcessFileLimit(newMockProcess(1000, 1000), root, name, 1024)
+			return result{b, fi, err}
+		})
+		assert.ErrorContains(t, r.err, name+" is not a regular file")
+		assert.Nil(t, r.b)
+		assert.Nil(t, r.fi)
 	}
 }

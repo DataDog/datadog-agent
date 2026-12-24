@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -349,7 +350,12 @@ func (r *defaultResolver) getFileMeta(path string, load bool) (*fileMeta, error)
 		group:   utils.GetFileGroup(info),
 	}
 	if load && file.regular {
-		file.data, err = os.ReadFile(path)
+		f, _, err := utils.OpenRegularFile(path)
+		if err != nil {
+			return nil, err
+		}
+		file.data, err = io.ReadAll(f)
+		f.Close()
 		if err != nil {
 			return nil, err
 		}
