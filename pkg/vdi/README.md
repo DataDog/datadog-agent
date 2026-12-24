@@ -117,3 +117,70 @@ To inspect installed counter instances from PowerShell on the session host:
 Get-Counter -ListSet 'RemoteFX*', 'User Input Delay*', 'Terminal Services*' |
     Select-Object CounterSetName, PathsWithInstances
 ```
+
+## WorkSpaces Personal session enrichment
+
+[WINA-3061](https://datadoghq.atlassian.net/browse/WINA-3061) replaces the privileged
+collector from [#55010](https://github.com/DataDog/datadog-agent/pull/55010) on
+top of the shared Windows session inventory and service startup path from
+[#60717](https://github.com/DataDog/datadog-agent/pull/60717).
+
+On a WorkSpaces Personal host, install the matching Agent and system-probe
+builds. Configure `provider: aws_workspaces` and `aws_workspaces.product: personal`
+in the check. Enable both settings in `datadog.yaml`.
+
+```yaml
+vdi:
+  enabled: true
+  dcv_enrichment_enabled: true
+```
+
+The check still collects DCV performance counters through Windows PDH. The
+separate, read-only WorkSpaces endpoint in system-probe runs the installed
+Amazon DCV CLI for inventory. It accepts no executable path or command
+arguments. The runner uses the documented `NICE\DCV\Server\bin\dcv.exe` path
+under the Windows Program Files known folder. It checks ownership and write
+permissions along the install path and throughout the CLI directory, rejects
+reparse points and nonlocal drives, and uses a Windows system directory as
+the working directory with a fixed environment. Permission checks allow
+installer writes and renames, and the inspection handles close before
+launch. The launch relies on the Windows permissions of the administrator-managed
+installation, including during vendor updates. The two allowed commands are
+`list-sessions` and `list-connections <session-id> --json`. Check instances share
+the original snapshot. System-probe rechecks the Windows console identity before
+serving a shared snapshot and refreshes it at most every ten seconds.
+The commands have a five-second budget and a one MiB stdout limit per invocation.
+CLI stderr is discarded. The Agent gives inventory retrieval six seconds before
+continuing with the regular counters.
+
+For a single DCV console session, the shared WTS collector must confirm
+the same Windows session ID, user and logon time before and after DCV
+collection. Session and imaging metrics can then carry the Windows user,
+except `vdi.dcv.session.duration`: the DCV console session outlives Windows
+logons, so its duration is not the user's session length. An empty DCV session
+list, or a DCV console session left after a Windows sign-out, counts as zero
+sessions only when both WTS enumerations succeed and show no signed-in session
+that could be the console, including one whose protocol WTS couldn't read;
+otherwise the snapshot is partial. A DCV client can stay connected while nobody
+is signed in, so `vdi.session.count` 0 with connection metrics means a client is
+connected at the Windows sign-in screen. Those metrics carry the DCV user but
+no Windows session user.
+Connection and channel gauges use the authenticated user for the exact
+DCV connection. Cumulative counters keep stable tags so the Agent can
+compute their deltas across inventory failures. Cumulative channel and imaging
+metrics carry the full PDH instance name as `dcv_instance` when enrichment is
+enabled. Aggregate
+counters retain host scope. Failed, stale, or partial snapshots suppress enrichment and coverage gauges
+while PDH metrics continue. `collect_user_tags: false` suppresses both user tags.
+
+On the reference WorkSpace, verify the installed CLI path, Amazon publisher,
+and permissions. Run under the installed system-probe service and record
+where the process loads DLLs and reads configuration. Confirm those paths
+are administrator-controlled. Check the scheduled Agent's session and
+connection tags across reconnect and logoff, and verify failure and recovery
+while base counters are available. Initial support covers the documented
+install location on WorkSpaces Personal and relies on an administrator-managed,
+patched Amazon DCV installation.
+
+- [Amazon DCV command line and default Windows installation path](https://docs.aws.amazon.com/dcv/latest/adminguide/managing-sessions-cli.html)
+- [Microsoft DLL search guidance](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security)
