@@ -257,6 +257,12 @@ func patchAnnotation(pod *corev1.Pod, key, value string) bool {
 func patchContainerResources(reco datadoghqcommon.DatadogPodAutoscalerContainerResources, cont *corev1.Container) (patched bool) {
 	patched = false
 
+	// The recommendation may not set the limit, so the request must fit the limit of the container.
+	reco, capped := capRequestsToLimits(reco, cont.Resources)
+	for _, c := range capped {
+		log.Debugf("Capped %s request of container %s from %s to its limit %s", c.resource, cont.Name, c.request.String(), c.limit.String())
+	}
+
 	if cont.Resources.Limits == nil {
 		cont.Resources.Limits = corev1.ResourceList{}
 	}

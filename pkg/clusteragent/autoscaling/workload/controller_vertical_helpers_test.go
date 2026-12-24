@@ -1284,6 +1284,16 @@ func TestIsDisruptiveResize(t *testing.T) {
 			reco: disruptionReco("setup", "1000m", ""),
 			want: false,
 		},
+		{
+			name: "cpu RestartContainer + request already at the limit that caps it",
+			pod: podWith(workloadmeta.OrchestratorContainer{
+				Name:         "app",
+				Resources:    workloadmeta.ContainerResources{CPURequest: &cpu500m, CPULimit: &cpu500m},
+				ResizePolicy: workloadmeta.ContainerResizePolicy{CPURestartPolicy: restartContainer},
+			}),
+			reco: disruptionReco("app", "1000m", ""),
+			want: false,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1635,4 +1645,18 @@ func TestIsRolloutRequired_InitContainerRuntime(t *testing.T) {
 		}}
 		assert.True(t, isRolloutRequired(&ai, pods))
 	})
+}
+
+func TestCapRequestsToLimitsDoesNotModifyRecommendation(t *testing.T) {
+	reco := datadoghqcommon.DatadogPodAutoscalerContainerResources{
+		Name:     "app",
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
+	}
+	current := corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")}}
+
+	got, capped := capRequestsToLimits(reco, current)
+
+	require.Len(t, capped, 1)
+	assert.Equal(t, "1Gi", got.Requests.Memory().String())
+	assert.Equal(t, "2Gi", reco.Requests.Memory().String(), "the recommendation is shared with the store")
 }

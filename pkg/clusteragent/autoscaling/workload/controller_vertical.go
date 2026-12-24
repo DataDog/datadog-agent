@@ -132,6 +132,14 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 		return autoscaling.ProcessResult{Requeue: true, RequeueAfter: rolloutCheckRequeueDelay}, nil
 	}
 
+	// Requests above the limits of the containers are capped when pods are patched; report it in the status.
+	if aboveLimitsErr := requestsAboveLimitsReason(constrainedVertical, pods); aboveLimitsErr != nil {
+		if limitErr != nil {
+			aboveLimitsErr = autoscaling.NewConditionErrorf(autoscaling.ConditionReasonLimitedByContainerLimit, "%v; %v", aboveLimitsErr, limitErr)
+		}
+		autoscalerInternal.SetConstrainedVerticalScaling(constrainedVertical, aboveLimitsErr)
+	}
+
 	// Compute pods per resourceHash and per owner (needed by the rollout path).
 	podsPerRecommendationID := make(map[string]int32)
 	podsPerDirectOwner := make(map[string]int32)
