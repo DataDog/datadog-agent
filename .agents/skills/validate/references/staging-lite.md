@@ -16,6 +16,8 @@ Explicit artifact options skip the automatic build:
 
 The current CLI does not accept image digests. Use a commit-specific tag and record the running pod image IDs plus the Agent's reported version where available. The automatic build targets amd64 even from an arm64 workstation. Images supplied with `--local-image` and files supplied with `--overlay` must also target Linux amd64.
 
+The local environment snapshot is encrypted with the existing E2E Pulumi passphrase, resolved from `PULUMI_CONFIG_PASSPHRASE`, `PULUMI_CONFIG_PASSPHRASE_FILE`, or the runner profile. Keep that configuration available when reusing an environment. Legacy plaintext snapshots are encrypted before use; missing or incorrect passphrases and invalid state stop the command. Use the CLI to load state rather than parsing the encrypted file directly.
+
 Choose Helm or Operator according to the scenario, with an explicit chart version and the relevant `--values` or `--datadog-agent` file. Switching installer removes the other installation. A profile can force Operator deployment, and changing a profile can recreate the cluster; account for those changes before reusing an environment.
 
 Use an owner/run-specific environment name (lowercase letters, digits and dashes, at most 40 characters) rather than the shared default. Check an existing environment's ownership, active use and configuration before mutating it. Follow the repository's non-interactive E2E setup if needed, including asking for the team only when unknown.
