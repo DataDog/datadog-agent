@@ -955,7 +955,8 @@ and started under the `tracer` tag for comparison:
 A program that already has the tracer pays 3.8MB for agentless mode,
 because the tracer already links much of what dyninst uses (`debug/elf`,
 `debug/dwarf`, `encoding/json`, `regexp`, `compress/zlib`, crypto). `libdynpoc.so`
-(0.6MB) comes on top, embedded or as a file. What remains is mostly
+comes on top, as a file (or embedded): 0.6MB as built, 130KB stripped
+(88KB of code). What remains is mostly
 dyninst itself (irgen, the decoder, the compiler), DWARF and ELF reading,
 and both architectures' disassemblers (`golang.org/x/arch`, 460KB of
 symbols, which a build for one architecture could halve). The
@@ -963,6 +964,42 @@ symbols, which a build for one architecture could halve). The
 buffer (`crypto/internal/fips140/drbg.memory`, which `crypto/rand` brings
 in, here through `pkg/dyninst/object`): it takes no space in the file and no memory until it is
 touched.
+
+`cmd/sizeprobe` measures the pieces apart: a small program that links one
+set of them (chosen by build tag, `part_runtime`, `part_plan`,
+`part_compile`, `part_decoder` or `part_all`) and never runs them. Over the
+same program with the tracer (static, arm64):
+
+| What the app links | File | Without DWARF |
+|---|---|---|
+| the runtime client (start, mailbox, ring) | +0.29MB | +0.20MB |
+| that and the arm64 patch planner | +0.89MB | +0.67MB |
+| everything but the decoder | +3.37MB | +2.62MB |
+| everything | +3.95MB | +3.05MB |
+
+The probe compiler (irgen, the stack-machine compiler, and the DWARF,
+ELF and type reading they need) is most of it, about 2.5MB. Decoding
+on the backend instead, shipping raw events, saves only 0.6MB: the
+decoder shares its type and DWARF reading with the compiler. Compiling
+on the backend too would leave the runtime client and the planner, under
+1MB; the planner has to stay in the app, because it disassembles the
+running code and builds stubs at addresses known only at run time. Both
+moves have costs:
+
+- Raw events carry memory as read, so redaction (`pkg/dyninst/redaction`,
+  which the decoder applies) would happen off the host, unless the
+  compiler leaves the redacted fields out of what it reads.
+- The backend would need each binary's debug info, to compile probes and
+  to decode events against.
+- Raw events are smaller than decoded snapshots (about 430 bytes against
+  1.3 to 1.8KB here), which saves sending.
+
+Smaller cuts without moving anything: one architecture's disassembler
+(about 0.1MB of symbols), keeping `pkg/util/log` and its scrubber out
+of dyninst's packages (about 0.1MB), and fewer generic instantiations.
+Go doubles what code costs: `.gopclntab` (function tables for stack
+unwinding and the GC) is about as large as `.text`, and DWARF adds a
+third on disk. Mapped code that never runs costs little memory.
 
 ## Running
 
