@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    ``process-agent``, ``security-agent``, and ``system-probe`` no longer keep
+    stale workload data after reconnecting to a core Agent that has no
+    workloads matching their subscription.
