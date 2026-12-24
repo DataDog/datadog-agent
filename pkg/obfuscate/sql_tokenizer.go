@@ -511,7 +511,17 @@ func (tkn *SQLTokenizer) Scan() (TokenKind, []byte) {
 			if kind == DollarQuotedFunc {
 				// this is considered an embedded query, we should try and
 				// obfuscate it
-				out, err := attemptObfuscation(NewSQLTokenizer(string(tok), tkn.literalEscapes, tkn.cfg))
+				inner := NewSQLTokenizer(string(tok), tkn.literalEscapes, tkn.cfg)
+				out, err := attemptObfuscation(inner)
+				if err == nil && inner.SeenEscape() && inner.SeenComment() {
+					// As in obfuscateSQLString, a misread backslash may have made
+					// part of a string read as a comment. Use the other escape mode
+					// if it reads the body without a comment.
+					inner = NewSQLTokenizer(string(tok), !tkn.literalEscapes, tkn.cfg)
+					if out, err = attemptObfuscation(inner); err == nil && inner.SeenComment() {
+						return DollarQuotedString, tok
+					}
+				}
 				if err != nil {
 					// if we can't obfuscate it, treat it as a regular string
 					return DollarQuotedString, tok

@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix the legacy SQL obfuscator leaking string literal contents inside
+    a ``$func$`` body (``dollar_quoted_func``) when it misreads a backslash
+    inside a string, and the rest of the string is then read as a comment.

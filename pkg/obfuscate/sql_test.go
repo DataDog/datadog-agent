@@ -3353,3 +3353,43 @@ func TestLiteralEscapesCommentLeak(t *testing.T) {
 		})
 	}
 }
+
+func TestDollarQuotedFuncEscapeCommentLeak(t *testing.T) {
+	for _, c := range []struct {
+		cfg   SQLConfig
+		query string
+		want  string
+	}{
+		{
+			SQLConfig{DollarQuotedFunc: true},
+			`DO $func$ BEGIN UPDATE t SET dir = 'C:\', token = 'hunter2', note = '--'; END $func$`,
+			`DO $func$BEGIN UPDATE t SET dir = ? token = ? note = ? END$func$`,
+		},
+		{
+			SQLConfig{DollarQuotedFunc: true, KeepSQLAlias: true},
+			`CREATE FUNCTION f() RETURNS void AS $func$ BEGIN UPDATE t SET dir = 'C:\', token = 'hunter2', note = '--'; END $func$ LANGUAGE plpgsql`,
+			`CREATE FUNCTION f ( ) RETURNS void AS $func$BEGIN UPDATE t SET dir = ? token = ? note = ? END$func$ LANGUAGE plpgsql`,
+		},
+		{
+			// a body with no backslash is obfuscated as before
+			SQLConfig{DollarQuotedFunc: true},
+			`DO $func$ BEGIN UPDATE t SET token = 'hunter2'; -- rotate
+END $func$`,
+			`DO $func$BEGIN UPDATE t SET token = ? END$func$`,
+		},
+		{
+			// both escape modes see a comment: the body is replaced as a whole
+			SQLConfig{DollarQuotedFunc: true},
+			`DO $func$ BEGIN UPDATE t SET dir = 'C:\' -- x', token = 'hunter2' -- y
+END $func$`,
+			`DO ?`,
+		},
+	} {
+		t.Run("", func(t *testing.T) {
+			oq, err := NewObfuscator(Config{SQL: c.cfg}).ObfuscateSQLString(c.query)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, oq.Query)
+			assert.NotContains(t, oq.Query, "hunter2")
+		})
+	}
+}
