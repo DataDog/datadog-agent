@@ -547,6 +547,8 @@ _installation = rule(
         "modules": attr.label_list(),
         "prefix": attr.label(),
     },
+    # Advertise CcInfo so cc_shared_library's graph_structure_aspect visits this target.
+    provides = [CcInfo],
     toolchains = use_cc_toolchain(),
     fragments = ["cpp"],
 )
