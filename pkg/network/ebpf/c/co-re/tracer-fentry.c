@@ -432,12 +432,12 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         return 0;
     }
 
+    bool untrack = false;
     if (sk_counters_enabled()) {
         // a failed connection that was never tracked (see sk_counters_recover) is tracked now
         if (!sto) {
             sk_counters_recover(sk, &t);
             sto = sk_counters_lookup(sk);
-    bool untrack = false;
             struct tcp_sock *tp = tcp_sk_btf(sk);
             if (sto && tp) {
                 sk_counters_freeze_sent(sk, tp, sto);
@@ -471,7 +471,11 @@ int BPF_PROG(tcp_done, struct sock *sk) {
     }
 
     if (!handle_tcp_failure_btf(sk, &t)) {
+        // not flushed here, so tcp_close must still flush it
         return 0;
+    }
+    if (untrack) {
+        sk_counters_untrack(sk);
     }
 
     clean_skb_tuple_protocol_classification(&t);
@@ -685,10 +689,10 @@ int BPF_PROG(sk_counters_tcp_destroy_sock, struct sock *sk) {
     if (!sk_counters_close_noinline(sk, &t)) {
         return 0;
     }
+    sk_counters_untrack(sk);
     if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
     }
-    sk_counters_untrack(sk);
     return 0;
 }
 
@@ -872,8 +876,10 @@ int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
         // with the syscall probes
         // (tcp_done already cleaned up the classification under the NAT'd tuple)
         conn_tuple_t t = sto->tup;
-        cleanup_conn(ctx, &t, sk);
+        // marked first, which narrows (without an atomic on a byte, can't close) the race with a tcp_close
+        // flushing it too
         sto->flushed = 1;
+        cleanup_conn(ctx, &t, sk);
     }
     return 0;
 }

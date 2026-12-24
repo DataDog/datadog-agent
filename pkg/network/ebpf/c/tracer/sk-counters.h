@@ -415,6 +415,9 @@ static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
 
 // sk_counters_close syncs a closing connection and returns its conn_stats key in key. Returns false
 // when the socket isn't tracked; key is then unchanged.
+// PF_KTHREAD from include/linux/sched.h, which BTF doesn't carry
+#define SK_COUNTERS_PF_KTHREAD 0x00200000
+
 static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key) {
     tcp_sk_counters_t *sto = sk_counters_lookup(sk);
     if (!sto) {
@@ -424,7 +427,11 @@ static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key
     // pre-fork server's worker, a forked child that inherited it) is reported under the closer, with the
     // bytes not yet reported under the opener, like the syscall probes report the bytes under the pid
     // that sent or received them. The opener's entry keeps what it reported and expires.
-    if (sk_counters_pid_mode() == SK_COUNTERS_PID_CLOSER && key->pid != 0 && key->pid != sto->tup.pid) {
+    // Not for a failed connection, whose failure tcp_done recorded under the opener's key, nor for a kernel thread:
+    // the last fd of a socket caught in an SCM_RIGHTS cycle is released by the unix GC, and tcp_close then runs in a
+    // kworker (delayed_fput).
+    if (sk_counters_pid_mode() == SK_COUNTERS_PID_CLOSER && key->pid != 0 && key->pid != sto->tup.pid && !sto->failed &&
+        !(bpf_get_current_task_btf()->flags & SK_COUNTERS_PF_KTHREAD)) {
         sto->offset_sent = sto->reported_sent;
         sto->offset_recv = sto->reported_recv;
         sto->tup.pid = key->pid;
