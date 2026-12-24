@@ -6,7 +6,7 @@
 // Package gui provides the GUI server component for the Datadog Agent.
 package gui
 
-// team: windows-products agent-runtimes
+// team: windows-products fleet-remediation
 
 // Component is the component type.
 type Component interface {
