@@ -1,0 +1,201 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package sizeguard
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+)
+
+var (
+	// ErrTooManyChunks is returned by a Splitter when the payload needs more chunks than allowed.
+	ErrTooManyChunks = errors.New("payload needs too many chunks")
+	// ErrUnitTooLarge is returned by a Splitter when a unit doesn't fit a chunk on its own.
+	ErrUnitTooLarge = errors.New("a unit of the payload is too large for one chunk")
+)
+
+// Pack is one chunk built by PackGroups: a partial view of the section, its marshalled JSON, and the
+// exact size of the chunk's marshalled JSON.
+type Pack[E any] struct {
+	Groups map[string][]E
+	// Section is Groups marshalled as encoding/json does, built from the entries PackGroups
+	// marshalled to size them. A Splitter can add it to the marshalled base with AppendRawMember
+	// rather than marshal the chunk again.
+	Section []byte
+	Size    int
+}
+
+// PackGroups packs a section of the shape {group name: [entries]} into chunks that each fit
+// target. It is the packing the intake (propjoe) uses to split metadata payloads.
+//
+// Every chunk is the payload's base plus a partial view of the section. baseSize is the exact
+// size of the marshalled payload when the section is an empty object ({}). Groups are visited in
+// sorted order and entries in their original order, and each chunk is filled greedily, so the
+// output is deterministic for a given input. A group's entries may be spread over several chunks,
+// so a Splitter may use PackGroups only for a section whose backend handles each entry on its own.
+//
+// Sizes are computed exactly from the marshalled size of each entry, assuming the payload marshals
+// the section with encoding/json: an object with sorted keys, and an array of entries per group.
+// A group with no entries is packed as one unit, marshalled as [] or null like the input.
+//
+// PackGroups stops as soon as the section can't be packed. It returns ErrUnitTooLarge when an
+// entry, an empty group or the base alone doesn't fit an otherwise empty chunk, and
+// ErrTooManyChunks when more than maxChunks chunks are needed. A Splitter returns these errors,
+// wrapped or not, from Split, and the framework drops the payload with the matching reason.
+func PackGroups[E any](groups map[string][]E, baseSize, target, maxChunks int) ([]Pack[E], error) {
+	if baseSize > target {
+		return nil, ErrUnitTooLarge
+	}
+	b := &groupPacker[E]{baseSize: baseSize, target: target, maxChunks: maxChunks}
+	b.reset()
+	for _, name := range slices.Sorted(maps.Keys(groups)) {
+		key, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		entries := groups[name]
+		if len(entries) == 0 {
+			value, err := json.Marshal(entries)
+			if err != nil {
+				return nil, err
+			}
+			if err := b.add(name, key, value, entries, true); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for i := range entries {
+			// Marshal the element through its address, as encoding/json does for the addressable
+			// elements of a slice, so a MarshalJSON method with a pointer receiver applies too.
+			value, err := json.Marshal(&entries[i])
+			if err != nil {
+				return nil, err
+			}
+			if err := b.add(name, key, value, entries[i:i+1], false); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := b.flush(); err != nil {
+		return nil, err
+	}
+	if len(b.packs) == 0 {
+		// An empty section still gets one chunk, so the payload is sent.
+		if maxChunks < 1 {
+			return nil, ErrTooManyChunks
+		}
+		b.packs = append(b.packs, Pack[E]{Groups: map[string][]E{}, Section: []byte("{}"), Size: baseSize})
+	}
+	return b.packs, nil
+}
+
+// groupPacker greedily fills one chunk at a time, tracking the exact size the chunk would have.
+type groupPacker[E any] struct {
+	baseSize  int
+	target    int
+	maxChunks int
+
+	current map[string][]E
+	// section is the marshalled current chunk's section, without its closing brackets: "]" when
+	// the last group is an array of entries (open), then "}". It is nil until the chunk gets a
+	// value.
+	section []byte
+	open    bool
+	size    int
+	packs   []Pack[E]
+}
+
+func (b *groupPacker[E]) reset() {
+	b.current = map[string][]E{}
+	b.section = nil
+	b.open = false
+	b.size = b.baseSize
+}
+
+// cost is the number of bytes adding a value of valueSize bytes to group name adds to the current
+// chunk. keySize is the size of the group name as a JSON string, quotes included. An entry
+// (unit false) goes into the group's array; a unit is the group's whole value.
+func (b *groupPacker[E]) cost(name string, keySize, valueSize int, unit bool) int {
+	if _, ok := b.current[name]; ok && !unit {
+		return 1 + valueSize // ",<entry>" inside the existing array
+	}
+	// "<name>":<value> for a unit, "<name>":[<entry>] for an entry, plus a separating comma
+	// when other groups precede it.
+	cost := keySize + 1 + valueSize
+	if !unit {
+		cost += 2
+	}
+	if len(b.current) > 0 {
+		cost++
+	}
+	return cost
+}
+
+// add adds values to group name, flushing the current chunk first when they don't fit in it. key
+// and value are the marshalled group name and value: one entry, or the group's whole value for a
+// unit.
+func (b *groupPacker[E]) add(name string, key, value []byte, values []E, unit bool) error {
+	cost := b.cost(name, len(key), len(value), unit)
+	if len(b.current) > 0 && b.size+cost > b.target {
+		if err := b.flush(); err != nil {
+			return err
+		}
+		cost = b.cost(name, len(key), len(value), unit)
+	}
+	if b.size+cost > b.target {
+		return ErrUnitTooLarge
+	}
+	b.size += cost
+	if b.section == nil {
+		// The chunk never exceeds target, so neither does its section.
+		b.section = append(make([]byte, 0, b.target-b.baseSize+2), '{')
+	}
+	if _, ok := b.current[name]; ok && !unit {
+		b.section = append(b.section, ',')
+	} else {
+		b.closeGroup()
+		if len(b.current) > 0 {
+			b.section = append(b.section, ',')
+		}
+		b.section = append(b.section, key...)
+		b.section = append(b.section, ':')
+		if !unit {
+			b.section = append(b.section, '[')
+			b.open = true
+		}
+	}
+	b.section = append(b.section, value...)
+	if unit {
+		b.current[name] = values
+	} else {
+		b.current[name] = append(b.current[name], values...)
+	}
+	return nil
+}
+
+// closeGroup closes the array of the last group of the section, when it is open.
+func (b *groupPacker[E]) closeGroup() {
+	if b.open {
+		b.section = append(b.section, ']')
+		b.open = false
+	}
+}
+
+func (b *groupPacker[E]) flush() error {
+	if len(b.current) == 0 {
+		return nil
+	}
+	if len(b.packs) >= b.maxChunks {
+		return ErrTooManyChunks
+	}
+	b.closeGroup()
+	b.section = append(b.section, '}')
+	b.packs = append(b.packs, Pack[E]{Groups: b.current, Section: b.section, Size: b.size})
+	b.reset()
+	return nil
+}

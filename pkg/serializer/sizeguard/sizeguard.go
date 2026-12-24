@@ -1,0 +1,389 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+// Package sizeguard decides, before a JSON metadata payload is sent, whether it is sent as is,
+// split into chunks, trimmed, or dropped, so that what reaches the intake fits the limit the
+// intake advertises.
+//
+// The framework owns the pipeline (measure, split, trim, drop), the size accounting, the markers
+// written into the payload and the decision reported to the caller. Payload owners own the policy:
+// a payload type opts in by implementing Splitter, Trimmer, both, or neither. Trimming is a loss
+// decision: what a Trimmer removes, and in which order, is decided by the team that owns the data.
+//
+// The size of a payload is the length of the bytes the Agent sends, before compression: the
+// output of its MarshalJSON method plus the markers the framework adds.
+package sizeguard
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
+)
+
+// Decision is what the guard did with a payload. Values are a bounded set, usable as telemetry tags.
+type Decision string
+
+// Decisions.
+const (
+	// DecisionNoop means the payload fits the limit and is sent unchanged.
+	DecisionNoop Decision = "noop"
+	// DecisionSplit means the payload is sent as several chunks that each fit the limit.
+	DecisionSplit Decision = "split"
+	// DecisionTrim means low-value sections were removed from the payload so that it fits.
+	DecisionTrim Decision = "trim"
+	// DecisionSplitTrim means the payload was split and at least one chunk was trimmed.
+	DecisionSplitTrim Decision = "split_trim"
+	// DecisionDrop means the payload can't be made to fit and nothing is sent.
+	DecisionDrop Decision = "drop"
+	// DecisionOverLimit means the payload is over the limit but is sent unchanged: the guard only
+	// reports, or the payload type implements neither Splitter nor Trimmer.
+	DecisionOverLimit Decision = "over_limit"
+)
+
+// Reason explains a drop. Values are a bounded set, usable as telemetry tags.
+type Reason string
+
+// Drop reasons.
+const (
+	ReasonNone Reason = ""
+	// ReasonTooManyChunks means the split needs more chunks than allowed.
+	ReasonTooManyChunks Reason = "too_many_chunks"
+	// ReasonOverTargetAfterTrim means a part is still over the limit after its whole trim ladder,
+	// or it is over the limit and its payload type has no trim ladder.
+	ReasonOverTargetAfterTrim Reason = "over_target_after_trim"
+	// ReasonOverCompressedLimit means a part is over the compressed limit after compression. The
+	// guard works on uncompressed sizes: the caller checks this one after compressing the parts.
+	ReasonOverCompressedLimit Reason = "over_compressed_limit"
+	// ReasonPolicyError means a Splitter or a trim step returned an error, or a part could not be
+	// marshalled.
+	ReasonPolicyError Reason = "policy_error"
+)
+
+// Splitter is implemented by the owner of a payload type that can be cut along its backend units.
+//
+// Split returns at most maxChunks chunks whose size is at most target, except for a chunk that holds a single unit
+// too large on its own: that chunk may be over target, and the framework then trims it if the
+// chunk's payload implements Trimmer, or drops the whole payload otherwise. The chunks must follow
+// the payload's backend units, keep the invariants the backend relies on, and be deterministic for
+// a given input.
+//
+// Each chunk reports its size, computed without marshalling it (see PackGroups and MemberSize).
+// The framework plans the split from these sizes, and checks them when the chunks are marshalled.
+//
+// Split returns ErrTooManyChunks or ErrUnitTooLarge, wrapped or not, when the payload can't be
+// split within these bounds: the framework then drops it with the matching reason.
+type Splitter interface {
+	Split(target, maxChunks int) ([]Chunk, error)
+}
+
+// Chunk is one part of a split payload, with the size of its marshalled JSON computed by the owner.
+// Body is optional: when the Splitter already has the chunk's marshalled JSON, the framework uses
+// it, and Size, instead of marshalling Payload. It must be the JSON Payload marshals to.
+type Chunk struct {
+	Payload marshaler.TypedJSONMarshaler
+	Body    []byte
+	Size    int
+}
+
+// Trimmer is implemented by the owner of a payload type whose low-value sections can be left out
+// when the payload is over the limit. It returns the trim ladder, from the least to the most
+// valuable data. The framework applies the shortest prefix of the ladder that makes the payload
+// fit. Anything the ladder doesn't cover is core data, and is never trimmed.
+type Trimmer interface {
+	TrimLadder() []TrimStep
+}
+
+// Action is what a trim step does to its section. Values are a bounded set, usable as telemetry tags.
+type Action string
+
+// Trim actions.
+const (
+	// ActionRemove removes a section entirely.
+	ActionRemove Action = "remove"
+	// ActionCap shortens a section, for example by keeping only its first entries.
+	ActionCap Action = "cap"
+)
+
+// TrimStep is one rung of a trim ladder.
+type TrimStep struct {
+	// Name identifies the step in telemetry and in the _trimmed marker. It must come from a short,
+	// fixed list declared by the owner.
+	Name   string
+	Action Action
+	// Apply trims the payload the ladder belongs to, in place, and returns the exact number of bytes
+	// its marshalled JSON loses, and the number of items removed when the step removes whole items.
+	// It may change only what the payload owns: when the payload shares nested maps or slices with
+	// the component that built it, Apply copies them before changing them. The framework checks the
+	// saving when it marshals the trimmed payload.
+	Apply func() (saved int, items int, err error)
+}
+
+// Policy is the limit the guard enforces for one payload.
+type Policy struct {
+	// Target is the largest size allowed for each part sent, in bytes of uncompressed JSON.
+	Target int
+	// Enforce makes the guard split, trim and drop. Without it the guard only reports whether the
+	// payload is over Target, and the payload is sent unchanged.
+	Enforce bool
+	// MaxChunks is the largest number of chunks a split may produce.
+	MaxChunks int
+}
+
+// TrimRecord describes one trim step applied to a part. It is written in the _trimmed marker.
+type TrimRecord struct {
+	Step   string `json:"step"`
+	Action Action `json:"action"`
+	// Bytes is the saving reported by the step.
+	Bytes int `json:"bytes"`
+	// Items is the number of items removed, when the step removes whole items.
+	Items  int    `json:"items,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// trimReasonSize is the reason written in TrimRecord: the step was applied to fit the size limit.
+const trimReasonSize = "size"
+
+// Part is one body to send.
+type Part struct {
+	// Body is only valid during the call to the Emit callback.
+	Body    []byte
+	Trimmed []TrimRecord
+}
+
+// Plan is what the guard decided for a payload. Its parts are marshalled only when emitted.
+type Plan struct {
+	Decision Decision
+	Reason   Reason
+	// InputSize is the size of the payload as marshalled by its MarshalJSON method.
+	InputSize int
+	// Mismatches counts the trims whose predicted size differed from the marshalled size. A
+	// mismatch means a trim step reported a wrong saving; the framework then goes on from the real
+	// size.
+	Mismatches int
+
+	parts   []plannedPart
+	chunked bool
+	groupID string
+	target  int
+}
+
+type plannedPart struct {
+	payload marshaler.TypedJSONMarshaler
+	// body is set when the part was marshalled while planning: the input itself, or a trimmed part.
+	body    []byte
+	size    int
+	trimmed []TrimRecord
+}
+
+// Len returns the number of parts to send: 0 when the payload is dropped.
+func (pl *Plan) Len() int {
+	return len(pl.parts)
+}
+
+// Trimmed returns the trim steps applied to each part, in part order.
+func (pl *Plan) Trimmed() [][]TrimRecord {
+	out := make([][]TrimRecord, len(pl.parts))
+	for i, part := range pl.parts {
+		out[i] = part.trimmed
+	}
+	return out
+}
+
+// Emit marshals the parts one at a time, adds their markers, checks their size and passes them to
+// fn, in order. Emit stops at the first error. The caller hands the parts to the forwarder only
+// once Emit has returned nil, so that a split payload is sent whole or not at all.
+func (pl *Plan) Emit(fn func(Part) error) error {
+	for i, part := range pl.parts {
+		// A body kept by the plan is clipped, so adding a marker copies it instead of writing into
+		// the plan's buffer: Emit can run more than once.
+		body := slices.Clip(part.body)
+		if body == nil {
+			var err error
+			if body, err = part.payload.MarshalJSON(); err != nil {
+				return fmt.Errorf("marshal %s chunk: %w", part.payload.PayloadType(), err)
+			}
+		}
+		if pl.chunked {
+			var err error
+			marker := chunkMarker{ID: pl.groupID, Index: i, Count: len(pl.parts)}
+			if body, err = appendMember(body, chunkKey, marker); err != nil {
+				return err
+			}
+		}
+		// Sizes are computed exactly, so this only guards against an accounting error, for example
+		// a Splitter that reports a wrong chunk size.
+		if pl.target > 0 && len(body) > pl.target {
+			return fmt.Errorf("size guard accounting error: part %d of %s is %d bytes, over the target of %d",
+				i, part.payload.PayloadType(), len(body), pl.target)
+		}
+		if err := fn(Part{Body: body, Trimmed: part.trimmed}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Collect emits every part and returns copies of them. It holds every part in memory, so it is
+// meant for tests and debugging, not for the send path.
+func (pl *Plan) Collect() ([]Part, error) {
+	var parts []Part
+	err := pl.Emit(func(part Part) error {
+		part.Body = slices.Clone(part.Body)
+		parts = append(parts, part)
+		return nil
+	})
+	return parts, err
+}
+
+// Guard runs the size policy on metadata payloads. It is safe for concurrent use.
+type Guard struct {
+	newID func() string
+}
+
+// New returns a Guard.
+func New() *Guard {
+	return &Guard{newID: newGroupID}
+}
+
+// Evaluate plans what to send for p, whose marshalled body is body. body must be the output of
+// p.MarshalJSON(), and the guard takes ownership of it. In enforce mode, trim steps change p in
+// place.
+//
+// A payload that fits costs one length comparison. Only an oversized payload in enforce mode is
+// split or trimmed. While planning, only the parts over the target are marshalled, to be trimmed.
+// When one of them can't fit, the payload is dropped before any other part is marshalled. Emit
+// marshals the rest.
+//
+// The returned error describes a policy error; the plan is then a drop with ReasonPolicyError.
+func (g *Guard) Evaluate(p marshaler.TypedJSONMarshaler, body []byte, pol Policy) (*Plan, error) {
+	pl := &Plan{InputSize: len(body), target: pol.Target}
+	whole := []plannedPart{{payload: p, body: body, size: len(body)}}
+
+	if pol.Target <= 0 || len(body) <= pol.Target {
+		pl.Decision = DecisionNoop
+		pl.parts = whole
+		pl.target = 0
+		return pl, nil
+	}
+	splitter, splits := p.(Splitter)
+	_, trims := p.(Trimmer)
+	if !pol.Enforce || (!splits && !trims) {
+		pl.Decision = DecisionOverLimit
+		pl.parts = whole
+		// The payload is sent over the limit on purpose: Emit must not reject it.
+		pl.target = 0
+		return pl, nil
+	}
+
+	parts := whole
+	budget := pol.Target
+	if splits {
+		reserve := chunkMarkerReserve(pol.MaxChunks)
+		if reserve >= pol.Target {
+			return drop(pl, ReasonPolicyError), fmt.Errorf("target %d leaves no room for the chunk marker", pol.Target)
+		}
+		chunks, err := splitter.Split(pol.Target-reserve, pol.MaxChunks)
+		switch {
+		case errors.Is(err, ErrTooManyChunks):
+			return drop(pl, ReasonTooManyChunks), nil
+		case errors.Is(err, ErrUnitTooLarge):
+			return drop(pl, ReasonOverTargetAfterTrim), nil
+		case err != nil:
+			return drop(pl, ReasonPolicyError), fmt.Errorf("split %s payload: %w", p.PayloadType(), err)
+		}
+		switch {
+		case len(chunks) == 0:
+			return drop(pl, ReasonPolicyError), fmt.Errorf("split %s payload: no chunk returned", p.PayloadType())
+		case len(chunks) > pol.MaxChunks:
+			return drop(pl, ReasonTooManyChunks), nil
+		case len(chunks) > 1:
+			pl.chunked = true
+			budget -= reserve
+		}
+		parts = make([]plannedPart, len(chunks))
+		for i, c := range chunks {
+			if c.Payload == nil {
+				return drop(pl, ReasonPolicyError), fmt.Errorf("split %s payload: chunk %d has no payload", p.PayloadType(), i)
+			}
+			parts[i] = plannedPart{payload: c.Payload, size: c.Size}
+			if c.Body != nil {
+				parts[i].body, parts[i].size = c.Body, len(c.Body)
+			}
+		}
+	}
+
+	trimmed := false
+	for i := range parts {
+		part := &parts[i]
+		if part.body == nil && part.size <= budget {
+			continue
+		}
+		if part.body != nil && len(part.body) <= budget {
+			continue
+		}
+		t, ok := part.payload.(Trimmer)
+		if !ok {
+			return drop(pl, ReasonOverTargetAfterTrim), nil
+		}
+		if part.body == nil {
+			var err error
+			if part.body, err = part.payload.MarshalJSON(); err != nil {
+				return drop(pl, ReasonPolicyError), fmt.Errorf("marshal %s chunk: %w", p.PayloadType(), err)
+			}
+			if len(part.body) <= budget {
+				// The Splitter overestimated the chunk: it fits without trimming.
+				continue
+			}
+		}
+		res, err := runLadder(part.payload, t.TrimLadder(), part.body, budget)
+		pl.Mismatches += res.mismatches
+		if err != nil {
+			return drop(pl, ReasonPolicyError), fmt.Errorf("trim %s payload: %w", p.PayloadType(), err)
+		}
+		if res.body == nil {
+			// One part can't fit: drop the whole payload, so it is sent whole or not at all.
+			return drop(pl, ReasonOverTargetAfterTrim), nil
+		}
+		part.body, part.trimmed, part.size = res.body, res.records, len(res.body)
+		trimmed = true
+	}
+
+	pl.parts = parts
+	// The chunk marker is added by Emit, within the reserve: each part must fit the target with it.
+	if pl.chunked {
+		pl.groupID = g.newID()
+	}
+	switch {
+	case pl.chunked && trimmed:
+		pl.Decision = DecisionSplitTrim
+	case pl.chunked:
+		pl.Decision = DecisionSplit
+	case trimmed:
+		pl.Decision = DecisionTrim
+	default:
+		// The Splitter returned a single chunk that fits: nothing was split or trimmed.
+		pl.Decision = DecisionNoop
+	}
+	return pl, nil
+}
+
+func drop(pl *Plan, reason Reason) *Plan {
+	pl.Decision = DecisionDrop
+	pl.Reason = reason
+	pl.parts = nil
+	return pl
+}
+
+func newGroupID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+var errNotObject = errors.New("payload is not a JSON object")

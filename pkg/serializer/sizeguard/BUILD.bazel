@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "sizeguard",
+    srcs = [
+        "markers.go",
+        "pack.go",
+        "sizeguard.go",
+        "trim.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/serializer/sizeguard",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/serializer/marshaler"],
+)
+
+dd_agent_go_test(
+    name = "sizeguard_test",
+    srcs = [
+        "sizeguard_benchmark_test.go",
+        "sizeguard_test.go",
+    ],
+    embed = [":sizeguard"],
+    deps = [
+        "//pkg/serializer/marshaler",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
