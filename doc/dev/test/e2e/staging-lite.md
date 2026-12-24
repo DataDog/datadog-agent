@@ -17,9 +17,7 @@ This is a prototype. Its workloads reproduce three past regressions, see [Reprod
 
 - The [E2E one-time setup](index.md#one-time-setup) (`dda inv e2e.setup --team=<github-team>`): the keypair, the
   Pulumi passphrase and the AWS SSO profiles staging-lite uses.
-- The Pulumi CLI the Agent pins, installed once in the Pulumi home:
-  `bazel run @pulumi//:install -- --destdir=$HOME/.pulumi`.
-- To deploy a locally built image, Docker on the machine running the commands.
+- To deploy a locally built image, Docker on the machine running the commands. If its CLI is missing, staging-lite prints Docker installation instructions before building or transferring the image.
 - Your SSH key loaded, e.g. 1Password's SSH agent unlocked: Pulumi reaches the VM over SSH. `up` checks the agent holds
   the key of the keypair (`aws.publicKeyPath` of `~/.test_infra_config.yaml`) before it starts, rather than wait on
   the connection.

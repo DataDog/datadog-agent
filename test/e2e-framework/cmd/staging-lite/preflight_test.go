@@ -64,3 +64,14 @@ func TestLegacyNameOfAnExistingEnvironment(t *testing.T) {
 	require.NoError(t, os.WriteFile(dir+"/my_sbx.json", []byte("{}"), 0o600))
 	require.NoError(t, parse("my_sbx"))
 }
+
+func TestCheckLocalDockerAvailable(t *testing.T) {
+	dir := t.TempDir()
+	name := "docker"
+	if os.PathSeparator == '\\' {
+		name += ".exe"
+	}
+	require.NoError(t, os.WriteFile(dir+"/"+name, []byte("test fixture"), 0o700))
+	t.Setenv("PATH", dir)
+	assert.NoError(t, checkLocalDocker())
+}

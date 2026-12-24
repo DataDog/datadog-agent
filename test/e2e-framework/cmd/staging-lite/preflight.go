@@ -75,3 +75,18 @@ func showPulumiProgress() error {
 	}
 	return os.Setenv("E2E_PULUMI_VERBOSE_PROGRESS_STREAMS", "true")
 }
+
+// checkLocalDocker reports an actionable prerequisite error before a local build or transfer.
+func checkLocalDocker() error {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return fmt.Errorf("Docker CLI is required to build or transfer a local image; install Docker using https://docs.docker.com/engine/install/ (or https://docs.docker.com/desktop/ on macOS/Windows), start it, and retry: %w", err)
+	}
+	return nil
+}
+
+func runLocalImageBuild(name string, args ...string) error {
+	if err := checkLocalDocker(); err != nil {
+		return err
+	}
+	return run(name, args...)
+}
