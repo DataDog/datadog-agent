@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -56,6 +57,13 @@ func IsRunningOn(ctx context.Context) bool {
 	return false
 }
 
+// errInvalidVMID doesn't include the rejected value: a response that isn't a
+// vmId can be an HTML page or a proxy error, and some carry login URLs or
+// session tokens.
+var errInvalidVMID = errors.New("vmId is not a UUID")
+
+var vmIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 var vmIDFetcher = cachedfetch.Fetcher{
 	Name: "Azure vmID",
 	Attempt: func(ctx context.Context) (interface{}, error) {
@@ -64,6 +72,13 @@ var vmIDFetcher = cachedfetch.Fetcher{
 			pkgconfigsetup.Datadog().GetInt("metadata_endpoints_max_hostname_size"))
 		if err != nil {
 			return nil, fmt.Errorf("Azure HostAliases: unable to query metadata endpoint: %s", err)
+		}
+		// The vmId is also the evidence that the Agent runs on Azure when the
+		// DMI asset tag is missing (see IsRunningOn). Reject anything that isn't
+		// one, such as an IMDS JSON error or a captive portal page served with a
+		// 200 status, so that it isn't reported as a host alias or cached.
+		if !vmIDPattern.MatchString(res) {
+			return nil, fmt.Errorf("Azure HostAliases: %w", errInvalidVMID)
 		}
 		return []string{res}, nil
 	},
