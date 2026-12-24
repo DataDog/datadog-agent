@@ -14,6 +14,8 @@ dda inv e2e.setup --team=<github-team>
 
 This form is non-interactive and should run on the host. You also need AWS access to agent-sandbox, the configured SSH key available to the SSH agent, and network access to the VM's private address. The setup command prepares the E2E identity and Pulumi configuration. The E2E framework supplies the pinned Pulumi CLI and plugins through its Bazel-managed Pulumi home when provisioning starts; no separate manual Pulumi installation step is needed.
 
+The local environment snapshot is encrypted with the same non-empty Pulumi passphrase as the E2E setup. The CLI checks `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile. Keep that passphrase available when reusing an environment; commands decrypt the snapshot only in memory.
+
 Docker is needed on the driving machine when transferring a local image. The current VM and kind nodes use Linux amd64. Build the local image for that architecture with the DDA command below. A binary built natively on an arm64 workstation is unsuitable for an amd64 overlay.
 
 Use the DDA entry point so command usage is tracked. Its help is the reference for the options available in the checkout:
@@ -158,6 +160,8 @@ A useful report includes:
 The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Turn a newly discovered regression into a focused automated test at the appropriate level.
 
 ## Recovery and cleanup
+
+Existing plaintext snapshots are encrypted automatically before use. A missing or incorrect passphrase, damaged encrypted snapshot, or unsupported snapshot version stops the command; a failed migration leaves the original file intact.
 
 If an idle VM was removed by the sandbox cleaner, `up` can repair the stale state and recreate it; redeploy the candidate and reapply workloads afterwards. `recover --name <name>` performs the state repair separately. Do not manually execute deletion commands against an old VM address.
 
