@@ -184,6 +184,8 @@ py_info_t *Three::getPyInfo()
     PyObject *sys = NULL;
     PyObject *path = NULL;
     PyObject *str_path = NULL;
+    PyObject *hashlib = NULL;
+    PyObject *fips_mode = NULL;
 
     py_info_t *info = (py_info_t *)_malloc(sizeof(*info));
     if (!info) {
@@ -192,6 +194,23 @@ py_info_t *Three::getPyInfo()
     }
     info->version = Py_GetVersion();
     info->path = NULL;
+    info->fips_mode = -1;
+
+    // Best effort: report the OpenSSL FIPS mode of the crypto Python checks will
+    // use; -1 when it cannot be determined. Never fails the whole query.
+    hashlib = PyImport_ImportModule("_hashlib");
+    if (hashlib) {
+        fips_mode = PyObject_CallMethod(hashlib, "get_fips_mode", NULL);
+    }
+    if (fips_mode && PyLong_Check(fips_mode)) {
+        long value = PyLong_AsLong(fips_mode);
+        if (!PyErr_Occurred()) {
+            info->fips_mode = (int)value;
+        }
+    }
+    PyErr_Clear();
+    Py_XDECREF(hashlib);
+    Py_XDECREF(fips_mode);
 
     sys = PyImport_ImportModule("sys");
     if (!sys) {
