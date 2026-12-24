@@ -51,6 +51,7 @@ import (
 	securityprofile "github.com/DataDog/datadog-agent/pkg/security/security_profile"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
 )
@@ -802,6 +803,41 @@ func TestCreditScript(t *testing.T) {
 	p.Resolvers.UsageRecorder = recorder
 	p.creditScript(entry, "/opt/app/daemon.py")
 	assert.Equal(t, map[uint32]string{42: "/opt/app/daemon.py"}, recorder.WaitingScripts())
+}
+
+// TestDispatchAgentScan checks that the opens with O_NONBLOCK of the core agent,
+// as its scans make them, stay out of the usage recorder, which gets its other
+// opens and those of other processes.
+func TestDispatchAgentScan(t *testing.T) {
+	coreAgent := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+	for _, tc := range []struct {
+		exe   string
+		flags uint32
+		want  int
+	}{
+		{coreAgent, unix.O_CLOEXEC, 1},
+		{coreAgent, unix.O_CLOEXEC | unix.O_NONBLOCK, 0},
+		{"/usr/bin/app", unix.O_CLOEXEC | unix.O_NONBLOCK, 1},
+	} {
+		for _, container := range []containerutils.ContainerID{"c1", ""} {
+			p := newFuzzEBPFProbe(t)
+			p.config.RuntimeSecurity.SBOMUsageHostEnabled = true
+			recorder := inuse.NewTestRecorder()
+			p.Resolvers.UsageRecorder = recorder
+			entry := &model.ProcessCacheEntry{}
+			entry.ContainerContext.ContainerID = container
+			entry.FileEvent.SetPathnameStr(tc.exe)
+			event := p.newEBPFPooledEventFromPCE(entry)
+			event.Type = uint32(model.FileOpenEventType)
+			event.Open.Flags = tc.flags
+			event.Open.File.SetPathnameStr("/usr/lib/libz.so.1")
+			event.Open.File.Mode = unix.S_IFREG | 0o755
+
+			p.DispatchEvent(event, false)
+			stats := recorder.Stats()
+			assert.Equal(t, tc.want, stats.PendingRecords+stats.SettlingOpens, "an open of %s in container %q with flags %#x", tc.exe, container, tc.flags)
+		}
+	}
 }
 
 type fakeContainerTagger struct {

@@ -107,21 +107,12 @@ func ReadsCode(pc *model.ProcessContext) bool {
 // system-probe belongs to.
 var agentPath = path.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
 
-// archiveSuffixes are the suffixes of the archives of code that a scan opens.
-var archiveSuffixes = []string{".jar", ".war", ".ear", ".egg"}
-
-// AgentScans reports whether the core agent of a host install opens file as its
-// SBOM scans do: an executable, a library of mode 0755 included, or an archive.
-// Its other opens of code count, since Python checks load in its own process.
-func AgentScans(pc *model.ProcessContext, file *model.FileEvent) bool {
-	// The scans of an Agent in a container read files of other mounts than its
-	// root, which the recorder skips.
-	if pc.ContainerContext.ContainerID != "" || strings.TrimSuffix(pc.FileEvent.PathnameStr, procmaps.DeletedSuffix) != agentPath {
-		return false
-	}
-	return file.Mode&0111 != 0 || slices.ContainsFunc(archiveSuffixes, func(suffix string) bool {
-		return strings.HasSuffix(file.PathnameStr, suffix)
-	})
+// AgentScans reports whether the core agent makes an open with flags for one of
+// its SBOM scans, which open every file with O_NONBLOCK. The dynamic loader and
+// the interpreter of its Python checks, which run in the same process, open the
+// code they load without it.
+func AgentScans(pc *model.ProcessContext, flags uint32) bool {
+	return flags&syscall.O_NONBLOCK != 0 && strings.TrimSuffix(pc.FileEvent.PathnameStr, procmaps.DeletedSuffix) == agentPath
 }
 
 // named reports whether comm, a process name, is one of names, with or without

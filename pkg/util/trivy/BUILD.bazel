@@ -97,6 +97,7 @@ dd_agent_go_test(
         "layers_crio_test.go",
         "layers_docker_test.go",
         "opaque_test.go",
+        "open_linux_test.go",
         "overlayfs_test.go",
         "trivy_test.go",
         "usage_test.go",

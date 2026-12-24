@@ -591,17 +591,20 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
     struct process_path_key_t key = {
         .ppid = ppid,
+        .nonblock = syscall != NULL ? syscall->open.flags & O_NONBLOCK : 0,
         .process_path_key = *process_path_key,
         .file_path_key = file->path_key,
     };
     bpf_get_current_comm(&key.comm, sizeof(key.comm));
 
+    // A scan can open more files in a second than the rate.
+    u32 limiter = key.nonblock ? OPEN_NONBLOCK_SAMPLE_LIMITER : OPEN_SAMPLE_LIMITER;
     u64 now = bpf_ktime_get_ns();
 
     struct sample_entry_t *existing = bpf_map_lookup_elem(&open_samples, &key);
     if (existing != NULL) {
         if (sample_entry_is_stale(existing, now)) {
-            if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
+            if (!sampling_admission_check(EVENT_OPEN, limiter, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
                 return DISCARDED;
             }
             existing->cookie = gen_sample_cookie();
@@ -621,7 +624,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
-    if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
+    if (!sampling_admission_check(EVENT_OPEN, limiter, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
         return DISCARDED;
     }
 
