@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -292,7 +293,6 @@ type BufferedAggregator struct {
 	tagFilterEnabled       bool
 	serviceChecks          servicecheck.ServiceChecks
 	events                 event.Events
-	manifests              []*senderOrchestratorManifest
 	flushInterval          time.Duration
 	mu                     sync.Mutex // to protect the checkSamplers field
 	flushMutex             sync.Mutex // to start multiple flushes in parallel
@@ -306,6 +306,11 @@ type BufferedAggregator struct {
 	stopChan  chan chan struct{}
 	health    *health.Handle
 	agentName string // Name of the agent for telemetry metrics
+
+	// manifestDrainReq asks the running manifest sender to send every queued
+	// manifest and to close the given channel when done.
+	manifestDrainReq      chan chan struct{}
+	manifestSenderRunning atomic.Bool
 
 	tlmContainerTagsEnabled     bool                                         // Whether we should call the tagger to tag agent telemetry metrics
 	agentTags                   func(types.TagCardinality) ([]string, error) // This function gets the agent tags from the tagger (defined as a struct field to ease testing)
@@ -390,6 +395,7 @@ func NewBufferedAggregator(s serializer.MetricSerializer, eventPlatformForwarder
 		hostname:                    hostname,
 		flushChan:                   make(chan flushTrigger),
 		stopChan:                    make(chan chan struct{}),
+		manifestDrainReq:            make(chan chan struct{}),
 		health:                      health.RegisterLiveness("aggregator"),
 		agentName:                   agentName,
 		tlmContainerTagsEnabled:     pkgconfigsetup.Datadog().GetBool("basic_telemetry_add_container_tags"),
@@ -408,48 +414,71 @@ func NewBufferedAggregator(s serializer.MetricSerializer, eventPlatformForwarder
 	return aggregator
 }
 
-func (agg *BufferedAggregator) addOrchestratorManifest(manifests *senderOrchestratorManifest) {
-	agg.manifests = append(agg.manifests, manifests)
+// sendOrchestratorManifest serializes and forwards one check run's manifests.
+// The serializer builds one payload per message, so holding manifests until the
+// next flush would not reduce the number of payloads; it would only delay them.
+// Only one goroutine sends manifests at a time: the manifest sender, or the
+// flush when the sender is not running.
+func (agg *BufferedAggregator) sendOrchestratorManifest(manifest senderOrchestratorManifest) {
+	start := time.Now()
+	aggregatorOrchestratorManifests.Add(1)
+	err := agg.serializer.SendOrchestratorManifests(
+		manifest.msgs,
+		agg.hostname,
+		manifest.clusterID,
+	)
+	if err != nil {
+		aggregatorOrchestratorManifestsErrors.Add(1)
+		log.Errorf("Error submitting orchestrator manifests: %s", err)
+	}
+	// Manifests are no longer sent at flush time: these stats now describe each
+	// send (messages sent, time spent) instead of each flush.
+	addFlushCount("Manifests", int64(len(manifest.msgs)))
+	addFlushTime("ManifestsTime", int64(time.Since(start)))
 }
 
-// getOrchestratorManifests grabs the manifests from the queue and clears it
-func (agg *BufferedAggregator) getOrchestratorManifests() []*senderOrchestratorManifest {
-	agg.mu.Lock()
-	defer agg.mu.Unlock()
-	manifests := agg.manifests
-	agg.manifests = nil
-	return manifests
-}
-
-func (agg *BufferedAggregator) sendOrchestratorManifests(start time.Time, senderManifests []*senderOrchestratorManifest) {
-	for _, senderManifest := range senderManifests {
-		err := agg.serializer.SendOrchestratorManifests(
-			senderManifest.msgs,
-			agg.hostname,
-			senderManifest.clusterID,
-		)
-		if err != nil {
-			log.Warnf("Error flushing events: %v", err)
-			aggregatorOrchestratorMetadataErrors.Add(1)
+// runManifestSender sends orchestrator manifests one at a time as they arrive,
+// as orchestrator metadata is sent, instead of holding them until the next
+// flush. It reads orchestratorManifestIn itself so that a slow send backs up
+// only the manifest channel, not the aggregator loop, and it never runs more
+// than one send at a time.
+func (agg *BufferedAggregator) runManifestSender(stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case manifest := <-agg.orchestratorManifestIn:
+			agg.sendOrchestratorManifest(manifest)
+		case done := <-agg.manifestDrainReq:
+			agg.sendQueuedOrchestratorManifests()
+			close(done)
 		}
-		aggregatorOrchestratorManifests.Add(1)
-		addFlushTime("ManifestsTime", int64(time.Since(start)))
-
 	}
 }
 
-// flushOrchestratorManifests serializes and forwards events in a separate goroutine
-func (agg *BufferedAggregator) flushOrchestratorManifests(start time.Time, waitForSerializer bool) {
-	manifests := agg.getOrchestratorManifests()
-	if len(manifests) == 0 {
+// drainOrchestratorManifests sends the manifests already queued before it
+// returns, so that a flush that waits for the serializer, such as the final
+// flush, does not lose them. When the manifest sender runs, it does the drain:
+// it handles one manifest at a time, so a manifest it has already received is
+// sent before the drain starts.
+func (agg *BufferedAggregator) drainOrchestratorManifests() {
+	if !agg.manifestSenderRunning.Load() {
+		agg.sendQueuedOrchestratorManifests()
 		return
 	}
-	addFlushCount("Manifests", int64(len(manifests)))
+	done := make(chan struct{})
+	agg.manifestDrainReq <- done
+	<-done
+}
 
-	if waitForSerializer {
-		agg.sendOrchestratorManifests(start, manifests)
-	} else {
-		go agg.sendOrchestratorManifests(start, manifests)
+func (agg *BufferedAggregator) sendQueuedOrchestratorManifests() {
+	for range len(agg.orchestratorManifestIn) {
+		select {
+		case manifest := <-agg.orchestratorManifestIn:
+			agg.sendOrchestratorManifest(manifest)
+		default:
+			return
+		}
 	}
 }
 
@@ -848,7 +877,9 @@ func (agg *BufferedAggregator) Flush(trigger flushTrigger) {
 	}
 	agg.flushServiceChecks(trigger.time, trigger.waitForSerializer)
 	agg.flushEvents(trigger.time, trigger.waitForSerializer)
-	agg.flushOrchestratorManifests(trigger.time, trigger.waitForSerializer)
+	if trigger.waitForSerializer {
+		agg.drainOrchestratorManifests()
+	}
 	agg.updateChecksTelemetry()
 }
 
@@ -890,6 +921,16 @@ func (agg *BufferedAggregator) Stop() {
 func (agg *BufferedAggregator) run() {
 	// ensures event platform errors are logged at most once per flush
 	aggregatorEventPlatformErrorLogged := false
+
+	// Flush runs only in this loop, so the manifest sender is running whenever
+	// a flush drains manifests through it.
+	stopManifestSender := make(chan struct{})
+	agg.manifestSenderRunning.Store(true)
+	go agg.runManifestSender(stopManifestSender)
+	defer func() {
+		agg.manifestSenderRunning.Store(false)
+		close(stopManifestSender)
+	}()
 
 	for {
 		select {
@@ -951,10 +992,6 @@ func (agg *BufferedAggregator) run() {
 					log.Errorf("Error submitting orchestrator data: %s", err)
 				}
 			}(orchestratorMetadata)
-		case orchestratorManifest := <-agg.orchestratorManifestIn:
-			// each resource send manifests but as it's the same message
-			// we can use the aggregator to buffer them
-			agg.addOrchestratorManifest(&orchestratorManifest)
 		case event := <-agg.eventPlatformIn:
 			state := stateOk
 			tlmProcessed.Inc("", event.eventType)

@@ -178,6 +178,7 @@ dd_agent_go_test(
         "//pkg/metrics/metricname",
         "//pkg/metrics/servicecheck",
         "//pkg/serializer",
+        "//pkg/serializer/types",
         "//pkg/tagger/types",
         "//pkg/tagset",
         "//pkg/util/flavor",
