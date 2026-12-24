@@ -91,14 +91,32 @@ static __always_inline bool pktbuf_read_hpack_int(pktbuf_t pkt, __u64 max_number
 }
 
 // A helper function to check for the HTTP2 magic sent at the beginning
-// of an HTTP2 connection, and skip it if present.
-static __always_inline void pktbuf_skip_preface(pktbuf_t pkt) {
+// of an HTTP2 connection, and skip it if present. Returns true if it was present.
+static __always_inline bool pktbuf_skip_preface(pktbuf_t pkt) {
     char preface[HTTP2_MARKER_SIZE];
     bpf_memset((char *)preface, 0, HTTP2_MARKER_SIZE);
     pktbuf_read_into_buffer_http2_preface(preface, pkt, pktbuf_data_offset(pkt));
     if (is_http2_preface(preface, HTTP2_MARKER_SIZE)) {
         pktbuf_advance(pkt, HTTP2_MARKER_SIZE);
+        return true;
     }
+    return false;
+}
+
+// mark_connection_start records that a new connection started on the tuple. Streams created before that belong to an
+// earlier connection on the same tuple (see stream_predates_connection). A preface in a segment with the recorded
+// sequence number is a retransmission and does not move the start; any other preface starts a new connection, even
+// if the end of the previous one was not seen. TLS buffers have no sequence number, so there only the first preface
+// after TCP termination (which deletes the entry) counts.
+static __always_inline void mark_connection_start(const conn_tuple_t *tup, __u32 tcp_seq) {
+    conn_tuple_t normalized_tup = *tup;
+    normalize_tuple(&normalized_tup);
+    dynamic_counter_t *counter = get_dynamic_counter_entry(&normalized_tup);
+    if (counter == NULL || (counter->conn_start != 0 && counter->preface_seq == tcp_seq)) {
+        return;
+    }
+    counter->conn_start = bpf_ktime_get_ns();
+    counter->preface_seq = tcp_seq;
 }
 
 // Returns the telemetry pointer from the relevant map.
@@ -578,7 +596,7 @@ static __always_inline bool pktbuf_get_first_frame(pktbuf_t pkt, incomplete_fram
 // - HEADERS frames
 // - RST_STREAM frames
 // - DATA frames with the END_STREAM flag set
-static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail_call_state_t *iteration_value, http2_telemetry_t *http2_tel) {
+static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail_call_state_t *iteration_value, http2_telemetry_t *http2_tel, http2_stream_key_t *stream_key, __u64 conn_start) {
     bool is_headers_or_rst_frame, is_data_end_of_stream;
     http2_frame_t current_frame = {};
 
@@ -625,6 +643,9 @@ static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail
                 iteration_value->frames_array[iteration_value->frames_count].frame = current_frame;
                 iteration_value->frames_array[iteration_value->frames_count].offset = pktbuf_data_offset(pkt);
                 iteration_value->frames_count++;
+                if (current_frame.type == kHeadersFrame) {
+                    drop_stale_stream(stream_key, current_frame.stream_id, conn_start);
+                }
             } else if (current_frame.type == kContinuationFrame) {
                 __sync_fetch_and_add(&http2_tel->continuation_frames, 1);
             }
@@ -666,19 +687,33 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
     iteration_value->iteration = 0;
     iteration_value->filter_iterations = 0;
     iteration_value->data_off = 0;
+    const __u32 tcp_seq = pktbuf_tcp_seq(pkt);
+    iteration_value->next_seq = tcp_seq == 0 ? 0 : tcp_seq + (pktbuf_data_end(pkt) - pktbuf_data_offset(pkt));
 
-    // skip HTTP2 magic, if present
-    pktbuf_skip_preface(pkt);
+    incomplete_frame_t *incomplete_frame = bpf_map_lookup_elem(&http2_incomplete_frames, tup);
+    // skip HTTP2 magic, if present. A packet continuing a frame from the previous packet starts with that frame's
+    // bytes, which may look like the magic. A frame expected at another sequence number was left by an earlier
+    // connection on the tuple whose end was not seen.
+    if ((incomplete_frame == NULL || incomplete_frame->next_seq != tcp_seq) && pktbuf_skip_preface(pkt)) {
+        if (incomplete_frame != NULL) {
+            bpf_map_delete_elem(&http2_incomplete_frames, tup);
+            incomplete_frame = NULL;
+        }
+        mark_connection_start(tup, tcp_seq);
+    }
     if (pktbuf_data_offset(pkt) == pktbuf_data_end(pkt)) {
         // Abort early if we reached to the end of the frame (a.k.a having only the HTTP2 magic in the packet).
         return;
     }
 
-    incomplete_frame_t *incomplete_frame = bpf_map_lookup_elem(&http2_incomplete_frames, tup);
     bool has_valid_first_frame = pktbuf_get_first_frame(pkt, incomplete_frame, &current_frame);
-    // If we have a state and we consumed it, then delete it.
-    if (incomplete_frame != NULL && incomplete_frame->remainder == 0) {
-        bpf_map_delete_elem(&http2_incomplete_frames, tup);
+    // If we have a state and we consumed it, then delete it. A state still pending continues in the next packet.
+    if (incomplete_frame != NULL) {
+        if (incomplete_frame->remainder == 0) {
+            bpf_map_delete_elem(&http2_incomplete_frames, tup);
+        } else {
+            incomplete_frame->next_seq = iteration_value->next_seq;
+        }
     }
 
     if (!has_valid_first_frame) {
@@ -692,6 +727,7 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
                 pktbuf_load_bytes(pkt, pktbuf_data_offset(pkt) + iteration, new_incomplete_frame.buf + iteration, 1);
             }
             new_incomplete_frame.header_length = HTTP2_FRAME_HEADER_SIZE - new_incomplete_frame.remainder;
+            new_incomplete_frame.next_seq = iteration_value->next_seq;
             bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
         }
         return;
@@ -703,6 +739,10 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
         iteration_value->frames_array[0].frame = current_frame;
         iteration_value->frames_array[0].offset = pktbuf_data_offset(pkt);
         iteration_value->frames_count = 1;
+        if (current_frame.type == kHeadersFrame) {
+            http2_stream_key_t stream_key = {};
+            drop_stale_stream(&stream_key, current_frame.stream_id, stale_stream_check_init(&stream_key, tup));
+        }
     }
 
     pktbuf_advance(pkt, current_frame.length);
@@ -720,6 +760,7 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
         }
 
         iteration_value->frames_count = 0;
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
         // Not calling the next tail call as we have nothing to process.
         return;
@@ -796,7 +837,12 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
     // in a map, we cannot allow it to be modified. Thus, storing the original value of the offset.
     __u32 original_off = pktbuf_data_offset(pkt);
 
-    bool have_more_frames_to_process = pktbuf_find_relevant_frames(pkt, iteration_value, http2_tel);
+    // Stream keys carry no connection identity, so a HEADERS frame may name a stream an earlier connection on the
+    // tuple left. Such streams are dropped where frames are recorded, before the headers parser would adopt them.
+    http2_stream_key_t stream_key = {};
+    const __u64 conn_start = stale_stream_check_init(&stream_key, tup);
+
+    bool have_more_frames_to_process = pktbuf_find_relevant_frames(pkt, iteration_value, http2_tel, &stream_key, conn_start);
     // We have found there are more frames to filter, so we will call frame_filter again.
     // Max current amount of tail calls would be 2, which will allow us to currently parse
     // HTTP2_MAX_TAIL_CALLS_FOR_FRAMES_FILTER*HTTP2_MAX_FRAMES_ITERATIONS.
@@ -826,6 +872,7 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
     if (pktbuf_data_offset(pkt) > pktbuf_data_end(pkt)) {
         // We have a remainder
         new_incomplete_frame.remainder = pktbuf_data_offset(pkt) - pktbuf_data_end(pkt);
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
     } else if (pktbuf_data_offset(pkt) < pktbuf_data_end(pkt) && pktbuf_data_offset(pkt) + HTTP2_FRAME_HEADER_SIZE > pktbuf_data_end(pkt)) {
         // We have a frame header remainder
@@ -836,6 +883,7 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
             pktbuf_load_bytes(pkt, pktbuf_data_offset(pkt) + iteration, new_incomplete_frame.buf + iteration, 1);
         }
         new_incomplete_frame.header_length = HTTP2_FRAME_HEADER_SIZE - new_incomplete_frame.remainder;
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
     }
 
@@ -1154,6 +1202,7 @@ static __always_inline void eos_parser(pktbuf_t pkt, void *map_key, conn_tuple_t
     bpf_memset(http2_ctx, 0, sizeof(http2_ctx_t));
     http2_ctx->http2_stream_key.tup = *tup;
     normalize_tuple(&http2_ctx->http2_stream_key.tup);
+    const __u64 conn_start = get_connection_start(&http2_ctx->http2_stream_key.tup);
 
     bool is_rst = false, is_end_of_stream = false;
     http2_stream_t *current_stream = NULL;
@@ -1181,6 +1230,10 @@ static __always_inline void eos_parser(pktbuf_t pkt, void *map_key, conn_tuple_t
         // A new stream must start with a request, so if it does not exist, we should not process it.
         current_stream = bpf_map_lookup_elem(&http2_in_flight, &http2_ctx->http2_stream_key);
         if (current_stream == NULL) {
+            continue;
+        }
+        if (stream_predates_connection(current_stream, conn_start)) {
+            bpf_map_delete_elem(&http2_in_flight, &http2_ctx->http2_stream_key);
             continue;
         }
 

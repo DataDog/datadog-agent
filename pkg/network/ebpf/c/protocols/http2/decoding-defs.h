@@ -231,13 +231,19 @@ typedef struct {
     // Saving the data offset is crucial for maintaining the current read position and ensuring proper utilization
     // of tail calls.
     __u32 data_off;
+    // TCP sequence number following the packet's payload; 0 for TLS.
+    __u32 next_seq;
     http2_frame_with_offset frames_array[HTTP2_MAX_FRAMES_ITERATIONS] __attribute__((aligned(8)));
 } http2_tail_call_state_t;
 
 typedef struct {
     __u32 remainder;
     __u32 header_length;
+    // buf stays 8-byte aligned for bpf_memset; _pad keeps the Go mirror free of holes.
     char buf[HTTP2_FRAME_HEADER_SIZE];
+    __u8 _pad[3];
+    // TCP sequence number of the packet expected to continue the frame; 0 for TLS.
+    __u32 next_seq;
 } incomplete_frame_t;
 
 // http2_telemetry_t is used to hold the HTTP/2 kernel telemetry.
@@ -265,6 +271,10 @@ typedef struct {
 typedef struct {
     __u64 value;
     __u64 previous;
+    // Time the client preface of the current connection was seen, or 0 if it was not.
+    __u64 conn_start;
+    // TCP sequence number of the segment that carried that preface; 0 for TLS.
+    __u32 preface_seq;
 } dynamic_counter_t;
 
 #endif
