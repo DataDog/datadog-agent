@@ -55,7 +55,6 @@ cc_binary(
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "@libseccomp//:headers",
-        "@linux_headers",
     ],
 )
 

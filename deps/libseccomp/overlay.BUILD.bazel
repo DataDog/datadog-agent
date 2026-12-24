@@ -78,7 +78,6 @@ cc_library(
         "src",
     ],
     linkstatic = True,
-    deps = ["@linux_headers"],
 )
 
 cc_library(
@@ -88,5 +87,4 @@ cc_library(
         "include/seccomp-syscalls.h",
     ],
     includes = ["include"],
-    deps = ["@linux_headers"],
 )
