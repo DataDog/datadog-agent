@@ -922,3 +922,109 @@ func TestCommitDecomposableCheckMetrics(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalFlushIncludesQueuedEventsAndServiceChecks(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendSeries", mock.Anything).Return(nil)
+	var sentEvents event.Events
+	s.On("SendEvents", mock.Anything).Run(func(args mock.Arguments) {
+		sentEvents = append(sentEvents, args.Get(0).(event.Events)...)
+	}).Return(nil)
+	var sentServiceChecks servicecheck.ServiceChecks
+	s.On("SendServiceChecks", mock.Anything).Run(func(args mock.Arguments) {
+		sentServiceChecks = append(sentServiceChecks, args.Get(0).(servicecheck.ServiceChecks)...)
+	}).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue items before run() starts so they compete with the final flush trigger
+	// in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 40
+	for i := 0; i < n; i++ {
+		agg.eventIn <- event.Event{Title: "queued"}
+		agg.serviceCheckIn <- servicecheck.ServiceCheck{CheckName: "queued"}
+		agg.bufferedEventIn <- []*event.Event{{Title: "queued"}}
+		agg.bufferedServiceCheckIn <- []*servicecheck.ServiceCheck{{CheckName: "queued"}}
+	}
+
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, nil)
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	queuedServiceChecks := 0
+	for _, sc := range sentServiceChecks {
+		if sc.CheckName == "queued" {
+			queuedServiceChecks++
+		}
+	}
+	assert.Len(t, sentEvents, 2*n)
+	assert.Equal(t, 2*n, queuedServiceChecks)
+}
+
+func TestFinalFlushIncludesQueuedCheckMetrics(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue whole check runs before run() starts so they compete with the final flush
+	// trigger in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 30
+	for i := 0; i < n; i++ {
+		id := checkid.ID(fmt.Sprintf("queued:check:%d", i))
+		agg.checkItems <- &registerSampler{id}
+		agg.checkItems <- &senderMetricSample{id, &metrics.MetricSample{
+			Name:       "queued.check.metric",
+			Value:      1,
+			Mtype:      metrics.GaugeType,
+			Tags:       []string{fmt.Sprintf("check:%d", i)},
+			SampleRate: 1,
+			Timestamp:  timeNowNano(),
+		}, false}
+		agg.checkItems <- &senderMetricSample{id, &metrics.MetricSample{}, true}
+	}
+
+	queuedSeries := 0
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, func(serie *metrics.Serie) {
+		if serie.Name == "queued.check.metric" {
+			queuedSeries++
+		}
+	})
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	assert.Equal(t, n, queuedSeries)
+}
+
+func TestFinalFlushIncludesQueuedOrchestratorManifests(t *testing.T) {
+	s := &MockSerializerIterableSerie{}
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
+	var sentClusterIDs []string
+	s.On("SendOrchestratorManifests", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		sentClusterIDs = append(sentClusterIDs, args.String(2))
+	}).Return(nil)
+
+	taggerComponent := taggerfxmock.SetupFakeTagger(t)
+	agg := NewBufferedAggregator(s, nil, haagentmock.NewMockHaAgent(), taggerComponent, "hostname", DefaultFlushInterval, filterlistmock.NewMockFilterList())
+
+	// Queue manifests before run() starts so they compete with the final flush trigger
+	// in run()'s select. Without draining, the flush wins long before all are handled.
+	const n = 40
+	for i := 0; i < n; i++ {
+		agg.orchestratorManifestIn <- senderOrchestratorManifest{clusterID: "queued"}
+	}
+
+	go agg.run()
+	trigger := testNewFlushTrigger(time.Now(), true, nil)
+	trigger.final = true
+	agg.flushChan <- trigger
+	agg.Stop()
+
+	assert.Len(t, sentClusterIDs, n)
+}
