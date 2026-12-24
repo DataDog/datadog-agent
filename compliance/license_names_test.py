@@ -36,6 +36,15 @@ class TestUniqueLicenses(unittest.TestCase):
         )
         self.assertEqual(unique_licenses(csv), ["BSD-3-Clause", "MPL-2.0"])
 
+    def test_public_domain_excluded(self):
+        """Public Domain is not a license and has no text to ship."""
+        csv = self._write_csv(
+            "Component,Origin,License,Copyright\n"
+            "core,pkg/a,MIT,Copyright (c) A\n"
+            "core,pkg/b,Public Domain,Public Domain\n"
+        )
+        self.assertEqual(unique_licenses(csv), ["MIT"])
+
 
 if __name__ == "__main__":
     unittest.main()
