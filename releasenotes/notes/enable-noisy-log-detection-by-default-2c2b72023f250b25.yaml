@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Agent now detects repetitive logs by default. It forwards these logs
+    with the ``noisy_log:true`` tag when they exceed the adaptive sampling
+    threshold. To opt out, set ``logs_config.experimental_noisy_log_detection``
+    to ``false``. Adaptive sampling takes precedence when explicitly enabled.
