@@ -34,6 +34,12 @@ const (
 
 	oauth2RefreshRejectedMessage = "The identity provider rejected the refresh token. Sign in to the connection again."
 	oauth2RefreshFailedMessage   = "The OAuth2 access token of this connection could not be refreshed. Check that the runner can reach the connection's token URL, then sign in to the connection again."
+
+	oauth2ClientAssertionRejectedMessage = "The connection's token endpoint refused the client assertion Datadog signed. Check that the connection's OAuth client is approved."
+	oauth2ClientAssertionExpiredMessage  = "The task waited too long to request the connection's OAuth2 access token. Run the task again."
+	oauth2ClientAssertionFailedMessage   = "The OAuth2 access token of this connection could not be requested. Check that the runner can reach the connection's token URL."
+
+	oauth2ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 )
 
 // oauth2TokenResponseHPKEInfo keeps sealed OAuth2 token responses from opening as
@@ -55,15 +61,16 @@ type oauth2TokenResponse struct {
 // Refresh errors are fixed strings: the token endpoint body and the request carry secrets.
 var (
 	errOAuth2RefreshFailed   = errors.New("OAuth2 token refresh failed")
-	errOAuth2RefreshRejected = errors.New("the identity provider rejected the refresh token")
+	errOAuth2RefreshRejected = errors.New("the identity provider rejected the OAuth2 grant")
 	// errOAuth2RefreshUnavailable means the token endpoint could not answer.
 	errOAuth2RefreshUnavailable = errors.New("OAuth2 token endpoint is unavailable")
-	// errOAuth2RefreshSkipped means the task may not refresh: its refresh window passed,
-	// or the runner could not return the new tokens.
+	// errOAuth2RefreshSkipped means the runner could not return the new tokens.
 	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
+	// errOAuth2RefreshExpired means the task's refresh window, not_after, passed.
+	errOAuth2RefreshExpired = errors.New("OAuth2 token refresh window passed")
 )
 
-// refreshOAuth2AccessToken runs the refresh_token grant and returns the new
+// refreshOAuth2AccessToken runs the connection's OAuth2 grant and returns the new
 // access token. The token endpoint response is sealed for Datadog as soon as it
 // is read, whatever its status, so a rotated refresh token reaches Datadog.
 func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
@@ -73,7 +80,7 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	}
 	// A refresh still running after not_after could spend a refresh token another task now holds.
 	if !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
-		return "", errOAuth2RefreshSkipped
+		return "", errOAuth2RefreshExpired
 	}
 	resultKey, err := encryptioncontext.ParseResponseKey(refresh.ResultKey)
 	if err != nil {
@@ -84,16 +91,12 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 		return "", errOAuth2RefreshFailed
 	}
 
-	form := url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {refresh.RefreshToken},
-		"client_id":     {refresh.ClientID},
+	form := refreshTokenForm(refresh)
+	if refresh.GrantType == privateconnection.OAuth2GrantClientCredentials {
+		form = clientAssertionForm(refresh)
 	}
 	if refresh.Scope != "" {
 		form.Set("scope", refresh.Scope)
-	}
-	if refresh.ClientSecret != "" {
-		form.Set("client_secret", refresh.ClientSecret)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, oauth2RefreshTimeout)
@@ -160,6 +163,28 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	}
 }
 
+func refreshTokenForm(refresh *privateconnection.OAuth2Refresh) url.Values {
+	form := url.Values{
+		"grant_type":    {privateconnection.OAuth2GrantRefreshToken},
+		"refresh_token": {refresh.RefreshToken},
+		"client_id":     {refresh.ClientID},
+	}
+	if refresh.ClientSecret != "" {
+		form.Set("client_secret", refresh.ClientSecret)
+	}
+	return form
+}
+
+// clientAssertionForm authenticates with private_key_jwt (RFC 7523 section 2.2): the runner holds no key.
+func clientAssertionForm(refresh *privateconnection.OAuth2Refresh) url.Values {
+	return url.Values{
+		"grant_type":            {privateconnection.OAuth2GrantClientCredentials},
+		"client_id":             {refresh.ClientID},
+		"client_assertion_type": {oauth2ClientAssertionType},
+		"client_assertion":      {refresh.ClientAssertion},
+	}
+}
+
 // unsealableResponseError reports a 5xx too large to seal as unavailable, not failed: Datadog never stores a 5xx.
 func unsealableResponseError(status int) error {
 	if status >= http.StatusInternalServerError {
@@ -211,13 +236,31 @@ func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, cred
 	fallBack := hasAuthorizationHeader(credential)
 	// Refresh errors are fixed strings, so they are safe to log.
 	log.FromContext(ctx).Warn("OAuth2 token refresh did not complete", log.ErrorField(err), log.Bool("uses_current_token", fallBack))
-	switch {
-	case fallBack:
+	if fallBack {
 		return credential, "", nil
+	}
+	if credential.OAuth2Refresh.GrantType == privateconnection.OAuth2GrantClientCredentials {
+		return nil, "", clientAssertionError(err)
+	}
+	return nil, "", refreshTokenError(err)
+}
+
+func refreshTokenError(err error) error {
+	if errors.Is(err, errOAuth2RefreshRejected) {
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
+	}
+	return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
+}
+
+// clientAssertionError never asks to sign in: Datadog signs a new assertion for each task.
+func clientAssertionError(err error) error {
+	switch {
 	case errors.Is(err, errOAuth2RefreshRejected):
-		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2ClientAssertionRejectedMessage)
+	case errors.Is(err, errOAuth2RefreshExpired):
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2ClientAssertionExpiredMessage)
 	default:
-		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2ClientAssertionFailedMessage)
 	}
 }
 
