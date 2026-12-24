@@ -164,3 +164,17 @@ func TestDeployChecksValuesBeforeBuilding(t *testing.T) {
 		assert.NotContains(t, err.Error(), "building the local Agent image")
 	}
 }
+
+func TestDeployMissingDockerInstructions(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := deploy(&sandboxEnv{}, deployFlags{installer: installerHelm})
+	assert.ErrorContains(t, err, "Docker CLI is required")
+	assert.ErrorContains(t, err, "https://docs.docker.com/engine/install/")
+}
+
+func TestSideLoadMissingDockerInstructions(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	err := sideLoad(&sandboxEnv{}, "local-agent:test")
+	assert.ErrorContains(t, err, "Docker CLI is required")
+	assert.ErrorContains(t, err, "https://docs.docker.com/engine/install/")
+}

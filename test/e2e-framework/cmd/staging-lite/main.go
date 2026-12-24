@@ -524,7 +524,7 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	}
 	if d.agentImage == "" && d.localImage == "" && len(d.overlay) == 0 {
 		start := time.Now()
-		if err := d.buildDefaultImage(run); err != nil {
+		if err := d.buildDefaultImage(runLocalImageBuild); err != nil {
 			return nil, err
 		}
 		timings["local_build"] = time.Since(start).Seconds()
@@ -814,6 +814,9 @@ func runWithStdin(env *sandboxEnv, script, input string) (string, error) {
 
 // sideLoad copies a local image to the kind VM and imports it into every kind node's containerd.
 func sideLoad(env *sandboxEnv, image string) error {
+	if err := checkLocalDocker(); err != nil {
+		return err
+	}
 	if env.RemoteHost == nil {
 		return errors.New("the environment state has no remote host: recreate it with `staging-lite up`")
 	}
