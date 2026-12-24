@@ -379,8 +379,11 @@ static __always_inline void sk_counters_track_connect(struct sock *sk, u64 pid_t
     // bytes_acked will count the SYN
     sto->base_bytes_acked = tp->bytes_acked + 1;
     sto->base_bytes_received = tp->bytes_received;
-    sto->base_bytes_sent = tp->bytes_sent;
-    sto->base_write_seq = tp->write_seq;
+    // snd_una is still the ISN, so the application's first byte is at snd_una + 1. write_seq is already past
+    // any data sent in a TCP Fast Open SYN, as bytes_sent is once that SYN went out; both count it.
+    __u32 syn_data = tp->write_seq - (tp->snd_una + 1);
+    sto->base_bytes_sent = sk_counters_delta(tp->bytes_sent, syn_data);
+    sto->base_write_seq = tp->snd_una + 1;
     sto->base_total_retrans = tp->total_retrans;
     sto->recv_base_lazy = 1;
     sk_counters_publish(sto);
