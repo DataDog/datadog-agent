@@ -62,9 +62,6 @@ type Resource struct {
 	IgnoreDeletions bool
 	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
 	IgnoreManifestBuffer bool
-	// MaxMessageBytes, when set, is the message size budget of the resource, instead of
-	// orchestrator_explorer.max_message_bytes.
-	MaxMessageBytes *int
 	// ManifestOnly marks a resource that has a processor but no structured metadata payload.
 	ManifestOnly bool
 	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.

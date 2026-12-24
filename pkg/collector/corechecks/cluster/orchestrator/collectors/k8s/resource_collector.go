@@ -83,7 +83,6 @@ func NewMetadata(resource registry.Resource, version string, isMetadataProducer 
 		Name:                                 resource.Resource,
 		Kind:                                 resource.Kind,
 		NodeType:                             resource.NodeType,
-		MaxMessageBytes:                      resource.MaxMessageBytes,
 	}
 }
 
@@ -214,7 +213,6 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			TerminatedResources: rcfg.TerminatedResources,
 			AgentVersion:        rcfg.AgentVersion,
 			Clock:               clock.New(),
-			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
 		HostName:  rcfg.HostName,

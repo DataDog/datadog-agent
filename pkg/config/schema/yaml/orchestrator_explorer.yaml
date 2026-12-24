@@ -93,13 +93,6 @@ properties:
             description: |
               Collects Helm releases stored in ConfigMaps (Helm's configmap storage driver), with their release data.
               These ConfigMaps are then excluded from the regular ConfigMap collection.
-          max_message_bytes:
-            node_type: setting
-            type: integer
-            default: 4500000
-            description: |
-              Maximum size of the Helm release ConfigMaps sent in one message. The release data is already
-              compressed, so this stays below the intake's payload size limit.
   kubelet_config_check:
     node_type: section
     type: object
@@ -150,7 +143,7 @@ properties:
   max_message_bytes:
     node_type: setting
     type: integer
-    default: 10000000
+    default: 4500000
   max_per_message:
     node_type: setting
     type: integer

@@ -119,12 +119,8 @@ func TestResourceCollectorMetadata(t *testing.T) {
 		}),
 		builtin(orchestrator.K8sDaemonSet, kubernetes.DaemonSetKind, utilTypes.DaemonSetGroup, utilTypes.DaemonSetVersion, utilTypes.DaemonSetName, nil),
 		builtin(orchestrator.K8sDeployment, kubernetes.DeploymentKind, utilTypes.DeploymentGroup, utilTypes.DeploymentVersion, utilTypes.DeploymentName, nil),
-		// The Helm release setting is off by default, and Helm releases have their own message size budget.
-		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, func(m *collectors.CollectorMetadata) {
-			manifestOnlyUnstable(m)
-			helmMaxMessageBytes := 4500000
-			m.SupportsManifestBuffering, m.MaxMessageBytes = false, &helmMaxMessageBytes
-		}),
+		// The Helm release setting is off by default.
+		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, manifestOnlyUnstable),
 		builtin(orchestrator.K8sHorizontalPodAutoscaler, kubernetes.HorizontalPodAutoscalerKind, utilTypes.HpaGroup, utilTypes.HpaVersion, utilTypes.HpaName, nil),
 		builtin(orchestrator.K8sIngress, kubernetes.IngressKind, utilTypes.IngressGroup, utilTypes.IngressVersion, utilTypes.IngressName, nil),
 		builtin(orchestrator.K8sJob, kubernetes.JobKind, utilTypes.JobGroup, utilTypes.JobVersion, utilTypes.JobName, nil),
@@ -911,11 +907,8 @@ func TestClusterCollector(t *testing.T) {
 	RunCollectorTest(t, config, collector)
 }
 
-// TestHelmReleaseConfigMapMessageBudget checks that Helm releases are chunked with their own message size budget.
-func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
-	cfg := mockconfig.New(t)
-	cfg.SetInTest("orchestrator_explorer.helm_releases.configmaps.max_message_bytes", 2000)
-
+// TestHelmReleaseConfigMapMessageSizeLimit checks that Helm releases are chunked with the message size limit.
+func TestHelmReleaseConfigMapMessageSizeLimit(t *testing.T) {
 	release := func(version, dataSize int) *corev1.ConfigMap {
 		return &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
@@ -934,12 +927,15 @@ func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
 
 	collector := MustBuiltinCollector(utilTypes.HelmReleaseConfigMapName, utilTypes.ConfigMapVersion, registry.Dependencies{})
 	RunCollectorTest(t, CollectorTestConfig{
-		// Each release fits the budget alone but not with another one.
+		// Each release fits the limit alone but not with another one.
 		Resources:                  []runtime.Object{release(1, 1200), release(2, 1200), release(3, 1200)},
 		ExpectedResourcesListed:    3,
 		ExpectedResourcesProcessed: 3,
 		ExpectedMetadataMessages:   3,
 		ExpectedManifestMessages:   3,
+		SetupFn: func(rcfg *collectors.CollectorRunConfig) {
+			rcfg.Config.MaxWeightPerMessageBytes = 2000
+		},
 		AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 			var uids [][]string
 			for _, message := range result.Result.ManifestMessages {

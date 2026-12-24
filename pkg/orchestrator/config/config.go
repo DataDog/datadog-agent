@@ -73,7 +73,7 @@ func NewDefaultOrchestratorConfig(extraTags []string) *OrchestratorConfig {
 		ExtraTags:                extraTags,
 		Scrubber:                 redact.NewDefaultDataScrubber(),
 		MaxPerMessage:            100,
-		MaxWeightPerMessageBytes: 10000000,
+		MaxWeightPerMessageBytes: 4500000,
 		OrchestratorEndpoints:    []apicfg.Endpoint{{Endpoint: orchestratorEndpoint}},
 	}
 	return &oc

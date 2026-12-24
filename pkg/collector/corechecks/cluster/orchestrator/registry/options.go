@@ -145,10 +145,3 @@ func withoutDeletions() resourceOption {
 func withoutManifestBuffer() resourceOption {
 	return func(r *Resource) { r.IgnoreManifestBuffer = true }
 }
-
-func withMaxMessageBytes(key string) resourceOption {
-	return func(r *Resource) {
-		maxMessageBytes := pkgconfigsetup.Datadog().GetInt(key)
-		r.MaxMessageBytes = &maxMessageBytes
-	}
-}
