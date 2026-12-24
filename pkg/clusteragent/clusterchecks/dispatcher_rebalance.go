@@ -139,6 +139,10 @@ func (d *dispatcher) rebalance(force bool) ([]types.RebalanceResponse, error) {
 // unnecessary check schedules and unschedules. If the current runner is not
 // among the candidates, it chooses the runner that contains fewer checks.
 //
+// Whatever the outcome, each runner left without any config then gets one from
+// a runner that holds several, regardless of stickiness and of the minimum
+// improvement required for a rebalance.
+//
 // To apply this algorithm we need the number of workers of each runner and the
 // predicted number of workers that each check deployed in the cluster is going
 // to require. The number of workers for each runner is fetched from the CLC
@@ -198,9 +202,89 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 
 // cohort is the set of configs of one runner group, and the group's runners.
 type cohort struct {
-	group   string // "" for general workers
-	runners []string
-	configs map[string]*configStatus
+	group    string // "" for general workers
+	runners  []string
+	configs  map[string]*configStatus // configs with runner stats
+	assigned map[string]string        // config digest -> runner, including configs without stats yet
+}
+
+// currentPlacement returns the distribution with each config on its current runner.
+func (c *cohort) currentPlacement(workersPerRunner map[string]int, stickiness stickinessConfig) configsDistribution {
+	distribution := newConfigsDistribution(workersPerRunner, stickiness)
+	for digest, configInfo := range c.configs {
+		distribution.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, configInfo.Pinned)
+	}
+	return distribution
+}
+
+// fillEmptyRunners moves one config to each runner of the proposed distribution
+// that has none, taken from the busiest runner that holds several, preferably
+// one that fits in the empty runner. It returns the number of configs moved.
+func (c *cohort) fillEmptyRunners(proposed configsDistribution) int {
+	numConfigs := make(map[string]int, len(c.runners))
+	for digest, runner := range c.assigned {
+		if c.isMovable(digest) {
+			runner = proposed.runnerForConfig(digest)
+		}
+		numConfigs[runner]++
+	}
+	movable := make(map[string][]string, len(c.runners)) // most expensive first
+	for _, digest := range proposed.configsSortedByWorkersNeeded() {
+		if c.isMovable(digest) {
+			runner := proposed.runnerForConfig(digest)
+			movable[runner] = append(movable[runner], digest)
+		}
+	}
+
+	var empty []string
+	for _, runner := range c.runners {
+		if _, found := proposed.runners[runner]; found && numConfigs[runner] == 0 {
+			empty = append(empty, runner)
+		}
+	}
+	// Smallest first: larger runners have more configs that fit.
+	slices.SortStableFunc(empty, func(a, b string) int {
+		return cmp.Compare(proposed.runners[a].Workers, proposed.runners[b].Workers)
+	})
+
+	filled := 0
+	for _, runner := range empty {
+		capacity := float64(proposed.runners[runner].Workers)
+		donor, index, donorFits := "", 0, false
+		for _, candidate := range c.runners {
+			digests := movable[candidate]
+			if numConfigs[candidate] < 2 || len(digests) == 0 {
+				continue
+			}
+			// Leave the most expensive config in place when there is a choice.
+			i := min(1, len(digests)-1)
+			for i < len(digests)-1 && proposed.configs[digests[i]].WorkersNeeded > capacity {
+				i++
+			}
+			fits := proposed.configs[digests[i]].WorkersNeeded <= capacity
+			busier := donor == "" || proposed.runners[candidate].utilization() > proposed.runners[donor].utilization()
+			if (fits && !donorFits) || (fits == donorFits && busier) {
+				donor, index, donorFits = candidate, i, fits
+			}
+		}
+		if donor == "" {
+			break
+		}
+
+		proposed.moveConfig(movable[donor][index], runner)
+		movable[donor] = slices.Delete(movable[donor], index, index+1)
+		numConfigs[donor]--
+		numConfigs[runner]++
+		filled++
+	}
+	return filled
+}
+
+// isMovable reports whether a config can be moved. The stats may still place a
+// config on a runner it was already moved away from.
+func (c *cohort) isMovable(digest string) bool {
+	config, found := c.configs[digest]
+	return found && !config.Pinned && c.assigned[digest] == config.Runner
 }
 
 // rebalanceCohort rebalances one cohort's configs within its eligible runners.
@@ -213,13 +297,21 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 		}
 	}
 
-	currentCohort := newConfigsDistribution(runners, d.stickiness)
+	cohort.assigned = make(map[string]string)
+	d.store.RLock()
+	for digest, runner := range d.store.digestToNode {
+		if d.checkGroup[d.store.digestToConfig[digest].Name] == cohort.group {
+			cohort.assigned[digest] = runner
+		}
+	}
+	d.store.RUnlock()
+
+	currentCohort := cohort.currentPlacement(runners, d.stickiness)
 	proposedCohort := newConfigsDistribution(runners, d.stickiness)
 
 	// Current: each config on its runner. Proposed: pinned configs stay, the
 	// rest go greedily to the least busy eligible runner.
 	for digest, configInfo := range cohort.configs {
-		currentCohort.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, configInfo.Pinned)
 		// Pinned configs are placed first so the greedy pass accounts for their load.
 		if configInfo.Pinned {
 			proposedCohort.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, true)
@@ -234,8 +326,15 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 	}
 
 	currentStdDev, proposedStdDev := currentCohort.utilizationStdDev(), proposedCohort.utilizationStdDev()
-	if !force && !rebalanceIsWorthIt(currentCohort, proposedCohort, d.rebalanceMinPercImprovement) {
+	worthIt := force || rebalanceIsWorthIt(currentCohort, proposedCohort, d.rebalanceMinPercImprovement)
+	if !worthIt {
 		log.Debugf("Cohort rebalance not worth it (current stddev: %.3f, proposed: %.3f)", currentStdDev, proposedStdDev)
+		proposedCohort = cohort.currentPlacement(runners, d.stickiness)
+	}
+	if filled := cohort.fillEmptyRunners(proposedCohort); filled > 0 {
+		log.Debugf("Cohort rebalance: filling %d empty runners in runner group %q", filled, cmp.Or(cohort.group, "general"))
+		proposedStdDev = proposedCohort.utilizationStdDev()
+	} else if !worthIt {
 		setPredictedUtilization(currentCohort)
 		return nil
 	}
