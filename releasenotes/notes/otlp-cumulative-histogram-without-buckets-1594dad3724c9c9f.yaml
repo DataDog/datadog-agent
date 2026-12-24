@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    OTLP: fix distribution metrics for cumulative histograms whose data points
+    carry no buckets, only a count and a sum, optionally with min and max.
+    These distributions were often missing, always so for a histogram receiving
+    observations at a steady rate, and could compute their percentiles from
+    only part of the observations. The ``.count`` and ``.sum`` aggregation
+    metrics were not affected.
