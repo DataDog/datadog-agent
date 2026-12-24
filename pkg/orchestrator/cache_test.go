@@ -6,8 +6,11 @@
 package orchestrator
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -49,4 +52,50 @@ func TestKubeManifestCache(t *testing.T) {
 		IsManifestSent("namespaces", uid, "2"),
 	)
 	assert.Equal(t, []bool{false, false, false, false, true, false}, got)
+}
+
+func TestKubeCacheExpirationJitter(t *testing.T) {
+	const resources = 100
+	tests := map[string]struct {
+		cache *cache.Cache
+		add   func(uid types.UID)
+	}{
+		"new resource": {
+			cache: KubernetesResourceCache,
+			add:   func(uid types.UID) { SkipKubernetesResource(uid, "1", K8sPod) },
+		},
+		"changed resource": {
+			cache: KubernetesResourceCache,
+			add: func(uid types.UID) {
+				KubernetesResourceCache.Set(string(uid), "1", cache.NoExpiration)
+				SkipKubernetesResource(uid, "2", K8sPod)
+			},
+		},
+		"sent manifest": {
+			cache: KubernetesManifestCache(),
+			add:   func(uid types.UID) { SetManifestSent("pods", uid, "1") },
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			tt.cache.Flush()
+			t.Cleanup(tt.cache.Flush)
+
+			before := time.Now()
+			for i := range resources {
+				tt.add(types.UID(strconv.Itoa(i)))
+			}
+			after := time.Now()
+
+			items := tt.cache.Items()
+			assert.Len(t, items, resources)
+			expirations := map[int64]struct{}{}
+			for _, item := range items {
+				assert.GreaterOrEqual(t, item.Expiration, before.Add(3*time.Minute).UnixNano())
+				assert.Less(t, item.Expiration, after.Add(3*time.Minute+30*time.Second).UnixNano())
+				expirations[item.Expiration/int64(time.Second)] = struct{}{}
+			}
+			assert.Greater(t, len(expirations), 5, "the expirations should be spread")
+		})
+	}
 }
