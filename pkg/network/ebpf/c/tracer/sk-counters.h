@@ -108,10 +108,12 @@ static __always_inline __u64 sk_counters_recv_mode() {
 // (< 2^31): bytes_acked lags the application's writes by the unacked + unsent data, and bytes_received
 // leads its reads by the unread data. The result is the value congruent to d32 mod 2^32 that is nearest
 // to ref.
+// The nearest value can be negative, by a few bytes, when a baseline was read in a race with softirq (the poll
+// iterator doesn't take the socket lock): that is 0, not d32, which would report about 4 GiB.
 static __always_inline __u64 sk_counters_unwrap(__u32 d32, __u64 ref) {
     __u64 half = 1ULL << 31;
     if (ref + half < d32) {
-        return d32;
+        return 0;
     }
     __u64 k = (ref + half - d32) >> 32;
     return ((__u64)d32) + (k << 32);
