@@ -77,8 +77,8 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 						{
 							OID:                  "1.2.3.2.0",
 							Name:                 "fallbackCPU",
-							ExtractValue:         "(\\d+)%",
-							ExtractValueCompiled: regexp.MustCompile("(\\d+)%"),
+							ExtractValue:         `(\d+)%`,
+							ExtractValueCompiled: regexp.MustCompile(`(\d+)%`),
 							ScaleFactor:          2,
 							MetricType:           profiledefinition.ProfileMetricTypeGauge,
 						},
@@ -119,9 +119,9 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 						{OID: "1.2.3.1.0"},
 						{
 							OID:                  "1.2.3.2.0",
-							MatchPattern:         "val=(\\d+)",
+							MatchPattern:         `val=(\d+)`,
 							MatchValue:           "$1",
-							MatchPatternCompiled: regexp.MustCompile("val=(\\d+)"),
+							MatchPatternCompiled: regexp.MustCompile(`val=(\d+)`),
 						},
 					},
 				},
@@ -785,7 +785,7 @@ func TestSelectRolloverSafe_StatefulContinuityAndReboots(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, uint32WrapPeriod+2000, val)
 
-		val, ok = selectUptimeForTest(&valuestore.ResultValueStore{
+		_, ok = selectUptimeForTest(&valuestore.ResultValueStore{
 			ScalarValues: valuestore.ScalarResultValuesType{
 				testSnmpEngineTimeOID: {Value: float64(6)},
 			},
