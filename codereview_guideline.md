@@ -93,6 +93,12 @@ Components initialize in stages — some dependencies may not be ready when othe
 start. Functions exposed to UIs or APIs should return safe defaults when a
 dependency is unavailable, not propagate errors or panic.
 
+### FedRAMP significant changes
+Check the PR against the criteria in the "FedRAMP significant changes" section of `AGENTS.md`
+(cryptography, authentication, data flows, new third-party services or technologies). If it meets
+them and its description doesn't link a FEDRAMP ticket, raise it as a blocking point. When it is
+unclear whether the PR meets them, ask the author instead.
+
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
