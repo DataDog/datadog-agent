@@ -111,7 +111,7 @@ func main() {
 	var p *plan.Plan
 	switch bin.Arch {
 	case elf.EM_X86_64:
-		p, err = plan.AMD64(f.Addr, f.Code)
+		p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints)
 	case elf.EM_AARCH64:
 		p, err = plan.ARM64(f.Addr, f.Code)
 	default:
@@ -121,6 +121,11 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("patch site %#x len %d orig % x", p.Site, p.Len, p.Orig)
+	for _, r := range f.UnsafePoints {
+		if r.Start < p.Site+uint64(p.Len)+16 {
+			log.Printf("  unsafe-point table: [%#x, %#x) = %d", r.Start, r.End, r.Value)
+		}
+	}
 
 	c, err := proto.Open(*pid, 5*time.Second)
 	if err != nil {

@@ -8,6 +8,8 @@ import (
 	"fmt"
 
 	"golang.org/x/arch/x86/x86asm"
+
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/binfo"
 )
 
 // Plan is a patch site and the instructions displaced by the patch.
@@ -27,7 +29,8 @@ type Plan struct {
 //
 // The region is the prologue's stack-bound check, "CMPQ SP|R12,
 // 16(R14); JLS morestack". The compiler marks the JLS (and everything up to
-// the end of the prologue) as an async-preemption unsafe point, so no
+// the end of the prologue) as an async-preemption unsafe point, which the
+// plan verifies against the function's PCDATA_UnsafePoint table, so no
 // goroutine can be parked with a saved PC inside the region, and the region
 // contains no call, so no return address points into it. The PC at the CMP
 // itself (a possible preemption point, and the target of the morestack
@@ -37,7 +40,7 @@ type Plan struct {
 //
 // The trampoline runs the relocated check before the probe, so a call that
 // goes through morestack and restarts at the entry fires the probe once.
-func AMD64(addr uint64, code []byte) (*Plan, error) {
+func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange) (*Plan, error) {
 	type insn struct {
 		off  int
 		inst x86asm.Inst
@@ -86,6 +89,9 @@ func AMD64(addr uint64, code []byte) (*Plan, error) {
 		return nil, fmt.Errorf("region is %d bytes, need 5", end-start)
 	}
 	morestack := addr + uint64(end) + uint64(int64(rel))
+	if err := checkInteriorUnsafe(addr+uint64(start), addr+uint64(end), unsafe); err != nil {
+		return nil, err
+	}
 
 	// Reject direct branches into the region's interior. Indirect branches
 	// (jump tables) are not analyzed.
@@ -179,4 +185,25 @@ func (p *Plan) PatchAMD64(tramp uint64) ([]byte, error) {
 		b = append(b, 0xcc)
 	}
 	return b, nil
+}
+
+// checkInteriorUnsafe verifies that no PC strictly inside (start, end) is an
+// async-preemption point: such a PC could be the saved PC of a parked
+// goroutine, which the stop-the-world check cannot see. RestartAtEntry is
+// acceptable because preemption there resumes at the function entry.
+func checkInteriorUnsafe(start, end uint64, ups []binfo.PCRange) error {
+	for pc := start + 1; pc < end; pc++ {
+		v := int32(binfo.UnsafePointSafe)
+		for _, r := range ups {
+			if pc >= r.Start && pc < r.End {
+				v = r.Value
+				break
+			}
+		}
+		if v != binfo.UnsafePointUnsafe && v != binfo.UnsafePointRestartAtEntry {
+			return fmt.Errorf("pc %#x inside the patch region is an async "+
+				"preemption point (PCDATA_UnsafePoint %d)", pc, v)
+		}
+	}
+	return nil
 }

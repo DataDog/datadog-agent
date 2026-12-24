@@ -67,7 +67,12 @@ overwrite with live threads for three reasons:
   everything from the `JLS` through the end of the prologue as an
   async-preemption unsafe point (`StartUnsafePoint` in
   `cmd/internal/obj/x86/obj6.go`). So no goroutine can be parked with a saved
-  PC inside the region.
+  PC inside the region. The agent does not take this on trust: it decodes the
+  function's `PCDATA_UnsafePoint` table from `.gopclntab` and rejects the
+  site unless every PC strictly inside the region is unsafe (or
+  restart-at-entry). On arm64 the patched instruction is itself a safe point,
+  which is fine: the region is one instruction, so it has no interior, and a
+  goroutine parked at it resumes at whichever instruction is there.
 - **No return address points into it.** The region contains no call.
 - **The region start stays valid.** Both the async-preemption PC and the
   morestack path's jump back to the function entry land on the `CMP`, which
@@ -216,8 +221,9 @@ retry-until-clear loop works under load.
   mid-function sites. Mid-function sites need extra work:
   - Relocation of arbitrary instructions: RIP-relative operands, `CALL`s that
     leave return addresses pointing at the trampoline, and so on.
-  - Checking the PCDATA unsafe-point table instead of relying on what the
-    compiler is known to emit.
+  - Choosing sites from the PCDATA unsafe-point table. The table reader
+    exists (it verifies the entry site); mid-function sites would need
+    regions that are entirely unsafe or a single instruction.
   - Jump-table target analysis.
   - Saving flags. amd64 clobbers RFLAGS before it saves them, which is fine
     only because the flags are dead after the prologue's `JLS`.
@@ -228,10 +234,9 @@ retry-until-clear loop works under load.
   - Rejected: nosplit and frameless leaf functions (no stack check) and huge
     frames (more than 4KB, a different sequence). Those would need another
     site choice or the int3 fallback.
-- **The prologue's unsafe-point marking is trusted, not read.** The amd64
-  safety argument relies on the compiler marking the `JLS` as an
-  async-preemption unsafe point. That holds for Go 1.14+ `obj6.go`, but the
-  agent does not read PCDATA from pclntab to verify it.
+- **pclntab layout.** The unsafe-point reader handles the Go 1.20+ 64-bit
+  `.gopclntab` layout only, and takes the text start from `runtime.text` when
+  the header field is left for a relocation (external linking).
 - **Branch-target analysis covers direct branches only.** On amd64, decoding
   stops at the first decode error, which rejects the probe.
 - **Arguments.** Only integer-class register arguments are captured: integers,

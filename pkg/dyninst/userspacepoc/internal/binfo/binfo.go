@@ -45,6 +45,9 @@ type Func struct {
 	Addr   uint64 // Runtime address (bias applied).
 	Code   []byte // Bytes from the file.
 	Params []Param
+	// UnsafePoints is the function's PCDATA_UnsafePoint table, at runtime
+	// addresses.
+	UnsafePoints []PCRange
 }
 
 // Binary is the target's executable.
@@ -210,7 +213,18 @@ func (b *Binary) LookupFunc(name string) (*Func, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params}, nil
+	ups, err := unsafePoints(b.f, sym.Value)
+	if err != nil {
+		return nil, fmt.Errorf("unsafe points: %w", err)
+	}
+	for i := range ups {
+		ups[i].Start += b.Bias
+		if ups[i].End != ^uint64(0) {
+			ups[i].End += b.Bias
+		}
+	}
+	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params,
+		UnsafePoints: ups}, nil
 }
 
 func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
