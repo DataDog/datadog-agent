@@ -113,6 +113,8 @@ type Check struct {
 	sqlTraceRunsCount                       int
 	sqlSubstringLength                      int
 	connectedToPdb                          bool
+	procedureMetadataCache                  *cache.Cache
+	procedureCursorMetricsPrevious          map[procedureCursorKey]procedureCursorMetric
 	fqtEmitted                              *cache.Cache
 	planEmitted                             *cache.Cache
 	previousPGAOverAllocationCount          pgaOverAllocationCount
