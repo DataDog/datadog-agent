@@ -9,9 +9,12 @@ package os
 // See platforms.go for the AMIs used for each OS
 var (
 	UbuntuDefault = Ubuntu2204
-	Ubuntu2404    = NewDescriptor(Ubuntu, "24-04")
-	Ubuntu2204    = NewDescriptor(Ubuntu, "22-04")
-	Ubuntu2004    = NewDescriptor(Ubuntu, "20-04")
+	// Ubuntu2604 has no prebaked AMI in platforms.json yet, so AWS runs fail
+	// with "version '26-04' not found" until ami-builder builds one
+	Ubuntu2604 = NewDescriptor(Ubuntu, "26-04")
+	Ubuntu2404 = NewDescriptor(Ubuntu, "24-04")
+	Ubuntu2204 = NewDescriptor(Ubuntu, "22-04")
+	Ubuntu2004 = NewDescriptor(Ubuntu, "20-04")
 
 	UbuntuKindDefault = Ubuntu2404Kind
 	Ubuntu2404Kind    = NewDescriptor(Ubuntu, "24-04-kind")
