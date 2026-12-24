@@ -76,7 +76,7 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 		wantReport bool
 	}{
 		{"metadata enabled", true, true, true, true, true},
-		{"AAS disabled by default", false, true, true, true, false},
+		{"AAS explicitly disabled", false, true, true, true, false},
 		{"extension defaults", true, false, true, true, false},
 		{"inventory disabled", true, true, false, true, false},
 		{"missing identity", true, true, true, false, false},
@@ -100,8 +100,8 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 					"env":                               "staging",
 					"site":                              "datad0g.com",
 				}
-				if tc.aas {
-					settings["serverless.aas_extension_metadata_enabled"] = true
+				if !tc.aas {
+					settings["serverless.aas_extension_metadata_enabled"] = false
 				}
 				conf := config.NewMockWithOverrides(t, settings)
 				s := &recordingSerializer{}
