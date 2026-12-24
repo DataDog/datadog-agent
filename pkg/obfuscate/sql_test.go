@@ -3321,6 +3321,51 @@ func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 	}
 }
 
+func TestCommentBeforeDoubleQuotedValue(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{
+			"plain",
+			`UPDATE users SET password = "hunter2" WHERE id = 1`,
+			`UPDATE users SET password = ? WHERE id = ?`,
+		},
+		{
+			"block comment",
+			`UPDATE users SET password = /* rotated */ "hunter2" WHERE id = 1`,
+			`UPDATE users SET password = ? WHERE id = ?`,
+		},
+		{
+			"empty block comment",
+			`UPDATE users SET token = /**/"hunter2" WHERE id = 1`,
+			`UPDATE users SET token = ? WHERE id = ?`,
+		},
+		{
+			"two comments",
+			`UPDATE users SET token = /* a */ /* b */ "hunter2" WHERE id = 1`,
+			`UPDATE users SET token = ? WHERE id = ?`,
+		},
+		{
+			"single quoted is already replaced",
+			`UPDATE users SET password = /* rotated */ 'hunter2' WHERE id = 1`,
+			`UPDATE users SET password = ? WHERE id = ?`,
+		},
+		{
+			"other statement",
+			`DELETE FROM users WHERE token = /* rotated */ "hunter2"`,
+			`DELETE FROM users WHERE token = ?`,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			oq, err := NewObfuscator(Config{}).ObfuscateSQLString(c.query)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, oq.Query)
+		})
+	}
+}
+
 func TestLiteralEscapesCommentLeak(t *testing.T) {
 	for _, c := range []struct {
 		initial bool

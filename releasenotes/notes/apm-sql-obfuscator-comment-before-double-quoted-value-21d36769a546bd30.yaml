@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix the legacy SQL obfuscator leaking a double-quoted value assigned
+    with ``=`` when a comment sits between the ``=`` and the value, such as
+    ``password = /* rotated */ "hunter2"``.

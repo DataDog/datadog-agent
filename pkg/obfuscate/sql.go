@@ -434,6 +434,11 @@ func attemptObfuscation(tokenizer *SQLTokenizer) (*ObfuscatedQuery, error) {
 		if token, buff, err = metadata.Filter(token, lastToken, buff); err != nil {
 			return nil, err
 		}
+		if token == Comment && lastToken == '=' {
+			// keep lastToken so that a double-quoted value after the comment
+			// is still replaced by replaceFilter.
+			continue
+		}
 		if token, buff, err = discard.Filter(token, lastToken, buff); err != nil {
 			return nil, err
 		}
