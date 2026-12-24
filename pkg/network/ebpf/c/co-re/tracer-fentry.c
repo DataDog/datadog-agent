@@ -246,6 +246,10 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
+    // Remove the connection's entry (or tcp_done's claim marker) before any early return, so it doesn't
+    // stay in the map until the userspace cleaner expires it.
+    tcp_ongoing_connect_state_t ongoing = remove_tcp_ongoing_connect(&skp_conn);
+
     // With socket counters, the connection is keyed by the pid that connected or accepted it, not the
     // pid closing it, and its final counters are written before the flush. One that was never tracked
     // is tracked now, with its lifetime counters and the closing pid.
@@ -257,7 +261,7 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     bool tracked = sk_counters_close(sk, &t);
 
     // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
-    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
+    if (ongoing != TCP_ONGOING_CONNECT_DONE) {
         handle_tcp_failure_btf(sk, &t);
     }
 
