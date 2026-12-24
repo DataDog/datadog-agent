@@ -19,6 +19,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/api"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
@@ -65,6 +66,7 @@ type component struct {
 	mu    sync.RWMutex
 	state rcx509client.State
 
+	cfg       cfgcomp.Component
 	logger    log.Component
 	factory   rcx509client.ClientFactory
 	config    rcx509client.ClientConfig
@@ -76,6 +78,7 @@ type component struct {
 	client     rcx509client.Client
 	clientDone chan struct{}
 
+	reconcileCh    chan struct{}
 	stopSupervisor context.CancelFunc
 	supervisorDone chan struct{}
 }
@@ -109,10 +112,20 @@ func New(deps Dependencies) Provides {
 		return Provides{Comp: comp}
 	}
 
+	comp.cfg = deps.Config
 	comp.factory = deps.Factory
 	comp.config = clientConfig
 	comp.orgStatus = rcService.GetOrgStatus
+	comp.reconcileCh = make(chan struct{}, 1)
 	comp.state = rcx509client.StateInitialized
+	deps.Config.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
+		if setting == "api_key" || setting == "remote_configuration.api_key" {
+			select {
+			case comp.reconcileCh <- struct{}{}:
+			default:
+			}
+		}
+	})
 	deps.Lifecycle.Append(compdef.Hook{
 		OnStart: comp.start,
 		OnStop:  comp.stop,
@@ -120,15 +133,16 @@ func New(deps Dependencies) Provides {
 	return Provides{Comp: comp}
 }
 
-func buildClientConfig(cfg cfgcomp.Component) (rcx509client.ClientConfig, error) {
-	// TODO: the API key is read once here, so a rotated key only applies after
-	// an Agent restart. The Remote Config service follows rotation through
-	// cfg.OnUpdate; do the same once the client can be reconfigured.
+func resolveAPIKey(cfg cfgcomp.Component) string {
 	apiKey := cfg.GetString("api_key")
 	if cfg.IsConfigured("remote_configuration.api_key") {
 		apiKey = cfg.GetString("remote_configuration.api_key")
 	}
-	apiKey = configutils.SanitizeAPIKey(apiKey)
+	return configutils.SanitizeAPIKey(apiKey)
+}
+
+func buildClientConfig(cfg cfgcomp.Component) (rcx509client.ClientConfig, error) {
+	apiKey := resolveAPIKey(cfg)
 
 	baseRawURL := configutils.GetMainEndpoint(cfg, "https://config.", "remote_configuration.rc_dd_url")
 	baseURL, err := url.Parse(baseRawURL)
@@ -212,19 +226,37 @@ func (c *component) supervise(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-c.reconcileCh:
 		}
 	}
 }
 
 // reconcile starts a client if the org status allows one and none is running,
-// and closes the running client if it no longer does. The org status is
-// unknown (nil) until the Remote Config service's first successful poll.
+// restarts it if the effective API key changed, and closes the running client
+// if org status no longer allows it. The org status is unknown (nil) until the
+// Remote Config service's first successful poll.
 func (c *component) reconcile() {
 	status := c.orgStatus()
 	allowed := status != nil && status.Enabled && status.Authorized
+	apiKey := resolveAPIKey(c.cfg)
+	apiKeyChanged := apiKey != c.config.APIKey
+	if apiKeyChanged {
+		c.config.APIKey = apiKey
+	}
 
 	switch {
 	case allowed && c.client == nil:
+		c.startClient()
+	case allowed && c.client != nil && apiKeyChanged:
+		c.logger.Info("remote config x509 client restarting: API key changed")
+		if !c.setStateUnlessStopping(rcx509client.StateInitialized) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		if err := c.closeClient(ctx); err != nil {
+			c.logger.Warnf("remote config x509 client did not close cleanly: %v", err)
+		}
 		c.startClient()
 	case !allowed && c.client != nil:
 		c.logger.Info("remote config x509 client stopping: remote config is not enabled for this organization or API key")

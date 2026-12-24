@@ -21,6 +21,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -425,4 +426,50 @@ func TestOldClientDoesNotFailItsReplacement(t *testing.T) {
 	require.Equal(t, rcx509client.StateRunning, comp.State())
 
 	require.NoError(t, comp.closeClient(context.Background()))
+}
+
+// TestFollowsAPIKeyRotation verifies rotating api_key restarts the client with
+// the new key, and that an overridden remote_configuration.api_key ignores
+// api_key changes until the override itself rotates.
+func TestFollowsAPIKeyRotation(t *testing.T) {
+	type created struct {
+		client *fakeClient
+		apiKey string
+	}
+	createdCh := make(chan created, 4)
+	deps, lifecycle := newDependencies(t, map[string]interface{}{
+		enabledSetting: true,
+		"api_key":      "initial-key",
+	}, func(cfg rcx509client.ClientConfig) (rcx509client.Client, error) {
+		c := newFakeClient()
+		createdCh <- created{client: c, apiKey: cfg.APIKey}
+		return c, nil
+	})
+	provided := New(deps)
+	require.NoError(t, lifecycle.Start(context.Background()))
+
+	first := <-createdCh
+	waitStarted(t, first.client)
+	require.Equal(t, "initial-key", first.apiKey)
+
+	// Rotating api_key closes the old client and starts a new one with the rotated key.
+	deps.Config.Set("api_key", "  rotated-key\n", model.SourceAgentRuntime)
+	second := <-createdCh
+	waitStarted(t, second.client)
+	<-first.client.stop
+	require.Equal(t, "rotated-key", second.apiKey)
+	require.Equal(t, rcx509client.StateRunning, provided.Comp.State())
+
+	// Setting remote_configuration.api_key overrides api_key and restarts the client.
+	deps.Config.Set("remote_configuration.api_key", "rc-override-key", model.SourceAgentRuntime)
+	third := <-createdCh
+	waitStarted(t, third.client)
+	<-second.client.stop
+	require.Equal(t, "rc-override-key", third.apiKey)
+
+	// Rotating api_key while remote_configuration.api_key is configured does not restart.
+	deps.Config.Set("api_key", "ignored-key", model.SourceAgentRuntime)
+	require.NoError(t, lifecycle.Stop(context.Background()))
+	require.Empty(t, createdCh)
+	require.Equal(t, rcx509client.StateStopped, provided.Comp.State())
 }
