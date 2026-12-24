@@ -9,6 +9,7 @@ Use this directory to find a subject without choosing a document type first. Eac
 | Configuration schemas and settings | [Schema overview and learning path](impl/framework/config/index.md), including declarations, validation, generated output, keywords, and commands. |
 | DogStatsD | [Implementation internals](impl/subsystem/telemetry/dogstatsd.md). |
 | Log processing | [OTTL processing rules](impl/subsystem/telemetry/log/ottl.md) and [experiment and benchmarks](impl/subsystem/telemetry/log/ottl-experiment.md). |
+| Agent health issues | [Classify a health issue's reporting path](impl/subsystem/health/classify-reporting-path.md). |
 | JMX integrations | [Run checks with JMXFetch](impl/check/jmxfetch.md). |
 | Go modules | [Add nested modules](impl/platform/go-module/add.md). |
 | Development environments | [Required setup](dev/env/setup/required.md), [environment usage](dev/env/dev/usage.md), and [lab environments](dev/env/lab/index.md). |
