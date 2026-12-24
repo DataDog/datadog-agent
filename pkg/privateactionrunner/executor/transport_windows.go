@@ -48,7 +48,7 @@ var broadSIDs = map[string]string{
 }
 
 // agentAccountSID resolves the datadogagent service account, which dd-procmgrd
-// also runs par-control and the executor as. Replaced in tests.
+// also runs par-control as. The executor runs as LocalSystem. Replaced in tests.
 var agentAccountSID = winutil.GetDDAgentUserSID
 
 // Listen creates the executor's named pipe with pipeSecurityDescriptorTemplate.

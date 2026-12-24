@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
 };
 
-/// Extended `STARTUPINFO` used by `CreateProcessW` / `CreateProcessAsUserW`.
+/// Extended `STARTUPINFO` used by Windows process creation APIs.
 ///
 /// `STARTUPINFOEX` carries extra create-time attributes (which HANDLEs to inherit,
 /// which job object to join). Attribute pointers must remain
@@ -30,6 +30,11 @@ pub(crate) struct StartupInfoEx {
 }
 
 impl StartupInfoEx {
+    /// Job membership without handle inheritance, required by the sandbox API.
+    pub(crate) fn with_job(job: HANDLE) -> Result<Self> {
+        Self::with_optional_handles_and_job(None, job)
+    }
+
     /// Builds startup info with stdio inheritance and job membership at create time.
     pub(crate) fn with_stdio_and_job(
         stdin: HANDLE,
@@ -49,13 +54,18 @@ impl StartupInfoEx {
     /// Explicit inheritance without standard-slot assignment, used by the
     /// detached helper. The job itself is deliberately non-inheritable.
     pub(crate) fn with_handles_and_job(handles: Vec<HANDLE>, job: HANDLE) -> Result<Self> {
-        const ATTRIBUTE_COUNT: u32 = 2;
+        Self::with_optional_handles_and_job(Some(handles), job)
+    }
+
+    fn with_optional_handles_and_job(handles: Option<Vec<HANDLE>>, job: HANDLE) -> Result<Self> {
+        let inherit_handles = handles.is_some();
+        let attribute_count = 1 + u32::from(inherit_handles);
         let mut attribute_list_size = 0usize;
         // Call with a null attribute list to retrieve its size and allocate once.
         unsafe {
             InitializeProcThreadAttributeList(
                 ptr::null_mut(),
-                ATTRIBUTE_COUNT,
+                attribute_count,
                 0,
                 &mut attribute_list_size,
             );
@@ -73,7 +83,7 @@ impl StartupInfoEx {
         let ok = unsafe {
             InitializeProcThreadAttributeList(
                 attribute_list,
-                ATTRIBUTE_COUNT,
+                attribute_count,
                 0,
                 &mut attribute_list_size,
             )
@@ -88,12 +98,14 @@ impl StartupInfoEx {
         let mut startup = Self {
             siex: new_siex(attribute_list),
             attribute_list_storage,
-            stdio_handles: handles,
+            stdio_handles: handles.unwrap_or_default(),
             job_handles: Box::new([job]),
         };
         // JOB_LIST before HANDLE_LIST: assign supervision job before restricting inheritance.
         startup.attach_job_list()?;
-        startup.attach_stdio_handle_list()?;
+        if inherit_handles {
+            startup.attach_stdio_handle_list()?;
+        }
         Ok(startup)
     }
 

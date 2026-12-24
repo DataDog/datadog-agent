@@ -104,6 +104,11 @@ pub(crate) fn env_vars_to_wide_block(vars: &HashMap<String, String>) -> WideEnvB
         block.extend(std::ffi::OsStr::new(&kv).encode_wide());
         block.push(0);
     }
+    // Even an empty environment needs two terminators. The sandbox API rejects
+    // a block without both, and may otherwise read beyond its allocation.
+    if block.is_empty() {
+        block.push(0);
+    }
     block.push(0);
     WideEnvBlock::new(block)
 }
@@ -142,6 +147,12 @@ fn windows_command_line_arg(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_environment_is_double_null_terminated() {
+        let environment = env_vars_to_wide_block(&HashMap::new());
+        assert_eq!(environment.as_wide_slice(), &[0, 0]);
+    }
 
     #[test]
     fn command_line_preserves_args_without_spaces() {

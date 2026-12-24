@@ -25,7 +25,7 @@ var testPipeCounter atomic.Uint64
 // so the executor's transport listens on a named pipe rather than a filesystem socket.
 //
 // Test hosts have no installed Agent, so the pipe's Agent account is the test
-// user, standing in for the shared identity of par-control and the executor.
+// user, standing in for par-control's identity. The executor normally runs as LocalSystem.
 func testListenAddr(t *testing.T) string {
 	t.Helper()
 	useAgentAccount(t, winutil.GetSidFromUser)
