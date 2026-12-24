@@ -52,7 +52,7 @@ func (f *MetadataField) IsEmpty() bool {
 	if f == nil {
 		return true
 	}
-	return f.Symbol == SymbolConfig{} && len(f.Symbols) == 0 && f.Value == ""
+	return f.Symbol.IsEmpty() && len(f.Symbols) == 0 && f.Value == ""
 
 }
 

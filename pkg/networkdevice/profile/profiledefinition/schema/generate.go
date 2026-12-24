@@ -40,12 +40,16 @@ func Reflect(v any) *jsonschema.Schema {
 			if !isListMap(t) {
 				return nil
 			}
-			listMaps[t.Name()] = listMapSchema(t)
+			listMaps[t.Name()] = listMapSchema(t, listMaps)
 			return &jsonschema.Schema{Ref: "#/$defs/" + t.Name()}
 		},
 	}
 	schema := reflector.Reflect(v)
-	maps.Copy(schema.Definitions, listMaps)
+	for k, def := range listMaps {
+		if _, exists := schema.Definitions[k]; !exists {
+			schema.Definitions[k] = def
+		}
+	}
 	return schema
 }
 
@@ -56,22 +60,23 @@ func isListMap(t reflect.Type) bool {
 }
 
 // listMapSchema is needed to customize jsonschema to match []MapItem[T] used in json format
-func listMapSchema(t reflect.Type) *jsonschema.Schema {
+func listMapSchema(t reflect.Type, extraDefs jsonschema.Definitions) *jsonschema.Schema {
 	item := reflect.StructOf([]reflect.StructField{
 		{Name: "Key", Type: reflect.TypeFor[string](), Tag: `json:"key"`},
 		{Name: "Value", Type: t.Elem(), Tag: `json:"value"`},
 	})
 	reflector := jsonschema.Reflector{
 		AllowAdditionalProperties: false,
-		DoNotReference:            true,
 		Mapper: func(t reflect.Type) *jsonschema.Schema {
 			if !isListMap(t) {
 				return nil
 			}
-			return listMapSchema(t)
+			return listMapSchema(t, extraDefs)
 		},
 	}
 	schema := reflector.ReflectFromType(reflect.SliceOf(item))
+	maps.Copy(extraDefs, schema.Definitions)
+	schema.Definitions = nil
 	// don't need version because this is a child of a versioned schema.
 	schema.Version = ""
 	return schema

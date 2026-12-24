@@ -15,8 +15,14 @@ func splitOIDs(metrics []MetricsConfig, globalTags []MetricTagConfig, metadata M
 	// and their symbols and tags are both expected to be columns.
 	for _, metric := range metrics {
 		scalars[metric.Symbol.OID] = true
+		for _, candidate := range metric.Symbol.Candidates {
+			scalars[candidate.OID] = true
+		}
 		for _, symbolConfig := range metric.Symbols {
 			columns[symbolConfig.OID] = true
+			for _, candidate := range symbolConfig.Candidates {
+				columns[candidate.OID] = true
+			}
 		}
 		for _, metricTag := range metric.MetricTags {
 			columns[metricTag.Symbol.OID] = true
