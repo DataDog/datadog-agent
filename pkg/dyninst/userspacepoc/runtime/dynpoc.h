@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 9
+#define DYNPOC_VERSION 10
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -23,6 +23,14 @@
 #define DYNPOC_MAX_FX_STORES 8
 #define DYNPOC_MAX_SITES 64
 #define DYNPOC_SITE_MAX_LEN 16
+#define DYNPOC_MAX_RETIRED 1024
+// DYNPOC_OP_PATCH arg flag: data holds the expected live bytes after the
+// new ones.
+#define DYNPOC_PATCH_EXPECT 1u
+// A stub passes its probe's slot index in the low DYNPOC_PROBE_ID_BITS bits
+// of the probe id and the slot's generation (dynpoc_probe.gen) above them.
+#define DYNPOC_PROBE_ID_BITS 6
+#define DYNPOC_PROBE_GEN_MASK 0x3ffu
 // Capacities of the byte rings that stand in for the dyninst program's
 // BPF_MAP_TYPE_RINGBUF maps (out_ringbuf and drop_notify_ringbuf). They
 // match the capacities those maps declare.
@@ -165,6 +173,27 @@ struct dynpoc_probe {
   uint64_t last_addr; // Faulting address (si_addr), if any.
   uint32_t test_inject; // enum dynpoc_test_inject.
   uint32_t test_every;
+
+  // Incremented (modulo DYNPOC_PROBE_GEN_MASK + 1) each time the agent
+  // gives the slot to a new probe. A run whose probe id carries another
+  // generation comes from the stub of an earlier probe, entered before its
+  // site was restored: the handler skips it.
+  uint32_t gen;
+  uint32_t pad_gen;
+};
+
+// The fault-handling metadata of a probe slot the agent reassigned
+// (dynpoc_probe.reloc_* and trap_*). Stubs are never unmapped, so a thread
+// can still be in an earlier probe's stub after its site was restored; the
+// runtime's signal handlers consult these entries too. Written by the agent:
+// it clears reloc_pc and trap_pc before changing an entry and sets them
+// last.
+struct dynpoc_remap {
+  uint64_t reloc_pc;
+  uint64_t orig_pc;
+  uint64_t reloc_len;
+  uint64_t trap_pc;
+  uint64_t trap_stub;
 };
 
 // A site of program text the runtime patched, with the bytes it replaced.
@@ -245,6 +274,8 @@ struct dynpoc_shm {
   uint64_t off_g_stack_hi;
   uint64_t off_g_goid;
   uint64_t off_m_procid; // Thread id of the M; 0 if unknown.
+  uint64_t off_g_stack_lo;
+  uint64_t off_m_curg; // 0 if unknown.
 
   // Command mailbox. The agent fills cmd, then increments cmd_seq; the
   // runtime executes it and stores ack_seq = cmd_seq.
@@ -279,6 +310,16 @@ struct dynpoc_shm {
   uint64_t stat_sites_restored;       // Sites restored by OP_RESET or lease.
   uint64_t stat_copy_faults;          // Guarded reads of a bad address.
   uint64_t stat_trap_hits;            // int3 sites sent to their stubs.
+  uint64_t stat_retry_stack;   // A saved PC inside the region on a stack.
+  uint64_t stat_stw_busy;      // A thread that cannot take the stop signal.
+  uint64_t stat_text_rx_failures; // Text left writable after a write.
+  uint64_t stat_text_torn;     // A failed write that could not be undone.
+  uint64_t stat_text_stale;    // A patch whose expected bytes were not live.
+  // Probe hits the trampoline skipped: no g or m, on the signal stack or
+  // another system goroutine, or on g0 without enough stack left.
+  uint64_t stat_skip_no_g;
+  uint64_t stat_skip_not_curg;
+  uint64_t stat_skip_g0_low;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the
@@ -300,6 +341,10 @@ struct dynpoc_shm {
 
   struct dynpoc_cmd cmd;
   struct dynpoc_probe probes[DYNPOC_MAX_PROBES];
+  // Ring of reassigned slots' metadata; the agent writes entry
+  // nretired % DYNPOC_MAX_RETIRED, then increments nretired.
+  uint64_t nretired;
+  struct dynpoc_remap retired[DYNPOC_MAX_RETIRED];
 
   struct dynpoc_bring out_ring;
   struct dynpoc_bring drop_ring;

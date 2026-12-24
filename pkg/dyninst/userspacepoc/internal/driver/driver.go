@@ -307,22 +307,43 @@ func Open(pid int, timeout time.Duration) (*proto.Client, error) {
 	return c, nil
 }
 
+// stubSpace is the trampoline space each attach point's stub gets.
+const stubSpace = 256
+
 // Attach loads cp's program into the runtime behind c and patches its
-// attach points.
-func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
+// attach points. If it fails, it restores the sites it patched; if that
+// fails too, it returns the session along with the error, and the caller
+// must Detach it.
+func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr error) {
 	s := c.S
 	bin, np := cp.Bin, cp.Native
 	amd64 := bin.Arch == elf.EM_X86_64
+	if n := len(np.AttachPoints); n > proto.MaxProbes {
+		return nil, fmt.Errorf("%d attach points; the runtime has room for %d",
+			n, proto.MaxProbes)
+	}
 	t0 := time.Now()
 	ses := &Session{C: c, stopLease: func() {}}
 	if opts.Lease > 0 {
 		ses.stopLease = c.StartLease(opts.Lease)
 	}
+	var patched []int
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if err := ses.unpatch(patched); err != nil {
+			retErr = fmt.Errorf("%w; restoring the patched sites: %v", retErr, err)
+			return
+		}
+		ses.stopLease()
+	}()
 	s.FaultLimit = opts.FaultLimit
 	s.RunBudgetNs = uint64(opts.RunBudget)
 	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
 	s.OffGSchedSP, s.OffGStackHi = bin.Offsets.GSchedSP, bin.Offsets.GStackHi
 	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
+	s.OffGStackLo, s.OffMCurg = bin.Offsets.GStackLo, bin.Offsets.MCurg
 	if _, err := c.Do(proto.OpConfig, 0, 0, 0, 0, nil); err != nil {
 		return nil, err
 	}
@@ -413,7 +434,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d), "+
 			"prologue effects %+v", fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr, *fx)
 		pr := &s.Probes[i]
-		*pr = proto.Probe{}
+		gen := resetProbe(s, pr)
 		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
 		pr.Mode = proto.ModeDyninst
 		pr.Cookie = ap.Cookie
@@ -428,21 +449,25 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		for j, st := range fx.Stores {
 			pr.Stores[j] = proto.FXStore{SPOff: st.SPOff, Reg: uint32(st.Reg)}
 		}
-		tramp, err := c.Do(proto.OpAllocNear, p.Site, 4096, 0, 0, nil)
+		tramp, err := c.Do(proto.OpAllocNear, p.Site, stubSpace, 0, 0, nil)
 		if err != nil {
 			return nil, err
 		}
 		var stub, patch []byte
+		id := uint32(i) | gen<<proto.ProbeIDBits
 		if amd64 {
-			stub, err = p.StubAMD64(tramp, s.CommonAddr, uint32(i))
+			stub, err = p.StubAMD64(tramp, s.CommonAddr, id)
 			if err == nil {
 				patch, err = p.PatchAMD64(tramp)
 			}
 		} else {
-			stub, err = p.StubARM64(tramp, s.CommonAddr, uint32(i))
+			stub, err = p.StubARM64(tramp, s.CommonAddr, id)
 			if err == nil {
 				patch, err = p.PatchARM64(tramp)
 			}
+		}
+		if err == nil && len(stub) > stubSpace {
+			err = fmt.Errorf("stub of %d bytes", len(stub))
 		}
 		if err != nil {
 			return nil, err
@@ -472,14 +497,14 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 	// are patched would hold one of its goroutine's few in-progress call
 	// slots for good.
 	for _, entries := range []bool{false, true} {
-		for _, st := range ses.sites {
+		for i, st := range ses.sites {
 			if st.entry != entries {
 				continue
 			}
-			if _, err := c.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
-				st.p.Site+uint64(st.p.Len), st.patch); err != nil {
-				return nil, err
+			if err := patchSite(c, st.p, st.patch, st.p.Orig); err != nil {
+				return nil, fmt.Errorf("patching %#x: %w", st.p.Site, err)
 			}
+			patched = append(patched, i)
 		}
 	}
 	ses.Times.Mark("patch", &t0)
@@ -501,13 +526,64 @@ func (ses *Session) UnpatchDisabled() error {
 		log.Printf("probe %d disabled by the runtime after %d aborted runs "+
 			"(last: signal %d at pc %#x, address %#x): unpatching", i,
 			atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
-		if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
-			st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
+		if err := patchSite(ses.C, st.p, st.p.Orig, st.patch); err != nil {
 			return err
 		}
 		ses.unpatched[i] = true
 	}
 	return nil
+}
+
+// patchSite writes b over p's site, provided the live bytes are expect (or
+// already b).
+func patchSite(c *proto.Client, p *plan.Plan, b, expect []byte) error {
+	_, err := c.Do(proto.OpPatch, p.Site, proto.PatchExpect, p.Site,
+		p.Site+uint64(p.Len), append(slices.Clip(b), expect...))
+	return err
+}
+
+// unpatch restores the sites of ses.sites at the indexes idx, those of
+// entry probes first, so that calls in progress still get their returns
+// while the other sites are restored.
+func (ses *Session) unpatch(idx []int) error {
+	for _, entries := range []bool{true, false} {
+		for _, i := range idx {
+			st := ses.sites[i]
+			if ses.unpatched[i] || st.entry != entries {
+				continue
+			}
+			atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0)
+			if err := patchSite(ses.C, st.p, st.p.Orig, st.patch); err != nil {
+				return err
+			}
+			ses.unpatched[i] = true
+		}
+	}
+	return nil
+}
+
+// resetProbe prepares the slot pr for a new probe and returns the slot's
+// new generation. The slot's fault-handling metadata moves to the runtime's
+// ring of retired entries first: a thread can still be in the previous
+// probe's stub.
+func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
+	atomic.StoreUint64(&pr.Enabled, 0)
+	if reloc, trap := atomic.LoadUint64(&pr.RelocPC), atomic.LoadUint64(&pr.TrapPC); reloc != 0 || trap != 0 {
+		n := atomic.LoadUint64(&s.NRetired)
+		e := &s.Retired[n%proto.MaxRetired]
+		atomic.StoreUint64(&e.RelocPC, 0)
+		atomic.StoreUint64(&e.TrapPC, 0)
+		e.OrigPC, e.RelocLen, e.TrapStub = pr.OrigPC, pr.RelocLen, pr.TrapStub
+		atomic.StoreUint64(&e.RelocPC, reloc)
+		atomic.StoreUint64(&e.TrapPC, trap)
+		atomic.StoreUint64(&s.NRetired, n+1)
+	}
+	atomic.StoreUint64(&pr.RelocPC, 0)
+	atomic.StoreUint64(&pr.TrapPC, 0)
+	gen := (atomic.LoadUint32(&pr.Gen) + 1) & proto.ProbeGenMask
+	*pr = proto.Probe{}
+	atomic.StoreUint32(&pr.Gen, gen)
+	return gen
 }
 
 // Poll unpatches disabled probes and passes up to max records of the
@@ -533,20 +609,12 @@ func (ses *Session) Detach(fn func([]byte)) error {
 		return err
 	}
 	s := ses.C.S
-	// Entry sites go first, so that calls in progress still get their
-	// returns while the other sites are unpatched.
-	for _, entries := range []bool{true, false} {
-		for i, st := range ses.sites {
-			if ses.unpatched[i] || st.entry != entries {
-				continue
-			}
-			s.Probes[i].Enabled = 0
-			if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
-				st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
-				return err
-			}
-			ses.unpatched[i] = true
-		}
+	all := make([]int, len(ses.sites))
+	for i := range all {
+		all[i] = i
+	}
+	if err := ses.unpatch(all); err != nil {
+		return err
 	}
 	ses.stopLease()
 	time.Sleep(50 * time.Millisecond)

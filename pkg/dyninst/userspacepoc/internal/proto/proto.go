@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -15,7 +16,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 9
+	Version   = 10
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -29,6 +30,9 @@ const (
 	MaxFXStores  = 8
 	MaxSites     = 64
 	SiteMaxLen   = 16
+	MaxRetired   = 1024
+	ProbeIDBits  = 6
+	ProbeGenMask = 0x3ff
 	OutRingCap   = 1 << 23
 	DropRingCap  = 1 << 14
 	BRingBusy    = 1 << 31
@@ -46,6 +50,10 @@ const (
 	OpWrite     = 3
 	OpPatch     = 4
 	OpReset     = 8
+
+	// PatchExpect is the OpPatch arg flag: data holds the expected live
+	// bytes after the new ones.
+	PatchExpect = 1
 
 	ArgInt    = 1
 	ArgString = 2
@@ -115,6 +123,18 @@ type Probe struct {
 	LastAddr   uint64
 	TestInject uint32
 	TestEvery  uint32
+
+	Gen    uint32
+	PadGen uint32
+}
+
+// Remap mirrors struct dynpoc_remap.
+type Remap struct {
+	RelocPC  uint64
+	OrigPC   uint64
+	RelocLen uint64
+	TrapPC   uint64
+	TrapStub uint64
 }
 
 // Site mirrors struct dynpoc_site.
@@ -181,6 +201,8 @@ type Shm struct {
 	OffGStackHi uint64
 	OffGGoid    uint64
 	OffMProcid  uint64
+	OffGStackLo uint64
+	OffMCurg    uint64
 
 	CmdSeq     uint64
 	AckSeq     uint64
@@ -213,6 +235,14 @@ type Shm struct {
 	StatSitesRestored      uint64
 	StatCopyFaults         uint64
 	StatTrapHits           uint64
+	StatRetryStack         uint64
+	StatSTWBusy            uint64
+	StatTextRXFailures     uint64
+	StatTextTorn           uint64
+	StatTextStale          uint64
+	StatSkipNoG            uint64
+	StatSkipNotCurg        uint64
+	StatSkipG0Low          uint64
 
 	FaultLimit  uint64
 	RunBudgetNs uint64
@@ -226,6 +256,9 @@ type Shm struct {
 
 	Cmd    Cmd
 	Probes [MaxProbes]Probe
+
+	NRetired uint64
+	Retired  [MaxRetired]Remap
 
 	OutRing    BRing
 	DropRing   BRing
@@ -249,6 +282,8 @@ type Client struct {
 	mem  []byte
 	S    *Shm
 	tail uint64
+	// last is the sequence number of the last command sent.
+	last uint64
 }
 
 // Open maps /dev/shm/dynpoc.<pid> and waits for the runtime to be ready.
@@ -275,12 +310,19 @@ func Open(pid int, timeout time.Duration) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{mem: mem, S: (*Shm)(unsafe.Pointer(&mem[0]))}
+	c.last = atomic.LoadUint64(&c.S.CmdSeq)
 	for atomic.LoadUint64(&c.S.Magic) != Magic ||
 		atomic.LoadUint64(&c.S.Ready) != 1 {
 		if time.Now().After(deadline) {
 			return nil, errors.New("runtime not ready")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if v := c.S.Version; v != Version {
+		return nil, fmt.Errorf("runtime protocol version %d, agent %d", v, Version)
+	}
+	if a, want := c.S.Arch, hostArch(); a != want {
+		return nil, fmt.Errorf("runtime arch %d, agent %d", a, want)
 	}
 	if c.S.ShmSize != uint64(size) ||
 		c.S.RingOffset != uint64(unsafe.Offsetof(Shm{}.Ring)) {
@@ -294,10 +336,32 @@ func Open(pid int, timeout time.Duration) (*Client, error) {
 	return c, nil
 }
 
+// hostArch is the Arch value of the architecture the agent runs on.
+func hostArch() uint32 {
+	if runtime.GOARCH == "arm64" {
+		return ArchARM64
+	}
+	return ArchAMD64
+}
+
+// cmdTimeout is how long Do waits for the runtime to execute a command.
+const cmdTimeout = 10 * time.Second
+
 // Do executes one command and returns the result address.
+//
+// If the runtime has not acknowledged the previous command (Do timed out
+// on it), Do first waits for that, and fails without touching the mailbox
+// if it still has not: a command overwritten while the runtime executes it
+// would be executed with the new one's bytes. The previous command's
+// result is lost either way, so the caller should reset the runtime
+// (OpReset) before trusting its state again.
 func (c *Client) Do(op uint32, addr, arg, lo, hi uint64, data []byte) (uint64, error) {
 	if len(data) > CmdData {
 		return 0, errors.New("command data too large")
+	}
+	if c.last != 0 && !c.waitAck(c.last, time.Now().Add(cmdTimeout)) {
+		return 0, fmt.Errorf("op %d: the runtime is still executing an "+
+			"earlier command", op)
 	}
 	cmd := &c.S.Cmd
 	cmd.Op = op
@@ -306,17 +370,25 @@ func (c *Client) Do(op uint32, addr, arg, lo, hi uint64, data []byte) (uint64, e
 	copy(cmd.Data[:], data)
 	seq := atomic.LoadUint64(&c.S.CmdSeq) + 1
 	atomic.StoreUint64(&c.S.CmdSeq, seq)
-	deadline := time.Now().Add(10 * time.Second)
-	for atomic.LoadUint64(&c.S.AckSeq) != seq {
-		if time.Now().After(deadline) {
-			return 0, fmt.Errorf("op %d timed out", op)
-		}
-		time.Sleep(20 * time.Microsecond)
+	c.last = seq
+	if !c.waitAck(seq, time.Now().Add(cmdTimeout)) {
+		return 0, fmt.Errorf("op %d timed out", op)
 	}
 	if r := c.S.Result; r < 0 {
 		return 0, fmt.Errorf("op %d: %w", op, syscall.Errno(-r))
 	}
 	return c.S.ResultAddr, nil
+}
+
+// waitAck waits until the runtime acknowledged command seq, or deadline.
+func (c *Client) waitAck(seq uint64, deadline time.Time) bool {
+	for atomic.LoadUint64(&c.S.AckSeq) != seq {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Microsecond)
+	}
+	return true
 }
 
 // Poll calls fn for up to max available events and returns the number
@@ -335,6 +407,10 @@ func (c *Client) Poll(max int, fn func(*Event)) int {
 	}
 	return n
 }
+
+// BadRingRecords counts the times PollRing found a corrupt record header
+// and dropped the rest of the ring.
+var BadRingRecords uint64
 
 // PollRing calls fn with the data of up to max committed records of a byte
 // ring and returns the number consumed. The slice passed to fn is only valid
@@ -355,6 +431,14 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 			break
 		}
 		size := uint64(h &^ BRingDiscard)
+		if size > r.Cap-8 || size > prod-cons-8 || r.Cap&(r.Cap-1) != 0 ||
+			r.Cap > uint64(len(data)) {
+			// A corrupt header: the rest of the ring cannot be framed.
+			atomic.AddUint64(&BadRingRecords, 1)
+			cons = prod
+			atomic.StoreUint64(&r.Cons, cons)
+			break
+		}
 		if h&BRingDiscard != 0 {
 			// Abandoned by an aborted run.
 			cons += 8 + (size+7)&^7

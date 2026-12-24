@@ -19,6 +19,7 @@ import (
 // Offsets are byte offsets inside runtime structures.
 type Offsets struct {
 	GM, MG0, GSchedSP, GStackHi, GGoid, MProcid uint64
+	GStackLo, MCurg                             uint64
 }
 
 // ParamKind classifies a parameter for capture.
@@ -233,6 +234,8 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 	o.GStackHi = must("runtime.g", "stack") + must("runtime.stack", "hi")
 	o.GGoid = must("runtime.g", "goid")
 	o.MProcid = must("runtime.m", "procid")
+	o.GStackLo = must("runtime.g", "stack") + must("runtime.stack", "lo")
+	o.MCurg = must("runtime.m", "curg")
 	return o, errors.Join(errs...)
 }
 

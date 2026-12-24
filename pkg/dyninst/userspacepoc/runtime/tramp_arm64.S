@@ -8,7 +8,15 @@
 //   [sp+16] original x15
 //   [sp+8]  original x17
 //   [sp]    original x16
-// x15, x16 and x17 are therefore free. The body switches to the g0 stack of
+// x15, x16 and x17 are therefore free.
+//
+// The body skips the probe (branching to the resume address at once, with
+// nothing changed) where the handler cannot run safely: with no g or m
+// (code that runs before Go set them up), on a system goroutine other than
+// g0 (gsignal: the signal handlers), or on g0 with less than 8KB
+// of stack below SP (Go only promises about 800). It counts the skips
+// in dynpoc_skips, without atomics (the counts are approximate). Otherwise
+// it switches to the g0 stack of
 // the current M (g is in x28), unless it is on it already, saves x0-x30, NZCV, FPSR, FPCR and q0-q31,
 // calls the C handler, restores, switches back, and branches to the resume
 // address, which reloads x15-x17 and pops the 64 bytes. No instruction
@@ -21,19 +29,62 @@
 	.type dynpoc_common_arm64, %function
 	.p2align 4
 dynpoc_common_arm64:
-	mov x17, sp
+	cbz x28, 8f
 	adrp x15, dynpoc_off_g_m
 	ldr x15, [x15, :lo12:dynpoc_off_g_m]
 	ldr x16, [x28, x15]
+	cbz x16, 8f
+	adrp x15, dynpoc_off_m_curg
+	ldr x15, [x15, :lo12:dynpoc_off_m_curg]
+	cbz x15, 5f
+	ldr x17, [x16, x15]
+	sub x17, x17, x28
+	cbz x17, 4f
+	adrp x15, dynpoc_off_m_g0
+	ldr x15, [x15, :lo12:dynpoc_off_m_g0]
+	ldr x17, [x16, x15]
+	sub x17, x17, x28
+	cbnz x17, 6f
+	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
+	// SP is above the live frames: stay on this stack, below the stub's,
+	// if enough of it is left. (No flags: sub and tbnz.)
+	adrp x15, dynpoc_off_g_stack_lo
+	ldr x15, [x15, :lo12:dynpoc_off_g_stack_lo]
+	ldr x17, [x28, x15]
+	add x17, x17, #2, lsl #12 // G0_HEADROOM
+	mov x15, sp
+	sub x17, x15, x17
+	tbnz x17, #63, 7f
+	mov x17, sp
+	b 1f
+4:	// On the M's current goroutine.
 	adrp x15, dynpoc_off_m_g0
 	ldr x15, [x15, :lo12:dynpoc_off_m_g0]
 	ldr x16, [x16, x15]
-	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
-	// SP is above the live frames: stay on this stack, below the stub's.
+	mov x17, sp
+	b 2f
+5:	// m.curg's offset is unknown: switch to g0 unless on it.
+	adrp x15, dynpoc_off_m_g0
+	ldr x15, [x15, :lo12:dynpoc_off_m_g0]
+	ldr x16, [x16, x15]
+	mov x17, sp
 	sub x15, x16, x28
 	cbnz x15, 2f
 	mov x15, x17
 	b 1f
+6:	adrp x15, dynpoc_skips+8
+	add x15, x15, :lo12:dynpoc_skips+8
+	b 9f
+7:	adrp x15, dynpoc_skips+16
+	add x15, x15, :lo12:dynpoc_skips+16
+	b 9f
+8:	adrp x15, dynpoc_skips
+	add x15, x15, :lo12:dynpoc_skips
+9:	ldr x16, [x15]
+	add x16, x16, #1
+	str x16, [x15]
+	ldr x16, [sp, #40]
+	br x16
 2:
 	adrp x15, dynpoc_off_g_sched_sp
 	ldr x15, [x15, :lo12:dynpoc_off_g_sched_sp]

@@ -8,14 +8,23 @@
 //   [rsp+16] original r13
 //   [rsp+8]  probe id
 //   [rsp]    resume address (in the per-probe stub)
-// r12 and r13 are therefore free. The body switches to the g0 stack of the
-// current M (g is in r14), unless it is on it already, saves the integer
+// r12 and r13 are therefore free. The stub saved rflags, so the body may
+// set flags before it saves the registers.
+//
+// The body skips the probe (returning to the resume address at once, with
+// nothing changed) where the handler cannot run safely: with no g or m
+// (code that runs before Go set them up), on a system goroutine other than
+// g0 (gsignal: the signal handlers), or on g0 with less than
+// G0_HEADROOM bytes of stack below SP (Go only promises about 800). It
+// counts the skips in dynpoc_skips. Otherwise it switches to the g0 stack
+// of the current M (g is in r14), unless it is on it already, saves the integer
 // registers and the extended state components in dynpoc_xsave_mask with
 // XSAVE, calls the C handler,
 // restores, switches back, and returns to the resume address, which skips
 // the id and pops r13, r12 and rflags.
 
 #if defined(__x86_64__)
+#define G0_HEADROOM 8192
 	.text
 	.globl dynpoc_common_amd64
 	.hidden dynpoc_common_amd64
@@ -23,16 +32,53 @@
 	.p2align 4
 dynpoc_common_amd64:
 	mov %rsp, %r12
+	test %r14, %r14
+	jz 8f
 	mov dynpoc_off_g_m(%rip), %r13
 	mov (%r14,%r13), %r13
+	test %r13, %r13
+	jz 8f
+	push %rax
+	mov dynpoc_off_m_curg(%rip), %rax
+	test %rax, %rax
+	jz 5f
+	cmp (%r13,%rax), %r14
+	je 4f
+	mov dynpoc_off_m_g0(%rip), %rax
+	cmp (%r13,%rax), %r14
+	jne 6f
+	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
+	// SP is above the live frames: stay on this stack, below the stub's,
+	// if enough of it is left.
+	mov dynpoc_off_g_stack_lo(%rip), %rax
+	mov (%r14,%rax), %rax
+	add $G0_HEADROOM, %rax
+	cmp %rax, %r12
+	jb 7f
+	pop %rax
+	mov %r12, %rsp
+	jmp 3f
+4:	// On the M's current goroutine.
+	pop %rax
 	add dynpoc_off_m_g0(%rip), %r13
 	mov (%r13), %r13
-	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
-	// SP is above the live frames: stay on this stack, below the stub's.
+	jmp 2f
+5:	// m.curg's offset is unknown: switch to g0 unless on it.
+	pop %rax
+	add dynpoc_off_m_g0(%rip), %r13
+	mov (%r13), %r13
 	cmp %r13, %r14
 	jne 2f
 	mov %r12, %rsp
 	jmp 3f
+6:	pop %rax
+	incq dynpoc_skips+8(%rip)
+	ret
+7:	pop %rax
+	incq dynpoc_skips+16(%rip)
+	ret
+8:	incq dynpoc_skips(%rip)
+	ret
 2:
 	add dynpoc_off_g_sched_sp(%rip), %r13
 	cmpq $0, (%r13)

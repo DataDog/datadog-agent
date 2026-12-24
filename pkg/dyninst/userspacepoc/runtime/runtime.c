@@ -46,6 +46,11 @@ HIDDEN uint64_t dynpoc_off_g_m;
 HIDDEN uint64_t dynpoc_off_m_g0;
 HIDDEN uint64_t dynpoc_off_g_sched_sp;
 HIDDEN uint64_t dynpoc_off_g_stack_hi;
+HIDDEN uint64_t dynpoc_off_g_stack_lo;
+HIDDEN uint64_t dynpoc_off_m_curg;
+// Probe hits the trampoline skipped, by reason: no g or m, not on the M's
+// current goroutine or g0, too little g0 stack. Copied to the shm's stats.
+HIDDEN uint64_t dynpoc_skips[3];
 static uint64_t off_g_goid;
 static uint64_t off_m_procid;
 #if defined(__x86_64__)
@@ -98,6 +103,15 @@ struct args_run {
   uint64_t pending_pos;
 };
 
+// The sizes of the register arrays the handlers pass to args_hit.
+#if defined(__x86_64__)
+#define ABI_INT_REGS 9
+#define ABI_FLOAT_REGS 15
+#else
+#define ABI_INT_REGS 16
+#define ABI_FLOAT_REGS 16
+#endif
+
 static void emit_event(void *arg) {
   struct args_run *run = arg;
   uint32_t id = run->id;
@@ -144,6 +158,13 @@ static void emit_event(void *arg) {
   uint32_t nvals = 0;
   for (uint32_t i = 0; i < nargs; i++) {
     const struct dynpoc_arg *a = &p->args[i];
+    // The agent writes the indexes: one out of range captures nothing
+    // rather than reading past the arrays.
+    uint32_t lim = a->kind == DYNPOC_ARG_FLOAT ? ABI_FLOAT_REGS : ABI_INT_REGS;
+    if (a->reg0 >= lim ||
+        (a->kind == DYNPOC_ARG_STRING && a->reg1 >= ABI_INT_REGS)) {
+      continue;
+    }
     switch (a->kind) {
     case DYNPOC_ARG_INT:
       ev->vals[nvals++] = abi[a->reg0];
@@ -185,11 +206,15 @@ static void emit_event(void *arg) {
 // and choosing the test injection for it.
 static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t mode,
                                       uint32_t *inject) {
-  if (id >= DYNPOC_MAX_PROBES) {
+  uint32_t slot = id & ((1u << DYNPOC_PROBE_ID_BITS) - 1);
+  uint32_t gen = id >> DYNPOC_PROBE_ID_BITS;
+  if (slot >= DYNPOC_MAX_PROBES || gen > DYNPOC_PROBE_GEN_MASK) {
     return NULL;
   }
-  struct dynpoc_probe *p = &shm->probes[id];
-  if (p->mode != mode || !__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE)) {
+  struct dynpoc_probe *p = &shm->probes[slot];
+  if (!__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE) || p->mode != mode ||
+      (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) & DYNPOC_PROBE_GEN_MASK) !=
+          gen) {
     return NULL;
   }
   __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
@@ -438,12 +463,12 @@ static void cpuid2(uint32_t leaf, uint32_t sub, uint32_t r[4]) {
 // Saves every component enabled in XCR0 except AMX tile state (bits 17
 // and 18): the kernel arms XFD for tiles until a thread asks for them, and
 // XRSTOR of an XFD-armed component faults.
-static void xsave_init(void) {
+static int xsave_init(void) {
   uint32_t r[4];
   cpuid2(1, 0, r);
   if (!(r[2] & (1u << 27))) { // OSXSAVE
     dp_log("dynpoc: XSAVE not enabled\n");
-    dp_abort();
+    return -ENOTSUP;
   }
   uint32_t lo, hi;
   __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
@@ -460,8 +485,31 @@ static void xsave_init(void) {
   }
   dynpoc_xsave_mask = mask;
   dynpoc_xsave_size = (size + 63) & ~63ull;
+  return 0;
 }
 #endif
+
+// Returns an error if the process runs with a hardware shadow stack (x86
+// CET, arm64 GCS): trampolines return to addresses no call pushed, which
+// such a stack rejects with a fault.
+static int check_shadow_stack(void) {
+  uint64_t features = 0;
+#if defined(__x86_64__)
+  // ARCH_SHSTK_STATUS; ARCH_SHSTK_SHSTK is bit 0.
+  if (dp_syscall(SYS_arch_prctl, 0x5005, &features) == 0 && (features & 1)) {
+    dp_log("dynpoc: the process uses a CET shadow stack\n");
+    return -ENOTSUP;
+  }
+#elif defined(__aarch64__)
+  // PR_GET_SHADOW_STACK_STATUS; PR_SHADOW_STACK_ENABLE is bit 0.
+  if (dp_syscall(SYS_prctl, 74, &features, 0, 0, 0) == 0 && (features & 1)) {
+    dp_log("dynpoc: the process uses a guarded control stack\n");
+    return -ENOTSUP;
+  }
+#endif
+  (void)features;
+  return 0;
+}
 
 extern void dynpoc_common_amd64(void);
 extern void dynpoc_common_arm64(void);
@@ -479,6 +527,7 @@ extern void dynpoc_common_arm64(void);
 // the RWX fallback).
 static struct {
   uint64_t rx, rw, size;
+  uint64_t used; // Bytes handed out by alloc_near.
 } tramps[MAX_TRAMP_PAGES];
 static int ntramps;
 
@@ -552,13 +601,35 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
   return -EFAULT;
 }
 
+// Returns trampoline space for size bytes within branch range of target.
+// Stubs are carved out of the trampoline pages one after another and never
+// reused, since a thread can still run an old probe's stub after its site
+// was restored; sharing pages makes that cost 64 bytes or so per stub
+// rather than a page.
 static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 #if defined(__x86_64__)
   const uint64_t range = (1ull << 31) - (16ull << 20);
 #else
   const uint64_t range = (128ull << 20) - (1ull << 20);
 #endif
-  size = (size + page_size - 1) & ~(uint64_t)(page_size - 1);
+  if (size == 0 || size > (1u << 20)) {
+    return -EINVAL;
+  }
+  uint64_t want = (size + 63) & ~63ull;
+  for (int i = 0; i < ntramps; i++) {
+    uint64_t a = tramps[i].rx + tramps[i].used;
+    if (tramps[i].used + want > tramps[i].size) {
+      continue;
+    }
+    uint64_t lo = a < target ? a : target;
+    uint64_t hi = a + want > target ? a + want : target;
+    if (hi - lo <= range) {
+      tramps[i].used += want;
+      *out = a;
+      return 0;
+    }
+  }
+  size = (want + page_size - 1) & ~(uint64_t)(page_size - 1);
   static struct dp_maps maps;
   long mr = dp_maps_open(&maps);
   if (mr < 0) {
@@ -605,6 +676,7 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
   }
   int r = map_tramp(best, size);
   if (r == 0) {
+    tramps[ntramps - 1].used = want;
     *out = best;
   }
   return r;
@@ -614,23 +686,41 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 // Stop-the-world text patching.
 //
 // The control thread signals every other thread with STW_SIG. Each handler
-// records the interrupted PC and whether it interrupted another signal
-// handler (its SP was on the alternate signal stack), acknowledges, and spins
-// until released. Between ack and release the control thread must not call
-// anything that can take a lock another thread might hold (no malloc, no
-// stdio), so thread enumeration uses getdents64 on a static buffer.
+// records the interrupted PC and SP and whether it interrupted another signal
+// handler (its SP was on the alternate signal stack), acknowledges, and
+// sleeps until released. Between ack and release the control thread must
+// not call anything that can take a lock another thread might hold (no
+// malloc, no stdio), so thread enumeration uses getdents64 on a static
+// buffer.
+//
+// A round patches only if every thread acknowledged it or is known to have
+// exited (tgkill failed with ESRCH, or its /proc entry is gone or a zombie):
+// any other doubt fails the round. A thread that cannot take the signal at
+// all (it blocks it, or it is stopped) fails the patch at once, rather than
+// stopping the other threads for an ack timeout on every retry.
+//
+// A thread keeps its slot across rounds, so that a handler that is late for
+// one round (it found its slot, then was descheduled past the round's
+// timeout) can only write to its own slot. A slot is reused only for a
+// thread id whose thread exited.
 
 #define STW_MAX_THREADS 4096
-#define STW_ACK_TIMEOUT_NS (200ull * 1000 * 1000)
+#define STW_ACK_TIMEOUT_NS (100ull * 1000 * 1000)
+// A patch gives up after this long, well before the agent's command
+// timeout (proto.Client.Do).
+#define STW_PATCH_DEADLINE_NS (3000ull * 1000 * 1000)
+// How far above each stopped thread's SP the round looks for saved PCs
+// inside the patch region (see stw_saved_pc_inside).
+#define STW_SCAN_BYTES (32u << 10)
 
 struct stw_slot {
   int32_t tid;
-  int32_t gone;
+  int32_t gone; // Coordinator only: no ack is expected this round.
+  int32_t dead; // The thread exited: the slot can take another thread.
+  uint32_t nested;
   uint64_t acked; // Generation acknowledged.
   uint64_t pc;
   uint64_t sp;
-  uint32_t nested;
-  uint32_t pad;
 };
 
 static struct stw_slot stw_slots[STW_MAX_THREADS];
@@ -649,6 +739,14 @@ typedef void (*sighandler_fn)(int);
 
 // A signal handler of ours chained in front of the handler that was
 // installed before it (normally the Go runtime's).
+//
+// Code the probes patched in depends on some of these handlers for as long
+// as it is live, so the control thread puts ours back in front whenever
+// someone replaces it (housekeeping). The replacing handler may itself
+// chain to ours, the handler it replaced: forwarding to it then comes back
+// to ours, which on that second entry forwards to the handler ours replaced
+// first, ending the loop.
+#define CHAIN_FWD_SLOTS 256
 struct chain {
   int sig;
   void *handler;
@@ -657,6 +755,10 @@ struct chain {
   // replaces it, so it is published as a pointer to one of two copies.
   struct dp_sigaction buf[2];
   struct dp_sigaction *prev;
+  // The handler ours replaced when first installed.
+  struct dp_sigaction orig;
+  // Threads that are forwarding the signal to prev right now.
+  int32_t fwd[CHAIN_FWD_SLOTS];
 };
 
 static int chain_has_prev_handler(const struct dp_sigaction *p) {
@@ -665,9 +767,8 @@ static int chain_has_prev_handler(const struct dp_sigaction *p) {
              : p->handler != (void *)SIG_DFL && p->handler != (void *)SIG_IGN;
 }
 
-static void chain_forward(struct chain *c, int sig, siginfo_t *si,
-                          void *ucv) {
-  struct dp_sigaction *p = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+static void chain_call(const struct dp_sigaction *p, int sig, siginfo_t *si,
+                       void *ucv) {
   if (!chain_has_prev_handler(p)) {
     return;
   }
@@ -676,6 +777,37 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
   } else {
     ((sighandler_fn)p->handler)(sig);
   }
+}
+
+static void chain_forward(struct chain *c, int sig, siginfo_t *si,
+                          void *ucv) {
+  struct dp_sigaction *p = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+  if (p == &c->orig || !chain_has_prev_handler(p)) {
+    chain_call(p, sig, si, ucv);
+    return;
+  }
+  int32_t tid = (int32_t)dp_gettid();
+  for (int i = 0; i < CHAIN_FWD_SLOTS; i++) {
+    if (__atomic_load_n(&c->fwd[i], __ATOMIC_ACQUIRE) == tid) {
+      chain_call(&c->orig, sig, si, ucv);
+      return;
+    }
+  }
+  int slot = -1;
+  for (int i = 0; i < CHAIN_FWD_SLOTS && slot < 0; i++) {
+    int32_t zero = 0;
+    if (__atomic_compare_exchange_n(&c->fwd[i], &zero, tid, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+      slot = i;
+    }
+  }
+  if (slot < 0) {
+    // Too many threads at once to tell a loop: skip the newer handler.
+    chain_call(&c->orig, sig, si, ucv);
+    return;
+  }
+  chain_call(p, sig, si, ucv);
+  __atomic_store_n(&c->fwd[slot], 0, __ATOMIC_RELEASE);
 }
 
 // Installs c's handler unless it is still installed. If someone
@@ -692,11 +824,14 @@ static int chain_install(struct chain *c) {
   }
   if (c->installed) {
     __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
+    struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
+    struct dp_sigaction *next = prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
+    *next = cur;
+    __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
+  } else {
+    c->orig = cur;
+    __atomic_store_n(&c->prev, &c->orig, __ATOMIC_RELEASE);
   }
-  struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
-  struct dp_sigaction *next = prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
-  *next = cur;
-  __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
   struct dp_sigaction sa = {
       .handler = c->handler,
       .flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER,
@@ -813,25 +948,45 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   // An int3 line-probe site: the thread continues at the probe's stub, as
   // if a jmp had been there. The stub runs the displaced instruction and
   // jumps back after it.
-  for (int i = 0; i < DYNPOC_MAX_PROBES && sig == SIGTRAP; i++) {
-    struct dynpoc_probe *p = &shm->probes[i];
-    uint64_t trap = __atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE);
-    if (trap != 0 && trap + 1 == *pc) {
-      *pc = p->trap_stub;
-      __atomic_fetch_add(&shm->stat_trap_hits, 1, __ATOMIC_RELAXED);
-      return;
+  if (sig == SIGTRAP) {
+    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
+      uint64_t trap, stub;
+      if (i < DYNPOC_MAX_PROBES) {
+        struct dynpoc_probe *p = &shm->probes[i];
+        trap = __atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE);
+        stub = p->trap_stub;
+      } else {
+        struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
+        trap = __atomic_load_n(&m->trap_pc, __ATOMIC_ACQUIRE);
+        stub = m->trap_stub;
+      }
+      if (trap != 0 && trap + 1 == *pc) {
+        *pc = stub;
+        __atomic_fetch_add(&shm->stat_trap_hits, 1, __ATOMIC_RELAXED);
+        return;
+      }
     }
   }
 #endif
-  for (int i = 0; i < DYNPOC_MAX_PROBES &&
-                  (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE);
-       i++) {
-    struct dynpoc_probe *p = &shm->probes[i];
-    uint64_t reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
-    if (reloc != 0 && *pc - reloc < p->reloc_len) {
-      *pc = p->orig_pc + (*pc - reloc);
-      __atomic_fetch_add(&shm->stat_fault_remaps, 1, __ATOMIC_RELAXED);
-      break;
+  if (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE) {
+    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
+      uint64_t reloc, orig, n;
+      if (i < DYNPOC_MAX_PROBES) {
+        struct dynpoc_probe *p = &shm->probes[i];
+        reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
+        orig = p->orig_pc;
+        n = p->reloc_len;
+      } else {
+        struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
+        reloc = __atomic_load_n(&m->reloc_pc, __ATOMIC_ACQUIRE);
+        orig = m->orig_pc;
+        n = m->reloc_len;
+      }
+      if (reloc != 0 && *pc - reloc < n) {
+        *pc = orig + (*pc - reloc);
+        __atomic_fetch_add(&shm->stat_fault_remaps, 1, __ATOMIC_RELAXED);
+        break;
+      }
     }
   }
   struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
@@ -839,6 +994,7 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
     // Nothing to chain to: put the previous disposition back, so the
     // fault, which happens again on return, gets the default action.
     dp_rt_sigaction(sig, prev, NULL);
+    c->installed = 0;
     return;
   }
   chain_forward(c, sig, si, ucv);
@@ -853,7 +1009,8 @@ static void stw_stop(void *ucv) {
   uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
   struct stw_slot *s = NULL;
   for (uint32_t i = 0; i < n; i++) {
-    if (stw_slots[i].tid == tid) {
+    if (__atomic_load_n(&stw_slots[i].tid, __ATOMIC_ACQUIRE) == tid &&
+        !__atomic_load_n(&stw_slots[i].dead, __ATOMIC_ACQUIRE)) {
       s = &stw_slots[i];
       break;
     }
@@ -921,9 +1078,39 @@ struct linux_dirent64 {
   char d_name[];
 };
 
-// Adds threads not yet in stw_slots and signals them. Returns the number of
-// new threads, or a negative errno.
-static int stw_add_new_threads(void) {
+// Signals the thread of slot s for the current round. Returns 0, or a
+// negative errno that fails the round: only ESRCH shows that the thread
+// exited.
+static int stw_signal(struct stw_slot *s) {
+  long r = dp_syscall(SYS_tgkill, self_pid, s->tid, stw_chain.sig);
+  if (r == 0) {
+    return 0;
+  }
+  if (r == -ESRCH) {
+    s->gone = 1;
+    __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
+    return 0;
+  }
+  return (int)r;
+}
+
+// Signals the threads of the slots known from earlier rounds, then adds and
+// signals the threads not yet in stw_slots. Returns the number of new
+// threads, or a negative errno.
+static int stw_add_new_threads(int first) {
+  if (first) {
+    for (uint32_t i = 0; i < stw_nslots; i++) {
+      struct stw_slot *s = &stw_slots[i];
+      s->gone = s->dead;
+      if (s->dead) {
+        continue;
+      }
+      int r = stw_signal(s);
+      if (r) {
+        return r;
+      }
+    }
+  }
   int fd = (int)dp_open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC,
                         0);
   if (fd < 0) {
@@ -947,26 +1134,46 @@ static int stw_add_new_threads(void) {
         continue;
       }
       uint32_t ns = stw_nslots;
-      int known = 0;
+      struct stw_slot *s = NULL, *free_slot = NULL;
       for (uint32_t i = 0; i < ns; i++) {
-        if (stw_slots[i].tid == tid) {
-          known = 1;
-          break;
+        struct stw_slot *t = &stw_slots[i];
+        if (!t->dead) {
+          if (t->tid == tid) {
+            s = t;
+            break;
+          }
+        } else if (!free_slot || t->tid == tid) {
+          free_slot = t;
         }
       }
-      if (known) {
+      if (s) {
         continue;
       }
-      if (ns == STW_MAX_THREADS) {
-        dp_close(fd);
-        return -E2BIG;
+      if (free_slot) {
+        // The slot's thread exited, so no handler of it can still write
+        // to the slot.
+        s = free_slot;
+        __atomic_store_n(&s->tid, 0, __ATOMIC_RELEASE);
+        s->acked = 0;
+        s->pc = s->sp = 0;
+        s->nested = 0;
+        s->gone = 0;
+        __atomic_store_n(&s->tid, tid, __ATOMIC_RELEASE);
+        __atomic_store_n(&s->dead, 0, __ATOMIC_RELEASE);
+      } else {
+        if (ns == STW_MAX_THREADS) {
+          dp_close(fd);
+          return -E2BIG;
+        }
+        s = &stw_slots[ns];
+        memset(s, 0, sizeof(*s));
+        s->tid = tid;
+        __atomic_store_n(&stw_nslots, ns + 1, __ATOMIC_RELEASE);
       }
-      struct stw_slot *s = &stw_slots[ns];
-      memset(s, 0, sizeof(*s));
-      s->tid = tid;
-      __atomic_store_n(&stw_nslots, ns + 1, __ATOMIC_RELEASE);
-      if (dp_syscall(SYS_tgkill, self_pid, tid, stw_chain.sig) != 0) {
-        s->gone = 1;
+      int r = stw_signal(s);
+      if (r) {
+        dp_close(fd);
+        return r;
       }
       added++;
     }
@@ -975,7 +1182,17 @@ static int stw_add_new_threads(void) {
   return added;
 }
 
-static int task_exists(int tid) {
+// What /proc/self/task/<tid>/status says about a thread that did not
+// acknowledge a round.
+enum task_state {
+  TASK_RUNNABLE, // It may still acknowledge.
+  TASK_EXITED,   // It exited (its entry is gone, or it is a zombie).
+  TASK_BLOCKED,  // It cannot take the stop signal: it is stopped or blocks it.
+};
+
+static char task_status_buf[4096];
+
+static enum task_state task_state(int tid) {
   char path[64] = "/proc/self/task/";
   char digits[16];
   int nd = 0;
@@ -987,23 +1204,79 @@ static int task_exists(int tid) {
   while (nd) {
     path[l++] = digits[--nd];
   }
-  path[l] = 0;
-  return dp_syscall(SYS_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
+  memcpy(path + l, "/status", 8);
+  long fd = dp_open(path, O_RDONLY | O_CLOEXEC, 0);
+  if (fd == -ENOENT || fd == -ESRCH) {
+    return TASK_EXITED;
+  }
+  if (fd < 0) {
+    return TASK_RUNNABLE;
+  }
+  long n = dp_read((int)fd, task_status_buf, sizeof(task_status_buf) - 1);
+  dp_close((int)fd);
+  if (n <= 0) {
+    return n == -ESRCH ? TASK_EXITED : TASK_RUNNABLE;
+  }
+  task_status_buf[n] = 0;
+  for (char *line = task_status_buf; *line;) {
+    char *next = line;
+    while (*next && *next != '\n') {
+      next++;
+    }
+    if (strncmp(line, "State:", 6) == 0) {
+      char *v = line + 6;
+      while (*v == ' ' || *v == '\t') {
+        v++;
+      }
+      if (*v == 'Z' || *v == 'X') {
+        return TASK_EXITED;
+      }
+      if (*v == 'T' || *v == 't') {
+        return TASK_BLOCKED;
+      }
+    } else if (strncmp(line, "SigBlk:", 7) == 0) {
+      char *v = line + 7;
+      while (*v == ' ' || *v == '\t') {
+        v++;
+      }
+      uint64_t mask = 0;
+      for (; *v && *v != '\n'; v++) {
+        int d = *v >= '0' && *v <= '9'   ? *v - '0'
+                : *v >= 'a' && *v <= 'f' ? *v - 'a' + 10
+                                         : -1;
+        if (d < 0) {
+          break;
+        }
+        mask = mask << 4 | (uint64_t)d;
+      }
+      if (mask & (1ull << (stw_chain.sig - 1))) {
+        return TASK_BLOCKED;
+      }
+    }
+    line = *next ? next + 1 : next;
+  }
+  return TASK_RUNNABLE;
 }
 
-// Waits for every live slot to acknowledge gen. Returns 0, or -ETIMEDOUT if
-// a live thread did not respond in time.
+// Waits for every live slot to acknowledge gen. Returns 0, -ETIMEDOUT if a
+// live thread did not respond in time, or -EBUSY if one cannot respond.
 static int stw_wait_acks(uint64_t gen) {
   uint64_t deadline = now_ns() + STW_ACK_TIMEOUT_NS;
   for (uint32_t i = 0; i < stw_nslots; i++) {
     struct stw_slot *s = &stw_slots[i];
     while (!s->gone && __atomic_load_n(&s->acked, __ATOMIC_ACQUIRE) != gen) {
       if (now_ns() > deadline) {
-        if (!task_exists(s->tid)) {
+        switch (task_state(s->tid)) {
+        case TASK_EXITED:
           s->gone = 1;
-          break;
+          __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
+          continue;
+        case TASK_BLOCKED:
+          __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
+          return -EBUSY;
+        case TASK_RUNNABLE:
+          return -ETIMEDOUT;
         }
-        return -ETIMEDOUT;
       }
       dp_syscall(SYS_sched_yield, 0);
     }
@@ -1011,15 +1284,75 @@ static int stw_wait_acks(uint64_t gen) {
   return 0;
 }
 
+static uint64_t stw_scan_buf[512];
+
+// Reports whether a word in the STW_SCAN_BYTES above a stopped thread's SP
+// equals a PC strictly inside (lo, hi). No return address points into a
+// patch region (it contains no call), so such a word is most likely the
+// saved PC of a signal frame: a handler that runs on the thread's own stack
+// (no SA_ONSTACK) or on an alternate stack that SS_AUTODISARM hides
+// interrupted the region, and sigreturn would resume inside the new bytes.
+// A word that only happens to match costs a retry.
+// The bounds of this library's image, from the linker.
+extern const char __ehdr_start[] HIDDEN;
+extern const char _end[] HIDDEN;
+
+// Reports whether pc is in this library or a trampoline: the thread is
+// running a probe, and returns to the program through a stub, never through
+// the patch region. Its stacks hold the probe's own copies of program PCs
+// (the injection PC it passes the program, for one), which are not frames.
+static int in_runtime_code(uint64_t pc) {
+  if (pc >= (uint64_t)__ehdr_start && pc < (uint64_t)_end) {
+    return 1;
+  }
+  for (int i = 0; i < ntramps; i++) {
+    if (pc >= tramps[i].rx && pc < tramps[i].rx + tramps[i].size) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
+  uint64_t a = sp & ~(uint64_t)7;
+  uint64_t end = a + STW_SCAN_BYTES;
+  while (a < end) {
+    uint64_t chunk = sizeof(stw_scan_buf);
+    uint64_t to_page = page_size - (a & (page_size - 1));
+    if (chunk > to_page) {
+      chunk = to_page;
+    }
+    if (dynpoc_copy_user(stw_scan_buf, (const void *)a, chunk) != 0) {
+      return 0; // The end of the stack's mapping.
+    }
+    for (uint64_t i = 0; i < chunk / 8; i++) {
+      if (stw_scan_buf[i] > lo && stw_scan_buf[i] < hi) {
+        return 1;
+      }
+    }
+    a += chunk;
+  }
+  return 0;
+}
+
 static int proc_mem_fd = -1;
 
-// Writes program text. The preferred path is /proc/self/mem: the kernel
+// Writes program text once. The preferred path is /proc/self/mem: the kernel
 // writes through a read-only private mapping (breaking copy-on-write), so
 // the text never becomes writable. Kernels configured to refuse forced
-// writes (proc_mem.force_override=never) fall back to mprotect.
-static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
-  if (proc_mem_fd >= 0 &&
-      dp_syscall(SYS_pwrite64, proc_mem_fd, data, len, addr) == (long)len) {
+// writes (proc_mem.force_override=never) fall back to mprotect. Returns 0 if
+// every byte was written; the caller checks the live bytes either way.
+static int write_text_once(uint64_t addr, const uint8_t *data, uint32_t len) {
+  uint32_t done = 0;
+  while (proc_mem_fd >= 0 && done < len) {
+    long n = dp_syscall(SYS_pwrite64, proc_mem_fd, data + done, len - done,
+                        addr + done);
+    if (n <= 0) {
+      break;
+    }
+    done += (uint32_t)n;
+  }
+  if (done == len) {
     dp_clear_cache((void *)addr, (void *)(addr + len));
     __atomic_fetch_add(&shm->stat_text_writes_procmem, 1, __ATOMIC_RELAXED);
     return 0;
@@ -1035,37 +1368,91 @@ static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   for (uint32_t i = 0; i < len; i++) {
     dst[i] = data[i];
   }
-  int ret = (int)dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC);
+  if (dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC) != 0) {
+    // The bytes are live; the pages stay writable.
+    __atomic_fetch_add(&shm->stat_text_rx_failures, 1, __ATOMIC_RELAXED);
+  }
   dp_clear_cache((void *)addr, (void *)(addr + len));
-  return ret;
+  return 0;
 }
 
-static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
-                     uint64_t lo, uint64_t hi) {
+// Writes program text, with every other thread stopped. It returns 0 if the
+// live text is data, and otherwise a negative errno with the original bytes
+// back in place: a write that failed part way never leaves a torn
+// instruction behind, unless restoring the bytes fails too (counted in
+// stat_text_torn).
+// Reports whether the len bytes at addr equal want. The address comes
+// from the agent, so it is read with a guarded copy; an unreadable one
+// compares unequal.
+static int text_equals(uint64_t addr, const uint8_t *want, uint32_t len) {
+  uint8_t live[DYNPOC_SITE_MAX_LEN];
+  return len <= sizeof(live) &&
+         dynpoc_copy_user(live, (const void *)addr, len) == 0 &&
+         memcmp(live, want, len) == 0;
+}
+
+static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
+  uint8_t before[DYNPOC_SITE_MAX_LEN];
+  if (len > sizeof(before) ||
+      dynpoc_copy_user(before, (const void *)addr, len) != 0) {
+    return -EFAULT;
+  }
+  int r = write_text_once(addr, data, len);
+  if (text_equals(addr, data, len)) {
+    return 0;
+  }
+  for (int i = 0; i < 3 && !text_equals(addr, before, len); i++) {
+    write_text_once(addr, before, len);
+  }
+  if (!text_equals(addr, before, len)) {
+    __atomic_fetch_add(&shm->stat_text_torn, 1, __ATOMIC_RELAXED);
+    dp_log("dynpoc: could not restore the text at %#llx after a failed "
+           "write\n",
+           (unsigned long long)addr);
+  }
+  return r ? r : -EIO;
+}
+
+// Writes len bytes of data at addr with every other thread stopped where
+// none of them is inside (lo, hi). If expect is not null, the live bytes
+// must equal it (checked while the threads are stopped), or the patch fails
+// with -ESTALE.
+// Installs (or re-chains) the fault handlers, which guarded copies and
+// patched code depend on.
+static int fault_chains_installed(void) {
   for (int i = 0; i < NFAULT_CHAINS; i++) {
     int r = chain_install(&fault_chains[i]);
     if (r) {
       return r;
     }
   }
+  return 0;
+}
+
+static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
+                     uint64_t lo, uint64_t hi, const uint8_t *expect) {
+  int fr = fault_chains_installed();
+  if (fr) {
+    return fr;
+  }
   if (stw_disabled) {
     return write_text(addr, data, len);
   }
+  uint64_t start = now_ns();
   for (int attempt = 0; attempt < 1000; attempt++) {
     int r = chain_install(&stw_chain);
     if (r) {
       return r;
     }
     uint64_t t0 = now_ns();
-    stw_nslots = 0;
     uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);
     __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
     int err = 0;
     // Threads created by threads that were still running when the task
     // directory was read show up in a later read. Stopped threads cannot
     // create threads, so the set is complete once a read finds none.
-    for (;;) {
-      int added = stw_add_new_threads();
+    for (int first = 1;; first = 0) {
+      int added = stw_add_new_threads(first);
       if (added < 0) {
         err = added;
         break;
@@ -1098,13 +1485,24 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
           __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
           break;
         }
+        if (hi - lo > 1 && !in_runtime_code(s->pc) &&
+            stw_saved_pc_inside(s->sp, lo, hi)) {
+          ok = 0;
+          __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
+          break;
+        }
       }
     } else if (err == -ETIMEDOUT) {
       __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
     }
     int wr = 0;
     if (ok) {
-      wr = write_text(addr, data, len);
+      if (expect && !text_equals(addr, expect, len)) {
+        __atomic_fetch_add(&shm->stat_text_stale, 1, __ATOMIC_RELAXED);
+        wr = -ESTALE;
+      } else {
+        wr = write_text(addr, data, len);
+      }
     }
     __atomic_store_n(&stw_release, gen, __ATOMIC_RELEASE);
     __atomic_store_n(&stw_release_word, (uint32_t)gen, __ATOMIC_RELEASE);
@@ -1125,89 +1523,198 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
       return err;
     }
     __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
+    if (now_ns() - start > STW_PATCH_DEADLINE_NS) {
+      break;
+    }
     dp_sleep_ns(200 * 1000);
   }
   return -EAGAIN;
 }
 
-// Patches program text and records the site (dynpoc_shm.sites) with the
-// bytes it replaced, so that the runtime can restore it without the agent.
-// A patch that writes a site's original bytes back makes it inactive.
-static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
-                      uint64_t lo, uint64_t hi) {
-  if (len == 0 || len > DYNPOC_SITE_MAX_LEN) {
-    return -EINVAL;
+// The runtime's record of the sites it patched. shm->sites is a copy for
+// the agent to read: the agent can write the shared memory, so the
+// runtime never trusts it for what it restores.
+static struct dynpoc_site sites[DYNPOC_MAX_SITES];
+static uint32_t nsites;
+
+static void publish_site(uint32_t i) {
+  struct dynpoc_site *p = &shm->sites[i];
+  p->addr = sites[i].addr;
+  p->lo = sites[i].lo;
+  p->hi = sites[i].hi;
+  p->len = sites[i].len;
+  memcpy(p->orig, sites[i].orig, sizeof(p->orig));
+  __atomic_store_n(&p->active, sites[i].active, __ATOMIC_RELEASE);
+  if (i >= shm->nsites) {
+    __atomic_store_n(&shm->nsites, i + 1, __ATOMIC_RELEASE);
   }
-  struct dynpoc_site *s = NULL;
-  for (uint32_t i = 0; i < shm->nsites; i++) {
-    if (shm->sites[i].addr == addr) {
-      s = &shm->sites[i];
+}
+
+// Reports whether [lo, hi) lies inside one executable mapping that is not
+// one of the runtime's trampoline pages.
+static int in_program_text(uint64_t lo, uint64_t hi) {
+  for (int i = 0; i < ntramps; i++) {
+    if (lo < tramps[i].rx + tramps[i].size && tramps[i].rx < hi) {
+      return 0;
+    }
+  }
+  static struct dp_maps maps;
+  if (dp_maps_open(&maps) < 0) {
+    return 0;
+  }
+  int ok = 0;
+  uint64_t start, end;
+  int prot;
+  while (dp_maps_next(&maps, &start, &end, &prot)) {
+    if (lo >= start && hi <= end) {
+      ok = (prot & PROT_EXEC) != 0;
       break;
     }
   }
-  int fresh = !s;
-  if (fresh) {
-    if (shm->nsites == DYNPOC_MAX_SITES) {
-      return -ENOSPC;
-    }
-    s = &shm->sites[shm->nsites];
-    s->active = 0;
+  dp_maps_close(&maps);
+  return ok;
+}
+
+// Patches program text and records the site with the bytes it replaced,
+// so that the runtime can restore it without the agent. A patch that
+// writes a site's original bytes back makes it inactive. lo and hi bound
+// the region no thread may be inside while the bytes change.
+static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
+                      uint64_t lo, uint64_t hi, const uint8_t *expect) {
+  if (len == 0 || len > DYNPOC_SITE_MAX_LEN || lo > addr ||
+      addr + len > hi || hi - lo > (1u << 20)) {
+    return -EINVAL;
   }
-  if (!s->active) {
+  if (!in_program_text(lo, hi)) {
+    return -EFAULT;
+  }
+  struct dynpoc_site *s = NULL;
+  for (uint32_t i = 0; i < nsites; i++) {
+    struct dynpoc_site *t = &sites[i];
+    if (t->addr == addr && t->active) {
+      s = t;
+    } else if (t->active && addr < t->addr + t->len && t->addr < addr + len) {
+      return -EBUSY; // Overlaps another live patch.
+    }
+  }
+  // The address comes from the agent: read it with a guarded copy, so that
+  // a bad one fails the command instead of faulting. Only this thread
+  // writes program text, so what it reads stays live. The bytes may already
+  // be the new ones: say, a site the lease expiry restored before the agent
+  // restores it.
+  uint8_t live[DYNPOC_SITE_MAX_LEN];
+  if (fault_chains_installed() != 0 ||
+      dynpoc_copy_user(live, (const void *)addr, len) != 0) {
+    return -EFAULT;
+  }
+  if (memcmp(live, data, len) == 0) {
+    if (s && len == s->len && memcmp(data, s->orig, len) == 0) {
+      s->active = 0;
+      publish_site((uint32_t)(s - sites));
+    }
+    return 0;
+  }
+  if (s && len != s->len) {
+    return -EINVAL;
+  }
+  if (!s) {
+    // Take the entry of a restored site, or a new one.
+    for (uint32_t i = 0; i < nsites && !s; i++) {
+      if (!sites[i].active) {
+        s = &sites[i];
+      }
+    }
+    if (!s) {
+      if (nsites == DYNPOC_MAX_SITES) {
+        return -ENOSPC;
+      }
+      s = &sites[nsites++];
+    }
+    s->active = 0;
     s->addr = addr;
     s->len = len;
     s->lo = lo;
     s->hi = hi;
-    memcpy(s->orig, (const void *)addr, len);
+    memcpy(s->orig, live, len);
   }
-  int r = stw_patch(addr, data, len, lo, hi);
+  int r = stw_patch(addr, data, len, lo, hi, expect);
   if (r) {
     return r;
   }
-  if (s->active && len == s->len && memcmp(data, s->orig, len) == 0) {
-    __atomic_store_n(&s->active, 0, __ATOMIC_RELEASE);
-  } else {
-    __atomic_store_n(&s->active, 1, __ATOMIC_RELEASE);
-  }
-  if (fresh) {
-    __atomic_store_n(&shm->nsites, shm->nsites + 1, __ATOMIC_RELEASE);
-  }
+  s->active = memcmp(data, s->orig, len) != 0;
+  publish_site((uint32_t)(s - sites));
   return 0;
 }
 
+// reset_all gives up on the sites left after this long; the control thread
+// retries them (housekeeping).
+#define RESET_DEADLINE_NS (5000ull * 1000 * 1000)
+static int reset_pending;
+
 // DYNPOC_OP_RESET: disables every probe, then restores every active site.
+// It returns 0 if every site is restored, and otherwise the last error,
+// with reset_pending set.
 static int reset_all(uint64_t *restored) {
   for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
     __atomic_store_n(&shm->probes[i].enabled, 0, __ATOMIC_RELEASE);
   }
+  uint64_t start = now_ns();
   uint64_t n = 0;
-  for (uint32_t i = 0; i < shm->nsites; i++) {
-    struct dynpoc_site *s = &shm->sites[i];
+  int err = 0;
+  for (uint32_t i = 0; i < nsites; i++) {
+    struct dynpoc_site *s = &sites[i];
     if (!s->active) {
       continue;
     }
-    int r = stw_patch(s->addr, s->orig, s->len, s->lo, s->hi);
-    if (r) {
-      return r;
+    if (now_ns() - start > RESET_DEADLINE_NS) {
+      err = -EAGAIN;
+      break;
     }
-    __atomic_store_n(&s->active, 0, __ATOMIC_RELEASE);
+    int r = stw_patch(s->addr, s->orig, s->len, s->lo, s->hi, NULL);
+    if (r) {
+      err = r;
+      continue;
+    }
+    s->active = 0;
+    publish_site(i);
     __atomic_fetch_add(&shm->stat_sites_restored, 1, __ATOMIC_RELAXED);
     n++;
   }
+  reset_pending = err != 0;
   *restored = n;
-  return 0;
+  return err;
 }
 
 // Periodic work of the control thread, at most once a millisecond: the
 // run watchdog and the agent's lease.
+// Set after each command: a command is a sign of the agent's life, and the
+// heartbeats of an agent in this process stop while a command stops the
+// other threads.
+static int lease_touched;
+
 static void housekeeping(void) {
-  static uint64_t last, hb_seen, hb_time;
+  static uint64_t last, hb_seen, hb_time, reset_retry;
   static int armed;
   uint64_t now = now_ns();
   if (now - last < 1000 * 1000) {
     return;
   }
   last = now;
+  shm->stat_skip_no_g = __atomic_load_n(&dynpoc_skips[0], __ATOMIC_RELAXED);
+  shm->stat_skip_not_curg =
+      __atomic_load_n(&dynpoc_skips[1], __ATOMIC_RELAXED);
+  shm->stat_skip_g0_low = __atomic_load_n(&dynpoc_skips[2], __ATOMIC_RELAXED);
+  // Patched code relies on the fault handlers (int3 sites, fault remaps)
+  // and the stop handler (the watchdog): put ours back in front if someone
+  // replaced them.
+  for (int i = 0; i < NFAULT_CHAINS; i++) {
+    if (fault_chains[i].installed) {
+      chain_install(&fault_chains[i]);
+    }
+  }
+  if (stw_chain.installed) {
+    chain_install(&stw_chain);
+  }
   if (stw_chain.installed) {
     uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
                                          : DEFAULT_RUN_BUDGET_NS;
@@ -1217,13 +1724,21 @@ static void housekeeping(void) {
                          __ATOMIC_RELAXED);
     }
   }
+  if (reset_pending && now - reset_retry > 100 * 1000 * 1000) {
+    // A restore that failed (say, a thread that did not stop) is retried
+    // until every site is restored or the agent patches again.
+    reset_retry = now;
+    uint64_t n = 0;
+    reset_all(&n);
+  }
   uint64_t lease = __atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE);
   uint64_t hb = __atomic_load_n(&shm->heartbeat, __ATOMIC_ACQUIRE);
   if (!lease) {
     armed = 0;
     return;
   }
-  if (!armed || hb != hb_seen) {
+  if (!armed || hb != hb_seen || lease_touched) {
+    lease_touched = 0;
     armed = 1;
     hb_seen = hb;
     hb_time = now;
@@ -1253,6 +1768,8 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     dynpoc_off_m_g0 = shm->off_m_g0;
     dynpoc_off_g_sched_sp = shm->off_g_sched_sp;
     dynpoc_off_g_stack_hi = shm->off_g_stack_hi;
+    dynpoc_off_g_stack_lo = shm->off_g_stack_lo;
+    dynpoc_off_m_curg = shm->off_m_curg;
     off_g_goid = shm->off_g_goid;
     off_m_procid = shm->off_m_procid;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -1264,11 +1781,17 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
       return -EINVAL;
     }
     return write_tramp(c->addr, c->data, c->len);
-  case DYNPOC_OP_PATCH:
-    if (c->len > DYNPOC_CMD_DATA) {
+  case DYNPOC_OP_PATCH: {
+    // With DYNPOC_PATCH_EXPECT in arg, data holds the new bytes followed by
+    // as many bytes that must be live.
+    int expect = (c->arg & DYNPOC_PATCH_EXPECT) != 0;
+    uint32_t len = expect ? c->len / 2 : c->len;
+    if ((expect && c->len % 2 != 0) || len > DYNPOC_SITE_MAX_LEN) {
       return -EINVAL;
     }
-    return patch_site(c->addr, c->data, c->len, c->lo, c->hi);
+    return patch_site(c->addr, c->data, len, c->lo, c->hi,
+                      expect ? c->data + len : NULL);
+  }
   case DYNPOC_OP_DN_VAR:
     c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
     return dn_set_var((const char *)c->data, c->arg);
@@ -1298,6 +1821,11 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
 static void control_main(void *arg) {
   (void)arg;
   control_tid = dp_gettid();
+  // Guarded copies (dynpoc_copy_user) on this thread rely on the fault
+  // handler, and the kernel kills the process for a synchronous fault in a
+  // thread that blocks the signal.
+  uint64_t faults = (1ull << (SIGSEGV - 1)) | (1ull << (SIGBUS - 1));
+  dp_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, &faults, NULL, 8);
   __atomic_store_n(&shm->ready, 1, __ATOMIC_RELEASE);
   uint64_t done = 0;
   for (;;) {
@@ -1307,14 +1835,23 @@ static void control_main(void *arg) {
       dp_sleep_ns(50 * 1000);
       continue;
     }
+    // The agent may write the mailbox at any time (say, the next command
+    // after it gave up waiting for this one), so the command is executed
+    // from a copy.
+    static struct dynpoc_cmd cmd;
+    memcpy(&cmd, &shm->cmd, sizeof(cmd));
     uint64_t addr = 0;
-    int64_t r = do_cmd(&shm->cmd, &addr);
+    int64_t r = do_cmd(&cmd, &addr);
+    lease_touched = 1;
+    if (cmd.op == DYNPOC_OP_PATCH && r == 0) {
+      reset_pending = 0;
+    }
     shm->result = r;
     shm->result_addr = addr;
     __atomic_store_n(&shm->ack_seq, seq, __ATOMIC_RELEASE);
     done = seq;
     if (r < 0) {
-      dp_log("dynpoc: op %u failed: errno %d\n", shm->cmd.op, (int)-r);
+      dp_log("dynpoc: op %u failed: errno %d\n", cmd.op, (int)-r);
     }
   }
 }
@@ -1370,8 +1907,24 @@ static int start_locked(void) {
   const char *clob = dp_getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
   page_size = dp_page_size;
+  int cr = check_shadow_stack();
+#if defined(__x86_64__)
+  if (cr == 0) {
+    cr = xsave_init();
+  }
+#endif
+  if (cr != 0) {
+    return cr;
+  }
   dp_snprintf(shm_path, sizeof(shm_path), "/dev/shm/dynpoc.%d", (int)self_pid);
-  int fd = (int)dp_open(shm_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  // A file left by an earlier process with this pid is replaced. One that
+  // cannot be removed (another user's, in the sticky /dev/shm) makes the
+  // exclusive create fail, as does a symlink planted at the path: neither is
+  // opened.
+  unlink_shm();
+  int fd = (int)dp_open(shm_path,
+                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                        0600);
   if (fd < 0) {
     dp_log("dynpoc: open %s: errno %d\n", shm_path, -fd);
     return fd;
@@ -1402,7 +1955,6 @@ static int start_locked(void) {
   shm->ring_offset = __builtin_offsetof(struct dynpoc_shm, ring);
   dn_init(shm, self_pid);
 #if defined(__x86_64__)
-  xsave_init();
   shm->arch = DYNPOC_ARCH_AMD64;
   shm->common_addr = (uint64_t)&dynpoc_common_amd64;
 #elif defined(__aarch64__)
