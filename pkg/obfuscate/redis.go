@@ -28,7 +28,8 @@ var redisCompoundCommandSet = map[string]bool{
 // remove "compactWhitespaces". This method is buggy when commands
 // contain quoted strings with newlines.
 func (*Obfuscator) QuantizeRedisString(query string) string {
-	query = compactWhitespaces(query)
+	// Redis accepts tabs and carriage returns as argument separators, treat them as spaces
+	query = compactWhitespaces(strings.NewReplacer("\t", " ", "\r", " ").Replace(query))
 
 	var resource strings.Builder
 	truncated := false

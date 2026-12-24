@@ -18,12 +18,22 @@
 {"fn":"quantize","in":"GET k1\nDE...\nGET k2","out":"GET GET"}
 {"fn":"quantize","in":"GET k1\nDE...\nGET k2\nHDEL k3 a\nGET k4\nDEL k5","out":"GET GET HDEL ..."}
 {"fn":"quantize","in":"UNKNOWN 123","out":"UNKNOWN"}
+{"fn":"quantize","in":"AUTH\tmy-secret-password","out":"AUTH"}
+{"fn":"quantize","in":"CLIENT\tKILL\tid 5","out":"CLIENT KILL"}
+{"fn":"quantize","in":"AUTH\rmy-secret-password","out":"AUTH"}
+{"fn":"quantize","in":"MULTI\r\nAUTH pw\r\nEXEC","out":"MULTI AUTH EXEC ..."}
 {"fn":"quantize","in":"AUTH default s3cret","out":"AUTH"}
 {"fn":"quantize","in":"SCRIPT LOAD \"return redis.call('get', KEYS[1])\"","out":"SCRIPT LOAD"}
 {"fn":"quantize","in":"EVAL return redis.call('set', KEYS[1], 'hunter2') 1 user:1","out":"EVAL"}
 {"fn":"obfuscate","in":"AUTH my-secret-password","out":"AUTH ?"}
 {"fn":"obfuscate","in":"AUTH james my-secret-password","out":"AUTH ?"}
 {"fn":"obfuscate","in":"AUTH","out":"AUTH"}
+{"fn":"obfuscate","in":"AUTH\tmy-secret-password","out":"AUTH ?"}
+{"fn":"obfuscate","in":"SET\tkey\tvalue","out":"SET key ?"}
+{"fn":"obfuscate","in":"SET key \"a\tb\" EX 10","out":"SET key ? EX 10"}
+{"fn":"obfuscate","in":"AUTH\rmy-secret-password","out":"AUTH ?"}
+{"fn":"obfuscate","in":"SET key\rvalue","out":"SET key ?"}
+{"fn":"obfuscate","in":"MULTI\r\nAUTH pw\r\nEXEC","out":"MULTI\nAUTH ?\nEXEC"}
 {"fn":"obfuscate","in":"MIGRATE host port key destination-db timeout","out":"MIGRATE ?"}
 {"fn":"obfuscate","in":"MIGRATE host port key destination-db timeout COPY REPLACE","out":"MIGRATE ?"}
 {"fn":"obfuscate","in":"MIGRATE host port \"\" destination-db timeout KEYS key1 key2 key3","out":"MIGRATE ?"}
