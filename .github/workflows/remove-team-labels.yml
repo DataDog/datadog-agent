@@ -1,0 +1,89 @@
+---
+name: "Remove previous team labels from a moved issue"
+
+# Dispatched by the OS Community Engagement Datadog App after "Move to team" added the new team label to an issue.
+# Removes the issue's other team/* labels so it carries exactly one: the daily "AGENT - GitHub to JIRA sync (open
+# items)" skips issues with several team labels, and with one it moves the Jira card to that team's project.
+# Issues only: pull requests are refused.
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue number'
+        required: true
+        type: number
+      keep_label:
+        description: 'The team label the issue was moved to (kept)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: remove-team-labels-${{ github.event.inputs.issue_number }}
+
+jobs:
+  remove-team-labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # Required for OIDC token
+    environment:
+      name: main
+    steps:
+      - uses: DataDog/dd-octo-sts-action@c85802a58e202b7e764b5441e4378c76043c8108 # v1.0.5
+        id: octo-sts
+        with:
+          scope: ${{ github.repository }}
+          policy: self.remove-team-labels.label-issue
+
+      - name: Remove the other team labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ github.event.inputs.issue_number }}
+          KEEP_LABEL: ${{ github.event.inputs.keep_label }}
+        with:
+          github-token: ${{ steps.octo-sts.outputs.token }}
+          script: |
+            const issueNumber = Number(process.env.ISSUE_NUMBER);
+            const keep = process.env.KEEP_LABEL;
+            if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+              core.setFailed(`Invalid issue number: ${process.env.ISSUE_NUMBER}`);
+              return;
+            }
+            if (!/^team\/[A-Za-z0-9._-]+$/.test(keep)) {
+              core.setFailed(`Invalid team label: ${keep}`);
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: issueNumber });
+            if (issue.pull_request) {
+              core.setFailed(`#${issueNumber} is a pull request: this workflow only handles issues`);
+              return;
+            }
+            if (issue.state !== 'open') {
+              core.notice(`#${issueNumber} is closed: nothing to do`);
+              return;
+            }
+
+            const names = issue.labels.map(l => (typeof l === 'string' ? l : l.name));
+            const lc = s => s.toLowerCase();
+            // Only completes a move: the label the issue was moved to must already be there
+            if (!names.some(n => lc(n) === lc(keep))) {
+              core.setFailed(`#${issueNumber} does not carry ${keep}: nothing removed`);
+              return;
+            }
+
+            const remove = names.filter(n => lc(n).startsWith('team/') && lc(n) !== lc(keep));
+            for (const name of remove) {
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: issueNumber, name });
+              } catch (e) {
+                // Already removed (by a person, or a concurrent run)
+                if (e.status !== 404) throw e;
+              }
+            }
+            core.notice(remove.length
+              ? `#${issueNumber}: removed ${remove.join(', ')}, kept ${keep}`
+              : `#${issueNumber}: no other team label, kept ${keep}`);
