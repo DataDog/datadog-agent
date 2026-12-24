@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Rate-limit ``/proc`` fallback lookups during process reparenting in
+    ``system-probe`` to prevent repeated SELinux denial storms on hosts where
+    parent process directories are unreadable.
