@@ -3,13 +3,13 @@ module github.com/DataDog/datadog-agent/comp/otelcol/otlp/testutil
 go 1.26.0
 
 require (
-	github.com/DataDog/datadog-agent/comp/core/tagger/origindetection v0.62.0-rc.7
-	github.com/DataDog/datadog-agent/comp/core/tagger/types v0.67.0
-	github.com/DataDog/datadog-agent/pkg/config/mock v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/config/model v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/inframetadata v0.71.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes v0.71.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/proto v0.64.0-devel
+	github.com/DataDog/datadog-agent/comp/core/tagger/origindetection v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/comp/core/tagger/types v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/config/mock v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/config/model v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/inframetadata v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/proto v0.88.0-rc.1
 	github.com/DataDog/sketches-go v1.4.8
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/collector/pdata v1.73.0
@@ -17,31 +17,31 @@ require (
 )
 
 require (
-	github.com/DataDog/datadog-agent/comp/core/delegatedauth v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/comp/core/tagger/utils v0.60.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/basic v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/create v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/env v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/helper v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings v0.0.0-20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/config/structure v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/fips v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/serializer v0.71.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/template v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/defaultpaths v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/executable v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/log v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/pointer v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/system v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/winutil v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/version v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
+	github.com/DataDog/datadog-agent/comp/core/delegatedauth v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/comp/core/tagger/utils v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/basic v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/create v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/env v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/helper v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/structure v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/fips v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/serializer v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/template v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/defaultpaths v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/executable v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/log v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/pointer v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/system v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/winutil v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.1 // indirect
 	github.com/DataDog/go-acl v1.0.1 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
