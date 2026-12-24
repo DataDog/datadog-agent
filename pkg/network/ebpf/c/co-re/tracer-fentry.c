@@ -432,6 +432,7 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         if (!sto) {
             sk_counters_recover(sk, &t);
             sto = sk_counters_lookup(sk);
+    bool untrack = false;
             struct tcp_sock *tp = tcp_sk_btf(sk);
             if (sto && tp) {
                 sk_counters_freeze_sent(sk, tp, sto);
@@ -442,7 +443,7 @@ int BPF_PROG(tcp_done, struct sock *sk) {
             unsigned char state = sk->__sk_common.skc_state;
             if (state == TCP_SYN_SENT || state == TCP_SYN_RECV) {
                 // never established, so there is nothing to count: flush it below, now
-                sk_counters_untrack(sk);
+                untrack = true;
             } else {
                 // Record the failure under the connection's key and leave the flush to the next poll
                 // (sk_counters_sync_iter), tcp_close or the tcp_v4_destroy_sock backstop, whichever comes
@@ -470,7 +471,11 @@ int BPF_PROG(tcp_done, struct sock *sk) {
 
     clean_skb_tuple_protocol_classification(&t);
     if (cleanup_conn(ctx, &t, sk) == 0) {
+        // not flushed here, so tcp_close must still flush it
         increment_telemetry_count(tcp_done_connection_flush);
+    }
+    if (untrack) {
+        sk_counters_untrack(sk);
     }
 
     return 0;
