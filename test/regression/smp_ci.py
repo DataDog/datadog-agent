@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ class ExperimentLinkTemplates(TypedDict):
 
 
 class ReportLinks(TypedDict):
+    job: str | None
     header: tuple[str, ...]
     experiments: dict[str, ExperimentLinkTemplates]
     failed_replicates: tuple[str, ...]
@@ -198,6 +200,8 @@ def categorize_checks(report: ReportData) -> CheckCategories:
 def build_extra(report: ReportData, verdict: ReportVerdict) -> Extra:
     return {
         "links": {
+            # The CI job, first link of the links line; None out of CI
+            "job": os.environ.get("CI_JOB_URL") or None,
             "header": ("metrics_dashboard", "profiles"),
             "experiments": {experiment["name"]: get_links_for_xp(experiment) for experiment in report["experiments"]},
             "failed_replicates": ("debug_dashboard",),
