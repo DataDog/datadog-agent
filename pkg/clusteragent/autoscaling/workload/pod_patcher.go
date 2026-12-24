@@ -9,6 +9,7 @@ package workload
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -260,7 +261,9 @@ func patchContainerResources(reco datadoghqcommon.DatadogPodAutoscalerContainerR
 	// The recommendation may not set the limit, so the request must fit the limit of the container.
 	reco, capped := capRequestsToLimits(reco, cont.Resources)
 	for _, c := range capped {
-		log.Debugf("Capped %s request of container %s from %s to its limit %s", c.resource, cont.Name, c.request.String(), c.limit.String())
+		log.DebugFunc(func() string {
+			return fmt.Sprintf("Capped %s request of container %s from %s to its limit %s", c.resource, cont.Name, c.request.String(), c.limit.String())
+		})
 	}
 
 	if cont.Resources.Limits == nil {

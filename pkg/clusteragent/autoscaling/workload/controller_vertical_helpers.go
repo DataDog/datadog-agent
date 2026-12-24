@@ -685,14 +685,16 @@ func requestsAboveLimitsReason(recommendation *model.VerticalScalingValues, pods
 				continue
 			}
 			// Non-sidecar init containers are included: the admission webhook patches them too.
-			for _, c := range slices.Concat(pod.Containers, pod.InitContainers) {
-				if c.Name != reco.Name {
-					continue
-				}
-				_, capped := capRequestsToLimits(reco, containerResourceRequirements(c.Resources))
-				for _, r := range capped {
-					if previous, found := lowest[r.resource]; !found || r.limit.Cmp(previous.limit) < 0 {
-						lowest[r.resource] = r
+			for _, containers := range [...][]workloadmeta.OrchestratorContainer{pod.Containers, pod.InitContainers} {
+				for i := range containers {
+					if containers[i].Name != reco.Name {
+						continue
+					}
+					_, capped := capRequestsToLimits(reco, containerResourceRequirements(containers[i].Resources))
+					for _, r := range capped {
+						if previous, found := lowest[r.resource]; !found || r.limit.Cmp(previous.limit) < 0 {
+							lowest[r.resource] = r
+						}
 					}
 				}
 			}
