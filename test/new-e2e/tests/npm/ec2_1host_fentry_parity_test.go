@@ -179,7 +179,8 @@ func (s *fentryParitySuite) startFentryAgent() {
 		if _, ok := override[k]; ok {
 			continue
 		}
-		require.NotContains(s.T(), kv, "\n", "env var %s can't go in an env file", k)
+		// check without printing the value, which can be a secret
+		require.False(s.T(), strings.Contains(kv, "\n"), "env var %s holds a newline, so it can't go in an env file", k)
 		env.WriteString(kv + "\n")
 	}
 	for k, v := range override {
