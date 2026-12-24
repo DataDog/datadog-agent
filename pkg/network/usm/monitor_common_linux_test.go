@@ -53,7 +53,7 @@ func (a *linuxMonitorAdapter) GetHTTPStats() map[http.Key]*http.RequestStats {
 
 // setupLinuxTestMonitor creates a Linux monitor wrapped as TestMonitor.
 func setupLinuxTestMonitor(t *testing.T, cfg *config.Config) TestMonitor {
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	return &linuxMonitorAdapter{
 		monitor: monitor,
 		t:       t,

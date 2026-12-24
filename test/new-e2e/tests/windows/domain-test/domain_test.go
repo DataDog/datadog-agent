@@ -205,6 +205,21 @@ func (suite *testUpgradeWithoutStoredPasswordSuite) TestUpgradeWithoutPasswordKe
 			"%s should start without the Agent user password once it runs as LocalSystem", procmgrServiceName)
 	})
 
+	// The process manager can't log on as the domain Agent user without its password, so ADP
+	// doesn't start. data_plane.enabled defaults to true, so the core Agent would hand DogStatsD to it.
+	// Apply the workaround the release note gives: keep DogStatsD in the core Agent.
+	suite.Run("data_plane.enabled false keeps DogStatsD in the core Agent", func() {
+		configRoot, err := windowsAgent.GetConfigRootFromRegistry(host)
+		suite.Require().NoError(err)
+		configPath := filepath.Join(configRoot, "datadog.yaml")
+		config, err := host.ReadFile(configPath)
+		suite.Require().NoError(err)
+		suite.Require().NotContains(string(config), "data_plane:", "the install should not set data_plane yet")
+		_, err = host.WriteFile(configPath, append(config, []byte("\ndata_plane:\n  enabled: false\n")...))
+		suite.Require().NoError(err)
+		suite.Require().NoError(windowsCommon.RestartService(host, "datadogagent"))
+	})
+
 	suite.Run("core Agent is unaffected", func() {
 		tc := suite.NewTestClientForHost(host)
 		tc.CheckAgentVersion(suite.T(), suite.AgentPackage.AgentVersion())

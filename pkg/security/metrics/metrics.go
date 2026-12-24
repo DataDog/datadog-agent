@@ -407,13 +407,13 @@ var (
 	// MetricSBOMUsageKeys is the name of the metric used to report the count of the keys of the files that ran, across workloads
 	// Tags: -
 	MetricSBOMUsageKeys = newRuntimeMetric(".sbom_usage.keys")
-	// MetricSBOMUsageTruncatedWorkloads is the name of the metric used to report the count of workloads that reached their bound of keys
+	// MetricSBOMUsageTruncatedWorkloads is the name of the metric used to report the count of workloads whose reports leave runs out
 	// Tags: -
 	MetricSBOMUsageTruncatedWorkloads = newRuntimeMetric(".sbom_usage.truncated_workloads")
-	// MetricSBOMUsagePendingRecords is the name of the metric used to report the count of records waiting for the workload and the root mount of their container
+	// MetricSBOMUsagePendingRecords is the name of the metric used to report the count of records waiting for the workload, the root mount or the upper layer of their container
 	// Tags: -
 	MetricSBOMUsagePendingRecords = newRuntimeMetric(".sbom_usage.pending_records")
-	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens of host files, and of runs whose stat waits with them, dropped at the bound of those waiting to settle
+	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens and runs of host files, and of replayed scripts, dropped at the bounds of those that wait for the settle loop
 	// Tags: -
 	MetricSBOMUsageDroppedOpens = newRuntimeMetric(".sbom_usage.dropped_opens")
 	// MetricSBOMUsageDriftedContainers is the name of the metric used to report the count of containers whose package databases changed since the recorder first read them
@@ -513,7 +513,7 @@ var (
 	MetricNamespaceResolverLonelyNetworkNamespace = newRuntimeMetric(".namespace_resolver.lonely_netns")
 	// MetricNamespaceResolverError is the name of the metric used to report the count of errors hit by the
 	// NamespaceResolver, mostly while attaching TC classifiers to network devices.
-	// Tags: error_type ('link_not_found', 'no_such_device', 'setns', 'tcx_attach', 'filter_not_found',
+	// Tags: error_type ('link_not_found', 'no_such_device', 'link_type', 'setns', 'tcx_attach', 'filter_not_found',
 	// 'classifier_exists', 'queue_full', 'netlink_socket', 'link_list', 'filter_list', 'tcx_query', 'unknown')
 	MetricNamespaceResolverError = newRuntimeMetric(".namespace_resolver.error")
 

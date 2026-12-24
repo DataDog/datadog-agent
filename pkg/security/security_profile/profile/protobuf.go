@@ -41,6 +41,10 @@ func securityContextToProto(sc *securitycontext.SecurityContext) *adprotov1.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.HostNetwork,
+		HostPid:                  sc.HostPID,
+		HostIpc:                  sc.HostIPC,
 	}
 }
 
@@ -56,6 +60,10 @@ func protoToSecurityContext(sc *adprotov1.SecurityContext) *securitycontext.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.GetHostNetwork(),
+		HostPID:                  sc.GetHostPid(),
+		HostIPC:                  sc.GetHostIpc(),
 	}
 }
 
@@ -256,15 +264,16 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
-		Host:                 p.Header.Host,
-		Service:              p.Header.Service,
-		Source:               p.Header.Source,
-		Metadata:             mtdt.ToProto(&p.Metadata),
-		Tags:                 p.getDumpTags(),
-		Tree:                 activity_tree.ToProto(p.ActivityTree),
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		Mounts:               activity_tree.MountsToProto(p.ActivityTree),
-		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		Host:                   p.Header.Host,
+		Service:                p.Header.Service,
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&p.Metadata),
+		Tags:                   p.getDumpTags(),
+		Tree:                   activity_tree.ToProto(p.ActivityTree),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProto(p.ActivityTree),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
 	}
 
 	return pad
@@ -290,16 +299,17 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.Se
 
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
-		Host:                 p.Header.Host,
-		Service:              p.serviceForImageTagLocked(imageTag),
-		Source:               p.Header.Source,
-		Metadata:             mtdt.ToProto(&metadata),
-		Tags:                 tags,
-		Tree:                 activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		Mounts:               activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
-		UnattributedActivity: activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
-		Syscalls:             syscalls,
+		Host:                   p.Header.Host,
+		Service:                p.serviceForImageTagLocked(imageTag),
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&metadata),
+		Tags:                   tags,
+		Tree:                   activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
+		Syscalls:               syscalls,
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
 	}
 
 	return pad
@@ -316,6 +326,7 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	p.Header.Source = ad.Source
 	p.Metadata = mtdt.ProtoMetadataToMetadata(ad.Metadata)
 	p.SecurityContexts = protoToSecurityContexts(ad.SecurityContexts)
+	p.CapabilitiesMonitoring = ad.CapabilitiesMonitoring
 
 	p.tags = make([]string, len(ad.Tags))
 	copy(p.tags, ad.Tags)

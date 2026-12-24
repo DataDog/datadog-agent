@@ -31,10 +31,11 @@ const (
 )
 
 type ebpflessKillScope struct {
-	nsID        uint64
-	cgroupNSID  uint64
-	containerID containerutils.ContainerID
-	cgroupID    containerutils.CGroupID
+	nsID             uint64
+	cgroupNSID       uint64
+	containerID      containerutils.ContainerID
+	cgroupID         containerutils.CGroupID
+	observedCGroupID containerutils.CGroupID
 }
 
 type ebpflessProcInfo struct {
@@ -65,24 +66,22 @@ type ProcessKillerEBPFLess struct {
 	selfPID        uint32
 	fallbackDelay  time.Duration
 
-	getProcInfoFn       func(pid uint32) (ebpflessProcInfo, error)
-	getProcCreateTimeFn func(pid uint32) (uint64, error)
-	killProcessFn       func(sig uint32, pc *killContext) error
-	killTracerFn        func(pid uint32, expectedCreateTime uint64) error
+	getProcInfoFn func(pid uint32) (ebpflessProcInfo, error)
+	killProcessFn func(sig uint32, pc *killContext) error
+	killTracerFn  func(pid uint32, expectedCreateTime uint64, target ebpflessKillScope, sameCGroupNS bool) error
 }
 
 // NewProcessKillerEBPFLess returns a ProcessKillerOS for the eBPF-less probe.
 func NewProcessKillerEBPFLess(probe *EBPFLessProbe) *ProcessKillerEBPFLess {
 	return &ProcessKillerEBPFLess{
-		probe:               probe,
-		selfNSID:            getSelfPIDNSID(),
-		selfCGroupNSID:      getSelfCGroupNSID(),
-		selfPID:             utils.Getpid(),
-		fallbackDelay:       ebpflessTracerKillFallbackDelay,
-		getProcInfoFn:       getProcInfoFromProcFS,
-		getProcCreateTimeFn: getProcCreateTimeFromProcFS,
-		killProcessFn:       killProcessFromProcFS,
-		killTracerFn:        killTracerFromProcFS,
+		probe:          probe,
+		selfNSID:       getSelfPIDNSID(),
+		selfCGroupNSID: getSelfCGroupNSID(),
+		selfPID:        utils.Getpid(),
+		fallbackDelay:  ebpflessTracerKillFallbackDelay,
+		getProcInfoFn:  getProcInfoFromProcFS,
+		killProcessFn:  killProcessFromProcFS,
+		killTracerFn:   killTracerFromProcFS,
 	}
 }
 
@@ -100,18 +99,6 @@ func getSelfCGroupNSID() uint64 {
 		return 0
 	}
 	return stat.Ino
-}
-
-func getProcCreateTimeFromProcFS(pid uint32) (uint64, error) {
-	proc, err := psutil.NewProcess(int32(pid))
-	if err != nil {
-		return 0, err
-	}
-	createdAt, err := proc.CreateTime()
-	if err != nil || createdAt <= 0 {
-		return 0, errors.New("process create time unavailable")
-	}
-	return uint64(createdAt), nil
 }
 
 func getProcInfoFromProcFS(pid uint32) (ebpflessProcInfo, error) {
@@ -165,16 +152,49 @@ func entryCreateTimeMillis(e *model.ProcessCacheEntry) uint64 {
 // be compared (e.g. private cgroupns without a recognized container ID), fall back to verifying
 // against the cached/reported process creation time.
 func procMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, expectedCreateTime uint64, sameCGroupNS bool) bool {
-	if info.containerID != "" && target.containerID != "" {
+	if info.containerID != "" {
 		return info.containerID == target.containerID
 	}
 	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
 		return info.cgroupID == target.cgroupID
 	}
-	if info.containerID != "" || (sameCGroupNS && info.cgroupID != "") {
+	if sameCGroupNS && info.cgroupID != "" {
 		return false
 	}
 	return expectedCreateTime != 0 && createTimeMatches(expectedCreateTime, info.createdAt)
+}
+
+// tracerMatchesHelloScope checks whether the live procfs context of HelloMsg.PID is
+// compatible with the container/cgroup declared in HelloMsg. When the tracer runs in a
+// different cgroup namespace and procfs does not expose a container ID, final verification
+// is deferred to kill time where tracerMatchesTarget compares against the agent-observed
+// workload cgroup.
+func tracerMatchesHelloScope(info ebpflessProcInfo, target ebpflessKillScope, sameCGroupNS bool) bool {
+	if info.containerID != "" {
+		return info.containerID == target.containerID
+	}
+	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
+		return info.cgroupID == target.cgroupID
+	}
+	return !sameCGroupNS && info.cgroupID != ""
+}
+
+// tracerMatchesTarget verifies that the live process read from procfs actually belongs
+// to the container or cgroup being shut down before sending the fallback SIGKILL.
+// Unlike procMatchesTarget for workload processes, this check always fails closed and
+// never falls back to create-time matching alone, because HelloMsg.PID is client-supplied
+// and its create time would otherwise match an arbitrary sibling process.
+func tracerMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, sameCGroupNS bool) bool {
+	if info.containerID != "" {
+		return info.containerID == target.containerID
+	}
+	if sameCGroupNS && info.cgroupID != "" && target.cgroupID != "" {
+		return info.cgroupID == target.cgroupID
+	}
+	if !sameCGroupNS && target.observedCGroupID != "" && info.cgroupID != "" {
+		return info.cgroupID == target.observedCGroupID
+	}
+	return false
 }
 
 func createTimeMatches(expected, actual uint64) bool {
@@ -202,36 +222,45 @@ func killProcessFromProcFS(sig uint32, pc *killContext) error {
 	return nil
 }
 
-func killTracerFromProcFS(pid uint32, expectedCreateTime uint64) error {
+func killTracerWithSignal(pid uint32, expectedCreateTime uint64, target ebpflessKillScope, sameCGroupNS bool, sig syscall.Signal) error {
 	if expectedCreateTime == 0 {
 		return errors.New("tracer create time unavailable")
 	}
-	proc, err := psutil.NewProcess(int32(pid))
+	info, err := getProcInfoFromProcFS(pid)
 	if err != nil {
 		return errors.New("tracer process not found in procfs")
 	}
-	createdAt, err := proc.CreateTime()
-	if err != nil {
-		return errors.New("tracer process not found in procfs")
-	}
-	if createdAt <= 0 || !createTimeMatches(expectedCreateTime, uint64(createdAt)) {
+	if !createTimeMatches(expectedCreateTime, info.createdAt) {
 		return errors.New("tracer create at timestamps don't match")
 	}
-	if err := syscall.Kill(int(pid), syscall.SIGKILL); err != nil {
+	if !tracerMatchesTarget(info, target, sameCGroupNS) {
+		return fmt.Errorf("tracer live procfs context (container=%q, cgroup=%q) does not match target (container=%q, cgroup=%q)",
+			info.containerID, info.cgroupID, target.containerID, target.cgroupID)
+	}
+	if err := syscall.Kill(int(pid), sig); err != nil {
 		return fmt.Errorf("failed to kill tracer process %d: %w", pid, err)
 	}
 	return nil
 }
 
-func (p *ProcessKillerEBPFLess) getProcCreateTime(pid uint32) uint64 {
-	if pid <= 1 || p.getProcCreateTimeFn == nil {
+func killTracerFromProcFS(pid uint32, expectedCreateTime uint64, target ebpflessKillScope, sameCGroupNS bool) error {
+	return killTracerWithSignal(pid, expectedCreateTime, target, sameCGroupNS, syscall.SIGKILL)
+}
+
+func (p *ProcessKillerEBPFLess) getTracerCreateTime(pid uint32, target ebpflessKillScope) uint64 {
+	if pid <= 1 || pid == p.selfPID || !p.samePIDNamespace(target.nsID) || p.getProcInfoFn == nil {
 		return 0
 	}
-	createdAt, err := p.getProcCreateTimeFn(pid)
-	if err != nil {
+	info, err := p.getProcInfoFn(pid)
+	if err != nil || info.createdAt == 0 {
 		return 0
 	}
-	return createdAt
+	if !tracerMatchesHelloScope(info, target, p.sameCGroupNamespace(target.cgroupNSID)) {
+		seclog.Warnf("ignoring tracer pid %d for container [%s] (cgroup %q): live procfs context (container=%q, cgroup=%q) does not match",
+			pid, target.containerID, target.cgroupID, info.containerID, info.cgroupID)
+		return 0
+	}
+	return info.createdAt
 }
 
 func (p *ProcessKillerEBPFLess) samePIDNamespace(nsID uint64) bool {
@@ -340,6 +369,10 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 		sameCGroupNS := p.sameCGroupNamespace(cgroupNSID)
 
 		pcs := make([]killContext, 0, len(pids))
+		var (
+			observedCGroupID      containerutils.CGroupID
+			observedCGroupIDMixed bool
+		)
 		for pid, candidate := range pids {
 			info, err := p.getProcInfoFn(pid)
 			if err != nil || info.createdAt == 0 {
@@ -349,6 +382,14 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 				seclog.Debugf("skipping pid %d: live procfs context (container=%q, cgroup=%q) does not match target (container=%q, cgroup=%q)",
 					pid, info.containerID, info.cgroupID, scopeTarget.containerID, scopeTarget.cgroupID)
 				continue
+			}
+			if info.cgroupID != "" && !observedCGroupIDMixed {
+				if observedCGroupID == "" {
+					observedCGroupID = info.cgroupID
+				} else if observedCGroupID != info.cgroupID {
+					observedCGroupID = ""
+					observedCGroupIDMixed = true
+				}
 			}
 			exe := info.exe
 			if exe == "" {
@@ -361,6 +402,7 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 				ebpflessScope: scopeTarget,
 			})
 		}
+		scopeTarget.observedCGroupID = observedCGroupID
 
 		if len(pcs) == 0 {
 			return nil, errors.New("no live processes found to kill")
@@ -419,12 +461,29 @@ func (p *ProcessKillerEBPFLess) killRacingProcess(target ebpflessKillScope, pid 
 	}
 }
 
-func (p *ProcessKillerEBPFLess) killTracer(pid uint32, expectedCreateTime uint64) error {
+func (p *ProcessKillerEBPFLess) killTracer(pid uint32, expectedCreateTime uint64, target ebpflessKillScope) error {
 	if pid <= 1 || pid == p.selfPID {
 		return fmt.Errorf("refusing to kill tracer pid %d", pid)
+	}
+	if !p.samePIDNamespace(target.nsID) {
+		return fmt.Errorf("refusing to kill tracer pid %d without matching PID namespace (target=%d, agent=%d)", pid, target.nsID, p.selfNSID)
 	}
 	if expectedCreateTime == 0 {
 		return fmt.Errorf("refusing to kill tracer pid %d without verified create time", pid)
 	}
-	return p.killTracerFn(pid, expectedCreateTime)
+	sameCGroupNS := p.sameCGroupNamespace(target.cgroupNSID)
+	if p.getProcInfoFn != nil {
+		info, err := p.getProcInfoFn(pid)
+		if err != nil {
+			return fmt.Errorf("refusing to kill tracer pid %d: %w", pid, err)
+		}
+		if !createTimeMatches(expectedCreateTime, info.createdAt) {
+			return fmt.Errorf("refusing to kill tracer pid %d: tracer create at timestamps don't match", pid)
+		}
+		if !tracerMatchesTarget(info, target, sameCGroupNS) {
+			return fmt.Errorf("refusing to kill tracer pid %d: live procfs context (container=%q, cgroup=%q) does not match target (container=%q, cgroup=%q)",
+				pid, info.containerID, info.cgroupID, target.containerID, target.cgroupID)
+		}
+	}
+	return p.killTracerFn(pid, expectedCreateTime, target, sameCGroupNS)
 }

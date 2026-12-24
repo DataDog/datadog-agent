@@ -8,6 +8,13 @@
      it, and the PR is merged after the release.
      See the "Releasing Serverless-Init" runbook in Confluence (SLS space). -->
 
+## 1.14.0
+[Agent Tag](https://github.com/DataDog/datadog-agent/releases/tag/serverless-init-1.14.0)
+
+* On Azure App Service, serverless-init now turns on `logs_config.unreliable_mount.enabled` when the configuration does not set it. The `/home` share can report a log file as smaller than before. With this setting, a sidecar that collects the file then does not read the same lines again. To keep the previous behavior, set `DD_LOGS_CONFIG_UNRELIABLE_MOUNT_ENABLED=false`. Cloud Run and Container Apps keep the default, `false`. serverless-init also logs a warning on App Service when the setting is on and `DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY` is `disabled`. With fingerprinting disabled, the setting does not stop these repeated reads. [#62137](https://github.com/DataDog/datadog-agent/pull/62137)
+* Log processing rules, both global (`logs_config.processing_rules`) and per source (`log_processing_rules`), now accept an `ottl` expression. `include_at_match` and `exclude_at_match` rules can filter on JSON fields, and `mask_sequences` rules can set or replace field values instead of only matching raw bytes with a regex. OTTL and regex rules can be mixed. [#59688](https://github.com/DataDog/datadog-agent/pull/59688)
+* vulnerability: upgrade go to 1.27.5 in [#62499](https://github.com/DataDog/datadog-agent/pull/62499)
+
 ## 1.13.0
 [Agent Tag](https://github.com/DataDog/datadog-agent/releases/tag/serverless-init-1.13.0)
 

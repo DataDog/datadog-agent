@@ -14,7 +14,7 @@ import (
 
 // Holt's-method forecast-residual detector.
 //
-// Per (series, aggregation), maintain Holt's double exponential smoothing
+// Per series, maintain Holt's double exponential smoothing
 // state (level + trend) plus a rolling window of one-step forecast residuals.
 // Each new point is forecast as L_{t-1} + T_{t-1}; an anomaly fires when the
 // MAD-standardised residual |z_t| crosses the threshold AND the same sign
@@ -28,7 +28,7 @@ import (
 // trending baselines, so a slow ramp punctuated by a jump produces a small
 // forecast residual on the ramp itself and a large one on the jump.
 //
-// Memory per (series, aggregation): scalar warmup accumulators, a 60-residual
+// Memory per series: scalar warmup accumulators, a 60-residual
 // MAD window, a 60-value MAD window, plus scalars — ~1.1 KB.
 // Per-tick cost: O(1) smoother update + O(W log W) MAD recompute (W=60),
 // dominated by the two sort.Float64s calls inside detectorMAD.
@@ -53,13 +53,7 @@ const (
 	holtPostFireSampleN = 5
 )
 
-// holtStateKey identifies per-series state by ref and aggregation.
-type holtStateKey struct {
-	ref observer.SeriesRef
-	agg observer.Aggregate
-}
-
-// holtSeriesState holds the streaming state for one (series, aggregation).
+// holtSeriesState holds the streaming state for one series.
 //
 // The lifecycle is warmup → smoothing. During warmup, scalar half-window sums
 // accumulate until WarmupPoints points have been seen; at that boundary the
@@ -109,8 +103,8 @@ type HoltResidualDetector struct {
 	ready  bool
 	config HoltResidualConfig
 
-	// per-series state keyed by ref+agg
-	series map[holtStateKey]*holtSeriesState
+	// per-series state keyed by ref
+	series map[observer.SeriesRef]*holtSeriesState
 
 	// Cache refs without retaining series metadata.
 	selection detectorSeriesSelection
@@ -185,7 +179,7 @@ func NewHoltResidualDetector(cfg HoltResidualConfig) *HoltResidualDetector {
 	}
 	return &HoltResidualDetector{
 		config: cfg,
-		series: make(map[holtStateKey]*holtSeriesState),
+		series: make(map[observer.SeriesRef]*holtSeriesState),
 	}
 }
 
@@ -204,7 +198,7 @@ func (d *HoltResidualDetector) DetectorPointWindow() observer.DetectorPointWindo
 
 // Reset clears all per-series state for replay/reanalysis.
 func (d *HoltResidualDetector) Reset() {
-	d.series = make(map[holtStateKey]*holtSeriesState)
+	d.series = make(map[observer.SeriesRef]*holtSeriesState)
 	d.selection = detectorSeriesSelection{}
 	d.scratch = d.scratch[:0]
 	d.ready = false
@@ -218,9 +212,7 @@ func (d *HoltResidualDetector) RemoveSeries(refs []observer.SeriesRef) {
 		return
 	}
 	for _, ref := range refs {
-		for _, agg := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-			delete(d.series, holtStateKey{ref: ref, agg: agg})
-		}
+		delete(d.series, ref)
 	}
 	d.selection = detectorSeriesSelection{}
 }
@@ -228,68 +220,59 @@ func (d *HoltResidualDetector) RemoveSeries(refs []observer.SeriesRef) {
 // Detect implements observer.Detector. Streams new points into per-series
 // Holt state and emits anomalies when all three gates pass.
 func (d *HoltResidualDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregationCandidates(filter)
 	d.selection.refresh(storage, filter)
 
-	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
+	bulkStatus := d.selection.bulkStatus(storage, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
 	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
-		for _, agg := range aggregations[:numAggregations] {
-			if !d.selection.allows(i, agg) {
-				continue
-			}
-			if !supportsSeriesAggregate(storage, ref, agg) {
-				continue
-			}
-			sk := holtStateKey{ref: ref, agg: agg}
-			state, exists := d.series[sk]
-			if !exists && status.pointCount < d.config.WarmupPoints {
-				continue
-			}
-			if !exists {
-				state = d.newState()
-				d.series[sk] = state
-			}
+		state, exists := d.series[ref]
+		if !exists && status.pointCount < d.config.WarmupPoints {
+			continue
+		}
+		if !exists {
+			state = d.newState()
+			d.series[ref] = state
+		}
 
-			// Replay-gate: skip when no new bucket or in-place merge is visible.
-			if status.pointCount <= state.lastProcessedCount && status.writeGeneration == state.lastWriteGen {
-				continue
-			}
-			startTime := state.lastProcessedTime
-			countIncreased := status.pointCount > state.lastProcessedCount
-			prefixCount := storage.PointCountUpTo(ref, state.lastProcessedTime)
-			// A full point window can evict an old bucket while appending a new
-			// one. That changes the generation without changing the total count;
-			// the smaller prefix shows the lost bucket was before our cursor.
-			mergeOccurred := status.pointCount == state.lastProcessedCount && status.writeGeneration != state.lastWriteGen &&
-				prefixCount >= state.lastProcessedCount
-			cursorBucketChangedWithAppend := countIncreased && status.writeGeneration != state.lastWriteGen &&
-				prefixCount == state.lastProcessedCount && holtCursorPointChanged(storage, ref, agg, state)
-			if mergeOccurred || prefixCount > state.lastProcessedCount || cursorBucketChangedWithAppend {
-				state = d.newState()
-				d.series[sk] = state
-				startTime = 0
-			}
+		// Replay-gate: skip when no new bucket or in-place merge is visible.
+		if status.pointCount <= state.lastProcessedCount && status.writeGeneration == state.lastWriteGen {
+			continue
+		}
+		startTime := state.lastProcessedTime
+		countIncreased := status.pointCount > state.lastProcessedCount
+		prefixCount := storage.PointCountUpTo(ref, state.lastProcessedTime)
+		// A full point window can evict an old bucket while appending a new
+		// one. That changes the generation without changing the total count;
+		// the smaller prefix shows the lost bucket was before our cursor.
+		mergeOccurred := status.pointCount == state.lastProcessedCount && status.writeGeneration != state.lastWriteGen &&
+			prefixCount >= state.lastProcessedCount
+		cursorBucketChangedWithAppend := countIncreased && status.writeGeneration != state.lastWriteGen &&
+			prefixCount == state.lastProcessedCount && holtCursorPointChanged(storage, ref, state)
+		if mergeOccurred || prefixCount > state.lastProcessedCount || cursorBucketChangedWithAppend {
+			state = d.newState()
+			d.series[ref] = state
+			startTime = 0
+		}
 
-			anomalies, pointsSeen := d.ingestNewPoints(storage, ref, agg, state, startTime, dataTime, status.pointCount >= d.config.WarmupPoints)
-			for j := range anomalies {
-				anomalies[j].SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: agg}
-			}
-			allAnomalies = append(allAnomalies, anomalies...)
+		anomalies, pointsSeen := d.ingestNewPoints(storage, ref, state, startTime, dataTime, status.pointCount >= d.config.WarmupPoints)
+		for j := range anomalies {
+			seriesRef := ref
+			anomalies[j].SourceRef = &seriesRef
+		}
+		allAnomalies = append(allAnomalies, anomalies...)
 
-			if !pointsSeen && status.writeGeneration != state.lastWriteGen {
-				state.lastProcessedCount = status.pointCount
-				state.lastWriteGen = status.writeGeneration
-				continue
-			}
-			if pointsSeen {
-				state.lastProcessedCount = status.pointCount
-				state.lastWriteGen = status.writeGeneration
-			}
+		if !pointsSeen && status.writeGeneration != state.lastWriteGen {
+			state.lastProcessedCount = status.pointCount
+			state.lastWriteGen = status.writeGeneration
+			continue
+		}
+		if pointsSeen {
+			state.lastProcessedCount = status.pointCount
+			state.lastWriteGen = status.writeGeneration
 		}
 	}
 
@@ -320,7 +303,6 @@ func (d *HoltResidualDetector) newState() *holtSeriesState {
 func (d *HoltResidualDetector) ingestNewPoints(
 	storage observer.StorageReader,
 	ref observer.SeriesRef,
-	agg observer.Aggregate,
 	state *holtSeriesState,
 	startTime int64,
 	dataTime int64,
@@ -333,7 +315,7 @@ func (d *HoltResidualDetector) ingestNewPoints(
 	var fired []observer.Anomaly
 	pointsSeen := false
 
-	storage.ForEachPoint(ref, startTime, dataTime, agg, func(s *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, startTime, dataTime, func(s *observer.Series, p observer.Point) {
 		pointsSeen = true
 		state.lastSeenTimestamp = p.Timestamp
 		state.lastProcessedTime = p.Timestamp
@@ -359,7 +341,7 @@ func (d *HoltResidualDetector) ingestNewPoints(
 			return
 		}
 
-		anomaly, hasFire := d.processPoint(state, s, p, agg, allowFire)
+		anomaly, hasFire := d.processPoint(state, s, p, allowFire)
 		if len(state.resWin) >= d.config.ResidualWindow && len(state.valWin) >= d.config.ResidualWindow {
 			d.ready = true
 		}
@@ -377,12 +359,12 @@ func (d *HoltResidualDetector) ingestNewPoints(
 	return fired, pointsSeen
 }
 
-func holtCursorPointChanged(storage observer.StorageReader, ref observer.SeriesRef, agg observer.Aggregate, state *holtSeriesState) bool {
+func holtCursorPointChanged(storage observer.StorageReader, ref observer.SeriesRef, state *holtSeriesState) bool {
 	if state.lastProcessedCount == 0 {
 		return false
 	}
 	changed := false
-	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, func(_ *observer.Series, p observer.Point) {
 		if p.Timestamp == state.lastProcessedTime && p.Value != state.lastProcessedValue {
 			changed = true
 		}
@@ -398,7 +380,6 @@ func (d *HoltResidualDetector) processPoint(
 	state *holtSeriesState,
 	series *observer.Series,
 	p observer.Point,
-	agg observer.Aggregate,
 	allowFire bool,
 ) (observer.Anomaly, bool) {
 	// 1. One-step forecast and residual.
@@ -485,7 +466,6 @@ func (d *HoltResidualDetector) processPoint(
 			Name:      series.Name,
 			Host:      series.Host,
 			Tags:      series.Tags,
-			Aggregate: agg,
 		},
 		DetectorName:        d.Name(),
 		Timestamp:           state.lastSeenTimestamp,

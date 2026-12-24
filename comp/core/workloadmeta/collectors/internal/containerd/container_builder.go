@@ -137,8 +137,8 @@ func buildWorkloadMetaContainer(namespace string, container containerd.Container
 			Running:    status == containerd.Running,
 			Status:     extractStatus(status),
 			CreatedAt:  info.CreatedAt,
-			StartedAt:  info.CreatedAt, // StartedAt not available in containerd, mapped to CreatedAt
-			FinishedAt: time.Time{},    // Not available
+			StartedAt:  time.Time{}, // Not available
+			FinishedAt: time.Time{}, // Not available
 		},
 		NetworkIPs:   networkIPs,
 		PID:          pid, // PID will be 0 for non-running containers

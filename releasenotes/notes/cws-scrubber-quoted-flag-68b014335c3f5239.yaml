@@ -1,0 +1,7 @@
+---
+security:
+  - |
+    Workload Protection now hides the value of a quoted or escaped
+    sensitive flag when the argument before it matches a sensitive word,
+    as ``KEY`` in ``mysql --password "--api_key" KEY``. It showed that
+    value.
