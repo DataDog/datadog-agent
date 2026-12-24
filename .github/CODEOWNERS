@@ -296,7 +296,7 @@
 /cmd/agent/subcommands/flare                        @DataDog/fleet-remediation
 /cmd/agent/subcommands/health                       @DataDog/container-platform
 /cmd/agent/subcommands/status                       @DataDog/fleet-remediation
-/cmd/agent/subcommands/launchgui                    @DataDog/fleet-remediation
+/cmd/agent/subcommands/launchgui                    @DataDog/windows-products @DataDog/fleet-remediation
 /cmd/agent/subcommands/config                       @DataDog/fleet-automation
 /cmd/agent/subcommands/experimental                 @DataDog/fleet-automation
 /cmd/agent/subcommands/import                       @DataDog/fleet-automation
@@ -537,7 +537,7 @@
 /comp/core/delegatedauth @DataDog/credential-management @DataDog/delegated-auth-login
 /comp/core/diagnose @DataDog/fleet-remediation
 /comp/core/flare @DataDog/fleet-remediation
-/comp/core/gui @DataDog/fleet-remediation
+/comp/core/gui @DataDog/windows-products @DataDog/fleet-remediation
 /comp/core/profiler @DataDog/fleet-remediation
 /comp/core/remoteflags @DataDog/fleet-remediation
 /comp/core/schema @DataDog/fleet-automation
@@ -731,7 +731,12 @@
 /comp/core/autodiscovery/providers/networkpath                        @DataDog/network-path @DataDog/container-platform
 /comp/core/autodiscovery/providers/ndm                                @DataDog/network-device-monitoring-core
 /comp/ndm                                                             @DataDog/network-device-monitoring-core
-/comp/core/gui/impl/systray/                                          @DataDog/windows-products @DataDog/fleet-remediation
+# GUI code shared with Linux is co-owned by fleet-remediation; Windows/macOS-only code belongs to windows-products.
+/comp/core/gui/impl/systray/                                          @DataDog/windows-products
+/comp/core/gui/impl/*_windows*.go                                    @DataDog/windows-products
+/comp/core/gui/impl/*_darwin*.go                                     @DataDog/windows-products
+/cmd/agent/subcommands/launchgui/open_browser_windows.go             @DataDog/windows-products
+/cmd/agent/subcommands/launchgui/open_browser_darwin.go              @DataDog/windows-products
 /comp/healthplatform/issues/ad-misconfiguration                       @DataDog/container-platform @DataDog/fleet-remediation
 /comp/healthplatform/issues/gpuenvironment                            @DataDog/accelerator-telemetry @DataDog/fleet-remediation
 /comp/healthplatform/issues/missedbytes                               @DataDog/agent-log-pipelines @DataDog/fleet-remediation
@@ -1219,6 +1224,8 @@
 /test/new-e2e/tests/agent-runtimes                              @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-data-plane                            @DataDog/agent-data-plane
 /test/new-e2e/tests/agent-configuration                         @DataDog/fleet-automation
+/test/new-e2e/tests/agent-configuration/gui_*.go                @DataDog/windows-products @DataDog/fleet-remediation
+/test/new-e2e/tests/agent-configuration/gui_win_test.go         @DataDog/windows-products
 /test/new-e2e/tests/agent-health                                @DataDog/fleet-remediation
 /test/new-e2e/tests/agent-metric-pipelines                      @DataDog/agent-metric-pipelines
 /test/new-e2e/tests/agent-subcommands                           @DataDog/fleet-remediation
