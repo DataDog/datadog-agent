@@ -6,11 +6,87 @@
 package client
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// logoutServer is a Director that sets a CSRF cookie on the session login calls and
+// records the logout requests it gets.
+type logoutServer struct {
+	server       *httptest.Server
+	logoutCalls  int
+	logoutMethod string
+	logoutCSRF   string
+}
+
+func newLogoutServer(t *testing.T, logoutStatus int) *logoutServer {
+	ls := &logoutServer{}
+	setCSRF := func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "VD-CSRF-TOKEN", Value: "csrf-token", Path: "/"})
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("{}"))
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/versa/analytics/auth/user", setCSRF)
+	mux.HandleFunc("/versa/j_spring_security_check", setCSRF)
+	mux.HandleFunc("/versa/analytics/login", fixtureHandler("{}"))
+	mux.HandleFunc("/versa/logout", func(w http.ResponseWriter, r *http.Request) {
+		ls.logoutCalls++
+		ls.logoutMethod = r.Method
+		ls.logoutCSRF = r.Header.Get("X-CSRF-TOKEN")
+		w.WriteHeader(logoutStatus)
+	})
+	ls.server = httptest.NewServer(mux)
+	t.Cleanup(ls.server.Close)
+	return ls
+}
+
+func TestLogout(t *testing.T) {
+	t.Run("logs out of an open session", func(t *testing.T) {
+		ls := newLogoutServer(t, http.StatusOK)
+		client, err := NewTestClient(ls.server)
+		require.NoError(t, err)
+		require.NoError(t, client.authenticateSession())
+
+		require.NoError(t, client.Logout())
+
+		assert.Equal(t, 1, ls.logoutCalls)
+		assert.Equal(t, http.MethodPost, ls.logoutMethod)
+		assert.Equal(t, "csrf-token", ls.logoutCSRF)
+		assert.Empty(t, client.sessionToken)
+
+		// A second logout has no session to end.
+		require.NoError(t, client.Logout())
+		assert.Equal(t, 1, ls.logoutCalls)
+	})
+
+	t.Run("does nothing without a session", func(t *testing.T) {
+		ls := newLogoutServer(t, http.StatusOK)
+		client, err := NewTestClient(ls.server)
+		require.NoError(t, err)
+
+		require.NoError(t, client.Logout())
+
+		assert.Equal(t, 0, ls.logoutCalls)
+	})
+
+	t.Run("returns an error when the logout fails", func(t *testing.T) {
+		ls := newLogoutServer(t, http.StatusInternalServerError)
+		client, err := NewTestClient(ls.server)
+		require.NoError(t, err)
+		require.NoError(t, client.authenticateSession())
+
+		err = client.Logout()
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "500")
+		assert.Empty(t, client.sessionToken)
+	})
+}
 
 func TestAuthMethodParse(t *testing.T) {
 	tests := []struct {
