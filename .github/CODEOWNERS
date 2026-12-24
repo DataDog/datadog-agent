@@ -731,7 +731,12 @@
 /comp/core/autodiscovery/providers/networkpath                        @DataDog/network-path @DataDog/container-platform
 /comp/core/autodiscovery/providers/ndm                                @DataDog/network-device-monitoring-core
 /comp/ndm                                                             @DataDog/network-device-monitoring-core
-/comp/core/gui/impl/systray/                                          @DataDog/windows-products @DataDog/agent-runtimes
+# GUI code shared with Linux is co-owned by agent-runtimes; Windows/macOS-only code belongs to windows-products.
+/comp/core/gui/impl/systray/                                          @DataDog/windows-products
+/comp/core/gui/impl/*_windows*.go                                    @DataDog/windows-products
+/comp/core/gui/impl/*_darwin*.go                                     @DataDog/windows-products
+/cmd/agent/subcommands/launchgui/open_browser_windows.go             @DataDog/windows-products
+/cmd/agent/subcommands/launchgui/open_browser_darwin.go              @DataDog/windows-products
 /comp/healthplatform/issues/ad-misconfiguration                       @DataDog/container-platform @DataDog/fleet-remediation
 /comp/healthplatform/issues/gpuenvironment                            @DataDog/accelerator-telemetry @DataDog/fleet-remediation
 /comp/healthplatform/issues/missedbytes                               @DataDog/agent-log-pipelines @DataDog/fleet-remediation
@@ -1220,6 +1225,7 @@
 /test/new-e2e/tests/agent-data-plane                            @DataDog/agent-data-plane
 /test/new-e2e/tests/agent-configuration                         @DataDog/fleet-automation
 /test/new-e2e/tests/agent-configuration/gui_*.go                @DataDog/windows-products @DataDog/agent-runtimes
+/test/new-e2e/tests/agent-configuration/gui_win_test.go         @DataDog/windows-products
 /test/new-e2e/tests/agent-health                                @DataDog/fleet-remediation
 /test/new-e2e/tests/agent-metric-pipelines                      @DataDog/agent-metric-pipelines
 /test/new-e2e/tests/agent-subcommands                           @DataDog/fleet-remediation
