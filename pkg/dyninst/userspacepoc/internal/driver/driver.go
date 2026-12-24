@@ -1,0 +1,392 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build linux && bpf
+
+// Package driver compiles Live Debugger probes with dyninst's pipeline and
+// installs them through the runtime of one process: it is what an agent
+// does, in a separate process (cmd/dnagent) or in the target itself.
+package driver
+
+import (
+	"debug/elf"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/dyninst/compiler"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/irgen"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/loader"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/object"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/rcjson"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/binfo"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/plan"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
+)
+
+// ProbeDefs makes a log probe per spec: a function name for an entry
+// probe, or function@file:line for a line probe.
+func ProbeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
+	var defs []ir.ProbeDefinition
+	for i, spec := range specs {
+		where := map[string]any{"methodName": spec}
+		if fn, loc, ok := strings.Cut(spec, "@"); ok {
+			file, line, ok := strings.Cut(loc, ":")
+			if !ok {
+				return nil, fmt.Errorf("line probe %q is not function@file:line", spec)
+			}
+			where = map[string]any{"methodName": fn, "sourceFile": file, "lines": []string{line}}
+		}
+		raw, err := json.Marshal(map[string]any{
+			"id":              fmt.Sprintf("probe-%d", i),
+			"version":         1,
+			"type":            "LOG_PROBE",
+			"where":           where,
+			"captureSnapshot": true,
+			"sampling":        map[string]any{"snapshotsPerSecond": rate},
+			"template":        "hit " + spec,
+			"segments":        []any{map[string]any{"str": "hit " + spec}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		p, err := rcjson.UnmarshalProbe(raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := rcjson.Validate(p); err != nil {
+			return nil, err
+		}
+		defs = append(defs, p)
+	}
+	return defs, nil
+}
+
+// Compiled is a set of probes compiled for one process.
+type Compiled struct {
+	PID     int
+	Exe     string
+	Bin     *binfo.Binary
+	IR      *ir.Program
+	Program compiler.Program
+	Native  *loader.NativeProgram
+	// linePCs holds the injection points of line probes.
+	linePCs map[uint64]bool
+}
+
+// Compile compiles the probes for the process pid with dyninst's pipeline.
+// Return probes and the runtime.recovery probe need patch sites other than
+// function entries and lines, which the runtime does not support yet.
+func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
+	bin, err := binfo.Open(pid)
+	if err != nil {
+		return nil, err
+	}
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	obj, err := object.OpenElfFileWithDwarf(exe)
+	if err != nil {
+		return nil, err
+	}
+	irp, err := irgen.GenerateIR(1, obj, defs,
+		irgen.WithSkipReturnEvents(true),
+		irgen.WithSkipRuntimeRecoveryProbe(true),
+	)
+	if err != nil {
+		return nil, err
+	}
+	for _, is := range irp.Issues {
+		log.Printf("probe issue: %+v", is)
+	}
+	smp, err := compiler.GenerateProgram(irp)
+	if err != nil {
+		return nil, err
+	}
+	np, err := loader.SerializeNative(smp)
+	if err != nil {
+		return nil, err
+	}
+	linePCs := map[uint64]bool{}
+	for _, pr := range irp.Probes {
+		if _, ok := pr.GetWhere().(ir.LineWhere); !ok {
+			continue
+		}
+		for _, inst := range pr.Instances {
+			for _, ev := range inst.Events {
+				for _, ip := range ev.InjectionPoints {
+					linePCs[ip.PC] = true
+				}
+			}
+		}
+	}
+	return &Compiled{
+		PID: pid, Exe: exe, Bin: bin, IR: irp, Program: smp, Native: np,
+		linePCs: linePCs,
+	}, nil
+}
+
+// Options configure the runtime for a session.
+type Options struct {
+	// FaultLimit is the number of aborted runs after which the runtime
+	// disables a probe.
+	FaultLimit uint64
+	// RunBudget is how long a probe run may take before the watchdog aborts
+	// it (0: the runtime's default).
+	RunBudget time.Duration
+	// Lease, if not 0, makes the runtime remove the probes when the
+	// session's heartbeat stops for this long.
+	Lease time.Duration
+	// Inject and InjectEvery make every InjectEvery-th run of each probe
+	// misbehave (proto.Inject*), to test fault isolation.
+	Inject      uint32
+	InjectEvery uint32
+	// NoFaultRemap does not tell the runtime where the displaced
+	// instructions are, so that a fault in one is not reported at its
+	// original PC.
+	NoFaultRemap bool
+}
+
+type site struct {
+	p     *plan.Plan
+	patch []byte
+}
+
+// Session is a set of probes installed through the runtime.
+type Session struct {
+	C         *proto.Client
+	sites     []site
+	unpatched []bool
+	stopLease func()
+}
+
+// Open connects to the runtime of the process pid. A previous session may
+// have died with probes installed: Open takes over by removing them.
+func Open(pid int, timeout time.Duration) (*proto.Client, error) {
+	c, err := proto.Open(pid, timeout)
+	if err != nil {
+		return nil, err
+	}
+	s := c.S
+	if n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil); err != nil {
+		return nil, err
+	} else if n > 0 {
+		log.Printf("removed %d sites left by a previous agent", n)
+	}
+	// Records the previous session left unread came from its program,
+	// which this one cannot decode.
+	for _, r := range []*proto.BRing{&s.OutRing, &s.DropRing} {
+		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
+	}
+	return c, nil
+}
+
+// Attach loads cp's program into the runtime behind c and patches its
+// attach points.
+func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
+	s := c.S
+	bin, np := cp.Bin, cp.Native
+	amd64 := bin.Arch == elf.EM_X86_64
+	ses := &Session{C: c, stopLease: func() {}}
+	if opts.Lease > 0 {
+		ses.stopLease = c.StartLease(opts.Lease)
+	}
+	s.FaultLimit = opts.FaultLimit
+	s.RunBudgetNs = uint64(opts.RunBudget)
+	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
+	s.OffGSchedSP, s.OffGStackHi = bin.Offsets.GSchedSP, bin.Offsets.GStackHi
+	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
+	if _, err := c.Do(proto.OpConfig, 0, 0, 0, 0, nil); err != nil {
+		return nil, err
+	}
+	name := func(n string) []byte {
+		b := make([]byte, proto.DNNameMax)
+		copy(b, n)
+		return b
+	}
+	for n, v := range np.Vars {
+		if _, err := c.Do(proto.OpDNVar, 0, v, 0, 0, name(n)); err != nil {
+			return nil, fmt.Errorf("var %s: %w", n, err)
+		}
+	}
+	var mapBytes int
+	for _, m := range np.Maps {
+		if _, err := c.Do(proto.OpDNMap, 0, uint64(m.ValueSize), uint64(m.MaxEntries), 0, name(m.Name)); err != nil {
+			return nil, fmt.Errorf("map %s: %w", m.Name, err)
+		}
+		const chunk = proto.CmdData - proto.DNNameMax
+		for off := 0; off < len(m.Data); off += chunk {
+			end := min(off+chunk, len(m.Data))
+			if _, err := c.Do(proto.OpDNMapWrite, uint64(off), 0, 0, 0,
+				append(name(m.Name), m.Data[off:end]...)); err != nil {
+				return nil, fmt.Errorf("map %s write: %w", m.Name, err)
+			}
+		}
+		mapBytes += len(m.Data)
+	}
+	log.Printf("program loaded into the runtime: %d bytes of map data", mapBytes)
+
+	// One entry trampoline per attach point.
+	for i, ap := range np.AttachPoints {
+		fn, err := bin.FuncAt(ap.PC)
+		if err != nil {
+			return nil, err
+		}
+		f, err := bin.LookupFuncCode(fn)
+		if err != nil {
+			return nil, err
+		}
+		var p *plan.Plan
+		var fx *plan.Effects
+		if cp.linePCs[ap.PC] {
+			// The probe runs at the line's PC itself, so the program sees
+			// the registers and stack as they are: no prologue to emulate.
+			if amd64 {
+				return nil, fmt.Errorf("%s (attach pc %#x): line probes are arm64-only", fn, ap.PC)
+			}
+			p, err = plan.ARM64At(f.Addr, f.Code, ap.PC)
+			fx = &plan.Effects{}
+		} else if amd64 {
+			p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints)
+			if err == nil {
+				fx, err = plan.PrologueAMD64(f.Addr, f.Code, p.HandlerPC(true), ap.PC)
+			}
+		} else {
+			p, err = plan.ARM64(f.Addr, f.Code)
+			if err == nil {
+				fx, err = plan.PrologueARM64(f.Addr, f.Code, p.HandlerPC(false), ap.PC)
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s (attach pc %#x): %w", fn, ap.PC, err)
+		}
+		log.Printf("%s: entry %#x, patch site %#x, injection pc %#x (+%d), "+
+			"prologue effects %+v", fn, f.Addr, p.Site, ap.PC, ap.PC-f.Addr, *fx)
+		pr := &s.Probes[i]
+		*pr = proto.Probe{}
+		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
+		pr.Mode = proto.ModeDyninst
+		pr.Cookie = ap.Cookie
+		pr.InjectPC = ap.PC
+		pr.SPDelta = fx.SPDelta
+		pr.FPOff = fx.FPOff
+		pr.FPSet = 0
+		if fx.FPSet {
+			pr.FPSet = 1
+		}
+		pr.NStores = uint32(len(fx.Stores))
+		for j, st := range fx.Stores {
+			pr.Stores[j] = proto.FXStore{SPOff: st.SPOff, Reg: uint32(st.Reg)}
+		}
+		tramp, err := c.Do(proto.OpAllocNear, p.Site, 4096, 0, 0, nil)
+		if err != nil {
+			return nil, err
+		}
+		var stub, patch []byte
+		if amd64 {
+			stub, err = p.StubAMD64(tramp, s.CommonAddr, uint32(i))
+			if err == nil {
+				patch, err = p.PatchAMD64(tramp)
+			}
+		} else {
+			stub, err = p.StubARM64(tramp, s.CommonAddr, uint32(i))
+			if err == nil {
+				patch, err = p.PatchARM64(tramp)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, err := c.Do(proto.OpWrite, tramp, 0, 0, 0, stub); err != nil {
+			return nil, err
+		}
+		if !amd64 && !opts.NoFaultRemap {
+			pr.RelocPC, pr.OrigPC = p.DisplacedARM64(tramp), p.Site
+		}
+		pr.Enabled = 1
+		if _, err := c.Do(proto.OpPatch, p.Site, 0, p.Site, p.Site+uint64(p.Len), patch); err != nil {
+			return nil, err
+		}
+		ses.sites = append(ses.sites, site{p, patch})
+		ses.unpatched = append(ses.unpatched, false)
+	}
+	return ses, nil
+}
+
+// Sites is the number of patched attach points.
+func (ses *Session) Sites() int { return len(ses.sites) }
+
+// UnpatchDisabled unpatches the sites of the probes that the runtime
+// disabled because their runs kept faulting.
+func (ses *Session) UnpatchDisabled() error {
+	s := ses.C.S
+	for i, st := range ses.sites {
+		pr := &s.Probes[i]
+		if ses.unpatched[i] || atomic.LoadUint32(&pr.Disabled) == 0 {
+			continue
+		}
+		log.Printf("probe %d disabled by the runtime after %d aborted runs "+
+			"(last: signal %d at pc %#x, address %#x): unpatching", i,
+			atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
+		if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
+			st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
+			return err
+		}
+		ses.unpatched[i] = true
+	}
+	return nil
+}
+
+// Poll unpatches disabled probes and passes up to max records of the
+// output ring to fn. It returns the number of records.
+func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
+	if err := ses.UnpatchDisabled(); err != nil {
+		return 0, err
+	}
+	s := ses.C.S
+	return proto.PollRing(&s.OutRing, s.OutRingData[:], max, fn), nil
+}
+
+// Detach unpatches every site, ends the lease and passes the records left
+// in the output ring to fn.
+func (ses *Session) Detach(fn func([]byte)) error {
+	if err := ses.UnpatchDisabled(); err != nil {
+		return err
+	}
+	s := ses.C.S
+	for i, st := range ses.sites {
+		if ses.unpatched[i] {
+			continue
+		}
+		s.Probes[i].Enabled = 0
+		if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
+			st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
+			return err
+		}
+		ses.unpatched[i] = true
+	}
+	ses.stopLease()
+	time.Sleep(50 * time.Millisecond)
+	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, fn)
+	return nil
+}
+
+// Stats are the runtime's counters for a session's probes.
+type Stats struct {
+	Hits   uint64
+	Faults []uint64
+}
+
+// Stats reads the hit and fault counters of the session's probes.
+func (ses *Session) Stats() Stats {
+	var st Stats
+	for i := range ses.sites {
+		st.Hits += atomic.LoadUint64(&ses.C.S.Probes[i].Hits)
+		st.Faults = append(st.Faults, atomic.LoadUint64(&ses.C.S.Probes[i].Faults))
+	}
+	return st
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/dyninst/loader"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/process"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/uprobe"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/driver"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -31,7 +32,7 @@ import (
 // Its ring buffer has the size of the runtime's, so that the two modes drop
 // events alike. It returns whether the run checked out.
 func runEBPF(
-	smp compiler.Program, pid int, bpfDir string, duration time.Duration, k *sink,
+	smp compiler.Program, pid int, bpfDir string, duration time.Duration, k *driver.Sink,
 ) bool {
 	t0 := time.Now()
 	cfg := ddebpf.NewConfig()
@@ -81,7 +82,7 @@ func runEBPF(
 				}
 				log.Fatal(err)
 			}
-			k.handle(rec.RawSample)
+			k.Handle(rec.RawSample)
 		}
 	}
 	read(time.Now().Add(duration))
@@ -104,9 +105,9 @@ func runEBPF(
 	fmt.Printf("ebpf: hits %d, throttled %d, events %d (%d bytes), decode "+
 		"errors %d, drop notifications %d, per probe %v, missing types %d, "+
 		"program cpu %v (%v per hit)\n",
-		hits, throttled, k.events, k.bytes, k.decodeErrs, dropNotes.Load(),
-		k.perProbe, len(k.missing), cpu, perHit)
-	if k.decodeErrs > 0 || k.events == 0 {
+		hits, throttled, k.Events, k.Bytes, k.DecodeErrs, dropNotes.Load(),
+		k.PerProbe, len(k.Missing), cpu, perHit)
+	if k.DecodeErrs > 0 || k.Events == 0 {
 		return false
 	}
 	fmt.Println("dnagent OK")
