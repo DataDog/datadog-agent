@@ -123,7 +123,7 @@ func NewDaemon(hostname string, rcFetcher client.ConfigFetcher, config agentconf
 	if err != nil {
 		return nil, fmt.Errorf("could not get resolve installer executable path: %w", err)
 	}
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "aix" {
 		installerBin = filepath.Join(filepath.Dir(installerBin), "..", "..", "embedded", "bin", "installer")
 	}
 	if runtime.GOOS == "darwin" {
