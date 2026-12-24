@@ -3,9 +3,9 @@ module github.com/DataDog/datadog-agent/comp/core/secrets/mock
 go 1.26.0
 
 require (
-	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/comp/core/secrets/utils v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000
+	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/comp/core/secrets/utils v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1
 	go.yaml.in/yaml/v3 v3.0.6
 )
 
