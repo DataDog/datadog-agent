@@ -8,6 +8,7 @@ package report
 import (
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
@@ -28,6 +29,7 @@ type MetricSender struct {
 	submittedMetrics        int
 	interfaceConfigs        []snmpintegration.InterfaceConfig
 	interfaceBandwidthState InterfaceBandwidthState
+	metricSelectionState    *MetricSelectionState
 }
 
 // MetricSample is a collected metric sample with its metadata, ready to be submitted through the metric sender
@@ -49,13 +51,25 @@ func NewMetricSender(sender sender.Sender, hostname string, interfaceConfigs []s
 	}
 }
 
+// SetMetricSelectionState attaches per-device multi-OID selection state that persists across check runs.
+func (ms *MetricSender) SetMetricSelectionState(state *MetricSelectionState) {
+	ms.metricSelectionState = state
+}
+
 // ReportMetrics reports metrics using Sender
 func (ms *MetricSender) ReportMetrics(metrics []profiledefinition.MetricsConfig, values *valuestore.ResultValueStore, tags []string, deviceID string) {
 	scalarSamples := make(map[string]MetricSample)
 	columnSamples := make(map[string]map[string]MetricSample)
+	explicitUptimeSeen := false
 
 	for _, metric := range metrics {
 		if metric.IsScalar() {
+			if metric.Symbol.Name == checkconfig.UptimeMetricName {
+				if explicitUptimeSeen {
+					continue
+				}
+				explicitUptimeSeen = true
+			}
 			sample, err := ms.reportScalarMetrics(metric, values, tags)
 			if err != nil {
 				continue
@@ -107,10 +121,22 @@ func (ms *MetricSender) GetCheckInstanceMetricTags(metricTags []profiledefinitio
 }
 
 func (ms *MetricSender) reportScalarMetrics(metric profiledefinition.MetricsConfig, values *valuestore.ResultValueStore, tags []string) (MetricSample, error) {
-	value, err := getScalarValueFromSymbol(values, metric.Symbol)
-	if err != nil {
-		log.Debugf("report scalar: error getting scalar value: %v", err)
-		return MetricSample{}, err
+	var value valuestore.ResultValue
+	effectiveSym := metric.Symbol
+
+	if metric.Symbol.HasCandidates() {
+		var ok bool
+		value, effectiveSym, ok = ms.selectScalarCandidate(metric, values)
+		if !ok {
+			return MetricSample{}, fmt.Errorf("report scalar: no valid candidate value for metric %q", metric.Symbol.Name)
+		}
+	} else {
+		var err error
+		value, err = getScalarValueFromSymbol(values, metric.Symbol)
+		if err != nil {
+			log.Debugf("report scalar: error getting scalar value: %v", err)
+			return MetricSample{}, err
+		}
 	}
 
 	scalarTags := utils.CopyStrings(tags)
@@ -118,12 +144,42 @@ func (ms *MetricSender) reportScalarMetrics(metric profiledefinition.MetricsConf
 	sample := MetricSample{
 		value:      value,
 		tags:       scalarTags,
-		symbol:     metric.Symbol,
+		symbol:     effectiveSym,
 		forcedType: metric.MetricType,
 		options:    metric.Options,
 	}
 	ms.sendMetric(sample)
 	return sample, nil
+}
+
+func (ms *MetricSender) selectScalarCandidate(metric profiledefinition.MetricsConfig, values *valuestore.ResultValueStore) (valuestore.ResultValue, profiledefinition.SymbolConfig, bool) {
+	if values == nil {
+		return valuestore.ResultValue{}, profiledefinition.SymbolConfig{}, false
+	}
+	valuesByIndex := make(map[int]valuestore.ResultValue, len(metric.Symbol.Candidates))
+	for i, candidate := range metric.Symbol.Candidates {
+		val, err := getScalarValueFromSymbol(values, candidate)
+		if err != nil {
+			log.Debugf("report scalar candidate %d (oid=%s) for %q: %v", i, candidate.OID, metric.Symbol.Name, err)
+			continue
+		}
+		valuesByIndex[i] = val
+	}
+	if len(valuesByIndex) == 0 {
+		return valuestore.ResultValue{}, profiledefinition.SymbolConfig{}, false
+	}
+	if metric.Symbol.EffectiveSelectionStrategy() == profiledefinition.MetricSelectionStrategyRolloverSafe && ms.metricSelectionState == nil {
+		ms.metricSelectionState = NewMetricSelectionState()
+	}
+	return selectCandidate(
+		metric.Symbol,
+		metric.MetricType,
+		metric.Options,
+		valuesByIndex,
+		ms.metricSelectionState,
+		selectionStateKey{metricName: metric.Symbol.Name},
+		TimeNow(),
+	)
 }
 
 func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.MetricsConfig, values *valuestore.ResultValueStore, tags []string, deviceID string) map[string]map[string]MetricSample {
@@ -133,9 +189,116 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 
 	samples := map[string]map[string]MetricSample{}
 
-	for _, symbol := range metricConfig.Symbols {
-		var metricValues map[string]valuestore.ResultValue
+	emitRow := func(symbol profiledefinition.SymbolConfig, effectiveSym profiledefinition.SymbolConfig, fullIndex string, value valuestore.ResultValue) {
+		isInterface := isInterfaceColumnMetric(metricConfig, symbol, effectiveSym)
+		_, skip := skippedInterfaceIndexes[fullIndex]
+		if skip && isInterface {
+			return
+		}
 
+		// cache row tags by fullIndex to avoid rebuilding it for every column rows
+		if _, ok := rowTagsCache[fullIndex]; !ok {
+			tmpTags := utils.CopyStrings(tags)
+			tmpTags = append(tmpTags, metricConfig.StaticTags...)
+			tmpTags = append(tmpTags, getTagsFromMetricTagConfigList(metricConfig.MetricTags, fullIndex, values)...)
+			if isInterface {
+				interfaceCfg, err := getInterfaceConfig(ms.interfaceConfigs, fullIndex, tmpTags)
+				if err != nil {
+					log.Tracef("unable to tag snmp.%s metric with interface_config data: %s", effectiveSym.Name, err.Error())
+				}
+				if interfaceCfg.Disabled {
+					skippedInterfaceIndexes[fullIndex] = true
+					return
+				}
+				tmpTags = append(tmpTags, interfaceCfg.Tags...)
+
+				tmpTags = addInternalResourceTag(tmpTags, fmt.Sprintf("ndm_interface:%s:%s", deviceID, fullIndex))
+			}
+			rowTagsCache[fullIndex] = tmpTags
+		}
+		rowTags := rowTagsCache[fullIndex]
+
+		sample := MetricSample{
+			value:      value,
+			tags:       rowTags,
+			symbol:     effectiveSym,
+			forcedType: metricConfig.MetricType,
+			options:    metricConfig.Options,
+		}
+		ms.sendMetric(sample)
+		if _, ok := samples[sample.symbol.Name]; !ok {
+			samples[sample.symbol.Name] = make(map[string]MetricSample)
+		}
+		samples[sample.symbol.Name][fullIndex] = sample
+		ms.sendInterfaceVolumeMetricsWithSample(sample, fullIndex, values, rowTags)
+	}
+
+	for _, symbol := range metricConfig.Symbols {
+		if symbol.HasCandidates() {
+			candidateMaps := make([]map[string]valuestore.ResultValue, len(symbol.Candidates))
+			rowIndexSet := make(map[string]struct{})
+
+			for i, candidate := range symbol.Candidates {
+				if candidate.ConstantValueOne {
+					candidateMaps[i] = getConstantMetricValues(metricConfig.MetricTags, values)
+				} else {
+					colValues, err := getColumnValueFromSymbol(values, candidate)
+					if err != nil {
+						var oidErr *valuestore.OIDNotFoundError
+						if errors.As(err, &oidErr) {
+							missingOIDs = append(missingOIDs, oidErr)
+						} else {
+							log.Debugf("report column candidate %d (oid=%s) for %q: error getting column value: %v", i, candidate.OID, symbol.Name, err)
+						}
+						continue
+					}
+					candidateMaps[i] = colValues
+				}
+				for idx := range candidateMaps[i] {
+					rowIndexSet[idx] = struct{}{}
+				}
+			}
+
+			if len(rowIndexSet) == 0 {
+				continue
+			}
+
+			if symbol.EffectiveSelectionStrategy() == profiledefinition.MetricSelectionStrategyRolloverSafe && ms.metricSelectionState == nil {
+				ms.metricSelectionState = NewMetricSelectionState()
+			}
+			now := TimeNow()
+
+			sortedIndexes := make([]string, 0, len(rowIndexSet))
+			for idx := range rowIndexSet {
+				sortedIndexes = append(sortedIndexes, idx)
+			}
+			sort.Strings(sortedIndexes)
+
+			for _, fullIndex := range sortedIndexes {
+				valuesByIndex := make(map[int]valuestore.ResultValue, len(symbol.Candidates))
+				for i, colMap := range candidateMaps {
+					if val, ok := colMap[fullIndex]; ok {
+						valuesByIndex[i] = val
+					}
+				}
+				val, effectiveSym, ok := selectCandidate(
+					symbol,
+					metricConfig.MetricType,
+					metricConfig.Options,
+					valuesByIndex,
+					ms.metricSelectionState,
+					selectionStateKey{metricName: symbol.Name, rowIndex: fullIndex},
+					now,
+				)
+				if !ok {
+					continue
+				}
+				emitRow(symbol, effectiveSym, fullIndex, val)
+			}
+			continue
+		}
+
+		var metricValues map[string]valuestore.ResultValue
 		if symbol.ConstantValueOne {
 			metricValues = getConstantMetricValues(metricConfig.MetricTags, values)
 		} else {
@@ -152,45 +315,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 			}
 		}
 		for fullIndex, value := range metricValues {
-			_, skip := skippedInterfaceIndexes[fullIndex]
-			if skip && isInterfaceTableMetric(symbol.OID) {
-				continue
-			}
-
-			// cache row tags by fullIndex to avoid rebuilding it for every column rows
-			if _, ok := rowTagsCache[fullIndex]; !ok {
-				tmpTags := utils.CopyStrings(tags)
-				tmpTags = append(tmpTags, metricConfig.StaticTags...)
-				tmpTags = append(tmpTags, getTagsFromMetricTagConfigList(metricConfig.MetricTags, fullIndex, values)...)
-				if isInterfaceTableMetric(symbol.OID) {
-					interfaceCfg, err := getInterfaceConfig(ms.interfaceConfigs, fullIndex, tmpTags)
-					if err != nil {
-						log.Tracef("unable to tag snmp.%s metric with interface_config data: %s", symbol.Name, err.Error())
-					}
-					if interfaceCfg.Disabled {
-						skippedInterfaceIndexes[fullIndex] = true
-						continue
-					}
-					tmpTags = append(tmpTags, interfaceCfg.Tags...)
-
-					tmpTags = addInternalResourceTag(tmpTags, fmt.Sprintf("ndm_interface:%s:%s", deviceID, fullIndex))
-				}
-				rowTagsCache[fullIndex] = tmpTags
-			}
-			rowTags := rowTagsCache[fullIndex]
-			sample := MetricSample{
-				value:      value,
-				tags:       rowTags,
-				symbol:     symbol,
-				forcedType: metricConfig.MetricType,
-				options:    metricConfig.Options,
-			}
-			ms.sendMetric(sample)
-			if _, ok := samples[sample.symbol.Name]; !ok {
-				samples[sample.symbol.Name] = make(map[string]MetricSample)
-			}
-			samples[sample.symbol.Name][fullIndex] = sample
-			ms.sendInterfaceVolumeMetrics(symbol, fullIndex, values, rowTags)
+			emitRow(symbol, symbol, fullIndex, value)
 		}
 	}
 	if len(missingOIDs) > 0 {
@@ -260,6 +385,17 @@ func (ms *MetricSender) sendMetric(metricSample MetricSample) {
 		log.Debugf("metric `%s`: unsupported forcedType: %s", metricFullName, forcedType)
 		return
 	}
+}
+
+func scaledSampleFloat64(sample MetricSample) (float64, error) {
+	floatValue, err := sample.value.ToFloat64()
+	if err != nil {
+		return 0, err
+	}
+	if sample.symbol.ScaleFactor != 0 {
+		floatValue *= sample.symbol.ScaleFactor
+	}
+	return floatValue, nil
 }
 
 // Gauge wraps Sender.Gauge

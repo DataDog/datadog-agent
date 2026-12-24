@@ -86,19 +86,20 @@ func unpackRawConfigs(update map[string]state.RawConfig) (ProfileConfigMap, map[
 			continue
 		}
 
+		var parseErr error
 		for i := range def.Profile.Metrics {
-			if def.Profile.Metrics[i].Symbol.ScaleFactorString != "" {
-				stringScaleFactor := def.Profile.Metrics[i].Symbol.ScaleFactorString
-				def.Profile.Metrics[i].Symbol.ScaleFactorString = ""
-
-				parsedScaleFactor, err := strconv.ParseFloat(stringScaleFactor, 64)
-				if err != nil {
-					_ = log.Warnf("could not parse scale factor %q as float64: %v", stringScaleFactor, err)
-					errors[k] = fmt.Errorf("could not parse scale factor %q as float64: %w", stringScaleFactor, err)
-					continue
-				}
-				def.Profile.Metrics[i].Symbol.ScaleFactor = parsedScaleFactor
+			if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbol); err != nil && parseErr == nil {
+				parseErr = err
 			}
+			for j := range def.Profile.Metrics[i].Symbols {
+				if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbols[j]); err != nil && parseErr == nil {
+					parseErr = err
+				}
+			}
+		}
+		if parseErr != nil {
+			errors[k] = parseErr
+			continue
 		}
 
 		profiles[def.Profile.Name] = ProfileConfig{
@@ -108,6 +109,32 @@ func unpackRawConfigs(update map[string]state.RawConfig) (ProfileConfigMap, map[
 		}
 	}
 	return profiles, errors
+}
+
+func parseSymbolScaleFactorString(sym *profiledefinition.SymbolConfig) error {
+	if sym.ScaleFactorString == "" {
+		return nil
+	}
+	stringScaleFactor := sym.ScaleFactorString
+	sym.ScaleFactorString = ""
+
+	parsedScaleFactor, err := strconv.ParseFloat(stringScaleFactor, 64)
+	if err != nil {
+		_ = log.Warnf("could not parse scale factor %q as float64: %v", stringScaleFactor, err)
+		return fmt.Errorf("could not parse scale factor %q as float64: %w", stringScaleFactor, err)
+	}
+	sym.ScaleFactor = parsedScaleFactor
+	return nil
+}
+
+func parseSymbolScaleFactorStrings(sym *profiledefinition.SymbolConfig) error {
+	firstErr := parseSymbolScaleFactorString(sym)
+	for i := range sym.Candidates {
+		if err := parseSymbolScaleFactorString(&sym.Candidates[i]); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // makeOnUpdate generates an onUpdate function suitable for rcclient.Component.

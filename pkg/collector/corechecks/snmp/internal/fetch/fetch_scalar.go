@@ -130,6 +130,11 @@ func doFetchScalarOids(session session.Session, origOids []string) (*gosnmp.Snmp
 		}
 		results = scalarOids
 	}
+	if results != nil && results.Error != gosnmp.NoError {
+		fetchErr := newFetchError(scalarOid, oids, snmpGet, fmt.Errorf("SNMP error %s (index %d)", results.Error.String(), results.ErrorIndex))
+		log.Debug(fetchErr.Error())
+		return nil, fetchErr
+	}
 	return results, nil
 }
 

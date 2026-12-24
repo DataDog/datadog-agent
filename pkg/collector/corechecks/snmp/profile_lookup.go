@@ -16,7 +16,6 @@ import (
 
 // defaultRequestedMetrics mirrors what the agent effectively collects for system info
 var defaultRequestedMetrics = []profiledefinition.MetricsConfig{
-	{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}}, // sysUpTime
 	{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.1.0", Name: "sysDescr"}},
 	{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.2", Name: "sysObjectID"}},
 }

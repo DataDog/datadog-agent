@@ -39,6 +39,7 @@ dd_agent_go_test(
     srcs = [
         "integration_profile_metadata_test.go",
         "integration_topology_test.go",
+        "profile_lookup_test.go",
         "rc_devices_test.go",
         "snmp_test.go",
     ],
@@ -71,6 +72,7 @@ dd_agent_go_test(
         "//pkg/collector/externalhost",
         "//pkg/config/mock",
         "//pkg/metrics/servicecheck",
+        "//pkg/networkdevice/profile/profiledefinition",
         "//pkg/networkdevice/utils",
         "//pkg/snmp/gosnmplib",
         "//pkg/util/cache",

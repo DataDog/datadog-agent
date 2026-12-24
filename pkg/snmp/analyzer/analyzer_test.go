@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/snmp"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/gosnmp/gosnmp"
 )
 
@@ -323,6 +324,65 @@ func TestInterfaceID(t *testing.T) {
 	for id, seen := range expected {
 		if !seen {
 			t.Fatalf("expected interfaceID %s to be found", id)
+		}
+	}
+}
+
+func TestOIDMap_MultiOIDCandidates(t *testing.T) {
+	profiles := []profiledefinition.ProfileDefinition{
+		{
+			Name: "multi-oid-device",
+			Metrics: []profiledefinition.MetricsConfig{
+				{
+					Symbol: profiledefinition.SymbolConfig{
+						Name:              "sysUpTimeInstance",
+						SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+						Candidates: []profiledefinition.SymbolConfig{
+							{OID: ".1.3.6.1.2.1.1.3.0", Name: "sysUpTime"},
+							{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: "snmpEngineTime", ScaleFactor: 100},
+						},
+					},
+				},
+				{
+					MIB:   "IF-MIB",
+					Table: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.2", Name: "ifTable"},
+					Symbols: []profiledefinition.SymbolConfig{
+						{
+							Name: "ifInOctets",
+							Candidates: []profiledefinition.SymbolConfig{
+								{OID: "1.3.6.1.2.1.31.1.1.1.6", Name: "ifHCInOctets"},
+								{OID: "1.3.6.1.2.1.2.2.1.10", Name: "ifInOctets"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	profileByOID, nameByOID, columnBases := oidMap(profiles)
+
+	for _, scalarOID := range []string{"1.3.6.1.2.1.1.3.0", "1.3.6.1.6.3.10.2.1.3.0"} {
+		if profileByOID[scalarOID] != "multi-oid-device" {
+			t.Fatalf("expected scalar candidate OID %s to map to multi-oid-device, got %q", scalarOID, profileByOID[scalarOID])
+		}
+		if nameByOID[scalarOID] != "sysUpTimeInstance" {
+			t.Fatalf("expected scalar candidate OID %s to map to sysUpTimeInstance, got %q", scalarOID, nameByOID[scalarOID])
+		}
+	}
+
+	matchedBases := map[string]string{}
+	for _, base := range columnBases {
+		if base.Profile == "multi-oid-device" {
+			matchedBases[base.OID] = base.Name
+		}
+	}
+	for _, colOID := range []string{"1.3.6.1.2.1.31.1.1.1.6", "1.3.6.1.2.1.2.2.1.10"} {
+		if profileByOID[colOID] != "multi-oid-device" {
+			t.Fatalf("expected column candidate OID %s to map to multi-oid-device, got %q", colOID, profileByOID[colOID])
+		}
+		if matchedBases[colOID] != "ifInOctets" {
+			t.Fatalf("expected column base %s to map to logical symbol ifInOctets, got %q", colOID, matchedBases[colOID])
 		}
 	}
 }
