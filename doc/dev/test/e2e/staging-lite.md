@@ -250,7 +250,7 @@ The passphrase follows the E2E/Pulumi settings: `PULUMI_CONFIG_PASSPHRASE`, then
 
 ### Kubernetes access
 
-Commands decrypt the snapshot only in memory and pass its descriptor directly to the framework’s in-memory loader. No plaintext temporary descriptor or kubeconfig is created automatically. The encrypted snapshot cannot be inspected with `jq` to obtain a kubeconfig. If direct Kubernetes access is needed, retrieve the kubeconfig explicitly from the existing Pulumi stack through the configured E2E workspace and keep any exported credentials private. Do not include decrypted kubeconfigs or secret values in validation reports.
+Commands decrypt the snapshot only in memory and pass its descriptor directly to the framework’s in-memory loader. Snapshot decryption creates no plaintext temporary descriptor. The Helm integration separately uses a mode-`0600` temporary kubeconfig during an installation and removes it afterward. The encrypted snapshot cannot be inspected with `jq` to obtain a kubeconfig. If direct Kubernetes access is needed, retrieve the kubeconfig explicitly from the existing Pulumi stack through the configured E2E workspace and keep any exported credentials private. Do not include decrypted kubeconfigs or secret values in validation reports.
 
 ## Limits
 

@@ -235,7 +235,7 @@ The DDA extension forwards all arguments to the Bazel target and records usage t
 keep stdout (JSON reports), stderr (progress) and exit codes intact when changing the wrapper.
 `up` provisions once and encrypts its output snapshot with the E2E Pulumi passphrase. Later commands
 decrypt it in memory and use `NewStaticStackProvisionerFromJSON` without running Pulumi or writing
-plaintext credential files. Existing plaintext snapshots are encrypted before use. Agent installation uses the standalone
+a plaintext snapshot descriptor. Existing plaintext snapshots are encrypted before use. Agent installation uses the standalone
 installers outside Pulumi. Without an explicit artifact, deployment builds the local checkout with
 DDA’s quick Docker build and side-loads it into kind. `kindvm.RunWithEnv` also exports its VM
 when the environment implements `RemoteHostOutput()`.
