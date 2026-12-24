@@ -41,51 +41,96 @@ func (v *linuxAzureHostnameSuite) TestAgentConfigHostnameFileOverride() {
 	assert.Equal(v.T(), fileContent, hostname)
 }
 
+type azureComputeMetadata struct {
+	VMID              string
+	Name              string
+	ResourceGroupName string
+	SubscriptionID    string
+}
+
+func (v *linuxAzureHostnameSuite) getAzureMetadata() azureComputeMetadata {
+	var metadata azureComputeMetadata
+	ok := v.EventuallyWithExponentialBackoff(func() error {
+		metadataStr, err := v.Env().RemoteHost.Execute("curl -fsS -H \"Metadata: true\" http://169.254.169.254/metadata/instance/compute?" + azureMetadataAPIVersion)
+		if err != nil {
+			return fmt.Errorf("failed to query Azure IMDS: %w", err)
+		}
+		if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+			return fmt.Errorf("failed to unmarshal Azure IMDS response: %w", err)
+		}
+		return nil
+	}, 30*time.Second, 5*time.Second)
+	require.True(v.T(), ok)
+	return metadata
+}
+
 // https://github.com/DataDog/datadog-agent/blob/main/pkg/util/hostname/README.md#the-current-logic
 // azure specific logic from pkg/util/cloudproviders/azure/azure.go
 func (v *linuxAzureHostnameSuite) TestAgentHostnameStyle() {
-	hostname := v.Env().RemoteHost.MustExecute("hostname")
-	hostname = strings.TrimSpace(hostname)
-
-	metadataStr := v.Env().RemoteHost.MustExecute("curl -s -H \"Metadata: true\" http://169.254.169.254/metadata/instance/compute?" + azureMetadataAPIVersion)
-
-	var metadata struct {
-		VMID              string
-		Name              string
-		ResourceGroupName string
-		SubscriptionID    string
+	testCases := []struct {
+		style    string
+		expected func(osHostname string, m azureComputeMetadata) string
+	}{
+		{
+			style:    "",
+			expected: func(osHostname string, _ azureComputeMetadata) string { return osHostname },
+		},
+		{
+			style:    "os",
+			expected: func(osHostname string, _ azureComputeMetadata) string { return osHostname },
+		},
+		{
+			style:    "vmid",
+			expected: func(_ string, m azureComputeMetadata) string { return m.VMID },
+		},
+		{
+			style:    "name",
+			expected: func(_ string, m azureComputeMetadata) string { return m.Name },
+		},
+		{
+			style: "name_and_resource_group",
+			expected: func(_ string, m azureComputeMetadata) string {
+				return fmt.Sprintf("%s.%s", m.Name, m.ResourceGroupName)
+			},
+		},
+		{
+			style: "full",
+			expected: func(_ string, m azureComputeMetadata) string {
+				return fmt.Sprintf("%s.%s.%s", m.Name, m.ResourceGroupName, m.SubscriptionID)
+			},
+		},
+		{
+			// the machine hostname will be used if the style is invalid
+			style:    "some_invalid_value",
+			expected: func(osHostname string, _ azureComputeMetadata) string { return osHostname },
+		},
 	}
 
-	err := json.Unmarshal([]byte(metadataStr), &metadata)
-	require.NoError(v.T(), err)
-
-	hostnameStyles := map[string]interface{}{
-		"":                        hostname,
-		"os":                      hostname,
-		"vmid":                    metadata.VMID,
-		"name":                    metadata.Name,
-		"name_and_resource_group": fmt.Sprintf("%s.%s", metadata.Name, metadata.ResourceGroupName),
-		"full":                    fmt.Sprintf("%s.%s.%s", metadata.Name, metadata.ResourceGroupName, metadata.SubscriptionID),
-		// the machine hostname will be used if the style is invalid
-		"some_invalid_value": hostname,
-	}
-
-	for hostnameStyle, expected := range hostnameStyles {
-		v.Run("hostname_style_"+hostnameStyle, func() {
+	for _, tc := range testCases {
+		v.Run("hostname_style_"+tc.style, func() {
 			agentConfig := ""
-			if hostnameStyle != "" {
-				agentConfig = "azure_hostname_style: " + hostnameStyle
+			if tc.style != "" {
+				agentConfig = "azure_hostname_style: " + tc.style
 			}
 
 			v.UpdateEnv(azurehost.ProvisionerNoFakeIntake(azurehost.WithAgentOptions(agentparams.WithAgentConfig(agentConfig))))
 
-			// Use Eventually to handle transient IMDS availability issues after agent restart.
-			// The agent's cachedfetch.Fetcher may momentarily return a stale/fallback hostname
-			// if IMDS is slow to respond immediately after restart.
-			assert.Eventually(v.T(), func() bool {
-				hostname := v.Env().Agent.Client.Hostname()
-				return hostname == expected
-			}, 30*time.Second, 2*time.Second, "expected hostname %q but got different value", expected)
+			// Fetch the OS hostname and Azure IMDS metadata after UpdateEnv so every subtest
+			// stays independent and uses the current VM's metadata (e.g. VMID) if Pulumi
+			// recreates the VM on a retry.
+			osHostname := strings.TrimSpace(v.Env().RemoteHost.MustExecute("hostname"))
+			metadata := v.getAzureMetadata()
+			expected := tc.expected(osHostname, metadata)
+
+			// Retries hostname value mismatches (e.g. transient IMDS fallback after restart);
+			// Agent.Client.Hostname has no error-returning variant and fails the subtest directly on command errors.
+			v.EventuallyWithExponentialBackoff(func() error {
+				actual := v.Env().Agent.Client.Hostname()
+				if actual != expected {
+					return fmt.Errorf("expected hostname %q, got %q", expected, actual)
+				}
+				return nil
+			}, 1*time.Minute, 10*time.Second)
 		})
 	}
 }
