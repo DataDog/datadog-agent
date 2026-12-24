@@ -14,23 +14,6 @@ import { TagFilterGroups } from './TagFilterGroups';
 
 const MAX_METRIC_GROUPS = 50;
 
-const AGGREGATION_TYPES = ['avg', 'count', 'sum'] as const;
-type AggregationType = typeof AGGREGATION_TYPES[number];
-
-function getBaseMetricName(name: string): string {
-  const match = name.match(/^(.+):(avg|sum|count)$/);
-  return match ? match[1] : name;
-}
-
-function getAggregationType(name: string): AggregationType | null {
-  const match = name.match(/:(avg|sum|count)$/);
-  return match ? (match[1] as AggregationType) : null;
-}
-
-function isPatternCounterBaseName(baseName: string): boolean {
-  return /^log\.log_pattern_extractor\.[0-9a-f]+\.count$/.test(baseName);
-}
-
 function getDetectorComponent(anomaly: { detectorName: string; detectorComponent?: string }): string {
   return anomaly.detectorComponent ?? anomaly.detectorName;
 }
@@ -69,7 +52,7 @@ function cumulativeFromStart(points: Point[]): Point[] {
 interface MetricGroup {
   key: string;
   namespace: string;
-  baseName: string;
+  name: string;
   members: SeriesInfo[];
   virtual: boolean;
 }
@@ -104,7 +87,6 @@ export function MetricsView({
   const [selectedMetricTypes, setSelectedMetricTypes] = useState<Set<string>>(new Set());
   const [groupSeriesData, setGroupSeriesData] = useState<Map<string, SeriesData[]>>(new Map());
   const seriesDataCacheRef = useRef(new Map<string, SeriesData>());
-  const [aggregationType, setAggregationType] = useState<AggregationType>('avg');
   const [showAnomalyOnlyGroups, setShowAnomalyOnlyGroups] = useState(false);
   const [showAnomalyOnlySeriesLines, setShowAnomalyOnlySeriesLines] = useState(false);
   const [tagFilterInput, setTagFilterInput] = useState('');
@@ -166,11 +148,9 @@ export function MetricsView({
 
   // When LogView requests a jump to a specific series group, select it, then clear the request
   // so the same groupKey can be requested again (same pattern as requestedPatternFilter in LogView).
-  // Virtual series (pattern counts) use the :count aggregation, so switch to it.
   // Default to rate-sec view for pattern series.
   useEffect(() => {
     if (!requestedFocusedGroupKey) return;
-    setAggregationType('count');
     setSelectedGroups((prev) => new Set([...prev, requestedFocusedGroupKey]));
     if (getPatternHash(requestedFocusedGroupKey)) {
       setPatternViewMode((prev) => new Map([...prev, [requestedFocusedGroupKey, 'rate-sec']]));
@@ -265,32 +245,20 @@ export function MetricsView({
   const filteredSeries = useMemo(
     () =>
       allSeries.filter((s) => {
-        if (selectedMetricTypes.size > 0 && !(s.metricTypes ?? []).some((type) => selectedMetricTypes.has(type))) {
-          return false;
-        }
-        const agg = getAggregationType(s.name);
-        const baseName = getBaseMetricName(s.name);
-        if (s.metricKind === 'counter') {
-          return agg === 'sum' || agg === 'avg' || agg === 'count';
-        }
-        if (isPatternCounterBaseName(baseName)) {
-          return agg === 'count';
-        }
-        return agg === aggregationType;
+        return selectedMetricTypes.size === 0 || (s.metricTypes ?? []).some((type) => selectedMetricTypes.has(type));
       }),
-    [allSeries, aggregationType, selectedMetricTypes]
+    [allSeries, selectedMetricTypes]
   );
 
   const allMetricGroups = useMemo(() => {
     const groups = new Map<string, MetricGroup>();
     allSeries.forEach((s) => {
-      const baseName = getBaseMetricName(s.name);
-      const key = `${s.namespace}/${baseName}`;
+      const key = `${s.namespace}/${s.name}`;
       if (!groups.has(key)) {
         groups.set(key, {
           key,
           namespace: s.namespace,
-          baseName,
+          name: s.name,
           members: [],
           virtual: s.virtual === true,
         });
@@ -298,7 +266,7 @@ export function MetricsView({
       groups.get(key)!.members.push(s);
     });
 
-    return Array.from(groups.values()).sort((a, b) => a.baseName.localeCompare(b.baseName));
+    return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [allSeries]);
 
   const allGroupByKey = useMemo(() => {
@@ -350,7 +318,7 @@ export function MetricsView({
       .sort((a, b) => {
         const countDiff = (anomalyCountByGroup.get(b.key) ?? 0) - (anomalyCountByGroup.get(a.key) ?? 0);
         if (countDiff !== 0) return countDiff;
-        return a.baseName.localeCompare(b.baseName);
+        return a.name.localeCompare(b.name);
       })
       .slice(0, MAX_METRIC_GROUPS)
       .map((g) => g.key),
@@ -371,8 +339,8 @@ export function MetricsView({
     () =>
       visibleGroups.map((g) => ({
         key: g.key,
-        name: g.baseName,
-        displayName: g.baseName,
+        name: g.name,
+        displayName: g.name,
         virtual: g.virtual,
         metricTypes: formatMetricTypes(g.members),
       })),
@@ -571,26 +539,6 @@ export function MetricsView({
         )}
 
         <div className="p-4 border-b border-slate-700 space-y-3">
-          <div>
-            <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-              Aggregation
-            </h2>
-            <div className="flex gap-1 flex-wrap">
-              {AGGREGATION_TYPES.map((type) => (
-                <button
-                  key={type}
-                  onClick={() => setAggregationType(type)}
-                  className={`text-xs px-2 py-1 rounded transition-colors ${
-                    aggregationType === type
-                      ? 'bg-purple-600 text-white'
-                      : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
-                  }`}
-                >
-                  {type}
-                </button>
-              ))}
-            </div>
-          </div>
           {metricTypeOptions.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -1012,9 +960,9 @@ export function MetricsView({
                         </div>
                         <span
                           className="text-[10px] text-slate-500 max-w-md text-center px-2"
-                          title="Counter metrics: sum of deltas per time bucket, displayed as a running total from scenario start. Gauges follow the aggregation control."
+                          title="Counter metrics: sum of deltas per time bucket, displayed as a running total from scenario start. Gauges show the stored average per time bucket."
                         >
-                          Counters: cumulative from start · Gauges: aggregation above
+                          Counters: cumulative from start · Gauges: avg per bucket
                         </span>
                       </div>
                       <div className="flex-1 border-t border-purple-800/50" />
@@ -1046,8 +994,7 @@ export function MetricsView({
                             seriesId: d.id,
                           }));
                           const primary = chartSeries[0];
-                          const chartTitleBase = getBaseMetricName(primary.name);
-                          const chartTitle = isCounterTelemetry ? `${chartTitleBase} (cumulative)` : primary.name;
+                          const chartTitle = isCounterTelemetry ? `${primary.name} (cumulative)` : primary.name;
                           return (
                             <ChartWithAnomalyDetails
                               key={groupKey}

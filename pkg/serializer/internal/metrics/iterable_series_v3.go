@@ -188,7 +188,7 @@ func newSeriesPayloadBuilderV3WithConfig(
 	maxUncompressedSize := config.GetInt("serializer_max_series_uncompressed_payload_size")
 	maxPointsPerPayload := config.GetInt("serializer_max_series_points_per_payload")
 
-	if level := config.GetInt("serializer_experimental_use_v3_api.compression_level"); level > 0 {
+	if level := config.GetInt("use_v3_api.compression_level"); level > 0 {
 		compression = selector.NewCompressor(config.GetString("serializer_compressor_kind"), level)
 	}
 
@@ -208,21 +208,21 @@ func newSketchesPayloadBuilderV3WithConfig(
 	pipelineConfig PipelineConfig,
 	pipelineContext *PipelineContext,
 ) (*payloadsBuilderV3, error) {
-	maxCompressedSize := config.GetInt("serializer_experimental_use_v3_api.sketches.max_compressed_payload_size")
+	maxCompressedSize := config.GetInt("use_v3_api.distributions.max_compressed_payload_size")
 	if maxCompressedSize <= 0 {
 		maxCompressedSize = config.GetInt("serializer_max_payload_size")
 	}
-	maxUncompressedSize := config.GetInt("serializer_experimental_use_v3_api.sketches.max_uncompressed_payload_size")
+	maxUncompressedSize := config.GetInt("use_v3_api.distributions.max_uncompressed_payload_size")
 	if maxUncompressedSize <= 0 {
 		maxUncompressedSize = config.GetInt("serializer_max_uncompressed_payload_size")
 	}
-	maxPointsPerPayload := config.GetInt("serializer_experimental_use_v3_api.sketches.max_points_per_payload")
+	maxPointsPerPayload := config.GetInt("use_v3_api.distributions.max_points_per_payload")
 	// Unlike series, sketches point limit is disabled by default.
 	if maxPointsPerPayload <= 0 {
 		maxPointsPerPayload = math.MaxInt
 	}
 
-	if level := config.GetInt("serializer_experimental_use_v3_api.compression_level"); level > 0 {
+	if level := config.GetInt("use_v3_api.compression_level"); level > 0 {
 		compression = selector.NewCompressor(config.GetString("serializer_compressor_kind"), level)
 	}
 

@@ -413,6 +413,11 @@ func (bs *BaseSuite[Env]) reconcileEnv(targetProvisioners provisioners.Provision
 	logger := newTestLogger(bs.T())
 	ctx, cancel := bs.providerContext(createTimeout)
 	defer cancel()
+	if bs.env != nil {
+		// Tests already use the environment (UpdateEnv, BeforeTest): if the update fails, they must
+		// fail with that error rather than run against an environment destroyed and recreated.
+		ctx = provisioners.WithExistingEnv(ctx)
+	}
 
 	newEnv, newEnvFields, newEnvValues, err := environments.CreateEnv[Env]()
 	if err != nil {

@@ -2365,7 +2365,7 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			rs := rules.NewRuleSet(m, eventCtor, ruleOpts, evalOpts)
 			loader := rules.NewPolicyLoader(newTestPolicyProvider(tc.policies...))
 			filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{MacroFilters: macroFilters, RuleFilters: ruleFilters})
-			policyStates := NewPoliciesState(rs, filteredRules, errs, false)
+			policyStates := NewPoliciesState(rs, filteredRules, errs, false, nil)
 
 			assert.True(t, gocmp.Equal(tc.expectedPolicyStates, policyStates), gocmp.Diff(tc.expectedPolicyStates, policyStates))
 		})
@@ -2407,7 +2407,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 	loader := rules.NewPolicyLoader(newTestPolicyProvider(policy))
 	filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{})
 
-	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false)}
+	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false, nil)}
 	data, err := evt.ToJSON()
 	require.NoError(t, err)
 

@@ -170,7 +170,7 @@ type Config struct {
 	// NetworkRawPacketEnabled defines if the network raw packet is enabled
 	NetworkRawPacketEnabled bool
 
-	// NetworkRawPacketLimiterRate defines the rate at which raw packets should be sent to user space
+	// NetworkRawPacketLimiterRate defines the rate at which the raw packets matching each packet.filter rule should be sent to user space
 	NetworkRawPacketLimiterRate int
 
 	// NetworkRawPacketRestriction defines the global raw packet filter
@@ -207,6 +207,10 @@ type Config struct {
 	CapabilitiesMonitoringEnabled bool
 	// CapabilitiesMonitoringPeriod defines the period at which process capabilities usage events should be reported back to userspace
 	CapabilitiesMonitoringPeriod time.Duration
+	// CapabilitiesMonitoringHostUserNSEnabled reports whether capabilities monitoring can tell which capabilities were
+	// checked against the initial user namespace. It is set at startup from whether the capable and netlink_capable hooks
+	// are attached, never from the configuration.
+	CapabilitiesMonitoringHostUserNSEnabled bool
 
 	// SnapshotUsingListmount enables the use of listmount to take filesystem mount snapshots
 	SnapshotUsingListmount bool

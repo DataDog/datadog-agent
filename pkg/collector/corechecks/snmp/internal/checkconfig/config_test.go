@@ -1262,6 +1262,34 @@ use_device_id_as_hostname: true
 	assert.Equal(t, false, config.UseDeviceIDAsHostname)
 }
 
+func Test_buildConfig_KeepDeviceMetadataWhenUnreachable(t *testing.T) {
+	tests := []struct {
+		name     string
+		instance string
+		init     string
+		expected bool
+	}{
+		{name: "default", expected: true},
+		{name: "disabled in init config", init: "keep_device_metadata_when_unreachable: false", expected: false},
+		{name: "disabled in instance", instance: "keep_device_metadata_when_unreachable: false", expected: false},
+		{
+			name:     "instance overrides init config",
+			instance: "keep_device_metadata_when_unreachable: true",
+			init:     "keep_device_metadata_when_unreachable: false",
+			expected: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rawInstanceConfig := []byte("ip_address: 1.2.3.4\ncommunity_string: abc\n" + tt.instance)
+			config, err := NewCheckConfig(rawInstanceConfig, []byte(tt.init), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, config.KeepDeviceMetadataWhenUnreachable)
+			assert.Equal(t, tt.expected, config.Copy().KeepDeviceMetadataWhenUnreachable)
+		})
+	}
+}
+
 func Test_buildConfig_minCollectionInterval(t *testing.T) {
 	tests := []struct {
 		name              string
@@ -1876,17 +1904,18 @@ func TestCheckConfig_Copy(t *testing.T) {
 				Device: profiledefinition.DeviceMeta{Vendor: "f5"},
 			},
 		}}),
-		ProfileName:           "f5",
-		ExtraTags:             []string{"ExtraTags:tag"},
-		InstanceTags:          []string{"InstanceTags:tag"},
-		CollectDeviceMetadata: true,
-		CollectTopology:       true,
-		CollectVPN:            true,
-		UseDeviceIDAsHostname: true,
-		DeviceID:              "123",
-		DeviceIDTags:          []string{"DeviceIDTags:tag"},
-		ResolvedSubnetName:    "1.2.3.4/28",
-		MinCollectionInterval: 120,
+		ProfileName:                       "f5",
+		ExtraTags:                         []string{"ExtraTags:tag"},
+		InstanceTags:                      []string{"InstanceTags:tag"},
+		CollectDeviceMetadata:             true,
+		CollectTopology:                   true,
+		CollectVPN:                        true,
+		UseDeviceIDAsHostname:             true,
+		KeepDeviceMetadataWhenUnreachable: true,
+		DeviceID:                          "123",
+		DeviceIDTags:                      []string{"DeviceIDTags:tag"},
+		ResolvedSubnetName:                "1.2.3.4/28",
+		MinCollectionInterval:             120,
 	}
 	configCopy := config.Copy()
 

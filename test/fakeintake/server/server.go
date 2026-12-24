@@ -145,6 +145,7 @@ func NewServer(options ...Option) *Server {
 	// PAR (Private Action Runner) enrollment and OPMS simulation.
 	mux.HandleFunc("/api/unstable/on_prem_runners", fi.handlePAREnroll)
 	mux.HandleFunc("/api/unstable/on_prem_runners/api_key_only", fi.handlePAREnroll)
+	mux.HandleFunc("/api/v2/validate", fi.handlePARValidate)
 	mux.HandleFunc("/api/v2/on-prem-management-service/workflow-tasks/dequeue", fi.handlePARDequeue)
 	mux.HandleFunc("/api/v2/on-prem-management-service/workflow-tasks/publish-task-update", fi.handlePARPublish)
 	mux.HandleFunc("/api/v2/on-prem-management-service/runner/health-check", fi.handlePARHealthCheck)

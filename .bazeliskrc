@@ -1,0 +1,2 @@
+# Route Bazel downloads through ADMS; override BAZELISK_BASE_URL in the environment off-intranet.
+BAZELISK_BASE_URL=https://depot-read-api-bzl.us1.ddbuild.io/github.com/bazelbuild/bazel/releases/download

@@ -114,7 +114,7 @@ func TestReadProfileData(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.Set("metrics_port", serverPort(t, server.URL), pkgconfigmodel.SourceAgentRuntime)
 
-	pdata, err := readProfileData(ipcmock.New(t).GetClient(), 30)
+	pdata, err := readProfileData(cfg, ipcmock.New(t).GetClient(), 30)
 	require.NoError(t, err)
 
 	assert.Equal(t, []byte("/debug/pprof/heap"), pdata["datadog-cluster-agent-1st-heap.pprof"])

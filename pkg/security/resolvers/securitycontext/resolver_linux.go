@@ -68,16 +68,20 @@ func (r *WorkloadmetaResolver) Resolve(id containerutils.ContainerID) (Key, *Sec
 	// Pod lookup is best-effort so non-k8s containers still get keyed by name.
 	key := Key{ContainerName: container.Name}
 	var podSC *workloadmeta.PodSecurityContext
+	out := &SecurityContext{}
 	hasPod := false
 	if pod, err := r.wmeta.GetKubernetesPodForContainer(string(id)); err == nil && pod != nil {
 		hasPod = true
 		key.Namespace = pod.Namespace
 		key.OwnerKind, key.OwnerName = walkToTopLevelOwner(pod)
 		podSC = pod.SecurityContext
+		out.HostNetwork = pod.HostNetwork
+		out.HostPID = pod.HostPID
+		out.HostIPC = pod.HostIPC
+		out.HostUsers = copyBoolPtr(pod.HostUsers)
 	}
 
 	sc := container.SecurityContext
-	out := &SecurityContext{}
 	if sc != nil {
 		out.Privileged = sc.Privileged
 		out.RunAsNonRoot = copyBoolPtr(sc.RunAsNonRoot)
@@ -114,7 +118,10 @@ func (r *WorkloadmetaResolver) Resolve(id containerutils.ContainerID) (Key, *Sec
 		}
 	}
 
-	if sc == nil && podSC == nil && out.Seccomp == nil {
+	// A Kubernetes container always has a declared security context, even
+	// when its pod spec sets none of it: the host namespace fields are always
+	// known, and every other field is then unset.
+	if !hasPod && sc == nil && podSC == nil && out.Seccomp == nil {
 		return Key{}, nil
 	}
 	return key, out

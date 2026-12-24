@@ -163,6 +163,9 @@ func (s *Server) RunAction(req *pb.RunActionRequest, stream pb.Executor_RunActio
 		))
 	}
 
+	// RunActionResponse has no field for the SystemsOutput yet.
+	task.DisableSystemsOutput()
+
 	prepared, _, err := s.executor.PrepareTask(ctx, task)
 	if err != nil {
 		return sendError(stream, util.DefaultPARError(err))

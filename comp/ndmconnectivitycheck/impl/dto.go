@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe"
@@ -17,7 +18,26 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/networkdevices/connectivity"
 )
 
-// toProbeOptions maps one request to probe options. Its error is answered with a 400.
+// unsupportedChecks returns the checks this Agent does not know, once each, in
+// request order. A newer backend can ask for checks that did not exist when
+// this Agent was built: they are skipped rather than failing the checks it
+// does know.
+func unsupportedChecks(checks []string) []string {
+	var unsupported []string
+	for _, check := range checks {
+		switch check {
+		case connectivity.CheckPing, connectivity.CheckSNMP:
+		default:
+			if !slices.Contains(unsupported, check) {
+				unsupported = append(unsupported, check)
+			}
+		}
+	}
+	return unsupported
+}
+
+// toProbeOptions maps one request to probe options, skipping the checks
+// unsupportedChecks reports. Its error is answered with a 400.
 func toProbeOptions(req connectivity.Request) (probe.Options, error) {
 	var opts probe.Options
 
@@ -56,7 +76,7 @@ func toProbeOptions(req connectivity.Request) (probe.Options, error) {
 			}
 			opts.SNMP = snmp
 		default:
-			return probe.Options{}, fmt.Errorf("%w: unsupported check: '%s'", connectivity.ErrInvalidRequest, check)
+			// Unknown to this Agent: skipped, see unsupportedChecks.
 		}
 	}
 

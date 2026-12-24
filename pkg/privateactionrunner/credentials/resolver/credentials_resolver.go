@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"reflect"
@@ -33,6 +34,15 @@ import (
 
 const (
 	maxCredentialsFileSize = 1 * 1024 * 1024 // 1 MB
+)
+
+// File-derived values and paths must never appear in these errors: they are returned to the backend.
+var (
+	errCredentialFileNotFound     = errors.New("credentials file not found")
+	errCredentialFilePermission   = errors.New("permission denied reading credentials file")
+	errCouldNotOpenCredentialFile = errors.New("could not open credentials file")
+	errCouldNotReadCredentialFile = errors.New("could not read credentials file")
+	errCredentialFileInvalidJSON  = errors.New("credentials file is not valid JSON")
 )
 
 type PrivateCredentialResolver interface {
@@ -146,7 +156,11 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		}, nil
 	case privateactionspb.CredentialsType_BASIC_AUTH:
 		if len(connInfo.GetTokensV2()) > 0 {
-			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+			refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+			if len(refreshTokens) > 0 {
+				return nil, errInvalidOAuth2Refresh
+			}
+			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
 			if err != nil {
 				return nil, err
 			}
@@ -167,7 +181,12 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			HttpDetails: details,
 		}, nil
 	case privateactionspb.CredentialsType_CONNECTION_TOKENS_V2:
-		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+		refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
+		if err != nil {
+			return nil, err
+		}
+		refresh, err := p.resolveOAuth2Refresh(ctx, refreshTokens)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +195,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		if err != nil {
 			return nil, err
 		}
-		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details, OAuth2Refresh: refresh}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
 }
@@ -328,7 +347,7 @@ func resolveTokenAuthTokens(ctx context.Context, tokens []*privateactionspb.Conn
 func resolveYamlFileToken(ctx context.Context, path string) (string, error) {
 	data, err := validateAndReadFile(ctx, path)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, path, err)
 	}
 	// TODO: this should probably also do the yaml parsing and validation but for now we're using runtimepb.Credential_TokenCredential_Token which only supports strings
 	// so its the responsibility of the action to desarialize the yaml and validate it
@@ -373,7 +392,7 @@ func getSecretFromDockerLocation(
 ) (secret string, err error) {
 	privateCredentialConfig, err := loadConnectionCredentials(ctx, dockerSecretPath)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, dockerSecretPath, err)
 	}
 	switch privateCredentialConfig.AuthType {
 	case privateconnection.TokenAuthType:
@@ -389,7 +408,7 @@ func getSecretFromDockerLocation(
 			}
 		}
 	default:
-		return "", fmt.Errorf("the credential provided in the config file is not supported: invalid auth_type \"%s\"", privateCredentialConfig.AuthType)
+		return "", credentialsFileError(ctx, dockerSecretPath, fmt.Errorf("the credential provided in the config file is not supported: auth_type must be %q or %q", privateconnection.TokenAuthType, privateconnection.BasicAuthType))
 	}
 	log.FromContext(ctx).Warn("credential not found in file", log.String("path", dockerSecretPath), log.String("secretName", secretName))
 	return "", nil
@@ -430,11 +449,20 @@ func loadConnectionCredentials(ctx context.Context, path string) (config *Privat
 	if err != nil {
 		return config, err
 	}
-	err = json.Unmarshal(data, &config)
+	err = json.Unmarshal(data, config)
 	if err != nil {
-		return config, fmt.Errorf("could not unmarshal credentials file: %v", err)
+		return config, errCredentialFileInvalidJSON
 	}
 	return config, nil
+}
+
+// errCredentialsFile is returned for every credentials file failure because task
+// errors are reported to Datadog and the details describe the runner host.
+var errCredentialsFile = errors.New("could not load credentials file; see the Agent log for details")
+
+func credentialsFileError(ctx context.Context, path string, err error) error {
+	log.FromContext(ctx).Warn("could not load credentials file", log.String("path", path), log.ErrorField(err))
+	return errCredentialsFile
 }
 
 func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -443,27 +471,38 @@ func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("could not open credentials file: %v ", err)
+		return nil, openCredentialFileError(err)
 	}
 	defer closeSafely(ctx, file)
 
 	stat, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, errCouldNotReadCredentialFile
 	}
 	if stat.Size() == 0 {
 		return nil, errors.New("the credentials file is empty")
 	}
 	if stat.Size() > maxCredentialsFileSize {
-		return nil, errors.New("the credentials file is too large")
+		return nil, fmt.Errorf("the credentials file is too large (maximum %d MB)", maxCredentialsFileSize>>20)
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("could not load credentials file: %v", err)
+		return nil, errCouldNotReadCredentialFile
 	}
 
 	return data, nil
+}
+
+func openCredentialFileError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errCredentialFileNotFound
+	case errors.Is(err, fs.ErrPermission):
+		return errCredentialFilePermission
+	default:
+		return errCouldNotOpenCredentialFile
+	}
 }
 
 func closeSafely(ctx context.Context, closer io.Closer) {

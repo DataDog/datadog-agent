@@ -54,7 +54,7 @@ export function ScopedSeverityTimeline({
     return () => ro.disconnect();
   }, [containerEl]);
 
-  const chartW = Math.max(200, totalW - LABEL_COL_W);
+  const chartW = Math.max(1, totalW - LABEL_COL_W);
   const tStart = timeRange ? timeRange.start : data?.timeline_start ?? 0;
   const tEnd = timeRange ? timeRange.end : data?.timeline_end ?? 0;
   const tSpan = Math.max(1, tEnd - tStart);
@@ -108,7 +108,7 @@ export function ScopedSeverityTimeline({
       </div>
 
       {data?.available && rows.length > 0 && (
-        <div ref={setContainerEl} className="relative select-none overflow-x-hidden">
+        <div className="relative select-none overflow-x-hidden">
           {hoverInfo && (
             <div
               className="pointer-events-none absolute z-20 bg-slate-900/95 border border-slate-600 rounded px-2 py-1 text-[11px] text-slate-200 shadow-lg"
@@ -130,7 +130,7 @@ export function ScopedSeverityTimeline({
             </div>
           )}
 
-          <div className="max-h-72 overflow-y-auto border border-slate-700/70 rounded">
+          <div ref={setContainerEl} className="max-h-72 overflow-y-auto overflow-x-hidden border border-slate-700/70 rounded">
             {rows.map((row) => {
               const isSelected = selectedScope === row.id;
               const badgeClass =
@@ -169,7 +169,7 @@ export function ScopedSeverityTimeline({
                     </span>
                   </div>
 
-                  <svg width={chartW} height={ROW_H} className="block shrink-0">
+                  <svg width={chartW} height={ROW_H} className="block min-w-0">
                     <rect x={0} y={4} width={chartW} height={ROW_H - 8} rx={2} fill="#0f172a" opacity={0.6} />
                     {(row.intervals ?? []).map((iv, idx) => {
                       const x1 = Math.max(0, tsToX(iv.start));

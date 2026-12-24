@@ -6,7 +6,6 @@
 package bench
 
 import (
-	"math"
 	"sort"
 	"strings"
 
@@ -68,27 +67,6 @@ func enrichDetectorStatsKind(stats map[string]DetectorProcessingStats, entries [
 	}
 }
 
-// sumStoredTelemetryCounter returns the total value of a telemetry counter metric
-// by summing all matching telemetry series from a StateView.
-func sumStoredTelemetryCounter(sv observerimpl.StateView, name string) int {
-	total := 0.0
-	series := sv.ListSeries(observerdef.SeriesFilter{Namespace: observerdef.TelemetryNamespace})
-	maxTs := sv.MaxTimestamp()
-	for _, m := range series {
-		if m.Name != name {
-			continue
-		}
-		s := sv.GetSeriesRange(m.Ref, 0, maxTs, observerdef.AggregateSum)
-		if s == nil {
-			continue
-		}
-		for _, p := range s.Points {
-			total += p.Value
-		}
-	}
-	return int(total)
-}
-
 // detectorNameFromTags extracts the detector name from a "detector:xxx" tag.
 func detectorNameFromTags(tags tagset.CompositeTags) string {
 	var name string
@@ -114,9 +92,8 @@ func computeDetectorProcessingStatsFromStateView(sv observerimpl.StateView) map[
 			continue
 		}
 
-		avgSeries := sv.GetSeriesRange(m.Ref, 0, maxTs, observerdef.AggregateAverage)
-		countSeries := sv.GetSeriesRange(m.Ref, 0, maxTs, observerdef.AggregateCount)
-		if avgSeries == nil || countSeries == nil {
+		series := sv.GetSeriesRange(m.Ref, 0, maxTs)
+		if series == nil {
 			continue
 		}
 
@@ -125,19 +102,8 @@ func computeDetectorProcessingStatsFromStateView(sv observerimpl.StateView) map[
 			continue
 		}
 
-		n := len(avgSeries.Points)
-		if len(countSeries.Points) < n {
-			n = len(countSeries.Points)
-		}
-		for i := 0; i < n; i++ {
-			sampleCount := int(math.Round(countSeries.Points[i].Value))
-			if sampleCount <= 0 {
-				continue
-			}
-			v := avgSeries.Points[i].Value
-			for j := 0; j < sampleCount; j++ {
-				byDetector[name] = append(byDetector[name], v)
-			}
+		for _, p := range series.Points {
+			byDetector[name] = append(byDetector[name], p.Value)
 		}
 	}
 

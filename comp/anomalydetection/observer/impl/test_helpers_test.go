@@ -115,11 +115,12 @@ type dynamicAnomalyDetector struct {
 func (d *dynamicAnomalyDetector) Name() string { return "dynamic_anomaly_detector" }
 func (*dynamicAnomalyDetector) Ready() bool    { return true }
 func (d *dynamicAnomalyDetector) Detect(_ observerdef.StorageReader, dataTime int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
+	ref := observerdef.SeriesRef(d.currentIndex)
 	return observerdef.DetectionResult{
 		Anomalies: []observerdef.Anomaly{
 			{
-				Source:       observerdef.SeriesDescriptor{Name: fmt.Sprintf("%s%d", d.prefix, d.currentIndex), Aggregate: observerdef.AggregateAverage},
-				SourceRef:    &observerdef.QueryHandle{Ref: observerdef.SeriesRef(d.currentIndex), Aggregate: observerdef.AggregateAverage},
+				Source:       observerdef.SeriesDescriptor{Name: fmt.Sprintf("%s%d", d.prefix, d.currentIndex)},
+				SourceRef:    &ref,
 				DetectorName: d.Name(),
 				Timestamp:    dataTime,
 			},

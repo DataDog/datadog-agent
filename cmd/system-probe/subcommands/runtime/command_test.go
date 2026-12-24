@@ -111,6 +111,9 @@ func Test_checkPoliciesLoaded(t *testing.T) {
 			},
 			reportFromSysProbe: `{
 	"approvers": {
+		"exec": {
+			"mode": "accept"
+		},
 		"open": {
 			"mode": "deny",
 			"approvers": {
@@ -118,13 +121,11 @@ func Test_checkPoliciesLoaded(t *testing.T) {
 					{
 						"field": "open.file.path",
 						"value": "/etc/gshadow",
-						"type": "scalar",
 						"mode": 0
 					},
 					{
 						"field": "open.file.path",
 						"value": "/etc/shadow",
-						"type": "scalar",
 						"mode": 0
 					}
 				],
@@ -132,7 +133,6 @@ func Test_checkPoliciesLoaded(t *testing.T) {
 					{
 						"field": "open.flags",
 						"value": 64,
-						"type": "scalar",
 						"mode": 0
 					}
 				]

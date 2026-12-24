@@ -24,6 +24,9 @@ func (c *AWSProviderConfig) ProviderName() string {
 // ProviderOIDC is the specifier for the custom OIDC provider type
 const ProviderOIDC = "oidc"
 
+// OIDCOrgPlaceholder in delegated_auth.oidc.token_file stands for the lowercase org UUID of each instance.
+const OIDCOrgPlaceholder = "{org_uuid}"
+
 // OIDCProviderConfig contains custom OIDC configuration for delegated auth.
 // Implements common.ProviderConfig interface.
 type OIDCProviderConfig struct {

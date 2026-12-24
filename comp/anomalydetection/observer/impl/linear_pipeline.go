@@ -49,11 +49,11 @@ type LinearPipelineConfig struct {
 	HoltResidual *LinearHoltResidualConfig `json:"holt_residual,omitempty"`
 }
 
-// DefaultLinearPipelineConfig disables linear routing by default and configures
-// a 25% minimum relative slope change gate for slope ScanMW when enabled.
+// DefaultLinearPipelineConfig enables linear routing by default and configures
+// a 25% minimum relative slope change gate for slope ScanMW.
 func DefaultLinearPipelineConfig() LinearPipelineConfig {
 	return LinearPipelineConfig{
-		Enabled:           false,
+		Enabled:           true,
 		MinRelativeChange: defaultLinearMinRelativeChange,
 	}
 }

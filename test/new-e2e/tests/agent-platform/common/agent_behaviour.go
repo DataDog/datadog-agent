@@ -83,7 +83,9 @@ func CheckAgentBehaviour(t *testing.T, client *TestClient) {
 		statusOutput := client.AgentClient.Status().Content
 		require.Contains(tt, statusOutput, "Forwarder")
 		require.Contains(tt, statusOutput, "Host Info")
-		require.Contains(tt, statusOutput, "DogStatsD")
+		// With data_plane.enabled, the default on hosts that ship ADP, the core Agent shows an Agent
+		// Data Plane section instead of its own DogStatsD section.
+		require.Regexp(tt, `DogStatsD|Agent Data Plane`, statusOutput)
 	})
 
 	t.Run("status command no errors", func(tt *testing.T) {
@@ -102,6 +104,11 @@ func CheckDogstatdAgentBehaviour(t *testing.T, client *TestClient) {
 	t.Run("dogstatsd config file exists", func(tt *testing.T) {
 		_, err := client.FileManager.FileExists(fmt.Sprintf("%s/%s", client.Helper.GetConfigFolder(), "dogstatsd.yaml"))
 		require.NoError(tt, err, "dogstatsd config file should be present")
+	})
+
+	t.Run("dogstatsd install root marker exists", func(tt *testing.T) {
+		_, err := client.FileManager.FileExists("/opt/datadog-dogstatsd/.install_root")
+		require.NoError(tt, err, "dogstatsd should ship .install_root so it does not resolve the Agent's install root")
 	})
 }
 

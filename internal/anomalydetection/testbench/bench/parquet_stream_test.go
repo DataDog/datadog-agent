@@ -30,7 +30,6 @@ func TestScorerReportContributorNameUsesLogContext(t *testing.T) {
 	name := scorerReportContributorName(
 		&observerdef.SeriesMeta{Namespace: "log_metrics_extractor", Name: "log.pattern.abc.count", Tags: tagset.CompositeTagsFromSlice([]string{"service:api"})},
 		&observerdef.MetricContext{Pattern: "ERROR <*>", Example: "ERROR: connection refused"},
-		observerdef.AggregateCount,
 	)
 
 	require.Equal(t, "log: ERROR: connection refused — {service:api}", name)
