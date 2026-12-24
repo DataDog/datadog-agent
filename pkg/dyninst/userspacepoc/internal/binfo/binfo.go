@@ -27,13 +27,15 @@ type ParamKind int
 const (
 	ParamInt ParamKind = iota
 	ParamString
+	ParamFloat
 )
 
 // Param is one parameter of the probed function.
 type Param struct {
 	Name string
 	Kind ParamKind
-	// Regs are ABIInternal integer register indices.
+	// Regs are ABIInternal register indices: integer registers, or float
+	// registers for ParamFloat.
 	Regs []int
 }
 
@@ -222,17 +224,17 @@ func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
 	return nil, fmt.Errorf("address %#x not in any section", vaddr)
 }
 
-func (b *Binary) maxIntRegs() int {
+func (b *Binary) maxRegs() (ints, floats int) {
 	if b.Arch == elf.EM_AARCH64 {
-		return 16
+		return 16, 16
 	}
-	return 9
+	return 9, 15
 }
 
-// params assigns ABIInternal integer registers to the function's inputs.
-// Only parameters made of integer-class registers are supported; any other
-// type (floats, structs other than string, arrays) is an error, since
-// assigning registers past it would require the full ABI algorithm.
+// params assigns ABIInternal registers to the function's inputs. Only
+// integers, bools, pointers, strings and float64s are supported; any other
+// type (float32, complex, structs other than string, arrays) is an error,
+// since assigning registers past it would require the full ABI algorithm.
 func (b *Binary) params(fn string) ([]Param, error) {
 	r := b.d.Reader()
 	for {
@@ -256,7 +258,8 @@ func (b *Binary) params(fn string) ([]Param, error) {
 			continue
 		}
 		var out []Param
-		next := 0
+		next, nextF := 0, 0
+		maxInt, maxFloat := b.maxRegs()
 		for {
 			c, err := r.Next()
 			if err != nil {
@@ -285,6 +288,12 @@ func (b *Binary) params(fn string) ([]Param, error) {
 			case *dwarf.IntType, *dwarf.UintType, *dwarf.BoolType, *dwarf.PtrType:
 				p.Kind, p.Regs = ParamInt, []int{next}
 				next++
+			case *dwarf.FloatType:
+				if tt.ByteSize != 8 {
+					return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
+				}
+				p.Kind, p.Regs = ParamFloat, []int{nextF}
+				nextF++
 			case *dwarf.StructType:
 				if tt.StructName != "string" {
 					return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
@@ -294,7 +303,7 @@ func (b *Binary) params(fn string) ([]Param, error) {
 			default:
 				return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
 			}
-			if next > b.maxIntRegs() {
+			if next > maxInt || nextF > maxFloat {
 				return nil, fmt.Errorf("param %s: passed on the stack", name)
 			}
 			out = append(out, p)

@@ -43,6 +43,11 @@ HIDDEN uint64_t dynpoc_off_m_g0;
 HIDDEN uint64_t dynpoc_off_g_sched_sp;
 HIDDEN uint64_t dynpoc_off_g_stack_hi;
 static uint64_t off_g_goid;
+#if defined(__x86_64__)
+// XSAVE components saved by the amd64 trampoline, and the area size.
+HIDDEN uint64_t dynpoc_xsave_mask;
+HIDDEN uint64_t dynpoc_xsave_size;
+#endif
 
 static struct dynpoc_shm *shm;
 static pid_t self_pid;
@@ -75,7 +80,10 @@ static inline void cpu_relax(void) {
 // ---------------------------------------------------------------------------
 // Probe handler.
 
-static void emit_event(uint32_t id, const uint64_t *abi, uint64_t g) {
+static int clobber_regs;
+
+static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
+                       uint64_t g) {
   if (id >= DYNPOC_MAX_PROBES) {
     return;
   }
@@ -125,6 +133,9 @@ static void emit_event(uint32_t id, const uint64_t *abi, uint64_t g) {
     case DYNPOC_ARG_INT:
       ev->vals[nvals++] = abi[a->reg0];
       break;
+    case DYNPOC_ARG_FLOAT:
+      ev->vals[nvals++] = fabi[a->reg0];
+      break;
     case DYNPOC_ARG_STRING: {
       uint64_t ptr = abi[a->reg0];
       uint64_t len = abi[a->reg1];
@@ -163,18 +174,45 @@ static void emit_event(uint32_t id, const uint64_t *abi, uint64_t g) {
 struct dynpoc_regs_amd64 {
   uint64_t r15, r14, r13, r12, r11, r10, r9, r8;
   uint64_t rdi, rsi, rbp, rdx, rcx, rbx, rax;
-  uint64_t rflags;
+  uint64_t rflags; // After the body's own arithmetic; see [gsp+32].
   // Goroutine stack pointer after the per-probe stub's pushes:
-  // [gsp]=resume address, [gsp+8]=probe id, [gsp+16]=r13, [gsp+24]=r12.
+  // [gsp]=resume address, [gsp+8]=probe id, [gsp+16]=r13, [gsp+24]=r12,
+  // [gsp+32]=rflags.
   uint64_t gsp;
 };
 
-HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r) {
+// xsave is the XSAVE area; the legacy region holds XMM i at 160 + 16*i.
+HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
+                                 const uint8_t *xsave) {
   int saved_errno = errno;
   const uint64_t *frame = (const uint64_t *)r->gsp;
   uint64_t abi[9] = {r->rax, r->rbx, r->rcx, r->rdi, r->rsi,
                      r->r8,  r->r9,  r->r10, r->r11};
-  emit_event((uint32_t)frame[1], abi, r->r14);
+  uint64_t fabi[15];
+  for (int i = 0; i < 15; i++) {
+    memcpy(&fabi[i], xsave + 160 + 16 * i, 8);
+  }
+  emit_event((uint32_t)frame[1], abi, fabi, r->r14);
+  if (clobber_regs) {
+    // Test mode: destroy the argument and vector registers, so that
+    // anything the trampoline fails to restore shows up as a wrong result
+    // in the program.
+    __asm__ volatile("vzeroall\n"
+                     "mov $0xdead, %%eax\n"
+                     "mov %%rax, %%rcx\n"
+                     "mov %%rax, %%rdx\n"
+                     "mov %%rax, %%rsi\n"
+                     "mov %%rax, %%rdi\n"
+                     "mov %%rax, %%r8\n"
+                     "mov %%rax, %%r9\n"
+                     "mov %%rax, %%r10\n"
+                     "mov %%rax, %%r11\n" ::
+                         : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9",
+                           "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3",
+                           "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
+                           "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
+                           "xmm15", "cc", "memory");
+  }
   errno = saved_errno;
 }
 #elif defined(__aarch64__)
@@ -196,8 +234,69 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
     abi[i] = r->x[i];
   }
   abi[15] = frame[2]; // x15 was used as scratch before it was saved.
-  emit_event((uint32_t)frame[4], abi, r->x[28]);
+  uint64_t fabi[16];
+  for (int i = 0; i < 16; i++) {
+    fabi[i] = (uint64_t)r->q[i];
+  }
+  emit_event((uint32_t)frame[4], abi, fabi, r->x[28]);
+  if (clobber_regs) {
+    // Test mode: destroy the argument and vector registers, so that
+    // anything the trampoline fails to restore shows up as a wrong result
+    // in the program.
+    __asm__ volatile(
+        "mov x0, #0xdead\n"
+        "mov x1, x0\n mov x2, x0\n mov x3, x0\n mov x4, x0\n"
+        "mov x5, x0\n mov x6, x0\n mov x7, x0\n mov x8, x0\n"
+        "mov x9, x0\n mov x10, x0\n mov x11, x0\n mov x12, x0\n"
+        "mov x13, x0\n mov x14, x0\n mov x15, x0\n"
+        "movi v0.16b, #0\n movi v1.16b, #0\n movi v2.16b, #0\n"
+        "movi v3.16b, #0\n movi v4.16b, #0\n movi v5.16b, #0\n"
+        "movi v6.16b, #0\n movi v7.16b, #0\n movi v8.16b, #0\n"
+        "movi v9.16b, #0\n movi v10.16b, #0\n movi v11.16b, #0\n"
+        "movi v12.16b, #0\n movi v13.16b, #0\n movi v14.16b, #0\n"
+        "movi v15.16b, #0\n"
+        "msr nzcv, xzr\n" ::
+            : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9",
+              "x10", "x11", "x12", "x13", "x14", "x15", "v0", "v1", "v2",
+              "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12",
+              "v13", "v14", "v15", "cc", "memory");
+  }
   errno = saved_errno;
+}
+#endif
+
+#if defined(__x86_64__)
+static void cpuid2(uint32_t leaf, uint32_t sub, uint32_t r[4]) {
+  __asm__ volatile("cpuid"
+                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                   : "a"(leaf), "c"(sub));
+}
+
+// Saves every component enabled in XCR0 except AMX tile state (bits 17
+// and 18): the kernel arms XFD for tiles until a thread asks for them, and
+// XRSTOR of an XFD-armed component faults.
+static void xsave_init(void) {
+  uint32_t r[4];
+  cpuid2(1, 0, r);
+  if (!(r[2] & (1u << 27))) { // OSXSAVE
+    fprintf(stderr, "dynpoc: XSAVE not enabled\n");
+    abort();
+  }
+  uint32_t lo, hi;
+  __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+  uint64_t mask = ((uint64_t)hi << 32 | lo) & ~((1ull << 17) | (1ull << 18));
+  uint64_t size = 576; // Legacy area plus header.
+  for (int i = 2; i < 63; i++) {
+    if (!(mask & (1ull << i))) {
+      continue;
+    }
+    cpuid2(0xd, (uint32_t)i, r);
+    if (r[1] + r[0] > size) {
+      size = r[1] + r[0];
+    }
+  }
+  dynpoc_xsave_mask = mask;
+  dynpoc_xsave_size = (size + 63) & ~63ull;
 }
 #endif
 
@@ -206,6 +305,88 @@ extern void dynpoc_common_arm64(void);
 
 // ---------------------------------------------------------------------------
 // Trampoline memory.
+
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x10u
+#endif
+
+#define MAX_TRAMP_PAGES 256
+
+// Executable trampoline mappings and their writable aliases (rw == rx for
+// the RWX fallback).
+static struct {
+  uint64_t rx, rw, size;
+} tramps[MAX_TRAMP_PAGES];
+static int ntramps;
+
+static int memfd_exec(void) {
+  // vm.memfd_noexec may require MFD_EXEC for an executable memfd; kernels
+  // older than 6.3 reject the flag.
+  int fd = (int)syscall(SYS_memfd_create, "dynpoc-tramp",
+                        MFD_CLOEXEC | MFD_EXEC);
+  if (fd < 0 && errno == EINVAL) {
+    fd = (int)syscall(SYS_memfd_create, "dynpoc-tramp", MFD_CLOEXEC);
+  }
+  return fd;
+}
+
+static int map_tramp(uint64_t at, uint64_t size) {
+  if (ntramps == MAX_TRAMP_PAGES) {
+    return -ENOSPC;
+  }
+  uint64_t rw = 0;
+  int fd = memfd_exec();
+  if (fd >= 0 && ftruncate(fd, (off_t)size) == 0) {
+    void *x = mmap((void *)at, size, PROT_READ | PROT_EXEC,
+                   MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
+    if (x != MAP_FAILED && (uint64_t)x != at) {
+      munmap(x, size);
+      x = MAP_FAILED;
+    }
+    if (x != MAP_FAILED) {
+      void *w = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+      if (w != MAP_FAILED) {
+        rw = (uint64_t)w;
+      } else {
+        munmap(x, size);
+      }
+    }
+  }
+  if (fd >= 0) {
+    close(fd);
+  }
+  if (rw) {
+    __atomic_fetch_add(&shm->stat_tramp_dual_mapped, 1, __ATOMIC_RELAXED);
+  } else {
+    void *p = mmap((void *)at, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) {
+      return -errno;
+    }
+    if ((uint64_t)p != at) {
+      munmap(p, size);
+      return -EEXIST;
+    }
+    rw = at;
+    __atomic_fetch_add(&shm->stat_tramp_rwx, 1, __ATOMIC_RELAXED);
+  }
+  tramps[ntramps].rx = at;
+  tramps[ntramps].rw = rw;
+  tramps[ntramps].size = size;
+  ntramps++;
+  return 0;
+}
+
+static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
+  for (int i = 0; i < ntramps; i++) {
+    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
+      memcpy((void *)(tramps[i].rw + (addr - tramps[i].rx)), data, len);
+      __builtin___clear_cache((char *)addr, (char *)addr + len);
+      return 0;
+    }
+  }
+  return -EFAULT;
+}
 
 static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 #if defined(__x86_64__)
@@ -259,17 +440,11 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
   if (best == 0 || best_dist + size > range) {
     return -ENOSPC;
   }
-  void *p = mmap((void *)best, size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (p == MAP_FAILED) {
-    return -errno;
+  int r = map_tramp(best, size);
+  if (r == 0) {
+    *out = best;
   }
-  if ((uint64_t)p != best) {
-    munmap(p, size);
-    return -EEXIST;
-  }
-  *out = best;
-  return 0;
+  return r;
 }
 
 // ---------------------------------------------------------------------------
@@ -500,7 +675,21 @@ static int stw_wait_acks(uint64_t gen) {
   return 0;
 }
 
+static int proc_mem_fd = -1;
+
+// Writes program text. The preferred path is /proc/self/mem: the kernel
+// writes through a read-only private mapping (breaking copy-on-write), so
+// the text never becomes writable. Kernels configured to refuse forced
+// writes (proc_mem.force_override=never) fall back to mprotect.
 static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
+  if (proc_mem_fd >= 0 &&
+      syscall(SYS_pwrite64, proc_mem_fd, data, (size_t)len, (off_t)addr) ==
+          (long)len) {
+    __builtin___clear_cache((char *)addr, (char *)addr + len);
+    __atomic_fetch_add(&shm->stat_text_writes_procmem, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+  __atomic_fetch_add(&shm->stat_text_writes_mprotect, 1, __ATOMIC_RELAXED);
   uint64_t lo = addr & ~(uint64_t)(page_size - 1);
   uint64_t hi = (addr + len + page_size - 1) & ~(uint64_t)(page_size - 1);
   if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
@@ -622,9 +811,7 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     if (c->len > DYNPOC_CMD_DATA) {
       return -EINVAL;
     }
-    memcpy((void *)c->addr, c->data, c->len);
-    __builtin___clear_cache((char *)c->addr, (char *)c->addr + c->len);
-    return 0;
+    return write_tramp(c->addr, c->data, c->len);
   case DYNPOC_OP_PATCH:
     if (c->len > DYNPOC_CMD_DATA) {
       return -EINVAL;
@@ -670,6 +857,9 @@ __attribute__((constructor)) static void dynpoc_init(void) {
   self_pid = getpid();
   const char *nostw = getenv("DYNPOC_NO_STW");
   stw_disabled = nostw && nostw[0] == '1';
+  proc_mem_fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
+  const char *clob = getenv("DYNPOC_CLOBBER");
+  clobber_regs = clob && clob[0] == '1';
   page_size = sysconf(_SC_PAGESIZE);
   char path[64];
   snprintf(path, sizeof(path), "/dev/shm/dynpoc.%d", (int)self_pid);
@@ -698,6 +888,7 @@ __attribute__((constructor)) static void dynpoc_init(void) {
   shm->shm_size = sz;
   shm->ring_offset = __builtin_offsetof(struct dynpoc_shm, ring);
 #if defined(__x86_64__)
+  xsave_init();
   shm->arch = DYNPOC_ARCH_AMD64;
   shm->common_addr = (uint64_t)&dynpoc_common_amd64;
 #elif defined(__aarch64__)

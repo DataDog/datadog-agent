@@ -132,6 +132,7 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 		return nil, err
 	}
 	put32(r)
+	b = append(b, 0x9c)       // pushfq
 	b = append(b, 0x41, 0x54) // push r12
 	b = append(b, 0x41, 0x55) // push r13
 	b = append(b, 0x68)       // push imm32
@@ -147,6 +148,7 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	b = append(b, 0x48, 0x8d, 0x64, 0x24, 0x08) // lea rsp, [rsp+8]
 	b = append(b, 0x41, 0x5d)                   // pop r13
 	b = append(b, 0x41, 0x5c)                   // pop r12
+	b = append(b, 0x9d)                         // popfq
 	b = append(b, 0xe9)                         // jmp rel32
 	r, err = rel32(pc()+4, p.Site+uint64(p.Len))
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"time"
 
@@ -31,6 +32,7 @@ type checker struct {
 	gapSeqs  uint64
 	badStr   uint64
 	badGoid  uint64
+	badFloat uint64
 	examples []string
 }
 
@@ -42,11 +44,15 @@ func (c *checker) note(format string, args ...any) {
 
 func (c *checker) event(ev *proto.Event) {
 	c.events++
-	if ev.NVals != 3 {
+	if ev.NVals != 4 {
 		c.note("event with %d values", ev.NVals)
 		return
 	}
 	w, seq, slen := ev.Vals[0], ev.Vals[1], ev.Vals[2]
+	if f := math.Float64frombits(ev.Vals[3]); f != float64(seq&1023)+0.5 {
+		c.badFloat++
+		c.note("worker %d seq %d: float %v", w, seq, f)
+	}
 	want := fmt.Sprintf("w%d-%d", w, seq)
 	if w >= 1000 {
 		want = "tight"
@@ -156,8 +162,11 @@ func main() {
 	pr.NArgs = 0
 	for _, prm := range f.Params {
 		a := proto.Arg{Kind: proto.ArgInt, Reg0: uint32(prm.Regs[0])}
-		if prm.Kind == binfo.ParamString {
+		switch prm.Kind {
+		case binfo.ParamString:
 			a = proto.Arg{Kind: proto.ArgString, Reg0: uint32(prm.Regs[0]), Reg1: uint32(prm.Regs[1])}
+		case binfo.ParamFloat:
+			a = proto.Arg{Kind: proto.ArgFloat, Reg0: uint32(prm.Regs[0])}
 		}
 		pr.Args[pr.NArgs] = a
 		pr.NArgs++
@@ -217,21 +226,25 @@ func main() {
 	}
 
 	fmt.Printf("mode %s: events %d, workers seen %d, duplicates %d, gaps %d (%d seqs), "+
-		"bad strings %d, bad goids %d\n", *mode, ck.events, len(ck.last), ck.dups,
-		ck.gaps, ck.gapSeqs, ck.badStr, ck.badGoid)
+		"bad strings %d, bad goids %d, bad floats %d\n", *mode, ck.events,
+		len(ck.last), ck.dups, ck.gaps, ck.gapSeqs, ck.badStr, ck.badGoid,
+		ck.badFloat)
 	fmt.Printf("runtime: handler calls %d, dropped %d, read errors %d, stw rounds %d, "+
 		"retries %d (pc inside %d, nested %d, timeout %d), max threads %d, "+
 		"stw last %v max %v\n", s.StatHandlerCalls, s.StatDropped, s.StatReadErrors,
 		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside, s.StatRetryNested,
 		s.StatRetryTimeout, s.StatSTWThreadsMax, time.Duration(s.StatSTWLastNs),
 		time.Duration(s.StatSTWMaxNs))
+	fmt.Printf("memory: text writes via /proc/self/mem %d, via mprotect %d; "+
+		"trampoline pages dual-mapped %d, RWX %d\n", s.StatTextWritesProcMem,
+		s.StatTextWritesMprotect, s.StatTrampDualMapped, s.StatTrampRWX)
 	if *mode == "toggle" {
 		fmt.Printf("toggles %d, slowest %v\n", toggles, maxToggle)
 	}
 	for _, e := range ck.examples {
 		fmt.Println("  ", e)
 	}
-	failed := ck.dups+ck.badStr+ck.badGoid > 0 || (ck.steady && s.StatDropped == 0 && ck.gaps > 0)
+	failed := ck.dups+ck.badStr+ck.badGoid+ck.badFloat > 0 || (ck.steady && s.StatDropped == 0 && ck.gaps > 0)
 	if failed {
 		fmt.Println("agent FAIL")
 		os.Exit(1)

@@ -32,6 +32,7 @@ const (
 
 	ArgInt    = 1
 	ArgString = 2
+	ArgFloat  = 3
 
 	EvStrFault = 1
 	EvStrTrunc = 2
@@ -108,7 +109,11 @@ type Shm struct {
 	StatRetryPCInside uint64
 	StatRetryNested   uint64
 	StatRetryTimeout  uint64
-	Pad               [2]uint64
+
+	StatTextWritesProcMem  uint64
+	StatTextWritesMprotect uint64
+	StatTrampDualMapped    uint64
+	StatTrampRWX           uint64
 
 	Cmd    Cmd
 	Probes [MaxProbes]Probe
