@@ -417,6 +417,7 @@ func tcpOtherPidSend(tb testing.TB, rec *Recorder, ip string, size int) {
 // network namespace of its own so that the case can enable it there. The syscall probes count the SYN's
 // data through tcp_sendmsg; socket counters must not take it as part of the baseline.
 func tcpFastOpen(tb testing.TB, rec *Recorder) {
+	requireRoot(tb)
 	const req, resp = 1000, 3000
 	ns := netlinktestutil.AddNS(tb)
 	testutil.RunCommands(tb, []string{

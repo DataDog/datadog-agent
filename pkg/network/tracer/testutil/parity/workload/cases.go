@@ -64,6 +64,13 @@ func Default() []Case {
 	return cases
 }
 
+// requireRoot skips a case that needs to create a network namespace
+func requireRoot(tb testing.TB) {
+	if os.Geteuid() != 0 {
+		tb.Skip("creating a network namespace needs root")
+	}
+}
+
 func requireLoopback(tb testing.TB, ip string) {
 	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
 	if err != nil {
@@ -348,6 +355,7 @@ func udpPeek(tb testing.TB, rec *Recorder, ip string, size int) {
 
 // tcpInNetNS runs a short TCP exchange entirely inside a new network namespace
 func tcpInNetNS(tb testing.TB, rec *Recorder) {
+	requireRoot(tb)
 	ns := netlinktestutil.AddNS(tb)
 	testutil.RunCommands(tb, []string{fmt.Sprintf("ip -n %s link set lo up", ns)}, false)
 	h, err := vnetns.GetFromName(ns)
