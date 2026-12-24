@@ -21,3 +21,5 @@ require (
 	golang.org/x/tools v0.54.0 // indirect
 	gotest.tools/v3 v3.5.2 // indirect
 )
+
+replace github.com/DataDog/datadog-agent/pkg/config/initialize => ../../pkg/config/initialize
