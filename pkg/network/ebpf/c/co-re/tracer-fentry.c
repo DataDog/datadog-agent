@@ -225,20 +225,6 @@ int BPF_PROG(tcp_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg, s
     return handle_tcp_recv_btf(pid_tgid, sk, copied);
 }
 
-// TODO: these keep tcp_close and tcp_disconnect under llc's 512-byte frame limit, but the verifier still
-// rejects them in socket-counters mode on 6.8+ (combined stack of the caller and these frames is 704-736 bytes).
-
-// sk_counters_close_tcp tracks a connection never tracked before (see sk_counters_recover) and syncs its
-// final counters.
-static __noinline bool sk_counters_close_tcp(struct sock *sk, conn_tuple_t *t) {
-    sk_counters_recover(sk, t);
-    return sk_counters_close(sk, t);
-}
-
-static __noinline bool sk_counters_close_noinline(struct sock *sk, conn_tuple_t *t) {
-    return sk_counters_close(sk, t);
-}
-
 SEC("fentry/tcp_close")
 int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     conn_tuple_t t = {};
@@ -260,29 +246,13 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    // Remove the connection's entry (or tcp_done's claim marker) before any early return, so it doesn't
-    // stay in the map until the userspace cleaner expires it.
-    tcp_ongoing_connect_state_t ongoing = remove_tcp_ongoing_connect(&skp_conn);
-
-    // With socket counters, the connection is keyed by the pid that connected or accepted it, not the
-    // pid closing it, and its final counters are written before the flush. One that was never tracked
-    // is tracked now, with its lifetime counters and the closing pid.
-    if (sk_counters_was_flushed(sk)) {
-        // already reported by tcp_done or a poll; recording the failure again would report a duplicate
-        return 0;
-    }
-    bool tracked = sk_counters_close_tcp(sk, &t);
-
     // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
-    if (ongoing != TCP_ONGOING_CONNECT_DONE) {
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
         handle_tcp_failure_btf(sk, &t);
     }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
-    }
-    if (tracked) {
-        sk_counters_untrack(sk);
     }
     return 0;
 }
@@ -301,12 +271,97 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    bool tracked = sk_counters_close_noinline(sk, &t);
     if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
+        increment_telemetry_count(tcp_close_connection_flush);
+    }
+    return 0;
+}
+
+// Socket-counters mode loads these instead of tcp_close and tcp_disconnect. Their work is split between
+// a thin program and subprograms it calls one after the other, so the frames don't add up: in one frame,
+// the socket-counters locals and cleanup_conn's conn_t exceed the verifier's 512-byte stack limit (6.8).
+
+static __noinline int sk_counters_cleanup_conn(void *ctx, conn_tuple_t *t, struct sock *sk) {
+    return cleanup_conn(ctx, t, sk);
+}
+
+static __noinline void sk_counters_store_tcp_close_args(u64 pid_tgid, conn_tuple_t *t) {
+    store_tcp_close_args(pid_tgid, t);
+}
+
+// sk_counters_close_sync removes the connection's ongoing-connect entry, syncs its final counters into
+// conn_stats under its tracked key (tracking it now if it never was, see sk_counters_recover) and records
+// a failure tcp_done didn't already report. Returns -1 if a poll or tcp_done already flushed the
+// connection, 1 if it's tracked and 0 otherwise. t is updated to the conn_stats key to flush.
+static __noinline int sk_counters_close_sync(struct sock *sk, conn_tuple_t *t) {
+    skp_conn_tuple_t skp_conn = {.sk = sk, .tup = *t};
+    skp_conn.tup.pid = 0;
+    // remove the entry (or tcp_done's claim marker) before any early return, so it doesn't stay in the
+    // map until the userspace cleaner expires it
+    tcp_ongoing_connect_state_t ongoing = remove_tcp_ongoing_connect(&skp_conn);
+    if (sk_counters_was_flushed(sk)) {
+        // already reported by tcp_done or a poll; recording the failure again would report a duplicate
+        return -1;
+    }
+    // the connection is keyed by the pid that connected or accepted it, not the pid closing it
+    sk_counters_recover(sk, t);
+    bool tracked = sk_counters_close(sk, t);
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (ongoing != TCP_ONGOING_CONNECT_DONE) {
+        handle_tcp_failure_btf(sk, t);
+    }
+    return tracked ? 1 : 0;
+}
+
+SEC("fentry/tcp_close")
+int BPF_PROG(sk_counters_tcp_close, struct sock *sk, long timeout) {
+    conn_tuple_t t = {};
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+        return 0;
+    }
+    // pass the entry-time tuple to fexit/tcp_close for protocol-classification cleanup
+    if (is_protocol_classification_supported()) {
+        sk_counters_store_tcp_close_args(pid_tgid, &t);
+    }
+    int tracked = sk_counters_close_sync(sk, &t);
+    if (tracked < 0) {
+        return 0;
+    }
+    if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
+        increment_telemetry_count(tcp_close_connection_flush);
+    }
+    if (tracked) {
+        sk_counters_untrack(sk);
+    }
+    return 0;
+}
+
+// sk_counters_disconnect_sync syncs the final counters of a connection tcp_disconnect resets and records
+// the failure of one still connecting (see tcp_disconnect). Returns whether it's tracked.
+static __noinline bool sk_counters_disconnect_sync(struct sock *sk, conn_tuple_t *t) {
+    skp_conn_tuple_t skp_conn = {.sk = sk, .tup = *t};
+    skp_conn.tup.pid = 0;
+    bool tracked = sk_counters_close(sk, t);
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
+        handle_tcp_failure_btf(sk, t);
+    }
+    return tracked;
+}
+
+SEC("fentry/tcp_disconnect")
+int BPF_PROG(sk_counters_tcp_disconnect, struct sock *sk, int flags) {
+    conn_tuple_t t = {};
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+        return 0;
+    }
+    bool tracked = sk_counters_disconnect_sync(sk, &t);
+    if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
     }
     if (tracked) {

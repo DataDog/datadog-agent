@@ -134,6 +134,10 @@ const (
 	socketCountersTCPConnectReturn = "sk_counters_tcp_connect_exit"
 	// socketCountersTCPDestroySock flushes tracked connections whose close was missed
 	socketCountersTCPDestroySock = "sk_counters_tcp_destroy_sock"
+	// socketCountersTCPClose and socketCountersTCPDisconnect replace tcpClose and tcpDisconnect in this
+	// mode: they flush a connection with its final socket counters, under the key it was tracked with
+	socketCountersTCPClose      = "sk_counters_tcp_close"
+	socketCountersTCPDisconnect = "sk_counters_tcp_disconnect"
 	// SocketCountersMap holds the per-socket tracking records of socket-counters mode
 	SocketCountersMap = "tcp_sk_counters"
 )
@@ -193,6 +197,8 @@ var programs = map[string]struct{}{
 	SocketCountersInitIter:         {},
 	socketCountersTCPConnectReturn: {},
 	socketCountersTCPDestroySock:   {},
+	socketCountersTCPClose:         {},
+	socketCountersTCPDisconnect:    {},
 	// udp_recvmsg and udpv6_recvmsg without addr_len
 	udpRecvMsgNoAddrLenReturn:   {},
 	udpv6RecvMsgNoAddrLenReturn: {},
@@ -254,7 +260,11 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, SocketCountersInitIter)
 			enableProgram(enabled, socketCountersTCPConnectReturn)
 			enableProgram(enabled, socketCountersTCPDestroySock)
+			enableProgram(enabled, socketCountersTCPClose)
+			enableProgram(enabled, socketCountersTCPDisconnect)
 		} else {
+			enableProgram(enabled, tcpClose)
+			enableProgram(enabled, tcpDisconnect)
 			enableProgram(enabled, tcpSendMsgReturn)
 			enableProgram(enabled, tcpRecvMsgProbe)
 			enableProgram(enabled, tcpRetransmitRet)
@@ -263,7 +273,6 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 				enableProgram(enabled, tcpSendPageReturn)
 			}
 		}
-		enableProgram(enabled, tcpClose)
 		enableProgram(enabled, tcpCloseReturn)
 		enableProgram(enabled, tcpConnect)
 		enableProgram(enabled, tcpFinishConnect)
@@ -281,7 +290,6 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, tcpEnterRecovery)
 		enableProgram(enabled, tcpSendProbe0)
 		enableProgram(enabled, tcpDone)
-		enableProgram(enabled, tcpDisconnect)
 
 		// Protocol classification probes
 		if isClassificationSupported {
