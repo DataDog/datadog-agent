@@ -375,12 +375,20 @@ sm_chase_pointer(global_ctx_t* ctx, pointers_queue_item_t item) {
   if (serialize_len > MAX_DATA_ITEM_SIZE) {
     serialize_len = MAX_DATA_ITEM_SIZE;
   }
-  sm->offset = scratch_buf_serialize(ctx->buf, &item.di, serialize_len);
-  if (!sm->offset) {
+  buf_offset_t offset =
+      scratch_buf_serialize(ctx->buf, &item.di, serialize_len);
+  if (offset & FAILED_READ_OFFSET_BIT) {
+    // The item was recorded as a failed read; there is nothing to recurse
+    // into.
+    LOG(3, "chase: failed read for type %d", item.di.type);
+    return true;
+  }
+  if (!offset) {
     LOG(3, "chase: buffer full for type %d", item.di.type);
     sm->buffer_full = true;
     return true;
   }
+  sm->offset = offset;
 
   // Recurse if there is more to capture object of this type.
   sm->pointer_chasing_ttl = item.ttl;
