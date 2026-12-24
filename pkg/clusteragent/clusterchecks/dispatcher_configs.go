@@ -246,7 +246,7 @@ func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName s
 
 	// Dispatch to target node
 	targetNode.Lock()
-	targetNode.addConfig(config)
+	targetNode.addConfig(config, d.configCost(digest, config))
 	targetNode.Unlock()
 	d.store.digestToNode[digest] = targetNodeName
 
@@ -256,7 +256,7 @@ func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName s
 	// See https://github.com/DataDog/datadog-agent/pull/3023
 	if foundCurrent && currentNode != targetNode {
 		currentNode.Lock()
-		currentNode.removeConfig(digest)
+		currentNode.removeConfig(digest, d.configCost(digest, config))
 		currentNode.Unlock()
 	}
 
@@ -269,7 +269,7 @@ func (d *dispatcher) removeConfig(digest string) {
 
 	node, found := d.store.getNodeStore(d.store.digestToNode[digest])
 
-	checkName := d.store.digestToConfig[digest].Name
+	config := d.store.digestToConfig[digest]
 
 	delete(d.store.digestToNode, digest)
 	delete(d.store.digestToConfig, digest)
@@ -292,11 +292,11 @@ func (d *dispatcher) removeConfig(digest string) {
 	// Remove from node configs if assigned
 	node.Lock()
 	nodeName := node.name
-	node.removeConfig(digest)
+	node.removeConfig(digest, d.configCost(digest, config))
 	node.Unlock()
 
 	for _, checkID := range checkIDsToRemove {
-		configsInfo.Delete(nodeName, checkName, string(checkID), le.JoinLeaderValue)
+		configsInfo.Delete(nodeName, config.Name, string(checkID), le.JoinLeaderValue)
 	}
 }
 

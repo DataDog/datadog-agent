@@ -10,7 +10,7 @@ package clusterchecks
 import (
 	"cmp"
 	"fmt"
-	"math/rand"
+	"math"
 	"sort"
 	"time"
 
@@ -82,25 +82,20 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 	return false
 }
 
-// getNodeToScheduleCheck returns the node where a new check should be scheduled, and whether any node is registered.
+// getNodeToScheduleCheck returns the node where a config should be scheduled, and whether any node is registered.
 //
-// Advanced dispatching relies on the check stats fetched from the cluster check
-// runners API to distribute the checks. The stats are only updated when the
-// checks are rebalanced, they are not updated every time a check is scheduled.
-// That's why it's not a good idea to pick the least busy node. Rebalance
-// happens every few minutes, so all the checks added during that time would get
-// scheduled to the same node. It's a better solution to pick a random node and
-// rely on rebalancing to distribute when needed.
-//
-// On the other hand, when advanced dispatching is not used, we can pick the
-// node with fewer checks. It's because the number of checks is kept up to date.
+// With advanced dispatching, it's the least utilized runner. Until a rebalance
+// has measured the checks of the runner group, it's the one with fewer checks.
+// Checks that hold many resources go to the runner that holds the fewest.
 //
 // The store must be read-locked.
-func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyNode bool) {
-	if d.advancedDispatching.Load() {
-		node = d.getRandomNode(checkName)
+func (d *dispatcher) getNodeToScheduleCheck(digest string, config integration.Config) (node string, anyNode bool) {
+	if _, measured := d.store.medianCost[d.checkGroup[config.Name]]; !measured || !d.advancedDispatching.Load() {
+		node = d.getNodeWithLessChecks(config.Name)
+	} else if d.configResources(digest, config) >= minResources {
+		node = d.getNodeWithFewestResources(digest, config)
 	} else {
-		node = d.getNodeWithLessChecks(checkName)
+		node = d.getLeastUtilizedNode(config.Name)
 	}
 	return node, len(d.store.nodes) > 0
 }
@@ -139,16 +134,6 @@ func (d *dispatcher) groupNodes(group string) []string {
 	return nodes
 }
 
-// getRandomNode must be called with the store read-locked.
-func (d *dispatcher) getRandomNode(checkName string) string {
-	nodes := d.groupNodes(d.checkGroup[checkName])
-	if len(nodes) == 0 {
-		return ""
-	}
-
-	return nodes[rand.Intn(len(nodes))]
-}
-
 // getNodeWithLessChecks must be called with the store read-locked.
 func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 	var selectedNode string
@@ -161,6 +146,65 @@ func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 		if selectedNode == "" || len(store.digestToConfig) < minNumChecks {
 			selectedNode = name
 			minNumChecks = len(store.digestToConfig)
+		}
+	}
+
+	return selectedNode
+}
+
+// averageWorkers returns the average number of workers of the nodes, assumed
+// for the runners that joined since the last rebalance: they haven't reported
+// theirs yet. The store must be read-locked.
+func (d *dispatcher) averageWorkers(nodes []string) int {
+	totalWorkers, reporting := 0, 0
+	for _, name := range nodes {
+		if workers := d.store.nodes[name].workers; workers > 0 {
+			totalWorkers += workers
+			reporting++
+		}
+	}
+	if reporting == 0 {
+		return constants.DefaultNumWorkers
+	}
+	return int(math.Round(float64(totalWorkers) / float64(reporting)))
+}
+
+// getNodeWithFewestResources must be called with the store read-locked.
+func (d *dispatcher) getNodeWithFewestResources(digest string, config integration.Config) string {
+	nodes := d.groupNodes(d.checkGroup[config.Name])
+	defaultWorkers := d.averageWorkers(nodes)
+	cost := d.configCost(digest, config)
+
+	runners := make([]runnerLoad, 0, len(nodes))
+	for _, name := range nodes {
+		node := d.store.nodes[name]
+		resources := 0
+		for nodeDigest, nodeConfig := range node.digestToConfig {
+			resources += d.configResources(nodeDigest, nodeConfig)
+		}
+		utilization := (node.workersUsed + cost) / float64(cmp.Or(node.workers, defaultWorkers))
+		runners = append(runners, runnerLoad{name: name, resources: resources, utilization: utilization, numChecks: len(node.digestToConfig)})
+	}
+	return fewestResources(runners, "")
+}
+
+// getLeastUtilizedNode must be called with the store read-locked.
+func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
+	nodes := d.groupNodes(d.checkGroup[checkName])
+	defaultWorkers := d.averageWorkers(nodes)
+
+	var selectedNode string
+	var minUtilization float64
+	minNumChecks := 0
+
+	for _, name := range nodes {
+		node := d.store.nodes[name]
+		utilization := node.workersUsed / float64(cmp.Or(node.workers, defaultWorkers))
+		numChecks := len(node.digestToConfig)
+
+		if selectedNode == "" || utilization < minUtilization ||
+			(utilization == minUtilization && numChecks < minNumChecks) {
+			selectedNode, minUtilization, minNumChecks = name, utilization, numChecks
 		}
 	}
 

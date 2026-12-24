@@ -8,17 +8,20 @@
 package clusterchecks
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // configStatus is one config's entry in a distribution.
-// WorkersNeeded is summed across the config's instances.
+// WorkersNeeded and Resources are summed across the config's instances.
 // Pinned configs are kept on their current runner during rebalancing.
 type configStatus struct {
 	WorkersNeeded float64
+	Resources     int // 0 for checks that don't report them
 	Runner        string
 	CheckName     string
 	Pinned        bool
@@ -28,6 +31,7 @@ type configStatus struct {
 type runnerStatus struct {
 	Workers     int
 	WorkersUsed float64
+	Resources   int
 	// Note: this is different from the number of configs
 	// because a config can contain multiple check instances
 	NumChecks int
@@ -108,6 +112,64 @@ func (distribution *configsDistribution) leastBusyRunner(preferredRunner string,
 	return leastBusyRunner
 }
 
+// highUtilization is the utilization above which a runner is considered overloaded.
+const highUtilization = 0.8
+
+// runnerLoad is the load of a runner that could get a config.
+type runnerLoad struct {
+	name        string
+	resources   int
+	utilization float64 // with the config
+	numChecks   int
+	held        int // resources before the rebalance, 0 when placing a new config
+}
+
+// fewestResources returns the runner that holds the fewest resources among
+// those that the config wouldn't overload, or else the least utilized one.
+func fewestResources(runners []runnerLoad, preferredRunner string) string {
+	if len(runners) == 0 {
+		return ""
+	}
+	return slices.MinFunc(runners, func(a, b runnerLoad) int {
+		if aOverloaded := a.utilization > highUtilization; aOverloaded != (b.utilization > highUtilization) {
+			if aOverloaded {
+				return 1
+			}
+			return -1
+		} else if aOverloaded {
+			a.resources, a.held, b.resources, b.held = 0, 0, 0, 0
+		} else if a.resources == b.resources && preferredRunner != "" {
+			if a.name == preferredRunner {
+				return -1
+			}
+			if b.name == preferredRunner {
+				return 1
+			}
+		}
+		return cmp.Or(
+			cmp.Compare(a.resources, b.resources),
+			cmp.Compare(a.held, b.held), // moves fewer checks
+			cmp.Compare(a.utilization, b.utilization),
+			cmp.Compare(a.numChecks, b.numChecks),
+			cmp.Compare(a.name, b.name),
+		)
+	}).name
+}
+
+// runnerWithFewestResources returns which of the eligible runners to place a
+// config that reports its resources on, in preference its runner in the current
+// distribution.
+func (distribution *configsDistribution) runnerWithFewestResources(config *configStatus, current configsDistribution, eligible map[string]int) string {
+	runners := make([]runnerLoad, 0, len(eligible))
+	for name := range eligible {
+		runner := distribution.runners[name]
+		withConfig := *runner
+		withConfig.WorkersUsed += config.WorkersNeeded
+		runners = append(runners, runnerLoad{name, runner.Resources, withConfig.utilization(), runner.NumChecks, current.runners[name].Resources})
+	}
+	return fewestResources(runners, config.Runner)
+}
+
 // addToLeastBusy places a config on the least busy runner of the distribution.
 // Eligibility is implied by the distribution's runner set: cohort
 // distributions only contain the cohort's eligible runners.
@@ -147,7 +209,9 @@ func (distribution *configsDistribution) addConfig(digest, checkName string, wor
 		log.Warnf("digest %s already placed on runner %q, but received conflicting assignment to %q",
 			digest, configInfo.Runner, runner)
 		distribution.runners[configInfo.Runner].WorkersUsed -= configInfo.WorkersNeeded
+		distribution.runners[configInfo.Runner].Resources -= configInfo.Resources
 		runnerInfo.WorkersUsed += configInfo.WorkersNeeded
+		runnerInfo.Resources += configInfo.Resources
 		configInfo.Runner = runner
 	}
 
@@ -155,6 +219,26 @@ func (distribution *configsDistribution) addConfig(digest, checkName string, wor
 
 	// Cumulate Pinned: Pin the entire config if any of its instances are pinned
 	configInfo.Pinned = configInfo.Pinned || pinned
+}
+
+// addResources records the resources of a config instance already in the distribution.
+func (distribution *configsDistribution) addResources(digest string, resources int) {
+	config := distribution.configs[digest]
+	config.Resources += resources
+	distribution.runners[config.Runner].Resources += resources
+}
+
+// moveConfig moves an already placed config to another runner of the distribution.
+func (distribution *configsDistribution) moveConfig(digest, runner string) {
+	config := distribution.configs[digest]
+	from, to := distribution.runners[config.Runner], distribution.runners[runner]
+	from.WorkersUsed -= config.WorkersNeeded
+	from.Resources -= config.Resources
+	from.NumChecks--
+	to.WorkersUsed += config.WorkersNeeded
+	to.Resources += config.Resources
+	to.NumChecks++
+	config.Runner = runner
 }
 
 func (distribution *configsDistribution) runnerForConfig(digest string) string {
@@ -209,11 +293,38 @@ func (distribution *configsDistribution) numEmptyRunners() int {
 func (distribution *configsDistribution) numRunnersWithHighUtilization() int {
 	withHighUtilization := 0
 	for _, runnerStatus := range distribution.runners {
-		if runnerStatus.utilization() > 0.8 {
+		if runnerStatus.utilization() > highUtilization {
 			withHighUtilization++
 		}
 	}
 	return withHighUtilization
+}
+
+// resourcesRange returns the resources of the runners that hold the fewest and the most.
+func (distribution *configsDistribution) resourcesRange() (fewest, most int) {
+	first := true
+	for _, runner := range distribution.runners {
+		if first {
+			fewest, most, first = runner.Resources, runner.Resources, false
+			continue
+		}
+		fewest, most = min(fewest, runner.Resources), max(most, runner.Resources)
+	}
+	return fewest, most
+}
+
+func (distribution *configsDistribution) resourcesStdDev() float64 {
+	total := 0
+	for _, runner := range distribution.runners {
+		total += runner.Resources
+	}
+	average := float64(total) / float64(len(distribution.runners))
+
+	variance := 0.0
+	for _, runner := range distribution.runners {
+		variance += math.Pow(float64(runner.Resources)-average, 2) / float64(len(distribution.runners))
+	}
+	return math.Sqrt(variance)
 }
 
 func (distribution *configsDistribution) utilizationStdDev() float64 {

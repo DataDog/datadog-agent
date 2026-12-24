@@ -137,6 +137,8 @@ type SenderStats struct {
 	// LongRunningCheck is a field that is only set for long running checks
 	// converted to a normal check
 	LongRunningCheck bool
+	// ResourceCount is the number of Kubernetes objects the check holds in memory, 0 if it doesn't report it
+	ResourceCount int64
 }
 
 // NewSenderStats creates a new SenderStats
@@ -190,6 +192,7 @@ type stats struct {
 	UpdateTimestamp          time.Time     // latest update to this instance, unix timestamp in seconds
 	Telemetry                bool          // do we want telemetry on this Check
 	HASupported              bool
+	ResourceCount            int64 `json:",omitempty"` // Kubernetes objects held in memory after the last run, if reported
 }
 
 // Stats holds basic runtime statistics about check instances
@@ -275,6 +278,7 @@ func (cs *Stats) Add(t time.Duration, err error, warnings []error, metricStats S
 	// store execution times in Milliseconds
 	tms := t.Nanoseconds() / 1e6
 	cs.LongRunning = metricStats.LongRunningCheck
+	cs.ResourceCount = metricStats.ResourceCount
 	cs.LastExecutionTime = t
 	cs.ExecutionTimes[cs.TotalRuns%uint64(len(cs.ExecutionTimes))] = tms
 	cs.TotalRuns++

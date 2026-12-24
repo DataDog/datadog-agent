@@ -542,3 +542,23 @@ func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	cfg.SetInTest("orchestrator_explorer.helm_releases.configmaps.enabled", true)
 	assert.ElementsMatch(t, []string{"regular"}, listConfigMaps(t))
 }
+
+func TestGetSenderStatsResourceCount(t *testing.T) {
+	newStore := func(names ...string) cache.Store {
+		store := cache.NewStore(cache.MetaNamespaceKeyFunc)
+		for _, name := range names {
+			require.NoError(t, store.Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+		}
+		return store
+	}
+	shared := newStore("a", "b")
+	check := newCheck(mockconfig.New(t), nil, taggerfxmock.SetupFakeTagger(t)).(*OrchestratorCheck)
+	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
+	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]struct{}{shared: {}, newStore("c"): {}}}
+	check.manifests = &manifestCollection{startedInformers: map[cache.Store]struct{}{shared: {}, newStore("d", "e", "f"): {}}}
+
+	check.updateResourceCount()
+	stats, err := check.GetSenderStats()
+	require.NoError(t, err)
+	assert.Equal(t, int64(6), stats.ResourceCount)
+}

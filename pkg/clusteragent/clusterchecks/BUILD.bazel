@@ -76,6 +76,7 @@ dd_agent_go_test(
         "dispatcher_compat_test.go",
         "dispatcher_dynamic_test.go",
         "dispatcher_rebalance_test.go",
+        "dispatcher_resources_test.go",
         "dispatcher_sharding_test.go",
         "dispatcher_test.go",
         "dispatching_integration_test.go",
