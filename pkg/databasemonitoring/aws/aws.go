@@ -10,6 +10,8 @@ package aws
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/rds/types"
 )
@@ -25,6 +27,8 @@ type Instance struct {
 	DbName       string
 	GlobalViewDb string
 	DbmEnabled   bool
+	// Tags are the AWS tags selected by Config.ForwardTags, as sorted "key:value" strings
+	Tags []string
 }
 
 // dbNameFromEngine returns the default database name for a given engine type
@@ -138,5 +142,59 @@ func makeInstance(db types.DBInstance, cluster *types.DBCluster, config Config) 
 		instance.DbmEnabled = instanceDbmEnabled
 	}
 
+	var clusterTags []types.Tag
+	if cluster != nil {
+		clusterTags = cluster.TagList
+	}
+	instance.Tags = forwardedTags(db.TagList, clusterTags, config.ForwardTags)
+
 	return &instance, nil
+}
+
+// forwardedTags returns the instance and cluster tags whose key is in keys, as "key:value" strings.
+// Keys match case-insensitively and are lowercased in the result. A key set on the instance overrides
+// the same key on the cluster. The result is sorted, because AWS does not guarantee the order of tags
+// and a change of order would otherwise look like a change to the instance.
+func forwardedTags(instanceTags, clusterTags []types.Tag, keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		wanted[strings.ToLower(key)] = struct{}{}
+	}
+
+	var tags []string
+	onInstance := make(map[string]struct{})
+	for _, tag := range instanceTags {
+		key, value, ok := selectTag(tag, wanted)
+		if !ok {
+			continue
+		}
+		onInstance[key] = struct{}{}
+		tags = append(tags, key+":"+value)
+	}
+	for _, tag := range clusterTags {
+		key, value, ok := selectTag(tag, wanted)
+		if !ok {
+			continue
+		}
+		if _, overridden := onInstance[key]; !overridden {
+			tags = append(tags, key+":"+value)
+		}
+	}
+
+	slices.Sort(tags)
+	return slices.Compact(tags)
+}
+
+// selectTag returns the lowercased key and the value of the tag, and whether the tag has a value and
+// its key is wanted.
+func selectTag(tag types.Tag, wanted map[string]struct{}) (string, string, bool) {
+	if tag.Key == nil || tag.Value == nil || *tag.Value == "" {
+		return "", "", false
+	}
+	key := strings.ToLower(*tag.Key)
+	_, ok := wanted[key]
+	return key, *tag.Value, ok
 }

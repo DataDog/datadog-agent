@@ -218,9 +218,9 @@ func (d *DBMRdsService) GetPorts() ([]workloadmeta.ContainerPort, error) {
 	return []workloadmeta.ContainerPort{{Port: port, Name: fmt.Sprintf("p%d", port)}}, nil
 }
 
-// GetTags returns the list of container tags - currently always empty
+// GetTags returns the AWS tags selected by database_monitoring.autodiscovery.rds.forward_tags
 func (d *DBMRdsService) GetTags() ([]string, error) {
-	return []string{}, nil
+	return d.instance.Tags, nil
 }
 
 // GetTagsWithCardinality returns the tags with given cardinality. Not supported in DBMRdsService

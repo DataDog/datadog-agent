@@ -7539,6 +7539,15 @@ properties:
                 node_type: setting
                 type: boolean
                 default: false
+              forward_tags:
+                node_type: setting
+                type: array
+                default: []
+                description: |-
+                  Keys of the AWS tags to add to the discovered checks, for example `team`.
+                  Keys are case-insensitive.
+                items:
+                  type: string
               global_view_db_tag:
                 node_type: setting
                 type: string
@@ -7576,6 +7585,15 @@ properties:
                 node_type: setting
                 type: boolean
                 default: false
+              forward_tags:
+                node_type: setting
+                type: array
+                default: []
+                description: |-
+                  Keys of the AWS tags to add to the discovered checks, for example `team`.
+                  Keys are case-insensitive.
+                items:
+                  type: string
               global_view_db_tag:
                 node_type: setting
                 type: string
