@@ -351,7 +351,7 @@ func (suite *YamlConfigTestSuite) TestLoadFunction() {
 
 	// Check default values
 	suite.Equal(100, orchestratorCfg.MaxPerMessage)
-	suite.Equal(10000000, orchestratorCfg.MaxWeightPerMessageBytes)
+	suite.Equal(4500000, orchestratorCfg.MaxWeightPerMessageBytes)
 }
 
 func (suite *YamlConfigTestSuite) TestLoadWithAPIKey() {

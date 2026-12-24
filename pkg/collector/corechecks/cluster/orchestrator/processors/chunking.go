@@ -14,7 +14,7 @@ import (
 )
 
 // chunkOrchestratorPayloadsBySizeAndWeight chunks orchestrator payloads by max allowed size and max allowed weight of a chunk
-// We use yaml size as payload weight
+// The weight of a payload is the serialized size of its manifest, tags and other fields included.
 func chunkOrchestratorPayloadsBySizeAndWeight(orchestratorPayloads []interface{}, orchestratorYaml []interface{}, maxChunkSize, maxChunkWeight int) [][]interface{} {
 	if len(orchestratorPayloads) == 0 {
 		return make([][]interface{}, 0)
@@ -32,7 +32,7 @@ func chunkOrchestratorPayloadsBySizeAndWeight(orchestratorPayloads []interface{}
 			if i >= len(orchestratorYaml) {
 				return 0
 			}
-			return len(orchestratorYaml[i].(*model.Manifest).Content)
+			return orchestratorYaml[i].(*model.Manifest).Size()
 		},
 	}
 
