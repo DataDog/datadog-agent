@@ -141,17 +141,7 @@ func TestController(t *testing.T) {
 
 type exclusionAwareScheduler struct {
 	scheduler
-	scope    workloadfilter.Scope
-	excluded []bool
-}
-
-func (s *exclusionAwareScheduler) Schedule(configs []integration.Config) {
-	s.scheduler.Schedule(configs)
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	for _, config := range configs {
-		s.excluded = append(s.excluded, config.HasFilter(s.scope))
-	}
+	scope workloadfilter.Scope
 }
 
 func (s *exclusionAwareScheduler) ExclusionScopes() []workloadfilter.Scope {
@@ -173,7 +163,6 @@ func TestControllerExclusionChange(t *testing.T) {
 		ms.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
 		synctest.Wait()
 		metrics.reset()
-		metrics.excluded = nil
 		logs.reset()
 		plain.reset()
 
@@ -185,15 +174,23 @@ func TestControllerExclusionChange(t *testing.T) {
 		})
 		synctest.Wait()
 
-		assert.Equal(t, []event{{false, "one"}, {true, "one"}}, metrics.events)
-		assert.Equal(t, []bool{true}, metrics.excluded)
+		assert.Equal(t, []event{{false, "one"}}, metrics.events)
 		assert.Empty(t, logs.events)
 		assert.Empty(t, plain.events)
 
-		// A scheduler registered afterwards replays the excluded config.
+		// Replay skips the excluded config for metrics and includes it for logs.
 		late := &exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}
 		ms.Register("late", late, true)
-		assert.Equal(t, []bool{true}, late.excluded)
+		assert.Empty(t, late.events)
+		lateLogs := &exclusionAwareScheduler{scope: workloadfilter.LogsFilter}
+		ms.Register("late-logs", lateLogs, true)
+		assert.Equal(t, []event{{true, "one"}}, lateLogs.events)
+
+		ms.ApplyChanges(integration.ConfigChanges{Unschedule: []integration.Config{excluded}})
+		synctest.Wait()
+		assert.Equal(t, []event{{false, "one"}}, metrics.events)
+		assert.Empty(t, late.events)
+		assert.Equal(t, []event{{true, "one"}, {false, "one"}}, lateLogs.events)
 
 		ms.Stop()
 	})
@@ -201,12 +198,20 @@ func TestControllerExclusionChange(t *testing.T) {
 
 func TestControllerExclusionChangeAfterStop(t *testing.T) {
 	ms := NewController()
-	excluded := makeConfig("one")
-	excluded.MetricsExcluded = true
+	sch := &exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}
+	ms.Register("metrics", sch, false)
 
-	assert.NotPanics(t, func() {
-		ms.applyExclusionChange(Digest(excluded.FastDigest()), &excluded)
-	})
+	included := makeConfig("one")
+	ms.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
+	ms.processNextWorkItem()
+
+	excluded := included
+	excluded.MetricsExcluded = true
+	ms.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{excluded}})
+	ms.Stop()
+
+	assert.False(t, ms.processNextWorkItem())
+	assert.Equal(t, []event{{true, "one"}}, sch.events)
 }
 
 func TestControllerExclusionTransitions(t *testing.T) {
@@ -234,10 +239,18 @@ func TestControllerExclusionTransitions(t *testing.T) {
 					setExcluded(&before, scope, fromExcluded)
 					ms.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{before}})
 					synctest.Wait()
-					for _, s := range []*exclusionAwareScheduler{metrics, logs} {
-						s.reset()
-						s.excluded = nil
+					target, other := metrics, logs
+					if scope == workloadfilter.LogsFilter {
+						target, other = logs, metrics
 					}
+					if fromExcluded {
+						assert.Empty(t, target.events)
+					} else {
+						assert.Equal(t, []event{{true, "one"}}, target.events)
+					}
+					assert.Equal(t, []event{{true, "one"}}, other.events)
+					target.reset()
+					other.reset()
 
 					after := before
 					setExcluded(&after, scope, !fromExcluded)
@@ -247,12 +260,7 @@ func TestControllerExclusionTransitions(t *testing.T) {
 					})
 					synctest.Wait()
 
-					target, other := metrics, logs
-					if scope == workloadfilter.LogsFilter {
-						target, other = logs, metrics
-					}
-					assert.Equal(t, []event{{false, "one"}, {true, "one"}}, target.events)
-					assert.Equal(t, []bool{!fromExcluded}, target.excluded)
+					assert.Equal(t, []event{{fromExcluded, "one"}}, target.events)
 					assert.Empty(t, other.events)
 				})
 			})
@@ -260,43 +268,37 @@ func TestControllerExclusionTransitions(t *testing.T) {
 	}
 }
 
-// filteringScheduler tracks active configs the way the check and logs
-// schedulers do: it skips configs excluded for its scope on both Schedule and
-// Unschedule.
-type filteringScheduler struct {
-	scope      workloadfilter.Scope
-	active     map[string]bool
-	onSchedule func()
+type trackingScheduler struct {
+	scope        workloadfilter.Scope
+	active       map[string]bool
+	onUnschedule func()
 }
 
-func (s *filteringScheduler) Schedule(configs []integration.Config) {
+func (s *trackingScheduler) Schedule(configs []integration.Config) {
 	for _, c := range configs {
-		if !c.HasFilter(s.scope) {
-			s.active[c.Name] = true
-		}
-	}
-	if s.onSchedule != nil {
-		s.onSchedule()
+		s.active[c.Name] = true
 	}
 }
 
-func (s *filteringScheduler) Unschedule(configs []integration.Config) {
+func (s *trackingScheduler) Unschedule(configs []integration.Config) {
 	for _, c := range configs {
-		if !c.HasFilter(s.scope) {
-			delete(s.active, c.Name)
-		}
+		delete(s.active, c.Name)
+	}
+	if s.onUnschedule != nil {
+		s.onUnschedule()
 	}
 }
 
-func (s *filteringScheduler) Stop() {}
+func (s *trackingScheduler) Stop() {}
 
-func (s *filteringScheduler) ExclusionScopes() []workloadfilter.Scope {
+func (s *trackingScheduler) ExclusionScopes() []workloadfilter.Scope {
 	return []workloadfilter.Scope{s.scope}
 }
 
 func TestControllerDeletionDuringExclusionChange(t *testing.T) {
 	ms := NewController()
-	sch := &filteringScheduler{scope: workloadfilter.MetricsFilter, active: map[string]bool{}}
+	defer ms.Stop()
+	sch := &trackingScheduler{scope: workloadfilter.MetricsFilter, active: map[string]bool{}}
 	ms.Register("metrics", sch, false)
 
 	included := makeConfig("one")
@@ -306,8 +308,8 @@ func TestControllerDeletionDuringExclusionChange(t *testing.T) {
 
 	excluded := included
 	excluded.MetricsExcluded = true
-	sch.onSchedule = func() {
-		sch.onSchedule = nil
+	sch.onUnschedule = func() {
+		sch.onUnschedule = nil
 		ms.ApplyChanges(integration.ConfigChanges{Unschedule: []integration.Config{excluded}})
 	}
 	ms.ApplyChanges(integration.ConfigChanges{
@@ -323,7 +325,8 @@ func TestControllerDeletionDuringExclusionChange(t *testing.T) {
 
 func TestControllerDeletionSupersedesPendingLogsExclusion(t *testing.T) {
 	ms := NewController()
-	logs := &filteringScheduler{scope: workloadfilter.LogsFilter, active: map[string]bool{}}
+	defer ms.Stop()
+	logs := &trackingScheduler{scope: workloadfilter.LogsFilter, active: map[string]bool{}}
 	ms.Register("logs", logs, false)
 
 	included := makeConfig("one")
