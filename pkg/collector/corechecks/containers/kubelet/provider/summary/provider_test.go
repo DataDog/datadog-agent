@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
@@ -765,7 +766,9 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
+	start := time.Unix(105, 0)
 	staticPod := &workloadmeta.KubernetesPod{
+		StartTime: &start,
 		EntityID: workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   canonicalUID,
@@ -804,6 +807,7 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	// Create provider
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
 	config := &common.KubeletConfig{
+		UseStatsSummaryAsSource: &[]bool{true}[0],
 		OpenmetricsInstance: types.OpenmetricsInstance{
 			Tags: []string{"instance_tag:test"},
 		},
@@ -811,8 +815,13 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	provider := NewProvider(mockFilterStore, config, store, fakeTagger)
 
 	// Run provider
+	provider.lastScrape = time.Unix(100, 0)
 	err = provider.Provide(kubeletMock, mockSender)
 	assert.NoError(t, err)
+
+	// A name match is sufficient for normal rates but cannot prove a zero baseline.
+	mockSender.AssertMetricTaggedWith(t, "Rate", common.KubeletMetricsPrefix+"network.tx_bytes", []string{"app:kube-apiserver"})
+	mockSender.AssertNumberOfCalls(t, "SeedRate", 0)
 
 	// Verify metrics were collected for the static pod (fallback worked)
 	// The tags should come from tagger using canonical UUID

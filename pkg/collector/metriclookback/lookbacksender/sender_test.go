@@ -63,6 +63,28 @@ func (w *recordingWriter) snapshots() []recordedAppend {
 	return appends
 }
 
+func TestSeedRatePreservesBaseline(t *testing.T) {
+	writer := &recordingWriter{}
+	manager := NewSenderManager(t.Context(), "host", writer, func() float64 { return 42.5 })
+	s, err := manager.GetSender(checkid.ID("kubelet:shadow"))
+	require.NoError(t, err)
+
+	s.SeedRate("metric.rate", "", []string{"pod:a"}, 22.5)
+	s.Rate("metric.rate", 800, "", []string{"pod:a"})
+	s.Commit()
+
+	batches := writer.snapshots()
+	require.Len(t, batches, 1)
+	samples := batches[0].samples
+	require.Len(t, samples, 2)
+	assert.Equal(t, metrics.RateType, samples[0].Mtype)
+	assert.Equal(t, 22.5, samples[0].Timestamp)
+	assert.Zero(t, samples[0].Value)
+	expected := samples[0]
+	expected.Timestamp, expected.Value = 42.5, 800
+	assert.Equal(t, expected, samples[1])
+}
+
 func TestSenderCommitWritesScalarMetricBatch(t *testing.T) {
 	writer := &recordingWriter{}
 	ctx := context.WithValue(context.Background(), testContextKey{}, "test")

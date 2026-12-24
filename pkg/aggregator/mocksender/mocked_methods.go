@@ -24,6 +24,11 @@ func (m *MockSender) tagsWithCheckTags(tags []string) []string {
 	return slices.Concat(tags, m.checkTags)
 }
 
+// SeedRate records the zero baseline and its timestamp.
+func (m *MockSender) SeedRate(metric, hostname string, tags []string, timestamp float64) {
+	m.Called(metric, hostname, m.tagsWithCheckTags(tags), timestamp)
+}
+
 // Rate adds a rate type to the mock calls.
 func (m *MockSender) Rate(metric string, value float64, hostname string, tags []string) {
 	m.Called(metric, value, hostname, m.tagsWithCheckTags(tags))
