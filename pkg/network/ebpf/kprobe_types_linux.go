@@ -86,6 +86,7 @@ type Telemetry struct {
 	Tls_hello_continued              uint64
 	Tls_cert_info_update_failed      uint64
 	Tls_cert_handshake_update_failed uint64
+	Tcp_accept_failed_tuple          uint64
 }
 type PortBinding struct {
 	Netns     uint32
