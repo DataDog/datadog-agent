@@ -606,11 +606,6 @@ properties:
         type: integer
         default: 10
         comment: Total concurrent probes shared across every active range.
-      default_interval_sec:
-        node_type: setting
-        type: integer
-        default: 3600
-        comment: Sweep interval used when a range does not set one.
   snmp_traps:
     node_type: section
     type: object
