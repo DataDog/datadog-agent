@@ -167,7 +167,8 @@ type PodAutoscalerInternal struct {
 	// inPlaceResizeCompletedCount is the number of times all pods in a resize cycle completed successfully
 	inPlaceResizeCompletedCount uint
 
-	// verticalLastLimitReason is the reason vertical scaling was limited by min/max constraints.
+	// verticalLastLimitReason is the reason vertical scaling was limited, e.g. by min/max constraints or by
+	// the limits of the containers.
 	// When non-nil, it carries a ConditionError so that both Reason and Message are preserved.
 	verticalLastLimitReason error
 
