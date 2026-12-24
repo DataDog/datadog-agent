@@ -5951,6 +5951,19 @@ func TestHandleContainerPromotesProcessTags(t *testing.T) {
 	}
 }
 
+// tagContainers processes the set events of containers already in the store,
+// as the collector does before any of their processes change.
+func tagContainers(t *testing.T, collector *WorkloadMetaCollector, containerIDs ...string) {
+	var events []workloadmeta.Event
+	for _, id := range containerIDs {
+		container, err := collector.store.GetContainer(id)
+		require.NoError(t, err)
+		events = append(events, setEvent(container))
+	}
+	collector.tagProcessor = processorFunc(func([]*types.TagInfo) {})
+	collector.processEvents(workloadmeta.EventBundle{Events: events, Ch: make(chan struct{})})
+}
+
 func TestProcessEventsRetagsProcessContainer(t *testing.T) {
 	const containerID = "container-id"
 
@@ -5962,6 +5975,7 @@ func TestProcessEventsRetagsProcessContainer(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("gpu.tracing.enabled", true)
 	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	tagContainers(t, collector, containerID)
 	collectorCh := make(chan []*types.TagInfo, 10)
 	collector.tagProcessor = &fakeProcessor{collectorCh}
 
@@ -6029,6 +6043,7 @@ func TestProcessEventsRetagsOnlyAffectedContainers(t *testing.T) {
 				cfg := configmock.New(t)
 				cfg.SetInTest("gpu.tracing.enabled", true)
 				collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+				tagContainers(t, collector, containerID, otherContainerID)
 				collectorCh := make(chan []*types.TagInfo, 1)
 				collector.tagProcessor = &fakeProcessor{collectorCh}
 
