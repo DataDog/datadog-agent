@@ -51,6 +51,9 @@ static void add_constants(PyObject *m)
     PyModule_AddIntConstant(m, "COUNTER", DATADOG_AGENT_RTLOADER_COUNTER);
     PyModule_AddIntConstant(m, "HISTOGRAM", DATADOG_AGENT_RTLOADER_HISTOGRAM);
     PyModule_AddIntConstant(m, "HISTORATE", DATADOG_AGENT_RTLOADER_HISTORATE);
+    PyModule_AddIntConstant(m, "EVENT_PLATFORM_ACCEPTED", DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED);
+    PyModule_AddIntConstant(m, "EVENT_PLATFORM_FULL", DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_FULL);
+    PyModule_AddIntConstant(m, "EVENT_PLATFORM_ERROR", DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR);
 }
 
 static struct PyModuleDef module_def = { PyModuleDef_HEAD_INIT, AGGREGATOR_MODULE_NAME, NULL, -1, methods };
@@ -485,7 +488,11 @@ static PyObject *submit_event_platform_event(PyObject *self, PyObject *args)
         return NULL;
     }
 
-    cb_submit_event_platform_event(check_id, raw_event_ptr, raw_event_sz, event_type);
+    // For genresources the callback does not wait for room, so the GIL is held only briefly. On
+    // EVENT_PLATFORM_FULL the check waits and retries in Python (time.sleep releases the GIL)
+    // rather than the Agent waiting here.
+    int status = cb_submit_event_platform_event(check_id, raw_event_ptr, raw_event_sz, event_type);
+    PyObject *ret = PyLong_FromLong(status);
     PyGILState_Release(gstate);
-    Py_RETURN_NONE;
+    return ret;
 }

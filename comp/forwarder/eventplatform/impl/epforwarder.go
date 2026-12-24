@@ -96,6 +96,7 @@ type defaultEventPlatformForwarder struct {
 
 // SendEventPlatformEvent sends messages to the event platform intake.
 // SendEventPlatformEvent will drop messages and return an error if the input channel is already full.
+// That error wraps eventplatform.ErrPipelineFull when the pipeline has a consumer, so the caller can retry later.
 func (s *defaultEventPlatformForwarder) SendEventPlatformEvent(e *message.Message, eventType string) error {
 	p, ok := s.pipelines[eventType]
 	if !ok {
@@ -109,7 +110,12 @@ func (s *defaultEventPlatformForwarder) SendEventPlatformEvent(e *message.Messag
 	case p.in <- e:
 		return nil
 	default:
-		return fmt.Errorf("event platform forwarder pipeline channel is full for eventType=%s. Channel capacity is %d. consider setting input_chan_size above %d or increasing batch_max_concurrent_send", eventType, cap(p.in), cap(p.in))
+		err := fmt.Errorf("event platform forwarder pipeline channel is full for eventType=%s. Channel capacity is %d. consider setting input_chan_size above %d or increasing batch_max_concurrent_send", eventType, cap(p.in), cap(p.in))
+		if p.strategy == nil {
+			// No consumer (noop forwarder, used by `agent check`): the channel never drains, so retrying is pointless.
+			return err
+		}
+		return fmt.Errorf("%w: %w", eventplatform.ErrPipelineFull, err)
 	}
 }
 
