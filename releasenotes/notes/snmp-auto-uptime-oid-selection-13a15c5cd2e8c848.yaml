@@ -1,8 +1,11 @@
 ---
 enhancements:
   - |
-    The SNMP integration now automatically probes ``snmpEngineTime`` alongside
-    ``sysUpTime`` and selects the best unwrapped uptime value for
-    ``snmp.sysUpTimeInstance``, preventing false reboot alerts on long-running
-    devices that exceed the 497-day 32-bit ``sysUpTime`` rollover while
-    preserving explicit profile and configuration overrides.
+    SNMP profiles now support defining multiple candidate OIDs (``candidates``)
+    and an optional ``selection_strategy`` (``first_available``, ``max``, or
+    ``rollover_safe``) on scalar and table column metric symbols, allowing
+    declarative fallback and rollover-safe counter selection (such as pairing
+    ``sysUpTime`` with ``snmpEngineTime`` to report accurate uptime past the
+    497-day 32-bit rollover). Defining ``sysUpTimeInstance`` in a profile or
+    check configuration overrides the Agent's built-in ``sysUpTime`` default
+    without duplicating it.
