@@ -66,3 +66,26 @@ py_test(
     }),
     deps = ["@rules_python//python/runfiles"],
 )
+
+py_test(
+    name = "srcs_sync_test",
+    size = "small",
+    srcs = [
+        "srcs_sync.py",
+        "srcs_sync_test.py",
+    ],
+    data = [
+        "srcs.bzl",
+        "windows.bzl",
+        "//deps:cpython.BUILD.bazel",
+        "@cpython//:Makefile.pre.in",
+        "@cpython//:srcs_sync_inputs",
+    ],
+    env = {
+        "CPYTHON_BUILD": "$(rlocationpath //deps:cpython.BUILD.bazel)",
+        "CPYTHON_MAKEFILE": "$(rlocationpath @cpython//:Makefile.pre.in)",
+        "SRCS_BZL": "$(rlocationpath srcs.bzl)",
+        "WINDOWS_BZL": "$(rlocationpath windows.bzl)",
+    },
+    deps = ["@rules_python//python/runfiles"],
+)
