@@ -10,6 +10,7 @@ package workload
 import (
 	"fmt"
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -600,6 +601,118 @@ func overlayResourceList(cr *datadoghqcommon.DatadogPodAutoscalerContainerResour
 	}
 }
 
+// cappedRequest is a request that was above the limit its container ends up with.
+type cappedRequest struct {
+	resource corev1.ResourceName
+	request  resource.Quantity
+	limit    resource.Quantity
+}
+
+// capRequestsToLimits returns reco with its requests capped so that applying it to a container that has
+// the current resources never leaves a request above its limit: Kubernetes rejects such a pod.
+// applyVerticalConstraints cannot do it, as a recommendation without a limit (e.g.
+// ControlledValues=RequestsOnly) keeps the limit of the container, which only the pod knows.
+// Only the resources present in reco are checked. reco is not modified: its maps can be shared with the
+// store. The capped requests are returned sorted by resource name.
+func capRequestsToLimits(reco datadoghqcommon.DatadogPodAutoscalerContainerResources, current corev1.ResourceRequirements) (datadoghqcommon.DatadogPodAutoscalerContainerResources, []cappedRequest) {
+	names := make([]corev1.ResourceName, 0, len(reco.Requests)+len(reco.Limits))
+	for name := range reco.Requests {
+		names = append(names, name)
+	}
+	for name := range reco.Limits {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	var capped []cappedRequest
+	for _, name := range slices.Compact(names) {
+		limit, hasLimit := reco.Limits[name]
+		if !hasLimit {
+			limit, hasLimit = current.Limits[name]
+		}
+		request, hasRequest := reco.Requests[name]
+		if !hasRequest {
+			request, hasRequest = current.Requests[name]
+		}
+		// A negative limit is the remove-limit sentinel, meaning no limit at all.
+		if !hasLimit || !hasRequest || limit.Sign() < 0 || request.Cmp(limit) <= 0 {
+			continue
+		}
+		capped = append(capped, cappedRequest{resource: name, request: request, limit: limit})
+	}
+	if len(capped) == 0 {
+		return reco, nil
+	}
+
+	requests := make(corev1.ResourceList, len(reco.Requests)+len(capped))
+	maps.Copy(requests, reco.Requests)
+	for _, c := range capped {
+		requests[c.resource] = c.limit.DeepCopy()
+	}
+	reco.Requests = requests
+	return reco, capped
+}
+
+// containerResourceRequirements converts the CPU and memory of a workloadmeta container to Kubernetes
+// resource requirements.
+func containerResourceRequirements(r workloadmeta.ContainerResources) corev1.ResourceRequirements {
+	toList := func(cpuPercent *float64, memoryBytes *uint64) corev1.ResourceList {
+		list := corev1.ResourceList{}
+		if cpuPercent != nil {
+			// CPU is stored as a percentage of 1 CPU: 1% is 10 millicores.
+			list[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Round(*cpuPercent*10)), resource.DecimalSI)
+		}
+		if memoryBytes != nil {
+			list[corev1.ResourceMemory] = *resource.NewQuantity(int64(*memoryBytes), resource.BinarySI)
+		}
+		return list
+	}
+	return corev1.ResourceRequirements{
+		Requests: toList(r.CPURequest, r.MemoryRequest),
+		Limits:   toList(r.CPULimit, r.MemoryLimit),
+	}
+}
+
+// requestsAboveLimitsReason returns the VerticalScalingLimited reason when requests are capped to the
+// limits of the containers of at least one pod, nil otherwise. When pods differ, the lowest limit is
+// reported, then the highest request, so that the message does not depend on the order of the pods.
+func requestsAboveLimitsReason(recommendation *model.VerticalScalingValues, pods []*workloadmeta.KubernetesPod) error {
+	var details []string
+	for _, reco := range recommendation.ContainerResources {
+		lowest := map[corev1.ResourceName]cappedRequest{}
+		for _, pod := range pods {
+			if pod.DeletionTimestamp != nil {
+				continue
+			}
+			// Non-sidecar init containers are included: the admission webhook patches them too.
+			for _, containers := range [...][]workloadmeta.OrchestratorContainer{pod.Containers, pod.InitContainers} {
+				for i := range containers {
+					if containers[i].Name != reco.Name {
+						continue
+					}
+					_, capped := capRequestsToLimits(reco, containerResourceRequirements(containers[i].Resources))
+					for _, r := range capped {
+						previous, found := lowest[r.resource]
+						order := r.limit.Cmp(previous.limit)
+						if !found || order < 0 || (order == 0 && r.request.Cmp(previous.request) > 0) {
+							lowest[r.resource] = r
+						}
+					}
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(lowest)) {
+			r := lowest[name]
+			details = append(details, fmt.Sprintf("%s (%s request %s, limit %s)", reco.Name, name, r.request.String(), r.limit.String()))
+		}
+	}
+	if len(details) == 0 {
+		return nil
+	}
+	return autoscaling.NewConditionErrorf(autoscaling.ConditionReasonLimitedByContainerLimit,
+		"requests above the container limits are capped to the limits for containers: %s", strings.Join(details, ", "))
+}
+
 // resolveMinMaxBounds returns the effective min/max bounds for requests and limits.
 // New top-level MinAllowed/MaxAllowed apply to both; deprecated Requests field applies to requests only.
 func resolveMinMaxBounds(c *datadoghqcommon.DatadogPodAutoscalerContainerConstraints) (reqMin, reqMax, limMin, limMax corev1.ResourceList) {
@@ -802,6 +915,7 @@ func isDisruptiveResize(pod *workloadmeta.KubernetesPod, recommendation *model.V
 		if !ok {
 			continue
 		}
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
 		if c.ResizePolicy.CPURestartPolicy == string(corev1.RestartContainer) && cpuChanging(c.Resources, cr) {
 			return true
 		}
@@ -894,6 +1008,7 @@ func fromAutoscalerToContainerResourcePatches(
 		if !ok {
 			continue
 		}
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
 		containers = append(containers, buildContainerResourcePatch(cr))
 	}
 
@@ -907,6 +1022,7 @@ func fromAutoscalerToContainerResourcePatches(
 		if !ok {
 			continue
 		}
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
 		initContainers = append(initContainers, buildContainerResourcePatch(cr))
 	}
 
