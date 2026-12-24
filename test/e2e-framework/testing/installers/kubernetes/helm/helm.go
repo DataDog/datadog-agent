@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	compagent "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
@@ -164,6 +166,12 @@ func newActionConfig(kubeconfig, namespace string) (*helmaction.Configuration, f
 	flags := genericclioptions.NewConfigFlags(false)
 	flags.KubeConfig = &kubeconfigPath
 	flags.Namespace = &namespace
+	flags.WrapConfigFn = func(config *rest.Config) *rest.Config {
+		config.Wrap(func(transport http.RoundTripper) http.RoundTripper {
+			return fieldManagerTransport{transport}
+		})
+		return config
+	}
 	actionConfig := new(helmaction.Configuration)
 	if err := actionConfig.Init(flags, namespace, "secret"); err != nil {
 		cleanup()
@@ -184,23 +192,20 @@ func InstallOrUpgradeChart(kubeconfig, namespace, release, chart, chartVersion s
 }
 
 // Uninstall removes the Agent that Install installed in namespace, if any, and waits for its
-// resources to be deleted.
+// resources to be deleted. The namespace's shared image pull Secret is preserved for other releases.
 func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace string) error {
 	removed, err := UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, releaseName)
 	if err != nil || !removed {
-		// Nothing installed: the image pull Secret may be another installation's.
 		return err
 	}
 	// Helm deletes the workloads in the background: wait for their pods too, which would race another
 	// installation for the host ports.
 	selector := "app in (" + releaseName + "-datadog," + releaseName + "-datadog-cluster-agent)"
-	if err := WaitForPodsGone(ctx, env.KubernetesCluster.Client(), namespace, selector); err != nil {
-		return err
-	}
-	return DeleteImagePullSecret(ctx, env.KubernetesCluster.Client(), namespace)
+	return WaitForPodsGone(ctx, env.KubernetesCluster.Client(), namespace, selector)
 }
 
 // DeleteImagePullSecret deletes the Secret ApplyImagePullSecret applies, if it exists.
+// Only call it when no workloads in the namespace still need the shared credentials.
 func DeleteImagePullSecret(ctx context.Context, client kubernetes.Interface, namespace string) error {
 	err := client.CoreV1().Secrets(namespace).Delete(ctx, utils.DefaultImagePullSecretName, metav1.DeleteOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
@@ -320,12 +325,28 @@ func mergeEnv(dst, src []interface{}) []interface{} {
 // running binary, so a renamed caller would conflict with its own earlier installs.
 const fieldManager = "e2e-helm-installer"
 
+// fieldManagerTransport scopes field ownership to this client's requests. Helm only exposes a
+// process-wide ManagedFieldsManager, which cannot safely be changed while other clients are active.
+type fieldManagerTransport struct {
+	http.RoundTripper
+}
+
+func (t fieldManagerTransport) WrappedRoundTripper() http.RoundTripper {
+	return t.RoundTripper
+}
+
+func (t fieldManagerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	query := request.URL.Query()
+	if query.Has("fieldManager") {
+		request = request.Clone(request.Context())
+		query.Set("fieldManager", fieldManager)
+		request.URL.RawQuery = query.Encode()
+	}
+	return t.RoundTripper.RoundTrip(request)
+}
+
 func installOrUpgradeRelease(cfg *helmaction.Configuration, name, chart, namespace, chartVersion string, values map[string]interface{}) error {
 	settings := cli.New()
-	// ManagedFieldsManager is process-wide in Helm: restore it for other Helm clients of the process.
-	previousManager := kube.ManagedFieldsManager
-	kube.ManagedFieldsManager = fieldManager
-	defer func() { kube.ManagedFieldsManager = previousManager }()
 
 	chartPathOpts := helmaction.ChartPathOptions{RepoURL: "https://helm.datadoghq.com", Version: chartVersion}
 	chartPath, err := chartPathOpts.LocateChart(chart, settings)
