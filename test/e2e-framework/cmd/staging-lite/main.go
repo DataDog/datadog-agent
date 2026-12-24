@@ -602,15 +602,19 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		clusterAgentImage["doNotCheckTag"] = true
 	}
 	values := map[string]any{
-		"agents":       map[string]any{"image": agentImage},
+		"agents": map[string]any{
+			"image":      agentImage,
+			"containers": map[string]any{"agent": map[string]any{"env": dogstatsdStreamEnv()}},
+		},
 		"clusterAgent": map[string]any{"image": clusterAgentImage},
 		"datadog": map[string]any{
 			"clusterName": agentClusterName(infra.StackName(d.name)),
 			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
 		},
 	}
+	// MergeValues, rather than deepMerge, adds a caller's env list to these, e.g. the DogStatsD stream socket.
 	if d.extraValues != nil {
-		values = deepMerge(values, d.extraValues)
+		helminstaller.MergeValues(values, d.extraValues)
 	}
 	if orchestratorSecret != "" {
 		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
@@ -620,7 +624,7 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		})
 	}
 	if extra != nil {
-		values = deepMerge(values, extra)
+		helminstaller.MergeValues(values, extra)
 	}
 
 	start = time.Now()
@@ -647,22 +651,24 @@ func deployWithOperator(env *sandboxEnv, d deployFlags, timings map[string]float
 	}
 	timings["remove_other_installer"] = time.Since(start).Seconds()
 
+	nodeAgent := map[string]any{"containers": map[string]any{"agent": map[string]any{"env": dogstatsdStreamEnv()}}}
+	clusterAgent := map[string]any{}
+	if orchestratorSecret != "" {
+		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
+		nodeAgent["envFrom"] = envFrom
+		clusterAgent["envFrom"] = envFrom
+	}
 	spec := map[string]any{
 		"global": map[string]any{"clusterName": agentClusterName(infra.StackName(d.name))},
 		"features": map[string]any{
 			"logCollection": map[string]any{"enabled": true, "containerCollectAll": true},
 		},
-	}
-	if orchestratorSecret != "" {
-		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
-		spec["override"] = map[string]any{
-			"nodeAgent":    map[string]any{"envFrom": envFrom},
-			"clusterAgent": map[string]any{"envFrom": envFrom},
-		}
+		"override": map[string]any{"nodeAgent": nodeAgent, "clusterAgent": clusterAgent},
 	}
 	dda := map[string]any{"spec": spec}
+	// An env list of the overlay adds to these (the DogStatsD stream socket), as with Helm values.
 	if extra != nil {
-		dda = deepMerge(dda, extra)
+		helminstaller.MergeValues(dda, extra)
 	}
 
 	start = time.Now()
@@ -700,6 +706,15 @@ func setPulumiPassphrase() error {
 		return err
 	}
 	return os.Setenv("PULUMI_CONFIG_PASSPHRASE", passphrase)
+}
+
+// dogstatsdStreamSocket is where the Agent listens for DogStatsD over a Unix stream socket, next to its
+// datagram socket, in the socket directory both installers mount from the host: most of staging's
+// DogStatsD traffic uses it, and the Agent doesn't listen there by default.
+const dogstatsdStreamSocket = "/var/run/datadog/dsd-stream.socket"
+
+func dogstatsdStreamEnv() []any {
+	return []any{map[string]any{"name": "DD_DOGSTATSD_STREAM_SOCKET", "value": dogstatsdStreamSocket}}
 }
 
 // versionTag matches the tags the datadog chart reads an Agent version from: 7.86.0, 7.86.0-rc.2,
@@ -776,6 +791,15 @@ func remoteOverlay(env *sandboxEnv, base string, overlays []string) (string, err
 		return "", err
 	}
 	image := "staging-lite/agent:overlay-" + stamp
+	if err := buildAndImport(env, dir, image, credential); err != nil {
+		return "", err
+	}
+	return image, nil
+}
+
+// buildAndImport builds the image of the build context dir on the kind VM, imports it into every kind
+// node, and removes dir. credential, if any, logs the build in to the registry of its base image.
+func buildAndImport(env *sandboxEnv, dir, image string, credential *utils.ImagePullCredential) error {
 	// A Docker config of its own for the build, outside the build context, so that a registry token
 	// it logs in with never outlives the build.
 	dockerConfig := dir + "-docker"
@@ -794,9 +818,9 @@ for node in $(sudo docker ps -q --filter label=io.x-k8s.kind.cluster=%[3]s); do
   sudo docker save %[1]s | sudo docker exec -i "$node" ctr -n k8s.io images import --all-platforms -
 done`, shellQuote(image), shellQuote(dir), shellQuote(env.KubernetesCluster.ClusterName), shellQuote(dockerConfig), login)
 	if out, err := runWithStdin(env, script, password); err != nil {
-		return "", fmt.Errorf("building %s on the kind VM: %w\n%s", image, err, out)
+		return fmt.Errorf("building %s on the kind VM: %w\n%s", image, err, out)
 	}
-	return image, nil
+	return nil
 }
 
 // runWithStdin runs script on the kind VM with input on its stdin, and returns its output.

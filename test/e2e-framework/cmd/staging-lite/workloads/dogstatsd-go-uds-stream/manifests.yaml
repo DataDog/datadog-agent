@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dogstatsd-go-uds-stream
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dogstatsd-go-uds-stream}
+  template:
+    metadata:
+      labels: {app: dogstatsd-go-uds-stream}
+    spec:
+      containers:
+      - name: emitter
+        image: ${IMAGE}
+        imagePullPolicy: Never
+        env:
+        # The stream socket staging-lite's deploy enables, next to the datagram one.
+        - {name: DD_DOGSTATSD_URL, value: "unixstream:///var/run/datadog/dsd-stream.socket"}
+        volumeMounts:
+        - {name: datadog, mountPath: /var/run/datadog, readOnly: true}
+        resources:
+          requests: {cpu: 20m, memory: 32Mi}
+      volumes:
+      - name: datadog
+        hostPath: {path: /var/run/datadog, type: Directory}

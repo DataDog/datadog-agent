@@ -31,6 +31,7 @@ func commands() []command {
 		{name: "churn", summary: summaries["churn"], run: cmdChurn},
 		{name: "iterate", summary: summaries["iterate"], run: cmdIterate},
 		{name: "repro", summary: summaries["repro"], run: cmdRepro},
+		{name: "workload", summary: summaries["workload"], run: cmdWorkload},
 		{name: "recover", summary: summaries["recover"], run: cmdRecover},
 		{name: "down", summary: summaries["down"], run: cmdDown},
 		{name: "dddev-setup", summary: summaries["dddev-setup"], run: cmdDDDevSetup, hidden: true},
@@ -46,6 +47,8 @@ var summaries = map[string]string{
 	"iterate": "deploy, then churn: one iteration on a change.",
 	"repro": "Reproduce past regressions: deploy the affected version, then the fixed one, and check the first fails " +
 		"and the second passes.",
+	"workload": "Run workloads of the catalog, modeled on staging (traces, DogStatsD, logs, integrations), and check " +
+		"their data reaches fakeintake: `workload list`, then `workload up|check|down [flags] <names|all>`.",
 	"recover":     "Repair the environment's stack after test-infra-cleaner deleted its VM (up and down do it too).",
 	"down":        "Destroy the environment.",
 	"dddev-setup": "Internal: set up the dddev dashboard and log index, under dd-auth.",
