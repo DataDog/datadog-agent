@@ -1,0 +1,199 @@
+// Command testprog is the stress program the agent probes. It calls
+// main.probed from many goroutines under conditions that stress a live
+// patcher and an entry trampoline: stack growth through deep recursion with
+// large frames, short-lived goroutines, GC pressure, a high-rate CPU profile
+// (SIGPROF), async preemption (SIGURG), and cgo calls. Every result is
+// checked, so a trampoline that corrupts a register or the stack makes the
+// program panic.
+package main
+
+/*
+static int cgo_add(int a, int b) { return a + b; }
+*/
+import "C"
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"math/rand"
+	"os"
+	"os/signal"
+	"runtime"
+	"runtime/pprof"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// probed is the probe target. It is not a leaf, so it has a stack-bound
+// check in its prologue.
+//
+//go:noinline
+func probed(worker, seq int, s string, f float64) int {
+	return mix(worker, seq) + len(s) + int(f*2)
+}
+
+// fval is the float argument passed with seq; probed adds int(2*fval)
+// to its integer result. expect is the result for (w, seq, s).
+func fval(seq int) float64 { return float64(seq&1023) + 0.5 }
+
+func expect(w, seq int, s string) int { return (w ^ seq) + len(s) + 2*(seq&1023) + 1 }
+
+//go:noinline
+func mix(a, b int) int { return a ^ b }
+
+// request is a structured argument for dyninst probes, which capture
+// pointers, slices and maps.
+type request struct {
+	ID    int
+	Name  string
+	Tags  []string
+	Attrs map[string]int
+	Next  *request
+}
+
+// handle is a second probe target, with a pointer argument.
+//
+//go:noinline
+func handle(r *request, worker int) int {
+	return r.ID + len(r.Tags) + r.Attrs["seq"] + mix(worker, 0)
+}
+
+// recurse calls probed at the bottom of a chain of frames large enough to
+// force the goroutine stack to grow (and be copied) repeatedly.
+//
+//go:noinline
+func recurse(depth, w, seq int, s string) int {
+	var pad [512]byte
+	pad[depth%len(pad)] = byte(depth)
+	if depth == 0 {
+		return probed(w, seq, s, fval(seq)) + int(pad[0])
+	}
+	return recurse(depth-1, w, seq, s) + int(pad[depth%len(pad)]) - int(byte(depth))
+}
+
+func main() {
+	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
+	duration := flag.Duration("duration", 20*time.Second, "run time")
+	maxDepth := flag.Int("max-depth", 48, "max recursion depth")
+	tight := flag.Int("tight", 0, "goroutines calling probed in a tight loop, "+
+		"as workers 1000, 1001, ... with the string \"tight\"; they keep "+
+		"threads inside the patch region often")
+	stealSig := flag.Int("steal-signal", 0, "signal number the program takes "+
+		"with signal.Notify after -steal-after (tests the runtime moving its "+
+		"stop signal)")
+	stealAfter := flag.Duration("steal-after", 3*time.Second, "see -steal-signal")
+	flag.Parse()
+
+	fmt.Printf("pid %d workers %d\n", os.Getpid(), *workers)
+
+	runtime.SetCPUProfileRate(1000)
+	_ = pprof.StartCPUProfile(io.Discard)
+	defer pprof.StopCPUProfile()
+
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(20 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				runtime.GC()
+			}
+		}
+	}()
+
+	var total atomic.Int64
+	last := make([]int, *workers)
+	var wg sync.WaitGroup
+	for w := 0; w < *workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			rng := rand.New(rand.NewSource(int64(w)))
+			for seq := 1; ; seq++ {
+				select {
+				case <-stop:
+					last[w] = seq - 1
+					return
+				default:
+				}
+				s := fmt.Sprintf("w%d-%d", w, seq)
+				depth := rng.Intn(*maxDepth + 1)
+				var r int
+				switch {
+				case seq%16 == 0:
+					ch := make(chan int)
+					go func() { ch <- recurse(depth, w, seq, s) }()
+					r = <-ch
+				case seq%64 == 1:
+					r = int(C.cgo_add(C.int(0), C.int(probed(w, seq, s, fval(seq)))))
+				default:
+					r = recurse(depth, w, seq, s)
+				}
+				if want := expect(w, seq, s); r != want {
+					panic(fmt.Sprintf("worker %d seq %d: got %d want %d", w, seq, r, want))
+				}
+				if seq%8 == 0 {
+					req := &request{
+						ID:    seq,
+						Name:  s,
+						Tags:  []string{"t", s},
+						Attrs: map[string]int{"seq": seq, "w": w},
+						Next:  &request{ID: -seq, Name: "next"},
+					}
+					if got, want := handle(req, w), 2*seq+2+w; got != want {
+						panic(fmt.Sprintf("worker %d seq %d: handle got %d want %d", w, seq, got, want))
+					}
+				}
+				total.Add(1)
+			}
+		}(w)
+	}
+	for i := 0; i < *tight; i++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for seq := 1; ; seq++ {
+				if seq%1024 == 0 {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+				}
+				if r, want := probed(w, seq, "tight", fval(seq)), expect(w, seq, "tight"); r != want {
+					panic(fmt.Sprintf("tight %d seq %d: got %d want %d", w, seq, r, want))
+				}
+				total.Add(1)
+			}
+		}(1000 + i)
+	}
+	var stolen atomic.Int64
+	if *stealSig != 0 {
+		go func() {
+			time.Sleep(*stealAfter)
+			ch := make(chan os.Signal, 16)
+			signal.Notify(ch, syscall.Signal(*stealSig))
+			fmt.Printf("took signal %d\n", *stealSig)
+			for range ch {
+				stolen.Add(1)
+			}
+		}()
+	}
+	time.Sleep(*duration)
+	if *stealSig != 0 {
+		fmt.Printf("signal %d delivered to the program %d times\n", *stealSig, stolen.Load())
+	}
+	close(stop)
+	wg.Wait()
+	fmt.Printf("calls %d\n", total.Load())
+	for w, l := range last {
+		fmt.Printf("worker %d last %d\n", w, l)
+	}
+	fmt.Println("target OK")
+}

@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 1
+#define DYNPOC_VERSION 2
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -19,6 +19,13 @@
 #define DYNPOC_STR_MAX 64
 #define DYNPOC_CMD_DATA 4096
 #define DYNPOC_RING_SLOTS 65536 /* Must be a power of two. */
+#define DYNPOC_DN_NAME_MAX 64
+#define DYNPOC_MAX_FX_STORES 4
+// Capacities of the byte rings that stand in for the dyninst program's
+// BPF_MAP_TYPE_RINGBUF maps (out_ringbuf and drop_notify_ringbuf). They
+// match the capacities those maps declare.
+#define DYNPOC_OUT_RING_CAP (1u << 23)
+#define DYNPOC_DROP_RING_CAP (1u << 14)
 
 enum dynpoc_op {
   DYNPOC_OP_NONE = 0,
@@ -39,6 +46,37 @@ enum dynpoc_op {
   // thread is stopped, and only once no stopped thread has a PC strictly
   // inside (cmd.lo, cmd.hi) and none is in a nested signal handler.
   DYNPOC_OP_PATCH = 4,
+  // Sets the dyninst program's load-time constant named by cmd.data (a
+  // NUL-terminated string) to cmd.arg.
+  DYNPOC_OP_DN_VAR = 5,
+  // (Re)creates the storage of the dyninst program's array map named by
+  // cmd.data, with cmd.arg-byte values and cmd.lo entries, zero-filled.
+  DYNPOC_OP_DN_MAP = 6,
+  // Writes cmd.data[DYNPOC_DN_NAME_MAX:len] at byte offset cmd.addr of the
+  // array map named by cmd.data[0:DYNPOC_DN_NAME_MAX].
+  DYNPOC_OP_DN_MAP_WRITE = 7,
+};
+
+// How a probe's handler reports a hit.
+enum dynpoc_mode {
+  // Copies the configured argument registers into a ring event.
+  DYNPOC_MODE_ARGS = 0,
+  // Runs the natively compiled dyninst program (pkg/dyninst/ebpf/event.c)
+  // with probe.cookie as its attach cookie.
+  DYNPOC_MODE_DYNINST = 1,
+};
+
+// Registers that the prologue emulation can store.
+enum dynpoc_fx_reg {
+  DYNPOC_FX_FP = 1, // rbp / x29 as of the handler point.
+  DYNPOC_FX_LR = 2, // x30 (arm64 only).
+};
+
+// One store the prologue performs between the handler point and the
+// injection PC: [entry SP + sp_off] = reg.
+struct dynpoc_fx_store {
+  int32_t sp_off;
+  uint32_t reg;
 };
 
 enum dynpoc_arg_kind {
@@ -60,9 +98,41 @@ struct dynpoc_arg {
 struct dynpoc_probe {
   uint64_t enabled;
   uint32_t nargs;
-  uint32_t pad;
+  uint32_t mode; // enum dynpoc_mode.
   struct dynpoc_arg args[DYNPOC_MAX_ARGS];
   uint64_t hits;
+
+  // DYNPOC_MODE_DYNINST: the program sees the registers as they will be at
+  // inject_pc, which lies after the frame setup of the prologue. The
+  // handler runs at the function entry (after the stack-bound check), so it
+  // emulates the prologue: it performs the prologue's stores (which the
+  // prologue repeats with the same values), then reports SP as entry SP +
+  // sp_delta and, if fp_set, FP as entry SP + fp_off.
+  uint64_t cookie;
+  uint64_t inject_pc;
+  int32_t sp_delta;
+  int32_t fp_off;
+  uint32_t fp_set;
+  uint32_t nstores;
+  struct dynpoc_fx_store stores[DYNPOC_MAX_FX_STORES];
+};
+
+// A byte ring with the record format of BPF_MAP_TYPE_RINGBUF: each record
+// is an 8-byte header (length, with bit 31 set while the producer is still
+// writing) followed by the data, padded to 8 bytes. Producers serialize on
+// lock; the agent is the single consumer.
+#define DYNPOC_BRING_BUSY (1u << 31)
+struct dynpoc_bring {
+  uint64_t cons; // Written by the agent.
+  uint64_t pad0[7];
+  uint64_t prod;
+  uint64_t pad1[7];
+  uint32_t lock;
+  uint32_t pad2;
+  uint64_t cap;
+  uint64_t dropped;
+  uint64_t data_offset; // Of the data area from the start of the shm.
+  uint64_t pad3[4];
 };
 
 #define DYNPOC_EV_STR_FAULT 1u
@@ -139,9 +209,15 @@ struct dynpoc_shm {
   struct dynpoc_cmd cmd;
   struct dynpoc_probe probes[DYNPOC_MAX_PROBES];
 
+  struct dynpoc_bring out_ring;
+  struct dynpoc_bring drop_ring;
+  uint64_t stat_dn_runs;
+
   uint64_t ring_head;
   uint64_t pad_head[7];
   struct dynpoc_event ring[DYNPOC_RING_SLOTS];
+  uint8_t out_ring_data[DYNPOC_OUT_RING_CAP];
+  uint8_t drop_ring_data[DYNPOC_DROP_RING_CAP];
 };
 
 #endif

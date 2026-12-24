@@ -6,13 +6,12 @@ cd "$(dirname "$0")"
 mode=${1:-steady}
 asecs=${2:-10}
 tsecs=${3:-$((asecs + 3))}
-export GOWORK=off GOFLAGS=-mod=mod
 make -s -C runtime
 mkdir -p bin
-go build -o bin/target ./cmd/target
+go build -o bin/testprog ./cmd/testprog
 go build -o bin/agent ./cmd/agent
 out=$(mktemp)
-LD_PRELOAD=$PWD/runtime/libdynpoc.so ./bin/target -duration ${tsecs}s ${TARGET_FLAGS:-} >"$out" 2>&1 &
+LD_PRELOAD=$PWD/runtime/libdynpoc.so ./bin/testprog -duration ${tsecs}s ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1
 set +e

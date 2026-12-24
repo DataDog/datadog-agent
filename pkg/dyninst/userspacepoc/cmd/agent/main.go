@@ -1,6 +1,6 @@
 // Command agent attaches an entry probe to a function in a running target
 // that has libdynpoc.so loaded, consumes the events, and checks them against
-// what the target is known to do (see cmd/target).
+// what the target is known to do (see cmd/testprog).
 //
 // It needs no privileges beyond running as the target's user: it reads
 // /proc/<pid>/exe and /proc/<pid>/maps and talks to the runtime through

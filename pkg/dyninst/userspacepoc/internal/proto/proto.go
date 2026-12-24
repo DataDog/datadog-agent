@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 1
+	Version   = 2
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -24,6 +24,19 @@ const (
 	StrMax    = 64
 	CmdData   = 4096
 	RingSlots = 65536
+
+	DNNameMax    = 64
+	MaxFXStores  = 4
+	OutRingCap   = 1 << 23
+	DropRingCap  = 1 << 14
+	BRingBusy    = 1 << 31
+	ModeArgs     = 0
+	ModeDyninst  = 1
+	FXRegFP      = 1
+	FXRegLR      = 2
+	OpDNVar      = 5
+	OpDNMap      = 6
+	OpDNMapWrite = 7
 
 	OpConfig    = 1
 	OpAllocNear = 2
@@ -43,13 +56,41 @@ type Arg struct {
 	Kind, Reg0, Reg1, Pad uint32
 }
 
+// FXStore mirrors struct dynpoc_fx_store.
+type FXStore struct {
+	SPOff int32
+	Reg   uint32
+}
+
 // Probe mirrors struct dynpoc_probe.
 type Probe struct {
 	Enabled uint64
 	NArgs   uint32
-	Pad     uint32
+	Mode    uint32
 	Args    [MaxArgs]Arg
 	Hits    uint64
+
+	Cookie   uint64
+	InjectPC uint64
+	SPDelta  int32
+	FPOff    int32
+	FPSet    uint32
+	NStores  uint32
+	Stores   [MaxFXStores]FXStore
+}
+
+// BRing mirrors struct dynpoc_bring.
+type BRing struct {
+	Cons       uint64
+	Pad0       [7]uint64
+	Prod       uint64
+	Pad1       [7]uint64
+	Lock       uint32
+	Pad2       uint32
+	Cap        uint64
+	Dropped    uint64
+	DataOffset uint64
+	Pad3       [4]uint64
 }
 
 // Event mirrors struct dynpoc_event.
@@ -119,9 +160,15 @@ type Shm struct {
 	Cmd    Cmd
 	Probes [MaxProbes]Probe
 
-	RingHead uint64
-	PadHead  [7]uint64
-	Ring     [RingSlots]Event
+	OutRing    BRing
+	DropRing   BRing
+	StatDNRuns uint64
+
+	RingHead     uint64
+	PadHead      [7]uint64
+	Ring         [RingSlots]Event
+	OutRingData  [OutRingCap]byte
+	DropRingData [DropRingCap]byte
 }
 
 func init() {
@@ -174,6 +221,9 @@ func Open(pid int, timeout time.Duration) (*Client, error) {
 			"agent size %d ring %d", c.S.ShmSize, c.S.RingOffset, size,
 			unsafe.Offsetof(Shm{}.Ring))
 	}
+	if c.S.OutRing.DataOffset != uint64(unsafe.Offsetof(Shm{}.OutRingData)) {
+		return nil, errors.New("layout mismatch: out ring data offset")
+	}
 	return c, nil
 }
 
@@ -214,6 +264,41 @@ func (c *Client) Poll(max int, fn func(*Event)) int {
 		fn(ev)
 		atomic.StoreUint64(&ev.Seq, c.tail+RingSlots)
 		c.tail++
+		n++
+	}
+	return n
+}
+
+// PollRing calls fn with the data of up to max committed records of a byte
+// ring and returns the number consumed. The slice passed to fn is only valid
+// during the call.
+func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
+	n := 0
+	cons := atomic.LoadUint64(&r.Cons)
+	mask := r.Cap - 1
+	var tmp []byte
+	for n < max {
+		prod := atomic.LoadUint64(&r.Prod)
+		if cons >= prod {
+			break
+		}
+		hdr := (*uint32)(unsafe.Pointer(&data[cons&mask]))
+		h := atomic.LoadUint32(hdr)
+		if h&BRingBusy != 0 {
+			break
+		}
+		size := uint64(h)
+		off := (cons + 8) & mask
+		if off+size <= r.Cap {
+			fn(data[off : off+size])
+		} else {
+			first := r.Cap - off
+			tmp = append(tmp[:0], data[off:]...)
+			tmp = append(tmp, data[:size-first]...)
+			fn(tmp)
+		}
+		cons += 8 + (size+7)&^7
+		atomic.StoreUint64(&r.Cons, cons)
 		n++
 	}
 	return n

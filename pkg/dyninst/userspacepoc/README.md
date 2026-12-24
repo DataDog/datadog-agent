@@ -11,8 +11,21 @@ uprobes and no ptrace are involved. Instead:
 - an ordinary agent process running as the same user tells the library what to
   patch and consumes the events.
 
-It is a standalone Go module, so `GOWORK=off`; it does not use the
-repository's build tooling. Nothing in the agent proper depends on it.
+It is part of the repository's main module, because `cmd/dnagent` reuses
+dyninst's packages, but it is built with plain `go build` rather than the
+repository's tooling. Nothing in the agent proper depends on it.
+
+There are two modes:
+
+- **Phase 1** (`cmd/agent`): the handler copies argument registers into a
+  fixed-size event. It is the vehicle for the patching and trampoline
+  machinery and its stress tests.
+- **Phase 2** (`cmd/dnagent`): Live Debugger probes go through dyninst's own
+  pipeline (irgen, the stack-machine compiler, the loader's serialization,
+  the decoder). The dyninst event program, `pkg/dyninst/ebpf/event.c`, is
+  compiled as native code into `libdynpoc.so` and runs in the handler, so
+  snapshots (pointer chasing, slices, maps, strings, stacks) are captured by
+  the same code that runs in the kernel today. See [Phase 2](#phase-2-the-dyninst-program-in-process).
 
 ## Pieces
 
@@ -22,9 +35,12 @@ repository's build tooling. Nothing in the agent proper depends on it.
 | `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the event ring consumer. |
 | `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function. DWARF gives the `runtime.g`/`runtime.m` field offsets and the function's parameters, which are assigned to ABIInternal registers. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
-| `cmd/target` | The stress program described below. |
+| `cmd/testprog` | The stress program described below. |
 | `cmd/agent` | Attaches the probe, toggles it, consumes the events and checks them. |
+| `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
+| `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through. |
+| `run-dn.sh` | The same for phase 2: `./run-dn.sh [agent secs] [target secs]`. |
 
 ## How a probe is installed
 
@@ -135,7 +151,7 @@ The **handler** works like this:
 
 ## The stress target
 
-`cmd/target` calls `main.probed(worker, seq int, s string)` with
+`cmd/testprog` calls `main.probed(worker, seq int, s string)` with
 `s == fmt.Sprintf("w%d-%d", worker, seq)` under the following conditions:
 
 - 16 workers on 8 CPUs.
@@ -300,25 +316,97 @@ retry-until-clear loop works under load.
   Stripped binaries would need offsets per Go version and pclntab-based
   lookup.
 
+## Phase 2: the dyninst program in process
+
+`event.c` and its headers compile unchanged. `native/shim/` replaces the
+kernel and libbpf headers it includes:
+
+- **Maps.** A BPF map definition keeps its shape, but each `__uint`/`__type`
+  attribute becomes a pointer member whose type encodes the value, so the
+  helper macros recover map type, key and value sizes and capacity at compile
+  time. `__uint(type, ...)` also adds a pointer to the map's runtime state,
+  created on first use. `prog.c` lists the maps and load-time constants by
+  name for the agent.
+  - ARRAY: a shared array. The agent sizes and fills the ones the loader
+    sizes and fills for the kernel (`stack_machine_code`, `type_info`,
+    `probe_params`, ...).
+  - PERCPU_ARRAY: per thread. A program run is never preempted by another
+    run on the same thread, which is what the program relies on.
+  - HASH and LRU_HASH: open addressing under a spinlock.
+  - RINGBUF: a byte ring in the shared memory with the kernel's record format
+    (8-byte header with a busy bit, data padded to 8).
+- **Helpers.** `bpf_probe_read_user` is `process_vm_readv` on the own
+  process, so a bad pointer is an error, not a crash. `bpf_loop` is a loop,
+  `bpf_ktime_get_ns` is `CLOCK_MONOTONIC` (the same clock), and
+  `bpf_get_attach_cookie` returns the cookie of the probe being run.
+- **Load-time constants** (`volatile const`) are in read-only data; the
+  runtime writes them with `mprotect`, restoring the page's protection.
+
+`loader.SerializeNative` produces what `loader.Load` puts into the kernel:
+the constants and the array-map contents, from the same serialization.
+
+**Entry probes fire after the prologue.** dyninst attaches entry probes
+after the frame setup (the PC after `MOVQ SP, BP` on amd64, the line after
+the prologue end on arm64), and the stack machine's register and CFA
+expressions are for that PC. The patch site is at the entry, before the frame
+setup, so the agent emulates the instructions in between
+(`plan.PrologueAMD64`/`PrologueARM64` accept only what the Go compiler emits
+there). The handler then gives the program SP and FP as they will be, and the
+prologue's stores (saved FP and LR) are applied as an overlay on the
+program's memory reads. They are not written to the stack, because the
+per-probe stub's saved registers occupy those bytes. The stack-bound check
+has already passed at that point on both architectures, so the frame being
+described fits.
+
+Results on the arm64 VM: probes on `main.probed` (ints and a string) and
+`main.handle` (a `*request` with a string, a `[]string`, a
+`map[string]int` and a nested pointer) captured full snapshots. 19.3M probe
+hits ran the program in 3 seconds; 8,000 snapshots passed the throttler
+(1000/s per probe); 0 decode errors, 0 ring drops, and the target's results
+stayed correct.
+
+Decisions and differences from the kernel path:
+
+- `-fsigned-char`: `probe_params.top_pc_offset` is a plain `char`, which is
+  signed on the BPF target but unsigned on arm64.
+- Return probes, line probes and the `runtime.recovery` probe are disabled
+  (`irgen.WithSkipReturnEvents`, `WithSkipRuntimeRecoveryProbe`): they need
+  patch sites other than the function entry.
+- Float arguments are reported as unavailable, as with eBPF (the program
+  sees only general-purpose registers).
+- `bpf_probe_read_user` is a system call per read. A fault-tolerant `memcpy`
+  (a SIGSEGV handler with a recovery point) would be much cheaper.
+- Hash-map values are not reclaimed RCU-style: a deleted slot can be reused
+  while another thread still holds a pointer to it.
+- The program's statistics maps (`stats_buf`, `metrics_buf`) are in the
+  target's heap, so the agent does not read them.
+- Fragmented events (continuations) are decoded one fragment at a time; the
+  test probes never produce them.
+
 ## Running
 
-The target needs a C compiler and Go 1.26+, because `golang.org/x/arch`
-v0.34.0 requires it.
+The target needs a C compiler. Phase 2 builds dyninst's packages, which
+need the generated settings (`dda inv schema.codegen`, which any `dda inv`
+task also runs).
 
 ```bash
-GOWORK=off ./run.sh steady 5
+./run.sh steady 5
 ```
 
 ```bash
-GOWORK=off AGENT_FLAGS=-toggle-interval=1ms ./run.sh toggle 30
+AGENT_FLAGS=-toggle-interval=1ms ./run.sh toggle 30
 ```
 
 ```bash
-GOWORK=off TARGET_FLAGS="-workers 4 -tight 6" AGENT_FLAGS="-toggle-interval=1ms -check-whole-func" ./run.sh toggle 30
+TARGET_FLAGS="-workers 4 -tight 6" AGENT_FLAGS="-toggle-interval=1ms -check-whole-func" ./run.sh toggle 30
 ```
 
 ```bash
-DYNPOC_NO_STW=1 GOWORK=off ./run.sh toggle 20
+DYNPOC_NO_STW=1 ./run.sh toggle 20
+```
+
+```bash
+./run-dn.sh 5
 ```
 
 The last command is the negative control and is expected to crash.

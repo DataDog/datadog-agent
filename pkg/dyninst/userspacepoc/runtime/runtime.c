@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "dynpoc.h"
+#include "../native/native.h"
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -169,6 +170,37 @@ static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
   __atomic_store_n(&ev->seq, pos + 1, __ATOMIC_RELEASE);
 }
 
+// Returns the probe if it is enabled in dyninst mode, counting the hit.
+static struct dynpoc_probe *dyninst_probe(uint32_t id) {
+  if (id >= DYNPOC_MAX_PROBES) {
+    return NULL;
+  }
+  struct dynpoc_probe *p = &shm->probes[id];
+  if (p->mode != DYNPOC_MODE_DYNINST ||
+      !__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE)) {
+    return NULL;
+  }
+  __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&p->hits, 1, __ATOMIC_RELAXED);
+  return p;
+}
+
+// Builds the overlay of the prologue's stores. fp and lr are the register
+// values at the handler point.
+static uint32_t prologue_stores(const struct dynpoc_probe *p, uint64_t esp,
+                                uint64_t fp, uint64_t lr,
+                                struct dn_store *out) {
+  uint32_t n = p->nstores;
+  if (n > DYNPOC_MAX_FX_STORES) {
+    n = DYNPOC_MAX_FX_STORES;
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    out[i].addr = esp + (int64_t)p->stores[i].sp_off;
+    out[i].value = p->stores[i].reg == DYNPOC_FX_LR ? lr : fp;
+  }
+  return n;
+}
+
 #if defined(__x86_64__)
 // Layout of the frame that dynpoc_common_amd64 builds on the g0 stack.
 struct dynpoc_regs_amd64 {
@@ -189,6 +221,22 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
   uint64_t abi[9] = {r->rax, r->rbx, r->rcx, r->rdi, r->rsi,
                      r->r8,  r->r9,  r->r10, r->r11};
   uint64_t fabi[15];
+  struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[1]);
+  if (dp) {
+    // The stub's pushes sit below the entry SP; r12 and r13 were used as
+    // scratch after the stub saved them.
+    uint64_t esp = r->gsp + 40;
+    struct dn_store st[DYNPOC_MAX_FX_STORES];
+    uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, st);
+    uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
+                       dp->fp_set ? esp + (int64_t)dp->fp_off : r->rbp,
+                       esp + (int64_t)dp->sp_delta,
+                       r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
+                       r->r14, r->r15, dp->inject_pc};
+    dn_run(dp->cookie, in, st, nst);
+    errno = saved_errno;
+    return;
+  }
   for (int i = 0; i < 15; i++) {
     memcpy(&fabi[i], xsave + 160 + 16 * i, 8);
   }
@@ -229,6 +277,29 @@ struct dynpoc_regs_arm64 {
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   int saved_errno = errno;
   const uint64_t *frame = (const uint64_t *)r->gsp;
+  struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[4]);
+  if (dp) {
+    // The stub's 48 bytes sit below the entry SP; x15, x16 and x17 were
+    // used as scratch after the stub saved them.
+    uint64_t esp = r->gsp + 48;
+    struct dn_store st[DYNPOC_MAX_FX_STORES];
+    uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], st);
+    uint64_t in[33];
+    for (int i = 0; i < 31; i++) {
+      in[i] = r->x[i];
+    }
+    in[15] = frame[2];
+    in[16] = frame[0];
+    in[17] = frame[1];
+    if (dp->fp_set) {
+      in[29] = esp + (int64_t)dp->fp_off;
+    }
+    in[31] = esp + (int64_t)dp->sp_delta;
+    in[32] = dp->inject_pc;
+    dn_run(dp->cookie, in, st, nst);
+    errno = saved_errno;
+    return;
+  }
   uint64_t abi[16];
   for (int i = 0; i < 15; i++) {
     abi[i] = r->x[i];
@@ -853,6 +924,21 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
       return -EINVAL;
     }
     return stw_patch(c->addr, c->data, c->len, c->lo, c->hi);
+  case DYNPOC_OP_DN_VAR:
+    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_set_var((const char *)c->data, c->arg);
+  case DYNPOC_OP_DN_MAP:
+    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_map_create((const char *)c->data, (uint32_t)c->arg,
+                         (uint32_t)c->lo);
+  case DYNPOC_OP_DN_MAP_WRITE:
+    if (c->len < DYNPOC_DN_NAME_MAX || c->len > DYNPOC_CMD_DATA) {
+      return -EINVAL;
+    }
+    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_map_write((const char *)c->data, c->addr,
+                        c->data + DYNPOC_DN_NAME_MAX,
+                        c->len - DYNPOC_DN_NAME_MAX);
   default:
     return -ENOSYS;
   }
@@ -923,6 +1009,7 @@ __attribute__((constructor)) static void dynpoc_init(void) {
   shm->pid = (uint64_t)self_pid;
   shm->shm_size = sz;
   shm->ring_offset = __builtin_offsetof(struct dynpoc_shm, ring);
+  dn_init(shm, self_pid);
 #if defined(__x86_64__)
   xsave_init();
   shm->arch = DYNPOC_ARCH_AMD64;

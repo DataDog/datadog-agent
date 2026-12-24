@@ -189,8 +189,33 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 	return o, errors.Join(errs...)
 }
 
+// FuncAt returns the name of the function whose symbol contains the
+// runtime address pc.
+func (b *Binary) FuncAt(pc uint64) (string, error) {
+	syms, err := b.f.Symbols()
+	if err != nil {
+		return "", err
+	}
+	v := pc - b.Bias
+	for _, s := range syms {
+		if elf.ST_TYPE(s.Info) == elf.STT_FUNC && v >= s.Value && v < s.Value+s.Size {
+			return s.Name, nil
+		}
+	}
+	return "", fmt.Errorf("no function contains %#x", pc)
+}
+
 // LookupFunc finds a function by symbol name and reads its parameters.
 func (b *Binary) LookupFunc(name string) (*Func, error) {
+	return b.lookupFunc(name, true /* withParams */)
+}
+
+// LookupFuncCode is LookupFunc without the parameters.
+func (b *Binary) LookupFuncCode(name string) (*Func, error) {
+	return b.lookupFunc(name, false /* withParams */)
+}
+
+func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
 	syms, err := b.f.Symbols()
 	if err != nil {
 		return nil, err
@@ -209,9 +234,12 @@ func (b *Binary) LookupFunc(name string) (*Func, error) {
 	if err != nil {
 		return nil, err
 	}
-	params, err := b.params(name)
-	if err != nil {
-		return nil, err
+	var params []Param
+	if withParams {
+		params, err = b.params(name)
+		if err != nil {
+			return nil, err
+		}
 	}
 	ups, err := unsafePoints(b.f, sym.Value)
 	if err != nil {
