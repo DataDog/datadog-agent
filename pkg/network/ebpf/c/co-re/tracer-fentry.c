@@ -225,6 +225,20 @@ int BPF_PROG(tcp_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg, s
     return handle_tcp_recv_btf(pid_tgid, sk, copied);
 }
 
+// TODO: these keep tcp_close and tcp_disconnect under llc's 512-byte frame limit, but the verifier still
+// rejects them in socket-counters mode on 6.8+ (combined stack of the caller and these frames is 704-736 bytes).
+
+// sk_counters_close_tcp tracks a connection never tracked before (see sk_counters_recover) and syncs its
+// final counters.
+static __noinline bool sk_counters_close_tcp(struct sock *sk, conn_tuple_t *t) {
+    sk_counters_recover(sk, t);
+    return sk_counters_close(sk, t);
+}
+
+static __noinline bool sk_counters_close_noinline(struct sock *sk, conn_tuple_t *t) {
+    return sk_counters_close(sk, t);
+}
+
 SEC("fentry/tcp_close")
 int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     conn_tuple_t t = {};
@@ -257,8 +271,7 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
         // already reported by tcp_done or a poll; recording the failure again would report a duplicate
         return 0;
     }
-    sk_counters_recover(sk, &t);
-    bool tracked = sk_counters_close(sk, &t);
+    bool tracked = sk_counters_close_tcp(sk, &t);
 
     // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
     if (ongoing != TCP_ONGOING_CONNECT_DONE) {
@@ -288,7 +301,7 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    bool tracked = sk_counters_close(sk, &t);
+    bool tracked = sk_counters_close_noinline(sk, &t);
     if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }

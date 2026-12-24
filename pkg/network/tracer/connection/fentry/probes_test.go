@@ -116,7 +116,7 @@ func TestEnabledProgramsUDPRecvMsgExit(t *testing.T) {
 	cfg.CollectUDPv4Conns = true
 	cfg.CollectUDPv6Conns = true
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -338,7 +338,7 @@ func TestEnabledProgramsBTFLookupFailures(t *testing.T) {
 				}
 				return 5, nil
 			}
-			_, err := enabledPrograms(cfg, false, false)
+			_, err := enabledPrograms(cfg, false, false, false)
 			// ErrorUnsupported so the load isn't retried unshared and the kprobe
 			// fallback logs at info instead of warning
 			require.ErrorIs(t, err, ErrorUnsupported)
@@ -363,7 +363,7 @@ func TestEnabledProgramsInetCskAcceptExit(t *testing.T) {
 	expected, err := selectInetCskAcceptReturn(n)
 	require.NoError(t, err)
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	_, newEnabled := enabled[inetCskAcceptReturn]
