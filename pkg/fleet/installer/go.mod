@@ -4,11 +4,11 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0
-	github.com/DataDog/datadog-agent/pkg/fips v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/template v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/log v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/winutil v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/version v0.84.0-devel.0.20261028224924-1c255663adbd
+	github.com/DataDog/datadog-agent/pkg/fips v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/template v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/log v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/winutil v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.1
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/cenkalti/backoff/v7 v7.0.3
 	github.com/evanphx/json-patch/v5 v5.9.11
@@ -30,8 +30,8 @@ require (
 )
 
 require (
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1 // indirect
 	github.com/docker/cli v29.10.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.9 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
