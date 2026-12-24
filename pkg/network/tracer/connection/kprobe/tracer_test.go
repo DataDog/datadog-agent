@@ -52,6 +52,41 @@ func TestTracerFallback(t *testing.T) {
 	testTracerFallbackCOREErr(t)
 	testTracerFallbackCOREAndRCErr(t)
 	testTracerFallbackQUICErr(t)
+	testTracerFallbackTLSServerFlightErr(t)
+}
+
+// A load that the verifier rejects only with the TLS server flight walk on loads again without it, keeping the
+// tracer type.
+func testTracerFallbackTLSServerFlightErr(t *testing.T) {
+	rejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierTLSServerFlightSocketFilter, &libebpf.VerifierError{Cause: syscall.E2BIG})
+	var loads []bool
+	rejectWalk := func(cfg *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		loads = append(loads, cfg.EnableTLSServerKeyExchange)
+		if cfg.EnableTLSServerKeyExchange {
+			return nil, nil, rejection
+		}
+		return nil, nil, nil
+	}
+	coreTracerLoader = rejectWalk
+	rcTracerLoader = rejectWalk
+	prebuiltTracerLoader = rejectWalk
+	tracerOffsetGuesserRunner = func(*config.Config) ([]manager.ConstantEditor, error) { return nil, nil }
+
+	for _, tracerType := range []TracerType{TracerTypeCORE, TracerTypeRuntimeCompiled, TracerTypePrebuilt} {
+		loads = nil
+		cfg := config.New()
+		require.True(t, cfg.EnableTLSServerKeyExchange, "the walk is on by default")
+		cfg.EnableQUICTLSTags = false
+		cfg.EnableCORETracer = tracerType == TracerTypeCORE
+		cfg.EnableRuntimeCompiler = tracerType == TracerTypeRuntimeCompiled
+		cfg.AllowRuntimeCompiledFallback = true
+		cfg.AllowPrebuiltFallback = true
+		_, _, loaded, err := LoadTracer(cfg, manager.Options{}, nil)
+		require.NoError(t, err, tracerType)
+		assert.Equal(t, tracerType, loaded)
+		assert.Equal(t, []bool{true, false}, loads, tracerType)
+		assert.False(t, cfg.EnableTLSServerKeyExchange, tracerType)
+	}
 }
 
 // A load that fails only with QUIC TLS tags on loads again without them, keeping the tracer type.
@@ -462,5 +497,22 @@ func TestLoadCORETracerRetriesWithoutTPBTF(t *testing.T) {
 			// a recovered rejection is not a CO-RE verifier failure
 			assert.NotEqual(t, int32(ddebpf.VerifierError), coreResult)
 		})
+	}
+}
+
+func TestTLSServerFlightProbeSelection(t *testing.T) {
+	cfg := config.New()
+	// prebuilt rejects UDPv6 on 5.18+
+	cfg.CollectUDPv6Conns = false
+	if !ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+	flight := manager.ProbeIdentificationPair{EBPFFuncName: probes.ProtocolClassifierTLSServerFlightSocketFilter, UID: probeUID}
+	for _, walk := range []bool{true, false} {
+		cfg.EnableTLSServerKeyExchange = walk
+		enabled, err := enabledProbes(cfg, false, false, false)
+		require.NoError(t, err)
+		_, ok := enabled[flight]
+		assert.Equal(t, walk, ok, "enable_tls_server_key_exchange: %v", walk)
 	}
 }
