@@ -155,7 +155,7 @@ func TestProcessContext(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_ancestors",
-			Expression: `open.file.path == "{{.Root}}/test-process-ancestors" && process.ancestors[A].file.name in ["sh", "dash", "bash"]`,
+			Expression: `open.file.path == "{{.Root}}/test-process-ancestors" && open.flags & O_CREAT != 0 && process.ancestors[A].file.name in ["sh", "dash", "bash"]`,
 		},
 		{
 			ID:         "test_rule_parent",
@@ -163,7 +163,7 @@ func TestProcessContext(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_pid1",
-			Expression: `open.file.path == "{{.Root}}/test-process-pid1" && process.ancestors[A].pid == 1`,
+			Expression: `open.file.path == "{{.Root}}/test-process-pid1" && open.flags & O_CREAT != 0 && process.ancestors[A].pid == 1`,
 		},
 		{
 			ID:         "test_rule_args_envs",
