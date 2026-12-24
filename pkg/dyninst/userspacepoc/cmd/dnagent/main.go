@@ -87,17 +87,18 @@ func probeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 
 // sink decodes events with dyninst's decoder.
 type sink struct {
-	dec      *decode.Decoder
-	sym      *symbol.CachingSymbolicator
-	missing  missingTypes
-	show     int
-	shown    map[string]int
-	perProbe map[string]int
+	dec       *decode.Decoder
+	sym       *symbol.CachingSymbolicator
+	missing   missingTypes
+	show      int
+	decodeMax int
+	shown     map[string]int
+	perProbe  map[string]int
 
 	events, decodeErrs, bytes int
 }
 
-func newSink(irp *ir.Program, exe string, show int) (*sink, error) {
+func newSink(irp *ir.Program, exe string, show, decodeMax int) (*sink, error) {
 	mm, err := object.OpenMMappingElfFile(exe)
 	if err != nil {
 		return nil, err
@@ -119,18 +120,22 @@ func newSink(irp *ir.Program, exe string, show int) (*sink, error) {
 		return nil, err
 	}
 	return &sink{
-		dec:      dec,
-		sym:      sym,
-		missing:  missingTypes{},
-		show:     show,
-		shown:    map[string]int{},
-		perProbe: map[string]int{},
+		dec:       dec,
+		sym:       sym,
+		missing:   missingTypes{},
+		show:      show,
+		decodeMax: decodeMax,
+		shown:     map[string]int{},
+		perProbe:  map[string]int{},
 	}, nil
 }
 
 func (k *sink) handle(rec []byte) {
 	k.events++
 	k.bytes += len(rec)
+	if k.decodeMax >= 0 && k.events > k.decodeMax {
+		return
+	}
 	ev := append([]byte(nil), rec...)
 	out, probe, err := k.dec.Decode(decode.Event{
 		EntryOrLine: output.SingleEvent(ev),
@@ -189,6 +194,13 @@ func main() {
 		"patched sites, comparing the live text with the binary (reads "+
 		"/proc/<pid>/mem, which needs ptrace access), and its fault and "+
 		"lease counters")
+	ebpfMode := flag.Bool("ebpf", false, "run the probes with dyninst's eBPF "+
+		"loader and uprobes instead of the runtime, for comparison (needs "+
+		"root; the target needs no runtime)")
+	bpfDir := flag.String("bpf-dir", "", "for -ebpf: the directory holding "+
+		"co-re/dyninst_event.o")
+	decodeMax := flag.Int("decode", -1, "decode at most this many events "+
+		"and only count the rest (negative: decode all)")
 	flag.Parse()
 	if *pid == 0 {
 		log.Fatal("-pid is required")
@@ -262,9 +274,15 @@ func main() {
 		}
 	}
 
-	k, err := newSink(irp, exe, *show)
+	k, err := newSink(irp, exe, *show, *decodeMax)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *ebpfMode {
+		if !runEBPF(smp, *pid, *bpfDir, *duration, k) {
+			os.Exit(1)
+		}
+		return
 	}
 
 	c, err := proto.Open(*pid, 5*time.Second)
