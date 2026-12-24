@@ -1,14 +1,17 @@
 ---
 .build_host_profiler_binary_common:
-  # Both x64 and arm64 run on amd64 runners: //cmd/host-profiler:host-profiler is pure Go (pure = "on"),
-  # so arm64 cross-compiles cleanly on amd64 with faster runners and shared Bazel cache.
+  # Pure Go, so arm64 cross-compiles on amd64 and reuses its runner and exec-tool caches
   extends: .bazel:runner:linux-amd64
   stage: binary_build
   timeout: 25m
   rules:
     - when: on_success
   script:
-    - !reference [.bazel:setup_release_flags]
+    # Unlike .bazel:setup_release_flags, always stamp: any pipeline's binary can be published.
+    # PACKAGE_VERSION provides the commit, FORCE_AGENT_VERSION (set by the task) the dev/nightly version.
+    # Both change on every commit, which costs a relink (~10s) but keeps compilation cached.
+    - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
+    - export PACKAGE_VERSION
     - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
   needs: ["setup_agent_version"]
   artifacts:
