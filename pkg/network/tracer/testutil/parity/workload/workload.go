@@ -21,6 +21,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -151,9 +152,17 @@ func (r *Recorder) Expectations() []Expectation {
 }
 
 // Filter returns a parity.Options.Filter that keeps only connections on ports
-// used by the workload
+// used by the workload, from this process or between loopback addresses
 func (r *Recorder) Filter() func(c *network.ConnectionStats) bool {
+	pid := uint32(os.Getpid())
 	return func(c *network.ConnectionStats) bool {
+		// The workload only uses loopback addresses, but a tracer bug can
+		// report one of its connections with mangled addresses, so keep those
+		// too when they come from this process. Other hosts' flows that only
+		// share a port number aren't compared.
+		if c.Pid != pid && (!c.Source.Addr.Unmap().IsLoopback() || !c.Dest.Addr.Unmap().IsLoopback()) {
+			return false
+		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		_, s := r.ports[c.SPort]
@@ -196,14 +205,19 @@ func (r *Recorder) Unmet(conns []network.ConnectionStats) []string {
 			unmet = append(unmet, fmt.Sprintf("%s: not reported", e))
 			continue
 		}
-		var active *network.ConnectionStats
+		var active, closed bool
 		for _, c := range matched {
-			if !c.IsClosed {
-				active = c
-			}
+			active = active || !c.IsClosed
+			closed = closed || c.IsClosed
 		}
-		if e.Open && active == nil {
+		if e.Open && !active {
 			unmet = append(unmet, fmt.Sprintf("%s: reported only as closed", e))
+			continue
+		}
+		// the workload closed every TCP connection it doesn't keep open, so
+		// each must have been reported as closed. UDP has no close.
+		if !e.Open && e.Type == network.TCP && !closed {
+			unmet = append(unmet, fmt.Sprintf("%s: not reported as closed", e))
 			continue
 		}
 		var errs []error

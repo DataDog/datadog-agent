@@ -9,6 +9,7 @@ package workload
 
 import (
 	"net/netip"
+	"os"
 	"slices"
 	"testing"
 
@@ -29,7 +30,6 @@ func TestDefaultCasesRun(t *testing.T) {
 
 	exps := rec.Expectations()
 	require.NotEmpty(t, exps)
-	require.Zero(t, len(exps)%2, "expectations should come in client/server pairs")
 
 	oracle, filter := rec.Oracle(), rec.Filter()
 	for _, e := range exps {
@@ -149,6 +149,23 @@ func TestUnmet(t *testing.T) {
 		assert.Empty(t, rec.Unmet([]network.ConnectionStats{a, b}))
 	})
 
+	t.Run("closed TCP connection reported only as active", func(t *testing.T) {
+		rec := NewRecorder()
+		rec.ExpectPair(network.TCP, client, server, nil, nil)
+		active := []network.ConnectionStats{conn(client, server, network.AFINET, false), conn(server, client, network.AFINET, true)}
+		unmet := rec.Unmet(active)
+		require.Len(t, unmet, 1)
+		assert.Contains(t, unmet[0], "not reported as closed")
+	})
+
+	t.Run("UDP needs no close", func(t *testing.T) {
+		rec := NewRecorder()
+		rec.Expect(Expectation{Type: network.UDP, Local: client, Remote: server})
+		c := conn(client, server, network.AFINET, false)
+		c.Type = network.UDP
+		assert.Empty(t, rec.Unmet([]network.ConnectionStats{c}))
+	})
+
 	t.Run("check", func(t *testing.T) {
 		rec := NewRecorder()
 		rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Check: requireTLSTags})
@@ -168,4 +185,25 @@ func TestDeferRunsAfterRun(t *testing.T) {
 		assert.False(t, closed, "deferred func ran before the tracers could be read")
 	})
 	assert.True(t, closed, "deferred func didn't run when the test finished")
+}
+
+func TestFilter(t *testing.T) {
+	rec := NewRecorder()
+	rec.UsePorts(8080)
+	filter := rec.Filter()
+	conn := func(src, dst string, sport, dport uint16, pid uint32) *network.ConnectionStats {
+		return &network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+			Type: network.TCP, Pid: pid,
+			Source: util.AddressFromString(src), SPort: sport,
+			Dest: util.AddressFromString(dst), DPort: dport,
+		}}
+	}
+	self := uint32(os.Getpid())
+	other := self + 1
+
+	assert.True(t, filter(conn("127.0.0.1", "127.0.0.1", 40000, 8080, other)), "loopback flow on a workload port")
+	assert.True(t, filter(conn("::1", "::1", 8080, 40000, 0)), "loopback flow on a workload port, kernel context")
+	assert.True(t, filter(conn("::7f00:1:0:0", "::7f00:1:0:0", 40000, 8080, self)), "mangled addresses from this process")
+	assert.False(t, filter(conn("10.0.0.1", "10.0.0.2", 40000, 8080, other)), "another process's flow sharing a port number")
+	assert.False(t, filter(conn("127.0.0.1", "127.0.0.1", 40000, 40001, self)), "no workload port")
 }

@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,7 +113,8 @@ func tcpServer(tb testing.TB, ip string, handler func(net.Conn)) net.Listener {
 	return ln
 }
 
-// tcpExchange sends req bytes and reads resp bytes back, then closes.
+// tcpExchange sends req bytes and reads resp bytes back, then closes, and
+// returns once the server has closed too.
 //
 // Closes are ordered so that no packets are in flight at either side's
 // tcp_close: the client closes first, once it has read the full response, and
@@ -120,14 +123,19 @@ func tcpServer(tb testing.TB, ip string, handler func(net.Conn)) net.Listener {
 // packet counts) depend on exactly when each tracer program reads them.
 func tcpExchange(tb testing.TB, rec *Recorder, ip string, req, resp int) {
 	requireLoopback(tb, ip)
+	served := make(chan error, 1)
 	ln := tcpServer(tb, ip, func(c net.Conn) {
-		if _, err := io.ReadFull(c, make([]byte, req)); err != nil {
-			return
-		}
-		if _, err := c.Write(payload(resp)); err != nil {
-			return
-		}
-		waitEOF(c)
+		served <- func() error {
+			defer c.Close()
+			if _, err := io.ReadFull(c, make([]byte, req)); err != nil {
+				return err
+			}
+			if _, err := c.Write(payload(resp)); err != nil {
+				return err
+			}
+			waitEOF(c)
+			return nil
+		}()
 	})
 
 	c, err := net.DialTimeout("tcp", ln.Addr().String(), ioTimeout)
@@ -141,6 +149,11 @@ func tcpExchange(tb testing.TB, rec *Recorder, ip string, req, resp int) {
 
 	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(req, resp), tcpBytes(resp, req))
 	c.Close()
+	// Wait for the server side too. A close that happens after the case
+	// returns can race a later fork (e.g. the cleanup running ip), whose
+	// child holds a copy of the socket's fd: the last close, and so tcp_close,
+	// then runs in the child, under another pid, and no tracer reports it.
+	require.NoError(tb, <-served)
 }
 
 // waitEOF blocks until the peer closes, so that the caller's close comes after
@@ -232,18 +245,43 @@ func tcpSendfile(tb testing.TB, rec *Recorder, ip string, size int) {
 	c.Close()
 }
 
-// tcpRefused connects to a port with no listener (ECONNREFUSED)
+// tcpRefused connects to a port with no listener (ECONNREFUSED). The socket is
+// bound before connecting, so that its port, and so the failed connection's
+// tuple, is known.
 func tcpRefused(tb testing.TB, rec *Recorder, ip string) {
 	requireLoopback(tb, ip)
 	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
 	require.NoError(tb, err)
-	addr := ln.Addr().String()
-	port := addrPort(ln.Addr()).Port()
+	server := addrPort(ln.Addr())
 	ln.Close()
 
-	rec.UsePorts(port)
-	_, err = net.DialTimeout("tcp", addr, ioTimeout)
-	require.ErrorIs(tb, err, syscall.ECONNREFUSED)
+	var family int
+	var local, remote syscall.Sockaddr
+	if server.Addr().Is4() {
+		family = syscall.AF_INET
+		local = &syscall.SockaddrInet4{Addr: server.Addr().As4()}
+		remote = &syscall.SockaddrInet4{Addr: server.Addr().As4(), Port: int(server.Port())}
+	} else {
+		family = syscall.AF_INET6
+		local = &syscall.SockaddrInet6{Addr: server.Addr().As16()}
+		remote = &syscall.SockaddrInet6{Addr: server.Addr().As16(), Port: int(server.Port())}
+	}
+	fd, err := syscall.Socket(family, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	require.NoError(tb, err)
+	defer syscall.Close(fd)
+	require.NoError(tb, syscall.Bind(fd, local))
+	sa, err := syscall.Getsockname(fd)
+	require.NoError(tb, err)
+	var client netip.AddrPort
+	switch v := sa.(type) {
+	case *syscall.SockaddrInet4:
+		client = netip.AddrPortFrom(netip.AddrFrom4(v.Addr), uint16(v.Port))
+	case *syscall.SockaddrInet6:
+		client = netip.AddrPortFrom(netip.AddrFrom16(v.Addr), uint16(v.Port))
+	}
+
+	require.ErrorIs(tb, syscall.Connect(fd, remote), syscall.ECONNREFUSED)
+	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Check: requireTCPFailure(syscall.ECONNREFUSED)})
 }
 
 // tcpReset has the server abort the connection with an RST (SO_LINGER 0)
@@ -260,12 +298,27 @@ func tcpReset(tb testing.TB, rec *Recorder, ip string) {
 	require.NoError(tb, err)
 	defer c.Close()
 	require.NoError(tb, c.SetDeadline(time.Now().Add(ioTimeout)))
-	rec.UsePorts(addrPort(c.LocalAddr()).Port(), addrPort(c.RemoteAddr()).Port())
+	client, server := addrPort(c.LocalAddr()), addrPort(c.RemoteAddr())
 
 	_, err = c.Write(payload(req))
 	require.NoError(tb, err)
 	_, err = c.Read(make([]byte, 1))
 	require.ErrorIs(tb, err, syscall.ECONNRESET)
+
+	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Want: tcpBytes(req, 0), Check: requireTCPFailure(syscall.ECONNRESET)})
+	rec.Expect(Expectation{Type: network.TCP, Local: server, Remote: client, Want: tcpBytes(0, req)})
+}
+
+// requireTCPFailure returns a Check that the connection was reported with
+// exactly one failure, with errno
+func requireTCPFailure(errno syscall.Errno) func(c *network.ConnectionStats) error {
+	return func(c *network.ConnectionStats) error {
+		want := map[uint16]uint32{uint16(errno): 1}
+		if !maps.Equal(c.TCPFailures, want) {
+			return fmt.Errorf("TCP failures %v, want %v", c.TCPFailures, want)
+		}
+		return nil
+	}
 }
 
 func udpCounts(sentBytes, sentPkts, recvBytes, recvPkts int) parity.Expected {
