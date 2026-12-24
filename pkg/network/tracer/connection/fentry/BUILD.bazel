@@ -66,7 +66,10 @@ go_library(
 
 dd_agent_go_test(
     name = "fentry_test",
-    srcs = ["probes_test.go"],
+    srcs = [
+        "probes_test.go",
+        "socket_counters_test.go",
+    ],
     embed = [":fentry"],
     gotags_sets = [["bpf"]],
     include_default = False,
