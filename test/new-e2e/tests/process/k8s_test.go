@@ -176,7 +176,7 @@ func (s *K8sSuite) TestProcessDiscoveryCheck() {
 	assertProcessDiscoveryCollected(t, payloads, "stress-ng-cpu [run]")
 }
 
-func execProcessAgentCheck(t *testing.T, cluster *components.KubernetesCluster, check string) string {
+func execProcessAgentCheck(ctx context.Context, t *testing.T, cluster *components.KubernetesCluster, check string) string {
 	// set the wait interval as workloadmeta takes some time to initialize for container data
 	// https://datadoghq.atlassian.net/browse/PROCS-4157
 	cmd := fmt.Sprintf("DD_LOG_LEVEL=OFF agent processchecks %s -w 10s --json", check)

@@ -6,6 +6,7 @@
 package connectivity
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
