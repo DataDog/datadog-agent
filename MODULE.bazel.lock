@@ -2564,6 +2564,11 @@
           "version": "v2.12.0"
         },
         {
+          "importpath": "github.com/DataDog/ddtrivy",
+          "sha256": "6deced42dd88706491a290c0d06b5289f8d1f3311963461feed9c7948bca2230",
+          "version": "v0.0.0-20261222141021-e39f77f95ca7"
+        },
+        {
           "importpath": "github.com/DataDog/ebpf-manager",
           "sha256": "04c31c381c4d141cbca23cb420d980557f6167a46f9dd11633d97d0e71bdce3b",
           "version": "v0.9.0"
@@ -2652,6 +2657,11 @@
           "importpath": "github.com/DataDog/aptly",
           "sha256": "853af88c5a5dcb7e2387ec3e0b396b818816e1e1776bf07dfa1999bfd0550d79",
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
+        },
+        {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261222051510-2df6e6bf7caf"
         },
         {
           "importpath": "github.com/0intro/trivy-db",
@@ -3282,6 +3292,11 @@
           "importpath": "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver",
           "sha256": "fe43deb0fe80b1f2996f7be20a6efed9d38c1dda5ae2dce28e1448c5a19203a4",
           "version": "v0.167.0"
+        },
+        {
+          "importpath": "github.com/openconfig/gnmi",
+          "sha256": "7c54d94cc2a2cece15132f70f76411a64a7e29c1f51593cc27a9a0733ed88529",
+          "version": "v0.14.1"
         },
         {
           "importpath": "github.com/opencontainers/go-digest",
@@ -6922,6 +6937,11 @@
           "importpath": "mellium.im/sasl",
           "sha256": "b855d2d73aeefee037015af9a68b7d3742e4ea9ac302dec8f088fcd0c6e077de",
           "version": "v0.3.2"
+        },
+        {
+          "importpath": "mvdan.cc/sh/v3",
+          "sha256": "bd5c9810ebc4b52a8b2c8baab2c14603c7e989f52a28b199d6bf254dbde22dea",
+          "version": "v3.15.0"
         },
         {
           "importpath": "sigs.k8s.io/apiserver-network-proxy/konnectivity-client",
