@@ -5,11 +5,12 @@
 //
 // Instead of running fexit programs on every tcp_sendmsg/tcp_recvmsg/tcp_sendpage/tcp_read_sock/
 // tcp_retransmit_skb call, the tracer reads the kernel's own per-socket counters from struct tcp_sock:
-// - when a connection is created (tcp_finish_connect, inet_csk_accept, or the startup task_file walk for
+// - when a connection is created (tcp_connect, tcp_finish_connect, inet_csk_accept, or the startup task_file walk for
 //   pre-existing sockets) it stores the connection tuple and baselines in sk_storage;
 // - before each userspace poll, an iter/bpf_sk_storage_map program walks every tracked socket and writes
 //   the current counters into the usual conn_stats / tcp_stats / tcp_retransmits entries;
-// - the close paths (tcp_close, tcp_done, tcp_disconnect) do the same right before cleanup_conn.
+// - the close paths (tcp_close, tcp_disconnect, the tcp_v4_destroy_sock backstop) do the same right before
+//   cleanup_conn; tcp_done freezes the sent bytes and leaves the flush to them, or to the next poll for a failure.
 //
 // Everything written is an absolute value derived from the socket, so a poll racing a close on another
 // CPU can't double count. It can still write an older sample over the close's, which then flushes it: a
@@ -60,6 +61,8 @@ typedef struct {
     // the record is initialized: bpf_sk_storage_get links a zeroed record into the map, where the poll
     // iterator can see it, before its creator writes the tuple and baselines
     __u8 ready;
+    // a poll merged the protocol classification since the counters last moved: idle sockets merge it once
+    __u8 idle_merged;
     __u64 frozen_sent;
     // last absolute values written to conn_stats, and the offsets of the current conn_stats entry. When
     // userspace removes the entry (idle expiry) and traffic resumes, the new entry starts from zero like
@@ -70,7 +73,7 @@ typedef struct {
     __u64 offset_recv;
     // socket fields at the last sync: when none moved, nothing that a sync reports changed (data, ACKs,
     // retransmits and FINs move the segment counters; the application's writes and reads move write_seq
-    // and copied_seq), so the poll skips the socket without the conn_stats lookup
+    // and copied_seq), so the poll skips the socket, after merging the classification once (idle_merged)
     __u32 last_segs_in;
     __u32 last_segs_out;
     __u32 last_write_seq;
@@ -261,6 +264,15 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
             recv = sto->reported_recv;
         }
         changed = sent != sto->reported_sent || recv != sto->reported_recv;
+    }
+
+    if (moved) {
+        sto->idle_merged = 0;
+    } else if (sto->idle_merged) {
+        // idle, and the classification was merged since it last moved
+        return;
+    } else {
+        sto->idle_merged = 1;
     }
 
     conn_stats_ts_t *val = bpf_map_lookup_elem(&conn_stats, &t);
