@@ -16,6 +16,30 @@ namespace CustomActions.Tests.Service
     {
         public ServiceCustomActionsTestSetup Test { get; } = new();
 
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData(0, false)]
+        [InlineData(1, true)]
+        [InlineData(2, false)]
+        [InlineData(0L, false)]
+        [InlineData(1L, true)]
+        [InlineData("invalid", true)]
+        public void TerminatePolicyMatchesFleetDefaults(object value, bool enabled)
+        {
+            Assert.Equal(enabled, Datadog.CustomActions.Native.ServiceController.TerminatePolicyEnabled(value));
+        }
+
+        [Theory]
+        [InlineData(0x10u, 123u, 321u, true)] // dedicated process, including pending states
+        [InlineData(0x20u, 123u, 321u, false)] // shared process
+        [InlineData(0x01u, 123u, 321u, false)] // kernel driver
+        [InlineData(0x10u, 0u, 321u, false)] // no PID to verify
+        [InlineData(0x10u, 321u, 321u, false)] // current MSI process
+        public void OnlyCaptureDedicatedServiceProcessWithNonzeroPid(uint type, uint pid, uint ownPid, bool expected)
+        {
+            Assert.Equal(expected, Datadog.CustomActions.Native.ServiceController.CanTerminate(type, pid, ownPid));
+        }
+
         [Fact]
         public void ReturnsTrue_ForWin32Exception1060()
         {
@@ -116,7 +140,7 @@ namespace CustomActions.Tests.Service
 
             Test.ServiceController.SetupGet(c => c.Services).Returns(new[] { serviceMock.Object });
             Test.ServiceController
-                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()))
+                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()))
                 .Throws(new InvalidOperationException("error", new Win32Exception(1060)));
 
             Test.Create()
@@ -124,7 +148,7 @@ namespace CustomActions.Tests.Service
                 .Should()
                 .Be(ActionResult.Success);
 
-            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()), Times.Once);
+            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Once);
         }
 
         [Fact]
@@ -138,7 +162,7 @@ namespace CustomActions.Tests.Service
 
             Test.ServiceController.SetupGet(c => c.Services).Returns(new[] { serviceMock.Object });
             Test.ServiceController
-                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()))
+                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()))
                 .Throws(new Exception("boom"));
 
             Test.Create()
@@ -146,7 +170,7 @@ namespace CustomActions.Tests.Service
                 .Should()
                 .Be(ActionResult.Success);
 
-            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()), Times.Once);
+            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Once);
         }
 
         [Fact]
@@ -160,7 +184,7 @@ namespace CustomActions.Tests.Service
 
             Test.ServiceController.SetupGet(c => c.Services).Returns(new[] { serviceMock.Object });
             Test.ServiceController
-                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()))
+                .Setup(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()))
                 .Throws(new Exception("boom"));
 
             Test.Create()
@@ -168,7 +192,7 @@ namespace CustomActions.Tests.Service
                 .Should()
                 .Be(ActionResult.Failure);
 
-            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>()), Times.Once);
+            Test.ServiceController.Verify(c => c.StopService(Constants.AgentServiceName, It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Once);
         }
 
         /// <summary>
@@ -199,8 +223,8 @@ namespace CustomActions.Tests.Service
                     return serviceMock.Object;
                 }).ToArray());
             Test.ServiceController
-                .Setup(c => c.StopService(It.IsAny<string>(), It.IsAny<TimeSpan>()))
-                .Callback<string, TimeSpan>((name, _) => stopped.Add(name));
+                .Setup(c => c.StopService(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()))
+                .Callback<string, TimeSpan, Action<string>>((name, _, _) => stopped.Add(name));
 
             Test.Create()
                 .StopDDServices(false)
@@ -223,7 +247,7 @@ namespace CustomActions.Tests.Service
                 .Should()
                 .Be(ActionResult.Success);
 
-            Test.ServiceController.Verify(c => c.StopService(It.IsAny<string>(), It.IsAny<TimeSpan>()), Times.Never);
+            Test.ServiceController.Verify(c => c.StopService(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<Action<string>>()), Times.Never);
         }
     }
 }

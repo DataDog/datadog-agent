@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.ServiceProcess;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using Datadog.CustomActions.Interfaces;
 
 namespace Datadog.CustomActions.Native
@@ -141,16 +145,23 @@ namespace Datadog.CustomActions.Native
         {
             using var cts = new CancellationTokenSource(timeout);
             var delay = TimeSpan.FromMilliseconds(250);
-            while (!cts.IsCancellationRequested)
+            try
             {
-                svc.Refresh();
-                if (svc.Status != state)
+                while (!cts.IsCancellationRequested)
                 {
-                    return svc.Status;
-                }
+                    svc.Refresh();
+                    if (svc.Status != state)
+                    {
+                        return svc.Status;
+                    }
 
-                // Use the same interval as ServiceController.WaitForStatus
-                await Task.Delay(delay, cts.Token);
+                    // Use the same interval as ServiceController.WaitForStatus
+                    await Task.Delay(delay, cts.Token);
+                }
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                throw new System.ServiceProcess.TimeoutException();
             }
             throw new System.ServiceProcess.TimeoutException();
         }
@@ -162,17 +173,247 @@ namespace Datadog.CustomActions.Native
         /// <param name="timeout"></param>
         public void StopService(string serviceName, TimeSpan timeout)
         {
-            var svc = new System.ServiceProcess.ServiceController(serviceName);
-            // If service is starting, wait for it to finish
-            if (svc.Status == ServiceControllerStatus.StartPending)
+            StopService(serviceName, timeout, null);
+        }
+
+        public void StopService(string serviceName, TimeSpan timeout, Action<string> log)
+        {
+            using var svc = new System.ServiceProcess.ServiceController(serviceName);
+            var stopwatch = Stopwatch.StartNew();
+            SafeWaitHandle originalProcess = null;
+            uint originalPid = 0;
+            try
             {
-                _ = WaitForStatusChange(svc, ServiceControllerStatus.StartPending, timeout).Result;
+                try
+                {
+                    svc.Refresh();
+                    if (svc.Status == ServiceControllerStatus.Stopped)
+                    {
+                        return;
+                    }
+                    // Like Fleet, accept a nonzero SCM PID in a pending state, but
+                    // retain a handle and verify the service still reports that PID.
+                    // The PID may become zero after a stop is requested.
+                    if (IsTerminationAllowed())
+                    {
+                        try
+                        {
+                            var initial = QueryServiceProcess(svc);
+                            if (CanTerminate(initial))
+                            {
+                                originalProcess = OpenProcess(ProcessTerminate | Synchronize | ProcessQueryLimitedInformation,
+                                    false, initial.ProcessId);
+                                if (originalProcess == null || originalProcess.IsInvalid)
+                                {
+                                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                                }
+                                var confirmed = QueryServiceProcess(svc);
+                                if (confirmed.ServiceType != Win32OwnProcess || confirmed.ProcessId != initial.ProcessId)
+                                {
+                                    originalProcess.Dispose();
+                                    originalProcess = null;
+                                }
+                                else
+                                {
+                                    originalPid = initial.ProcessId;
+                                }
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            originalProcess?.Dispose();
+                            originalProcess = null;
+                            log?.Invoke($"Could not capture process for service {serviceName} before stopping: {e}");
+                        }
+                    }
+                    svc.Refresh();
+                    if (svc.Status == ServiceControllerStatus.Stopped)
+                    {
+                        return;
+                    }
+                    if (svc.Status == ServiceControllerStatus.StartPending)
+                    {
+                        _ = WaitForStatusChange(svc, ServiceControllerStatus.StartPending, timeout).GetAwaiter().GetResult();
+                    }
+                    svc.Refresh();
+                    if (svc.Status != ServiceControllerStatus.Stopped && svc.Status != ServiceControllerStatus.StopPending)
+                    {
+                        // Preserve .NET's handling of dependent services.
+                        svc.Stop();
+                    }
+                    var remaining = timeout - stopwatch.Elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        throw new System.ServiceProcess.TimeoutException();
+                    }
+                    svc.WaitForStatus(ServiceControllerStatus.Stopped, remaining);
+                }
+                catch (Exception stopError)
+                {
+                    log?.Invoke($"Stop of service {serviceName} failed: {stopError}");
+                    try
+                    {
+                        svc.Refresh();
+                        if (svc.Status == ServiceControllerStatus.Stopped)
+                        {
+                            return;
+                        }
+                        if (!IsTerminationAllowed())
+                        {
+                            throw new InvalidOperationException("TerminatePolicy disables service process termination");
+                        }
+                        TerminateServiceProcess(svc, originalProcess, originalPid, log);
+                        svc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                    }
+                    catch (Exception terminationError)
+                    {
+                        // Termination may race with a service exiting on its own.
+                        try
+                        {
+                            svc.Refresh();
+                            if (svc.Status == ServiceControllerStatus.Stopped)
+                            {
+                                return;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            // Preserve the error from termination if status cannot be read.
+                        }
+                        throw new InvalidOperationException($"Failed to stop service {serviceName}: {stopError}", terminationError);
+                    }
+                }
             }
-            if (!(svc.Status == ServiceControllerStatus.Stopped || svc.Status == ServiceControllerStatus.StopPending))
+            finally
             {
-                svc.Stop();
+                originalProcess?.Dispose();
             }
-            svc.WaitForStatus(ServiceControllerStatus.Stopped, timeout);
+        }
+
+        private static bool IsTerminationAllowed()
+        {
+            // Match Fleet: missing/unreadable values default to enabled; only 1 enables it explicitly.
+            try
+            {
+                using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var key = baseKey.OpenSubKey(@"SOFTWARE\Datadog\Datadog Agent");
+                return TerminatePolicyEnabled(key?.GetValue("TerminatePolicy"));
+            }
+            catch (Exception)
+            {
+                // Same default as Fleet when the key cannot be read.
+            }
+            return true;
+        }
+
+        internal static bool TerminatePolicyEnabled(object value)
+        {
+            if (value is int dword) return dword == 1;
+            if (value is long qword) return qword == 1;
+            return true;
+        }
+
+        private const uint ScStatusProcessInfo = 0;
+        private const uint Win32OwnProcess = 0x10;
+        private const uint ProcessTerminate = 0x0001;
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint Synchronize = 0x00100000;
+        private const uint WaitObject0 = 0;
+        private const uint WaitTimeout = 258;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ServiceStatusProcess
+        {
+            public uint ServiceType;
+            public uint CurrentState;
+            public uint ControlsAccepted;
+            public uint Win32ExitCode;
+            public uint ServiceSpecificExitCode;
+            public uint CheckPoint;
+            public uint WaitHint;
+            public uint ProcessId;
+            public uint ServiceFlags;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryServiceStatusEx(SafeHandle serviceHandle, uint infoLevel,
+            out ServiceStatusProcess status, uint bufferSize, out uint bytesNeeded);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeWaitHandle OpenProcess(uint desiredAccess,
+            [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool TerminateProcess(SafeWaitHandle processHandle, uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
+
+        private static ServiceStatusProcess QueryServiceProcess(System.ServiceProcess.ServiceController svc)
+        {
+            if (!QueryServiceStatusEx(svc.ServiceHandle, ScStatusProcessInfo, out var status,
+                (uint)Marshal.SizeOf(typeof(ServiceStatusProcess)), out _))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            return status;
+        }
+
+        internal static bool CanTerminate(uint serviceType, uint processId, uint ownProcessId) =>
+            serviceType == Win32OwnProcess && processId != 0 && processId <= int.MaxValue &&
+            processId != ownProcessId;
+
+        private static bool CanTerminate(ServiceStatusProcess status) =>
+            CanTerminate(status.ServiceType, status.ProcessId, (uint)Process.GetCurrentProcess().Id);
+
+        private static void TerminateServiceProcess(System.ServiceProcess.ServiceController svc, SafeWaitHandle originalProcess, uint pid, Action<string> log)
+        {
+            var status = QueryServiceProcess(svc);
+            if (status.CurrentState == (uint)ServiceControllerStatus.Stopped)
+            {
+                return;
+            }
+            if (status.ServiceType != Win32OwnProcess)
+            {
+                throw new InvalidOperationException($"Service {svc.ServiceName} is not a dedicated user-mode process");
+            }
+
+            // Only terminate a process whose handle was captured and verified before
+            // stopping. SCM may no longer publish a PID in StopPending.
+            if (originalProcess == null || originalProcess.IsInvalid || pid == 0 || pid == (uint)Process.GetCurrentProcess().Id ||
+                (status.ProcessId != 0 && status.ProcessId != pid) ||
+                (status.ProcessId == 0 && status.CurrentState != (uint)ServiceControllerStatus.StopPending))
+            {
+                throw new InvalidOperationException($"Cannot safely terminate service {svc.ServiceName}: PID changed or unavailable");
+            }
+
+            var current = QueryServiceProcess(svc);
+            if (current.CurrentState == (uint)ServiceControllerStatus.Stopped)
+            {
+                return;
+            }
+            if (current.ServiceType != Win32OwnProcess ||
+                (current.ProcessId != 0 && current.ProcessId != pid) ||
+                (current.ProcessId == 0 && current.CurrentState != (uint)ServiceControllerStatus.StopPending))
+            {
+                throw new InvalidOperationException($"Service {svc.ServiceName} changed process during stop");
+            }
+            log?.Invoke($"Terminating service {svc.ServiceName} process {pid}");
+            if (!TerminateProcess(originalProcess, 1))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            var waitResult = WaitForSingleObject(originalProcess, 30000);
+            if (waitResult == WaitTimeout)
+            {
+                throw new System.ServiceProcess.TimeoutException($"Timed out waiting for service {svc.ServiceName} process {pid} to exit");
+            }
+            if (waitResult != WaitObject0)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
         }
 
         /// <summary>
