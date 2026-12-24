@@ -91,7 +91,12 @@ func captureStdout(t *testing.T, f func()) string {
 func runDogstatsdStats(t *testing.T, params *cliParams) (string, error) {
 	t.Helper()
 
+	// These tests cover the core Agent serving DogStatsD. ADP is on by default
+	// on supported hosts, and the command refuses to run when ADP owns
+	// DogStatsD, so turn it off explicitly.
+	t.Setenv("DD_ADP_ENABLED", "")
 	cfg := config.NewMock(t)
+	cfg.SetInTest("data_plane.enabled", false)
 	ipcComp := ipcmock.New(t)
 	ipcComp.NewMockServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/agent/dogstatsd-stats" || r.Method != http.MethodGet {
