@@ -7,9 +7,6 @@ default to "0.0.0-dev").
 
 Version string strategy:
 - Build default version based on release.json values
-- The agent_version parameter, when passed, overrides both AgentVersion and AgentVersionURLSafe
-  so the two stay in sync. Used by callers that compute their own version outside of
-  PACKAGE_VERSION, e.g. host-profiler's nightly/dev-branch build.
 
 x_defs values may reference any of the common variables Python-style format
 placeholders, e.g. {"some/pkg.appVersion": "{agent_version}"}.
@@ -25,7 +22,7 @@ AgentPackageVersion and, on Linux, defaultpaths.defaultInstallPath follow
 
 load("@rules_go//go:def.bzl", "go_binary")
 load("@with_cfg.bzl", "with_cfg")
-load("//bazel/rules/variables:variables.bzl", "compute_version_variables", "standard_to_url_safe")
+load("//bazel/rules/variables:variables.bzl", "compute_version_variables")
 load(
     "//tasks:build_tags.bzl",
     "AIX_EXCLUDED_TAGS",
@@ -54,7 +51,6 @@ _WINDOWS_FIPS_X_DEFS = {"runtime.godebugDefault": "tlsmlkem=0"}
 def dd_agent_go_binary(
         name,
         gotags = None,
-        agent_version = None,
         x_defs = None,
         disable_inlining = False,
         **kwargs):
@@ -71,8 +67,6 @@ def dd_agent_go_binary(
       name: target name
       gotags: Base set of gotags for this binary. COMMON tags are added, and
               per-platform adjustments are made.
-      agent_version: overrides pkg/version.AgentVersion and AgentVersionURLSafe (URL-safe
-                     encoded) instead of deriving them from PACKAGE_VERSION/release.json.
       x_defs: Additional x_defs. The values undergo variable expansion.
       disable_inlining: If True, compile the binary and all of its transitive Go
                         dependencies (including stdlib) with `-l` (`-gcflags=all=-l`)
@@ -80,26 +74,16 @@ def dd_agent_go_binary(
       **kwargs: arguments to be forwarded to go_binary.
     """
     common = compute_version_variables()
-    if agent_version:
-        agent_version_url_safe = standard_to_url_safe(agent_version)
-    else:
-        agent_version = common["agent_version"]
-        agent_version_url_safe = common["agent_version_url_safe"]
-
-    subs = dict(common)
-    subs["agent_version"] = agent_version
-    subs["agent_version_url_safe"] = agent_version_url_safe
-
     all_x_defs = {
         _VERSION_PKG + ".AgentPackageVersion": "$(AGENT_PACKAGE_VERSION)",
         _VERSION_PKG + ".AgentPayloadVersion": common["agent_payload_version"],
-        _VERSION_PKG + ".AgentVersion": agent_version,
-        _VERSION_PKG + ".AgentVersionURLSafe": agent_version_url_safe,
+        _VERSION_PKG + ".AgentVersion": common["agent_version"],
+        _VERSION_PKG + ".AgentVersionURLSafe": common["agent_version_url_safe"],
     }
     if common["full_commit"]:
         all_x_defs[_VERSION_PKG + ".Commit"] = common["commit"]
         all_x_defs[_VERSION_PKG + ".FullCommit"] = common["full_commit"]
-    all_x_defs.update({k: v.format(**subs) for k, v in (x_defs or {}).items()})
+    all_x_defs.update({k: v.format(**common) for k, v in (x_defs or {}).items()})
     linux_x_defs = {_DEFAULTPATHS_PKG + ".defaultInstallPath": "$(INSTALL_DIR)"} | all_x_defs
 
     # cgo must be enabled on Windows to link the .syso resource file produced by win_resource().

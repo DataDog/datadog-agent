@@ -5,15 +5,16 @@
   stage: binary_build
   timeout: 25m
   rules:
+    # Only release and nightly versions are read from agent-version.cache
+    - if: '$DEPLOY_AGENT == "true" || $DDR_WORKFLOW_ID != null'
+      needs:
+        - job: setup_agent_version
+          artifacts: false
     - when: on_success
+  needs: []
   script:
-    # Unlike .bazel:setup_release_flags, always stamp: any pipeline's binary can be published.
-    # PACKAGE_VERSION provides the commit, FORCE_AGENT_VERSION (set by the task) the dev/nightly version.
-    # Both change on every commit, which costs a relink (~10s) but keeps compilation cached.
-    - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
-    - export PACKAGE_VERSION
+    - !reference [.bazel:setup_release_flags]
     - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
-  needs: ["setup_agent_version"]
   artifacts:
     expire_in: 1 day
     paths:

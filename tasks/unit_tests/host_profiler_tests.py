@@ -18,6 +18,28 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
                 {
                     "BUCKET_BRANCH": "dev",
                     "CI_COMMIT_REF_SLUG": "hp-preview-1-0",
+                    "CI_COMMIT_SHA": "09ad4bc1234567890",
+                },
+                clear=True,
+            ),
+            patch.object(host_profiler, "get_current_milestone", return_value="7.81.0"),
+            patch.object(host_profiler, "query_version_cached") as mock_query,
+        ):
+            version = host_profiler._get_profiler_agent_version(Mock())
+
+        mock_query.assert_not_called()
+        self.assertEqual(version, "7.81.0-devel-git.09ad4bc.hp-preview-1-0")
+        # generated version should always be semver compliant (no '_' for example)
+        self.assertTrue(semver.VersionInfo.isvalid(version))
+
+    def test_nightly_version_uses_cached_version(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "BUCKET_BRANCH": "nightly",
+                    "CI_COMMIT_BRANCH": "main",
+                    "DDR_WORKFLOW_ID": "wf-123",
                 },
                 clear=True,
             ),
@@ -25,12 +47,13 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
             patch.object(
                 host_profiler,
                 "query_version_cached",
-                return_value=("7.81.0", "", 356, "09ad4bc", None),
-            ),
+                return_value=("7.81.0", "devel", 356, "09ad4bc", "12345"),
+            ) as mock_query,
         ):
             version = host_profiler._get_profiler_agent_version(Mock())
 
-        # generated version should always be semver compliant (no '_' for example)
+        mock_query.assert_called_once()
+        self.assertEqual(version, "7.81.0-nightly-git.356.09ad4bc")
         self.assertTrue(semver.VersionInfo.isvalid(version))
 
 
@@ -68,7 +91,7 @@ class TestHostProfilerBuild(unittest.TestCase):
 
                 mock_bazel_build.assert_called_once_with(
                     "//cmd/host-profiler:host-profiler",
-                    args=[expected_platform_flag, "--repo_env=FORCE_AGENT_VERSION=7.81.0-devel-git.1.abc.br"],
+                    args=[expected_platform_flag, "--repo_env=PACKAGE_VERSION=7.81.0-devel-git.1.abc.br"],
                     bin_path=bin_path,
                 )
                 self.assertTrue(os.path.exists(os.path.join(tmpdir, "dist", "host-profiler-config.yaml")))

@@ -11,6 +11,7 @@ from tasks.build_tags import get_default_build_tags
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.constants import ALLOWED_REPO_NIGHTLY_BRANCHES
+from tasks.libs.common.git import get_commit_sha
 from tasks.libs.common.go import go_build
 from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags
 from tasks.libs.releasing.json import get_current_milestone
@@ -36,7 +37,8 @@ def _get_profiler_agent_version(ctx):
           DDR_WORKFLOW_ID set + CI_COMMIT_BRANCH == "main" + BUCKET_BRANCH in nightly set
           → "7.79.0-nightly-git.101.89faa04"
       - Dev branch (BUCKET_BRANCH == "dev", covers both branch standalone and devtest):
-          → "7.79.0-devel-git.101.89faa04.<branch_slug>"
+          → "7.79.0-devel-git.89faa04.<branch_slug>"
+          Uses release.json milestone + CI env vars directly so dev builds don't wait on setup_agent_version.
 
     Returns None for stable/beta/release builds and local builds.
     """
@@ -52,15 +54,16 @@ def _get_profiler_agent_version(ctx):
     if not is_nightly and not is_dev:
         return None
 
-    major_version = get_current_milestone().split('.')[0]
-    version, pre, commits, git_sha, _ = query_version_cached(ctx, major_version)
+    milestone = get_current_milestone()
 
     if is_nightly:
+        major_version = milestone.split('.')[0]
+        version, _, commits, git_sha, _ = query_version_cached(ctx, major_version)
         return f"{version}-nightly-git.{commits}.{git_sha}"
 
+    git_sha = os.environ.get("CI_COMMIT_SHA", "")[:7] or get_commit_sha(ctx, short=True)
     branch = os.environ.get("CI_COMMIT_REF_SLUG")
-    pre_label = pre if pre else "devel"
-    return f"{version}-{pre_label}-git.{commits}.{git_sha}.{branch}"
+    return f"{milestone}-devel-git.{git_sha}.{branch}"
 
 
 @task
@@ -90,7 +93,9 @@ def build(ctx, enable_bazel=False, arch=None):
         if target_arch is not None:
             args.append(f"--platforms=//bazel/platforms:linux_{target_arch.bazel_cpu}")
         if profiler_version := _get_profiler_agent_version(ctx):
-            args.append(f"--repo_env=FORCE_AGENT_VERSION={profiler_version}")
+            # Stamp dev builds too, since any pipeline's binary can be published.
+            # This costs a relink (~10s) per commit, compilation stays cached.
+            args.append(f"--repo_env=PACKAGE_VERSION={profiler_version}")
         build_binary_with_bazel("//cmd/host-profiler:host-profiler", args=args, bin_path=BIN_PATH)
     else:
         build_tags = get_default_build_tags(build="host-profiler")
