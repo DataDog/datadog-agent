@@ -2,23 +2,9 @@
 
 Staging-lite has two separate control paths: **Pulumi provisions the infrastructure**, while **staging-lite CLI commands install and upgrade the Agent outside Pulumi**. The CLI reuses saved infrastructure outputs to deploy the Agent and run workloads without a Pulumi update on each iteration.
 
-Read the [intent](intent.md) for the problem and scope, and the [usage](usage.md) for commands. This document describes the prototype across the staging-lite stack. The CLI, catalog, and profiles arrive in dependent PRs after the framework foundations.
+Read the [intent](intent.md) for the problem and scope, and the [usage](usage.md) for commands.
 
-## Components and data flow
-
-```mermaid
-flowchart LR
-    User["Developer or coding agent"] --> Tool["staging-lite"]
-
-    subgraph Environment["Warm, reusable validation environment"]
-        Workloads["Realistic workloads"] --> Agent["Agent under test"]
-        Agent --> Evidence["Observed behavior"]
-    end
-
-    Tool -->|"Deploy candidate"| Agent
-    Tool -->|"Run scenarios"| Workloads
-    Evidence -->|"Validation results"| User
-```
+## Command interface
 
 The public entry point is `dda experimental -- staging-lite`.
 
@@ -54,7 +40,7 @@ The CLI supports three artifact paths:
 | Local image | The CLI transfers the image and imports it into the kind nodes | Source revision, image identity, and architecture |
 | File overlay | The CLI copies selected files to the VM, builds over a base image, and imports the result | Base image plus the hashes and build provenance of the overlaid files |
 
-An overlay without `--overlay-base` uses a main nightly pinned to its commit as the base image. The Cluster Agent has a separate image selection and should also be pinned when its behavior matters. The current CLI accepts image tags rather than digest-form image references.
+An overlay without `--overlay-base` uses a main nightly pinned to its commit as the base image. The automatic local build covers the node Agent only. The Cluster Agent uses a separate registry image selected with `--cluster-agent-image`; building and side-loading it from the checkout is a follow-up. Pin a published Cluster Agent candidate when its behavior matters. The current CLI accepts image tags rather than digest-form image references.
 
 The Helm installer (`test/e2e-framework/testing/installers/kubernetes/helm`) and Operator installer (`test/e2e-framework/testing/installers/kubernetes/operator`) operate on the same typed environment. Helm accepts values overrides; Operator accepts a `DatadogAgent` overlay and reconciles the Agent through the operator. Switching installer removes the other installation because the node Agents would compete for the same host ports. Profiles can select Operator automatically. The built-in historical regression scenarios use Helm.
 
@@ -64,7 +50,7 @@ Both installation paths configure supported Agent payloads for fakeintake. With 
 
 Workloads represent realistic data sources observed by the Datadog Agent: application traces, DogStatsD clients, container logs, integration services, and node-pressure conditions. Their protocols, data shapes, and lifecycle events are modeled on conditions observed in staging.
 
-The embedded [workload catalog at `test/e2e-framework/cmd/staging-lite/workloads`](https://github.com/DataDog/datadog-agent/pull/62109/files) keeps an entry's description, evidence definition, and Kubernetes manifests together. An optional build context produces an image on the VM; its content determines the workload image tag. Each catalog workload has its own namespace and can remain running across Agent redeployments.
+The embedded <<<repo("test/e2e-framework/cmd/staging-lite/workloads", "workload catalog")>>> keeps an entry's description, evidence definition, and Kubernetes manifests together. An optional build context produces an image on the VM; its content determines the workload image tag. Each catalog workload has its own namespace and can remain running across Agent redeployments.
 
 Payload evidence can require metrics with identifying tags, a trace service, or a log service. `workload check` clears fakeintake by default and waits for evidence to arrive again. This separates fresh observations from payloads left by a previous build, while requiring exclusive coordination with other users of that intake.
 
@@ -74,8 +60,7 @@ The built-in loops serve different assertions:
 - `iterate` deploys the selected artifact and then runs churn.
 - `repro` runs past incident scenarios with their reproduction conditions.
 - `workload up|check|down` manages selected catalog workloads.
-- `oom-experiment` compares two Agent configurations under a controlled workload mix and reports where
-  OOM kills go. It provides measurements for interpretation rather than an automatic verdict.
+- `oom-experiment` compares two Agent configurations under a controlled workload mix and reports where OOM kills go. It provides measurements for interpretation rather than an automatic verdict.
 
 OOM checks read Kubernetes container state, because an Agent cannot reliably report its own death. The pressure workload and the experiment must account for the VM's shared control plane and intake. A changed pod mix or an incomplete observation window limits the comparison.
 
