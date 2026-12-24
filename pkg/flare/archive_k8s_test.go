@@ -8,12 +8,14 @@
 package flare
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet/mock"
 )
@@ -31,4 +33,29 @@ func TestGetKubeletConfig(t *testing.T) {
 	data, err := getKubeletConfig()
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"kubeletconfig":{"staticPodURL":"********","staticPodURLHeader":{"Proxy-Authorization":["********"]}}}`, string(data))
+}
+
+// A Cluster Checks Runner has no local Kubelet: the flare must not try to reach one,
+// which would only log "Impossible to reach Kubelet through HTTPS".
+func TestKubeletFilesSkippedOnCLCRunner(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("clc_runner_enabled", true)
+	cfg.SetInTest("config_providers", []map[string]interface{}{{"name": "clusterchecks"}})
+
+	getKubeUtil = func() (kubelet.KubeUtilInterface, error) {
+		t.Error("the flare must not create a kubelet client on a Cluster Checks Runner")
+		return nil, errors.New("unexpected kubelet client creation")
+	}
+	t.Cleanup(func() { getKubeUtil = kubelet.GetKubeUtil })
+
+	for name, getFile := range map[string]func() ([]byte, error){
+		"kubelet_config.yaml": getKubeletConfig,
+		"kubelet_pods.yaml":   getKubeletPods,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := getFile()
+			require.NoError(t, err)
+			assert.Nil(t, data)
+		})
+	}
 }
