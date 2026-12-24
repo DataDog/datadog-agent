@@ -12,41 +12,30 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-func TestKubeCacheHits(t *testing.T) {
-	uid := "123-456-789"
-	resourceVersion := "123"
-	newResourceVersion := "321"
-	// we do not have the resource, therefore we do not skip this resource.
-	skip := SkipKubernetesResource(types.UID(uid), resourceVersion, K8sPod)
-	assert.False(t, skip)
-
-	// we have the resource, therefore we skip this resource.
-	skip = SkipKubernetesResource(types.UID(uid), resourceVersion, K8sPod)
-	assert.True(t, skip)
-
-	// we have the resource but the version has changed. therefore we do not skip this resource.
-	skip = SkipKubernetesResource(types.UID(uid), newResourceVersion, K8sPod)
-	assert.False(t, skip)
-}
-
-// TestKubeManifestCache checks that the cache of the dedicated manifest pipeline is independent of the existing one,
-// records a version only when the pipeline sets it, and keeps entries per resource for the cluster and the kube-system
-// namespace, which share their UID.
-func TestKubeManifestCache(t *testing.T) {
+// TestManifestSent checks that only recorded versions count as sent, and that the entries are per resource, because the
+// cluster and the kube-system namespace share a UID.
+func TestManifestSent(t *testing.T) {
 	KubernetesResourceCache.Flush()
-	KubernetesManifestCache().Flush()
 	uid := types.UID("kube-system-uid")
 
-	got := []bool{
-		SkipKubernetesResource(uid, "1", K8sNamespace),
-		IsManifestSent("namespaces", uid, "1"),
-		IsManifestSent("namespaces", uid, "1"),
-	}
+	got := []bool{IsManifestSent("namespaces", uid, "1")}
 	SetManifestSent("namespaces", uid, "1")
 	got = append(got,
-		IsManifestSent("clusters", uid, "1"),
 		IsManifestSent("namespaces", uid, "1"),
+		IsManifestSent("clusters.virtual.datadoghq.com", uid, "1"),
 		IsManifestSent("namespaces", uid, "2"),
 	)
-	assert.Equal(t, []bool{false, false, false, false, true, false}, got)
+	assert.Equal(t, []bool{false, true, false, false}, got)
+}
+
+func TestSkipKubernetesResource(t *testing.T) {
+	KubernetesResourceCache.Flush()
+	uid := types.UID("123-456-789")
+
+	got := []bool{
+		SkipKubernetesResource(uid, "123", ECSTask),
+		SkipKubernetesResource(uid, "123", ECSTask),
+		SkipKubernetesResource(uid, "321", ECSTask),
+	}
+	assert.Equal(t, []bool{false, true, false}, got)
 }

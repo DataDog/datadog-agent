@@ -8,125 +8,110 @@
 package registry
 
 import (
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/orchestrator"
-	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
 
-// resource returns a registry entry. The payload type, group, resource name and version identify the kind;
-// orchestrator.K8sCR marks a custom resource. Options add the rest: the watch, the processor, the selection and the
-// payload. An entry without a processor only has a manifest.
-func resource(nodeType pkgorchestratormodel.NodeType, group, name, version string, options ...resourceOption) Resource {
-	r := Resource{Group: group, Versions: []string{version}, Resource: name, NodeType: nodeType}
-	// Discovery sets the kind of custom resources.
-	if nodeType != orchestrator.K8sCR {
-		r.Kind = nodeType.String()
-	}
-	for _, option := range options {
-		option(&r)
+const (
+	// HelmReleaseLabelSelector selects the ConfigMaps that Helm stores its releases in.
+	HelmReleaseLabelSelector = "owner=helm"
+	// NonHelmReleaseLabelSelector excludes the ConfigMaps that Helm stores its releases in.
+	NonHelmReleaseLabelSelector = "owner!=helm"
+)
+
+type option func(*Resource)
+
+func resource(group, name, version string, options ...option) Resource {
+	r := Resource{Group: group, Resource: name, Versions: []string{version}}
+	for _, o := range options {
+		o(&r)
 	}
 	return r
 }
 
-// defaultMaximumCRDQuota is the maximum number of resources of a custom resource collector.
-const defaultMaximumCRDQuota = 10000
+func enabledBy(enabled func() bool) option { return func(r *Resource) { r.Enabled = enabled } }
 
-// resourceOption sets an optional field of an entry.
-type resourceOption func(*Resource)
-
-// withHandlers processes the resource with handlers that only need the tagger, which most resources use.
-func withHandlers[H processors.Handlers](newHandlers func(tagger.Component) H) resourceOption {
-	return withHandlerFunc(func(d Dependencies, _ string) processors.Handlers { return newHandlers(d.Tagger) })
+func withVersions(versions ...string) option {
+	return func(r *Resource) { r.Versions = append(r.Versions, versions...) }
 }
 
-// withPlainHandlers processes the resource with handlers that need no dependency.
-func withPlainHandlers[H processors.Handlers](newHandlers func() H) resourceOption {
-	return withHandlerFunc(func(Dependencies, string) processors.Handlers { return newHandlers() })
-}
+func named(name string) option { return func(r *Resource) { r.Name = name } }
 
-// withHandlerFunc processes the resource with handlers, one resource at a time.
-func withHandlerFunc(newHandlers func(d Dependencies, version string) processors.Handlers) resourceOption {
+func addedWith(name string) option { return func(r *Resource) { r.AddedWith = name } }
+
+// withCRDs collects a custom resource where the CRDs are collected, so that only one of several check configurations
+// does.
+func withCRDs(enabled func() bool) option {
 	return func(r *Resource) {
-		r.NewProcessor = func(d Dependencies, version string) processors.ListProcessor {
-			return processors.NewHandlerListProcessor(newHandlers(d, version))
-		}
+		r.Enabled = enabled
+		r.AddedWith = CRDCollector
 	}
 }
 
-// withCustomProcessor processes the whole list with a processor that needs no dependency.
-func withCustomProcessor[P processors.ListProcessor](newProcessor func() P) resourceOption {
-	return func(r *Resource) {
-		r.NewProcessor = func(Dependencies, string) processors.ListProcessor { return newProcessor() }
-	}
+func withVersionedTags() option { return func(r *Resource) { r.VersionedTags = true } }
+
+func metadataOnly() option { return func(r *Resource) { r.Watch.MetadataOnly = true } }
+
+func withLabelSelector(selector string) option {
+	return func(r *Resource) { r.Watch.LabelSelector = selector }
 }
 
-func withInformer(informer InformerFunc) resourceOption {
-	return func(r *Resource) { r.Watch.Informer = informer }
+func withNodeName(nodeName func(*unstructured.Unstructured) string) option {
+	return func(r *Resource) { r.Hook.NodeName = nodeName }
 }
 
-// withEventSource replaces the informer with a source of events, for a resource that is not stored.
-func withEventSource(source EventSourceFunc) resourceOption {
-	return func(r *Resource) { r.Watch.EventSource = source }
+func withMaxMessageBytes(key string) option {
+	return func(r *Resource) { r.MaxMessageBytes = pkgconfigsetup.Datadog().GetInt(key) }
 }
 
-// derivedFrom builds the resource of a kind from another one in the dedicated manifest pipeline, like the cluster from
-// the nodes.
-func derivedFrom(kind, group, version, resource string) resourceOption {
+func derivedFrom(kind, group, version, resource string) option {
 	return func(r *Resource) {
 		r.Kind = kind
 		r.DerivedFrom = &schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
 	}
 }
 
-// withDeletions reports the deletions of the resource from a source instead of its informer.
-func withDeletions(source EventSourceFunc) resourceOption {
+func setting(key string) func() bool {
+	return func() bool { return pkgconfigsetup.Datadog().GetBool(key) }
+}
+
+// never is the default selection of the resources that the check only collects when its configuration lists them.
+func never() bool { return false }
+
+var ootbEnabled = setting("orchestrator_explorer.custom_resources.ootb.enabled")
+
+func ootbSetting(key string) func() bool {
+	return func() bool { return ootbEnabled() && pkgconfigsetup.Datadog().GetBool(key) }
+}
+
+var (
+	gatewayAPIEnabled         = ootbSetting("orchestrator_explorer.custom_resources.ootb.gateway_api")
+	serviceMeshEnabled        = ootbSetting("orchestrator_explorer.custom_resources.ootb.service_mesh")
+	ingressControllersEnabled = ootbSetting("orchestrator_explorer.custom_resources.ootb.ingress_controllers")
+)
+
+func withFieldSelector(selector string) option {
+	return func(r *Resource) { r.Watch.FieldSelector = selector }
+}
+
+func withDeletionWatch() option { return func(r *Resource) { r.Watch.WatchDeletions = true } }
+
+var helmReleasesEnabled = setting("orchestrator_explorer.helm_releases.configmaps.enabled")
+
+// withoutHelmReleases leaves out the Helm release ConfigMaps when they have their own entry, with their data.
+func withoutHelmReleases() option {
 	return func(r *Resource) {
-		r.Watch.Deletions = source
-		r.IgnoreDeletions = true
+		if helmReleasesEnabled() {
+			r.Watch.LabelSelector = NonHelmReleaseLabelSelector
+		}
 	}
 }
 
-// watching sets the API resource that the collector watches instead of its own.
-func watching(group, version, resource string) resourceOption {
-	return func(r *Resource) {
-		r.Watch.GVR = &schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
-	}
-}
+func objectName(obj *unstructured.Unstructured) string { return obj.GetName() }
 
-// enabledBy sets the function that reports whether the resource is collected by default.
-func enabledBy(enabled func() bool) resourceOption {
-	return func(r *Resource) { r.Enabled = enabled }
-}
-
-// addedWith sets the collector that brings this one.
-func addedWith(collector string) resourceOption {
-	return func(r *Resource) { r.AddedWith = collector }
-}
-
-// withExtraVersions adds older versions, each collected by its own collector.
-func withExtraVersions(versions ...string) resourceOption {
-	return func(r *Resource) { r.Versions = append(r.Versions, versions...) }
-}
-
-func manifestOnly() resourceOption {
-	return func(r *Resource) { r.ManifestOnly = true }
-}
-
-func withoutDeletions() resourceOption {
-	return func(r *Resource) { r.IgnoreDeletions = true }
-}
-
-func withoutManifestBuffer() resourceOption {
-	return func(r *Resource) { r.IgnoreManifestBuffer = true }
-}
-
-func withMaxMessageBytes(key string) resourceOption {
-	return func(r *Resource) {
-		maxMessageBytes := pkgconfigsetup.Datadog().GetInt(key)
-		r.MaxMessageBytes = &maxMessageBytes
-	}
+func podNodeName(obj *unstructured.Unstructured) string {
+	nodeName, _, _ := unstructured.NestedString(obj.Object, "spec", "nodeName")
+	return nodeName
 }

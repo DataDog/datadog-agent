@@ -1209,10 +1209,10 @@ func (c *Client) GetOrchestratorResources(filter *PayloadFilter) ([]*aggregator.
 	return orchs, nil
 }
 
-// GetOrchestratorResourcesPayloadAPIKeys fetches fakeintake on `/api/v2/orch` endpoint and returns
-// the API keys of the received orchestrator payloads
-func (c *Client) GetOrchestratorResourcesPayloadAPIKeys() ([]string, error) {
-	payloads, err := c.getFakePayloads(orchestratorEndpoint)
+// GetOrchestratorManifestsPayloadAPIKeys fetches fakeintake on `/api/v2/orchmanif` endpoint and returns
+// the API keys of the received orchestrator manifest payloads
+func (c *Client) GetOrchestratorManifestsPayloadAPIKeys() ([]string, error) {
+	payloads, err := c.getFakePayloads(orchestratorManifestEndpoint)
 	if err != nil {
 		return nil, err
 	}

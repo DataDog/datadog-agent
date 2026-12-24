@@ -5,164 +5,79 @@
 
 //go:build kubeapiserver
 
-// Package registry lists the Kubernetes resources that the orchestrator check collects, and how to watch and process
-// them.
+// Package registry lists the Kubernetes resources that the orchestrator check collects. An entry says which resource
+// it is, when the check collects it and how to watch it. Every entry is collected the same way: as unstructured
+// objects, whose manifests the check sends.
 package registry
 
 import (
-	"math"
-
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/tools/cache"
-
-	"github.com/DataDog/datadog-agent/comp/core/config"
-	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/orchestrator"
-	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
 
-// Resource is an entry of the registry. It describes one kind, for every version that the check collects: what it is,
-// how its collector watches and processes it, when the check collects it, and what the collector sends.
+// CRDCollector is the name of the collector of the CRDs, which the custom resources come with.
+const CRDCollector = "customresourcedefinitions"
+
+// Resource is an entry of the registry.
 type Resource struct {
 	// Group is the API group.
 	Group string
-	// Versions are the API versions, preferred first: each built-in version gets a collector, and a custom resource
-	// uses the first version that the API server serves.
-	Versions []string
-	// Resource is the collector name, which is also the API resource name unless the watch sets another one. For a
-	// custom resource, an empty name selects every resource of the group.
+	// Resource is the API resource. An empty resource selects every resource of the group.
 	Resource string
-	// Kind is the resource kind. Discovery sets the kind of custom resources.
-	Kind string
-	// ClusterScoped reports whether the watched resource is cluster-scoped. Discovery sets it.
-	ClusterScoped bool
-	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
-	NodeType pkgorchestratormodel.NodeType
+	// Versions are the API versions, preferred first. The check collects the first one that the API server serves.
+	Versions []string
+	// Name is the collector name, when it differs from the resource, like for a second watch of the same resource.
+	Name string
 
-	// Watch is how the collector receives the resources.
-	Watch Watch
-	// NewProcessor creates the processor of a version. Nil processes the resource as an unstructured object, which only
-	// has a manifest.
-	NewProcessor func(d Dependencies, version string) processors.ListProcessor
-
-	// Enabled reports whether the resource is collected when the check configuration does not select collectors. Nil
+	// Enabled reports whether the check collects the resource when its configuration does not list collectors. Nil
 	// means always.
 	Enabled func() bool
-	// AddedWith, when set, is the collector that brings this one: the check that collects it also collects this one,
-	// when it is enabled, like the terminated pods with the pods.
+	// AddedWith is the collector whose selection also selects this one, when it is enabled.
 	AddedWith string
+	// MaxMessageBytes is the payload size budget of the resource. Zero uses orchestrator_explorer.max_message_bytes.
+	MaxMessageBytes int
 
-	// IgnoreDeletions disables the collection of deleted resources from the informer.
-	IgnoreDeletions bool
-	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
-	IgnoreManifestBuffer bool
-	// MaxMessageBytes, when set, is the message size budget of the resource, instead of
-	// orchestrator_explorer.max_message_bytes.
-	MaxMessageBytes *int
-	// ManifestOnly marks a resource that has a processor but no structured metadata payload.
-	ManifestOnly bool
-	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
-	MaxCount *int
+	// VersionedTags marks a resource whose manifests get a new version when only their tags change, so that the new tags
+	// are sent at once.
+	VersionedTags bool
+
+	// Watch is how the check watches the resource.
+	Watch Watch
+	// Hook adjusts the manifests of the resource.
+	Hook Hook
 	// DerivedFrom is set for a resource that no API serves, which the check computes from another one, like the
-	// cluster from the nodes. Kind is then the kind of the derived resource.
+	// cluster from the nodes. Kind is then its kind; discovery gives the kind of the others.
 	DerivedFrom *schema.GroupVersionResource
+	Kind        string
 }
 
-// Watch is how a collector receives the resources of a kind: from an informer, which stores them, or from an event
-// source, which only reports their events.
+// Watch is how the check watches a resource.
 type Watch struct {
-	// GVR, when set, is the API resource that the collector watches instead of its own, like the nodes for the cluster.
-	// Discovery supports the collector when the API server serves that resource.
-	GVR *schema.GroupVersionResource
-	// Informer returns the informer that stores the resources. Nil uses the typed informer factory for a resource with
-	// a processor, and the dynamic informer factory for an unstructured resource.
-	Informer InformerFunc
-	// EventSource, when set, replaces the informer for a resource that is not stored: the collector lists nothing, and
-	// the collector bundle handles the events that the source reports.
-	EventSource EventSourceFunc
-	// Deletions, when set, reports the deletions instead of the informer, whose selector also reports the objects that
-	// leave it, like the pods that get scheduled. The existing pipeline then takes them from the event source of another
-	// entry.
-	Deletions EventSourceFunc
+	// MetadataOnly watches only the metadata of the objects, for resources whose content is sensitive.
+	MetadataOnly bool
+	// LabelSelector and FieldSelector limit the watched objects.
+	LabelSelector string
+	FieldSelector string
+	// WatchDeletions takes the deletions from a watch of every object instead of the informer, whose selector also
+	// reports the objects that leave it, like the pods that get scheduled.
+	WatchDeletions bool
 }
 
-// Dependencies are the components that the processors use.
-type Dependencies struct {
-	Config config.Component
-	Store  workloadmeta.Component
-	Tagger tagger.Component
+// Hook adjusts the manifests of a resource. It never adds tags or fields.
+type Hook struct {
+	// NodeName returns the node of an object, which its manifest reports.
+	NodeName func(obj *unstructured.Unstructured) string
 }
 
-// InformerFunc returns the informer that watches a resource.
-type InformerFunc func(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error)
-
-// EventSourceFunc returns the event source of a resource.
-type EventSourceFunc func(rcfg *collectors.CollectorRunConfig) sources.EventSource
-
-// IsCustomResource reports whether the entry is a custom resource, selected through API discovery.
-func (r Resource) IsCustomResource() bool {
-	return r.NodeType == orchestrator.K8sCR
-}
-
-// Processing is how a pipeline processes a version of a resource.
-type Processing struct {
-	Processor processors.ListProcessor
-	// IsMetadataProducer reports whether the processor sends a structured metadata payload.
-	IsMetadataProducer bool
-}
-
-// LegacyProcessing returns how the existing pipeline processes a version of the resource. A resource without a
-// processor uses the custom resource handlers: custom resources keep their payload envelope, and other resources are
-// generic.
-func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
-	if r.NewProcessor != nil {
-		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
+// CollectorName returns the name that the check configuration selects the resource by.
+func (r Resource) CollectorName() string {
+	if r.Name != "" {
+		return r.Name
 	}
-	return Processing{Processor: processors.NewHandlerListProcessor(k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource()))}
+	return r.Resource
 }
 
-// NewInformer returns the informer that watches a version of the resource.
-func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
-	switch {
-	case r.Watch.Informer != nil:
-		return r.Watch.Informer(f, gvr)
-	case r.NewProcessor == nil:
-		return dynamicInformer(f, gvr, r.ClusterScoped)
-	default:
-		return typedInformer(f, gvr)
-	}
-}
-
-// GVR returns the group, version and API resource that a version of the resource watches.
-func (r Resource) GVR(version string) schema.GroupVersionResource {
-	if r.Watch.GVR != nil {
-		return *r.Watch.GVR
-	}
-	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: r.Resource}
-}
-
-// Lookup returns the entry of a collector name in a group.
-func Lookup(group, name string) (Resource, bool) {
-	for _, r := range resourceRegistry() {
-		if r.Group == group && r.Resource == name {
-			return r, true
-		}
-	}
-	return Resource{}, false
-}
-
-// Stored reports whether the source of the resource stores it: an informer stores it, an event source does not.
-func (r Resource) Stored() bool {
-	return r.Watch.EventSource == nil
-}
-
-// IsEnabled reports whether the resource is collected when the check configuration does not select collectors.
+// IsEnabled reports whether the check collects the resource when its configuration does not list collectors.
 func (r Resource) IsEnabled() bool {
 	return r.Enabled == nil || r.Enabled()
 }
@@ -172,25 +87,17 @@ func Resources() []Resource {
 	return resourceRegistry()
 }
 
-// CustomResource returns the entry of a custom resource that API discovery selected. Its collector lists at most
-// orchestrator_explorer.custom_resources.max_count resources.
-func CustomResource(name, groupVersion, kind string) (Resource, error) {
-	gv, err := schema.ParseGroupVersion(groupVersion)
-	if err != nil {
-		return Resource{}, err
+// Lookup returns the entry of a collector name in a group.
+func Lookup(group, name string) (Resource, bool) {
+	for _, r := range resourceRegistry() {
+		if r.Group == group && r.CollectorName() == name {
+			return r, true
+		}
 	}
-	maxCount := maximumCRDQuota()
-	r := resource(orchestrator.K8sCR, gv.Group, name, gv.Version, enabledBy(never), withoutManifestBuffer())
-	r.Kind = kind
-	r.MaxCount = &maxCount
-	return r, nil
+	return Resource{}, false
 }
 
-// maximumCRDQuota returns the user-set max_count, capped at defaultMaximumCRDQuota.
-// bypass_hard_limit removes every count limit, so max_count is ignored.
-func maximumCRDQuota() int {
-	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.bypass_hard_limit") {
-		return math.MaxInt
-	}
-	return min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota)
+// Unlisted returns the entry of a resource that the check configuration lists but the registry does not.
+func Unlisted(group, name, version string) Resource {
+	return resource(group, name, version, enabledBy(never))
 }

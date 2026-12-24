@@ -11,8 +11,6 @@ package orchestrator
 import (
 	"context"
 	"embed"
-	"encoding/json"
-	"expvar"
 	"fmt"
 	"io"
 
@@ -21,7 +19,6 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
-	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
@@ -32,10 +29,9 @@ import (
 )
 
 type stats struct {
-	orchestrator.CheckStats
-	NodeType  string
-	TotalHits int64
-	TotalMiss int64
+	Resource  string
+	CacheHits int
+	CacheMiss int
 }
 
 // GetStatus returns status info for the orchestrator explorer.
@@ -79,7 +75,6 @@ func GetStatus(ctx context.Context, apiCl kubernetes.Interface) map[string]inter
 	status["OrchestratorEndpoints"] = endpoints
 	setCacheInformationDCAMode(status)
 	setCollectionIsWorkingDCAMode(status)
-	setManifestBufferInformationDCAMode(status)
 	setSkippedResourcesInformationDCAMode(status)
 
 	// rewriting DCA Mode in case we are running in cluster check mode.
@@ -108,44 +103,17 @@ func GetStatus(ctx context.Context, apiCl kubernetes.Interface) map[string]inter
 		status["ContainerScrubbing"] = "Container scrubbing: enabled"
 	}
 
-	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.manifest_collection.enabled") {
-		status["ManifestCollection"] = "Manifest collection: enabled"
-	}
-
 	return status
 }
 
 func setCacheInformationDCAMode(status map[string]interface{}) {
-
-	// get cache size
 	status["CacheNumber"] = orchestrator.KubernetesResourceCache.ItemCount()
 
-	// get cache hits
-	cacheHitsJSON := []byte(expvar.Get("orchestrator-cache").String())
-	cacheHits := make(map[string]int64)
-	json.Unmarshal(cacheHitsJSON, &cacheHits) //nolint:errcheck
-	status["CacheHits"] = cacheHits
-
-	// get cache Miss
-	cacheMissJSON := []byte(expvar.Get("orchestrator-sends").String())
-	cacheMiss := make(map[string]int64)
-	json.Unmarshal(cacheMissJSON, &cacheMiss) //nolint:errcheck
-	status["CacheMiss"] = cacheMiss
+	// The check records the last run of each resource.
 	cacheStats := make(map[string]stats)
-
-	// get cache efficiency
-	for _, node := range pkgorchestratormodel.NodeTypes() {
-		if value, found := orchestrator.KubernetesResourceCache.Get(orchestrator.BuildStatsKey(node)); found {
-			orcStats := value.(orchestrator.CheckStats)
-			totalMiss := cacheMiss[orcStats.String()]
-			totalHit := cacheHits[orcStats.String()]
-			s := stats{
-				CheckStats: orcStats,
-				NodeType:   orcStats.String(),
-				TotalHits:  totalHit,
-				TotalMiss:  totalMiss,
-			}
-			cacheStats[node.String()+"sStats"] = s
+	for _, s := range orchestrator.Stats() {
+		if s.LastRun != nil {
+			cacheStats[s.Resource] = stats{Resource: s.Resource, CacheHits: s.LastRun.CacheHits, CacheMiss: s.LastRun.CacheMiss}
 		}
 	}
 	status["CacheInformation"] = cacheStats
@@ -189,33 +157,14 @@ func setCollectionIsWorkingDCAMode(status map[string]interface{}) {
 
 }
 
-func setManifestBufferInformationDCAMode(status map[string]interface{}) {
-	manifestBufferJSON := []byte(expvar.Get("orchestrator-manifest-buffer").String())
-	manifestBuffer := make(map[string]int64)
-	json.Unmarshal(manifestBufferJSON, &manifestBuffer) //nolint:errcheck
-	status["ManifestsFlushedLastTime"] = manifestBuffer["ManifestsFlushedLastTime"]
-	status["BufferFlushed"] = manifestBuffer["BufferFlushed"]
-	delete(manifestBuffer, "ManifestsFlushedLastTime")
-	delete(manifestBuffer, "BufferFlushed")
-	status["ManifestBuffer"] = manifestBuffer
-
-}
-
 func setSkippedResourcesInformationDCAMode(status map[string]interface{}) {
-	skippedResourcesJSON := []byte(expvar.Get("orchestrator-skipped-resources").String())
-	skippedResources := make(map[string]string)
-	err := json.Unmarshal(skippedResourcesJSON, &skippedResources)
-	if err != nil {
-		return
-	}
-
-	skippedResourcesFiltered := make(map[string]string)
-	for informerName, reason := range skippedResources {
-		if reason != "" {
-			skippedResourcesFiltered[informerName] = reason
+	skipped := make(map[string]string)
+	for _, s := range orchestrator.Stats() {
+		if s.SkippedReason != "" {
+			skipped[s.Resource] = s.SkippedReason
 		}
 	}
-	status["SkippedResources"] = skippedResourcesFiltered
+	status["SkippedResources"] = skipped
 }
 
 // Provider provides the functionality to populate the status output

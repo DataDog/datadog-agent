@@ -43,14 +43,14 @@ func (suite *k8sSuite) TestZzzClusterAgentAPIKeyRefresh() {
 		),
 	)
 
-	// verify that the old API key exists in the orchestrator resources payloads
+	// verify that the old API key exists in the orchestrator manifest payloads
 	suite.eventuallyHasExpectedAPIKey(apiKeyOld)
 
 	// update the secret with a new API key and agent will refresh it
 	apiKeyNew := "123456abcdefghijklmnopqrstuvwxyz"
 	suite.applySecret(namespace, secretName, map[string][]byte{"apikey": []byte(apiKeyNew)})
 
-	// verify that the new API key exists in the orchestrator resources payloads
+	// verify that the new API key exists in the orchestrator manifest payloads
 	suite.eventuallyHasExpectedAPIKey(apiKeyNew)
 }
 
@@ -87,10 +87,10 @@ func (suite *k8sSuite) applySecret(namespace, name string, secretData map[string
 	require.NoError(suite.T(), err)
 }
 
-// eventuallyHasExpectedAPIKey checks if the API key is present in the orchestrator resources payloads.
+// eventuallyHasExpectedAPIKey checks if the API key is present in the orchestrator manifest payloads.
 func (suite *k8sSuite) eventuallyHasExpectedAPIKey(apiKey string) {
 	hasKey := func() bool {
-		keys, err := suite.Env().FakeIntake.Client().GetOrchestratorResourcesPayloadAPIKeys()
+		keys, err := suite.Env().FakeIntake.Client().GetOrchestratorManifestsPayloadAPIKeys()
 		if err != nil {
 			return false
 		}

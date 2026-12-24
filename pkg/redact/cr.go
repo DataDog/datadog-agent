@@ -111,6 +111,29 @@ func ScrubUnstructured(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	ScrubCRManifest(r, scrubber)
 }
 
+// ScrubManifest scrubs the manifest of any resource. Every field is scrubbed, except in the kinds known to hold
+// credentials only in their metadata and pod templates, where that would redact references like secretName.
+func ScrubManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	switch r.GroupVersionKind().GroupKind().String() {
+	case "ConfigMap", "LimitRange", "Namespace", "Node", "PersistentVolume", "PersistentVolumeClaim", "Pod", "Service", "ServiceAccount",
+		"DaemonSet.apps", "Deployment.apps", "ReplicaSet.apps", "StatefulSet.apps",
+		"CronJob.batch", "Job.batch",
+		"HorizontalPodAutoscaler.autoscaling", "VerticalPodAutoscaler.autoscaling.k8s.io",
+		"ClusterRole.rbac.authorization.k8s.io", "ClusterRoleBinding.rbac.authorization.k8s.io",
+		"Role.rbac.authorization.k8s.io", "RoleBinding.rbac.authorization.k8s.io",
+		"MutatingWebhookConfiguration.admissionregistration.k8s.io", "ValidatingWebhookConfiguration.admissionregistration.k8s.io",
+		"CustomResourceDefinition.apiextensions.k8s.io",
+		"EndpointSlice.discovery.k8s.io",
+		"Ingress.networking.k8s.io", "NetworkPolicy.networking.k8s.io",
+		"PodDisruptionBudget.policy",
+		"StorageClass.storage.k8s.io":
+		scrubUnstructuredMetadata(r, scrubber)
+		scrubUnstructuredPodSpec(r, scrubber)
+	default:
+		ScrubUnstructured(r, scrubber)
+	}
+}
+
 func scrubUnstructuredMetadata(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	if annotations := r.GetAnnotations(); len(annotations) > 0 {
 		RemoveSensitiveAnnotationsAndLabels(annotations, nil)

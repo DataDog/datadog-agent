@@ -8,87 +8,65 @@
 package registry
 
 import (
-	"fmt"
+	"slices"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
-
-	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/scheme"
 )
 
-// TestResourceEntries fails when an entry breaks an assumption of the collectors or of the collector bundle, which
-// would otherwise skip or misread the entry without an error.
-func TestResourceEntries(t *testing.T) {
-	// addedWith maps each built-in collector to the collector that brings it, if any.
-	addedWith := make(map[string]string)
+func TestResources(t *testing.T) {
+	names := map[string]struct{}{}
 	for _, r := range Resources() {
-		if !r.IsCustomResource() {
-			addedWith[r.Resource] = r.AddedWith
-		}
-	}
+		name := r.Group + "/" + r.CollectorName()
+		_, duplicate := names[name]
+		assert.False(t, duplicate, "%s is listed twice", name)
+		names[name] = struct{}{}
 
-	var errs []string
-	for _, r := range Resources() {
-		name := r.Group + "/" + r.Resource
+		assert.NotEmpty(t, r.Versions, name)
 		if r.AddedWith != "" {
-			// The collector bundle only adds the collectors that come with a selected one, not with another companion.
-			if base, found := addedWith[r.AddedWith]; !found {
-				errs = append(errs, fmt.Sprintf("%s comes with %s, which is not a built-in collector", name, r.AddedWith))
-			} else if base != "" {
-				errs = append(errs, fmt.Sprintf("%s comes with %s, which itself comes with %s", name, r.AddedWith, base))
-			}
+			found := slices.ContainsFunc(Resources(), func(other Resource) bool { return other.CollectorName() == r.AddedWith })
+			assert.True(t, found, "%s is added with an unknown collector %s", name, r.AddedWith)
 		}
-		// GVR returns the watched resource whatever the version.
-		if r.Watch.GVR != nil && len(r.Versions) > 1 {
-			errs = append(errs, fmt.Sprintf("%s watches %s for each of its versions %v", name, r.Watch.GVR, r.Versions))
+		if r.DerivedFrom != nil {
+			assert.NotEmpty(t, r.Kind, name)
+			_, found := Lookup(r.DerivedFrom.Group, r.DerivedFrom.Resource)
+			assert.True(t, found, "%s derives from an unknown resource", name)
 		}
-		// The collector ignores the informer of an entry that has an event source.
-		if r.Watch.Informer != nil && r.Watch.EventSource != nil {
-			errs = append(errs, name+" has both an informer and an event source")
-		}
-	}
-	if diff := cmp.Diff([]string(nil), errs); diff != "" {
-		t.Errorf("invalid entries (-want +got):\n%s", diff)
 	}
 }
 
-// TestManifestComparisons maps each built-in kind to the test that compares its manifests in both pipelines, so a kind
-// added to the registry fails here until a row in that test and here compares it.
-func TestManifestComparisons(t *testing.T) {
-	const (
-		typed   = "processors/k8s TestModelHandlersWiring"
-		plain   = "processors/k8s TestPlainHandlersManifests"
-		pods    = "processors/k8s TestPodManifests"
-		cluster = "watcher TestClusterManifests"
-		generic = "manifest TestBuilderUnstructured"
-	)
-	want := map[string]string{
-		utilTypes.ClusterName: cluster,
-		"clusterrolebindings": typed, "clusterroles": typed, "cronjobs": typed, "daemonsets": typed,
-		"deployments": typed, "horizontalpodautoscalers": typed, "ingresses": typed, "jobs": typed,
-		"limitranges": typed, "namespaces": typed, "networkpolicies": typed, "nodes": typed,
-		"persistentvolumeclaims": typed, "persistentvolumes": typed, "poddisruptionbudgets": typed,
-		"replicasets": typed, "rolebindings": typed, "roles": typed, "serviceaccounts": typed, "services": typed,
-		"statefulsets": typed, "storageclasses": typed, "verticalpodautoscalers": typed,
-		utilTypes.CrdName: plain, "configmaps": plain, "secrets": plain, utilTypes.HelmReleaseConfigMapName: plain,
-		"pods": pods, utilTypes.TerminatedPodName: pods,
-		// Without a typed processor, the existing pipeline sends these kinds as generic unstructured resources.
-		"endpointslices": generic, utilTypes.MutatingWebhookConfigurationName: generic,
-		utilTypes.ValidatingWebhookConfigurationName: generic,
-	}
+func TestLookup(t *testing.T) {
+	pods, found := Lookup("", "pods")
+	require.True(t, found)
+	assert.Equal(t, Watch{FieldSelector: "spec.nodeName=", WatchDeletions: true}, pods.Watch)
+	assert.NotNil(t, pods.Hook.NodeName)
 
-	got := map[string]string{}
+	helm, found := Lookup("", "helm-releases-configmaps")
+	require.True(t, found)
+	assert.Equal(t, "configmaps", helm.Resource)
+	assert.Equal(t, Watch{LabelSelector: HelmReleaseLabelSelector}, helm.Watch)
+
+	_, found = Lookup("apps", "pods")
+	assert.False(t, found, "the group is part of the key")
+}
+
+func TestUnlisted(t *testing.T) {
+	r := Unlisted("example.com", "widgets", "v1")
+	assert.Equal(t, "widgets", r.CollectorName())
+	assert.Equal(t, []string{"v1"}, r.Versions)
+	assert.False(t, r.IsEnabled(), "an unlisted resource is collected only when the check configuration lists it")
+}
+
+// TestCustomResourcesComeWithCRDs keeps several check configurations from collecting the same custom resources.
+func TestCustomResourcesComeWithCRDs(t *testing.T) {
 	for _, r := range Resources() {
-		if r.IsCustomResource() {
-			continue
+		builtin := r.DerivedFrom != nil || r.Group == "apiextensions.k8s.io" || r.Group == "autoscaling.k8s.io" ||
+			(r.Group != DRAAPIGroup && scheme.Scheme.IsVersionRegistered(schema.GroupVersion{Group: r.Group, Version: r.Versions[0]}))
+		if !builtin {
+			assert.Equal(t, CRDCollector, r.AddedWith, "%s/%s must use withCRDs", r.Group, r.Resource)
 		}
-		got[r.Resource] = want[r.Resource]
-		// A kind without a typed processor can only be compared by the generic test.
-		if r.NewProcessor == nil && got[r.Resource] != generic {
-			got[r.Resource] = "not compared as a generic resource"
-		}
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("manifest comparisons mismatch (-want +got):\n%s", diff)
 	}
 }

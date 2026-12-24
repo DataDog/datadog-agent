@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
-	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	stypes "github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
@@ -73,7 +72,6 @@ func (suite *KubeletConfigTestSuite) SetupSuite() {
 	mockConfig.SetInTest("kubernetes_kubelet_host", "127.0.0.1")
 	mockConfig.SetInTest("kubelet_tls_verify", false)
 	mockConfig.SetInTest("orchestrator_explorer.enabled", true)
-	mockConfig.SetInTest("orchestrator_explorer.manifest_collection.enabled", true)
 	mockConfig.SetInTest("kubernetes_pod_labels_as_tags", `{"tier":"dd_tier","component":"dd_component"}`)
 	mockConfig.SetInTest("kubernetes_pod_annotations_as_tags", `{"kubernetes.io/config.source":"config_source","kubernetes.io/config.hash":"config_hash"}`)
 
@@ -214,7 +212,6 @@ func (suite *KubeletConfigTestSuite) TestKubeletConfigCheck() {
 	manifest := manifestMsg.Manifests[0]
 
 	require.True(suite.T(), ok)
-	require.Equal(suite.T(), int32(orchestrator.K8sKubeletConfig), manifest.Type)
 	require.Equal(suite.T(), suite.check.config.KubeClusterName, manifestMsg.ClusterName)
 	require.Equal(suite.T(), suite.check.clusterID, manifestMsg.ClusterId)
 	require.Equal(suite.T(), suite.check.hostName, manifestMsg.HostName)

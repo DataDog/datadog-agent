@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -36,7 +35,6 @@ const (
 // OrchestratorConfig is the global config for the Orchestrator related packages. This information
 // is sourced from config files and the environment variables.
 type OrchestratorConfig struct {
-	CollectorDiscoveryEnabled      bool
 	OrchestrationCollectionEnabled bool
 	KubeClusterName                string
 	IsScrubbingEnabled             bool
@@ -45,20 +43,7 @@ type OrchestratorConfig struct {
 	MaxPerMessage                  int
 	MaxWeightPerMessageBytes       int
 	ExtraTags                      []string
-	IsManifestCollectionEnabled    bool
-	BufferedManifestEnabled        bool
-	ManifestBufferFlushInterval    time.Duration
-	ManifestPipelineEnabled        bool
-	ManifestsOnly                  bool
 	KubeletConfigCheckEnabled      bool
-}
-
-// ManifestPipelineEnabled reports whether the orchestrator checks send the manifests from the dedicated manifest
-// pipeline, which needs the manifest collection. With it, the checks always collect the deleted resources and batch
-// the manifests.
-func ManifestPipelineEnabled() bool {
-	return pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled")) &&
-		pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.enabled"))
 }
 
 // NewDefaultOrchestratorConfig returns an NewDefaultOrchestratorConfig using a configuration file. It can be nil
@@ -127,13 +112,7 @@ func (oc *OrchestratorConfig) Load() error {
 	// Orchestrator Explorer
 	oc.OrchestrationCollectionEnabled, oc.KubeClusterName = IsOrchestratorEnabled()
 
-	oc.CollectorDiscoveryEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("collector_discovery.enabled"))
 	oc.IsScrubbingEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("container_scrubbing.enabled"))
-	oc.IsManifestCollectionEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled"))
-	oc.BufferedManifestEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.buffer_manifest"))
-	oc.ManifestBufferFlushInterval = pkgconfigsetup.Datadog().GetDuration(OrchestratorNSKey("manifest_collection.buffer_flush_interval"))
-	oc.ManifestPipelineEnabled = ManifestPipelineEnabled()
-	oc.ManifestsOnly = oc.ManifestPipelineEnabled && pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.manifests_only"))
 	oc.KubeletConfigCheckEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("kubelet_config_check.enabled"))
 	return nil
 }

@@ -17,7 +17,6 @@ import (
 	"go.uber.org/zap"
 
 	agentmodel "github.com/DataDog/agent-payload/v5/process"
-	orchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/util"
 )
 
@@ -27,18 +26,6 @@ const (
 	maxManifestsPerPayload = 100
 	MaxPayloadSizeBytes    = 10 * 1000 * 1000
 )
-
-var (
-	k8sTypeMap map[string]int
-)
-
-func init() {
-	// Map Kubernetes resource types to orchestrator manifest types
-	k8sTypeMap = make(map[string]int)
-	for _, t := range orchestratormodel.NodeTypes() {
-		k8sTypeMap[t.String()] = int(t)
-	}
-}
 
 // ToManifest converts resource/log records from k8sobjectsreceiver to an orchestrator manifest.
 // The receiver supports two modes:
@@ -188,15 +175,11 @@ func BuildManifestFromK8sResource(k8sResource map[string]interface{}, isTerminat
 		return nil, fmt.Errorf("failed to marshal k8s resource content: %w", err)
 	}
 
-	// Determine manifest type based on the Kubernetes resource kind
-	manifestType := getManifestType(kind)
-
 	// Build tags from resource and log record attributes
 	tags := buildCommonTags()
 
 	// Create the manifest
 	manifest := &agentmodel.Manifest{
-		Type:            int32(manifestType),
 		ResourceVersion: resourceVersion,
 		Uid:             uid,
 		Content:         content,
@@ -435,17 +418,6 @@ func translateClusterLogs(clusterID, clusterName string, rls []plog.ResourceLogs
 		ClusterName: clusterName,
 		ClusterID:   clusterID,
 	}
-}
-
-func getManifestType(kind string) int {
-	if _, ok := k8sTypeMap[kind]; ok {
-		return k8sTypeMap[kind]
-	}
-	// Anything not in the built-in K8s type map is a CRD-defined kind; route it as K8sCR
-	if kind != "" {
-		return int(orchestratormodel.K8sCR)
-	}
-	return int(orchestratormodel.K8sUnsetType)
 }
 
 func buildCommonTags() []string {

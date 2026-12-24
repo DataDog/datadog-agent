@@ -6,13 +6,13 @@ go_library(
     srcs = [
         "aliases.go",
         "cache.go",
+        "stats.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/orchestrator",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/telemetry/impl",
         "//pkg/orchestrator/model",
-        "//pkg/util/log",
         "@com_github_patrickmn_go_cache//:go-cache",
         "@io_k8s_apimachinery//pkg/types",
     ],
@@ -20,9 +20,13 @@ go_library(
 
 dd_agent_go_test(
     name = "orchestrator_test",
-    srcs = ["cache_test.go"],
+    srcs = [
+        "cache_test.go",
+        "stats_test.go",
+    ],
     embed = [":orchestrator"],
     deps = [
+        "@com_github_google_go_cmp//cmp",
         "@com_github_stretchr_testify//assert",
         "@io_k8s_apimachinery//pkg/types",
     ],

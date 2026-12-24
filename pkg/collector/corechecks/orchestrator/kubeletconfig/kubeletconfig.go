@@ -27,7 +27,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/redact"
@@ -200,7 +199,6 @@ func (c *Check) Run() error {
 	kind, apiVersion := resolveManifestTypeMeta(kubelet.ConfigDocument.KubeletConfig)
 
 	manifest := &model.Manifest{
-		Type:            int32(orchestrator.K8sKubeletConfig),
 		Uid:             uid,
 		ResourceVersion: rv,
 		Content:         content,

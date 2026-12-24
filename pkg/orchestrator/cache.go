@@ -7,7 +7,7 @@ package orchestrator
 
 import (
 	"expvar"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/patrickmn/go-cache"
@@ -15,46 +15,29 @@ import (
 
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
 	defaultExpire = 3 * time.Minute
 	defaultPurge  = 30 * time.Second
 
-	// ClusterAgeCacheKey is the key name for the orchestrator cluster age in the agent in-mem cache
-	ClusterAgeCacheKey = "orchestratorClusterAge"
+	// kubernetes is the orchestrator name of the Kubernetes resources in the telemetry.
+	kubernetes = "k8s"
 )
 
 var (
-	// cache hit
+	// cacheExpVars counts the unchanged resources, which the checks skip, per resource.
 	cacheExpVars = expvar.NewMap("orchestrator-cache")
-	cacheHits    = map[pkgorchestratormodel.NodeType]*expvar.Int{}
-
-	// cache miss, send to backend
+	// sendExpVars counts the sent resources, per resource.
 	sendExpVars = expvar.NewMap("orchestrator-sends")
-	cacheMiss   = map[pkgorchestratormodel.NodeType]*expvar.Int{}
 
-	// KubernetesResourceCache provides an in-memory key:value store similar to memcached for kubernetes resources.
+	// KubernetesResourceCache stores the versions of the sent resources.
 	KubernetesResourceCache = NewKubernetesResourceCache()
-
-	// KubernetesManifestCache returns the cache of sent resources of the dedicated manifest pipeline. It is created on
-	// first use, so that an agent without that pipeline does not run its cleanup.
-	KubernetesManifestCache = sync.OnceValue(NewKubernetesResourceCache)
 
 	// Telemetry
 	tlmCacheHits   = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_hits", []string{"orchestrator", "resource"}, "Number of cache hits")
 	tlmCacheMisses = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_misses", []string{"orchestrator", "resource"}, "Number of cache misses")
 )
-
-func init() {
-	for _, nodeType := range pkgorchestratormodel.NodeTypes() {
-		cacheHits[nodeType] = &expvar.Int{}
-		cacheMiss[nodeType] = &expvar.Int{}
-		cacheExpVars.Set(nodeType.String(), cacheHits[nodeType])
-		sendExpVars.Set(nodeType.String(), cacheMiss[nodeType])
-	}
-}
 
 // NewKubernetesResourceCache creates a new in-memory cache for kubernetes resources.
 // This is used for testing purposes.
@@ -62,58 +45,45 @@ func NewKubernetesResourceCache() *cache.Cache {
 	return cache.New(defaultExpire, defaultPurge)
 }
 
-// SkipKubernetesResource checks with a global kubernetes cache whether the resource was already reported.
-// It will return true in case the UID is in the cache and the resourceVersion did not change. Else it will return false.
-// 0 == defaultDuration
+// SkipKubernetesResource reports whether a resource of a metadata payload type was already sent with this version, and
+// records the version otherwise.
 func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgorchestratormodel.NodeType) bool {
-	cacheKey := string(uid)
-	value, hit := KubernetesResourceCache.Get(cacheKey)
-
-	if !hit {
-		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
-		incCacheMiss(nodeType)
-		return false
-	} else if value != resourceVersion {
-		incCacheMiss(nodeType)
-		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
-		return false
+	key, orchestrator, resource := string(uid), nodeType.Orchestrator(), nodeType.String()
+	if isSent(key, resourceVersion, orchestrator, resource) {
+		return true
 	}
-	incCacheHit(nodeType)
-	return true
+	setSent(key, resourceVersion, orchestrator, resource)
+	return false
 }
 
-// IsManifestSent reports whether the dedicated manifest pipeline already sent the manifest of a resource with this
-// version. The entries are per resource, because the cluster and the kube-system namespace share a UID.
+// IsManifestSent reports whether the manifest of a Kubernetes resource was already sent with this version. The entries
+// are per resource, because the cluster and the kube-system namespace share a UID.
 func IsManifestSent(resource string, uid types.UID, resourceVersion string) bool {
-	value, hit := KubernetesManifestCache().Get(manifestKey(resource, uid))
+	value, hit := KubernetesResourceCache.Get(manifestKey(resource, uid))
 	return hit && value == resourceVersion
 }
 
-// SetManifestSent records the version of a sent manifest of a resource.
+// SetManifestSent records the version of a sent manifest. The builder calls it once the manifest is built, so that an
+// object that fails to build is tried again on the next run.
 func SetManifestSent(resource string, uid types.UID, resourceVersion string) {
-	KubernetesManifestCache().Set(manifestKey(resource, uid), resourceVersion, 0)
+	KubernetesResourceCache.Set(manifestKey(resource, uid), resourceVersion, 0)
 }
 
 func manifestKey(resource string, uid types.UID) string {
 	return resource + "/" + string(uid)
 }
 
-func incCacheHit(nodeType pkgorchestratormodel.NodeType) {
-	if nodeType.String() == "" {
-		log.Errorf("Unknown NodeType %v will not update cache hits", nodeType)
-		return
+func isSent(key, resourceVersion, orchestrator, resource string) bool {
+	if value, hit := KubernetesResourceCache.Get(key); hit && value == resourceVersion {
+		cacheExpVars.Add(resource, 1)
+		tlmCacheHits.Inc(orchestrator, strings.ToLower(resource))
+		return true
 	}
-	e := cacheHits[nodeType]
-	e.Add(1)
-	tlmCacheHits.Inc(nodeType.TelemetryTags()...)
+	return false
 }
 
-func incCacheMiss(nodeType pkgorchestratormodel.NodeType) {
-	if nodeType.String() == "" {
-		log.Errorf("Unknown NodeType %v will not update cache misses", nodeType)
-		return
-	}
-	e := cacheMiss[nodeType]
-	e.Add(1)
-	tlmCacheMisses.Inc(nodeType.TelemetryTags()...)
+func setSent(key, resourceVersion, orchestrator, resource string) {
+	KubernetesResourceCache.Set(key, resourceVersion, 0)
+	sendExpVars.Add(resource, 1)
+	tlmCacheMisses.Inc(orchestrator, strings.ToLower(resource))
 }

@@ -12,36 +12,28 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"go.uber.org/fx"
 
 	"github.com/DataDog/agent-payload/v5/process"
 
-	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggermock "github.com/DataDog/datadog-agent/comp/core/tagger/mock"
-	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
-	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
-	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -96,13 +88,7 @@ func (d *dummyKubelet) Start() (*httptest.Server, int, error) {
 
 type fakeSender struct {
 	mocksender.MockSender
-	pods      []process.MessageBody
 	manifests []process.MessageBody
-}
-
-//nolint:revive // TODO(CAPP) Fix revive linter
-func (s *fakeSender) OrchestratorMetadata(msgs []types.ProcessMessageBody, clusterID string, nodeType int) {
-	s.pods = append(s.pods, msgs...)
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
@@ -116,8 +102,8 @@ type PodTestSuite struct {
 	dummyKubelet *dummyKubelet
 	testServer   *httptest.Server
 	sender       *fakeSender
-	kubeUtil     kubelet.KubeUtilInterface
 	tagger       taggermock.Mock
+	kubeUtil     kubelet.KubeUtilInterface
 }
 
 func (suite *PodTestSuite) SetupSuite() {
@@ -135,9 +121,6 @@ func (suite *PodTestSuite) SetupSuite() {
 	mockConfig.SetInTest("kubernetes_https_kubelet_port", kubeletPort)
 	mockConfig.SetInTest("kubelet_tls_verify", false)
 	mockConfig.SetInTest("orchestrator_explorer.enabled", true)
-	mockConfig.SetInTest("orchestrator_explorer.manifest_collection.enabled", true)
-	mockConfig.SetInTest("kubernetes_pod_labels_as_tags", `{"tier":"dd_tier","component":"dd_component"}`)
-	mockConfig.SetInTest("kubernetes_pod_annotations_as_tags", `{"kubernetes.io/config.source":"config_source","kubernetes.io/config.hash":"config_hash"}`)
 
 	kubeutil, _ := kubelet.GetKubeUtilWithRetrier()
 	require.NotNil(suite.T(), kubeutil)
@@ -146,21 +129,13 @@ func (suite *PodTestSuite) SetupSuite() {
 	sender := &fakeSender{}
 	suite.sender = sender
 
-	mockStore := fxutil.Test[workloadmetamock.Mock](suite.T(), fx.Options(
-		core.MockBundle(),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-
-	fakeTagger := taggerfxmock.SetupFakeTagger(suite.T())
-	suite.tagger = fakeTagger
-
+	suite.tagger = taggerfxmock.SetupFakeTagger(suite.T())
 	suite.check = &Check{
-		cfg:       mockConfig,
-		sender:    sender,
-		processor: processors.NewProcessor(k8sProcessors.NewPodHandlers(mockConfig, mockStore, fakeTagger)),
-		hostName:  testHostName,
-		config:    oconfig.NewDefaultOrchestratorConfig(nil),
-		tagger:    fakeTagger,
+		sender:   sender,
+		builder:  manifest.NewBuilder(manifest.NewTagger(suite.tagger), nil),
+		hostName: testHostName,
+		config:   oconfig.NewDefaultOrchestratorConfig(nil),
+		kind:     podKind(),
 	}
 }
 
@@ -218,60 +193,7 @@ func TestNewCheckInfraTags(t *testing.T) {
 	}
 }
 
-// TestPodCheckManifestPipeline checks that, with the dedicated manifest pipeline, the pod check sends the same pods and
-// manifests as without it, and only the same manifests with manifests_only. The cache statistics of the pods stay the
-// same.
-func (suite *PodTestSuite) TestPodCheckManifestPipeline() {
-	cacheKey := cache.BuildAgentKey(constants.ClusterIDCacheKey)
-	cachedClusterID, found := cache.Cache.Get(cacheKey)
-	if !found {
-		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
-	}
-	config := suite.check.config
-	defer func() {
-		restoreClusterID(cacheKey, cachedClusterID, found)
-		suite.check.config, suite.check.manifestBuilder = config, nil
-		orchestrator.KubernetesResourceCache.Flush()
-		orchestrator.KubernetesManifestCache().Flush()
-	}()
-
-	type sent struct {
-		Pods, Manifests []process.MessageBody
-		Stats           interface{}
-	}
-	// run runs the check with empty caches, and returns what it sent without the group IDs, which each run changes, and
-	// the cache statistics of the pods.
-	run := func(manifestPipeline, manifestsOnly bool) sent {
-		orchestrator.KubernetesResourceCache.Flush()
-		orchestrator.KubernetesManifestCache().Flush()
-		suite.sender.pods, suite.sender.manifests = nil, nil
-		pipelineConfig := *config
-		pipelineConfig.IsManifestCollectionEnabled = true
-		pipelineConfig.ManifestPipelineEnabled = manifestPipeline
-		pipelineConfig.ManifestsOnly = manifestsOnly
-		suite.check.config, suite.check.manifestBuilder = &pipelineConfig, nil
-		if manifestPipeline {
-			suite.check.manifestBuilder = manifest.NewBuilder(suite.check.cfg, nil, suite.tagger)
-		}
-		require.NoError(suite.T(), suite.check.Run())
-		for _, message := range append(slices.Clone(suite.sender.pods), suite.sender.manifests...) {
-			switch m := message.(type) {
-			case *process.CollectorPod:
-				m.GroupId = 0
-			case *process.CollectorManifest:
-				m.GroupId = 0
-			}
-		}
-		stats, _ := orchestrator.KubernetesResourceCache.Get(orchestrator.BuildStatsKey(orchestrator.K8sPod))
-		return sent{Pods: suite.sender.pods, Manifests: suite.sender.manifests, Stats: stats}
-	}
-
-	want := run(false, false)
-	require.NotNil(suite.T(), want.Stats)
-	require.Equal(suite.T(), want, run(true, false))
-	require.Equal(suite.T(), sent{Manifests: want.Manifests, Stats: want.Stats}, run(true, true))
-}
-
+// TestPodCheck checks that the check sends the manifests of the pods of the kubelet once, until they change.
 // restoreClusterID restores the cached cluster ID that a test replaced, and removes it when there was none, so that a
 // later lookup does not read a nil ID.
 func restoreClusterID(cacheKey string, clusterID interface{}, found bool) {
@@ -288,36 +210,56 @@ func (suite *PodTestSuite) TestPodCheck() {
 	if !found {
 		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
 	}
+	defer func() {
+		restoreClusterID(cacheKey, cachedClusterID, found)
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.RecordCollectors(nil)
+	}()
+	// The recorder keeps the statistics of the listed resources only.
+	orchestrator.RecordCollectors(map[string]error{"pods": nil})
 
-	defer restoreClusterID(cacheKey, cachedClusterID, found)
+	// sent describes what a manifest says about its pod, without its content.
+	type sent struct {
+		Kind, APIVersion, NodeName string
+		IsTerminated, IsMetadata   bool
+	}
+	run := func() (payloads int, manifests []sent, stats *orchestrator.RunStats) {
+		suite.sender.manifests = nil
+		require.NoError(suite.T(), suite.check.Run())
+		for _, message := range suite.sender.manifests {
+			for _, m := range message.(*process.CollectorManifest).Manifests {
+				manifests = append(manifests, sent{Kind: m.Kind, APIVersion: m.ApiVersion, NodeName: m.NodeName, IsTerminated: m.IsTerminated, IsMetadata: m.IsMetadata})
+			}
+		}
+		stats = orchestrator.Stats()[0].LastRun
+		return len(suite.sender.manifests), manifests, stats
+	}
 
-	err := suite.check.Run()
-	require.NoError(suite.T(), err)
+	orchestrator.KubernetesResourceCache.Flush()
+	payloads, manifests, stats := run()
+	var want []sent
+	for _, node := range []string{
+		"gke-haissam-default-pool-be5066f1-wnvn", "gke-haissam-default-pool-be5066f1-wnvn",
+		"gke-haissam-default-pool-be5066f1-wnvn", "gke-haissam-default-pool-be5066f1-wnvn",
+		"gke-haissam-default-pool-be5066f1-wnvn", "gke-haissam-default-pool-be5066f1-wnvn",
+		"chk", "gke-haissam-default-pool-9c7c1fbf-tbv9",
+		"gke-haissam-default-pool-be5066f1-wnvn", "gke-haissam-default-pool-be5066f1-wnvn",
+	} {
+		want = append(want, sent{Kind: "Pod", APIVersion: "v1", NodeName: node})
+	}
+	require.Equal(suite.T(), 1, payloads)
+	require.Empty(suite.T(), cmp.Diff(want, manifests))
+	require.Equal(suite.T(), &orchestrator.RunStats{CacheMiss: 10}, stats)
 
-	require.Len(suite.T(), suite.sender.pods, 1)
-	require.Len(suite.T(), suite.sender.manifests, 1)
+	uid := suite.sender.manifests[0].(*process.CollectorManifest).Manifests[0].Uid
 
-	require.Len(suite.T(), suite.sender.pods[0].(*process.CollectorPod).Pods, 10)
-	require.Len(suite.T(), suite.sender.manifests[0].(*process.CollectorManifest).Manifests, 10)
+	payloads, manifests, stats = run()
+	require.Zero(suite.T(), payloads)
+	require.Empty(suite.T(), manifests)
+	require.Equal(suite.T(), &orchestrator.RunStats{CacheHits: 10}, stats)
 
-	require.Equal(suite.T(),
-		sorted(suite.sender.pods[0].(*process.CollectorPod).Tags...),
-		sorted("kube_api_version:v1"))
-	require.Equal(suite.T(),
-		sorted(suite.sender.pods[0].(*process.CollectorPod).Pods[0].Tags...),
-		sorted("kube_condition_podscheduled:true", "pod_status:pending"))
-
-	require.Equal(suite.T(),
-		sorted(suite.sender.manifests[0].(*process.CollectorManifest).Tags...),
-		sorted())
-	require.Equal(suite.T(),
-		sorted(suite.sender.manifests[0].(*process.CollectorManifest).Manifests[0].Tags...),
-		sorted("kube_api_version:v1", "kube_condition_podscheduled:true", "pod_status:pending"))
-}
-
-func sorted(l ...string) []string {
-	var s []string
-	s = append(s, l...)
-	sort.Strings(s)
-	return s
+	suite.tagger.SetTags(taggertypes.NewEntityID(taggertypes.KubernetesPodUID, uid), "test", []string{"kube_autoscaler_kind:horizontalpodautoscaler"}, nil, nil, nil)
+	_, manifests, stats = run()
+	require.Empty(suite.T(), cmp.Diff(want[:1], manifests), "a pod whose tags change is sent again")
+	require.Equal(suite.T(), &orchestrator.RunStats{CacheHits: 9, CacheMiss: 1}, stats)
 }

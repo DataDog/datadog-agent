@@ -41,7 +41,7 @@ func deployKServeTestResource(e config.Env, kubeProvider *kubernetes.Provider) (
 func (suite *k8sSuite) TestKServeCRManif() {
 	expectAtLeastOneManifest{
 		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCR &&
+			return payload.Type == agentmodel.TypeCollectorManifest &&
 				manif.APIVersion == "serving.kserve.io/v1alpha1" &&
 				manif.Kind == "LLMInferenceService" &&
 				manif.Metadata.Name == "kserve-e2e"

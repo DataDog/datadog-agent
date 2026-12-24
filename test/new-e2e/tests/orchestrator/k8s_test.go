@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awskindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
-	fakeintake "github.com/DataDog/datadog-agent/test/fakeintake/client"
 )
 
 const defaultTimeout = 10 * time.Minute
@@ -65,26 +64,24 @@ func kindSuiteRunOptions(agentOptions ...kubernetesagentparams.Option) []scenari
 }
 
 func (suite *k8sSuite) TestRedisPod() {
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorPod},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return strings.HasPrefix(payload.Pod.Metadata.Name, "redis-query") &&
-				payload.Pod.Metadata.Namespace == "workload-redis"
+	expectAtLeastOneManifest{
+		test: func(_ *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Pod" && strings.HasPrefix(manif.Metadata.Name, "redis-query") &&
+				manif.Metadata.Namespace == "workload-redis"
 		},
 		message: "find a redis-query pod",
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 }
 
 func (suite *k8sSuite) TestNode() {
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorNode},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return payload.Node.Metadata.Name == suite.Env().KubernetesCluster.ClusterName+"-control-plane"
+	expectAtLeastOneManifest{
+		test: func(_ *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Node" && manif.Metadata.Name == suite.Env().KubernetesCluster.ClusterName+"-control-plane"
 		},
 		message: "find a control plane node",
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 }
 
 func (suite *k8sSuite) TestDeploymentManif() {
@@ -99,31 +96,24 @@ func (suite *k8sSuite) TestDeploymentManif() {
 	}.Assert(suite)
 }
 
-func (suite *k8sSuite) TestAutoTeamTagCollection() {
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorDeployment},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			if payload.Deployment.Metadata.Name != "redis" ||
-				payload.Deployment.Metadata.Namespace != "workload-redis" {
-				return false
-			}
-			// Check that the team tag was auto-collected from the Redis deployment label
-			for _, tag := range payload.Deployment.Tags {
-				if tag == "team:container-integrations" {
-					return true
-				}
-			}
-			return false
+// TestTeamLabel checks that a manifest carries the team label, which the intake computes the team tag from.
+func (suite *k8sSuite) TestTeamLabel() {
+	expectAtLeastOneManifest{
+		test: func(_ *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Deployment" && manif.Metadata.Name == "redis" &&
+				manif.Metadata.Namespace == "workload-redis" &&
+				manif.Metadata.Labels["team"] == "container-integrations"
 		},
-		message: "find redis deployment with auto-collected team tag",
+		message: "find the redis deployment with its team label",
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 }
 
 func (suite *k8sSuite) TestCRDManif() {
 	expectAtLeastOneManifest{
 		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCRD &&
+			return payload.Type == agentmodel.TypeCollectorManifest &&
+				manif.Kind == "CustomResourceDefinition" &&
 				manif.Spec.Group == "datadoghq.com" &&
 				manif.Spec.Names.Kind == "DatadogMetric"
 		},
@@ -135,7 +125,7 @@ func (suite *k8sSuite) TestCRDManif() {
 func (suite *k8sSuite) TestCRManif() {
 	expectAtLeastOneManifest{
 		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCR &&
+			return payload.Type == agentmodel.TypeCollectorManifest &&
 				manif.APIVersion == "datadoghq.com/v1alpha1" &&
 				manif.Kind == "DatadogMetric" &&
 				manif.Metadata.Name == "redis"
@@ -147,30 +137,20 @@ func (suite *k8sSuite) TestCRManif() {
 
 func (suite *k8sSuite) TestAgentVersion() {
 	expectAtLeastOneManifest{
-		test: func(payload *aggregator.OrchestratorManifestPayload, _ manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifest && payload.ManifestParentCollector.AgentVersion != nil
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Node" && payload.ManifestParentCollector.AgentVersion != nil
 		},
-		message: "find agent version in manifest payload",
+		message: "find the version of the Cluster Agent in a node payload",
 		timeout: defaultTimeout,
 	}.Assert(suite)
 
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorNode},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return payload.NodeParentCollector.AgentVersion != nil
+	expectAtLeastOneManifest{
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Pod" && payload.ManifestParentCollector.AgentVersion != nil
 		},
-		message: "find agent version in node payload",
+		message: "find the version of the node Agent in a pod payload",
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
-
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorPod},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return payload.PodParentCollector.AgentVersion != nil
-		},
-		message: "find agent version in pod payload",
-		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 }
 
 func (suite *k8sSuite) TestTerminatedResource() {
@@ -211,48 +191,46 @@ func (suite *k8sSuite) TestTerminatedResource() {
 	require.NoError(suite.T(), err)
 
 	// ensure the running deployment and pod are collected by the agent
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorPod},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return strings.HasPrefix(payload.Pod.Metadata.Name, deploymentName) &&
-				payload.Pod.Metadata.Namespace == namespace &&
-				payload.Pod.Metadata.DeletionTimestamp == 0
+	expectAtLeastOneManifest{
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Pod" && !payload.Manifest.IsTerminated &&
+				strings.HasPrefix(manif.Metadata.Name, deploymentName) &&
+				manif.Metadata.Namespace == namespace
 		},
 		message: "find a running pod: " + deploymentName,
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorDeployment},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return strings.HasPrefix(payload.Deployment.Metadata.Name, deploymentName) &&
-				payload.Deployment.Metadata.Namespace == namespace &&
-				payload.Deployment.Metadata.DeletionTimestamp == 0
+	}.Assert(suite)
+	expectAtLeastOneManifest{
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Deployment" && !payload.Manifest.IsTerminated &&
+				manif.Metadata.Name == deploymentName &&
+				manif.Metadata.Namespace == namespace
 		},
 		message: "find a running deployment: " + deploymentName,
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 
 	// delete the deployment
 	err = client.AppsV1().Deployments(namespace).Delete(context.Background(), deploymentName, metav1.DeleteOptions{})
 	require.NoError(suite.T(), err)
 
 	// ensure the terminated deployment and pod are collected by the agent
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorPod},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return strings.HasPrefix(payload.Pod.Metadata.Name, deploymentName) &&
-				payload.Pod.Metadata.DeletionTimestamp != 0
+	expectAtLeastOneManifest{
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Pod" && payload.Manifest.IsTerminated &&
+				strings.HasPrefix(manif.Metadata.Name, deploymentName) &&
+				manif.Metadata.Namespace == namespace
 		},
 		message: "find a terminated pod: " + deploymentName,
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorDeployment},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return strings.HasPrefix(payload.Deployment.Metadata.Name, deploymentName) &&
-				payload.Deployment.Metadata.DeletionTimestamp != 0
+	}.Assert(suite)
+	expectAtLeastOneManifest{
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return manif.Kind == "Deployment" && payload.Manifest.IsTerminated &&
+				manif.Metadata.Name == deploymentName &&
+				manif.Metadata.Namespace == namespace
 		},
 		message: "find a terminated deployment: " + deploymentName,
 		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
+	}.Assert(suite)
 }

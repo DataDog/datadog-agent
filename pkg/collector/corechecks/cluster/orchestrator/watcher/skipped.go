@@ -23,6 +23,8 @@ type Skipped struct {
 	// Reason is why the check skips the target, and Since when it did.
 	Reason error
 	Since  time.Time
+	// Quiet reports that the check status does not mention the target, because the user did not ask for it.
+	Quiet bool
 }
 
 var _ Collector = (*Skipped)(nil)
@@ -47,8 +49,8 @@ func (s *Skipped) Stop() {}
 // Collect returns nothing.
 func (s *Skipped) Collect() (Collection, error) { return Collection{}, nil }
 
-// TakeDeleted returns nothing: a skipped collector does not watch.
-func (s *Skipped) TakeDeleted() []manifest.Object { return nil }
-
 // QueueDeletions does nothing.
 func (s *Skipped) QueueDeletions(bool) {}
+
+// TakeDeleted returns nothing: a skipped collector does not watch.
+func (s *Skipped) TakeDeleted() []manifest.Object { return nil }

@@ -38,8 +38,8 @@ func (suite *k8sSuite) TestCRManifOfCRDInstalledAfterAgentStart() {
 	// A CRD manifest proves the check has run, so the Rollout CRD below is installed after the check prepared its
 	// collectors instead of being found by their initial discovery.
 	expectAtLeastOneManifest{
-		test: func(payload *aggregator.OrchestratorManifestPayload, _ manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCRD
+		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
+			return payload.Type == agentmodel.TypeCollectorManifest && manif.Kind == "CustomResourceDefinition"
 		},
 		message: "find a CRD manifest before installing the Rollout CRD",
 		timeout: defaultTimeout,
@@ -69,7 +69,7 @@ func (suite *k8sSuite) TestCRManifOfCRDInstalledAfterAgentStart() {
 
 	expectAtLeastOneManifest{
 		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCR &&
+			return payload.Type == agentmodel.TypeCollectorManifest &&
 				manif.APIVersion == "argoproj.io/v1alpha1" &&
 				manif.Kind == "Rollout" &&
 				manif.Metadata.Name == rollout.GetName()

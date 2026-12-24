@@ -9,8 +9,9 @@ package discovery
 
 import (
 	"errors"
-	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
@@ -62,19 +63,19 @@ func TestRefresh(t *testing.T) {
 	))
 	require.True(t, d.IsEmpty())
 
-	updated, err := d.Refresh()
+	updated, err := d.refresh()
 	require.NoError(t, err)
 	require.True(t, updated)
 	require.Empty(t, cmp.Diff([]metav1.APIResource{namespaced("pods", "Pod")}, d.Resources(schema.GroupVersion{Version: "v1"})), "subresources are dropped")
 
-	updated, err = d.Refresh()
+	updated, err = d.refresh()
 	require.Error(t, err)
 	require.False(t, updated)
-	require.Equal(t, []schema.GroupVersion{widgets}, d.Failed())
+	require.Equal(t, []schema.GroupVersion{widgets}, d.failed)
 	require.Empty(t, cmp.Diff([]metav1.APIResource{namespaced("widgets", "Widget")}, d.Resources(widgets)), "a failed group version keeps its resources")
 	require.Empty(t, d.Resources(gadgets), "a group version that is no longer served is dropped")
 
-	_, err = d.Refresh()
+	_, err = d.refresh()
 	require.Error(t, err)
 	require.False(t, d.IsEmpty(), "a failed refresh keeps the resources")
 }
@@ -82,12 +83,12 @@ func TestRefresh(t *testing.T) {
 func TestSelect(t *testing.T) {
 	d := New(func() ([]*metav1.APIResourceList, error) {
 		return []*metav1.APIResourceList{
-			resourceList("v1", clusterScoped("nodes", "Node"), namespaced("pods", "Pod"), namespaced("secrets", "Secret")),
+			resourceList("v1", clusterScoped("nodes", "Node"), namespaced("pods", "Pod")),
 			resourceList("batch/v1beta1", namespaced("cronjobs", "CronJob")),
 			resourceList("example.com/v1", namespaced("widgets", "Widget"), clusterScoped("gizmos", "Gizmo")),
 		}, nil
 	})
-	_, err := d.Refresh()
+	_, err := d.refresh()
 	require.NoError(t, err)
 
 	type target struct {
@@ -95,85 +96,132 @@ func TestSelect(t *testing.T) {
 		Key        string
 		Kind       string
 		Namespaced bool
-		// Buffered reports whether the manifests share the payloads of the run, which custom resources do not.
-		Buffered bool
 	}
 	targets, warnings := d.Select(Selection{
-		Collectors:    []string{"cronjobs", "clusters", "pods", "v1/pods", "deployments", "nope", "v1/secrets"},
+		Collectors:    []string{"cronjobs", "clusters", "pods", "v1/pods", "deployments", "nope"},
 		CRDCollectors: []string{"example.com/v1/widgets", "example.com/v1/gizmos"},
 	})
 	var got []target
 	for _, tg := range targets {
-		got = append(got, target{Name: tg.Name(), Key: tg.Key(), Kind: tg.Kind, Namespaced: tg.Namespaced, Buffered: !tg.Resource.IgnoreManifestBuffer})
+		got = append(got, target{Name: tg.Name(), Key: tg.Key(), Kind: tg.Kind, Namespaced: tg.Namespaced})
 	}
 	want := []target{
 		{Name: "example.com/v1/widgets", Key: "widgets.example.com", Kind: "Widget", Namespaced: true},
 		{Name: "example.com/v1/gizmos", Key: "gizmos.example.com", Kind: "Gizmo"},
 		// The first served version.
-		{Name: "batch/v1beta1/cronjobs", Key: "cronjobs.batch", Kind: "CronJob", Namespaced: true, Buffered: true},
-		{Name: "clusters", Key: "clusters", Kind: "Cluster", Buffered: true},
+		{Name: "batch/v1beta1/cronjobs", Key: "cronjobs.batch", Kind: "CronJob", Namespaced: true},
+		{Name: "virtual.datadoghq.com/v1/clusters", Key: "clusters.virtual.datadoghq.com", Kind: "Cluster"},
 		// Selected twice, collected once.
-		{Name: "v1/pods", Key: "pods", Kind: "Pod", Namespaced: true, Buffered: true},
+		{Name: "v1/pods", Key: "pods", Kind: "Pod", Namespaced: true},
 	}
 	require.Empty(t, cmp.Diff(want, got))
-	require.Equal(t, []string{
-		"Unsupported collector nope: unknown resource, use <group>/<version>/nope",
-		"Unsupported collector v1/secrets: secrets can contain sensitive data",
-	}, warnings)
+	require.Equal(t, []string{"Unsupported collector nope: unknown resource, use <group>/<version>/nope"}, warnings)
 
 	source, found := d.Source(targets[3])
 	require.True(t, found)
-	require.Equal(t, target{Name: "v1/nodes", Key: "nodes", Kind: "Node", Buffered: true},
-		target{Name: source.Name(), Key: source.Key(), Kind: source.Kind, Namespaced: source.Namespaced, Buffered: !source.Resource.IgnoreManifestBuffer})
+	require.Equal(t, target{Name: "v1/nodes", Key: "nodes", Kind: "Node"}, target{Name: source.Name(), Key: source.Key(), Kind: source.Kind, Namespaced: source.Namespaced})
 }
 
-// TestSelectKeepsSelection checks that selecting more crd_collectors than the check collects does not change them.
-func TestSelectKeepsSelection(t *testing.T) {
-	d := New(func() ([]*metav1.APIResourceList, error) {
-		return []*metav1.APIResourceList{resourceList("example.com/v1", namespaced("widgets", "Widget"))}, nil
-	})
-	_, err := d.Refresh()
-	require.NoError(t, err)
-
-	crdCollectors := make([]string, maxListedCollectors+1)
-	for i := range crdCollectors {
-		crdCollectors[i] = "example.com/v1/widgets"
-	}
-	selection := Selection{Collectors: []string{"pods"}, CRDCollectors: crdCollectors}
-	want := Selection{Collectors: slices.Clone(selection.Collectors), CRDCollectors: slices.Clone(crdCollectors)}
-	d.Select(selection)
-	require.Empty(t, cmp.Diff(want, selection))
-}
-
-// TestSelectDefaults checks what a selection without collectors selects, and that an entry without resource selects
-// every resource of its group version.
-func TestSelectDefaults(t *testing.T) {
+// TestSelectionRules checks what comes with the listed collectors, and what replaces an empty list.
+func TestSelectionRules(t *testing.T) {
 	d := New(func() ([]*metav1.APIResourceList, error) {
 		return []*metav1.APIResourceList{
-			resourceList("v1", namespaced("pods", "Pod")),
+			resourceList("v1", namespaced("services", "Service")),
 			resourceList("apiextensions.k8s.io/v1", clusterScoped("customresourcedefinitions", "CustomResourceDefinition")),
-			resourceList("example.com/v1", namespaced("widgets", "Widget"), clusterScoped("gizmos", "Gizmo")),
+			resourceList("argoproj.io/v1alpha1", namespaced("rollouts", "Rollout")),
+			resourceList("example.com/v1", namespaced("widgets", "Widget")),
 		}, nil
 	})
-	_, err := d.Refresh()
+	_, err := d.refresh()
 	require.NoError(t, err)
 
-	namesOf := func(targets []Target) []string {
-		var names []string
-		for _, tg := range targets {
-			names = append(names, tg.Name())
+	const services, crds, rollouts, widgets = "v1/services", "apiextensions.k8s.io/v1/customresourcedefinitions", "argoproj.io/v1alpha1/rollouts", "example.com/v1/widgets"
+	for _, tc := range []struct {
+		name      string
+		selection Selection
+		want      []string
+		// listed are the targets that the selection names.
+		listed []string
+	}{
+		{"defaults", Selection{}, []string{crds, services, rollouts}, nil},
+		{"empty list", Selection{Collectors: []string{}}, []string{crds, services, rollouts}, nil},
+		{"defaults with custom resources", Selection{CRDCollectors: []string{widgets}}, []string{crds, services, rollouts, widgets}, []string{widgets}},
+		{"only custom resources", Selection{Collectors: []string{}, CRDCollectors: []string{widgets}}, []string{widgets}, []string{widgets}},
+		{"without the CRDs", Selection{Collectors: []string{"services"}}, []string{services}, []string{services}},
+		{"with the CRDs", Selection{Collectors: []string{"customresourcedefinitions"}}, []string{crds, rollouts}, []string{crds}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets, warnings := d.Select(tc.selection)
+			require.Empty(t, warnings)
+			var got, listed []string
+			for _, target := range targets {
+				got = append(got, target.Name())
+				if tc.selection.Lists(target) {
+					listed = append(listed, target.Name())
+				}
+			}
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.listed, listed)
+		})
+	}
+	require.Contains(t, Selection{Collectors: []string{"customresourcedefinitions"}}.Groups(), "argoproj.io", "the CRDs of the added resources are followed")
+}
+
+func TestSelectGroupVersion(t *testing.T) {
+	d := New(func() ([]*metav1.APIResourceList, error) {
+		return []*metav1.APIResourceList{resourceList("example.com/v1", namespaced("widgets", "Widget"), clusterScoped("gizmos", "Gizmo"))}, nil
+	})
+	_, err := d.refresh()
+	require.NoError(t, err)
+
+	// An entry without resource selects every resource of its group version, sorted by name.
+	targets := d.resolve(registry.Resource{Group: "example.com", Versions: []string{"v1"}})
+	var names []string
+	for _, tg := range targets {
+		names = append(names, tg.Name())
+	}
+	require.Equal(t, []string{"example.com/v1/gizmos", "example.com/v1/widgets"}, names)
+}
+
+func TestUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		groups := map[string]struct{}{"": {}}
+		core := resourceList("v1", namespaced("pods", "Pod"))
+		var fetched int
+		fetchErr := errors.New("connection refused")
+		d := New(func() ([]*metav1.APIResourceList, error) {
+			fetched++
+			if fetchErr != nil {
+				return nil, fetchErr
+			}
+			// The failure of a group that the check does not select does not matter.
+			return []*metav1.APIResourceList{core}, &k8sdiscovery.ErrGroupDiscoveryFailed{
+				Groups: map[schema.GroupVersion]error{{Group: "metrics.k8s.io", Version: "v1beta1"}: errors.New("unavailable")}}
+		})
+		// update calls Update on each run of the check for a while, and returns when it refreshed.
+		update := func(duration time.Duration) (refreshes []time.Duration) {
+			for start := time.Now(); time.Since(start) < duration; time.Sleep(10 * time.Second) {
+				refreshed, err := d.Update(groups)
+				if refreshed {
+					require.Equal(t, fetchErr != nil, err != nil)
+					refreshes = append(refreshes, time.Since(start))
+				}
+			}
+			return refreshes
 		}
-		return names
-	}
-	selected := func(selection Selection) []string {
-		targets, _ := d.Select(selection)
-		return namesOf(targets)
-	}
-	widgets := []string{"example.com/v1/widgets"}
-	require.Equal(t, widgets, selected(Selection{Collectors: []string{}, CRDCollectors: widgets}), "an empty list selects only the CRD collectors")
-	require.Contains(t, selected(Selection{CRDCollectors: widgets}), "v1/pods", "no list selects the defaults")
-	require.Contains(t, selected(Selection{Collectors: []string{}}), "v1/pods", "an empty list without CRD collectors selects the defaults")
-	require.Equal(t, []string{"v1/pods"}, selected(Selection{Collectors: []string{"pods"}}))
-	require.Equal(t, []string{"example.com/v1/gizmos", "example.com/v1/widgets"}, namesOf(d.resolve(registry.Resource{Group: "example.com", Versions: []string{"v1"}})),
-		"an entry without resource selects every resource of its group version, sorted by name")
+
+		require.Equal(t, []time.Duration{0, 20 * time.Second, 50 * time.Second, 110 * time.Second, 230 * time.Second}, update(5*time.Minute), "the failures back off")
+		update(time.Hour)
+		require.Len(t, update(time.Hour), 4, "the delay is capped to 15 minutes")
+
+		fetchErr = nil
+		require.Len(t, update(time.Hour), 1, "a complete discovery is not refreshed again")
+
+		d.stale.Store(true)
+		require.Equal(t, []time.Duration{0}, update(time.Minute), "a stale discovery is refreshed at once")
+
+		fetchErr = errors.New("connection refused")
+		d.stale.Store(true)
+		require.Equal(t, []time.Duration{0, 20 * time.Second}, update(40*time.Second), "a failed refresh stays due, and the backoff restarted")
+	})
 }

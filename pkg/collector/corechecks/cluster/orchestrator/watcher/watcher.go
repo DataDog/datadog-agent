@@ -5,22 +5,23 @@
 
 //go:build kubeapiserver
 
-// Package watcher watches the objects of the resources that the dedicated manifest pipeline collects. One generic
-// watcher serves every resource: it lists the objects of an informer and queues their deletions.
+// Package watcher watches the objects of the resources that the orchestrator check collects. One generic watcher
+// serves every resource: it stores the objects as unstructured objects, or as their metadata only, and queues their
+// deletions.
 package watcher
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -29,9 +30,9 @@ import (
 // Collector is what the check collects from: the objects of a target and their deletions.
 type Collector interface {
 	Target() discovery.Target
-	// Informer is the shared informer that the collector lists, which the check runs and waits for.
+	// Informer is the informer that the collector lists, which the check waits for.
 	Informer() cache.SharedIndexInformer
-	// Start starts watching the deletions, until Stop.
+	// Start starts watching, until Stop.
 	Start()
 	// Stop stops watching. A stopped collector cannot start again.
 	Stop()
@@ -49,11 +50,17 @@ type Collection struct {
 	Deleted []manifest.Object
 }
 
+// Clients are the API clients of the watchers, which have no request timeout.
+type Clients struct {
+	Dynamic  dynamic.Interface
+	Metadata metadata.Interface
+}
+
 // Watcher is the collector of a resource that the API server serves.
 type Watcher struct {
 	target    discovery.Target
 	informer  cache.SharedIndexInformer
-	deletions sources.EventSource
+	deletions *DeletionWatch
 	stop      chan struct{}
 	stopOnce  sync.Once
 
@@ -64,10 +71,35 @@ type Watcher struct {
 
 var _ Collector = (*Watcher)(nil)
 
-// New returns the watcher of a target, which lists an informer. The deletions source, when set, reports the deletions
-// instead of the informer.
-func New(target discovery.Target, informer cache.SharedIndexInformer, deletions sources.EventSource) *Watcher {
-	return &Watcher{target: target, informer: informer, deletions: deletions, stop: make(chan struct{})}
+// New returns the watcher of a target. A namespace limits it to that namespace, when the resource is namespaced.
+func New(target discovery.Target, clients Clients, namespace string) *Watcher {
+	if !target.Namespaced {
+		namespace = metav1.NamespaceAll
+	}
+	watch := target.Resource.Watch
+	tweak := func(options *metav1.ListOptions) {
+		options.LabelSelector = watch.LabelSelector
+		options.FieldSelector = watch.FieldSelector
+	}
+
+	// The check lists the stores on each run, so the informers need no resync.
+	var informer cache.SharedIndexInformer
+	if watch.MetadataOnly {
+		informer = metadatainformer.NewFilteredMetadataInformer(clients.Metadata, target.GVR, namespace, 0, cache.Indexers{}, tweak).Informer()
+	} else {
+		informer = dynamicinformer.NewFilteredDynamicInformer(clients.Dynamic, target.GVR, namespace, 0, cache.Indexers{}, tweak).Informer()
+	}
+	if err := informer.SetTransform(manifest.Trim); err != nil {
+		log.Warnf("Failed to trim the objects of %s: %s", target.Name(), err)
+	}
+
+	w := &Watcher{target: target, informer: informer, stop: make(chan struct{})}
+	if watch.WatchDeletions {
+		w.deletions = NewDeletionWatch(clients.Dynamic.Resource(target.GVR).Namespace(namespace), w.onDelete)
+	} else if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: w.onDelete}); err != nil {
+		log.Warnf("Failed to watch the deletions of %s: %s", target.Name(), err)
+	}
+	return w
 }
 
 // Target returns the target of the watcher.
@@ -76,56 +108,35 @@ func (w *Watcher) Target() discovery.Target { return w.target }
 // Informer returns the informer of the watcher.
 func (w *Watcher) Informer() cache.SharedIndexInformer { return w.informer }
 
-// Start watches the deletions until Stop. It removes its handler from the informer then, because the informer is shared
-// and outlives the watcher.
+// Start starts the informer and the deletion watch, until Stop.
 func (w *Watcher) Start() {
+	go w.informer.Run(w.stop)
 	if w.deletions != nil {
-		if _, err := w.deletions.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: w.onDelete}); err != nil {
-			log.Warnf("Failed to watch the deletions of %s: %s", w.target.Name(), err)
-		}
 		go w.deletions.Run(w.stop)
-		return
 	}
-	if w.target.Resource.IgnoreDeletions {
-		return
-	}
-	registration, err := w.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: w.onDelete})
-	if err != nil {
-		log.Warnf("Failed to watch the deletions of %s: %s", w.target.Name(), err)
-		return
-	}
-	go func() {
-		<-w.stop
-		if err := w.informer.RemoveEventHandler(registration); err != nil {
-			log.Debugf("Failed to remove the deletion handler of %s: %s", w.target.Name(), err)
-		}
-	}()
 }
 
-// Stop stops watching the deletions.
-func (w *Watcher) Stop() { w.stopOnce.Do(func() { close(w.stop) }) }
+// Stop stops the informer and the deletion watch.
+func (w *Watcher) Stop() {
+	w.stopOnce.Do(func() { close(w.stop) })
+}
 
-// Collect returns the stored objects and the objects deleted since the previous call. It fails when there are more
-// stored objects than the target allows.
+// Collect returns the stored objects and the objects deleted since the previous call.
 func (w *Watcher) Collect() (Collection, error) {
 	deleted := w.TakeDeleted()
-	objects, err := w.List()
-	return Collection{Objects: objects, Deleted: deleted}, err
+	return Collection{Objects: w.List(), Deleted: deleted}, nil
 }
 
-// List returns the stored objects. It fails when there are more than the target allows.
-func (w *Watcher) List() ([]manifest.Object, error) {
+// List returns the stored objects.
+func (w *Watcher) List() []manifest.Object {
 	stored := w.informer.GetStore().List()
-	if limit := w.target.Resource.MaxCount; limit != nil && len(stored) > *limit {
-		return nil, fmt.Errorf("%d objects, more than the limit of %d", len(stored), *limit)
-	}
 	objects := make([]manifest.Object, 0, len(stored))
 	for _, obj := range stored {
 		if o, ok := obj.(manifest.Object); ok {
 			objects = append(objects, o)
 		}
 	}
-	return objects, nil
+	return objects
 }
 
 // TakeDeleted returns the objects deleted since the previous call.
@@ -149,14 +160,11 @@ func (w *Watcher) QueueDeletions(queue bool) {
 
 // onDelete queues a deleted object, with a deletion time when it has none.
 func (w *Watcher) onDelete(obj interface{}) {
-	resource, err := sources.DeletedResource(obj)
-	if err != nil {
-		log.Debugf("Ignoring a deleted object of %s: %s", w.target.Name(), err)
-		return
+	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = tombstone.Obj
 	}
-	deleted, ok := withDeletionTimestamp(resource, time.Now()).(manifest.Object)
+	deleted, ok := withDeletionTimestamp(obj, time.Now())
 	if !ok {
-		log.Debugf("Ignoring a deleted object of %s without metadata", w.target.Name())
 		return
 	}
 	w.mu.Lock()
@@ -168,25 +176,30 @@ func (w *Watcher) onDelete(obj interface{}) {
 
 // withDeletionTimestamp returns a copy of a deleted object with a deletion time when it has none, so that the informer
 // cache keeps its object.
-func withDeletionTimestamp(resource interface{}, now time.Time) interface{} {
-	object, ok := resource.(runtime.Object)
-	if !ok {
-		return resource
-	}
-	if accessor, err := meta.Accessor(object); err != nil || accessor.GetDeletionTimestamp() != nil {
-		return resource
-	}
+func withDeletionTimestamp(obj interface{}, now time.Time) (manifest.Object, bool) {
 	deletionTimestamp := metav1.NewTime(now)
-	// Through metav1.Object, the linker would keep the setter of every API type of the binary.
-	switch stamped := object.DeepCopyObject().(type) {
+	switch o := obj.(type) {
 	case *unstructured.Unstructured:
-		stamped.SetDeletionTimestamp(&deletionTimestamp)
-		return stamped
-	case metav1.ObjectMetaAccessor:
-		if objectMeta, ok := stamped.GetObjectMeta().(*metav1.ObjectMeta); ok {
-			objectMeta.SetDeletionTimestamp(&deletionTimestamp)
-			return stamped
+		if o == nil {
+			return nil, false
 		}
+		if o.GetDeletionTimestamp() != nil {
+			return o, true
+		}
+		c := o.DeepCopy()
+		c.SetDeletionTimestamp(&deletionTimestamp)
+		return c, true
+	case *metav1.PartialObjectMetadata:
+		if o == nil {
+			return nil, false
+		}
+		if o.DeletionTimestamp != nil {
+			return o, true
+		}
+		c := o.DeepCopy()
+		c.DeletionTimestamp = &deletionTimestamp
+		return c, true
+	default:
+		return nil, false
 	}
-	return resource
 }

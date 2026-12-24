@@ -5,35 +5,35 @@
 
 //go:build kubeapiserver
 
-// Package manifest builds the manifests of Kubernetes objects for the dedicated manifest pipeline, with that pipeline's
-// cache of sent objects. Until the existing pipeline goes, legacy.go keeps the manifests equal to its own.
+// Package manifest builds the manifests of Kubernetes objects and groups them into payloads. It adds only the tagger
+// tags, which depend on the Agent configuration; the intake computes the tags that derive from the content.
 package manifest
 
 import (
+	"fmt"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+
 	jsoniter "github.com/json-iterator/go"
-	corev1 "k8s.io/api/core/v1"
+	"github.com/twmb/murmur3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	"github.com/DataDog/datadog-agent/comp/core/config"
-	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
-	podtagprovider "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s/pod_tag_provider"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
+	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // json sorts the maps of the objects, so that an unchanged object always has the same content.
 var json = jsoniter.ConfigCompatibleWithStandardLibrary
 
-// Object is an object to send: a Kubernetes object of an informer, or a *Derived.
+// Object is an object to send: an *unstructured.Unstructured, a *metav1.PartialObjectMetadata, or a *Derived.
 type Object interface {
 	GetUID() types.UID
 	GetResourceVersion() string
@@ -61,129 +61,134 @@ func (d *Derived) GetNamespace() string { return "" }
 // GetName returns an empty name: derived objects have no tagger entity.
 func (d *Derived) GetName() string { return "" }
 
-// object is a Kubernetes object of an informer.
-type object interface {
-	metav1.Object
-	runtime.Object
+// Kind is what the builder needs from a collected resource.
+type Kind struct {
+	// Key identifies the resource in the cache of sent manifests, like "deployments.apps".
+	Key        string
+	Group      string
+	Resource   string
+	Kind       string
+	APIVersion string
+	// Metadata reports that the objects only hold their metadata.
+	Metadata bool
+	// VersionedTags reports that the version of a manifest also covers its tags.
+	VersionedTags bool
+	Hook          registry.Hook
 }
 
-// sent reports whether the pipeline already sent this version of an object.
-type sent func(uid types.UID, resourceVersion string) bool
-
-// prepared is an object ready to marshal, with the fields of its manifest.
-type prepared struct {
-	content         any
-	uid             types.UID
-	resourceVersion string
-	tags            []string
-	nodeName        string
+// KindOf returns the kind of a target.
+func KindOf(t discovery.Target) Kind {
+	return Kind{
+		Key:           t.Key(),
+		Group:         t.GVR.Group,
+		Resource:      t.GVR.Resource,
+		Kind:          t.Kind,
+		APIVersion:    t.GVR.GroupVersion().String(),
+		Metadata:      t.Resource.Watch.MetadataOnly,
+		VersionedTags: t.Resource.VersionedTags,
+		Hook:          t.Resource.Hook,
+	}
 }
 
-// Builder builds the manifests of the objects of any kind.
+// Builder builds manifests.
 type Builder struct {
-	tagger tagger.Component
-	pods   podtagprovider.PodTagProvider
+	tagger   *Tagger
+	scrubber *redact.DataScrubber
 }
 
-// NewBuilder returns a builder that tags the manifests with the tagger, and the pods like the existing pipeline.
-func NewBuilder(cfg config.Component, store workloadmeta.Component, t tagger.Component) *Builder {
-	return &Builder{tagger: t, pods: podtagprovider.NewPodTagProvider(cfg, store, t)}
+// NewBuilder returns a builder that tags the manifests with the tagger, and redacts them with the scrubber unless it is
+// nil. Both can be nil.
+func NewBuilder(t *Tagger, scrubber *redact.DataScrubber) *Builder {
+	return &Builder{tagger: t, scrubber: scrubber}
 }
 
-// Build returns the manifests of the objects of a collector that changed since the pipeline last sent them, or of all
-// the deleted objects, and fails after a panic. It copies the objects of the informer cache before it changes them.
-func (b *Builder) Build(ctx *processors.K8sProcessorContext, objects []Object) (manifests []interface{}, err error) {
-	// The error stays when a panic stops the build.
-	err = collectors.ErrProcessingPanic
-	defer processors.RecoverOnPanic()
+// Build returns the manifest of an object, unless its version was already sent. A deleted object skips the cache: it is
+// always sent, and the cached version stays, so an informer that still stores it does not send it again as live. An object
+// that makes the scrubber or the tagger panic is skipped, so that the check still sends the others.
+func (b *Builder) Build(kind Kind, obj Object, deleted bool) (m *model.Manifest, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = log.Errorc(fmt.Sprintf("Skipping %s %s, which cannot be processed: %v", kind.Kind, ref(obj), r), orchestrator.ExtraLogContext...)
+			log.Debugc(string(debug.Stack()), orchestrator.ExtraLogContext...)
+			m, ok = nil, false
+		}
+	}()
 
-	key := cacheKey(ctx)
-	deleted := ctx.IsTerminatedResources()
-	isSent := func(uid types.UID, resourceVersion string) bool {
-		// A deleted object keeps the version that the pipeline may have sent, so its deletion bypasses the cache.
-		return !deleted && orchestrator.IsManifestSent(key, uid, resourceVersion)
+	uid, version := obj.GetUID(), obj.GetResourceVersion()
+	var tags []string
+	if kind.VersionedTags {
+		tags = b.tagger.ObjectTags(kind, obj)
+		version = versionWithTags(version, tags)
 	}
-	manifests = make([]interface{}, 0, len(objects))
-	for _, obj := range objects {
-		p, ok := b.prepare(ctx, obj, isSent)
-		if !ok {
-			continue
-		}
-		content, err := json.Marshal(p.content)
-		if err != nil {
-			log.Warnc(processors.NewMarshallingError(err).Error(), orchestrator.ExtraLogContext...)
-			continue
-		}
-		// Recorded once built, so that an object that fails is tried again on the next run.
-		if !deleted {
-			orchestrator.SetManifestSent(key, p.uid, p.resourceVersion)
-		}
-
-		// Content without Kubernetes type metadata, like the cluster, has no kind.
-		kind, apiVersion := ctx.GetKind(), ctx.GetAPIVersion()
-		if _, typed := p.content.(runtime.Object); !typed {
-			kind, apiVersion = "", ""
-		}
-		// Objects from a metadata-only informer have no spec or data, so consumers must not read them as full objects.
-		_, isMetadata := p.content.(*metav1.PartialObjectMetadata)
-		manifests = append(manifests, &model.Manifest{
-			Type:            legacyType(ctx),
-			Uid:             string(p.uid),
-			ResourceVersion: p.resourceVersion,
-			Content:         content,
-			Version:         "v1",
-			ContentType:     "json",
-			// Manifests of several collectors share a payload, so the collector tags go on each manifest.
-			Tags:         util.ImmutableTagsJoin(ctx.GetCollectorTags(), p.tags),
-			IsTerminated: ctx.IsTerminatedResources(),
-			Kind:         kind,
-			ApiVersion:   apiVersion,
-			NodeName:     p.nodeName,
-			IsMetadata:   isMetadata,
-		})
-	}
-	return manifests, nil
-}
-
-// Messages groups the manifests of a collector into payloads.
-func (b *Builder) Messages(ctx *processors.K8sProcessorContext, manifests []interface{}) []model.MessageBody {
-	return processors.ChunkManifest(ctx, legacyEnvelope(ctx), manifests)
-}
-
-// prepare returns an object ready to marshal, unless the pipeline already sent its version.
-func (b *Builder) prepare(ctx *processors.K8sProcessorContext, obj Object, isSent sent) (prepared, bool) {
-	switch o := obj.(type) {
-	case *Derived:
-		if isSent(o.UID, o.ResourceVersion) {
-			return prepared{}, false
-		}
-		return prepared{content: o.Content, uid: o.UID, resourceVersion: o.ResourceVersion}, true
-	case *corev1.Pod:
-		return b.legacyPreparePod(ctx, o, isSent)
+	if !deleted && orchestrator.IsManifestSent(kind.Key, uid, version) {
+		return nil, false
 	}
 
-	r := obj.(object)
-	if isSent(r.GetUID(), r.GetResourceVersion()) {
-		return prepared{}, false
+	content, nodeName := b.prepare(kind, obj)
+	data, err := json.Marshal(content)
+	if err != nil {
+		log.Warnc(fmt.Sprintf("Failed to marshal the manifest of %s %s: %s", kind.Kind, ref(obj), err), orchestrator.ExtraLogContext...)
+		return nil, false
 	}
-	r = r.DeepCopyObject().(object)
-	common.RedactMetadata(r)
-	legacyDropFields(r)
-	tags := legacyTags(b.tagger, ctx, r)
-	if ctx.Cfg.IsScrubbingEnabled {
-		common.RedactSpec(r, ctx.Cfg.Scrubber)
+	if !kind.VersionedTags {
+		tags = b.tagger.ObjectTags(kind, obj)
 	}
-	setTypeMeta(ctx, r)
-	return prepared{
-		content:         r,
-		uid:             r.GetUID(),
-		resourceVersion: r.GetResourceVersion(),
-		tags:            tags,
-		nodeName:        nodeName(r),
+	if !deleted {
+		orchestrator.SetManifestSent(kind.Key, uid, version)
+	}
+
+	return &model.Manifest{
+		Uid:             string(uid),
+		ResourceVersion: version,
+		Content:         data,
+		Version:         "v1",
+		ContentType:     "json",
+		Tags:            tags,
+		IsTerminated:    deleted,
+		Kind:            kind.Kind,
+		ApiVersion:      kind.APIVersion,
+		NodeName:        nodeName,
+		IsMetadata:      kind.Metadata,
 	}, true
 }
 
-// cacheKey returns the key of the resource of a context in the cache of sent manifests, like "deployments.apps".
-func cacheKey(ctx processors.ProcessorContext) string {
-	return schema.GroupResource{Group: ctx.GetCollectorGroup(), Resource: ctx.GetCollectorName()}.String()
+// versionWithTags returns a version that changes with the version of an object or with its tags, whatever their order.
+func versionWithTags(version string, tags []string) string {
+	sorted := slices.Sorted(slices.Values(tags))
+	return strconv.FormatUint(murmur3.StringSum64(version+"\n"+strings.Join(sorted, "\n")), 10)
+}
+
+// prepare returns the content of a manifest, a scrubbed copy of the trimmed object of the informer cache, and its node.
+func (b *Builder) prepare(kind Kind, obj Object) (content any, nodeName string) {
+	switch o := obj.(type) {
+	case *unstructured.Unstructured:
+		c := o.DeepCopy()
+		if b.scrubber != nil {
+			redact.ScrubManifest(c, b.scrubber)
+		}
+		if kind.Hook.NodeName != nil {
+			nodeName = kind.Hook.NodeName(c)
+		}
+		return c, nodeName
+	case *metav1.PartialObjectMetadata:
+		c := o.DeepCopy()
+		if b.scrubber != nil {
+			redact.ScrubObjectMeta(&c.ObjectMeta, b.scrubber)
+		}
+		// The metadata API reports the objects as PartialObjectMetadata.
+		c.TypeMeta = metav1.TypeMeta{Kind: kind.Kind, APIVersion: kind.APIVersion}
+		return c, ""
+	case *Derived:
+		return o.Content, ""
+	default:
+		return obj, ""
+	}
+}
+
+// ref returns namespace/name for a namespaced object and name for a cluster-scoped one.
+func ref(obj Object) string {
+	if namespace := obj.GetNamespace(); namespace != "" {
+		return namespace + "/" + obj.GetName()
+	}
+	return obj.GetName()
 }

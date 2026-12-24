@@ -1,0 +1,16 @@
+---
+upgrade:
+  - |
+    The orchestrator check sends the Kubernetes resources as manifests only. The
+    ``orchestrator_explorer.collector_discovery.enabled``,
+    ``orchestrator_explorer.custom_resources.bypass_hard_limit``,
+    ``orchestrator_explorer.custom_resources.max_count``,
+    ``orchestrator_explorer.manifest_collection.enabled``,
+    ``orchestrator_explorer.manifest_collection.buffer_manifest``,
+    ``orchestrator_explorer.manifest_collection.buffer_flush_interval``,
+    ``orchestrator_explorer.manifest_collection.dedicated_pipeline.enabled``,
+    ``orchestrator_explorer.manifest_collection.dedicated_pipeline.manifests_only``,
+    ``orchestrator_explorer.terminated_pods.enabled`` and
+    ``orchestrator_explorer.terminated_resources.enabled`` configuration options
+    are removed: the check always collects the manifests and the deleted resources, and
+    the number of custom resources is no longer limited.

@@ -863,3 +863,28 @@ func TestScrubUnstructuredMalformedEmbeddedContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestScrubManifest(t *testing.T) {
+	for _, tc := range []struct {
+		apiVersion, kind string
+		want             string
+	}{
+		{"networking.k8s.io/v1", "Ingress", "app-token"},
+		{"apps/v1", "ControllerRevision", redactedSecret},
+		{"v1", "Secret", redactedSecret},
+		{"resource.k8s.io/v1", "ResourceClaim", redactedSecret},
+		{"example.com/v1", "Ingress", redactedSecret},
+	} {
+		t.Run(tc.apiVersion+"/"+tc.kind, func(t *testing.T) {
+			manifest := func(secretName string) *unstructured.Unstructured {
+				return &unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": tc.apiVersion, "kind": tc.kind,
+					"spec": map[string]interface{}{"tls": []interface{}{map[string]interface{}{"secretName": secretName}}},
+				}}
+			}
+			got := manifest("app-token")
+			ScrubManifest(got, NewDefaultDataScrubber())
+			assert.Equal(t, manifest(tc.want), got, "only the known kinds keep their references")
+		})
+	}
+}

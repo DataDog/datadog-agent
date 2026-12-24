@@ -152,7 +152,6 @@ sensitive_name:
   - logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through
   - logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.pass_through
   - multi_region_failover.remote_configuration.clients.cache_bypass_limit
-  - orchestrator_explorer.custom_resources.bypass_hard_limit
   - private_action_runner.api_key_only_enrollment
   - private_action_runner.identity_use_k8s_secret
   - remote_configuration.clients.cache_bypass_limit

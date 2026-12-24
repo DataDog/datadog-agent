@@ -3,14 +3,6 @@ $id: https://raw.githubusercontent.com/DataDog/datadog-agent/main/pkg/config/sch
 node_type: section
 type: object
 properties:
-  collector_discovery:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: true
   container_scrubbing:
     node_type: section
     type: object
@@ -26,16 +18,6 @@ properties:
     node_type: section
     type: object
     properties:
-      bypass_hard_limit:
-        node_type: setting
-        type: boolean
-        default: false
-        comment: |-
-          When true, custom resources are collected without a count limit, and max_count is ignored.
-      max_count:
-        node_type: setting
-        type: integer
-        default: 5000
       ootb:
         node_type: section
         type: object
@@ -110,43 +92,6 @@ properties:
         default: true
         env_vars:
         - DD_ORCHESTRATOR_EXPLORER_KUBELET_CONFIG_CHECK_ENABLED
-  manifest_collection:
-    node_type: section
-    type: object
-    properties:
-      buffer_flush_interval:
-        node_type: setting
-        type: string
-        default: 20s
-        format: duration
-        tags:
-        - golang_type:duration
-      buffer_manifest:
-        node_type: setting
-        type: boolean
-        default: true
-      dedicated_pipeline:
-        node_type: section
-        type: object
-        properties:
-          enabled:
-            node_type: setting
-            type: boolean
-            default: false
-            comment: |
-              Sends the manifests from their own pipeline. It needs the manifest collection and acts as if
-              buffer_manifest and terminated_resources.enabled were true. Set it on every Agent of the cluster.
-          manifests_only:
-            node_type: setting
-            type: boolean
-            default: false
-            comment: |
-              With the dedicated pipeline, stops sending the structured payloads: the checks send the manifests
-              only. Set it on every Agent of the cluster.
-      enabled:
-        node_type: setting
-        type: boolean
-        default: true
   max_message_bytes:
     node_type: setting
     type: integer
@@ -174,22 +119,6 @@ properties:
     env_vars:
     - DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL
     - DD_ORCHESTRATOR_URL
-  terminated_pods:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: true
-  terminated_resources:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: true
   use_legacy_endpoint:
     node_type: setting
     type: boolean

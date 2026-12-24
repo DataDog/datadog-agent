@@ -20,7 +20,6 @@ import (
 	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/ecs"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -150,7 +149,7 @@ func testECS(v4 bool, t *testing.T) {
 	expectedTasks := expected(v4, groupID, task1Id, task2Id)
 	require.Equal(t, expectedTasks, messages[0])
 	require.Equal(t, expectedTasks.ClusterId, sender.clusterIDs[0])
-	require.Equal(t, orchestrator.ECSTask, sender.nodeTypes[0])
+	require.Equal(t, int(orchestrator.ECSTask), sender.nodeTypes[0])
 
 	// add another task with different id to fake workloadmetaStore
 	task3Id := "125"
@@ -370,7 +369,7 @@ func expected(v4 bool, groupID int32, ids ...string) *process.CollectorECSTask {
 			container2.Type = "NORMAL"
 		}
 
-		newTask.ResourceVersion = ecs.BuildTaskResourceVersion(newTask)
+		newTask.ResourceVersion = taskResourceVersion(newTask)
 		tasks = append(tasks, newTask)
 	}
 

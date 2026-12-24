@@ -11,9 +11,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"strconv"
 
-	"github.com/benbjohnson/clock"
+	jsoniter "github.com/json-iterator/go"
+	"github.com/twmb/murmur3"
 	"go.uber.org/atomic"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -21,18 +29,17 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	kubetypes "github.com/DataDog/datadog-agent/internal/third_party/kubernetes/pkg/kubelet/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
-	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
-	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -46,27 +53,18 @@ const CheckName = "orchestrator_pod"
 
 var groupID atomic.Int32
 
-func nextGroupID() int32 {
-	groupID.Add(1)
-	return groupID.Load()
-}
-
-// Check doesn't need additional fields
+// Check sends the manifests of the pods of the node, which the Cluster Agent does not collect.
 type Check struct {
 	core.CheckBase
 	hostName     string
 	clusterID    string
 	sender       sender.Sender
-	processor    *processors.Processor
 	config       *oconfig.OrchestratorConfig
 	systemInfo   *model.SystemInfo
-	store        workloadmeta.Component
-	cfg          config.Component
-	tagger       tagger.Component
 	agentVersion *model.AgentVersion
-
-	// manifestBuilder builds the pod manifests in the dedicated manifest pipeline, when it is enabled.
-	manifestBuilder *manifest.Builder
+	tagger       tagger.Component
+	builder      *manifest.Builder
+	kind         manifest.Kind
 }
 
 // Factory creates a new check factory
@@ -78,7 +76,7 @@ func Factory(store workloadmeta.Component, cfg config.Component, tagger tagger.C
 	)
 }
 
-func newCheck(store workloadmeta.Component, cfg config.Component, tagger tagger.Component) check.Check {
+func newCheck(_ workloadmeta.Component, cfg config.Component, tagger tagger.Component) check.Check {
 	extraTags := cfg.GetStringSlice(oconfig.OrchestratorNSKey("extra_tags"))
 	// A deployment that still sets the mark through orchestrator_explorer.extra_tags
 	// must not emit it twice.
@@ -86,14 +84,23 @@ func newCheck(store workloadmeta.Component, cfg config.Component, tagger tagger.
 	return &Check{
 		CheckBase: core.NewCheckBase(CheckName),
 		config:    oconfig.NewDefaultOrchestratorConfig(extraTags),
-		store:     store,
-		cfg:       cfg,
 		tagger:    tagger,
+		kind:      podKind(),
 	}
 }
 
-// Configure the CPU check
-// nil check to allow for overrides
+// podKind returns the kind of the pods, as the Cluster Agent collects them.
+func podKind() manifest.Kind {
+	entry, _ := registry.Lookup("", "pods")
+	return manifest.KindOf(discovery.Target{
+		Resource:   entry,
+		GVR:        schema.GroupVersionResource{Version: "v1", Resource: "pods"},
+		Kind:       "Pod",
+		Namespaced: true,
+	})
+}
+
+// Configure configures the check.
 func (c *Check) Configure(
 	senderManager sender.SenderManager,
 	integrationConfigDigest uint64,
@@ -121,12 +128,12 @@ func (c *Check) Configure(
 		return errors.New("orchestrator check is configured but the cluster name is empty")
 	}
 
-	// With manifests_only, the check sends only the manifests of the dedicated manifest pipeline.
-	if c.processor == nil && !c.config.ManifestsOnly {
-		c.processor = processors.NewProcessor(k8sProcessors.NewPodHandlers(c.cfg, c.store, c.tagger))
-	}
-	if c.manifestBuilder == nil && c.config.ManifestPipelineEnabled {
-		c.manifestBuilder = manifest.NewBuilder(c.cfg, c.store, c.tagger)
+	if c.builder == nil {
+		scrubber := c.config.Scrubber
+		if !c.config.IsScrubbingEnabled {
+			scrubber = nil
+		}
+		c.builder = manifest.NewBuilder(manifest.NewTagger(c.tagger), scrubber)
 	}
 
 	if c.sender == nil {
@@ -162,7 +169,7 @@ func (c *Check) Configure(
 	return nil
 }
 
-// Run executes the check
+// Run sends the manifests of the pods that changed.
 func (c *Check) Run() error {
 	if c.clusterID == "" {
 		clusterID, err := clustername.GetClusterID()
@@ -181,61 +188,71 @@ func (c *Check) Run() error {
 	if err != nil {
 		return err
 	}
-
-	podList, err := kubeUtil.GetRawLocalPodList(context.TODO())
+	pods, err := kubeUtil.GetRawLocalPodList(context.TODO())
 	if err != nil {
 		return err
 	}
 
-	groupID := nextGroupID()
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              c.config,
-			Clock:            clock.New(),
-			MsgGroupID:       groupID,
-			NodeType:         orchestrator.K8sPod,
-			ClusterID:        c.clusterID,
-			ManifestProducer: c.manifestBuilder == nil,
-			Kind:             kubernetes.PodKind,
-			APIVersion:       utilTypes.PodVersion,
-			CollectorGroup:   utilTypes.PodGroup,
-			CollectorName:    utilTypes.PodName,
-			CollectorTags:    []string{"kube_api_version:" + utilTypes.PodVersion},
-			AgentVersion:     c.agentVersion,
-		},
-		HostName:   c.hostName,
-		SystemInfo: c.systemInfo,
+	envelope := manifest.Envelope{
+		ClusterName:  c.config.KubeClusterName,
+		ClusterID:    c.clusterID,
+		HostName:     c.hostName,
+		Tags:         c.config.ExtraTags,
+		SystemInfo:   c.systemInfo,
+		AgentVersion: c.agentVersion,
 	}
+	limits := manifest.Limits{MaxCount: c.config.MaxPerMessage, MaxBytes: c.config.MaxWeightPerMessageBytes}
+	batch := manifest.NewBatch(envelope, limits, groupID.Inc, func(body model.MessageBody) {
+		c.sender.OrchestratorManifest([]model.MessageBody{body}, c.clusterID)
+	})
 
-	var manifestMessages []model.MessageBody
-	if !c.config.ManifestsOnly {
-		processResult, listed, processed := c.processor.Process(ctx, podList)
-		if processed == -1 {
-			return errors.New("unable to process pods: a panic occurred")
-		}
-
-		orchestrator.SetCacheStats(listed, processed, ctx.NodeType)
-
-		c.sender.OrchestratorMetadata(processResult.MetadataMessages, c.clusterID, int(orchestrator.K8sPod))
-		manifestMessages = processResult.ManifestMessages
-	}
-	if c.manifestBuilder != nil {
-		// The dedicated manifest pipeline processes the pods again, with its own cache of sent pods.
-		ctx.ManifestProducer = true
-		pods := make([]manifest.Object, 0, len(podList))
-		for _, pod := range podList {
-			pods = append(pods, pod)
-		}
-		manifests, err := c.manifestBuilder.Build(ctx, pods)
+	var sent int
+	for _, pod := range pods {
+		obj, err := c.podObject(pod)
 		if err != nil {
-			return fmt.Errorf("unable to process pod manifests: %w", err)
+			log.Warnc(fmt.Sprintf("Failed to read pod %s/%s: %s", pod.Namespace, pod.Name, err), orchestrator.ExtraLogContext...)
+			continue
 		}
-		if c.config.ManifestsOnly {
-			orchestrator.SetCacheStats(len(podList), len(manifests), ctx.NodeType)
+		if m, ok := c.builder.Build(c.kind, obj, false); ok {
+			batch.Add(m, 0)
+			sent++
 		}
-		manifestMessages = c.manifestBuilder.Messages(ctx, manifests)
 	}
-	c.sender.OrchestratorManifest(manifestMessages, c.clusterID)
-
+	batch.Flush()
+	orchestrator.RecordRun(c.kind.Key, len(pods), sent)
 	return nil
+}
+
+// podObject returns a pod of the kubelet as the Cluster Agent watches it, with a unique UID for a static pod, and a
+// version that hashes its content because the kubelet does not update the resource version. The builder adds the tags to it.
+func (c *Check) podObject(pod *corev1.Pod) (*unstructured.Unstructured, error) {
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(pod)
+	if err != nil {
+		return nil, err
+	}
+	obj := &unstructured.Unstructured{Object: content}
+	obj.SetAPIVersion(c.kind.APIVersion)
+	obj.SetKind(c.kind.Kind)
+	_, _ = manifest.Trim(obj)
+	// The UIDs of the static pods are not unique across nodes.
+	if kubetypes.IsStaticPod(pod) {
+		obj.SetUID(types.UID(staticPodUID(c.hostName, pod.Name, pod.Namespace, c.config.KubeClusterName)))
+	}
+
+	data, err := jsoniter.ConfigCompatibleWithStandardLibrary.Marshal(obj.Object)
+	if err != nil {
+		return nil, err
+	}
+	obj.SetResourceVersion(strconv.FormatUint(murmur3.Sum64(data), 10))
+	return obj, nil
+}
+
+// staticPodUID returns a UID for a static pod that is unique in the cluster.
+func staticPodUID(host, podName, namespace, clusterName string) string {
+	h := fnv.New64()
+	_, _ = h.Write([]byte(host))
+	_, _ = h.Write([]byte(podName))
+	_, _ = h.Write([]byte(namespace))
+	_, _ = h.Write([]byte(clusterName))
+	return strconv.FormatUint(h.Sum64(), 16)
 }

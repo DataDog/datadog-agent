@@ -8,16 +8,13 @@
 package discovery
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
-	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 )
 
 // maxListedCollectors is the maximum number of crd_collectors entries.
@@ -26,34 +23,21 @@ const maxListedCollectors = 100
 // Target is a registry entry that the API server serves, at the version that the check collects.
 type Target struct {
 	Resource registry.Resource
-	// Version is the collected version. GVR is the watched resource, which can be another one, like the configmaps for
-	// the Helm releases.
-	Version string
-	GVR     schema.GroupVersionResource
-	Kind    string
+	GVR      schema.GroupVersionResource
+	Kind     string
 	// Namespaced reports whether the resource is namespaced, so whether the namespace option of the check applies.
 	Namespaced bool
 }
 
 // Name returns the name of the collector of the target, with its group and version, like "apps/v1/deployments".
 func (t Target) Name() string {
-	if gv := t.GroupVersion(); gv != "" {
-		return gv + "/" + t.Resource.Resource
-	}
-	return t.Resource.Resource
+	return t.GVR.GroupVersion().String() + "/" + t.Resource.CollectorName()
 }
 
-// GroupVersion returns the group and version of the collected resource, like "apps/v1", or "" when it has none.
-func (t Target) GroupVersion() string {
-	if t.Version == "" {
-		return ""
-	}
-	return schema.GroupVersion{Group: t.Resource.Group, Version: t.Version}.String()
-}
-
-// Key identifies the collected resource whatever its version, like "deployments.apps".
+// Key identifies the collected resource whatever its version, like "deployments.apps", for the statistics and the
+// cache of sent manifests.
 func (t Target) Key() string {
-	return schema.GroupResource{Group: t.Resource.Group, Resource: t.Resource.Resource}.String()
+	return schema.GroupResource{Group: t.GVR.Group, Resource: t.Resource.CollectorName()}.String()
 }
 
 // Selection is what the check configuration selects: collector names, either "name" or "group/version/name". Without
@@ -94,8 +78,17 @@ func (selection Selection) Groups() map[string]struct{} {
 	return groups
 }
 
-// entries returns the registry entries of a selection, with the entries that come with them: the enabled custom
-// resources with the CRDs, and the companions like the terminated pods with the pods, as the collector bundle selects.
+// Lists reports whether the selection names the resource of a target, rather than selecting it by default or with
+// another one.
+func (selection Selection) Lists(target Target) bool {
+	return slices.ContainsFunc(slices.Concat(selection.CRDCollectors, selection.Collectors), func(name string) bool {
+		entry, err := lookup(name)
+		return err == nil && entry.Group == target.GVR.Group && entry.CollectorName() == target.Resource.CollectorName()
+	})
+}
+
+// entries returns the registry entries of a selection, with the enabled entries that come with them, like the
+// custom resources with the CRDs.
 func (selection Selection) entries() (entries []registry.Resource, warnings []string) {
 	// A clone, because the selection holds the slices of the check configuration.
 	listed := slices.Clone(selection.CRDCollectors)
@@ -103,10 +96,10 @@ func (selection Selection) entries() (entries []registry.Resource, warnings []st
 		warnings = append(warnings, fmt.Sprintf("Too many crd collectors are configured, will only collect the first %d collectors", maxListedCollectors))
 		listed = listed[:maxListedCollectors]
 	}
-	onlyCRDs := selection.Collectors != nil && len(selection.Collectors) == 0 && len(listed) > 0
+	onlyCRDCollectors := selection.Collectors != nil && len(selection.Collectors) == 0 && len(listed) > 0
 	listed = append(listed, selection.Collectors...)
 
-	if len(selection.Collectors) == 0 && !onlyCRDs {
+	if len(selection.Collectors) == 0 && !onlyCRDCollectors {
 		for _, entry := range registry.Resources() {
 			if entry.IsEnabled() {
 				entries = append(entries, entry)
@@ -121,35 +114,21 @@ func (selection Selection) entries() (entries []registry.Resource, warnings []st
 		}
 		entries = append(entries, entry)
 	}
-	if onlyCRDs {
+	if onlyCRDCollectors {
 		return entries, warnings
 	}
 
 	names := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
-		names[entry.Resource] = struct{}{}
+		names[entry.CollectorName()] = struct{}{}
 	}
-	_, withCRDs := names[utilTypes.CrdName]
 	for _, entry := range registry.Resources() {
-		if !entry.IsEnabled() {
-			continue
-		}
-		if _, found := names[entry.AddedWith]; found || (withCRDs && entry.IsCustomResource()) {
+		_, added := names[entry.AddedWith]
+		if added && entry.AddedWith != "" && entry.IsEnabled() {
 			entries = append(entries, entry)
 		}
 	}
 	return entries, warnings
-}
-
-// Lists reports whether the selection names the resource of a target, rather than adding it as a built-in custom
-// resource or a companion.
-func (selection Selection) Lists(target Target) bool {
-	for _, name := range append(slices.Clone(selection.CRDCollectors), selection.Collectors...) {
-		if entry, err := lookup(name); err == nil && entry.Group == target.GVR.Group && entry.Resource == target.GVR.Resource {
-			return true
-		}
-	}
-	return false
 }
 
 // lookup returns the registry entry of a collector name. A name with its group and version selects that version, and
@@ -158,7 +137,7 @@ func lookup(name string) (registry.Resource, error) {
 	i := strings.LastIndex(name, "/")
 	if i < 0 {
 		for _, entry := range registry.Resources() {
-			if entry.Resource != "" && entry.Resource == name {
+			if entry.Resource != "" && entry.CollectorName() == name {
 				return entry, nil
 			}
 		}
@@ -170,15 +149,9 @@ func lookup(name string) (registry.Resource, error) {
 		return registry.Resource{}, err
 	}
 	resource := name[i+1:]
-	if gv == (schema.GroupVersion{Version: "v1"}) && resource == "secrets" {
-		return registry.Resource{}, errors.New("secrets can contain sensitive data")
-	}
 	entry, found := registry.Lookup(gv.Group, resource)
 	if !found {
-		// Discovery gives the kind.
-		if entry, err = registry.CustomResource(resource, gv.String(), ""); err != nil {
-			return registry.Resource{}, err
-		}
+		entry = registry.Unlisted(gv.Group, resource, gv.Version)
 	}
 	entry.Versions = []string{gv.Version}
 	return entry, nil
@@ -187,54 +160,34 @@ func lookup(name string) (registry.Resource, error) {
 // resolve returns the targets of an entry: its resource at the first version that the API server serves, or every
 // resource of that group version for an entry without resource.
 func (d *Discovery) resolve(entry registry.Resource) []Target {
-	// The deletion watch of the pods replaces the event source of the terminated pods.
-	if !entry.Stored() {
-		return nil
-	}
 	if entry.DerivedFrom != nil {
 		if _, found := d.Find(*entry.DerivedFrom); !found {
 			return nil
 		}
-		return []Target{{Resource: entry, Version: entry.Versions[0], GVR: *entry.DerivedFrom, Kind: entry.Kind}}
+		gvr := schema.GroupVersionResource{Group: entry.Group, Version: entry.Versions[0], Resource: entry.Resource}
+		return []Target{{Resource: entry, GVR: gvr, Kind: entry.Kind}}
 	}
 
 	for _, version := range entry.Versions {
+		gv := schema.GroupVersion{Group: entry.Group, Version: version}
 		if entry.Resource != "" {
-			gvr := entry.GVR(version)
-			if r, found := d.Find(gvr); found {
-				return []Target{newTarget(entry, version, gvr, r)}
+			if r, found := d.Find(gv.WithResource(entry.Resource)); found {
+				return []Target{{Resource: entry, GVR: gv.WithResource(r.Name), Kind: r.Kind, Namespaced: r.Namespaced}}
 			}
 			continue
 		}
 
 		var targets []Target
-		gv := schema.GroupVersion{Group: entry.Group, Version: version}
 		for _, r := range d.Resources(gv) {
 			groupEntry := entry
 			groupEntry.Resource = r.Name
-			targets = append(targets, newTarget(groupEntry, version, gv.WithResource(r.Name), r))
+			targets = append(targets, Target{Resource: groupEntry, GVR: gv.WithResource(r.Name), Kind: r.Kind, Namespaced: r.Namespaced})
 		}
 		if len(targets) > 0 {
 			return targets
 		}
 	}
 	return nil
-}
-
-// newTarget returns the target of an entry at a version, with the scope, and the kind of a custom resource, that
-// discovery reports.
-func newTarget(entry registry.Resource, version string, gvr schema.GroupVersionResource, r metav1.APIResource) Target {
-	// Like the existing pipeline, collect every custom resource as one of crd_collectors, whatever entry selects it.
-	if entry.IsCustomResource() {
-		if custom, err := registry.CustomResource(gvr.Resource, gvr.GroupVersion().String(), entry.Kind); err == nil {
-			entry = custom
-		}
-	}
-	entry.ClusterScoped = !r.Namespaced
-	if entry.Kind == "" {
-		entry.Kind = r.Kind
-	}
-	return Target{Resource: entry, Version: version, GVR: gvr, Kind: entry.Kind, Namespaced: r.Namespaced}
 }
 
 // Source returns the target of the resource that a derived target comes from, like the nodes of the cluster.
@@ -252,5 +205,5 @@ func (d *Discovery) Source(derived Target) (Target, bool) {
 		return Target{}, false
 	}
 	entry.Versions = []string{from.Version}
-	return newTarget(entry, from.Version, *from, r), true
+	return Target{Resource: entry, GVR: *from, Kind: r.Kind, Namespaced: r.Namespaced}, true
 }
