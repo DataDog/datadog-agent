@@ -86,15 +86,20 @@ func unpackRawConfigs(update map[string]state.RawConfig) (ProfileConfigMap, map[
 			continue
 		}
 
+		var parseErr error
 		for i := range def.Profile.Metrics {
-			if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbol); err != nil && errors[k] == nil {
-				errors[k] = err
+			if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbol); err != nil && parseErr == nil {
+				parseErr = err
 			}
 			for j := range def.Profile.Metrics[i].Symbols {
-				if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbols[j]); err != nil && errors[k] == nil {
-					errors[k] = err
+				if err := parseSymbolScaleFactorStrings(&def.Profile.Metrics[i].Symbols[j]); err != nil && parseErr == nil {
+					parseErr = err
 				}
 			}
+		}
+		if parseErr != nil {
+			errors[k] = parseErr
+			continue
 		}
 
 		profiles[def.Profile.Name] = ProfileConfig{

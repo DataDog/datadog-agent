@@ -171,7 +171,7 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 		sender.AssertNumberOfCalls(t, "Gauge", 1)
 	})
 
-	t.Run("supports derived memory.usage from multi-OID scalar memory metrics", func(t *testing.T) {
+	t.Run("supports derived memory.usage from multi-OID scalar memory metrics with non-unit scale_factor", func(t *testing.T) {
 		sender := mocksender.NewMockSender(t, "123")
 		sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 		ms := NewMetricSender(sender, "", nil, MakeInterfaceBandwidthState())
@@ -182,7 +182,7 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 					Name: "memory.used",
 					Candidates: []profiledefinition.SymbolConfig{
 						{OID: "1.2.3.1.0"},
-						{OID: "1.2.3.2.0"},
+						{OID: "1.2.3.2.0", ScaleFactor: 1024}, // KiB -> bytes
 					},
 				},
 			},
@@ -191,7 +191,7 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 					Name: "memory.total",
 					Candidates: []profiledefinition.SymbolConfig{
 						{OID: "1.2.3.3.0"},
-						{OID: "1.2.3.4.0"},
+						{OID: "1.2.3.4.0"}, // already in bytes
 					},
 				},
 			},
@@ -199,14 +199,14 @@ func TestSelectFirstAvailable_Scalar(t *testing.T) {
 
 		values := &valuestore.ResultValueStore{
 			ScalarValues: valuestore.ScalarResultValuesType{
-				"1.2.3.2.0": {Value: float64(25)},
-				"1.2.3.4.0": {Value: float64(100)},
+				"1.2.3.2.0": {Value: float64(512)},     // 512 KiB = 524,288 bytes
+				"1.2.3.4.0": {Value: float64(1048576)}, // 1 MiB = 1,048,576 bytes
 			},
 		}
 		ms.ReportMetrics(metrics, values, []string{"env:test"}, "default:1.2.3.4")
-		sender.AssertMetric(t, "Gauge", "snmp.memory.used", float64(25), "", []string{"env:test"})
-		sender.AssertMetric(t, "Gauge", "snmp.memory.total", float64(100), "", []string{"env:test"})
-		sender.AssertMetric(t, "Gauge", "snmp.memory.usage", float64(25), "", []string{"env:test"})
+		sender.AssertMetric(t, "Gauge", "snmp.memory.used", float64(524288), "", []string{"env:test"})
+		sender.AssertMetric(t, "Gauge", "snmp.memory.total", float64(1048576), "", []string{"env:test"})
+		sender.AssertMetric(t, "Gauge", "snmp.memory.usage", float64(50), "", []string{"env:test"})
 	})
 }
 
@@ -335,9 +335,10 @@ func TestSelectColumnCandidates(t *testing.T) {
 		sender.AssertMetric(t, "Rate", "snmp.ifHCInOctets", float64(10000), "", row1Tags)
 		sender.AssertMetric(t, "Rate", "snmp.ifHCInOctets", float64(7000), "", row3Tags)
 		sender.AssertMetricNotTaggedWith(t, "Rate", "snmp.ifHCInOctets", []string{"interface:eth2"})
-		// ConstantValueOne fallback candidate emits 1 for every row in metric_tags.
+		// ConstantValueOne fallback candidate emits 1 for enabled rows and skips disabled eth2.
 		sender.AssertMetric(t, "Gauge", "snmp.ifRowPresent", float64(1), "", row1Tags)
 		sender.AssertMetric(t, "Gauge", "snmp.ifRowPresent", float64(1), "", row3Tags)
+		sender.AssertMetricNotTaggedWith(t, "Gauge", "snmp.ifRowPresent", []string{"interface:eth2"})
 
 		// Poll 2 (10s later): bandwidth usage rate is emitted for both row 1 (64-bit) and row 3 (32-bit fallback).
 		now = now.Add(10 * time.Second)
@@ -350,6 +351,104 @@ func TestSelectColumnCandidates(t *testing.T) {
 		// Row 3: delta = 12500 bytes * 8 / 1e8 bps * 100 / 10s = 0.01%
 		sender.AssertMetric(t, "Gauge", "snmp.ifBandwidthInUsage.rate", float64(0.01), "", row1Tags)
 		sender.AssertMetric(t, "Gauge", "snmp.ifBandwidthInUsage.rate", float64(0.01), "", row3Tags)
+	})
+
+	t.Run("disabled interface row is skipped even when constant_value_one candidate is the sole symbol", func(t *testing.T) {
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		ms := NewMetricSender(sender, "", []snmpintegration.InterfaceConfig{
+			{MatchField: "name", MatchValue: "eth2", Disabled: true},
+		}, MakeInterfaceBandwidthState())
+
+		metrics := []profiledefinition.MetricsConfig{
+			{
+				MIB:   "IF-MIB",
+				Table: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.2", Name: "ifTable"},
+				Symbols: []profiledefinition.SymbolConfig{
+					{
+						Name: "ifRowPresent",
+						Candidates: []profiledefinition.SymbolConfig{
+							{OID: "1.3.6.1.2.1.31.1.1.1.99"},
+							{ConstantValueOne: true},
+						},
+					},
+				},
+				MetricTags: profiledefinition.MetricTagConfigList{
+					{
+						Tag:    "interface",
+						Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.31.1.1.1.1", Name: "ifName"},
+					},
+				},
+			},
+		}
+
+		values := &valuestore.ResultValueStore{
+			ColumnValues: valuestore.ColumnResultValuesType{
+				"1.3.6.1.2.1.31.1.1.1.1": {
+					"1": {Value: "eth1"},
+					"2": {Value: "eth2"},
+				},
+			},
+		}
+		ms.ReportMetrics(metrics, values, []string{"env:test"}, "default:1.2.3.4")
+		sender.AssertMetric(t, "Gauge", "snmp.ifRowPresent", float64(1), "", []string{"env:test", "interface:eth1", "dd.internal.resource:ndm_interface:default:1.2.3.4:1"})
+		sender.AssertMetricNotTaggedWith(t, "Gauge", "snmp.ifRowPresent", []string{"interface:eth2"})
+		sender.AssertNumberOfCalls(t, "Gauge", 1)
+	})
+
+	t.Run("derived interface bandwidth metric applies candidate scale_factor without double-scaling emitted octets", func(t *testing.T) {
+		origTimeNow := TimeNow
+		t.Cleanup(func() { TimeNow = origTimeNow })
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		TimeNow = func() time.Time { return now }
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		ms := NewMetricSender(sender, "", nil, MakeInterfaceBandwidthState())
+
+		metrics := []profiledefinition.MetricsConfig{
+			{
+				MIB:   "IF-MIB",
+				Table: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.2", Name: "ifTable"},
+				Symbols: []profiledefinition.SymbolConfig{
+					{
+						Name: "ifHCInOctets",
+						Candidates: []profiledefinition.SymbolConfig{
+							{OID: "1.3.6.1.2.1.31.1.1.1.6", Name: "ifHCInOctets"},
+							// Fallback reports 1000-byte units -> scaled x1000 to bytes.
+							{OID: "1.3.6.1.2.1.2.2.1.10", Name: "ifInKiloOctets", ScaleFactor: 1000},
+						},
+					},
+				},
+				MetricTags: profiledefinition.MetricTagConfigList{
+					{
+						Tag:    "interface",
+						Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.31.1.1.1.1", Name: "ifName"},
+					},
+				},
+			},
+		}
+
+		values := &valuestore.ResultValueStore{
+			ColumnValues: valuestore.ColumnResultValuesType{
+				"1.3.6.1.2.1.31.1.1.1.1":  {"1": {Value: "eth1"}},
+				"1.3.6.1.2.1.31.1.1.1.15": {"1": {Value: float64(1000)}}, // 1000 Mbps
+				"1.3.6.1.2.1.2.2.1.10":    {"1": {Value: float64(1250), SubmissionType: profiledefinition.ProfileMetricTypeRate}},
+			},
+		}
+		rowTags := []string{"env:test", "interface:eth1", "dd.internal.resource:ndm_interface:default:1.2.3.4:1"}
+
+		// Poll 1: emitted ifHCInOctets is scaled once (1250 * 1000 = 1,250,000 bytes -> 1.0% cumulative).
+		ms.ReportMetrics(metrics, values, []string{"env:test"}, "default:1.2.3.4")
+		sender.AssertMetric(t, "Rate", "snmp.ifHCInOctets", float64(1250000), "", rowTags)
+
+		// Poll 2 (+10s): raw delta = 1250 -> scaled delta = 1,250,000 bytes -> (2.0% - 1.0%) / 10s = 0.1%/s.
+		now = now.Add(10 * time.Second)
+		values.ColumnValues["1.3.6.1.2.1.2.2.1.10"]["1"] = valuestore.ResultValue{Value: float64(2500), SubmissionType: profiledefinition.ProfileMetricTypeRate}
+		sender.ResetCalls()
+		ms.ReportMetrics(metrics, values, []string{"env:test"}, "default:1.2.3.4")
+		sender.AssertMetric(t, "Rate", "snmp.ifHCInOctets", float64(2500000), "", rowTags)
+		sender.AssertMetric(t, "Gauge", "snmp.ifBandwidthInUsage.rate", float64(0.1), "", rowTags)
 	})
 
 	t.Run("max strategy across column candidates per row", func(t *testing.T) {
@@ -900,6 +999,67 @@ func TestSelectRolloverSafe_StatefulContinuityAndReboots(t *testing.T) {
 		}, state, selectionStateKey{metricName: sym.Name}, t0)
 		require.True(t, ok)
 		assert.Equal(t, float64(14808960000), v.Value.(float64))
+	})
+
+	t.Run("rollover_safe secondary candidate switch at primary 2^32 wrap boundary does not trigger false reset", func(t *testing.T) {
+		sym := profiledefinition.SymbolConfig{
+			Name:              checkconfig.UptimeMetricName,
+			MetricType:        profiledefinition.ProfileMetricTypeGauge,
+			SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+			Candidates: []profiledefinition.SymbolConfig{
+				{OID: testSysUpTimeOID},
+				{OID: "1.3.6.1.2.1.25.1.1.0"},                  // secondary 1 (centiseconds)
+				{OID: testSnmpEngineTimeOID, ScaleFactor: 100}, // secondary 2 (seconds -> cs)
+			},
+		}
+
+		// Subcase A: secondary 2 was the winner on Poll 1 and disappears at the wrap boundary,
+		// leaving lower secondary 1 which was also observed on Poll 1 and advanced monotonically.
+		stateA := NewMetricSelectionState()
+		prevPrimary := uint32WrapPeriod - 1000 // 10s before 4th wrap
+		sec2Poll1Sec := (3*uint32WrapPeriod + prevPrimary) / 100
+		sec1Poll1CS := float64(500000)
+
+		v, _, ok := selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: prevPrimary},
+			1: {Value: sec1Poll1CS},
+			2: {Value: sec2Poll1Sec},
+		}, stateA, selectionStateKey{metricName: sym.Name}, t0)
+		require.True(t, ok)
+		assert.Equal(t, 3*uint32WrapPeriod+prevPrimary, v.Value.(float64))
+
+		// Poll 2 (+15s): secondary 2 disappears, primary wraps to 500, secondary 1 advances +1500.
+		// Must NOT treat switch from sec2 -> lower sec1 as a reset; preserves wrap continuity at 4*2^32 + 500.
+		v, _, ok = selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: float64(500)},
+			1: {Value: sec1Poll1CS + 1500},
+		}, stateA, selectionStateKey{metricName: sym.Name}, t0.Add(15*time.Second))
+		require.True(t, ok)
+		assert.Equal(t, 4*uint32WrapPeriod+500, v.Value.(float64))
+
+		// Subcase B: secondary 2 disappears at wrap and a previously unseen lower secondary 1 appears
+		// (rate history was established on prior polls).
+		stateB := NewMetricSelectionState()
+		p0 := uint32WrapPeriod - 2500
+		p1 := uint32WrapPeriod - 1000
+		_, _, ok = selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: p0},
+			2: {Value: (3*uint32WrapPeriod + p0) / 100},
+		}, stateB, selectionStateKey{metricName: sym.Name}, t0)
+		require.True(t, ok)
+		_, _, ok = selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: p1},
+			2: {Value: (3*uint32WrapPeriod + p1) / 100},
+		}, stateB, selectionStateKey{metricName: sym.Name}, t0.Add(15*time.Second))
+		require.True(t, ok)
+
+		// Poll 3 (+15s): secondary 2 disappears, unseen lower secondary 1 appears, primary wraps to 500.
+		v, _, ok = selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: float64(500)},
+			1: {Value: float64(123456)},
+		}, stateB, selectionStateKey{metricName: sym.Name}, t0.Add(30*time.Second))
+		require.True(t, ok)
+		assert.Equal(t, 4*uint32WrapPeriod+500, v.Value.(float64))
 	})
 }
 

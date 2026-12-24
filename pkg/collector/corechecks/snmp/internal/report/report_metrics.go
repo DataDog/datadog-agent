@@ -189,9 +189,10 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 
 	samples := map[string]map[string]MetricSample{}
 
-	emitRow := func(effectiveSym profiledefinition.SymbolConfig, fullIndex string, value valuestore.ResultValue) {
+	emitRow := func(symbol profiledefinition.SymbolConfig, effectiveSym profiledefinition.SymbolConfig, fullIndex string, value valuestore.ResultValue) {
+		isInterface := isInterfaceColumnMetric(metricConfig, symbol, effectiveSym)
 		_, skip := skippedInterfaceIndexes[fullIndex]
-		if skip && isInterfaceTableMetric(effectiveSym.OID) {
+		if skip && isInterface {
 			return
 		}
 
@@ -200,7 +201,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 			tmpTags := utils.CopyStrings(tags)
 			tmpTags = append(tmpTags, metricConfig.StaticTags...)
 			tmpTags = append(tmpTags, getTagsFromMetricTagConfigList(metricConfig.MetricTags, fullIndex, values)...)
-			if isInterfaceTableMetric(effectiveSym.OID) {
+			if isInterface {
 				interfaceCfg, err := getInterfaceConfig(ms.interfaceConfigs, fullIndex, tmpTags)
 				if err != nil {
 					log.Tracef("unable to tag snmp.%s metric with interface_config data: %s", effectiveSym.Name, err.Error())
@@ -229,7 +230,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 			samples[sample.symbol.Name] = make(map[string]MetricSample)
 		}
 		samples[sample.symbol.Name][fullIndex] = sample
-		ms.sendInterfaceVolumeMetrics(effectiveSym, fullIndex, values, rowTags)
+		ms.sendInterfaceVolumeMetricsWithSample(sample, fullIndex, values, rowTags)
 	}
 
 	for _, symbol := range metricConfig.Symbols {
@@ -292,7 +293,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 				if !ok {
 					continue
 				}
-				emitRow(effectiveSym, fullIndex, val)
+				emitRow(symbol, effectiveSym, fullIndex, val)
 			}
 			continue
 		}
@@ -314,7 +315,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 			}
 		}
 		for fullIndex, value := range metricValues {
-			emitRow(symbol, fullIndex, value)
+			emitRow(symbol, symbol, fullIndex, value)
 		}
 	}
 	if len(missingOIDs) > 0 {
@@ -384,6 +385,17 @@ func (ms *MetricSender) sendMetric(metricSample MetricSample) {
 		log.Debugf("metric `%s`: unsupported forcedType: %s", metricFullName, forcedType)
 		return
 	}
+}
+
+func scaledSampleFloat64(sample MetricSample) (float64, error) {
+	floatValue, err := sample.value.ToFloat64()
+	if err != nil {
+		return 0, err
+	}
+	if sample.symbol.ScaleFactor != 0 {
+		floatValue *= sample.symbol.ScaleFactor
+	}
+	return floatValue, nil
 }
 
 // Gauge wraps Sender.Gauge

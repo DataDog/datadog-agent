@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	ifTablePrefix  = "1.3.6.1.2.1.2.2."
-	ifXTablePrefix = "1.3.6.1.2.1.31.1.1."
+	ifTableOID     = "1.3.6.1.2.1.2.2"
+	ifTablePrefix  = ifTableOID + "."
+	ifXTableOID    = "1.3.6.1.2.1.31.1.1"
+	ifXTablePrefix = ifXTableOID + "."
 )
 
 func getScalarValueFromSymbol(values *valuestore.ResultValueStore, symbol profiledefinition.SymbolConfig) (valuestore.ResultValue, error) {
@@ -234,6 +236,23 @@ func getConstantMetricValues(mtcl profiledefinition.MetricTagConfigList, values 
 func isInterfaceTableMetric(oid string) bool {
 	oid = strings.TrimPrefix(oid, ".")
 	return strings.HasPrefix(oid, ifTablePrefix) || strings.HasPrefix(oid, ifXTablePrefix)
+}
+
+func isInterfaceTableOID(oid string) bool {
+	oid = strings.TrimPrefix(oid, ".")
+	return oid == ifTableOID || oid == ifXTableOID || isInterfaceTableMetric(oid)
+}
+
+func isInterfaceColumnMetric(metricConfig profiledefinition.MetricsConfig, symbol profiledefinition.SymbolConfig, effectiveSym profiledefinition.SymbolConfig) bool {
+	if isInterfaceTableMetric(effectiveSym.OID) || isInterfaceTableOID(metricConfig.Table.OID) {
+		return true
+	}
+	for _, candidate := range symbol.Candidates {
+		if isInterfaceTableMetric(candidate.OID) {
+			return true
+		}
+	}
+	return false
 }
 
 func addInternalResourceTag(tags []string, resource string) []string {
