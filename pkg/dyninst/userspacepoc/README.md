@@ -50,6 +50,8 @@ There are two modes:
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 | `run-agentless.sh` | `testprog` as its own agent, with no agent process. See [Agentless mode](#agentless-mode). |
+| `tracerprobes` | Live Debugger probes run by dd-trace-go itself: an applier the tracer hands its Remote Config probes to. See [Inside the tracer](#inside-the-tracer). |
+| `cmd/fakeagent`, `run-tracer.sh` | A stand-in agent that serves probes through Remote Config and checks what the tracer uploads, and the script that runs it against `testprog`. |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
 
 ## How a probe is installed
@@ -1147,7 +1149,7 @@ touched.
 
 `cmd/sizeprobe` measures the pieces apart: a small program that links one
 set of them (chosen by build tag, `part_runtime`, `part_plan`,
-`part_compile`, `part_decoder` or `part_all`) and never runs them. Over the
+`part_compile`, `part_decoder`, `part_all` or `part_tracerprobes`) and never runs them. Over the
 same program with the tracer (static, arm64):
 
 | What the app links | File | Without DWARF |
@@ -1180,6 +1182,89 @@ of dyninst's packages (about 0.1MB), and fewer generic instantiations.
 Go doubles what code costs: `.gopclntab` (function tables for stack
 unwinding and the GC) is about as large as `.text`, and DWARF adds a
 third on disk. Mapped code that never runs costs little memory.
+
+## Inside the tracer
+
+`tracerprobes` makes dd-trace-go run the probes, with no agent-side
+component other than the agent's Remote Config and debugger endpoints.
+It needs a dd-trace-go branch, `andrei/live-probes-poc` (on v2.12.0),
+that adds one small package, `ddtrace/tracer/liveprobes`. A package that
+applies probes in process registers an `Applier` there. When one is
+registered and Dynamic Instrumentation is on, the tracer:
+
+- starts it with the service, environment, version, runtime ID, agent URL
+  and HTTP client;
+- passes it the `LIVE_DEBUGGING` configurations it receives (it already
+  subscribed to them; without an applier it still only acknowledges
+  them);
+- reports each configuration's apply state from the applier's result;
+- stops it when Dynamic Instrumentation turns off or the tracer stops.
+
+A program opts in by importing `tracerprobes`, whose `init` registers its
+applier. The applier:
+
+- starts the runtime with `goload`, from the file named by
+  `DD_LIVE_PROBES_RUNTIME`;
+- on each update, parses the probes with dyninst's `rcjson`, compiles the
+  whole set from `/proc/self/exe`, and replaces the installed program;
+- drains the output ring on a goroutine, decodes the snapshots, and
+  uploads them to the agent's `/debugger/v2/input` with dyninst's
+  `uploader`;
+- reports RECEIVED, INSTALLED, EMITTING and ERROR statuses to
+  `/debugger/v1/diagnostics`, and returns a probe's issues (a missing
+  function, say) as its Remote Config apply error.
+
+dyninst is not its own Go module, so the PoC's `go.mod` replaces
+dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
+(next to this worktree, where the VM can see it).
+
+`run-tracer.sh` starts `cmd/fakeagent`, built on dyninst's
+`MockAgentRCServer`, and then `testprog` with the tracer and
+`tracerprobes`. The fake agent serves the probes in phases, and checks
+that:
+
+- every probe of a phase sends snapshots in it, and no other does;
+- every probe reports EMITTING and no ERROR, and the one that must fail
+  (`!main.noSuchFunction`) reports ERROR and nothing else;
+- the tracer reports each configuration as acknowledged, or as an error
+  for the probe that must fail;
+- no snapshot is malformed.
+
+**Results** (arm64 VM, 13 seconds, 16 workers; phases: none; two entry
+probes and one on a missing function; an entry and two line probes;
+none), both with a static build and with a cgo build (the runtime starts
+with `goload` in both):
+
+| Build | Snapshots | Decode errors | Install time per update |
+|---|---|---|---|
+| static | 1,500 (300 per probe per phase, at 100/s) | 0 | 1.3-1.9s |
+| cgo | 1,500 | 0 | 1.3-1.9s |
+
+The fake agent's checks passed in both, the last update removed every
+probe, and the target's checks passed.
+
+**Binary size** (`cmd/sizeprobe`, static arm64): importing `tracerprobes`
+takes a program with the tracer from 19.6MB to 23.7MB (+4.1MB; without
+DWARF, 14.8MB to 17.9MB, +3.2MB). That is the 3.95MB of
+[agentless mode](#binary-size) and 0.15MB for the uploader, `rcjson` and
+the applier.
+
+What is not done:
+
+- The runtime library comes from a file; a tracer would embed it.
+- Every update compiles every probe again and replaces the whole
+  program, and the runtime leaks the previous program's maps. An update
+  takes 1.3-1.9s here, on the Remote Config callback, which holds up
+  the tracer's other Remote Config products meanwhile.
+- A run in flight while a program is replaced could read the new maps
+  with the old program. Detaching unpatches every site first, so only a
+  run already past the patch can see it; the PoC has not seen it happen.
+- EMITTING is reported once per probe for the life of the process.
+- No symbol database upload (`LIVE_DEBUGGING_SYMBOL_DB` is only
+  acknowledged), no probe budgets beyond the snapshot rate, and capture
+  expressions and conditions only as far as dyninst supports them.
+- Tested against a fake agent, not a real agent and backend, and only on
+  arm64.
 
 ## Running
 
@@ -1234,6 +1319,10 @@ Agentless mode (the target is its own agent; `LOAD=go` and
 
 ```bash
 ./run-agentless.sh 5
+```
+
+```bash
+./run-tracer.sh
 ```
 
 The cost of a hit (the eBPF modes need `sudo` and the event program built

@@ -13,11 +13,12 @@ import (
 	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
 )
 
-// With the tracer tag the program links and starts dd-trace-go, so that its
-// size can be compared with that of agentless mode. The tracer starts only
-// when DYNPOC_START_TRACER is set.
+// With the tracer tag the program links dd-trace-go and starts it when
+// DYNPOC_START_TRACER is set. With the bpf tag too, the tracer runs Live
+// Debugger probes in process (tracerprobes.go).
 func init() {
 	if os.Getenv("DYNPOC_START_TRACER") != "" {
 		_ = tracer.Start()
+		stopTracer = tracer.Stop
 	}
 }

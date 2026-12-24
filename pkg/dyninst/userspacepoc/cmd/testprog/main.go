@@ -98,6 +98,10 @@ func inaccessibleRequest() *request {
 	return (*request)(unsafe.Pointer(&b[0]))
 }
 
+// stopTracer stops dd-trace-go, if the program started it, and afterTracer
+// reports on its in-process probes, if it ran them.
+var stopTracer, afterTracer = func() {}, func() {}
+
 func main() {
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
 	duration := flag.Duration("duration", 20*time.Second, "run time")
@@ -276,6 +280,10 @@ func main() {
 	if *stealSig != 0 {
 		fmt.Printf("signal %d delivered to the program %d times\n", *stealSig, stolen.Load())
 	}
+	// The tracer stops while the workers still run, so its probes come out
+	// under load.
+	stopTracer()
+	afterTracer()
 	close(stop)
 	wg.Wait()
 	fmt.Printf("calls %d\n", total.Load())

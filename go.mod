@@ -1370,3 +1370,7 @@ replace (
 	github.com/DataDog/datadog-agent/test/new-e2e => ./test/new-e2e
 	github.com/DataDog/datadog-agent/test/otel => ./test/otel
 )
+
+// The userspace probe PoC uses a dd-trace-go branch that lets an in-process
+// applier take Live Debugger probes.
+replace github.com/DataDog/dd-trace-go/v2 => ../dd-trace-go-live-probes
