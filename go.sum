@@ -294,6 +294,8 @@ github.com/aws/aws-sdk-go-v2/service/timestreamwrite v1.43.1 h1:KRjhh88DPdi591Ey
 github.com/aws/aws-sdk-go-v2/service/timestreamwrite v1.43.1/go.mod h1:Nt+9fQz3mumtjAY3c98msDZySDqNLhFi0ImFc2dwQ1c=
 github.com/aws/karpenter-provider-aws v1.15.4 h1:kkT8QE6NwELDGTW2CfRYsca3AKMxTlnYj/yS1WnIFvg=
 github.com/aws/karpenter-provider-aws v1.15.4/go.mod h1:oE6oqXYyPMoBQjO+kxZwP6jwKU/YujFF548uBs7Gq4k=
+github.com/aws/karpenter-provider-aws v1.15.5 h1:AkYT5BtzqiR5Bjsqm/ZYnqf5b2wUmtWRPvyBfOa34nA=
+github.com/aws/karpenter-provider-aws v1.15.5/go.mod h1:yz0Xf2jsIyla3P+ZfPciWuV+1FMwgoh9PJ2kIFO7qY0=
 github.com/aws/smithy-go v1.30.1 h1:iYSZVlE4m+O32f+sW1ukKNZQXWZkcaNu0xH1kefUQh4=
 github.com/aws/smithy-go v1.30.1/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
 github.com/awslabs/amazon-eks-ami/nodeadm v0.0.0-20240229193347-cfab22a10647 h1:8yRBVsjGmI7qQsPWtIrbWP+XfwHO9Wq7gdLVzjqiZFs=
