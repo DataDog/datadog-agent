@@ -161,7 +161,7 @@ func NewComponent(deps Requires) Provides {
 	securedMux.Handle("/checks/", observability.MountWithPrefix("/checks", checkMux))
 	// The catch-all is not an endpoint: only unmatched requests use an unknown path label.
 	publicRouter.Handle("/", observability.WithFallbackRouteTemplate("unknown", g.authMiddleware(securedMux)))
-	g.router = deps.Recorder.Middleware("GUI")(publicRouter)
+	g.router = frameProtectionMiddleware(deps.Recorder.Middleware("GUI")(publicRouter))
 
 	deps.Lc.Append(compdef.Hook{
 		OnStart: g.start,
@@ -171,6 +171,14 @@ func NewComponent(deps Requires) Provides {
 	p.Endpoint = api.NewAgentEndpointProvider(g.getIntentToken, "/gui/intent", "GET")
 
 	return p
+}
+
+func frameProtectionMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // start function is provided to fx as OnStart lifecycle hook, it run the GUI server

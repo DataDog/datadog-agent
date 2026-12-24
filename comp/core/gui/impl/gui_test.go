@@ -39,6 +39,22 @@ type guiTestSysprobeConfig struct{ sysprobeconfig.Component }
 func (guiTestSysprobeConfig) GetString(string) string { return "" }
 func (guiTestSysprobeConfig) GetBool(string) bool     { return false }
 
+func Test_guiSessionExpiration(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		yaml     string
+		expected time.Duration
+	}{
+		{"default", "{}", 8 * time.Hour},
+		{"disabled", "GUI_session_expiration: 0s", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.NewMockFromYAML(t, tc.yaml)
+			assert.Equal(t, tc.expected, cfg.GetDuration("GUI_session_expiration"))
+		})
+	}
+}
+
 func Test_guiHTTPFlow(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "auth_token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte(strings.Repeat("a", 64)), 0600))
@@ -46,10 +62,9 @@ func Test_guiHTTPFlow(t *testing.T) {
 	registry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
 	component := NewComponent(Requires{
 		Config: config.NewMockWithOverrides(t, map[string]interface{}{
-			"GUI_host":               "localhost",
-			"GUI_port":               "0",
-			"auth_token_file_path":   tokenFile,
-			"GUI_session_expiration": time.Hour,
+			"GUI_host":             "localhost",
+			"GUI_port":             "0",
+			"auth_token_file_path": tokenFile,
 		}),
 		Ipc:            guiTestIPC{},
 		SysprobeConfig: guiTestSysprobeConfig{},
@@ -59,7 +74,35 @@ func Test_guiHTTPFlow(t *testing.T) {
 	value, ok := component.Comp.Get()
 	require.True(t, ok, "GUI component must be enabled")
 	g := value.(*gui)
+	assert.Equal(t, 8*time.Hour, g.auth.duration)
 	g.running.Store(true)
+
+	t.Run("anti-framing headers", func(t *testing.T) {
+		g.intentTokens["frame-headers"] = time.Now().Add(time.Minute)
+		for _, tc := range []struct {
+			name, method, path string
+			status             int
+		}{
+			{"index", http.MethodGet, "/", http.StatusOK},
+			{"auth rejected", http.MethodGet, "/auth", http.StatusUnauthorized},
+			{"auth redirect", http.MethodGet, "/auth?intent=frame-headers", http.StatusFound},
+			{"missing asset", http.MethodGet, "/view/private.js", http.StatusNotFound},
+			{"agent unauthorized", http.MethodPost, "/agent/ping", http.StatusUnauthorized},
+			{"checks unauthorized", http.MethodPost, "/checks/getConfig/private.yaml", http.StatusUnauthorized},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				g.router.ServeHTTP(rr, httptest.NewRequest(tc.method, tc.path, nil))
+				resp := rr.Result()
+				defer resp.Body.Close()
+
+				assert.Equal(t, tc.status, resp.StatusCode)
+				assert.Equal(t, "frame-ancestors 'none'", resp.Header.Get("Content-Security-Policy"))
+				assert.Equal(t, "DENY", resp.Header.Get("X-Frame-Options"))
+			})
+		}
+	})
+
 	server := httptest.NewServer(g.router)
 	defer server.Close()
 	jar, err := cookiejar.New(nil)
@@ -300,7 +343,10 @@ func Test_serveAssets(t *testing.T) {
 
 	serve := func(target string) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
-		serveAssetsFromDir(rr, httptest.NewRequest(http.MethodGet, target, nil), viewsDir)
+		handler := frameProtectionMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			serveAssetsFromDir(w, r, viewsDir)
+		}))
+		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, target, nil))
 		return rr
 	}
 
@@ -308,6 +354,10 @@ func Test_serveAssets(t *testing.T) {
 		rr := serve("/css/stylesheet.css")
 
 		require.Equal(t, http.StatusOK, rr.Code)
+		resp := rr.Result()
+		defer resp.Body.Close()
+		assert.Equal(t, "frame-ancestors 'none'", resp.Header.Get("Content-Security-Policy"))
+		assert.Equal(t, "DENY", resp.Header.Get("X-Frame-Options"))
 		assert.Equal(t, "body{}", rr.Body.String())
 		assert.Equal(t, hostMIMEType(t, ".css"), rr.Header().Get("Content-Type"))
 		assert.Equal(t, strconv.Itoa(len("body{}")), rr.Header().Get("Content-Length"))
