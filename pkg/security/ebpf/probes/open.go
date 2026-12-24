@@ -128,7 +128,41 @@ func getOpenProbes(fentry bool) []*manager.Probe {
 		},
 		SyscallFuncName: "openat2",
 	}, fentry, EntryAndExit)...)
+
+	if fentry {
+		openProbes = append(openProbes, getOpenDeferredResolutionProbes()...)
+	}
 	return openProbes
+}
+
+// openDeferredResolutionFuncs are the programs resolving the path of an open after vfs_open, when the open reaches
+// security_file_open or fails before it. They only exist in fentry mode.
+var openDeferredResolutionFuncs = []string{"hook_security_file_open", "rethook_vfs_open"}
+
+func getOpenDeferredResolutionProbes() []*manager.Probe {
+	probes := make([]*manager.Probe, 0, len(openDeferredResolutionFuncs))
+	for _, funcName := range openDeferredResolutionFuncs {
+		probes = append(probes, &manager.Probe{
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				UID:          SecurityAgentUID,
+				EBPFFuncName: funcName,
+			},
+		})
+	}
+	return probes
+}
+
+// getOpenDeferredResolutionSelectors returns the selectors of the programs resolving the deferred opens. vfs_open
+// defers the resolution as soon as it is attached in fentry mode, so they are mandatory.
+func getOpenDeferredResolutionSelectors(fentry bool) []manager.ProbesSelector {
+	if !fentry {
+		return nil
+	}
+	selectors := make([]manager.ProbesSelector, 0, len(openDeferredResolutionFuncs))
+	for _, funcName := range openDeferredResolutionFuncs {
+		selectors = append(selectors, hookFunc(funcName))
+	}
+	return []manager.ProbesSelector{&manager.AllOf{Selectors: selectors}}
 }
 
 func getOpenTailCallRoutes() []manager.TailCallRoute {

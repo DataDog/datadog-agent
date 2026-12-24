@@ -76,7 +76,34 @@ HOOK_SYSCALL_ENTRY4(openat2, int, dirfd, const char *, filename, struct openat2_
     return trace__sys_openat(ctx, filename, how.flags, how.mode);
 }
 
-static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
+static __always_inline int resolve_open_dentry(ctx_t *ctx, struct syscall_cache_t *syscall) {
+    syscall->open.resolution_deferred = 0;
+
+    // tail call
+    resolve_dentry(ctx, KPROBE_OR_FENTRY_TYPE);
+
+    // if the tail call fails, we need to pop the syscall cache entry
+    pop_syscall(EVENT_OPEN);
+
+    return 0;
+}
+
+// resolve_deferred_open_dentry starts the resolution postponed by vfs_open. A rename since vfs_open changes the path
+// id: compute it again, for the resolver to cache the name it reads under the path id of this name.
+static __always_inline int resolve_deferred_open_dentry(ctx_t *ctx, struct syscall_cache_t *syscall) {
+    set_file_inode(syscall->open.dentry, &syscall->open.file, PATH_ID_INVALIDATE_TYPE_NONE);
+    syscall->resolver.key = syscall->open.file.path_key;
+
+    return resolve_open_dentry(ctx, syscall);
+}
+
+enum open_resolution_t {
+    RESOLVE_NOW,
+    // the path hook runs before security_file_open: the resolution waits for it
+    RESOLVE_AT_SECURITY_FILE_OPEN,
+};
+
+static __always_inline int handle_open(ctx_t *ctx, struct path *path, enum open_resolution_t resolution) {
     struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
     if (!syscall || syscall->open.dentry) {
         return 0;
@@ -128,20 +155,22 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
     syscall->resolver.iteration = 0;
     syscall->resolver.ret = 0;
 
-    // tail call
-    resolve_dentry(ctx, KPROBE_OR_FENTRY_TYPE);
+#ifdef USE_FENTRY
+    // O_PATH opens return before security_file_open, so do opens failing before it: the exit of vfs_open resolves those
+    if (resolution == RESOLVE_AT_SECURITY_FILE_OPEN && !(syscall->open.flags & O_PATH)) {
+        syscall->open.resolution_deferred = 1;
+        return 0;
+    }
+#endif
 
-    // if the tail call fails, we need to pop the syscall cache entry
-    pop_syscall(EVENT_OPEN);
-
-    return 0;
+    return resolve_open_dentry(ctx, syscall);
 }
 
 static __always_inline int handle_truncate_path(ctx_t *ctx, struct path *path) {
     if (path == NULL) {
         return 0;
     }
-    return handle_open(ctx, path);
+    return handle_open(ctx, path, RESOLVE_NOW);
 }
 
 HOOK_ENTRY("do_truncate")
@@ -162,13 +191,13 @@ int hook_do_truncate(ctx_t *ctx) {
     if (f == NULL) {
         return 0;
     }
-    return handle_open(ctx, get_file_f_path_addr(f));
+    return handle_open(ctx, get_file_f_path_addr(f), RESOLVE_NOW);
 }
 
 HOOK_ENTRY("vfs_truncate")
 int hook_vfs_truncate(ctx_t *ctx) {
     struct path *path = (struct path *)CTX_PARM1(ctx);
-    return handle_open(ctx, path);
+    return handle_open(ctx, path, RESOLVE_NOW);
 }
 
 HOOK_ENTRY("security_file_truncate")
@@ -177,25 +206,54 @@ int hook_security_file_truncate(ctx_t *ctx) {
     if (f == NULL) {
         return 0;
     }
-    return handle_open(ctx, get_file_f_path_addr(f));
+    return handle_open(ctx, get_file_f_path_addr(f), RESOLVE_NOW);
 }
 
 HOOK_ENTRY("security_path_truncate")
 int hook_security_path_truncate(ctx_t *ctx) {
     struct path *path = (struct path *)CTX_PARM1(ctx);
-    return handle_open(ctx, path);
+    return handle_open(ctx, path, RESOLVE_NOW);
 }
 
 HOOK_ENTRY("vfs_open")
 int hook_vfs_open(ctx_t *ctx) {
     struct path *path = (struct path *)CTX_PARM1(ctx);
-    return handle_open(ctx, path);
+    return handle_open(ctx, path, RESOLVE_AT_SECURITY_FILE_OPEN);
 }
+
+#ifdef USE_FENTRY
+HOOK_ENTRY("security_file_open")
+int hook_security_file_open(ctx_t *ctx) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall || !syscall->open.resolution_deferred) {
+        return 0;
+    }
+
+    // skip the files opened on behalf of the one of the syscall, like the backing files of overlayfs
+    struct file *file = (struct file *)CTX_PARM1(ctx);
+    if (get_file_dentry(file) != syscall->open.dentry) {
+        return 0;
+    }
+
+    return resolve_deferred_open_dentry(ctx, syscall);
+}
+
+HOOK_EXIT("vfs_open")
+int rethook_vfs_open(ctx_t *ctx) {
+    // the open failed before security_file_open
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall || !syscall->open.resolution_deferred) {
+        return 0;
+    }
+
+    return resolve_deferred_open_dentry(ctx, syscall);
+}
+#endif
 
 HOOK_ENTRY("terminate_walk")
 int hook_terminate_walk(ctx_t *ctx) {
     struct path *path = (struct path *)CTX_PARM1(ctx);
-    return handle_open(ctx, path);
+    return handle_open(ctx, path, RESOLVE_NOW);
 }
 
 HOOK_ENTRY("do_dentry_open")
