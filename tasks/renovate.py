@@ -11,8 +11,10 @@ The task  ``refresh_archive_hashes``, is the companion to the
 Renovate auto-bump flow for native deps pinned via ``http_archive(...)`` in
 ``deps/repos.MODULE.bazel``. Renovate updates the version literal but cannot
 recompute the ``sha256`` field; this task downloads the new tarball, hashes
-it, and rewrites the source. It is invoked from
-``.github/workflows/bazel-native-tidy.yml``.
+it, and rewrites the source. It also refreshes the ``sha256`` companions of
+the archive versions pinned in ``release.json`` (see ``RELEASE_JSON_ARCHIVES``).
+It is invoked from the ``bazel_native_tidy`` job of
+``.github/workflows/deps-tidy.yml``.
 
 Design mirrors ``tasks/python_version.py::_prepare_bazel_update``: regex-based
 edits with strict match-count validation so partial/silent failures abort the
@@ -34,6 +36,19 @@ from invoke.tasks import task
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODULE_FILE = REPO_ROOT / "deps" / "repos.MODULE.bazel"
+RELEASE_JSON_FILE = REPO_ROOT / "release.json"
+
+# Archives whose version is pinned in release.json and whose sha256 Bazel checks
+# on download. Renovate bumps the version key; refresh_archive_hashes recomputes
+# the sha256 key from the archive the URL template points at.
+# Maps version key -> (sha256 key, URL template).
+RELEASE_JSON_ARCHIVES: dict[str, tuple[str, str]] = {
+    # Downloaded by deps/security_agent_policies/module_utils.bzl.
+    "SECURITY_AGENT_POLICIES_VERSION": (
+        "SECURITY_AGENT_POLICIES_SHA256",
+        "https://github.com/DataDog/security-agent-policies/archive/refs/tags/{version}.tar.gz",
+    ),
+}
 
 # Match each `http_archive(...)` block. Captures the block body so individual
 # fields can be extracted with separate regexes. Anchored on column-0 `)` —
@@ -374,21 +389,72 @@ def _emit_failure_report(
 
 @task(
     help={
-        "base_ref": "Git ref to compare against to detect changed http_archive blocks. "
-        "Defaults to origin/main, which suits the bazel-native-tidy workflow. "
+        "base_ref": "Git ref to compare against to detect changed http_archive blocks "
+        "and release.json archive versions. "
+        "Defaults to origin/main, which suits the bazel_native_tidy job of deps-tidy.yml. "
         "For local testing pass HEAD~1 or any other ref."
     }
 )
 def refresh_archive_hashes(ctx: Context, base_ref: str = "origin/main") -> None:
     """
-    Recompute sha256 for any http_archive in deps/repos.MODULE.bazel whose
-    version literal differs from ``base_ref``.
+    Recompute sha256 for any http_archive in deps/repos.MODULE.bazel, and any
+    archive in ``RELEASE_JSON_ARCHIVES``, whose version differs from ``base_ref``.
 
-    Used by ``.github/workflows/bazel-native-tidy.yml`` after Renovate bumps a
-    version. Renovate cannot refresh ``sha256`` itself; this task downloads the
-    new tarball from the first reachable URL, hashes it, and rewrites the
-    source so the next Bazel build verifies cleanly.
+    Used by the ``bazel_native_tidy`` job of ``.github/workflows/deps-tidy.yml``
+    after Renovate bumps a version. Renovate cannot refresh ``sha256`` itself;
+    this task downloads the new tarball from the first reachable URL, hashes it,
+    and rewrites the source so the next Bazel build verifies cleanly.
     """
+    _refresh_module_hashes(ctx, base_ref)
+    _refresh_release_json_hashes(ctx, base_ref)
+
+
+def _refresh_release_json_hashes(ctx: Context, base_ref: str) -> None:
+    current_text = RELEASE_JSON_FILE.read_text()
+    result = ctx.run(f"git show {base_ref}:release.json", hide=True, warn=True)
+    if not result.ok:
+        raise Exit(f"Could not read release.json at {base_ref!r}: {result.stderr.strip()}")
+    new_text = refresh_release_json_text(current_text, result.stdout)
+    if new_text != current_text:
+        RELEASE_JSON_FILE.write_text(new_text)
+        print(f"Updated {RELEASE_JSON_FILE.relative_to(REPO_ROOT)}.")
+
+
+def refresh_release_json_text(current_text: str, base_text: str, download=None) -> str:
+    """
+    Return ``current_text`` (release.json) with the sha256 of every archive in
+    ``RELEASE_JSON_ARCHIVES`` whose version differs from ``base_text`` recomputed.
+
+    Only the sha256 value is rewritten, in place, so the file keeps its layout.
+    ``download`` maps a list of URLs to a sha256 and defaults to ``_download_and_hash``.
+    """
+    download = download or _download_and_hash
+    current = json.loads(current_text)["dependencies"]
+    base = json.loads(base_text)["dependencies"]
+    new_text = current_text
+    for version_key, (sha_key, url_template) in RELEASE_JSON_ARCHIVES.items():
+        version = current.get(version_key)
+        if version is None or version_key not in base:
+            # Absent here, or added in this PR: the initial sha256 is the human's job.
+            continue
+        if version == base[version_key]:
+            continue
+        url = url_template.format(version=version)
+        print(f"  → {version_key} {base[version_key]} -> {version}: downloading from {url}")
+        new_sha = download([url])
+        old_sha = current.get(sha_key)
+        if new_sha == old_sha:
+            print(f"    {sha_key} already up to date ({new_sha[:12]}...)")
+            continue
+        sha_re = re.compile(r'("' + re.escape(sha_key) + r'"\s*:\s*")[0-9a-fA-F]*"')
+        new_text, count = sha_re.subn(r'\g<1>' + new_sha + '"', new_text)
+        if count != 1:
+            raise Exit(f"Expected 1 {sha_key} entry in release.json, found {count}")
+        print(f"    {sha_key} {(old_sha or '')[:12]}... -> {new_sha[:12]}...")
+    return new_text
+
+
+def _refresh_module_hashes(ctx: Context, base_ref: str) -> None:
     current_text = MODULE_FILE.read_text()
     current_blocks = _parse_archive_blocks(current_text)
     namespace = _parse_top_level_namespace(current_text)
