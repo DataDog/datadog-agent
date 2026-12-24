@@ -10,6 +10,7 @@ package clusterchecks
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -153,12 +154,18 @@ func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
 	nodes := d.groupNodes(d.checkGroup[checkName])
 
 	// Runners that joined since the last rebalance haven't reported their
-	// workers yet: assume the same as the rest of the group.
-	defaultWorkers := 0
+	// workers yet: assume the average of the group.
+	totalWorkers, reporting := 0, 0
 	for _, name := range nodes {
-		defaultWorkers = max(defaultWorkers, d.store.nodes[name].workers)
+		if workers := d.store.nodes[name].workers; workers > 0 {
+			totalWorkers += workers
+			reporting++
+		}
 	}
-	defaultWorkers = cmp.Or(defaultWorkers, constants.DefaultNumWorkers)
+	defaultWorkers := constants.DefaultNumWorkers
+	if reporting > 0 {
+		defaultWorkers = int(math.Round(float64(totalWorkers) / float64(reporting)))
+	}
 
 	var selectedNode string
 	var minUtilization float64

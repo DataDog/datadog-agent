@@ -311,16 +311,15 @@ func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
 	t.Run("runner that joined since the rebalance", func(t *testing.T) {
 		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
 			map[string][]int{"runner-1": light(4), "runner-2": light(4)}, map[string]string{"": "http_check"})
-		// More workers than the default: the late runner is assumed to have as many.
+		// The late runner is assumed to have the average, 12 workers.
 		d.store.Lock()
-		d.store.nodes["runner-1"].workers = 12
-		d.store.nodes["runner-2"].workers = 12
+		d.store.nodes["runner-1"].workers = 16
+		d.store.nodes["runner-2"].workers = 8
 		d.store.Unlock()
 		registerWorker(t, d, "late", "10.0.0.9", types.NodeTypeCLCRunner, "")
 		addConfigs(d, "tcp_check", 7)
 
-		counts := checkCounts(d)
-		assertEvenCounts(t, 15, counts["runner-1"], counts["runner-2"], counts["late"])
+		assert.Equal(t, map[string]int{"runner-1": 6, "runner-2": 4, "late": 5}, checkCounts(d))
 	})
 
 	t.Run("unmeasured configs count for each of their instances", func(t *testing.T) {
