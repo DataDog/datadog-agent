@@ -392,6 +392,13 @@
   review:
     name: '#sdlc-security'
     id: 'C027P1CK07N'
+'@datadog/semantic-core':
+  notification:
+    name: '#semantic-core-dev'
+    id: 'C09J6PCUKC3'
+  review:
+    name: '#semantic-core-dev'
+    id: 'C09J6PCUKC3'
 '@datadog/sensitive-data-scanner':
   notification:
     name: '#data-security-dev'

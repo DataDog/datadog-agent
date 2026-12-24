@@ -1654,6 +1654,7 @@ workflow:
   - changes:
       paths:
         - tasks/**/*
+        - .github/scripts/check-trace-mappings.sh # Tested by tasks/unit_tests/trace_mappings_provenance_tests.py
         - .gitlab-ci.yml # A buildimage bump can also affect the invoke tasks
         - packages/agent/dependencies/**/* # Some bazel files are read from invoke unit tests
       compare_to: $COMPARE_TO_BRANCH
