@@ -54,6 +54,8 @@ func newParityConfig(fentry bool, mode ebpftest.BuildMode) *config.Config {
 	// workload case links, through a process monitor both tracers would share
 	cfg.EnableCertCollection = false
 	cfg.AttachKprobesWithKprobeEventsABI = false
+	// fail with the fentry load error rather than load a second kprobe tracer
+	cfg.AllowKprobeFallback = false
 	return cfg
 }
 
@@ -263,14 +265,15 @@ func testKprobeFentryParity(t *testing.T, mode ebpftest.BuildMode, typ TracerTyp
 	assert.True(t, report.OK(), "kprobe and fentry tracers diverged:\n%s", report)
 
 	// failures the tracers don't attach to connections (e.g. EPIPE) are only
-	// counted, system-wide, so compare the counts the workload's run added for
-	// the errnos it caused. Other errnos come from other processes, which a
-	// tracer started later, or read a moment apart, can count differently.
+	// counted, system-wide, so check that each tracer counted at least the ones
+	// the workload caused. The counts aren't compared between the tracers:
+	// they are read one after the other, and the kprobe tracer starts counting
+	// before the fentry one has loaded, so another process's failures can
+	// reach one delta and not the other.
 	kprobeDelta := delta(kprobeFailures, kprobe.failureTelemetry(t))
 	fentryDelta := delta(fentryFailures, fentry.failureTelemetry(t))
 	t.Logf("unsupported TCP failures during the workload: kprobe %v, fentry %v", kprobeDelta, fentryDelta)
 	for errno, n := range rec.FailureTelemetry() {
-		assert.Equal(t, kprobeDelta[errno], fentryDelta[errno], "unsupported TCP failure counts with errno %d diverged (kprobe, fentry)", errno)
 		assert.GreaterOrEqual(t, kprobeDelta[errno], n, "kprobe counted too few failures with errno %d", errno)
 		assert.GreaterOrEqual(t, fentryDelta[errno], n, "fentry counted too few failures with errno %d", errno)
 	}
