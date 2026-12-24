@@ -8,6 +8,7 @@ go_library(
     name = "serverless-init_lib",
     srcs = [
         "docs.go",
+        "fallback.go",
         "main.go",
         "main_windows.go",
     ],
@@ -1035,6 +1036,7 @@ go_binary(
 dd_agent_go_test(
     name = "serverless-init_test",
     srcs = [
+        "fallback_test.go",
         "main_test.go",
         "metadata_microvm_test.go",
         "metadata_test.go",
@@ -1073,6 +1075,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:android": [
             "//cmd/serverless-init/cloudservice",
@@ -1106,6 +1109,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:darwin": [
             "//cmd/serverless-init/cloudservice",
@@ -1139,6 +1143,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:dragonfly": [
             "//cmd/serverless-init/cloudservice",
@@ -1172,6 +1177,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:freebsd": [
             "//cmd/serverless-init/cloudservice",
@@ -1205,6 +1211,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:illumos": [
             "//cmd/serverless-init/cloudservice",
@@ -1238,6 +1245,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:ios": [
             "//cmd/serverless-init/cloudservice",
@@ -1271,6 +1279,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:js": [
             "//cmd/serverless-init/cloudservice",
@@ -1304,6 +1313,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:linux": [
             "//cmd/serverless-init/cloudservice",
@@ -1337,6 +1347,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:netbsd": [
             "//cmd/serverless-init/cloudservice",
@@ -1370,6 +1381,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:openbsd": [
             "//cmd/serverless-init/cloudservice",
@@ -1403,6 +1415,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:osx": [
             "//cmd/serverless-init/cloudservice",
@@ -1436,6 +1449,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:plan9": [
             "//cmd/serverless-init/cloudservice",
@@ -1469,6 +1483,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:qnx": [
             "//cmd/serverless-init/cloudservice",
@@ -1502,6 +1517,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "@rules_go//go/platform:solaris": [
             "//cmd/serverless-init/cloudservice",
@@ -1535,6 +1551,7 @@ dd_agent_go_test(
             "//pkg/util/log",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@org_uber_go_fx//:fx",
         ],
         "//conditions:default": [],
     }),
